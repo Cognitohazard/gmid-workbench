@@ -210,7 +210,6 @@ export function withOneHalf<T extends Circuit>(
         ...open,
         equal: open.equal.map((s) => ({ ...s, form: put(s.form, by) })),
         nodes: open.nodes.filter((w) => !same.has(nodeId(w))),
-        empty: open.empty.filter((id) => !same.has(id)),
       },
     }),
   };

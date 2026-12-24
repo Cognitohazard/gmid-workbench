@@ -23,6 +23,7 @@ import {
 } from '../lookup';
 import { offHull } from '../grid';
 import { slopeEndAt, type SlopeEnd } from '../read';
+import { fingerWidthOf } from '../finger';
 import { UNIT_SPACE, formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
 import { CONSTANTS, MARGIN_SNAP_REL, thermalScalars } from '../constants';
@@ -130,6 +131,9 @@ export interface SizeResult {
   /** The sentence that says that the device is too narrow to be drawn, where it is. It is also in
    *  `warnings`. A design sheet leaves it out there, because its own check says it. */
   tooNarrow?: string;
+  /** The sentence that says that the device is narrower than one finger of the table, where it is and
+   *  can still be drawn. It is also in `warnings`. */
+  partFinger?: string;
   /**
    * The coordinates this sizing was asked for and the table does not hold: `l` (the length), `vgs`
    * (a gate voltage supplied rather than solved), each as one record of what was asked and what
@@ -229,7 +233,7 @@ function checkBindPair(q: SizeQuery): void {
     // vgs = 0 is a characterized node like any other. Every other bindable is a value column,
     // canonicalized to a magnitude, where <= 0 can only be an author error.
     if (!AXIS_KEYS.has(k) && !(v > 0)) {
-      throw new Error(`sizeDevice: ${k} must be > 0, got ${v} — unphysical bind`);
+      throw new SizingQuantityError(k, v, true);
     }
   }
 }
@@ -300,34 +304,34 @@ function atGateVoltage(
   return lookup(table, { l: L, vgs: used }, keys).values;
 }
 
-/** How much a step away from the table width counts, against copies that differ in width: 10 % more
- *  or fewer copies than the table width asks for counts as much as copies that differ by 0.5 %. */
+/** How much a step away from the finger width counts, against copies that differ in width: 10 % more
+ *  or fewer copies than the finger width asks for counts as much as copies that differ by 0.5 %. */
 const OFF_TABLE = 0.05;
 
 /**
  * The number of parallel copies that realize each sized width of a group of matched transistors, from
- * a table characterized at width `W0`. A table scales its values by width as such copies do. A single
+ * a table with fingers of `Wf`. A table scales its values by width as such copies do. A single
  * wide device does not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm
- * table predicts. So the copies are near `W0`. The current of a copy depends on its width, and two
- * transistors carry currents in the ratio of their widths only where their copies are equally wide.
- * So the group shares one width of copy as nearly as its widths allow.
+ * table predicts. So each copy is one finger of a width near `Wf`. The current of a copy depends on
+ * its width, and two transistors carry currents in the ratio of their widths only where their copies
+ * are equally wide. So the group shares one width of copy as nearly as its widths allow.
  *
- * The narrowest transistor tries the numbers of copies near W/W0, and each other one takes the
+ * The narrowest transistor tries the numbers of copies near W/Wf, and each other one takes the
  * number that brings its copies nearest. The least sum of two parts decides: how far the copies
- * differ in width, and how far the number is from W/W0 (OFF_TABLE). For one transistor, this is W/W0
+ * differ in width, and how far the number is from W/Wf (OFF_TABLE). For one transistor, this is W/Wf
  * rounded to the nearest whole number, and at least 1.
  *
  * `smallest` is the smallest width that the process draws (TableMeta.minWidth), where it is known.
  * There are then never so many copies that each one is narrower than it, so a width at or above it
  * can always be drawn. Rounding alone never costs a copy.
  */
-export function widthCopies(widths: readonly number[], W0: number, smallest?: number): number[] {
+export function widthCopies(widths: readonly number[], Wf: number, smallest?: number): number[] {
   const most = (W: number): number =>
     smallest === undefined
       ? Infinity
       : Math.max(1, Math.floor((W / smallest) * (1 + MARGIN_SNAP_REL)));
   const narrowest = Math.min(...widths);
-  const ideal = narrowest / W0;
+  const ideal = narrowest / Wf;
   const offTable = (m: number): number => (OFF_TABLE * Math.abs(m - ideal)) / Math.max(1, ideal);
   const share = (m: number): { copies: number[]; cost: number } => {
     const copies = widths.map((W) =>
@@ -336,7 +340,7 @@ export function widthCopies(widths: readonly number[], W0: number, smallest?: nu
     const each = widths.map((W, i) => W / copies[i]);
     return { copies, cost: Math.max(...each) / Math.min(...each) - 1 + offTable(m) };
   };
-  // A number further from W/W0 than `reach` costs more than the nearest one does, so it cannot win.
+  // A number further from W/Wf than `reach` costs more than the nearest one does, so it cannot win.
   const nearest = Math.min(most(narrowest), Math.max(1, Math.round(ideal)));
   const reach = (share(nearest).cost * Math.max(1, ideal)) / OFF_TABLE;
   const first = Math.max(1, Math.floor(ideal - reach));
@@ -585,6 +589,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
         `${formatQuantity(minWidth, 'm')}.`
       : undefined;
   if (tooNarrow) warnings.push(tooNarrow);
+  const finger = fingerWidthOf(q.table);
+  // One that can't be drawn is told so, and no more.
+  const partFinger =
+    !tooNarrow && finger !== undefined && W < finger * (1 - MARGIN_SNAP_REL)
+      ? `W of ${formatQuantity(W, 'm')} is less than one finger of the table, ` +
+        `${formatQuantity(finger, 'm')}, so the table describes a wider transistor.`
+      : undefined;
+  if (partFinger) warnings.push(partFinger);
   // Bound targets and sizing outputs win over anything reconstructed above; id_w is the
   // (width-invariant) current density; `w0` records the characterization width so a consumer
   // can refer an unknown pass-through column (not rescaled) by hand.
@@ -647,6 +659,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     warnings,
     unavailable,
     ...(tooNarrow ? { tooNarrow } : {}),
+    ...(partFinger ? { partFinger } : {}),
     fallbacks,
     readerNotes: notes,
     outside,

@@ -65,7 +65,7 @@ import {
   idealBiasOf,
   inNamesOfSheet,
   isLine,
-  isUnsupported,
+  unsupportedPart,
   leastHeadroomsOf,
   membersOf,
   namesProvided,
@@ -384,7 +384,7 @@ function provideCoverage(doc: LinedSheet): QAWarning[] {
       const split = splitProvide(name);
       if (!split || reported.has(name)) continue;
       // What reads a part that is not supported is withheld on the part, whose item says why.
-      if (isUnsupported(doc, split[0])) continue;
+      if (unsupportedPart(doc, split[0])) continue;
       // A table column read under its affixed name, which no static list can enumerate.
       if (readsAffixedColumn(doc, name)) continue;
       const [blockName] = split;
@@ -481,6 +481,11 @@ function refusalText(r: LevelRefusal): string {
   }
 }
 
+/** Those of `names`, which resolve to nothing, that refuse an expression. The count of the statements of
+ *  a sheet file names each of them, and the rest of the circuit is still calculated. */
+const unresolvedIn = (tree: SheetTree, names: readonly string[]): readonly string[] =>
+  tree.isFromFile ? [] : names;
+
 /** An expression with its whitespace removed — how an imposed level is compared with a hold. */
 export const spelled = (e: string): string => e.replace(/\s+/g, '');
 
@@ -536,7 +541,10 @@ export function levelEligibility(
 function levelReasons(tree: SheetTree, path: string, expr: string): LevelRefusal[] {
   const isAnalysis = analysesOf(tree);
   const unknown = (names: readonly string[]): LevelRefusal[] =>
-    names.map((name) => ({ reason: isAnalysis(name) ? 'analysis' : 'unresolved', name }));
+    unresolvedIn(tree, names).map((name) => ({
+      reason: isAnalysis(name) ? 'analysis' : 'unresolved',
+      name,
+    }));
   const reasonsOf = (id: string): LevelRefusal[] => {
     const { kind, path: at, name } = partsOf(id);
     if (kind === 'equation') return [{ reason: 'equation', name: at + name }];
@@ -586,11 +594,12 @@ export function configEligibility(
   expr: string,
 ): string[] {
   const { roots, unresolved, cycles, crossings } = exprProvenance(doc, level, expr);
+  const tree = treeOf(asLines(doc));
   const reasons: LevelRefusal[] = [
     ...(['solved', 'hold', 'unclassified'] as const).flatMap((cls) =>
       roots[cls].map((name) => ({ reason: 'class' as const, name, cls })),
     ),
-    ...unresolved.map((name) => ({ reason: 'unresolved' as const, name })),
+    ...unresolvedIn(tree, unresolved).map((name) => ({ reason: 'unresolved' as const, name })),
     ...cycles.map(({ via }) => ({ reason: 'cycle' as const, via })),
     ...crossings.device.map((device) => ({ reason: 'device' as const, device })),
     ...crossings.analysis.map((name) => ({ reason: 'analysis' as const, name })),
@@ -607,7 +616,8 @@ export function configEligibility(
  */
 function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): string[] {
   const p = exprProvenance(doc, level, expr);
-  const { levels } = treeOf(doc);
+  const tree = treeOf(doc);
+  const { levels } = tree;
   /** Whether a name is read from a block whose sheet is missing, which is reported for the block. */
   const isMissing = (name: string): boolean => {
     const own = name.lastIndexOf(PATH_SEP) + 1;
@@ -616,7 +626,7 @@ function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): s
     return members.some((m) => m.name === of && !belowOf(m));
   };
   return [
-    ...p.unresolved.flatMap((name) =>
+    ...unresolvedIn(tree, p.unresolved).flatMap((name) =>
       isMissing(name) ? [] : [refusalText({ reason: 'unresolved', name })],
     ),
     ...p.crossings.analysis.map((name) => refusalText({ reason: 'analysis', name })),
@@ -746,8 +756,11 @@ function treeNodesProblems(doc: LinedSheet): QAWarning[] {
           location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
-    const idle = resistorsWithoutDcCurrent(sheet);
-    for (const e of Array.isArray(sheet.elements) ? sheet.elements : [])
+    // The value of a component in a sheet file can read anything, because a search finds it beside the
+    // transistors. The count of the statements names what nothing defines.
+    const elements = !sheet.fromFile && Array.isArray(sheet.elements) ? sheet.elements : [];
+    const idle = elements.length ? resistorsWithoutDcCurrent(sheet) : new Set();
+    for (const e of elements)
       config(
         e?.value,
         `component "${String(e?.name)}" value`,
@@ -1957,7 +1970,8 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
     );
     return out;
   }
-  if (!readable || out.length) return out;
+  // Of a sheet file, the calculation says it (runRangeEnd), and does not calculate the corners.
+  if (!readable || out.length || doc.fromFile) return out;
   // The design point should lie inside its own range: read each axis's ends at the design values.
   const design: Record<string, number> = Object.fromEntries(
     doc.params.filter((p) => Number.isFinite(p.value)).map((p) => [p.name, p.value]),

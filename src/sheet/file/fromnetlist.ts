@@ -12,6 +12,7 @@
 
 import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANT_LABELS } from '../../constants';
+import { fingerOfTables, fingerText, isSameFinger } from '../../finger';
 import { amount, over, same, times } from '../../netlist/amount';
 import { keyOf, spiceCircuit } from '../../netlist/circuit';
 import {
@@ -20,10 +21,10 @@ import {
   globalNodes,
   outerNodes,
   setsVoltage,
-  terminalName,
   type Note,
   type Terms,
 } from '../../netlist/connected';
+import { terminalName } from '../../netlist/otherpart';
 import { definitionOf } from '../../netlist/parts';
 import { probesJoined } from '../../netlist/probes';
 import { readSpice } from '../../netlist/read';
@@ -39,10 +40,13 @@ import type {
   Statement,
 } from '../../netlist/types';
 import { unionFind } from '../nodes';
+import { FINGER } from '../lines';
 import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
 import { GROUND, isConstantName, TERMINALS } from '../types';
 import { biasSources } from './bias';
 import { add } from './change';
+import { listOf, readsOf, withEntry } from './entries';
+import { withoutUnread } from './fields';
 import {
   FILE_VERSION,
   type Expression,
@@ -50,11 +54,20 @@ import {
   type FileParam,
   type FileSheet,
   type FileSized,
+  type FileTransistor,
   type FileUnsupported,
 } from './form';
 import { legalName } from './names';
+import { inputPairs } from './outside';
 import { readSheet } from './read';
-import { componentField, freeName, namedValue, quantityField, type Field } from './typed';
+import {
+  componentField,
+  freeName,
+  namedValue,
+  quantityField,
+  sheetFinger,
+  type Field,
+} from './typed';
 
 export interface FromNetlistOptions {
   /** The circuit to open, by its name in the file. Without it, the reader selects one. */
@@ -78,8 +91,10 @@ export interface FromNetlist {
   notes: CircuitRemark[];
   unread: CircuitRemark[];
   /** What the netlist states for each transistor, by its name in the sheet, and the sheet does not
-   *  take by itself: the model, and the width of all its copies [m]. */
-  stated: Record<string, { model: string; W?: number }>;
+   *  take by itself: the model, and the width [m] and the number of the fingers of all its copies. */
+  stated: Record<string, { model: string; W?: number; nf?: number }>;
+  /** The models that the sheet sizes on tables of another finger width, as a warning. */
+  otherFingers: OtherFingers[];
 }
 
 /** A new sheet asks for a small margin above V_DSAT. The designer can change it. */
@@ -507,18 +522,91 @@ function componentsOf(
   return { imposed, elements };
 }
 
+/** The width [m] of one finger of a transistor, where the netlist determines it. */
+const fingerIn = ({ W, fingers }: Transistor): number | undefined =>
+  W?.value !== undefined && fingers.value !== undefined && fingers.value > 0
+    ? rounded(W.value / fingers.value)
+    : undefined;
+
+/** The finger width of each transistor for which the sheet can have it: the netlist states it. Where the
+ *  finger widths of the tables of its model are known (`loaded`), it is that of the tables that describe it. */
+function fingersIn(
+  transistors: readonly Transistor[],
+  loaded: (model: string) => readonly number[] | undefined,
+): ReadonlyMap<Transistor, number> {
+  const found = new Map<Transistor, number>();
+  for (const t of transistors) {
+    const [width, tables] = [fingerIn(t), loaded(t.model)];
+    if (width === undefined) continue;
+    const nf = t.fingers.value! * (t.copies.value ?? 1);
+    const own = tables ? fingerOfTables(width * nf, nf, tables) : width;
+    if (own !== undefined) found.set(t, own);
+  }
+  return found;
+}
+
+/** A model whose fingers in the netlist are of other widths [m] than those of its tables, the narrowest
+ *  first. `tables` is empty where it has none. */
+export interface OtherFingers {
+  readonly model: string;
+  readonly netlist: readonly number[];
+  readonly tables: readonly number[];
+}
+
+/**
+ * The models with a transistor that is sized on a table of another finger width than the netlist draws. The
+ * sheet states no finger width for it. `loaded` gives the finger widths of the tables of a transistor, where
+ * they are known.
+ */
+export function otherFingers(
+  { Wf, transistors = [] }: FileSheet,
+  stated: FromNetlist['stated'],
+  loaded: (transistor: FileTransistor, model: string) => readonly number[] | undefined,
+): OtherFingers[] {
+  const found = new Map<string, OtherFingers>();
+  for (const t of transistors) {
+    const { model, W, nf } = stated[t.name] ?? {};
+    if (!model || !W || !nf || Wf !== undefined || ('Wf' in t && t.Wf !== undefined)) continue;
+    const width = rounded(W / nf);
+    const tables = loaded(t, model);
+    if (!tables || fingerOfTables(W, nf, tables) !== undefined) continue;
+    const { netlist = [] } = found.get(model.toLowerCase()) ?? {};
+    const all = [...new Set([...netlist, width])].sort((a, b) => a - b);
+    found.set(model.toLowerCase(), { model, netlist: all, tables });
+  }
+  return [...found.values()];
+}
+
+/** What the finger widths are, and how the sheet and the netlist become one design. */
+export function otherFingersText({ netlist, tables }: OtherFingers): string {
+  const text = (widths: readonly number[], word = 'and'): string =>
+    widths.length > 2
+      ? `${fingerText(widths[0])} to ${fingerText(widths.at(-1)!)}`
+      : widths.map(fingerText).join(` ${word} `);
+  const load = `Load tables for fingers of ${text(netlist)}`;
+  return tables.length
+    ? `${text(netlist)} in the netlist, ${text(tables)} in its tables. ` +
+        `${load}, or draw fingers of about ${text(tables, 'or')}.`
+    : `${text(netlist)} in the netlist, and it has no table. ${load}.`;
+}
+
 /** The transistors with their lengths and their ties, and what the netlist states beside these. */
 function transistorsIn(
   { transistors, ports, components }: Drawing,
   { nameOf, node, keep }: Names,
   references: readonly string[],
   device: FromNetlistOptions['device'],
-): { sized: FileSized[]; stated: FromNetlist['stated'] } {
+  fingers: ReadonlyMap<Transistor, number>,
+): Pick<FileSheet, 'Wf'> & { sized: FileSized[]; stated: FromNetlist['stated'] } {
   const active = transistors.filter((t) => !isOff(t));
   const supplies = [...references, ...ports.filter((key) => isSupply(key, active))];
   const { held } = heldBySources(components, supplies, () => true);
   const { ties, lead } = tiesOf(active, (key) => held.has(key));
-  const size = (quantity: 'L' | 'W', of: Transistor, value: number | undefined): string =>
+  const size = (
+    quantity: 'L' | 'W' | typeof FINGER,
+    of: Transistor,
+    value: number | undefined,
+  ): string =>
     keep(quantityField(nameOf(of), quantity), value === undefined ? undefined : rounded(value));
   /** The length of each transistor that starts the ties of others, which they share. */
   const lengths = new Map<Transistor, string>();
@@ -526,6 +614,23 @@ function transistorsIn(
     const L = lengths.get(first) ?? size('L', first, first.L?.value);
     lengths.set(first, L);
     return L;
+  };
+  // One finger width of all transistors is that of the sheet. Otherwise the transistors that a tie joins
+  // share the one of the first, and one that differs has its own.
+  const [first] = transistors;
+  const isOfSheet = transistors.every(
+    (t) => fingers.has(t) && isSameFinger(fingers.get(t)!, fingers.get(first)!),
+  );
+  const widths = new Map<Transistor, string>();
+  const fingerOf = (t: Transistor): string | undefined => {
+    const width = fingers.get(t);
+    if (isOfSheet || width === undefined) return undefined;
+    const start = lead(t);
+    const shared = fingers.get(start);
+    const of = shared !== undefined && isSameFinger(shared, width) ? start : t;
+    const name = widths.get(of) ?? size(FINGER, of, fingers.get(of));
+    widths.set(of, name);
+    return name;
   };
   const models = new Map(transistors.map((t) => [t.model.toLowerCase(), t.polarity]));
   const deviceOf = (t: Transistor): string | undefined => {
@@ -539,7 +644,13 @@ function transistorsIn(
     const name = nameOf(t);
     const [one, copies, L] = [t.W?.value, t.copies.value, lengthOf(lead(t))];
     const W = one === undefined || copies === undefined ? undefined : rounded(one * copies);
-    stated[name] = { model: t.model, ...(W !== undefined ? { W } : {}) };
+    const nf = t.fingers.value === undefined || !copies ? undefined : t.fingers.value * copies;
+    stated[name] = {
+      model: t.model,
+      ...(W !== undefined ? { W } : {}),
+      ...(nf !== undefined ? { nf } : {}),
+    };
+    const Wf = fingerOf(t);
     const [tie, table] = [ties.get(t), deviceOf(t)];
     const times = tie && tie.times !== 1 ? `${tie.times}*` : '';
     return {
@@ -548,12 +659,14 @@ function transistorsIn(
       ...Object.fromEntries(TERMINALS.map((k) => [k, node(t.nodes[k])])),
       ...(table === undefined ? {} : { device: table }),
       L,
+      ...(Wf === undefined ? {} : { Wf }),
       ...(tie ? { W: `${times}${nameOf(tie.of)}.W` } : {}),
       // No gm/ID can size a transistor without a current, so it takes the width of the netlist.
       ...(isOff(t) ? { region: 'none', W: size('W', t, W) } : {}),
     };
   });
-  return { sized, stated };
+  const Wf = isOfSheet && first ? keep(sheetFinger, fingers.get(first)) : undefined;
+  return { sized, stated, ...(Wf === undefined ? {} : { Wf }) };
 }
 
 /** The sheet with a current source of the test bench at each port that waits for a bias current. A
@@ -568,12 +681,29 @@ function withBiasSources(file: FileSheet): FileSheet {
   return next;
 }
 
+/** The sheet in which the two inputs of a differential pair have one value where the netlist has two sources
+ *  with the same number. A designer then moves both inputs together. */
+function withInputsTied(file: FileSheet): FileSheet {
+  const { lines } = readSheet(file);
+  const { imposed = {} } = file;
+  const paramAt = (node: string): FileParam | undefined =>
+    listOf(file, 'params').find(({ name }) => name === imposed[node]) as FileParam | undefined;
+  let next = file;
+  for (const [first, second] of lines ? inputPairs(lines) : []) {
+    const [a, b] = [first, second].map(paramAt);
+    if (!a || !b || typeof a.value !== 'number' || a.value !== b.value) continue;
+    if (a.owner === b.owner && readsOf(next, b.name) === 1)
+      next = withoutUnread(withEntry(next, ['imposed', second], a.name), b.name);
+  }
+  return next;
+}
+
 /** The new sheet of a circuit without open questions. */
 function sheetOf(
   drawing: Drawing,
   note: Note,
-  device: FromNetlistOptions['device'],
-): Required<Pick<FromNetlist, 'file' | 'stated'>> {
+  { facts = spiceModelFacts, device }: FromNetlistOptions,
+): Required<Pick<FromNetlist, 'file' | 'stated' | 'otherFingers'>> {
   const { circuit, transistors, ports, components, unknown } = drawing;
   const names = namesOf(drawing, note);
 
@@ -591,7 +721,9 @@ function sheetOf(
     note(nTypes[0], `No node is at ground, so the sheet takes ${names.node(well)} as 0 V.`);
   }
   const { imposed, elements } = componentsOf(drawing, names, references);
-  const { sized, stated } = transistorsIn(drawing, names, references, device);
+  const loaded = (model: string) => facts(model)?.fingers;
+  const fingers = fingersIn(transistors, loaded);
+  const { sized, stated, Wf } = transistorsIn(drawing, names, references, device, fingers);
 
   const params = names.params();
   const file: FileSheet = {
@@ -602,10 +734,15 @@ function sheetOf(
     ...(Object.keys(imposed).length ? { imposed } : {}),
     ...(sized.length ? { transistors: sized } : {}),
     ...(elements.length ? { elements } : {}),
+    ...(Wf === undefined ? {} : { Wf }),
     headroom: HEADROOM,
     checks: [],
   };
-  return { file: withBiasSources(file), stated };
+  return {
+    file: withInputsTied(withBiasSources(file)),
+    stated,
+    otherFingers: otherFingers(file, stated, (_, model) => loaded(model)),
+  };
 }
 
 /** A new sheet from the text of a SPICE netlist, with everything that the designer has to know of it. */
@@ -614,9 +751,9 @@ export function sheetFromNetlist(text: string, options: FromNetlistOptions = {})
   const read = readSpice(text);
   const { circuits, unread } = read;
   const name = options.circuit ?? read.proposed ?? circuits[0]?.name;
-  const none = { circuits, questions: [], notes: [], unread, stated: {} };
+  const none = { stated: {}, otherFingers: [] };
   if (name === undefined || !circuits.some((c) => c.name.toLowerCase() === name.toLowerCase()))
-    return none;
+    return { circuits, questions: [], notes: [], unread, ...none };
 
   const notes: CircuitRemark[] = [];
   const note: Note = ({ line, text }, reason) => void notes.push({ line, text, reason });
@@ -628,6 +765,6 @@ export function sheetFromNetlist(text: string, options: FromNetlistOptions = {})
     questions: circuit.questions,
     unread: circuit.unread,
   };
-  const made = circuit.questions.length ? { stated: {} } : sheetOf(drawing, note, options.device);
+  const made = circuit.questions.length ? none : sheetOf(drawing, note, options);
   return { ...opened, ...made, notes: inOrder([...circuit.notes, ...notes]) };
 }

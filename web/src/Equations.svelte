@@ -17,7 +17,7 @@
   } from './filerows';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
-  import { sheetNames, type ValueFor } from './sheetnames';
+  import { sheetNames, type NumberFor, type ValueFor } from './sheetnames';
 
   let {
     file,
@@ -26,6 +26,7 @@
     under,
     below,
     valueFor,
+    numberFor,
     onChange,
   }: {
     file: sheetFile.FileSheet;
@@ -37,12 +38,13 @@
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
     valueFor: ValueFor;
+    numberFor: NumberFor;
     /** Makes a change, or gives the reason why it is refused. */
     onChange: (change: sheetFile.Change) => string | undefined;
   } = $props();
 
   const NEW = 'new.equation';
-  const names = $derived(sheetNames(file, rows.reader, 'equation', valueFor));
+  const names = $derived(sheetNames(file, rows.reader, 'equation', numberFor));
   let root = $state<HTMLElement>();
   /** The key of the row whose text is open. */
   let open = $state<string>();

@@ -133,7 +133,7 @@ const positive =
     a.value[0] > 0 ? through(a, f, slope) : undefined;
 
 /** The absolute value. At zero, its slope is both the slope of `a` and the opposite. */
-const magnitude: Rule = (a) =>
+export const magnitude = (a: Span): Span =>
   a.value[0] >= 0
     ? a
     : a.value[1] <= 0
@@ -162,11 +162,10 @@ const RULES: Readonly<Record<string, Rule>> = {
   },
   abs: magnitude,
   dB: (a) => {
-    const size = magnitude(a) as Span;
     return positive(
       (x) => 20 * Math.log10(x),
       (x) => 20 / (x * Math.LN10),
-    )(size);
+    )(magnitude(a));
   },
 };
 const JUMPS: ReadonlySet<string> = new Set([

@@ -3,10 +3,12 @@
 // them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
+import { FINGERS } from '../namespace';
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
 import { capacitanceOn } from '../smallsignal/terms';
-import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
+import type { NetlistAbout } from '../types';
+import { eitherWay, nodeRules, type NodeCurrent } from './balances';
 import { capacitancesIn, partsOn, type NodePart } from './capacitance';
 import { componentId } from './currents';
 import {
@@ -36,12 +38,14 @@ import {
 } from './lines';
 import {
   COORDINATES,
+  decomposeGraph,
   partsOf,
   reach,
   treeOf,
   widthInvariant,
   type Level,
   type SheetTree,
+  type StructureGraph,
 } from './structure';
 import { expressionSites } from './sites';
 import { GROUND, PATH_SEP, type DeviceNodes } from './types';
@@ -100,6 +104,9 @@ const VOLTAGES = Object.keys(ENDS) as (keyof typeof ENDS)[];
 export const isOfPoint = (quantity: string): boolean =>
   quantity === 'L' || widthInvariant(quantity);
 
+/** The law that joins the gm/ID of a transistor and its V_GS, by its id. */
+const POINT_LAW = /^t:(d:.*)gm_id$/;
+
 /** The path of the sheet that a transistor or a value of a level stands in. */
 export const sheetPath = (lv: Level): string =>
   isLine(lv.at) && lv.parent ? lv.parent.path : lv.path;
@@ -135,6 +142,18 @@ const voltage = (wire: string): Poly => (wire === GROUND ? new Map() : atomPoly(
 const ends = (a: string, b: string): string[] =>
   a === b ? [] : [a, b].filter((w) => w !== GROUND).map((w) => nodeId(w));
 
+/** The names in a statement that nothing defines. */
+export interface Undefined {
+  readonly at: StatementPlace;
+  readonly names: readonly string[];
+}
+
+/** Relations as a graph of the unknowns that they read. */
+export const graphOf = (relations: readonly Relation[]): StructureGraph => ({
+  unknowns: [...new Set(relations.flatMap((r) => r.reads))],
+  relations,
+});
+
 /** The relations of a sheet with those of its blocks. */
 export class Relations {
   /** What holds in each circuit: the tables, the wiring and Kirchhoff's current law. */
@@ -149,13 +168,23 @@ export class Relations {
   /** The balance of each node with a part that is not supported. It holds with the current of the part,
    *  which is not known, so it gives no other current either. */
   readonly unbalanced: Relation[] = [];
-  /** The parts that are not supported. */
+  /** The parts that are not supported or that are left out for a mistake. */
   unsupported: FlatCircuit['unsupported'] = [];
+  /** The nodes whose voltage can follow from a part that is left out for a mistake. Such a voltage is not
+   *  missing, because the part can give it once the mistake is corrected. */
+  readonly byMistake = new Set<string>();
   /** The open choices, each with the level of its sheet. */
   readonly open: { readonly id: string; readonly p: LinedVar; readonly lv: Level }[] = [];
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
    *  and that no statement names. Each one is by the id of the relation that stands in for it. */
   readonly absent = new Map<string, StatementPlace>();
+  /** The relations of the statements that read a name which nothing defines, by their ids. A transistor
+   *  names such a name itself, and so does a value or an equation. */
+  readonly unread = new Map<string, Undefined>();
+  /** Those of `absent` where the currents of the node all flow one way, so that a part is missing there and
+   *  no statement. */
+  readonly oneWay = new Map<string, NetlistAbout>();
+  private readonly stuck = new Map<string, NetlistAbout>();
   /** The nodes that are fed from outside, or that only gates connect to, and that need a voltage and have
    *  none yet. */
   readonly empty = new Map<string, StatementPlace>();
@@ -280,6 +309,14 @@ export class Relations {
     return { reads, form: add(a.form, b.form, -1), said: [a.said, b.said] };
   }
 
+  /** Notes the names in the expressions of a statement that nothing defines. A part that is left out for a
+   *  mistake defines its own names once it is corrected. */
+  private checkNames(id: string, at: StatementPlace, exprs: unknown[], path: string): void {
+    const all = [...new Set(exprs.flatMap((expr) => this.tree.undefinedIn(expr, path)))];
+    const names = all.filter((name) => !this.tree.leftOutAt(path + name));
+    if (all.length) this.unread.set(id, { at, names });
+  }
+
   /** A quantity of a transistor, as an unknown. */
   private quantity(lv: Level, q: string): string {
     const all = this.quantities.get(lv);
@@ -353,7 +390,9 @@ export class Relations {
   private required({ path }: Level, { required = {} }: LinedSheet): void {
     for (const [left, right] of Object.entries(required)) {
       const at: StatementPlace = { sheet: path, list: 'required', name: left };
-      this.statements.push({ id: `r:${path}${left}`, ...this.equal(left, right, path), at });
+      const id = `r:${path}${left}`;
+      this.statements.push({ id, ...this.equal(left, right, path), at });
+      this.checkNames(id, at, [left, right], path);
       if (nodeOfName(left.replace(/\s/g, '')) !== undefined) this.isPoint(right, path);
     }
   }
@@ -367,7 +406,9 @@ export class Relations {
       const { path } = sheet.at;
       const at: StatementPlace = { sheet: path, list: 'imposed', name: written };
       const is = this.is(nodeId(wire), String(expr), path);
-      this.statements.push({ id: `l:${path}${written}`, ...is, at });
+      const id = `l:${path}${written}`;
+      this.statements.push({ id, ...is, at });
+      this.checkNames(id, at, [expr], path);
       this.isPoint(String(expr), path);
     }
     for (const e of flat.elements) this.component(e);
@@ -384,27 +425,34 @@ export class Relations {
       void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
     // No balance holds at a node of a block whose sheet is missing, and the block can give its voltage.
     const loose = new Set(blocksWithoutSheet(levels).flatMap(({ nodes }) => nodes));
-    const onPart = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
+    const onPart = new Set(flat.unsupported.flatMap(({ currentAt }) => currentAt));
     this.unsupported = flat.unsupported;
+    for (const { voltageAt } of flat.unsupported) for (const w of voltageAt) this.byMistake.add(w);
     const transistors = transistorsOf(flat);
-    /** Whether something outside gives the voltage of a node with a part: a source holds it, it is a
-     *  supply of the transistors, or it is a port with no drain on it. */
+    /** Whether something outside gives the voltage of a node with a part: a source holds it, or it is a
+     *  supply of the transistors or a port with no drain on it, and not the output of a source follower. A
+     *  part that is left out can be the supply itself, so only a source gives the voltage there. */
+    const isHeld = (w: string): boolean =>
+      w === GROUND || flat.levels.some(({ wire }) => wire === w);
+    const isFollowed = (w: string): boolean => {
+      const on = transistors.filter(({ nodes }) => nodes.s === w && nodes.d !== w);
+      return on.length > 0 && on.every(({ nodes }) => isHeld(nodes.d));
+    };
     const isGiven = (w: string, currents: readonly NodeCurrent[]): boolean =>
-      flat.levels.some(({ wire }) => wire === w) ||
-      isSupply(w, transistors) ||
-      (portsOf(flat.sheets[0]).includes(w) && !currents.some((c) => 'device' in c && c.on.d === w));
-    const feeds = feedsThroughResistors(flat, () => 1);
+      isHeld(w) ||
+      (!isFollowed(w) &&
+        !this.byMistake.has(w) &&
+        (isSupply(w, transistors) ||
+          (portsOf(flat.sheets[0]).includes(w) &&
+            !currents.some((c) => 'device' in c && c.on.d === w))));
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
-      const feed = feeds.get(w);
-      const isFed =
-        rule === 'part'
-          ? isGiven(w, currents)
-          : feed === undefined
-            ? rule !== 'balanced'
-            : feed === w;
+      const isFed = rule === 'part' ? isGiven(w, currents) : rule !== 'balanced';
       const kind = isFed || loose.has(w) ? 'fed' : rule === 'part' ? 'part' : 'balanced';
       enter(w, kind);
+      const { sheet, name } = this.nodes.get(w)!;
+      if (rule === 'stuck' && !loose.has(w) && !currents.some(isAgainst))
+        this.stuck.set(w, oneWayAt(`${sheet}${name}`, currents));
       if (kind === 'fed') continue;
       const reads = currents.map(currentId);
       const form = currents.reduce<Poly>(
@@ -445,6 +493,33 @@ export class Relations {
         if (i) this.current(device.at, device.line, of);
       });
     }
+  }
+
+  /** Each value and each node voltage that the tool finds, as a relation that gives it. A value needs a
+   *  range or has to be an operating point. */
+  finds(): Relation[] {
+    const values = this.open.filter(
+      ({ id, p }) => p.open !== 'empty' && (hasRange(p) || this.points.has(id)),
+    );
+    const nodes = [...this.toFind.keys()].filter((w) => this.nodes.get(w)!.kind !== 'balanced');
+    return [...values.map(({ id }) => id), ...nodes.map(nodeId)].map((id) => ({
+      id: `f:${id}`,
+      reads: [id],
+    }));
+  }
+
+  /** The unknowns that have no value before the designer sets something more. A V_GS from a gm/ID waits
+   *  for the other two voltages of the transistor too. What only waits for a part that is not supported
+   *  is none of them, so the balance at such a part counts. */
+  waiting(): ReadonlySet<string> {
+    const { laws, unbalanced, algebra, statements, known } = this;
+    const all = [...laws, ...unbalanced, ...algebra, ...statements, ...known];
+    const given = all.flatMap((r): Relation[] => {
+      if (this.absent.has(r.id)) return [];
+      const at = POINT_LAW.exec(r.id)?.[1];
+      return [at === undefined ? r : { ...r, reads: [...r.reads, `${at}vds`, `${at}vsb`] }];
+    });
+    return new Set(decomposeGraph(graphOf([...given, ...this.finds()])).under);
   }
 
   /** For a node of a second copy, the same node of the first one, where each is a node of its block alone. */
@@ -499,6 +574,8 @@ export class Relations {
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
       if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
+        const about = this.stuck.get(w);
+        if (about && about.devices!.length > 1) this.oneWay.set(`s:${w}`, about);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.set(`s:${w}`, at);
       } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w) && !isCoupled)
@@ -510,8 +587,14 @@ export class Relations {
    *  voltage quiet, so its node still needs a source. */
   private couplings(flat: FlatCircuit): void {
     const transistors = transistorsOf(flat);
-    for (const { element, from, to } of flat.elements) {
-      if (element.kind !== 'C') continue;
+    const capacitors = [
+      ...flat.elements.flatMap(({ element, from, to }) =>
+        element.kind === 'C' ? [[from, to]] : [],
+      ),
+      // A capacitor that is left out for a mistake.
+      ...flat.unsupported.flatMap((x) => (x.leftOut === 'capacitor' ? [x.nodes] : [])),
+    ];
+    for (const [from, to] of capacitors) {
       if (!isSupply(to, transistors)) this.coupled.add(from);
       if (!isSupply(from, transistors)) this.coupled.add(to);
     }
@@ -524,6 +607,9 @@ export class Relations {
     const value = String(element.value);
     const { reads, form, said } = this.read(value, sheet.statedAt.path);
     const { path } = sheet.at;
+    // A second copy of a block has the statement of the first one.
+    if (path === sheet.statedAt.path)
+      this.checkNames(id, { sheet: path, list: 'elements', name: element.name }, [value], path);
     const at: StatementPlace | undefined =
       typeof element.value === 'number' && path === sheet.statedAt.path
         ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
@@ -587,7 +673,7 @@ export class Relations {
         sheet: sheetPath(lv),
         list: 'transistors',
         name: line.name,
-        key,
+        key: said.key ?? key,
       };
       const { written, at: from = lv.path } = said;
       const is = this.is(this.quantity(lv, key), written, from, false);
@@ -613,9 +699,36 @@ export class Relations {
     for (const q of all) {
       if (COORDINATES.includes(q)) continue;
       const id = `d:${path}${q}`;
+      if (q === FINGERS) {
+        const gives = [id, `d:${path}W`];
+        this.laws.push({ id: `t:${id}`, reads: gives, gives });
+        continue;
+      }
       const gives = [id, ...(widthInvariant(q) ? [] : [`d:${path}W`])];
       const point = q === 'gm_id' ? [L, vgs] : [L, vgs, ...others];
       this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });
     }
   }
 }
+
+/** Whether a source is stated to carry its current against the way that the sheet draws it. */
+const isAgainst = (c: NodeCurrent): boolean =>
+  'element' in c && c.element.element.kind === 'I' && Number(c.element.element.value) < 0;
+
+/** A node whose currents all flow one way, with the transistors and the sources that carry them. */
+function oneWayAt(wire: string, currents: readonly NodeCurrent[]): NetlistAbout {
+  const flowing = currents.filter((c) => !eitherWay(c));
+  return {
+    problem: 'one-way',
+    wires: [wire],
+    devices: [...new Set(flowing.map((c) => ('device' in c ? c.device.name : c.terminal)))],
+    way: flowing[0].into > 0 ? 'in' : 'out',
+  };
+}
+
+/** Whether a value to find has a range to search. A range has both of its ends. */
+export const hasRange = ({
+  range,
+}: {
+  readonly range?: { readonly min?: unknown; readonly max?: unknown };
+}): boolean => range?.min !== undefined && range.max !== undefined;

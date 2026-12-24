@@ -2,17 +2,18 @@
 // that is not understood never stops it: the rest of the circuit is there, and the result names what is
 // missing. It needs no size and no process. Pure; zero DOM.
 
-import { GROUND, sidesOf, type Circuit, type Part, type Side } from '@gmid/circuit-drawing';
+import {
+  GROUND,
+  sidesOf,
+  type Circuit,
+  type Part,
+  type Side,
+  type Terminal,
+} from '@gmid/circuit-drawing';
 import { channelInName, spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
 import { spiceCircuit } from './circuit';
-import {
-  connectedParts,
-  heldBySources,
-  outerNodes,
-  setsVoltage,
-  terminalName,
-  type Note,
-} from './connected';
+import { connectedParts, heldBySources, outerNodes, setsVoltage, type Note } from './connected';
+import { boxOf, otherPart, terminalName } from './otherpart';
 import { probesJoined } from './probes';
 import { readSpice } from './read';
 import type {
@@ -49,26 +50,17 @@ export interface PlainNetlist extends Circuit {
   unread: CircuitRemark[];
 }
 
-/** A part that is no MOS transistor and no element. A bipolar transistor is of the type that its `.model`
- *  line states, or else its name. */
-function otherPart(
-  { name, kind, nodes, model, type, ports }: CircuitOther,
+/** The terminals of a part that is no MOS transistor and no element. Those of a call have the names of its
+ *  ports, and `sides` gives the edge that a port stands at. */
+const terminalsOf = (
+  { kind, nodes, ports }: CircuitOther,
   sides?: ReadonlyMap<string, Side>,
-): Part {
-  if (kind === 'D') return { name, kind, between: [nodes[0], nodes[1]] };
-  if (kind === 'Q') {
-    const [c, b, e, s] = nodes;
-    const stated = /npn|pnp/i.exec(type ?? model ?? '')?.[0].toLowerCase();
-    const bipolar = (stated as 'npn' | 'pnp' | undefined) ?? 'bipolar';
-    return { name, kind: bipolar, c, b, e, ...(s === undefined ? {} : { s }) };
-  }
-  const terminals = nodes.map((node, i) => {
-    const own = ports?.[i] ?? terminalName(kind, i);
-    const side = sides?.get(own);
-    return { name: own, node, ...(side ? { side } : {}) };
+): Terminal[] =>
+  nodes.map((node, i) => {
+    const name = ports?.[i] ?? terminalName(kind, i);
+    const side = sides?.get(name);
+    return { name, node, ...(side ? { side } : {}) };
   });
-  return { name, kind: 'box', ...(model === undefined ? {} : { text: model }), terminals };
-}
 
 type Facts = NonNullable<PlainNetlistOptions['facts']>;
 
@@ -121,9 +113,15 @@ function drawnOf(
         kind,
         between: [node(a), node(b)],
       })),
-    ...others.map((o) =>
-      otherPart({ ...o, nodes: o.nodes.map(node) }, o.ports && inside.get(o.model!)),
-    ),
+    ...others.map((o) => {
+      const terminals = terminalsOf(
+        { ...o, nodes: o.nodes.map(node) },
+        o.ports && inside.get(o.model!),
+      );
+      return o.ports
+        ? boxOf(o.name, terminals, o.model)
+        : otherPart(o.name, terminals, o.model, o.type);
+    }),
   ];
   const ports = [...new Set([...outer, ...held.keys()])].filter((k) => k !== '0').map(node);
   return { parts, ports, notes: notes.sort((a, b) => a.line - b.line) };

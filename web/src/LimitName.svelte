@@ -6,13 +6,16 @@
     readonly title: string;
     /** Opens the requirement in the Design tab, where it has a row or a card there. */
     readonly open?: (e: MouseEvent) => void;
+    /** Why there is no answer beyond the end, where that ends the range and no requirement does. */
+    readonly reason?: readonly string[];
   }
 </script>
 
 <script lang="ts">
   // The name of the requirement that ends a range. Pointing at it says what it compares and where it
   // fails first, and a click opens it. A device without a pointer shows no tooltip, so there the first
-  // tap opens these words, and a tap on them opens the requirement.
+  // tap opens these words, and a tap on them opens the requirement. Where no requirement ends the range,
+  // a click opens the reason under the name.
   let { words, side }: { words: LimitWords; side: 'low' | 'high' } = $props();
 
   let isOpen = $state(false);
@@ -24,22 +27,27 @@
   onpointerdown={(e) => {
     if (!root?.contains(e.target as Node | null)) isOpen = false;
   }}
+  onkeydown={(e) => {
+    if (e.key === 'Escape') isOpen = false;
+  }}
 />
 
 <span class="lim {side}" data-limit={side} bind:this={root}
-  >{#if words.open}<button
+  >{#if words.reason || words.open}<button
       type="button"
+      class:why={words.reason}
       title={words.title}
-      aria-expanded={isOpen ? true : undefined}
+      aria-expanded={words.reason || isOpen ? isOpen : undefined}
       onclick={(e) => {
-        if (isTouch()) isOpen = !isOpen;
+        if (words.reason || isTouch()) isOpen = !isOpen;
         else words.open?.(e);
       }}>{words.name}</button
-    >{:else}<span title={words.title}>{words.name}</span>{/if}{#if isOpen}<button
-      type="button"
-      class="tip"
+    >{:else}<span title={words.title}>{words.name}</span>{/if}{#if isOpen && words.reason}<span
+      class="tip reason"
       data-limit-words
-      onclick={words.open}>{words.title}</button
+      >{#each [words.title, ...words.reason] as line, k (k)}<span>{line}</span>{/each}</span
+    >{:else if isOpen}<button type="button" class="tip" data-limit-words onclick={words.open}
+      >{words.title}</button
     >{/if}</span
 >
 
@@ -59,7 +67,12 @@
   .lim button:hover {
     text-decoration: underline;
   }
-  .lim > span {
+  .lim button.why {
+    color: inherit;
+    text-decoration: underline dotted;
+    text-underline-offset: 0.3em;
+  }
+  .lim > span:not(.tip) {
     color: var(--muted);
   }
   .lim .tip {
@@ -75,6 +88,12 @@
     background: var(--bg);
     box-shadow: 0 2px 8px var(--shadow);
     text-align: left;
+  }
+  .lim .reason {
+    max-width: min(26rem, 100vw - 3rem);
+  }
+  .reason > span {
+    display: block;
   }
   .lim.high .tip {
     left: auto;

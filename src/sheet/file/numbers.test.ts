@@ -510,7 +510,7 @@ describe('a part that is not supported', () => {
     expect(withoutNumber(r)).toEqual({
       'a.M3.givens': 'Transistor a.M3 is not calculated, because a.Q1 is not supported.',
       'b.V(x)': 'V(x) in block b is not calculated, because b.Q1 is not supported.',
-      'b.M3.': 'Block b.M3 is not calculated, because a.Q1 is not supported.',
+      'b.M3.givens': 'Transistor b.M3 is not calculated, because a.Q1 is not supported.',
     });
     expect(r.values['V(n1)']).toBeGreaterThan(1);
   });
@@ -570,9 +570,79 @@ describe('a transistor that waits on a voltage that is not found', () => {
       equations: [{ name: 'P1', expr: 'V(vdd)*M1.id' }],
     });
     expect(withoutNumber(r)).toMatchObject({
-      P1: 'P1 is not calculated, because the engine found no solution for V(o).',
-      'M1.givens':
-        'Transistor M1 is not calculated, because the engine found no solution for V(o).',
+      P1: 'P1 is not calculated, because no value was found for V(o).',
+      'M1.givens': 'Transistor M1 is not calculated, because no value was found for V(o).',
     });
+  });
+});
+
+describe('a part whose entry has a mistake', () => {
+  const [empty, ports] = [
+    { kind: 'R', value: '' },
+    { in: 'in', vdd: 'vdd' },
+  ];
+  const RL = { name: 'RL', ...empty, between: ['o', 'gnd'] };
+  /** Two copies of a stage with a load of its own each. */
+  const twice = (second: object = {}, elements: object[] = []): object => ({
+    imposed: { vdd: 1.8, in: 0.6 },
+    blocks: [
+      { name: 'a', ref: 'cell', ports: { ...ports, o: 'o1' } },
+      { name: 'b', placed: 'a', ports: { ...ports, o: 'o2' } },
+    ],
+    elements: [
+      { name: 'R1', kind: 'R', between: ['vdd', 'o1'], value: 1e4 },
+      { name: 'R2', kind: 'R', between: ['vdd', 'o2'], value: 2e4, ...second },
+    ],
+    sheets: [
+      sheet('cell', {
+        ports: ['in', 'o', 'vdd'],
+        transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'in', L: 1e-6, W: 1e-5 }],
+        elements,
+      }),
+    ],
+  });
+  const read = (data: object) => {
+    const file = { formatVersion: 3, title: 't', ports: [], ...data };
+    const { lines, findings } = readSheet(file);
+    expect(findings).toHaveLength(1);
+    return { lines: lines!, message: findings[0].message };
+  };
+  const broken = (data: object): SheetResult =>
+    evaluateLines(read(data).lines, undefined, (name) => TABLES[name]);
+  const reason = 'the statements of the sheet do not determine one design.';
+  const withheld = (path: string): Record<string, string> => ({
+    [`${path}.M1.givens`]: `Transistor ${path}.M1 is not calculated, because ${reason}`,
+    [`${path}.M1.region`]: `region in block ${path}.M1 is not calculated, because ${reason}`,
+  });
+  const noVoltage = (node: string) => ({
+    [`V(${node})`]: `V(${node}) is not calculated, because ${reason}`,
+  });
+
+  it('withholds only the copy of a block that it is connected to', () => {
+    const [r, whole] = [broken(twice({ value: '' })), calculated(twice())];
+    expect(withoutNumber(r)).toEqual({ ...noVoltage('o2'), ...withheld('b') });
+    expect(r.values['V(o1)']).toBeCloseTo(whole.values['V(o1)'], 9);
+    expectSame([r, 'a.M1'], [whole, 'a.M1']);
+  });
+
+  it('withholds what depends on it in each copy of its block', () => {
+    const r = broken(twice({}, [RL]));
+    expect(withoutNumber(r)).toEqual({
+      ...{ ...noVoltage('o1'), ...withheld('a') },
+      ...{ ...noVoltage('o2'), ...withheld('b') },
+    });
+  });
+
+  it('changes nothing from the test bench of a block, which the sheet around it does not see', () => {
+    const r = broken(twice({}, [{ ...RL, testbench: true }]));
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(withoutNumber(r)).toEqual({});
+    expect(r.values).toEqual(calculated(twice()).values);
+  });
+
+  it('is named in a comment of the netlist, which leaves it out', () => {
+    const data = twice({ value: '' });
+    const text = spiceText(sizedNetlist(read(data).lines, broken(data)));
+    expect(text).toContain('* R2 has a mistake, so this netlist leaves it out.\n');
   });
 });

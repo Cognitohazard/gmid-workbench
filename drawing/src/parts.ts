@@ -5,9 +5,17 @@
 /** The reference node. */
 export const GROUND = 'gnd';
 
-/** A MOS transistor on its four nodes. It is n-channel, p-channel, or `mos` where nothing tells which. */
-export interface Transistor {
+/** What stands beside a part. */
+interface Named {
   readonly name: string;
+  /** What stands in place of the name, such as `load current`. */
+  readonly label?: string;
+  /** The most letters of a value that a screen writes under the name. The drawing keeps this room free. */
+  readonly room?: number;
+}
+
+/** A MOS transistor on its four nodes. It is n-channel, p-channel, or `mos` where nothing tells which. */
+export interface Transistor extends Named {
   readonly kind: 'n' | 'p' | 'mos';
   readonly d: string;
   readonly g: string;
@@ -17,8 +25,7 @@ export interface Transistor {
 
 /** A bipolar transistor on its collector, base and emitter, and on its substrate where that is a node of
  *  its own. It is `bipolar` where nothing tells which type it is. */
-export interface Bipolar {
-  readonly name: string;
+export interface Bipolar extends Named {
   readonly kind: 'npn' | 'pnp' | 'bipolar';
   readonly c: string;
   readonly b: string;
@@ -29,8 +36,7 @@ export interface Bipolar {
 /** A part between two nodes, in the order of a SPICE line. The current of a current source flows inside it
  *  from the first node to the second. The first node of a voltage source is the positive one, and the
  *  first node of a diode is its anode. */
-export interface Component {
-  readonly name: string;
+export interface Component extends Named {
   readonly kind: 'R' | 'L' | 'C' | 'D' | 'I' | 'V';
   readonly between: readonly [string, string];
 }
@@ -72,6 +78,9 @@ export interface Circuit {
   readonly parts: readonly Part[];
   /** The nodes that something outside connects to. */
   readonly ports: readonly string[];
+  /** The most letters of a value that a screen writes after the name of a node, for each port that has one.
+   *  The drawing keeps this room free. */
+  readonly rooms?: Readonly<Record<string, number>>;
 }
 
 /**

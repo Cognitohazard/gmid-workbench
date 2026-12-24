@@ -184,8 +184,8 @@ test('the circuit is drawn, with the transistors of the model in hand lit and an
     'XR1 out vss vss sky130_fd_pr__res_high_po_0p35 L=10',
     ...UNKNOWN.slice(4),
   ]);
-  const open = drawing(page).locator('[data-is-untyped]');
-  const lit = drawing(page).locator('[data-lit]');
+  const open = drawing(page).locator('[data-is-open]');
+  const lit = drawing(page).locator('[data-is-lit]');
   /** The arrow of a transistor, which stands only where its type is known. */
   const arrow = (part: string): Locator => drawn(page, part).locator('path[fill="currentColor"]');
   await expect(open).toHaveText(['M3']);
@@ -193,7 +193,7 @@ test('the circuit is drawn, with the transistors of the model in hand lit and an
   await expect(arrow('M3')).toHaveCount(0);
   await model(page, 'pch').hover();
   await expect(lit).toHaveCount(1);
-  await expect(lit).toHaveAttribute('data-lit', 'M2');
+  await expect(lit).toHaveAttribute('data-part', 'M2');
   await page.screenshot({ path: `${SCREENS}/netlist-import-drawing.png` });
 
   // The answer adds the arrow, and every part stays where it is.
@@ -249,9 +249,9 @@ test('a circuit inside a large netlist is a box that opens, and the path leads b
   const box = drawing(page).getByRole('button', { name: 'open X2, circuit chain' });
   await expect(path).toContainText('driver');
   // A box is blue and lights up for a transistor inside it.
-  await expect(drawing(page).locator('[data-is-untyped]')).toHaveCount(2);
+  await expect(drawing(page).locator('[data-is-open]')).toHaveCount(2);
   await model(page, 'power_sw').hover();
-  await expect(drawing(page).locator('[data-lit]')).toHaveCount(2);
+  await expect(drawing(page).locator('[data-is-lit]')).toHaveCount(2);
   await page.screenshot({ path: `${SCREENS}/netlist-import-boxes.png` });
 
   // The smallest letters are 9 px high.
@@ -266,11 +266,11 @@ test('a circuit inside a large netlist is a box that opens, and the path leads b
   expect(Math.min(...letters)).toBeGreaterThanOrEqual(8.99);
 
   await box.click();
-  await expect(drawn(page, 'MN7')).toHaveAttribute('data-is-untyped', '');
+  await expect(drawn(page, 'MN7')).toHaveAttribute('data-is-open', '');
   await expect(path).toHaveText(/driver\s*›\s*X2 chain/);
   await expect(path.getByRole('button', { name: 'driver' })).toBeFocused();
   await model(page, 'power_sw').hover();
-  await expect(drawing(page).locator('[data-lit]')).toHaveAttribute('data-lit', 'MN7');
+  await expect(drawing(page).locator('[data-is-lit]')).toHaveAttribute('data-part', 'MN7');
 
   // The same from the keyboard.
   await path.getByRole('button', { name: 'driver' }).press('Enter');
@@ -294,7 +294,9 @@ test('a netlist of more than 100 transistors shows its text first', async ({ pag
   // The page answers while the circuit is drawn.
   await model(page, 'power_sw').locator('select').selectOption({ label: 'nmos_demo' });
   await expect(drawn(page, 'MN50')).toBeVisible({ timeout: 30_000 });
-  const pane = await drawing(page).evaluate((e) => e.scrollWidth - e.clientWidth);
+  const pane = await drawing(page)
+    .locator('[data-schematic]')
+    .evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(pane, 'the drawing scrolls inside its pane').toBeGreaterThan(0);
   const over = await screen(page).evaluate((e) => e.scrollWidth - e.clientWidth);
   expect(over).toBeLessThanOrEqual(0);
@@ -415,6 +417,36 @@ test('the notes on a netlist are in Details, and a new sheet in the panel drops 
   const notes = sheet(page).locator('[data-netlist-notes]');
   await expect(notes).toContainText('amp.sp');
   await expect(notes).toContainText('No node is at ground, so the sheet takes vss as 0 V.');
+});
+
+test('a netlist with other fingers than the tables says so over the transistors', async ({
+  page,
+}) => {
+  await loadProcess(page);
+  const line = sheet(page).locator('[data-other-fingers]');
+  const amplifier = (nf: number): string[] => [
+    '.subckt amp in out vdd',
+    `XM1 out in 0 0 ${N} L=0.5 W=20 nf=${nf}`,
+    'R1 vdd out 10k',
+    '.ends',
+  ];
+  await openNetlist(page, 'wide.sp', amplifier(1));
+  await line.locator('summary').click();
+  await expect(line).toHaveText(
+    new RegExp(
+      `^\\s*! Fingers differ from the netlist: ${N}\\s+20\\sµm in the netlist, 500\\snm in its tables\\. ` +
+        'Load tables for fingers of 20\\sµm, or draw fingers of about 500\\snm\\.\\s*$',
+    ),
+  );
+  await page.screenshot({ path: `${SCREENS}/netlist-import-fingers.png` });
+  await page.setViewportSize({ width: 400, height: 800 });
+  await line.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SCREENS}/netlist-import-fingers-400.png` });
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await openNetlist(page, 'same.sp', amplifier(40));
+  await expect(sheet(page).locator('.shead')).toContainText('amp');
+  await expect(line).toHaveCount(0);
 });
 
 test('text can be pasted, and a file without a circuit says why', async ({ page }) => {

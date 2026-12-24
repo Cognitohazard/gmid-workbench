@@ -9,11 +9,12 @@ import {
   type RunOptions,
   type SheetDoc,
   type SheetRefIndex,
+  type SheetVar,
 } from '../sheet';
-import { middle, placeFor, searchedIn, type SearchedRange } from './places';
+import { middle, placeFor, searchedIn, type SearchedRange, type Steps } from './places';
 import { Readings } from './readings';
 import type { Limit, NoValue } from './result';
-import { ChoiceSearch, type End, type Way } from './step';
+import { ChoiceSearch, type End, type Reach, type Way } from './step';
 
 /** A sheet and the points it is checked at, as runConditions takes them. */
 export type SheetAsked = [
@@ -78,12 +79,23 @@ export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange
   if (!p || !place) return { name };
   if ('why' in place) return { name, none: place };
   const { steps } = place;
-  const { value } = steps;
   const searched = searchedIn(place);
   const readings = new Readings(probe, { [name]: middle(steps) });
+  return { name, searched, ...rangeAround(p, readings, steps) };
+}
+
+/** The values around the present one of `p` at which every hard requirement passes, or why there are
+ *  none. */
+export function rangeAround(
+  { name, value: here }: Pick<SheetVar, 'name' | 'value'>,
+  readings: Readings,
+  steps: Steps,
+  reach?: Reach,
+): Pick<FeasibleRange, 'ends' | 'none'> {
+  const { at, value } = steps;
   const search = new ChoiceSearch(name, 'min', readings, steps, {});
-  const got = search.around(steps.at(p.value));
-  if ('why' in got) return { name, searched, none: got };
+  const got = search.around(at(here), reach);
+  if ('why' in got) return { none: got };
   const end = ({ at, by, fails, again }: End, way: Way): RangeEnd => ({
     at: value(at),
     ...(by ? { by: search.limit(by, at, way) } : {}),
@@ -91,5 +103,5 @@ export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange
     ...(again === undefined ? {} : { again: value(again) }),
   });
   const [[lo, hi]] = got;
-  return { name, searched, ends: [end(lo, -1), end(hi, 1)] };
+  return { ends: [end(lo, -1), end(hi, 1)] };
 }

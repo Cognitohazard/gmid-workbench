@@ -540,9 +540,10 @@ and at every condition.
 The margin of a saturation check is the [headroom](terms.md#headroom) of the transistor, in volts.
 `headroomOf` reads it from a result for each transistor that must be in saturation, blocks included,
 with the least headroom first. Each entry gives the headroom at the design point (`here`), and the
-least headroom over the design point and the range ends with its place (`worst`). `headroomOfRuns`
-does the same over several conditions. A transistor in triode and a diode-connected transistor are
-not in the list.
+least headroom over the design point and the range ends with its place (`worst`). A point counts where
+the saturation check has a number, also where a different requirement has none. `without` lists the
+points where the headroom is not known. `headroomOfRuns` does the same over several conditions. A
+transistor in triode and a diode-connected transistor are not in the list.
 
 Sometimes the check fails, or gives no number, on a sheet that states no region. The result then says
 that saturation is the default, and names the key that changes it. So a sheet that omits `region`
@@ -741,7 +742,8 @@ table (`sheet-node-capacitance`).
 
 - The sheet has no circuit, or it has no node of that name.
 - The node is ground, which has no capacitance of its own.
-- A part that is not supported is on the node, or a transistor there is not calculated.
+- A part that is not supported, or that has a mistake in its entry, is on the node.
+- A transistor on the node is not calculated.
 - A table lacks `cgg`, `cdd`, `css`, `cgd` or `cgs`, and the sum reads that column. A node with gates alone
   needs `cgg` only.
 
@@ -1280,6 +1282,33 @@ These blocks stay sheets of their own, and every check in them is reported:
 - One of its givens reads a quantity of its own table or transistor, such as `T`, `UT`, `w` or `gm`.
 - The parent does not set one of its params, and that param has no number of its own.
 
+### The finger width
+
+A transistor is drawn as a number of equal fingers, and the tool sizes it on a table of a transistor
+with fingers of that width. A device can have tables of several finger widths (see
+[Several finger widths](mostab-format.md#several-finger-widths)). The rules are the same for each
+transistor:
+
+- Where all the tables of its device have one finger width, the transistor reads those.
+- Where there are several, the finger width of the transistor selects one of them. A transistor without
+  one is not sized, and the message names the finger widths that are loaded. The same holds for a finger
+  width that is not loaded.
+
+The tool never reads the table of a near finger width, and it calculates nothing between two of them.
+So a sweep of a finger width takes the loaded ones only, and a finger width has no sensitivity.
+
+Two warnings are about the fingers. The first one is about transistors that are narrower than one
+finger of their table, because the table then describes wider transistors. For each table it names
+three of them at most and counts the rest. The second one names two transistors that are drawn to match
+and have different finger widths. The ratio of their currents is then not the ratio of their widths.
+
+A sheet that you make from a SPICE netlist takes the finger width of the tables that describe the
+transistor. For example, `W=8u nf=2` has fingers of 4 µm. The sheet gets the nearest finger width of
+the loaded tables, if it is within 20 % of 4 µm. It also gets it if no other number of fingers is
+nearer to it: one finger of 1.4 µm is read on tables for 1 µm. In all other cases, the sheet states no
+finger width, and a warning names the model with both widths. Without tables, the sheet gets the finger
+width of the netlist.
+
 ### Naming a block's device
 
 A block's `device` is looked up when the sheet is evaluated, by whoever evaluates it, and the two
@@ -1312,9 +1341,11 @@ README's *Scripting the core*).
 Any other string — a free key such as `"pmos"` that runs from a script — names nothing the app
 knows. A block whose device is not loaded, has no table at the condition the design is sized at, has
 two tables that claim that condition, or has tables that do not sweep the same axes, is not
-sized: the engine sizes the rest of the design, withholds that block and everything that reads
-it, and says in the verdict which device it is, the blocks sized on it and the one fix (load its
-table, remove one of the two tables, or load tables that sweep the same axes) — the same verdict
+sized. Neither is one without a finger width whose device has tables of several
+([The finger width](#the-finger-width)). The engine sizes the rest of the design, withholds that
+block and everything that reads it, and says in the verdict which device it is, the blocks sized on it
+and the one fix (load its table, remove one of the two tables, or load tables that sweep the same
+axes) — the same verdict
 `runSheet` gives with the projecting resolver. Where a table is missing, the app leads with the
 device to load and the blocks sized on it, and runs the sheet again once that table is loaded. A
 condition the design is only checked at is not run at all while one of its devices gives no table
@@ -1942,24 +1973,26 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
   declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
   micrometres and `m`, and the header says why;
-- each transistor as `m` copies in parallel, each near the width its table was characterized at
-  (`# W:`). The table scales its values by width as such copies do, and a single wide device does
-  not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
-  `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
+- each transistor as `m` copies in parallel, and each copy is one finger. Its width is near the
+  finger width of the table ([The finger width](#the-finger-width)). The table scales its values by
+  width as such copies do, and a single wide device does not: on sky130 one 10 µm finger carries up
+  to 1.8 times the current that the 1 µm table predicts.
+  `m` is the sized width over the finger width, rounded to the nearest whole number and at least 1,
   and each copy is the sized width over `m`, so the total is the sized width. Where the table gives
   a smallest width (`min_width`), `m` is never so large that a copy is below it. A header line
   states this rule;
 - matched transistors with copies of one width, because two transistors carry currents in the ratio
-  of their widths only where their copies are equally wide. Transistors of one model and one length
-  match when they share a gate node or have the same width. Their `m` are chosen together: the
-  copies are as equal as the sized widths allow, and still near the table width. In a mirror with a
-  whole ratio, such as 1 to 4, the copies are exactly equal. Where the copies of matched transistors
-  still differ by more than 1 %, a header line names the transistors and the widths of their copies;
+  of their widths only where their copies are equally wide. Transistors of one model, one length and
+  one finger width match when they share a gate node or have the same width. Their `m` are chosen
+  together, so the copies are as equal as the sized widths allow, and still near the finger width.
+  In a mirror with a whole ratio, such as 1 to 4, the copies are exactly equal. Where the copies of
+  matched transistors still differ by more than 1 %, a header line names the transistors and the
+  widths of their copies;
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - a comment for each part that is not supported, with its name and its nodes, because the netlist
-  leaves the part out;
+  leaves the part out. A part with a mistake in its entry has a comment with its name;
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
   AC: the port it names sits at its own voltage plus or minus a gain of 1000 times the node's
   departure from its voltage, read through a 1 TH inductor and a 1 TF capacitor. The sign follows from

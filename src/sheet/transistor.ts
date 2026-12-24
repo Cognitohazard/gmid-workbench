@@ -14,14 +14,17 @@ import {
   engineNameReason,
   passthroughKeys,
   passthroughName,
+  FINGERS,
+  fingersIn,
 } from '../namespace';
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
-import { lookup, reportsDerived, storedKeys } from '../lookup';
+import { beyondHeld, lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
-import { inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
+import { fingerWidthOf } from '../finger';
+import { fingerOn, inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
 import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
@@ -177,7 +180,7 @@ export type Stated = (quantity: string) => number | undefined;
 function biased(
   line: TransistorLine,
   table: DeviceTable,
-  { states, stated, bySimplification = false }: BiasInput,
+  { states, stated, bySimplification = false, isUnwired = false }: BiasInput,
   lacking: AxisGap[],
   outside: OutsideTable[],
 ): Biased | Refusal {
@@ -250,6 +253,9 @@ function biased(
       // beyond the table.
       slice(axis, ends(live.values), v);
       outside.push(...pastTable(t, axis, v));
+    } else if (isUnwired && line.nodes) {
+      // The nodes give this voltage, so a default is a guess.
+      needs.push({ axis, ...heldOn(t, axis) });
     } else if (live) {
       // Undeclared, but the table has this axis live. An axis the namespace gives a safe default
       // (vsb = 0, body-grounded) takes it — but ONLY when the table characterizes that point: if
@@ -302,6 +308,19 @@ function pastTable(table: DeviceTable, axis: string, v: number | undefined): Out
   ];
 }
 
+/** The read beyond the table that a transistor makes where no voltage gives its gm/ID or its V* at its
+ *  length, or none. */
+function pastInversion(
+  table: DeviceTable,
+  L: number,
+  { states, stated }: Pick<TransistorInput, 'states' | 'stated'>,
+): OutsideTable[] {
+  const quantity = (['gm_id', 'vstar'] as const).find((k) => states.has(k));
+  const asked = quantity && stated(quantity);
+  const held = asked === undefined ? undefined : beyondHeld(table, quantity!, L, asked);
+  return held ? [{ device: OWN_DEVICE, quantity: quantity!, asked: asked!, held, L }] : [];
+}
+
 const unreadGiven = (given: string): Refusal => ({
   error: `given ${given} did not resolve to a finite number`,
   given,
@@ -339,7 +358,7 @@ export interface RegionPoint {
 }
 
 /** What sets the voltages of a transistor beside its line. */
-type BiasInput = Pick<TransistorInput, 'states' | 'stated' | 'bySimplification'>;
+type BiasInput = Pick<TransistorInput, 'states' | 'stated' | 'bySimplification' | 'isUnwired'>;
 
 /** What a transistor is calculated from beside its line. */
 export interface TransistorInput {
@@ -352,6 +371,8 @@ export interface TransistorInput {
   /** The device is read on its diode diagonal because a declared simplification says so, not
    *  because it is diode-connected. */
   readonly bySimplification?: boolean;
+  /** Validation refuses the wiring of the sheet file, so its nodes give the transistor no voltage. */
+  readonly isUnwired?: boolean;
   /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
   readonly unresolved?: SizingReport['unresolved'];
   /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
@@ -446,7 +467,13 @@ function readOn(
     return refuse({
       error: `sizing failed: ${m}`,
       ...(e instanceof SizingQuantityError
-        ? { notPositive: { quantity: e.quantity, value: e.value } }
+        ? {
+            notPositive: {
+              quantity: e.quantity,
+              value: e.value,
+              ...(e.isGiven ? { isGiven: true as const } : {}),
+            },
+          }
         : {}),
     });
   }
@@ -499,7 +526,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ok: true,
     W: res.W,
     L: at.L,
-    W0: res.quantities.w0,
+    Wf: fingerWidthOf(at.table),
     vgs: res.vgs,
     id: res.id,
     gmIds: [res.floor, res.ceiling],
@@ -507,24 +534,27 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
+    ...(res.partFinger ? { partFinger: table.id.device } : {}),
     ...(passthrough.length ? { passthrough } : {}),
     ...reportOn(table, at, res.readerNotes.length > 0),
   };
   // The notes about fallback forms are a fact about the table, like `noise`, so they are carried
   // beside it on the report, once per device rather than once per warning list. So are the readout
   // figures it could not compute, which a sheet reads only where it names them. A width that is too
-  // small fails the check that the engine adds.
+  // small fails the check that the engine adds. A run names every transistor below one finger once.
   const fellBack = new Set([
     ...res.fallbacks.map(fallbackMessage),
     ...res.unavailable,
     ...(res.tooNarrow ? [res.tooNarrow] : []),
+    ...(res.partFinger ? [res.partFinger] : []),
     ...res.readerNotes.map((n) => n.note),
   ]);
   return {
     report,
     quantities: {
       ...quantities,
-      ...lengthOf(line, at.L),
+      ...placeRead(line, at, stated),
+      ...fingersOf(line, table, res.W),
       ceiling: res.ceiling,
       feasible: res.feasible ? 1 : 0,
     },
@@ -544,9 +574,26 @@ const regionPoint = (
   vdsat: quantities.vdsat,
 });
 
-/** The length of a transistor as a quantity of it, where a sheet reads it by the name `L`. */
-const lengthOf = (line: TransistorLine, L: number): Record<string, number> =>
-  isQuantity(line, 'L') ? { L } : {};
+/** The length and the drain and body voltages that a transistor is read at, as quantities of it. The
+ *  sizing gives none of them back, because they are what it starts from. Only a sheet file has a name
+ *  for them, such as `M1.vds`. */
+function placeRead(
+  line: TransistorLine,
+  { L, bias }: { readonly L: number; readonly bias: Biased['bias'] },
+  stated: Stated,
+): Record<string, number> {
+  if (!inNamesOfSheet(line)) return {};
+  // A transistor connected as a diode has its drain voltage from the folded table.
+  const vds = line.diode === true ? undefined : stated('vds');
+  const vsb = stated('vsb') ?? bias.vsb;
+  return { L, ...(vds === undefined ? {} : { vds }), ...(vsb === undefined ? {} : { vsb }) };
+}
+
+/** The number of fingers of a transistor as a quantity of it, where a sheet reads it. */
+const fingersOf = (line: TransistorLine, table: DeviceTable, W: number): Record<string, number> => {
+  const Wf = isQuantity(line, FINGERS) ? fingerOn(line, table) : undefined;
+  return Wf === undefined ? {} : { [FINGERS]: fingersIn(W, Wf) };
+};
 
 /** What the report of a sized transistor says about its table, which owes notes to its readers where
  *  `noted` is set, and about its bias point. */
@@ -580,10 +627,25 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
   for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
-  Object.assign(quantities, { W, w0: W0, vgs, id: 0, ...lengthOf(line, at.L) });
+  Object.assign(quantities, {
+    W,
+    w0: W0,
+    vgs,
+    id: 0,
+    ...placeRead(line, at, stated),
+    ...fingersOf(line, table, W),
+  });
   const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
   if (perturbed) quantities[perturbed.key] *= perturbed.factor;
-  const sized = { ok: true, W, L: at.L, W0, vgs, id: 0, ...(perturbed ? { perturbed } : {}) };
+  const sized = {
+    ok: true,
+    W,
+    L: at.L,
+    Wf: fingerWidthOf(table),
+    vgs,
+    id: 0,
+    ...(perturbed ? { perturbed } : {}),
+  };
   return {
     report: { ...sized, ...reportOn(table, at, readerNotes(table).length > 0) },
     point: {},
@@ -620,6 +682,7 @@ function placed(
   const outside = [
     ...pastTable(table, 'l', L),
     ...pastTable(table, 'vgs', input.states.has('vgs') ? input.stated('vgs') : undefined),
+    ...(inNamesOfSheet(line) ? pastInversion(table, L, input) : []),
   ];
   const at = biased(line, table, input, lacking, outside);
   return 'error' in at ? at : { ...at, L };
@@ -688,7 +751,7 @@ export function operatingPoint(
     point: regionPoint(line, input, read),
     quantities: {
       ...Object.fromEntries(Object.entries(quantities).filter(([k]) => widthInvariant(k))),
-      ...lengthOf(line, read.at.L),
+      ...placeRead(line, read.at, input.stated),
       ceiling,
       feasible: feasible ? 1 : 0,
     },
@@ -760,7 +823,8 @@ export function tableNames(
     ...namesGiven(table),
     ...selector,
     ...(folded ? ['vds'] : []),
-    ...Object.keys(lengthOf(line, NaN)),
+    ...(inNamesOfSheet(line) ? ['L', 'vds', 'vsb'] : []),
+    ...Object.keys(fingersOf(line, table, NaN)),
   ]);
   const columns = new Map<string, string | undefined>();
   const notes: QAWarning[] = [];

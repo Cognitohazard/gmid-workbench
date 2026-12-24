@@ -13,8 +13,11 @@ import {
   processOf,
   type ChannelLookup,
 } from './polarity';
+import { isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANTS } from '../constants';
+import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf } from '../expr';
+import { fewNames } from '../units';
 import {
   MAX_BLOCK_DEPTH,
   outsideIn,
@@ -33,6 +36,8 @@ import {
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
+  OWN_DEVICE,
+  devicesIn,
 } from './types';
 import {
   assumedLevelRefusal,
@@ -42,10 +47,12 @@ import {
 } from './coverage';
 import { openCapacitances } from './capacitance';
 import { countedIn } from './count';
-import { searchSets, type CircuitGraph } from './structure';
+import { givenBy, searchSets, treeOf, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
+  asStated,
+  withPointsRead,
   withSearches,
   withTableSelectors,
   type Asked,
@@ -53,6 +60,9 @@ import {
   type Declaration,
   type DeviceResolver,
 } from './circuit';
+import { deviceFor, devicesOf, tablesAsked, type OnDevice } from './devices';
+import { fingerChoices, withFingers } from './fingers';
+import { flatCircuit } from './flat';
 import { withItems } from './report';
 import {
   readingSolved,
@@ -82,9 +92,10 @@ import {
 import {
   asLines,
   belowOf,
+  fingerOn,
   formatOf,
   isLine,
-  isUnsupported,
+  unsupportedPart,
   membersOf,
   placeOf,
   type LinedSheet,
@@ -93,9 +104,10 @@ import {
 import { formatProblems } from './nodes';
 import { openedSheet } from './resolve';
 import { rangesOfTree } from './ranges';
-import { expressionProblem } from './units';
+import { expressionProblem, unitOfRelation } from './units';
 import { repeatedStatements, unwalkedReport } from './wiring';
 import type {
+  TreeSizings,
   SheetBlockReport,
   SheetDoc,
   RangePoint,
@@ -111,7 +123,6 @@ import {
   unknownOf,
   tolAt,
   relationSides,
-  sidesUnit,
   tolOf,
   type Solution,
   calculationOf,
@@ -121,20 +132,54 @@ import {
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
-/** A resolver as bindDeclaredPolarity reads it: a binding's type is its table's. */
+/** A resolver as bindDeclaredPolarity reads it: a binding's type is its table's, of any finger
+ *  width. */
 export const channelLookup = (
   resolve: DeviceResolver | undefined,
   table: DeviceTable | undefined,
-): ChannelLookup => ({
-  ...(resolve?.byPolarity && table
-    ? {
-        byPolarity: (p: 'n' | 'p') => resolve.byPolarity!(p, processOf(table)),
-        process: processOf(table),
-      }
-    : {}),
-  ...(resolve?.nameOf ? { nameOf: resolve.nameOf } : {}),
-  polarityOf: (b) => resolve?.(b)?.meta.polarity?.device,
-});
+): ChannelLookup => {
+  const process = table ? processOf(table) : resolve?.own?.process;
+  return {
+    ...(resolve?.byPolarity && process !== undefined
+      ? { byPolarity: (p: 'n' | 'p') => resolve.byPolarity!(p, process), process }
+      : {}),
+    ...(resolve?.nameOf ? { nameOf: resolve.nameOf } : {}),
+    polarityOf: (b) => {
+      const [finger] = resolve?.fingers?.(b) ?? [];
+      return resolve?.(b, finger)?.meta.polarity?.device;
+    },
+  };
+};
+
+/** The sheet as its transistors read the tables of a call: each with its finger width as a number, and
+ *  each block that declares a channel type bound to the loaded device of that type. */
+export const boundTo = (
+  sheet: LinedSheet,
+  table: DeviceTable | undefined,
+  resolve: DeviceResolver | undefined,
+): ReturnType<typeof bindDeclaredPolarity> =>
+  bindDeclaredPolarity(
+    withFingers(sheet),
+    table?.meta.polarity?.device ?? resolve?.own?.channel,
+    channelLookup(resolve, table),
+  );
+
+/** The finger widths [m] that the choice `name` of a sheet can select a table by, the narrowest first:
+ *  each one that is loaded for a device of the sheet. Undefined where it is not a finger width. */
+export function loadedFingers(
+  doc: SheetDoc | LinedSheet,
+  name: string,
+  table: DeviceTable | undefined,
+  resolve: DeviceResolver | undefined,
+): number[] | undefined {
+  const sheet = asLines(doc);
+  if (!fingerChoices(sheet).has(name)) return undefined;
+  const own = table && fingerWidthOf(table);
+  const loaded = tablesAsked(boundTo(sheet, table, resolve).doc).flatMap(
+    ({ device }) => resolve?.fingers?.(device) ?? (device === undefined ? (own ?? []) : []),
+  );
+  return [...new Set(loaded)].sort((a, b) => a - b);
+}
 
 /** A check passing by a smaller relative margin than this reads as a near-miss (amber): the
  *  default of Settings.nearMiss, 5% of the bound. */
@@ -150,21 +195,20 @@ export const AMBER_BAND = DEFAULT_SETTINGS.nearMiss;
  * its parent's; a block whose device does not resolve, or whose document is missing or in a format
  * this engine does not read, is refused by the evaluation and has nothing to compare.
  */
-export function inheritedPolarityWarnings(
+function inheritedPolarityWarnings(
   doc: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice?: DeviceResolver,
 ): QAWarning[] {
   // Read on the lines the engine evaluates: a block bound or withheld by its declared type is
   // not sized on its parent's table (bindDeclaredPolarity).
-  const own = table?.meta.polarity?.device;
-  const bound = bindDeclaredPolarity(doc, own, channelLookup(resolveDevice, table)).doc;
-  return polarityMismatches(bound, table, resolveDevice, 0);
+  const bound = boundTo(doc, table, resolveDevice).doc;
+  return polarityMismatches(bound, { table }, resolveDevice, 0);
 }
 
 function polarityMismatches(
   doc: LinedSheet,
-  table: DeviceTable | undefined,
+  around: OnDevice,
   resolveDevice: DeviceResolver | undefined,
   depth: number,
 ): QAWarning[] {
@@ -176,16 +220,14 @@ function polarityMismatches(
     if (!child || (!isLine(child) && formatOf(child) === 'unknown') || seen.has(block.name))
       continue;
     seen.add(block.name);
-    let childTable = table;
-    if (block.device !== undefined) {
-      childTable = resolveDevice?.(block.device);
-      if (childTable === undefined) continue;
-    } else if (!block.channel) {
-      const mismatch = inheritedPolarityMismatch(block.name, placeOf(child).line, table);
+    const on = deviceFor(block, around, resolveDevice);
+    if (on.without) continue;
+    if (block.device === undefined) {
+      const mismatch = inheritedPolarityMismatch(block.name, placeOf(child).line, on.table);
       if (mismatch) out.push(mismatch);
     }
     if (isLine(child)) continue;
-    for (const w of polarityMismatches(child, childTable, resolveDevice, depth + 1))
+    for (const w of polarityMismatches(child, on, resolveDevice, depth + 1))
       out.push(prefixBlockWarning(block.name, w));
   }
   return out;
@@ -197,7 +239,7 @@ function polarityMismatches(
  * The design is still evaluated, because the tables are valid, and the warning names the block and
  * its fix. A table that declares no process (`# pdk:`) is compared with nothing.
  */
-export function mixedProcessWarnings(
+function mixedProcessWarnings(
   doc: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice?: DeviceResolver,
@@ -229,6 +271,87 @@ export function mixedProcessWarnings(
   walk(doc, '', 0);
   return out;
 }
+
+/** One warning for each two transistors that are drawn to match and have different finger widths. The
+ *  current of a transistor for each metre of its width depends on its finger width, so the ratio of
+ *  their widths does not give the ratio of their currents. */
+function unequalFingerWarnings(
+  doc: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice?: DeviceResolver,
+): QAWarning[] {
+  const sheet = boundTo(doc, table, resolveDevice).doc;
+  const on = devicesOf(sheet, { table }, resolveDevice);
+  const placed = flatCircuit(treeOf(sheet).levels.values()).devices.flatMap((d) => {
+    const read = on.get(d.name)?.table;
+    const polarity = d.line.polarity ?? read?.meta.polarity?.device ?? 'n';
+    const finger = fingerOn(d.line, read);
+    return read && finger !== undefined
+      ? d.wires.map((nodes) => ({ name: d.name, device: read.id.device, finger, polarity, nodes }))
+      : [];
+  });
+  const matches = matchesOf(
+    placed,
+    (node) => isSupply(node, placed),
+    (a, b) => (placed[a].device === placed[b].device ? 1 : undefined),
+  );
+  const said = matches.flatMap(({ a, b }): [string, QAWarning][] => {
+    const [x, y] = [placed[a], placed[b]];
+    if (isSameFinger(x.finger, y.finger)) return [];
+    const message =
+      `${x.name} and ${y.name} are drawn to match, and their finger widths are ` +
+      `${fingerText(x.finger)} and ${fingerText(y.finger)}. So the ratio of their currents is not ` +
+      `the ratio of their widths. Give both the same finger width.`;
+    return [
+      [message, { rule: 'sheet-finger-width', severity: 'warning', message, location: y.name }],
+    ];
+  });
+  return [...new Map(said).values()];
+}
+
+/** One warning for each table that some transistors are narrower than one finger of, which names a few of
+ *  them. A sheet of a format without a key for a finger width is only asked for a table. */
+function partFingerWarnings(doc: LinedSheet, res: TreeSizings): QAWarning[] {
+  const found = new Map<string, { table: string; finger: number; on: string[] }>();
+  const parts = devicesIn(res, ({ partFinger: table, Wf: finger }, on) =>
+    table !== undefined && finger !== undefined ? [{ table, finger, on }] : [],
+  );
+  for (const { table, finger, on } of parts) {
+    const id = `${table} ${finger}`;
+    const known = found.get(id) ?? { table, finger, on: [] };
+    found.set(id, known);
+    known.on.push(on);
+  }
+  return [...found.values()].map(({ table, finger, on }) => {
+    const [is, a, it] =
+      on.length > 1 ? ['are', 'wider transistors', 'them'] : ['is', 'a wider transistor', 'it'];
+    const fix = doc.fromFile
+      ? `Give ${it} a narrower finger, or load a table for one.`
+      : 'Load a table with a narrower finger.';
+    // What the sheet itself sizes comes first, before its blocks.
+    const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
+    return {
+      rule: 'sheet-finger-width',
+      severity: 'warning',
+      message:
+        `${fewNames(names)} ${is} narrower than one finger of the table ${table}, ` +
+        `${fingerText(finger)}. The table describes ${a}. ${fix}`,
+      location: on[0],
+    };
+  });
+}
+
+/** What a run says once about the tables that its transistors read: a block on a table of the other
+ *  channel type, a block on a device of another process, and matched transistors with different finger
+ *  widths. */
+export const tableWarnings = (
+  doc: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice?: DeviceResolver,
+): QAWarning[] =>
+  [inheritedPolarityWarnings, mixedProcessWarnings, unequalFingerWarnings].flatMap((warnings) =>
+    warnings(doc, table, resolveDevice),
+  );
 
 /**
  * A child that names no device is sized on its parent's table. Where that table declares a channel
@@ -292,20 +415,29 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
-  const file = !isLine(sheet) && sheet.fromFile ? sheet : undefined;
+  const file = !isLine(sheet) && sheet.fromFile ? asStated(sheet) : undefined;
   const imposed = Object.keys(options.imposed ?? {});
   let byImposed = GATES.get(graph);
   if (!byImposed) GATES.set(graph, (byImposed = new Map()));
-  const key = `${options.cornerCheck === true}:${imposed.join()}`;
+  // A transistor with no table gives nothing, so what no relation gives then waits on it.
+  const [noTable] = [...levels].flatMap(([path, { unread }]) =>
+    [...unread].flatMap(([{ name }, { device }]) => (device ? [`${path}${name}${PATH_SEP}`] : [])),
+  );
+  const key = `${options.cornerCheck === true}:${imposed.join()}:${noTable ?? ''}`;
   let gates = byImposed.get(key);
   if (!gates) {
     const count = file && countedIn(file);
+    // What the lines leave out goes first, because it can be the reason for what the count finds.
+    const findings = [...leftOutOf(file), ...(count?.counted.findings ?? [])];
+    const readers = graph.relations.filter((x) => x.unplaced?.some((q) => tree.leftOutAt(q)));
+    const open = [...(count?.counted.open ?? []), ...readers.map(givenBy)];
     gates = structureGates(graph, {
       imposed,
       ...(count && {
-        counted: { ...count.counted, refused: tree.refused },
+        counted: { ...count.counted, findings, open, refused: tree.refused },
         without: new Map([...(count.without ?? []), ...openCapacitances(tree)]),
       }),
+      ...(noTable === undefined ? {} : { noTable: { level: noTable, name: '' } }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
@@ -314,7 +446,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
       waits: (path, name) => {
         const [block] = splitProvide(name) ?? [];
         const level = levels.get(path);
-        if (level && !isLine(level.at) && isUnsupported(level.at, block)) return true;
+        if (level && !isLine(level.at) && unsupportedPart(level.at, block)) return true;
         const member = level?.place.members.find((m) => m.name === block);
         // The graph has no level for a block without a sheet, nor for one nested too deep.
         return !!level && !!member && (!belowOf(member) || level.depth >= MAX_BLOCK_DEPTH);
@@ -331,6 +463,16 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const problems = [...top.problems, ...wiring];
   return { ...gates, levels: new Map(gates.levels).set('', { ...top, problems }) };
 }
+
+/** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
+ *  not of the design, so they give no verdict. */
+const leftOutOf = (file?: LinedSheet): StructureFinding[] =>
+  (file?.leftOut ?? []).map(({ location, message }) => ({
+    why: 'file',
+    names: location ? [location] : [],
+    relations: [],
+    message,
+  }));
 
 const GATES = new WeakMap<CircuitGraph, Map<string, StructureGates>>();
 
@@ -450,18 +592,18 @@ export function evaluateLines(
   // to the one loaded device of its type, or withheld where none or several are, wherever the
   // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
   // here, so the design point, a checked condition, a sweep and a sensitivity read the same binding.
-  const polar = bindDeclaredPolarity(
-    sheet,
-    table?.meta.polarity?.device,
-    channelLookup(resolveDevice, table),
-  );
+  const polar = boundTo(sheet, table, resolveDevice);
   const notes = polar.bound.map(polarityBindingNote);
   // An axis-sign selector a table sets reads the table's sign in the sheet itself, so nothing
   // read before the evaluation sees the typed value (withTableSelectors). A block bound above reads
   // the sign of the table it is bound to.
-  const own = withTableSelectors(polar.doc, table, resolveDevice);
+  const own = withTableSelectors(polar.doc, { table }, resolveDevice);
   // The wiring of a sheet from a file says what is searched for (withSearches).
-  const doc = withSearches({ doc: own, table, resolveDevice });
+  const doc = withSearches({
+    doc: withPointsRead(own, Object.keys(opts.imposed ?? {})),
+    table,
+    resolveDevice,
+  });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and
@@ -478,6 +620,8 @@ export function evaluateLines(
     ? evaluateWithRange(doc, own, table, resolveDevice, asked)
     : evaluateNode(doc, table, resolveDevice, asked);
   notes.push(...readerWarnings(doc, res));
+  // A sized design keeps its widths at each condition it is checked at.
+  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
   return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
 }
 
@@ -815,7 +959,7 @@ function withFullCircuit(
     const u = unknownOf(doc, '', p, ranges);
     const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
-    const unit = sidesUnit(doc, u.lhs, u.rhs);
+    const unit = unitOfRelation(doc, u.lhs, u.rhs);
     cost.push({
       name: p.name,
       field: u.field,
@@ -1104,8 +1248,24 @@ function runRangeEnd(
           rangeEndCause(held.doc, rangeEnd.name, param, other, values),
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
+      const unit = held.doc.params.find((p) => p.name === param)?.unit;
+      // A sheet file claims the design point as a point of its range. An end that it leaves out is at the
+      // design point, so there the other end is the wrong one, whatever the order of the two.
+      const value = base.values[param];
+      const reversed = lo > hi && value !== lo && value !== hi;
+      if (held.doc.fromFile && !reversed && (value < lo || value > hi)) {
+        const message = `the operating range of ${param} does not hold its value, ${quantityText(value, unit)}`;
+        return unanswered(`range end "${rangeEnd.name}": ${message}`, {
+          kind: 'not-determined',
+          data: {
+            why: 'operating-range',
+            names: [rangeEnd.name],
+            message,
+            outside: { param, ...(unit ? { unit } : {}), value },
+          },
+        });
+      }
       if (lo > hi) {
-        const unit = held.doc.params.find((p) => p.name === param)?.unit;
         const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',

@@ -12,6 +12,9 @@ import { cornerCheckDoc } from '../coverage';
 import { evaluateLines } from '../eval';
 import { libraryEntries, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
+import { rootParts, type Part } from '../stretches';
+import { outsideSpans } from '../stretches.fixtures';
+import { searchSets } from '../structure';
 import { solvedValuesIn, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
 import { rename, typeEquation } from './change';
@@ -105,6 +108,29 @@ describe('the capacitance of each node of the library', () => {
   );
 });
 
+describe('the capacitance of a node over a stretch of a searched voltage', () => {
+  it('lies inside the range that a proof reads, for each search of the library', () => {
+    let count = 0;
+    for (const { path, doc } of libraryEntries()) {
+      const lines = readSheet(readingAll(converted(path, doc))).lines!;
+      const res = evaluateLines(lines, allCharged, undefined, alone);
+      const asked = { doc: lines, table: allCharged, resolveDevice: undefined };
+      const circuit = openCircuit(asked);
+      const pass = new Calculation(circuit).run(solvedValuesIn(withSearches(asked), res));
+      const names = searchSets(circuit.graph).flat();
+      if (names.some((n) => pass.trial[n] === undefined)) continue;
+      for (const { param, range } of res.ranges ?? []) {
+        if (!names.includes(param)) continue;
+        const sums = [...pass.of.order.sums.keys()];
+        const { failed, held } = outsideSpans(pass, names, param, range, sums);
+        expect(failed, path).toEqual([]);
+        count += held;
+      }
+    }
+    expect(count).toBeGreaterThan(1000);
+  });
+});
+
 /** A common-source stage with a current source as its load. The current of M1 is found. */
 const stage = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet =>
   ({
@@ -159,6 +185,26 @@ describe('a stage sized for a bandwidth', () => {
     const res = run(stage({ params, equations: [], required: { 'V(out)': 0.9, 'C(out)': 2e-13 } }));
     const drains = quantity(res, 'M1__cdd') + quantity(res, 'M2__cdd');
     expect(apart(quantity(res, 'CL'), 2e-13 - drains)).toBeLessThan(1e-6);
+  });
+
+  it('has the same proof as the sum by hand that no voltage gives the bandwidth', () => {
+    const [m1, m2] = stage().transistors! as FileSized[];
+    const { gm_id: _, id: __, ...input } = m1;
+    const partsFor = (expr: string): Part[] => {
+      const file = stage({
+        params: [{ name: 'CL', owner: 'spec', value: 1e-13, unit: 'F' }],
+        imposed: { vdd: 1.8, in: 'find', vb: 'find' },
+        transistors: [{ ...input, W: 1e-6 }, m2],
+        equations: [equation('GBW', `M1.gm/(2*pi*${expr})`, 'Hz')],
+        required: { 'V(out)': 0.9, GBW: 1e13 },
+      });
+      const { lines } = readSheet(file);
+      const pass = passOf(lines!, charged, evaluateLines(lines!, charged));
+      return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8]);
+    };
+    const is = partsFor('C(out)');
+    expect(is).toEqual([{ at: [0.5, 0.8], way: 1, roots: 0 }]);
+    expect(is).toEqual(partsFor('(CL + M1.cdd + M2.cdd)'));
   });
 
   it('is a loop where the gm of the transistor itself reads the node', () => {
@@ -388,6 +434,21 @@ describe('a node without a number', () => {
     expect(res.values.c).toBeUndefined();
     // The part is on no other node, so the supply has its number.
     expect(quantity(run(reading('C(vdd)', over)), 'c')).toBe(0);
+  });
+
+  it('is not known at a capacitor whose entry has a mistake', () => {
+    const at = (node: string, C1: object) => {
+      const { elements = [] } = mirror();
+      const part = { name: 'C1', kind: 'C', between: ['mir', 'gnd'], value: 1e-15, ...C1 };
+      const file = reading(`C(${node})`, { elements: [...elements, part] } as Partial<FileSheet>);
+      return evaluateLines(readSheet(file).lines!, charged);
+    };
+    const res = at('mir', { value: '' });
+    expect(itemIn(res, 'c')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });
+    expect(res.values.c).toBeUndefined();
+    expect(quantity(at('vdd', { value: '' }), 'c')).toBe(0);
+    // Without its nodes, the capacitor can be on the supply too.
+    expect(itemIn(at('vdd', { between: 'mir' }), 'c').status).toBe('withheld');
   });
 
   it('names the table and the column that it lacks', () => {

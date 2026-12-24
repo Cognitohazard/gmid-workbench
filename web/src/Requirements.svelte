@@ -6,17 +6,17 @@
   import FileValue from './FileValue.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import {
+    MARKS,
     idOf,
     lineValue,
     type FieldView,
     type FileRows,
-    type RequirementPoint,
     type RequirementResult,
     type RequirementRow,
   } from './filerows';
   import type { ResultFor } from './filevalues';
   import SheetLine from './SheetLine.svelte';
-  import { sheetNames, type ValueFor } from './sheetnames';
+  import { sheetNames, type NumberFor } from './sheetnames';
 
   let {
     file,
@@ -24,7 +24,7 @@
     field,
     under,
     below,
-    valueFor,
+    numberFor,
     resultFor,
     onChange,
     onGo,
@@ -37,7 +37,7 @@
     under: Snippet<[FieldView]>;
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
-    valueFor: ValueFor;
+    numberFor: NumberFor;
     resultFor: ResultFor;
     /** Makes a change, or gives the reason why it is refused. */
     onChange: (change: sheetFile.Change) => string | undefined;
@@ -46,7 +46,7 @@
   } = $props();
 
   const NEW = 'new.requirement';
-  const names = $derived(sheetNames(file, rows.reader, 'requirement', valueFor));
+  const names = $derived(sheetNames(file, rows.reader, 'requirement', numberFor));
   let root = $state<HTMLElement>();
   /** The id of the row whose text is open. */
   let open = $state<string>();
@@ -63,12 +63,6 @@
     if (wrong) void focus(lineId(wrong));
     else void focus(id === NEW || line === undefined ? NEW : id);
   }
-
-  const SIGNS: Readonly<Record<RequirementPoint['status'], [string, string, string]>> = {
-    pass: ['ok', '✓', 'met'],
-    amber: ['near', '!', 'met, close to the limit'],
-    fail: ['fail', '✗', 'not met'],
-  };
 
   const lineId = (row: RequirementRow): string => `${idOf(row.path)}.line`;
 
@@ -111,7 +105,7 @@
       {@const shown = result && shownPoint(result)}
       <div class="row requirement" data-row={id}>
         {#if shown}
-          {@const [look, glyph, words] = SIGNS[shown.point.status]}
+          {@const [look, glyph, words] = MARKS[shown.point.status]}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
           >{/if}

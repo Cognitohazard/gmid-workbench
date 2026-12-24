@@ -6,6 +6,7 @@ export { DEFAULT_DRAWING_GRID, type EndSource, type FindRange, type SearchedRang
 export * from './inputs';
 export * from './lengths';
 export { feasibleRange, searchedRanges, type FeasibleRange, type RangeEnd } from './range';
+export { worksOver, type WorksOver } from './worksover';
 export {
   choiceMap,
   roomAt,
@@ -20,4 +21,4 @@ export {
   type MapRow,
 } from './map';
 export { joined, readsOn, type Join, type Reads, type Span } from './room';
-export { GOAL, gateArea } from './goal';
+export { GOAL, gateArea, supplyCurrent } from './goal';

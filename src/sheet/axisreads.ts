@@ -10,11 +10,14 @@
 
 import type { OutsideTable, AnyTable } from '../types';
 import { chainOf, setterOf, statedBy } from './depends';
+import { devicesOf } from './devices';
+import { fingerOf, withFingers } from './fingers';
 import { asLines, type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
 import { treeOf } from './structure';
 import {
   PATH_SEP,
+  blockPath,
   engineSolved,
   type SheetBlockReport,
   type SheetDoc,
@@ -35,6 +38,10 @@ export interface AxisRead {
   readonly param: string;
   /** The names from the top sheet down to the transistor that reads it: `[]` for the sheet's own. */
   readonly path: readonly string[];
+  /** The binding of its device. Absent for the device of the sheet. */
+  readonly device?: string;
+  /** Its finger width [m]. Absent where the sheet states none. */
+  readonly finger?: number;
   /** The table axis the value is read on (`l`, `vgs`, `vds`, `vsb`). */
   readonly axis: string;
 }
@@ -45,15 +52,27 @@ export interface AxisRead {
  * block's own givens are followed; an unresolved reference is simply not entered.
  */
 export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
-  const tree = treeOf(asLines(doc));
+  const sheet = withFingers(asLines(doc));
+  const tree = treeOf(sheet);
+  const on = devicesOf(sheet);
   return [...tree.levels.values()].flatMap((lv) =>
     Object.keys(lv.line?.states ?? {}).flatMap((given) => {
       const axis = AXIS_OF_GIVEN[given];
       const by = axis && statedBy(tree, lv, given);
       const typed = by && !by.at.parent && by.at.params.find((p) => p.name === by.param);
-      return typed && !engineSolved(typed)
-        ? [{ param: typed.name, path: chainOf(lv).map((m) => m.name), axis }]
-        : [];
+      if (!typed || engineSolved(typed)) return [];
+      const device = on.get(blockPath(lv.path))?.device;
+      const path = chainOf(lv).map((m) => m.name);
+      const finger = fingerOf(lv.line);
+      return [
+        {
+          param: typed.name,
+          path,
+          ...(device === undefined ? {} : { device }),
+          ...(finger === undefined ? {} : { finger }),
+          axis,
+        },
+      ];
     }),
   );
 }
@@ -62,7 +81,7 @@ export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
 export interface TypedOutside {
   /** The blocks from the top sheet down to the one that holds the value: `[]` for the top sheet. */
   readonly path: readonly string[];
-  /** Its name there. */
+  /** Its name there: a param, or a number that a sheet file types in a transistor (`M1.L`). */
   readonly param: string;
   /** What it is, under the name that the table has for it (`l`, `vds`, `gm_id`). */
   readonly quantity: string;

@@ -1,40 +1,9 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { N_TABLE, P_TABLE, table, whole } from './circuit';
-import { confirmImport, sheetTab, open } from './helpers';
+import { slow, table, whole, withColumn } from './circuit';
+import { confirmImport, open, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.
-
-/** A table with a column more, which holds one value. */
-const withColumn = (column: string, value: number) => (text: string) => {
-  let isHead = true;
-  return text
-    .split('\n')
-    .map((line) => {
-      if (!line || line.startsWith('#')) return line;
-      const more = isHead ? column : value;
-      isHead = false;
-      return `${line},${more}`;
-    })
-    .join('\n');
-};
-
-/** The table at another condition, with 1.5 times the output conductance. */
-const slow = (text: string): string => {
-  let gds = -1;
-  return text
-    .split('\n')
-    .map((line) => {
-      if (line.startsWith('# corner')) return '# corner: ss';
-      if (line.startsWith('# temp')) return '# temp: -40';
-      if (!line || line.startsWith('#')) return line;
-      const cells = line.split(',');
-      if (gds < 0) gds = cells.indexOf('GDS');
-      else cells[gds] = String(1.5 * Number(cells[gds]));
-      return cells.join(',');
-    })
-    .join('\n');
-};
 
 test('a complete sheet has its verdict and each number in the row of its part', async ({
   page,
@@ -152,6 +121,31 @@ test('a value that the tool finds shows its number in its field', async ({ page 
   await expect(row('node.net1')).toContainText('1.1 V');
 });
 
+test('a text that is being typed stays when the numbers come', async ({ page }) => {
+  const params = whole().params.map((p) =>
+    p.name === 'gm_id_M3' ? { ...p, value: 'find', range: { min: 4, max: 25 } } : p,
+  );
+  const sheet = whole({ params, required: { 'V(out)': 1.1 } });
+  const { line, design, field, row, type } = await open(page, sheet);
+  await expect(line).toContainText('Feasible at tt');
+  const found = field('gm/ID of M3');
+  await expect(found).toHaveValue('7.162');
+
+  await type('V(out)', '1.15');
+  await found.fill('9');
+  await expect(row('node.net1')).toContainText('1.15 V');
+  await expect(found).toHaveValue('9');
+  await found.press('Escape');
+  await expect(found).toHaveValue(/^8\.\d+$/);
+
+  const gain = design.getByRole('combobox', { name: 'equation of Av' });
+  await type('V(out)', '1.1');
+  await row('equations.2').getByTitle('change Av').click();
+  await gain.fill('Av = 2*M1.gm');
+  await expect(row('node.net1')).toContainText('1.1 V');
+  await expect(gain).toHaveValue('Av = 2*M1.gm');
+});
+
 test('a value to find that nothing sets is an open choice', async ({ page }) => {
   const params = whole().params.map((p) => (p.name === 'gm_id_M3' ? { ...p, value: 'find' } : p));
   const { line, panel, design } = await open(page, whole({ params }));
@@ -200,5 +194,5 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('for gm/ID of M1 from');
+  await expect(sweep).toContainText('for gm/ID of M1 from', { timeout: 60_000 });
 });

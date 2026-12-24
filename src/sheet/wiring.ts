@@ -14,6 +14,7 @@ import {
   META_PUBLISHED,
   OWN_DEVICE,
   TERMINALS,
+  blockPath,
   childPath,
   deviceName,
   isObject,
@@ -34,6 +35,7 @@ import {
   type FlatDevice,
   type FlatElement,
 } from './flat';
+import { devicesOf } from './devices';
 import { axesOf, formsOf, signsOf, sourceOf, valueIn } from './forms';
 import { hasOpaque, linearForm, rankOf, type Poly } from './linear';
 import {
@@ -43,6 +45,7 @@ import {
   isLine,
   type LinedSheet,
   type Member,
+  FINGER,
 } from './lines';
 import { selectorReads } from './nodes';
 import { isVoltage, loopsOf, rowOf, type NodePlan, type VoltageLoop } from './plan';
@@ -343,16 +346,16 @@ export function repeatedStatements(
   const plan = tree.nodes;
   if (tree.refused || !plan?.left.length || !comparesLoops(tree)) return [];
   const named = levels.get('')?.table !== undefined;
-  const namesTable = ({ member, parent }: Level): boolean =>
-    member?.device !== undefined || (!!parent && namesTable(parent));
+  const on = devicesOf(tree.top.at as LinedSheet);
   // A table scalar that is a constant (`T`, `UT`) is the value of the table that the level is
   // evaluated on. Where the level names a table that is not resolved, it is not known. A constant
   // that no table gives is the expression scope's.
   const constantAt = (name: string, at: Level): number | null | undefined => {
+    if (name === FINGER) return levels.get(at.path)?.scalars[name] ?? null;
     if (!META_PUBLISHED.has(name)) return undefined;
     const table = levels.get(at.path)?.table;
     if (table) return sheetScalars(table.meta)[name];
-    return named || namesTable(at) ? null : undefined;
+    return named || on.get(blockPath(at.path))?.device !== undefined ? null : undefined;
   };
   const literals = new Map<string, string>();
   const sym = formsOf(tree, { literals, constantAt });

@@ -15,9 +15,11 @@ import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
-import { structureMessage } from './describe';
+import { lineText, outsideRangeText, structureMessage } from './describe';
+import { lawBehind } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
+import { isOfPoint } from './relations';
 import {
   STRUCTURE,
   type Blocker,
@@ -50,6 +52,7 @@ import {
   type LinedSheet,
   type Member,
   type TransistorLine,
+  isBeforeSizing,
 } from './lines';
 import { capacitanceId } from './voltages';
 import { withWiring, withoutWiring } from './wiring';
@@ -88,7 +91,6 @@ import {
   type SolveFailure,
   type SolveRange,
   type Unsearched,
-  META_PUBLISHED,
 } from './types';
 import type { Sized } from './transistor';
 
@@ -406,9 +408,7 @@ export class Report {
     const from =
       kind === 'param' || kind === 'equation' || kind === 'node' || kind === 'capacitance'
         ? cell !== undefined && this.originOf(cell)
-        : place.line &&
-          (kind === 'device' || META_PUBLISHED.has(own)) &&
-          this.originOfDevice(place);
+        : place.line && (kind === 'device' || isBeforeSizing(own)) && this.originOfDevice(place);
     return from || this.failedBelow(at.path, level.path);
   }
 
@@ -507,8 +507,10 @@ export class Report {
     if (!isLine(at) && at.fromFile)
       for (const node of nodesIn(at)) {
         const name = nodeVoltageName(node);
-        if (!Object.hasOwn(values, name) && !out.has(name))
-          put(name, this.originOfName(level, name));
+        if (Object.hasOwn(values, name) || out.has(name)) continue;
+        // No step of the calculation gives the voltage of a node that lacks a part.
+        const id = idOf(this.pass.of.circuit.tree.meaning(name, path));
+        put(name, this.originOfName(level, name) ?? this.on.gates.withheld.get(id));
       }
     for (const m of place.members) {
       const unread = level.unread.get(m);
@@ -539,10 +541,18 @@ export class Report {
     const out: Record<string, readonly Blocker[]> = {};
     for (const [name, from] of withheld) {
       if (from.isPart || seenFrom(from, path) !== STRUCTURE) continue;
-      // The table gives a transistor its gate voltage, and then every other quantity with its size.
+      // A transistor is not calculated before its size is. What it has for each width needs only its
+      // operating point, and one with a stated width can wait for a voltage or its current alone.
       const { at, name: own } = tree.meaning(name, path);
-      const ids = at.line && own !== 'vgs' ? [`d:${at.path}W`] : tree.reads(name, path).ids;
-      const on = new Set(ids.flatMap((id) => blockers.get(id) ?? []));
+      const point = ['L', 'vgs', 'vds', 'vsb'];
+      const ids: readonly string[][] = at.line
+        ? [[own], isOfPoint(own) ? point : ['W'], [...point, 'id']].map((names) =>
+            names.map((q) => `d:${at.path}${q}`),
+          )
+        : [[...tree.reads(name, path).ids]];
+      const on = new Set(
+        ids.map((all) => all.flatMap((id) => blockers.get(id) ?? [])).find((b) => b.length),
+      );
       if (on.size) out[name] = [...on];
     }
     return Object.keys(out).length ? { waitsFor: out } : {};
@@ -823,8 +833,8 @@ export class Report {
 
   /** The values that the parent of a level sets for it and that give no number, but where one waits on
    *  the level itself: the level then has a failure of its own. So has a transistor whose own statement
-   *  is wrong, where the sheet states it in its own names. A transistor that is sized needs none of
-   *  them, and one read beyond its table fails without them. */
+   *  is wrong, where the sheet states it in its own names, and not only a value that it reads. A
+   *  transistor that is sized needs none of them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
     // The count of a sheet file already says why a transistor that it withholds has no size.
@@ -837,9 +847,16 @@ export class Report {
     const none = parent && member && !settled ? this.noValueIn(parent, member) : [];
     return none.filter(({ reading }) => {
       const from = reading && this.originOfReading(reading);
-      if (!from) return !(isLine(level.at) && inNamesOfSheet(level.at));
+      if (!from)
+        return !(isLine(level.at) && inNamesOfSheet(level.at)) || this.readsNoNumber(reading);
       return from !== ITSELF && !from.level.startsWith(path);
     });
+  }
+
+  /** Whether each name in an expression means something, and one of them gives no number. */
+  private readsNoNumber(reading: Reading | undefined): boolean {
+    if (!reading?.compiled || reading.unplaced.length) return false;
+    return [...reading.cells.values()].some((cell) => this.pass.values[cell] === undefined);
   }
 
   /** A structural problem confined to equations leaves the design standing: it is said here, and each
@@ -916,7 +933,7 @@ export class Report {
     const calculated = calculatedAt(this.pass, path);
     const pass: SheetResult = {
       values: { ...valuesAt(this.pass, path) },
-      sizing: this.pass.sized.get(path)?.report,
+      sizing: this.sizingOf(level),
       checks,
       warnings,
       ...(place.members.length ? { blocks } : {}),
@@ -928,10 +945,39 @@ export class Report {
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
       ...(calculated.length ? { calculated } : {}),
+      ...this.requiredAt(level),
     };
     const out = { pass, at, res: this.withReport(level, at, this.withOutcome(level, pass)) };
     this.levels.set(path, out);
     return out;
+  }
+
+  /** What the entries in `required` of a level come to (SheetResult.required). */
+  private requiredAt(level: CircuitLevel): Pick<SheetResult, 'required'> {
+    const { at, path } = level;
+    if (isLine(at) || !at.required) return {};
+    const values = valuesAt(this.pass, path);
+    const scope = sheetScope(this.pass.of.circuit.tree, level, values);
+    const required = Object.entries(at.required).flatMap(([name, right]) => {
+      const [a, b] = [name, right].map((x) => evalScalar(x, values, scope, () => {}, name) ?? NaN);
+      const difference = a - b;
+      return Number.isFinite(difference) ? [{ name, value: a, required: b, difference }] : [];
+    });
+    return { required };
+  }
+
+  /** The sizing of the transistor of a level, with what leaves a quantity from the circuit without a
+   *  number (SizingReport.unread). */
+  private sizingOf({ path, line }: CircuitLevel): SizingReport | undefined {
+    const report = this.pass.sized.get(path)?.report;
+    if (report?.given === undefined || line?.states[report.given]) return report;
+    const { cell } = this.pass.of.order;
+    const read = [...(this.statement(path, report.given)?.cells.values() ?? [])];
+    const missing = new Set(read.filter((c) => this.pass.values[c] === undefined));
+    const unread = [...cell].flatMap(([id, c]) =>
+      !missing.has(c) ? [] : id.startsWith('n:') ? [nodeVoltageName(id.slice(2))] : [id.slice(2)],
+    );
+    return unread.length ? { ...report, unread } : report;
   }
 
   /** The sheet or the line of a level with the values that its parent sets. */
@@ -973,6 +1019,7 @@ export class Report {
       ...(res.solve ? { solve: res.solve } : {}),
       ...(Object.keys(solved).length ? { solved } : {}),
       ...(res.imposed ? { imposed: res.imposed } : {}),
+      ...(res.required ? { required: res.required } : {}),
       ...(res.items ? { items: res.items } : {}),
     };
   }
@@ -985,7 +1032,10 @@ export class Report {
     const { parent, member } = level;
     const none = this.missingFor(level);
     if (!parent || !none.length) return undefined;
-    const sheet = { kind: 'sheet', path: [], name: '' } as const;
+    const sheet: ItemRef =
+      isLine(level.at) && inNamesOfSheet(level.at)
+        ? { kind: 'device', path: [], name: OWN_DEVICE }
+        : { kind: 'sheet', path: [], name: '' };
     const inputs = { inputs: none.map((x) => x.key) };
     for (const { expr } of none) {
       const syntax = problemAt(this.pass.of.circuit.tree, expr, parent.path);
@@ -1154,7 +1204,32 @@ export class Report {
         : []),
     ];
     if (items.length) out = { ...out, items };
-    return solving ? withRanges(out, path === '', solving) : out;
+    if (solving) out = withRanges(out, path === '', solving);
+    const beyond = this.outsideAccepted(level, out);
+    return beyond.length ? { ...out, warnings: [...out.warnings, ...beyond] } : out;
+  }
+
+  /** A warning for each choice of a sheet file that is found outside the values that the designer
+   *  accepts for it (SheetVar.range). Its number stays, because the circuit gives it. At another
+   *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. */
+  private outsideAccepted({ at, path, place }: CircuitLevel, res: SheetResult): QAWarning[] {
+    const { circuit, held } = this.pass.of;
+    const { at: top } = circuit.top;
+    if (isLine(at) || !at.fromFile || isLine(top) || top.sized) return [];
+    const { imposed = {} } = held;
+    return place.params.flatMap((p): QAWarning[] => {
+      const x = own(res.values, p.name);
+      if (x === undefined || !p.range || !p.open || own(imposed, path + p.name) !== undefined)
+        return [];
+      const { min = -Infinity, max = Infinity } = p.range;
+      // A search ends beside its root, and a value at an end of the range is inside.
+      const slack = (end: number, other: number): number =>
+        FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
+      if (x >= min - slack(min, max) && x <= max + slack(max, min)) return [];
+      const law = lawBehind(circuit.tree, path, p.name);
+      const message = outsideRangeText(p, x, p.range, law).map(lineText).join(' ');
+      return [{ rule: 'sheet-range', severity: 'warning', message, location: p.name }];
+    });
   }
 
   /** A level's result with its held expressions, its items and its verdict, and each param that the
@@ -1627,6 +1702,9 @@ function withImposedMarks(
  */
 const BALANCE_TOL_REL = 1e-6;
 
+/** How far beyond an end of its range a found value still counts as that end. */
+const FOUND_AT_END = 1e-4;
+
 /** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
  *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and
  *  where it landed if that is outside its author's range. None for one that is refused, whose range
@@ -1642,7 +1720,7 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
     message,
     location: s.p.name,
   });
-  /** What a note says of a value outside the range that the author typed for it. */
+  /** What a note says of a value outside the range that the author typed for its search. */
   const beyond = (s: Solved): string | undefined => {
     const x = own(res.values, s.p.name);
     const author = s.range.author;
@@ -1657,9 +1735,11 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
       : {
           ...u.range,
           outside: res.values[u.p.name],
-          note:
-            `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
-            `are several, and do not bound the answer`,
+          // The choice of a sheet file has a range that it must keep, and a warning says so.
+          note: u.p.range
+            ? u.range.note
+            : `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
+              `are several, and do not bound the answer`,
         };
   });
   const notes = [
@@ -1670,7 +1750,7 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
       return said && !refused.includes(u) ? [note(u, ranges[i].note)] : [];
     }),
     ...calculated.flatMap((c) => {
-      const at = beyond(c);
+      const at = c.p.range ? undefined : beyond(c);
       return at === undefined ? [] : [note(c, `${c.what} is ${at}`)];
     }),
   ];

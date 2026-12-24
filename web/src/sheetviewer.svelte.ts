@@ -8,6 +8,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { ChoiceHost } from './choiceHost.svelte';
 import { defaultBias, GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
 import type { FileHost } from './fileHost.svelte';
+import { idOf, type TransistorRow } from './filerows';
 import type { FileValues } from './filevalues';
 import type { LimitWords } from './LimitName.svelte';
 import type { SheetPoint } from './sizing.svelte';
@@ -35,10 +36,9 @@ export interface ViewedSheet {
   readonly tableError: Snippet;
   /** The table of a transistor at the condition that the sheet shows. */
   tableOf(transistor: string): AnyTable | undefined;
-  /** Shows a row or a field of its Design tab. With `opensForm`, the form of a transistor opens there. */
-  goTo(id: string, options?: { opensForm?: boolean }): void;
-  /** Shows the sheet, with the cursor on the name of a transistor. */
-  goBack(transistor: string): void;
+  /** Shows a row or a field of its Design tab, with the cursor there. With `opensForm`, the form of a
+   *  transistor opens too. */
+  goTo(id: string, opensForm?: boolean): void;
 }
 
 export interface Viewed {
@@ -51,6 +51,9 @@ export interface ViewerEntry extends Viewed {
   readonly key: string;
   readonly label: string;
 }
+
+const rowsOf = ({ host }: ViewedSheet): TransistorRow[] =>
+  host.rows?.groups.flatMap((g) => g.rows) ?? [];
 
 const sizingOf = ({ result }: ViewedSheet, name: string): SizingReport | undefined =>
   result?.blocks?.find((b) => b.name === name)?.sizing;
@@ -109,7 +112,9 @@ export class SheetViewer {
 
   /** Shows the sheet of the transistor that was picked, with the cursor on its name. */
   back(): void {
-    if (this.#picked) this.shown?.sheet.goBack(this.#picked.name);
+    const { sheet } = this.shown ?? {};
+    const row = sheet && rowsOf(sheet).find(({ name }) => name === this.#picked?.name);
+    if (row) sheet.goTo(idOf(row.path));
   }
 
   /** Shows a transistor of an open sheet in the Viewer. */
@@ -153,7 +158,7 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
   /** The length that the sheet states now, which a transistor can take from another one. */
   const statedL = $derived.by((): number | undefined => {
     if (!now) return undefined;
-    const rows = now.sheet.host.rows!.groups.flatMap((g) => g.rows);
+    const rows = rowsOf(now.sheet);
     let at = row;
     // Each step follows one tie, and a sheet can tie transistors in a ring.
     for (let k = 0; at && typeof at.length === 'string' && k < rows.length; k++) {

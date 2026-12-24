@@ -44,6 +44,7 @@ interface Parts extends Lists {
   imposed: Expression;
   required: Expression;
   feedback: string;
+  Wf: Expression;
   headroom: FileHeadroom;
   sigmas: number;
   goal: FileGoal;

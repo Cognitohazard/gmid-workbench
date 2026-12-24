@@ -2,13 +2,19 @@
   // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
   import {
+    andList,
+    fingersOf,
     GROUND,
     nodeVoltageName,
     quantityLabel,
     sheetFile,
     type DeviceLookup,
+    type Limit,
+    type WorksOver as FoundRange,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import { placesOf } from './canvas';
+  import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
@@ -24,6 +30,7 @@
     inWords,
     markOf,
     nodeName,
+    nodeRowId,
     setByOptions,
     type FieldOffer,
     type FieldView,
@@ -33,29 +40,40 @@
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
   import { escapeHtml, htmlPlain, qLabel } from './labels';
+  import { isNarrow } from './narrow';
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
+  import { disabledWhy } from './disabled';
+  import { CONTROL_HELP } from './help';
+  import type { LimitWords } from './LimitName.svelte';
+  import type { RangeQueue } from './rangeQueue.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
+  import Voltages, { type Effects } from './Voltages.svelte';
+  import WorksOver from './WorksOver.svelte';
+  import { worksOverRow } from './worksoverrow';
 
   let {
     host,
     rows,
-    widths,
+    stated,
     devices,
     deviceOf,
     onGo,
     onCurves,
     before,
     after,
+    tools,
     tableError,
     values = NO_VALUES,
+    effects,
+    reach,
   }: {
     host: FileHost;
     rows: FileRows;
-    /** The width of each transistor in the netlist that the sheet is from [m]. */
-    widths?: Readonly<Record<string, number>>;
+    /** The size of each transistor in the netlist that the sheet is from. */
+    stated?: sheetFile.FromNetlist['stated'];
     /** The devices that have a table. */
     devices: readonly DeviceOption[];
     /** The device that a transistor names. */
@@ -67,10 +85,21 @@
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
+    /** What stands after `Undo` in the bar over the rows. */
+    tools?: Snippet;
     /** What the heading of a section says about the table errors of its numbers. */
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
     values?: FileValues;
+    effects: Effects;
+    /** How far each value from outside the circuit can go. */
+    reach?: {
+      readonly ranges: RangeQueue<FoundRange>;
+      /** A requirement that ends a range, in words. */
+      readonly limitOf: (l: Limit) => LimitWords;
+      /** Why no range can be calculated now. */
+      readonly notReady: string;
+    };
   } = $props();
 
   type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';
@@ -100,8 +129,9 @@
   async function focusField(id: string): Promise<void> {
     await tick();
     const field = element('data-field', id);
-    if (field) field.focus();
-    else onGo(id);
+    field?.focus();
+    // A field that is not there leads to its row, and the row of a field can be off the canvas.
+    if (!field || document.activeElement !== field) onGo(id);
   }
   /** Goes back to the button that opened what is closed now, or to `Undo` where the button is gone. */
   async function focusOpener(id: string): Promise<void> {
@@ -118,6 +148,50 @@
     if (refused === undefined && sheetFile.at(host.counted!.file, path.slice(0, 3)) === undefined)
       void focusOpener(idOf(path.slice(0, 3)));
     return refused;
+  }
+
+  // ── The canvas and the voltages
+  const VIEWS = [
+    ['rows', 'Rows'],
+    ['canvas', 'Canvas'],
+    ['voltages', 'Voltages'],
+  ] as const;
+  const isOnCanvas = $derived(host.canvas.view === 'canvas' && !isNarrow.current);
+  const isInVoltages = $derived(host.canvas.view === 'voltages');
+  /** A narrow page has no canvas and shows the rows in its place. */
+  const isShown = (view: (typeof VIEWS)[number][0]): boolean =>
+    view === 'canvas'
+      ? isOnCanvas
+      : view === 'voltages'
+        ? isInVoltages
+        : !isOnCanvas && !isInVoltages;
+  /** Shows a view. The transistor that was clicked on the canvas is the one that Voltages shows. */
+  function showView(view: (typeof VIEWS)[number][0]): void {
+    const { row, transistor } = host.canvas;
+    const partAt = placesOf(rows).partAt;
+    if (view === 'voltages' && row !== undefined && partAt(transistor ?? '')?.row !== row)
+      host.canvas.transistor = rows.groups
+        .flatMap((g) => g.rows)
+        .find(({ path }) => idOf(path) === row)?.name;
+    host.canvas.view = view;
+  }
+  function pickTransistor(name: string): void {
+    host.canvas.transistor = name;
+    host.canvas.row = placesOf(rows).partAt(name)?.row;
+  }
+  const isPicked = (id: string): boolean => isOnCanvas && host.canvas.row === id;
+  /** Shows a row under the canvas. After a key, the cursor goes to its first field, one that is left to
+   *  set before the others. */
+  async function openRow(id: string, byKey: boolean): Promise<void> {
+    host.canvas.row = id;
+    await tick();
+    const row = element('data-row', id);
+    row?.scrollIntoView({ block: 'nearest' });
+    if (!byKey || !row) return;
+    const fields = [...row.querySelectorAll<HTMLElement>('[data-field]')];
+    const left = new Set(rows.left.map(({ to }) => to));
+    const first = fields.find((f) => left.has(f.dataset.field!)) ?? fields[0];
+    (first ?? row.querySelector('button'))?.focus();
   }
 
   const toggleForm = (id: string): void => void (editing = editing === id ? undefined : id);
@@ -241,21 +315,35 @@
 
   function removePart(path: Path): void {
     close();
+    host.canvas.row = undefined;
     make(sheetFile.remove(file, path));
   }
 
-  const nodeId = (name: string): string => `node.${name}`;
   const renameNode =
     (from: string) =>
     (_key: string, to: string): string | undefined => {
       const refused = make(sheetFile.rename(file, 'node', from, nodeOf(to)));
-      if (refused === undefined) editing = nodeId(to);
-      return refused;
+      if (refused !== undefined) return refused;
+      if (isPicked(nodeRowId(from))) host.canvas.row = nodeRowId(to);
+      editing = nodeRowId(to);
+      return undefined;
     };
 
+  /** The width of each transistor in the netlist [m]. */
+  const widths = $derived(
+    Object.fromEntries(
+      Object.entries(stated ?? {}).flatMap(([name, { W }]) => (W === undefined ? [] : [[name, W]])),
+    ),
+  );
   /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
-  const canTakeWidths = $derived(
-    !!widths && sheetFile.unsizedTransistors(file).some((name) => name in widths),
+  const canTakeWidths = $derived(sheetFile.unsizedTransistors(file).some((name) => name in widths));
+  /** The models that the loaded tables describe with other fingers than the netlist. */
+  const others = $derived(
+    sheetFile.otherFingers(file, stated ?? {}, (t) => {
+      const on = 'device' in t && typeof t.device === 'string' ? deviceOf(t.device) : undefined;
+      const loaded = on ? fingersOf(on) : [];
+      return loaded.length ? loaded : undefined;
+    }),
   );
 
   /** Does what an entry of the list under an empty field says. */
@@ -282,6 +370,35 @@
   function untie(indices: readonly number[]): void {
     make(sheetFile.untie(file, indices));
     void focusField(idOf(['transistors', indices[0], 'L']));
+  }
+
+  /** The values from outside whose range is not calculated yet, in the order of their rows. */
+  const unreached = $derived(
+    reach
+      ? rows.outside.flatMap(({ param }) => param ?? []).filter((p) => !reach.ranges.range(p))
+      : [],
+  );
+  const reachButton = () => design?.querySelector<HTMLElement>('[data-find-reach]');
+  // The button goes on to the next row while the search runs, and keeps the cursor. The last range takes
+  // the place of the button, and so its row gets the cursor.
+  $effect.pre(() => {
+    void unreached;
+    const button = reachButton();
+    if (!button || document.activeElement !== button) return;
+    const cell = button.closest<HTMLElement>('[data-works-over]');
+    void tick().then(() => (reachButton() ?? cell)?.focus({ preventScroll: true }));
+  });
+
+  /** Gives each input of a pair a value of its own, and goes to the field of the second one. */
+  function untieInputs([first, second]: readonly string[]): void {
+    make(sheetFile.untieInputs(file, first));
+    void focusField(idOf(['imposed', second]));
+  }
+
+  /** Gives an input the value of the other one of its pair, and goes to the field that is left. */
+  function tieInputs(node: string, other: string): void {
+    make(sheetFile.tieInputs(file, node));
+    void focusField(idOf(['imposed', other]));
   }
 
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
@@ -352,7 +469,7 @@
 
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
-  <div class="row trow" data-row={id}>
+  <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     <span class="who"
       ><button
         type="button"
@@ -478,9 +595,39 @@
   {@render reason(values.foundFor(view)?.mark)}
 {/snippet}
 
+<!-- How far the value of a row can go. The button that starts the search stands in the first row that has no
+     answer yet. -->
+{#snippet reached({ param, word }: OutsideRow)}
+  {@const p = host.counted!.lines.params.find(({ name }) => name === param)}
+  {@const range = param === undefined ? undefined : reach?.ranges.range(param)}
+  {#if reach && (range || param === unreached[0])}
+    <span class="reach" data-works-over={param} tabindex="-1">
+      <span class="narrow">works over, with these sizes</span>
+      {#if range && p}<WorksOver
+          label={word}
+          row={worksOverRow(range, p)}
+          limitOf={reach.limitOf}
+        />
+      {:else}
+        {@const { ranges, notReady } = reach}
+        <button
+          type="button"
+          class="btn"
+          title={CONTROL_HELP.findReach}
+          data-find-reach
+          use:disabledWhy={{ reason: ranges.ready ? null : notReady, inline: true }}
+          onclick={() => (ranges.finding ? ranges.stop() : ranges.find(unreached))}
+          >{ranges.finding ? 'Stop' : 'Find how far each can go'}</button
+        >
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
-  <div class="row orow" data-row={idOf(row.path.slice(0, 2))}>
+  {@const rowId = idOf(row.path.slice(0, 2))}
+  <div class="row orow" data-row={rowId} data-is-picked={isPicked(rowId) || undefined}>
     <span class="what">
       {#if row.wordPath || row.part}
         {@render nameButton(
@@ -490,6 +637,18 @@
           row.part ?? nodeVoltageName(String(row.path[1])),
         )}
       {:else}<span class="name plain">{row.word}</span>{/if}
+      {#if row.nodes && row.nodes.length > 1}<button
+          type="button"
+          class="link of-pair"
+          title="Give each input a voltage of its own"
+          onclick={() => untieInputs(row.nodes!)}>untie</button
+        >{/if}
+      {#if row.nodes && row.tieTo}<button
+          type="button"
+          class="link of-pair"
+          title="Give both inputs the voltage of {row.tieTo}"
+          onclick={() => tieInputs(row.nodes![0], row.tieTo!)}>tie</button
+        >{/if}
       <span class="ends">{row.between}</span>
     </span>
     {@render field(row.field)}
@@ -507,6 +666,7 @@
           onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
         >{/if}
     </span>
+    {@render reached(row)}
     {@render under(row.field, true)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
@@ -528,7 +688,7 @@
   </div>
 {/snippet}
 
-<div class="design" data-file-design bind:this={design}>
+<div class="design" class:wide={isInVoltages} data-file-design bind:this={design}>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
@@ -539,7 +699,7 @@
         {field}
         {under}
         {below}
-        {valueFor}
+        numberFor={values.numberFor}
         resultFor={values.resultFor}
         onChange={make}
         {onGo}
@@ -547,13 +707,29 @@
     </section>
     <section class="equations" aria-label="Equations">
       <h3><span>Equations {@render tableError?.('equations')}</span></h3>
-      <Equations {file} {rows} {field} {under} {below} {valueFor} onChange={make} />
+      <Equations
+        {file}
+        {rows}
+        {field}
+        {under}
+        {below}
+        {valueFor}
+        numberFor={values.numberFor}
+        onChange={make}
+      />
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
 
-  <div class="right">
+  <div class="right" class:canvas={isOnCanvas} class:voltages={isInVoltages} data-parts>
     <div class="tools">
+      <div class="seg" role="group" aria-label="Show">
+        {#each VIEWS.filter(([view]) => view !== 'canvas' || !isNarrow.current) as [view, label] (view)}<button
+            type="button"
+            aria-pressed={isShown(view)}
+            onclick={() => showView(view)}>{label}</button
+          >{/each}
+      </div>
       <button
         type="button"
         class="btn"
@@ -561,7 +737,36 @@
         data-file-undo
         onclick={() => host.undo()}>Undo</button
       >
+      {@render tools?.()}
     </div>
+    {#if isOnCanvas}
+      <div class="drawing">
+        <Canvas
+          bind:show={host.canvas.show}
+          openRow={host.canvas.row}
+          drawings={host.canvas.drawings}
+          counted={host.counted!}
+          {rows}
+          {values}
+          onOpen={openRow}
+        />
+      </div>
+    {/if}
+    {#if isInVoltages}
+      <section aria-label="Voltages" data-voltages>
+        <Voltages
+          counted={host.counted!}
+          {rows}
+          {values}
+          drawings={host.canvas.drawings}
+          {effects}
+          picked={host.canvas.transistor}
+          onPick={pickTransistor}
+          {field}
+          {under}
+        />
+      </section>
+    {/if}
     <section aria-label="Transistors">
       <h3>
         <span>Transistors {@render tableError?.('transistors')}</span>
@@ -571,7 +776,7 @@
               class="link"
               title="Give each transistor that no other one sizes its width in the netlist"
               onclick={() => {
-                make(sheetFile.takeWidths(file, widths!));
+                make(sheetFile.takeWidths(file, widths));
                 void focusOpener('widths');
               }}
               data-take-widths>take W from the netlist</button
@@ -584,6 +789,19 @@
           >
         </span>
       </h3>
+      <!-- The sheet is then sized on tables of another transistor than the netlist has. -->
+      {#if others.length}
+        <details class="fingers" data-other-fingers>
+          <summary
+            ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
+              others.map((o) => o.model),
+            )}</summary
+          >
+          {#each others as o (o.model)}
+            <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
+          {/each}
+        </details>
+      {/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>
@@ -621,7 +839,9 @@
       <section aria-label="Outside the circuit">
         <h3>Outside the circuit</h3>
         <div class="row orow head" aria-hidden="true">
-          <span></span><span>design point</span><span>must work over</span>
+          <span></span><span>design point</span><span>must work over</span>{#if reach}<span
+              class="reach">works over, with these sizes</span
+            >{/if}
         </div>
         {#each rows.outside as row (idOf(row.path))}{@render outsideRow(row)}{/each}
       </section>
@@ -631,10 +851,10 @@
       <section aria-label="Nodes">
         <h3><span>Nodes {@render tableError?.('nodes')}</span></h3>
         {#each rows.nodes as row (row.name)}
-          {@const id = nodeId(row.name)}
+          {@const id = nodeRowId(row.name)}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
           {@const value = valueFor(nodeVoltageName(row.name))}
-          <div class="row nrow" data-row={id}>
+          <div class="row nrow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
@@ -682,7 +902,7 @@
         </h3>
         {#each rows.components as row (idOf(row.path))}
           {@const id = idOf(row.path)}
-          <div class="row crow" data-row={id}>
+          <div class="row crow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove', row.name)}
             {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
               >{/if}
@@ -735,7 +955,8 @@
       <section aria-label="Blocks">
         <h3>Blocks</h3>
         {#each rows.blocks as row (idOf(row.path))}
-          <div class="row brow" data-row={idOf(row.path)}>
+          {@const id = idOf(row.path)}
+          <div class="row brow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             <span class="what"
               ><span class="name plain">{row.name}</span>
               <span class="ends">{[row.sheet, row.ports].filter(Boolean).join(', ')}</span></span
@@ -785,6 +1006,10 @@
     .design {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     }
+    /* The picture of the branches needs more room than the rows. */
+    .design.wide {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
+    }
     .left,
     .right {
       display: block;
@@ -810,10 +1035,33 @@
     gap: 0 var(--s-3);
   }
   .tools {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--s-2);
     margin-bottom: var(--s-3);
+  }
+  .tools > .btn {
+    margin-left: auto;
+  }
+  .drawing {
+    min-width: 0;
+    margin-bottom: var(--s-3);
+  }
+  /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
+     it shares its sizes with. */
+  .canvas h3,
+  .canvas section:not(:has([data-is-picked])),
+  .canvas .group:not(:has([data-is-picked])),
+  .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+    display: none;
+  }
+  .voltages > :is(section:not([data-voltages]), .pair) {
+    display: none;
+  }
+  .canvas [data-is-picked] {
+    background: var(--accent-tint);
   }
   .link {
     padding: 0;
@@ -911,11 +1159,16 @@
   .formof[aria-expanded='true'] {
     color: var(--accent);
   }
+  .of-pair {
+    margin-left: var(--s-1);
+    font: var(--t-note);
+  }
   .trow {
     grid-template-columns: 4.25rem 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
   }
   .orow {
-    grid-template-columns: minmax(8rem, 1.2fr) 7rem minmax(12rem, 2fr);
+    --field-width: 3.75rem;
+    grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
   }
   .nrow {
     grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
@@ -940,6 +1193,9 @@
   .orow .underfield {
     grid-column: 2 / -1;
   }
+  .reach {
+    text-align: center;
+  }
   .trow .underfield {
     grid-column: 3 / -1;
   }
@@ -954,6 +1210,23 @@
   }
   .note .link {
     font: inherit;
+  }
+  .fingers {
+    margin: var(--s-1) 0;
+    overflow-wrap: anywhere;
+  }
+  /* A second line starts where the text starts, as the reason under it does. */
+  .fingers summary {
+    padding-left: 1.2em;
+    text-indent: -1.2em;
+    cursor: pointer;
+  }
+  .fingers .g {
+    text-indent: 0;
+  }
+  .fingers p {
+    margin: 0 0 0 1.2em;
+    color: var(--muted);
   }
   .between {
     display: flex;
@@ -1047,8 +1320,16 @@
       grid-template-columns: minmax(0, 1fr) auto;
     }
     .orow .range,
+    .orow .reach,
     .orow .underfield {
       grid-column: 1 / -1;
+    }
+    .reach {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s-1) var(--s-2);
     }
   }
 </style>

@@ -14,11 +14,16 @@
 //    the gate stays at its voltage.
 //  - A requirement with a value that the tool finds, such as the error of a mirror, stays and gives that
 //    value again. A value that sets a component is part of the hardware, so it stays as it is.
+//  - A supply, an input or a load moves over the range that the design must work over. A component inside
+//    the circuit and a current that are calculated from it keep the number of the design point. A tail
+//    current of SR*CL is one of these: a larger load doesn't give the circuit another one. The current of
+//    a load outside the circuit follows, such as V_out/200k.
 //
 // Pure; zero DOM.
 
 import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
+import { takesBias } from './bias';
 import { countStatements } from './count';
 import type { SizedHardware } from './coverage';
 import { flatCircuit, statedAt } from './flat';
@@ -75,19 +80,27 @@ interface Plan {
   /** The values and the equations that keep the number of the design point, by their ids: each value to
    *  find that is part of the hardware, and each name that is the whole value of such a part. */
   readonly fixed: Set<string>;
-  /** The components whose value reads a result. */
+  /** The components that keep the number of the design point: each one whose value reads a result, or
+   *  follows from a value that moves. */
   readonly components: Set<string>;
+  /** The typed currents that keep the number of the design point: the transistors, by their paths, and the
+   *  requirements, for their right side. */
+  readonly numbered: Set<string>;
   readonly atEnds: SizedFrom['atEnds'][number][];
   readonly typedReads: SizedFrom['typedReads'];
 }
 
-const PLANS = new WeakMap<LinedSheet, Plan>();
+/** The plans of a sheet, by the value that moves. */
+const PLANS = new WeakMap<LinedSheet, Map<string | undefined, Plan>>();
 
-/** The sized design that `base` reports for `sheet`, for another condition or an end of its range. */
-export function sizedDesign(sheet: LinedSheet, base: DesignPoint): SizedHardware {
+/** The sized design that `base` reports for `sheet`: for another condition, for an end of its range, or for
+ *  other numbers of its value `moves`. */
+export function sizedDesign(sheet: LinedSheet, base: DesignPoint, moves?: string): SizedHardware {
   const origin = structureOrigin(sheet);
-  let plan = PLANS.get(origin);
-  if (!plan) PLANS.set(origin, (plan = planOf(sheet, base)));
+  let plans = PLANS.get(origin);
+  if (!plans) PLANS.set(origin, (plans = new Map()));
+  let plan = plans.get(moves);
+  if (!plan) plans.set(moves, (plan = planOf(sheet, base, moves)));
   return withSizes(sheet, base, plan);
 }
 
@@ -100,9 +113,12 @@ const placeKey = ({ sheet, name }: { readonly sheet: string; readonly name: stri
 const statementKey = ({ sheet, list, name, key = '' }: StatementPlace): string =>
   [sheet, list, name, key].join('\n');
 
+/** An expression, with what each name in it stands for. */
+type Read = Pick<Said, 'expr' | 'binds'>;
+
 const isVoltage = (q: string | undefined): q is keyof typeof ENDS => Object.hasOwn(ENDS, q ?? '');
 
-function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
+function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   const all = new Relations(sheet);
   const { tree, nodes, driven, placed } = all;
   const levels = [...tree.levels.values()];
@@ -116,6 +132,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
     added: new Map(),
     fixed: new Set(open),
     components: new Set(),
+    numbered: new Set(),
     atEnds: [],
     typedReads: typedReads(all),
   };
@@ -125,21 +142,54 @@ function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
     [...all.behind(ids)].some(
       (id) => open.has(id) || !['param', 'equation'].includes(partsOf(id).kind),
     );
+  const moving = new Set([...all.ranged, ...(moves === undefined ? [] : [`p:${moves}`])]);
+  /** Whether an expression follows from one of some values that move, and is more than its name. */
+  const follows = (said: Read, from: ReadonlySet<string> = moving): boolean =>
+    !moving.has(all.namedBy(said) ?? '') &&
+    [...all.behind(Object.values(said.binds))].some((id) => from.has(id));
   /** The values to find that a component reads. */
   const hardware = new Set<string>();
   /** The value of a part of the hardware that is only a name keeps the number that the part has. */
-  const fixName = (said: Pick<Said, 'expr' | 'binds'>): void => {
+  const fixName = (said: Read): void => {
     const id = all.namedBy(said);
-    if (id !== undefined && readsResult([id])) plan.fixed.add(id);
+    if (id !== undefined && (readsResult([id]) || follows(said))) plan.fixed.add(id);
   };
-  for (const lv of levels)
-    for (const { name, value } of isLine(lv.at) ? [] : (lv.at.elements ?? [])) {
+  const isCurrent = (id: string): boolean => {
+    const { kind, path, name } = partsOf(id);
+    const { params = [], equations = [] } = tree.levels.get(path) ?? {};
+    return (kind === 'param' ? params : equations).find((x) => x.name === name)?.unit === 'A';
+  };
+  // A mirror follows its reference. So a current keeps its number only where it follows from another value.
+  const targets = new Set([...moving].filter((id) => !isCurrent(id)));
+  /** Whether a typed current keeps its number. Each current that it follows from then does too, so an
+   *  equation such as I_tail/CL reads the current that the circuit has. */
+  const keepsCurrent = (said: Read): boolean => {
+    if (!follows(said, targets)) return false;
+    fixName(said);
+    for (const id of all.behind(Object.values(said.binds)))
+      if (isCurrent(id) && [...all.behind([id])].some((x) => targets.has(x))) plan.fixed.add(id);
+    return true;
+  };
+  const isBias = takesBias(sheet);
+  for (const lv of levels) {
+    const { at, path } = lv;
+    if (isLine(at)) continue;
+    for (const { name, kind, between, value } of at.elements ?? []) {
       const expr = String(value);
       const { ids, binds } = tree.reads(expr, statedAt(lv).path);
-      if (readsResult(ids)) plan.components.add(`${lv.path}${name}`);
+      const said = { expr, binds };
       for (const id of all.behind(ids)) hardware.add(id);
-      fixName({ expr, binds });
+      let isKept = readsResult(ids);
+      // A load outside the circuit follows a voltage that moves. A bias current from outside does not.
+      const isOutside = at.testbench?.includes(name) ?? false;
+      const isLoad = path === '' && isOutside && !isBias(between);
+      if (kind === 'I') isKept = (!isLoad && keepsCurrent(said)) || isKept;
+      else if (follows(said)) isKept = kind !== 'V' && !isOutside;
+      if (!isKept) continue;
+      plan.components.add(`${path}${name}`);
+      fixName(said);
     }
+  }
   for (const { at, said = [] } of all.statements)
     if (at?.list === 'transistors' && (at.key === 'W' || at.key === 'L')) said.forEach(fixName);
 
@@ -281,6 +331,20 @@ function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
     if (plan.still.has(key)) continue;
     if (!on.some(({ path }) => adds(plan.currents, path))) adds(plan.still, key);
   }
+
+  // --- the typed currents that keep their number ---
+  for (const { at, said = [] } of all.statements) {
+    const typed = said[said.length - 1];
+    if (at?.list === 'transistors' && at.key === 'id') {
+      const path = `${at.sheet}${at.name}${PATH_SEP}`;
+      const isStated =
+        !tree.levels.get(path)?.line?.nodes || (plan.currents.has(path) && !plan.assumed.has(path));
+      if (isStated && keepsCurrent(typed)) plan.numbered.add(path);
+    } else if (at?.list === 'required' && loose.has(placeKey(at))) {
+      const isTyped = !readsResult(Object.values(typed.binds));
+      if (isTyped && keepsCurrent(typed)) plan.numbered.add(placeKey(at));
+    }
+  }
   return plan;
 }
 
@@ -328,31 +392,43 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const unrecorded: string[] = [];
   const gates: SizedFrom['gates'][number][] = [];
 
-  const lineOf = (line: TransistorLine, path: string, sizing?: SizingReport): TransistorLine => {
+  const lineOf = (
+    line: TransistorLine,
+    path: string,
+    sizing: SizingReport | undefined,
+    numberOf: (expr: string) => number | undefined,
+  ): TransistorLine => {
     if (!sizing?.ok) return line;
     // A second placement still says which sheet has the first one.
     const at = line.placed === undefined ? undefined : line.states.L?.at;
     const of = (v: number): Statement => ({ ...numbered(v), ...(at === undefined ? {} : { at }) });
     const size = { W: of(sizing.W), L: of(sizing.L) };
+    const now = plan.numbered.has(path) ? numberOf(line.states.id!.expr) : undefined;
+    const typed = now === undefined ? line.states.id : numbered(now);
     // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
     if (!line.nodes) {
-      const { W, id = numbered(sizing.id) } = line.states;
-      const { vds, vsb } = line.states;
+      const { W, vds, vsb } = line.states;
+      const id = typed ?? numbered(sizing.id);
       const states = W ? { ...line.states, ...size } : { vds, vsb, id, ...size };
       return { ...line, states };
     }
     if (!plan.currents.has(path)) return { ...line, states: size };
     const isAssumed = plan.assumed.has(path);
     if (isAssumed) assumedSource.push(blockPath(path));
-    return { ...line, states: { ...size, id: isAssumed ? numbered(sizing.id) : line.states.id } };
+    return { ...line, states: { ...size, id: isAssumed ? numbered(sizing.id) : typed } };
   };
 
   const sheetOf = (s: LinedSheet, at: DesignPoint, path: string): LinedSheet => {
     const values = { ...at.values };
+    // A second copy of a block reads the values of the first one.
+    const stated = s.from === undefined ? values : { ...reportAt(base, s.from)?.values };
+    const scope = scalarScope(stated);
+    const numberOf = (expr: string): number | undefined =>
+      evalFinite(expr, stated, scope, NO_WARN, expr);
     const below = mapMembers(s, (m, i) => {
       const under = `${path}${m.name}${PATH_SEP}`;
       const report = at.blocks?.[i];
-      if (isLine(m)) return lineOf(m, under, report?.sizing);
+      if (isLine(m)) return lineOf(m, under, report?.sizing, numberOf);
       if (!m.doc || !report) return m;
       const given = Object.entries(m.params ?? {}).map(([name, expr]) => {
         const value = plan.fixed.has(`p:${under}${name}`) ? report.values?.[name] : undefined;
@@ -360,12 +436,9 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       });
       return { ...m, params: Object.fromEntries(given), doc: sheetOf(m.doc, report, under) };
     });
-    // A second copy of a block has the components of the first one.
-    const stated = s.from === undefined ? values : { ...reportAt(base, s.from)?.values };
-    const scope = scalarScope(stated);
     const elements = s.elements?.map((e) => {
       if (!plan.components.has(`${path}${e.name}`)) return e;
-      const value = evalFinite(String(e.value), stated, scope, NO_WARN, e.name);
+      const value = numberOf(String(e.value));
       return value === undefined ? e : { ...e, value };
     });
     const params = s.params.map((p): LinedVar => {
@@ -389,9 +462,11 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
         gates.push({ sheet: path, name: w, value });
       } else unrecorded.push(`${path}${nodeVoltageName(w)}`);
     }
-    const required = Object.entries(s.required ?? {}).filter(
-      ([left]) => !plan.gone.has(`${path}${left}`),
-    );
+    const required = Object.entries(s.required ?? {}).flatMap(([left, right]) => {
+      if (plan.gone.has(`${path}${left}`)) return [];
+      const now = plan.numbered.has(`${path}${left}`) ? numberOf(right) : undefined;
+      return [[left, now === undefined ? right : String(now)]];
+    });
     return {
       ...below,
       ...(elements ? { elements } : {}),

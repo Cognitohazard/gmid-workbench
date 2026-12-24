@@ -8,7 +8,9 @@ import {
   type Circuit,
   type Part,
   type PlacedTransistor,
+  type Terminal,
 } from '@gmid/circuit-drawing';
+import { boxOf, otherPart } from '../netlist/otherpart';
 import {
   blockWires,
   formatOf,
@@ -17,6 +19,7 @@ import {
   placementsOf,
   type LinedSheet,
   type TransistorLine,
+  type UnsupportedPart,
 } from './lines';
 import type { Level } from './structure';
 import {
@@ -221,12 +224,24 @@ export interface FlatElement {
   readonly idle: boolean;
 }
 
-/** A part of the flat circuit that is not supported, so that its currents are not known. */
+/** A part of the flat circuit whose currents are not known (UnsupportedPart). */
 export interface FlatUnknown {
   /** Its name with the path of its sheet, dots between blocks. */
   readonly name: string;
   readonly nodes: readonly string[];
+  /** The nodes where it can carry a direct current. A part that is left out carries none at the gate and
+   *  the body of a transistor, and none at a capacitor. */
+  readonly currentAt: readonly string[];
+  /** The nodes where a voltage can follow from it: those of a part that is left out, as at the gate of a
+   *  transistor with a typed gm/ID. No voltage follows from a capacitor or from a part that is not
+   *  supported. */
+  readonly voltageAt: readonly string[];
+  readonly leftOut: UnsupportedPart['leftOut'];
 }
+
+/** Why the currents of a part are not known, as a clause. */
+export const whyUnknown = ({ name, leftOut }: FlatUnknown): string =>
+  leftOut ? `${name} has a mistake` : `${name} is not supported`;
 
 /** The flat circuit of a sheet tree. Each list is in the order of the file. */
 export interface FlatCircuit {
@@ -281,6 +296,15 @@ export function nodesIn(doc: LinedSheet): ReadonlySet<string> {
   }
   return nodes;
 }
+
+/** The nodes that a part can be on, each with the terminal where the entry names one. */
+export const nodesOfPart = (
+  doc: LinedSheet,
+  { nodes, anywhere }: UnsupportedPart,
+): { readonly terminal?: string; readonly node: string }[] =>
+  anywhere
+    ? [...nodesIn(doc)].map((node) => ({ node }))
+    : Object.entries(nodes).map(([terminal, node]) => ({ terminal, node }));
 
 /** A node of the sheet at a level, as the flat circuit names it. A port is the node that the block
  *  joins it to in the sheet above, and every other node has the name of the block before its own. */
@@ -378,11 +402,21 @@ function read(all: readonly Level[]): FlatCircuit {
         idle: element.kind === 'R' && idle.has(element.name),
       });
     }
-    for (const { name, nodes } of doc.unsupported ?? [])
+    for (const part of doc.unsupported ?? []) {
+      const { name, leftOut } = part;
+      const carries = (terminal?: string): boolean =>
+        leftOut === 'transistor' ? terminal !== 'g' && terminal !== 'b' : leftOut !== 'capacitor';
+      const at = nodesOfPart(doc, part).map((x) => ({ ...x, node: rename(x.node) }));
+      const on = [...new Set(at.map(({ node }) => node))];
+      const currentAt = [...new Set(at.flatMap((x) => (carries(x.terminal) ? [x.node] : [])))];
       unsupported.push({
         name: childPath(sheet.inst, name),
-        nodes: [...new Set(Object.values(nodes).map(rename))],
+        nodes: on,
+        currentAt,
+        voltageAt: leftOut && leftOut !== 'capacitor' ? on : [],
+        leftOut,
       });
+    }
   }
   return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
 }
@@ -426,16 +460,24 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
     (e): e is SheetElement => isObject(e) && Array.isArray(e.between) && e.between.length === 2,
   );
   if (!elements.some((e) => e.kind === 'R')) return out;
+  const parts = doc.unsupported ?? [];
+  const isCapacitor = ({ leftOut }: UnsupportedPart): boolean => leftOut === 'capacitor';
   const ports: unknown[] = Array.isArray(doc.ports) ? doc.ports : [];
   const outside = new Set<unknown>([GROUND, ...ports, ...outsideIn(doc)]);
   // A block is connected by its nodes, or by the map of its ports where it wires itself.
-  const joined = [...doc.transistors, ...doc.blocks, ...(doc.unsupported ?? [])].map(
-    (b) => b.nodes,
-  );
+  const joined = [...doc.transistors, ...doc.blocks].map((b) => b.nodes);
   for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
     for (const at of Array.isArray(joins) ? joins : [joins])
       if (isObject(at)) for (const w of Object.values(at)) outside.add(w);
-  for (const { name } of idleResistors(elements, outside)) out.add(name);
+  for (const part of parts)
+    if (!isCapacitor(part)) for (const { node } of nodesOfPart(doc, part)) outside.add(node);
+  // One entry for each node, because such a capacitor can name one node, or none.
+  const capacitors = parts.filter(isCapacitor).flatMap((part) =>
+    nodesOfPart(doc, part).map(({ node }) => {
+      return { name: part.name, kind: 'C' as const, between: [node, node] as const };
+    }),
+  );
+  for (const { name } of idleResistors([...elements, ...capacitors], outside)) out.add(name);
   return out;
 }
 
@@ -448,8 +490,26 @@ export function gateNodesOf(levels: Iterable<Level>, device: string): string[] |
 
 /** A flat circuit as the plain list that a drawing is made from. */
 export interface CircuitOfSheet extends Circuit {
-  /** The transistors that are not in the list, because they name too few nodes. */
+  /** The transistors that name too few nodes, and the other parts that name none. They are not in the
+   *  list. */
   readonly undrawn: readonly string[];
+}
+
+/** The parts of a sheet that are not in the flat circuit: those that are not supported, and the blocks whose
+ *  own sheet is not there, each as a box with its ports. */
+function othersOf({ at, doc, inst, rename }: FlatSheet): Part[] {
+  const terminalsIn = (nodes: unknown): Terminal[] =>
+    Object.entries(isObject(nodes) ? nodes : {}).flatMap(([name, node]) =>
+      wireOk(node) ? [{ name, node: rename(node) }] : [],
+    );
+  return [
+    ...(doc.unsupported ?? []).map(({ name, nodes, model }) =>
+      otherPart(childPath(inst, name), terminalsIn(nodes), model),
+    ),
+    ...doc.blocks
+      .filter((b) => !at.kids.has(b.name))
+      .map((b) => boxOf(childPath(inst, b.name), terminalsIn(b.ports), b.ref ?? b.placed)),
+  ];
 }
 
 export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
@@ -465,10 +525,13 @@ export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
       kind: element.kind,
       between: [from, to],
     });
+  const others = sheets.flatMap(othersOf);
+  const isBare = (p: Part): boolean => 'terminals' in p && !p.terminals.length;
+  parts.push(...others.filter((p) => !isBare(p)));
   const open = sheets.flatMap((s) => s.open);
   return {
     parts,
     ports: [...portsOf(sheets[0]), ...open, ...[...levels, ...toFind].map((n) => n.wire)],
-    undrawn: [...unwired, ...halfWired],
+    undrawn: [...unwired, ...halfWired, ...others.filter(isBare).map((p) => p.name)],
   };
 }

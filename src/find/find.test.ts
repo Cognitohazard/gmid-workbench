@@ -6,6 +6,7 @@
 // and fail is known exactly.
 
 import { describe, expect, it } from 'vitest';
+import { headerOf } from '../content';
 import { conditionLabelIn, groupDevices, runConditions, valuesOf } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
@@ -20,7 +21,7 @@ import {
   withOverrides,
 } from '../sheet';
 import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
-import type { DeviceTable, TableMeta } from '../types';
+import type { AnyTable, DeviceTable, TableMeta } from '../types';
 import {
   allowedRows,
   feasibleText,
@@ -564,7 +565,9 @@ describe('the feasible range of a choice', () => {
     const { ends } = feasibleRange('V_x', doc, device, [TT], () => undefined);
     expect(ends?.map((e) => e.at)).toEqual([0.2001, 1]);
     const why = ends!.map((e) => e.by?.reason?.map(lineText).join(' '));
-    expect(why[0]).toBe('The device of this sheet cannot be sized.');
+    expect(why[0]).toBe(
+      'The device of this sheet cannot be sized, because its drain current is 0 A.',
+    );
     expect(why[1]).toMatch(/drain-source voltage of 1\.0/);
   });
 
@@ -819,6 +822,20 @@ describe('what is stored', () => {
     expect(sanitizeSheet(JSON.parse(JSON.stringify(written)))?.params[0]).toEqual(
       written.params[0],
     );
+  });
+
+  it('is found for the same inputs where a table is read without its values', () => {
+    // The page asks before the values of a table are read. A block has a device of its own.
+    const named = { ...demo(), id: { ...demo().id, device: 'lvt' } };
+    const child: SheetDoc = { ...amp(1), checks: [] };
+    const bound: SheetDoc = { ...doc, blocks: [{ name: 'b', device: 'lvt', doc: child }] };
+    const from = (read: (t: DeviceTable) => AnyTable, of = named): string => {
+      const [own, lvt] = [demo(), of].map((t) => groupDevices([read(t)])[0]);
+      return foundFor(bound, own, [TT], (binding) => (binding === 'lvt' ? lvt : undefined));
+    };
+    expect(from(headerOf)).toBe(from((t) => t));
+    const slower = { ...named, meta: { ...named.meta, date: 'later' } };
+    expect(from(headerOf, slower)).not.toBe(from(headerOf));
   });
 
   it('is out of date after a change that can move it, and not after one that cannot', () => {

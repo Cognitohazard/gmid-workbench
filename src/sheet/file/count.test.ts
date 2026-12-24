@@ -3,11 +3,13 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  countedIn,
   countStatements,
   type CountOptions,
   type StatementCount,
   type StatementPlace,
 } from '../count';
+import { structureMessage } from '../describe';
 import { REFS } from '../library.fixtures';
 import { convertSheet } from './convert';
 import { example } from './file.fixtures';
@@ -685,6 +687,44 @@ describe('a forgotten supply', () => {
   });
 });
 
+describe('a node whose currents all flow one way', () => {
+  const SIZED = { L: 5e-7, W: 2e-6 };
+  const both: Drawn[] = [
+    ['m1', 'x', 'g1', 'gnd', SIZED],
+    ['m2', 'x', 'g1', 'gnd', SIZED],
+  ];
+  const file = circuit({ g1: 0.6 }, both, []);
+
+  it('needs a part, so no voltage is left to set', () => {
+    const { left, oneWay } = counted(file);
+    expect(left).toEqual([]);
+    expect(oneWay).toEqual([
+      { problem: 'one-way', wires: ['x'], devices: ['m1', 'm2'], way: 'out' },
+    ]);
+    const { lines } = readSheet(file);
+    expect(structureMessage(countedIn(lines!).counted.findings)).toBe(
+      'The current of m1 and m2 leaves node x, but nothing brings it there. ' +
+        'Correct the nodes of the transistors there, or connect the part that brings the current.',
+    );
+  });
+
+  it('is complete with the part, or with a typed voltage', () => {
+    const load = { name: 'I1', kind: 'I', between: ['vdd', 'x'], value: 1e-5 };
+    for (const more of [{ elements: [load] }, { imposed: { ...file.imposed, x: 0.9 } }])
+      expect(counted({ ...file, ...more }).oneWay).toEqual([]);
+  });
+
+  it('waits for a voltage where one of the parts can bring current', () => {
+    const drawn = { name: 'I1', kind: 'I', between: ['x', 'gnd'], value: -1e-5 };
+    const [m1] = file.transistors;
+    const against = { ...file, transistors: [m1], elements: [drawn] };
+    expect(countOf(against).left).toEqual(['imposed/x']);
+    expect(counted({ ...against, elements: [{ ...drawn, value: 1e-5 }] }).oneWay).toHaveLength(1);
+    // Something outside can feed a port.
+    expect(countOf({ ...file, ports: [...file.ports, 'x'] }).left).toEqual(['imposed/x']);
+  });
+});
+
 describe('an equation that sets nothing', () => {
   const below: Drawn = ['m1', 'x', 'g1', 'gnd', { W: 1e-6 }];
   const series = (m2: object) => circuit({ g1: 0.6 }, [below, ['m2', 'vdd', 'g2', 'x', m2]]);
@@ -767,17 +807,18 @@ describe('an equation that sets nothing', () => {
   it('is found in the sheet of a block and in the sheet around it', () => {
     const { imposed: _, ...inner } = series(POINT);
     const nodes = Object.fromEntries(inner.ports.map((port) => [port, port]));
+    const provides = ['m1.id', 'm2.id'];
     const outer = (required: object, within: object) => ({
       ...circuit({ g1: 0.6 }, []),
       imposed: { vdd: 1.8, g1: 0.6, g2: FIND },
       required,
       blocks: [{ name: 'a', ref: 'inner', ports: nodes }],
-      sheets: [{ name: 'inner', sheet: { ...inner, required: within } }],
+      sheets: [{ name: 'inner', sheet: { ...inner, provides, required: within } }],
     });
     expect(countOf(outer({}, {}))).toEqual(RIGHT);
     expect(countOf(outer({ 'a.m1.id/a.m2.id': 1 }, { 'm1.id/m2.id': 1 })).tooMany).toEqual([
-      ['sheets/inner/sheet/required/m1.id/m2.id'],
       ['required/a.m1.id/a.m2.id'],
+      ['sheets/inner/sheet/required/m1.id/m2.id'],
     ]);
   });
 
@@ -817,6 +858,28 @@ describe('a length that is the length of another transistor', () => {
     const typed = pair(1e-6, 5e-7, { required: { 'm1.L': '2*m2.L' } });
     expect(typed.tooMany.map((all) => all.sort())).toEqual([
       ['required/m1.L', 'transistors/m1/L', 'transistors/m2/L'],
+    ]);
+  });
+});
+
+describe('a statement that reads a name which nothing defines', () => {
+  /** The unknown names of a file with the way to the entry of each, and the rest of its count. */
+  const unread = (file: object): [string, string[]][] => {
+    expect(countOf(file)).toEqual(RIGHT);
+    return counted(file).unread.map(({ at, names }) => [wayIn(file)(at), [...names]]);
+  };
+
+  it('is named with that name, and counts as one that sets its value', () => {
+    const file = (value: string | number) =>
+      circuit({ g1: 0.6 }, [['m1', 'x', 'g1', 'gnd', { W: 1e-6 }]], [['vdd', 'x', value]]);
+    expect(unread(file(1e4))).toEqual([]);
+    expect(unread(file('2*r'))).toEqual([['elements/R1', ['r']]]);
+    expect(unread({ ...file(1e4), imposed: { vdd: 1.8, g1: 'low' } })).toEqual([
+      ['imposed/g1', ['low']],
+    ]);
+    // The circuit gives this voltage already, whatever the name is worth.
+    expect(unread({ ...file(1e4), required: { 'V(x)': 'mid' } })).toEqual([
+      ['required/V(x)', ['mid']],
     ]);
   });
 });
@@ -942,5 +1005,79 @@ describe('a part that is not supported', () => {
     const withheld = withheldIn(sheet);
     expect(withheld['n:b__x']).toContain('b.Q1');
     expect(withheld).toHaveProperty('d:a.M3.id', ['a.Q1', 'b.Q1']);
+  });
+});
+
+describe('a part whose entry has a mistake', () => {
+  const [M1, M2] = [
+    { name: 'M1', type: 'n', d: 'x', g: 'x', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 12 },
+    { name: 'M2', type: 'n', d: 'out', g: 'x', s: 'gnd', b: 'gnd', L: 5e-7, W: 1e-6 },
+  ];
+  const R = (name: string, between: string[]) => ({ name, kind: 'R', between, value: 1e4 });
+  const mirror = {
+    ...{ formatVersion: 3, title: 'a mirror', ports: ['out'], equations: [], checks: [] },
+    elements: [
+      { name: 'V1', kind: 'V', between: ['vdd', 'gnd'], value: 1.8 },
+      R('R1', ['vdd', 'x']),
+      R('RL', ['vdd', 'out']),
+    ],
+    transistors: [M1, M2],
+  };
+  const nulled = {
+    ...mirror,
+    elements: [
+      ...[...mirror.elements, R('Rz', ['out', 'z'])],
+      { name: 'Cz', kind: 'C', between: ['z', 'x'], value: 1e-12 },
+    ],
+  };
+  const gates = {
+    ...{ ...mirror, title: 'two transistors on one gate node', imposed: { x: 'find' } },
+    elements: [mirror.elements[0], R('R1', ['vdd', 'y']), R('RL', ['vdd', 'out'])],
+    transistors: [{ ...M1, d: 'y', W: 1e-6 }, M2],
+  };
+  const follower = {
+    ...{ ...mirror, title: 'a source follower', imposed: { vdd: 1.8, in: 1.2 } },
+    elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+    transistors: [{ ...M1, d: 'vdd', g: 'in', s: 'out', b: 'out' }],
+  };
+  const calc = {
+    ...{ formatVersion: 3, title: 'one number', provides: ['k'], checks: [] },
+    equations: [{ name: 'k', expr: '2*3' }],
+  };
+  /** A mirror with a value to find that `expr` gives. */
+  const found = (expr: string) => ({
+    ...{ ...mirror, title: 'a value to find', required: { x_e: expr } },
+    params: [{ name: 'x_e', owner: 'choice', value: FIND, range: { min: 1, max: 100 } }],
+    blocks: [{ name: 'c1', ref: 'calc' }],
+    sheets: [{ name: 'calc', sheet: calc }],
+  });
+  const asks = (sheet: object): string[] => {
+    const { left, tooMany, choices } = countStatements(readSheet(sheet).lines!);
+    const places = [...left.map(({ at }) => at), ...tooMany.flatMap((x) => x.statements)];
+    return [
+      ...places.map((at) => `${at.list}/${at.name}`),
+      ...Array<string>(choices).fill('a value to pick'),
+    ];
+  };
+
+  it.each<[string, object, 'elements' | 'transistors' | 'blocks', string, object]>([
+    ['the source of a supply', mirror, 'elements', 'V1', { value: '' }],
+    ['the load of a node', mirror, 'elements', 'RL', { value: '' }],
+    ['the transistor that sets a gate voltage', gates, 'transistors', 'M1', { type: 'q' }],
+    ['the current source of a follower', follower, 'elements', 'I1', { value: '' }],
+    ['the capacitor after a resistor', nulled, 'elements', 'Cz', { value: '' }],
+    ['that capacitor without its nodes', nulled, 'elements', 'Cz', { between: undefined }],
+    ['the transistor that gives a value', found('1e5*M2.id'), 'transistors', 'M2', { type: 'q' }],
+    ['the block that gives a value', found('c1.k'), 'blocks', 'c1', { name: 'c 1' }],
+  ])('leaves nothing else to correct: %s', (_what, sheet, list, name, keys) => {
+    expect(countOf(sheet)).toEqual(RIGHT);
+    const broken = withKeys(sheet as FileSheet, list, name, keys);
+    expect(readSheet(broken).findings).toHaveLength(1);
+    expect(asks(broken)).toEqual([]);
+    // Nor does a value wait for anything else, except for a name that the part no longer defines.
+    const { blockers = [] } = countedIn(readSheet(broken).lines!).counted;
+    expect(blockers.filter(({ why }) => why !== 'unresolved')).toEqual([]);
+    const without = (sheet as FileSheet)[list]!.filter((x) => x.name !== name);
+    expect(asks({ ...sheet, [list]: without })).not.toEqual([]);
   });
 });

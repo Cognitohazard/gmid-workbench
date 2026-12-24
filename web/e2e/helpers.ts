@@ -1,5 +1,5 @@
 import { expect, type Page, type Locator } from '@playwright/test';
-import { inPanel, N_TABLE, P_TABLE, table, type Opened } from './circuit';
+import { inPanel, N, P, table, type Opened } from './circuit';
 
 // Fixture-pairing rule: the three nch_lvt fixtures are NOT freely combinable. sample.mostab.csv
 // deliberately declares no `# pdk:` (it is the "declares nothing" fixture), so loading it beside
@@ -502,7 +502,7 @@ export async function loadSheetFile(page: Page, doc: { title: string }): Promise
 export async function open(
   page: Page,
   sheet: { title: string },
-  tables: ReturnType<typeof table>[] = [table(N_TABLE), table(P_TABLE)],
+  tables: ReturnType<typeof table>[] = [table(N), table(P)],
 ): Promise<Opened> {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles(tables);

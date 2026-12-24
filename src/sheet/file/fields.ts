@@ -8,6 +8,7 @@
 import { nodeVoltageName } from '../../expr';
 import { namespaceUnit } from '../../namespace';
 import { lineText, placeLine } from '../describe';
+import { FINGER } from '../lines';
 import { IDENTIFIER, isObject, splitProvide } from '../types';
 import {
   appended,
@@ -162,7 +163,7 @@ export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
     return { ...quantityField(String(entry.name), String(name)), ...unitsIn(param) };
   }
   if (path.length !== 3) return undefined;
-  if (list === 'transistors' && QUANTITIES.includes(String(key)))
+  if (list === 'transistors' && (key === FINGER || QUANTITIES.includes(String(key))))
     return readAt(file, path) === at(file, path)
       ? quantityField(String(entry.name), String(key))
       : factorField(String(entry.name));

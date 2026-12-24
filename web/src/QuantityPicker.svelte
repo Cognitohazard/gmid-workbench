@@ -13,6 +13,12 @@
     meaning?: string;
     /** Why the quantity can't be picked. It is listed with the reason, and disabled. */
     unavailableHtml?: string;
+    /** What stands in place of the symbol, for an entry that is not a quantity. */
+    nameHtml?: string;
+    /** What stands at the right of its line. */
+    detailHtml?: string;
+    /** Whether a line separates it from the entry before it. */
+    isApart?: boolean;
   }
 
   let {
@@ -21,6 +27,8 @@
     title,
     heading,
     hasCustom = true,
+    placeholder,
+    isWide = false,
     onPick,
   }: {
     value: string;
@@ -31,6 +39,11 @@
     heading?: string;
     /** Whether the list ends with an entry for a typed expression. */
     hasCustom?: boolean;
+    /** What the closed list shows while nothing is picked. */
+    placeholder?: string;
+    /** Whether the list takes the width of its place, with the detail of the picked entry. Its label
+     *  stands beside it, so the open list has no heading. */
+    isWide?: boolean;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
 
@@ -39,7 +52,8 @@
   let trigger = $state<HTMLButtonElement>();
   let menu = $state<HTMLUListElement>();
   const listed = $derived(typeof options !== 'function' ? options : open ? options() : []);
-  const isListed = $derived(typeof options === 'function' || listed.some((o) => o.value === value));
+  const picked = $derived(listed.find((o) => o.value === value));
+  const isListed = $derived(typeof options === 'function' || picked !== undefined);
 
   function pick(v: string): void {
     open = false;
@@ -64,6 +78,8 @@
   function onKey(e: KeyboardEvent): void {
     if (!open) return;
     if (e.key === 'Escape') {
+      // What is around the list, such as a panel, stays open.
+      e.preventDefault();
       open = false;
       trigger?.focus();
       return;
@@ -99,6 +115,7 @@
 
 <span
   class="qpick"
+  class:wide={isWide}
   bind:this={root}
   data-value={value}
   onfocusout={(e) => {
@@ -117,16 +134,21 @@
     onclick={() => (open = !open)}
     onkeydown={onKey}
   >
-    <span class="qsym">{@html isListed ? qLabel(value) : value}</span>
+    <span class="qsym"
+      >{@html picked?.nameHtml ??
+        (isListed ? qLabel(value) : value || (placeholder ?? ''))}{#if picked?.detailHtml}<span
+          class="qdetail">{@html ` · ${picked.detailHtml}`}</span
+        >{/if}</span
+    >
     <span class="qcar" aria-hidden="true">▾</span>
   </button>
   {#if open}
     <ul class="qmenu" role="listbox" aria-label={heading} bind:this={menu} onkeydown={onKey}>
-      {#if heading}<li class="qhead" role="presentation">{heading}</li>{/if}
+      {#if heading && !isWide}<li class="qhead" role="presentation">{heading}</li>{/if}
       {#each listed as o}
         <!-- role=presentation: the exposed a11y tree must be listbox → option, without
              listitem wrappers in between. -->
-        <li role="presentation">
+        <li role="presentation" class:apart={o.isApart}>
           <button
             type="button"
             class="qopt"
@@ -141,8 +163,9 @@
               if (o.unavailableHtml === undefined) pick(o.value);
             }}
           >
-            <span class="qsym">{@html qLabel(o.value)}</span>
+            <span class="qsym">{@html o.nameHtml ?? qLabel(o.value)}</span>
             {#if o.unavailableHtml}<span class="qwhy">{@html o.unavailableHtml}</span>
+            {:else if o.detailHtml}<span class="qdetail">{@html o.detailHtml}</span>
             {:else if o.meaning}<span class="qmeaning">{o.meaning}</span>
             {:else if o.formula}<span class="qeq">= {@html equationHtml(o.formula)}</span>{/if}
           </button>
@@ -272,5 +295,38 @@
   .qcustom {
     color: var(--muted);
     font-style: italic;
+  }
+  .apart {
+    margin-top: 0.15rem;
+    padding-top: 0.15rem;
+    border-top: 1px solid var(--rule);
+  }
+  .qdetail {
+    margin-left: auto;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .wide {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .wide .qtrigger {
+    justify-content: space-between;
+    width: 100%;
+    max-width: none;
+    min-height: var(--h-field);
+    text-align: left;
+    background: var(--field);
+    border-bottom-width: 2px;
+  }
+  .wide .qmenu {
+    right: 0;
+    min-width: 0;
+  }
+  /* A long list of choices goes on below its name. */
+  .wide .qopt {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    white-space: normal;
   }
 </style>

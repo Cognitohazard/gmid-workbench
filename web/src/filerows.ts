@@ -8,6 +8,7 @@
 import {
   GROUND,
   andList,
+  formatDisplay,
   formatTick,
   nodeVoltageName,
   placeWords,
@@ -19,7 +20,7 @@ import {
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
-import { fieldText, unitText, valueText } from './eng';
+import { fieldText, unitText } from './eng';
 import type { CheckMarks, ErrorMark } from './errorHost.svelte';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { mistakeWords } from './typingwords';
@@ -52,8 +53,12 @@ export const ELEMENT_WORDS = [
 
 /** The name of a node as the screen writes it. The file has the reference node in lower case. */
 export const nodeName = (node: string): string => (node === GROUND ? 'GND' : node);
-const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
+/** The id of the row that a node has in `Nodes`. */
+export const nodeRowId = (node: string): string => `node.${node}`;
+export const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
+const toGround = (nodes: readonly string[]): string =>
+  between([andList(nodes.map(nodeName)), GROUND]);
 
 // ---------------------------------------------------------------------------------------------
 // A field
@@ -105,6 +110,10 @@ export const numberText = (
     ? formatTick(v, 4).replace(/\u00a0/g, ' ')
     : show(v, unit, displayUnit);
 };
+
+/** A number with its unit as it is read, and not typed: "120 kΩ". */
+const readText = (v: number, unit?: string, display?: string): string =>
+  formatDisplay(v, unit, display, true, true);
 
 /** Where the file keeps the number that the field at `path` reads by its name. */
 function valueOf(file: FileSheet, path: Path): Path | undefined {
@@ -182,7 +191,7 @@ class Fields {
       text,
       unit: shownUnit(units.unit, units.displayUnit),
       units,
-      number: typeof held === 'number' ? numberText(held, units, valueText) : undefined,
+      number: typeof held === 'number' ? numberText(held, units, readText) : undefined,
       isLeft: isMissing && state === 'empty',
       found: state === 'find' ? this.nameAt(path, definition) : undefined,
       range: undefined as FieldView['range'],
@@ -277,14 +286,22 @@ export interface OutsideRow {
   readonly path: Path;
   /** What it is, such as "supply". */
   readonly word: string;
+  /** What its connections say that it is, also where the designer calls it something else. */
+  readonly use: sheetFile.OutsideWord;
   /** Where the file keeps a word that the designer types. Absent while the value has no name. */
   readonly wordPath?: Path;
   /** Its name, where something else in the sheet reads it. */
   readonly nameHtml?: string;
   /** Its name in the circuit. A voltage has none. */
   readonly part?: string;
+  /** The nodes that a voltage holds. The two inputs of a pair have one row where they have one value. */
+  readonly nodes?: readonly string[];
+  /** The other input of its pair, whose value it can take. Absent where one value holds both. */
+  readonly tieTo?: string;
   readonly between: string;
   readonly field: FieldView;
+  /** The name of its number in the file. Absent where the row holds no number of its own. */
+  readonly param?: string;
   /** Where the file keeps the range that the design must work over. Absent where it can have none. */
   readonly rangePath?: Path;
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
@@ -378,6 +395,7 @@ export function noValueWords(value: ShownValue | undefined): string {
 
 /** What the calculation gives for a requirement at one point of the design. */
 export interface RequirementPoint {
+  readonly value: number;
   readonly valueHtml: string;
   readonly marginHtml: string;
   readonly status: Exclude<CheckStatus, 'na'>;
@@ -387,6 +405,14 @@ export interface RequirementPoint {
   /** The transistor that has the value, where the least one of several counts, as for the headroom. */
   readonly partHtml?: string;
 }
+
+/** The mark of a requirement at a point: its look, its glyph, and the glyph in words. */
+export const MARKS: Readonly<Record<RequirementPoint['status'], [string, string, string]>> = {
+  pass: ['ok', '✓', 'met'],
+  amber: ['near', '!', 'met, close to the limit'],
+  fail: ['fail', '✗', 'not met'],
+};
+
 export interface RequirementResult {
   readonly atDesign: RequirementPoint;
   /** The point with the smallest margin, where it is another one, with its conditions: "supply 1.62 V". */
@@ -428,12 +454,30 @@ export interface FileRows {
   readonly nameOf: (place: Place) => string;
   /** The item for a value or a voltage by its name, such as V(tail). */
   readonly itemFor: (name: string) => Item;
+  /** The field that holds a value, by the name of the value. */
+  readonly fieldFor: (name: string) => FieldView | undefined;
   /** What stands in grey under a field, by its id. */
   readonly notes: ReadonlyMap<string, Note>;
   /** What can be done about an empty field. */
   readonly offersAt: (view: FieldView) => FieldOffers | undefined;
   /** The field that is left to set after the field `id`, or else the first one. */
   readonly nextLeft: (id: string) => string | undefined;
+}
+
+/** What stops the calculation of a sheet: what is wrong in it, or else what it leaves open. */
+export interface OpenEntries {
+  readonly items: readonly Item[];
+  readonly kind: 'left to set' | 'to correct' | 'choice open';
+  /** How many there are, where that is another number than that of the names. */
+  readonly count?: number;
+}
+
+/** What is left open in a sheet, or undefined where nothing is. While there is something, the sheet is
+ *  undetermined. */
+export function openEntries({ toCorrect, left, choices }: FileRows): OpenEntries | undefined {
+  if (toCorrect.length) return { items: toCorrect, kind: 'to correct' };
+  if (left.length) return { items: left, kind: 'left to set' };
+  return choices.count ? { ...choices, kind: 'choice open' } : undefined;
 }
 
 /** A few words under a field, such as "V(out) sets it", where `by` leads to V(out). */
@@ -523,10 +567,11 @@ const isPart = (e: AnyElement): e is sheetFile.FileElement =>
   e.between.length === 2 &&
   e.between.every((node) => typeof node === 'string');
 
-/** The parts that the tool can't calculate. One inside a block leads to the row of the block. */
+/** The parts that the tool can't calculate. One inside a block leads to the row of the block. A part whose
+ *  entry has a mistake is to correct, and not one of these. */
 function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
   const inside = ({ unsupported = [], blocks }: sheetFile.LinedSheet): string[] => [
-    ...unsupported.map((part) => part.name),
+    ...unsupported.filter((part) => !part.leftOut).map((part) => part.name),
     ...blocks.flatMap(({ name, doc }) => (doc ? inside(doc).map((n) => `${name}.${n}`) : [])),
   ];
   return inside(lines).map((name) => ({
@@ -668,6 +713,7 @@ export function fileRows(
       ),
     },
     nameOf: (place) => inWords(itemOf(file, fields, place)),
+    fieldFor: (name) => fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' })),
     itemFor(name) {
       const node = sheetFile.nodeOfVoltage(name);
       return node === undefined
@@ -771,31 +817,45 @@ function outsideRows(
   places: Opened['places'],
 ): OutsideRow[] {
   const words = sheetFile.outsideWords(file, lines);
-  const row = (path: Path, word: string, ends: readonly string[], part?: string): OutsideRow => {
+  const untied = sheetFile.untiedInputs(file, lines);
+  /** `nodes` are those that a voltage holds. A component has a name and its two ends. */
+  const row = (
+    path: Path,
+    use: sheetFile.OutsideWord,
+    { nodes, part, ends }: { nodes?: readonly string[]; part?: string; ends?: readonly string[] },
+  ): OutsideRow => {
     const said = at(file, path);
     const definition = entryOf(file, 'value', said);
     const entry = definition && at(file, definition);
     const label = at(entry, ['label']);
     const nameHtml =
-      definition && readsOf(file, String(said)) > 1 ? qLabel(String(said)) : undefined;
-    const says = typeof label === 'string' && label.trim() ? label : word;
-    const labelHtml = part === undefined ? voltageHtml(ends[0]) : escapeHtml(says);
+      definition && readsOf(file, String(said)) > (nodes?.length ?? 1)
+        ? qLabel(String(said))
+        : undefined;
+    const says = typeof label === 'string' && label.trim() ? label : use;
+    const labelHtml = nodes ? voltageHtml(nodes[0]) : escapeHtml(says);
     const field = fields.add(path, nameHtml ? `${labelHtml} ${nameHtml}` : labelHtml);
+    for (const node of nodes ?? []) fields.show(['imposed', node], field);
     // Only a number that is given from outside can have a range that the design must work over. A bias
     // current that the tool can find is given again once it has such a range.
     const isGiven = at(entry, ['owner']) === 'spec' || path[0] === 'elements';
     const isRanged = at(entry, ['operatingRange']) !== undefined;
-    const canRange = isRanged || (isGiven && typeof at(entry, ['value']) === 'number');
+    const isNumber = typeof at(entry, ['value']) === 'number';
+    const canRange = isRanged || (isGiven && isNumber);
     const rangePath = canRange ? [...definition!, 'operatingRange'] : undefined;
     const isRange = rangePath && (isRanged || places?.has(idOf(rangePath)));
     return {
       path,
       word: says,
+      use,
       wordPath: definition && [...definition, 'label'],
       nameHtml,
       part,
-      between: between(ends),
+      nodes,
+      tieTo: nodes?.map((node) => untied.get(node)).find((node) => node !== undefined),
+      between: nodes ? toGround(nodes) : between(ends!),
       field,
+      param: isNumber ? String(said) : undefined,
       rangePath,
       range: isRange
         ? {
@@ -813,11 +873,21 @@ function outsideRows(
   ]);
   // In the order of the nodes, so a row stays where it is when its field is emptied.
   const inOrder = [...new Set([...nodes, ...imposed])].filter((node) => imposed.has(node));
+  const tied = sheetFile.tiedInputs(file, lines);
+  const heldWith = (node: string): string[] =>
+    inOrder.filter((n) => n === node || tied.some((t) => t.includes(node) && t.includes(n)));
   return [
-    ...inOrder.map((node) => row(['imposed', node], words.ofVoltage(node), [node, GROUND])),
+    ...inOrder
+      .filter((node) => heldWith(node)[0] === node)
+      .map((node) => row(['imposed', node], words.ofVoltage(node), { nodes: heldWith(node) })),
     ...(listOf(file, 'elements') as AnyElement[]).flatMap((e, i) =>
       e.testbench && isPart(e)
-        ? [row(['elements', i, 'value'], words.ofElement(e), e.between, String(e.name))]
+        ? [
+            row(['elements', i, 'value'], words.ofElement(e), {
+              part: String(e.name),
+              ends: e.between,
+            }),
+          ]
         : [],
     ),
   ];
@@ -832,7 +902,7 @@ function nodeRows(
 ): NodeRow[] {
   const places = sheetFile.voltagePlaces(lines);
   const rows = nodesInside(file).map((name): NodeRow => {
-    const from = outside.find(({ path }) => path[0] === 'imposed' && path[1] === name);
+    const from = outside.find(({ nodes }) => nodes?.includes(name));
     if (from) return { name, outside: from };
     const place = { sheet: '', list: 'required', name: nodeVoltageName(name) } as const;
     const path = pathOf(file, place)!;
@@ -855,7 +925,16 @@ export function lineValue(
   return { waitsFor: [...new Set([...own, ...others])] };
 }
 
-const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
+/** The sign of a requirement as the screen writes it. */
+export const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
+
+/** What a requirement limits, by its name or as the expression that it is. */
+const limitedHtml = (lhs: string): string =>
+  /^[\w.]+$/.test(lhs) ? qLabel(sheetFile.withJoinedNames(lhs)) : escapeHtml(lhs);
+
+/** The name of a requirement: its label, or else what it limits. */
+export const requirementHtml = ({ label, lhs }: Partial<sheetFile.FileCheck>): string =>
+  escapeHtml(String(label ?? '')) || limitedHtml(String(lhs));
 
 /** The equations of the sheet, and an empty line for each name that something reads and nothing
  *  defines. */
@@ -917,8 +996,6 @@ function requirementRows(
   reader: sheetFile.LineReader,
   equations: readonly EquationRow[],
 ): RequirementRow[] {
-  const nameOf = (lhs: string): string =>
-    /^[\w.]+$/.test(lhs) ? qLabel(sheetFile.withJoinedNames(lhs)) : escapeHtml(lhs);
   const resultOf = (lhs: string): Pick<RequirementRow, 'of' | 'givenBy' | 'waitsFor'> => {
     const definition = entryOf(file, 'value', lhs);
     // A value without a field elsewhere has one under the equations.
@@ -957,9 +1034,9 @@ function requirementRows(
         : [
             {
               path: ['required', lhs],
-              nameHtml: nameOf(lhs),
+              nameHtml: limitedHtml(lhs),
               op: '=',
-              field: fields.add(['required', lhs], nameOf(lhs)),
+              field: fields.add(['required', lhs], limitedHtml(lhs)),
               ...resultOf(lhs),
               isWrong: false,
             },
@@ -968,7 +1045,7 @@ function requirementRows(
     ...listOf(file, 'checks').map((check, i): RequirementRow => {
       const path = ['checks', i];
       const [lhs, op] = [String(check.lhs), String(check.op)];
-      const nameHtml = escapeHtml(String(check.label ?? '')) || nameOf(lhs);
+      const nameHtml = requirementHtml(check);
       return {
         path,
         nameHtml,

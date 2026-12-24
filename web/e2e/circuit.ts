@@ -84,15 +84,47 @@ export const inPanel = (page: Page): Opened => {
   };
 };
 
-export const N_TABLE = 'demo-coarse.mostab.csv';
-export const P_TABLE = 'pmos-demo-coarse.mostab.csv';
+const FIXTURES = 'e2e/fixtures';
+/** The tables of an n-channel and a p-channel device. */
+export const N = 'demo-coarse.mostab.csv';
+export const P = 'pmos-demo-coarse.mostab.csv';
 
-/** A table of the fixtures as a file, with a change of its text. */
 export const table = (name: string, change = (text: string): string => text) => ({
   name,
   mimeType: 'text/csv',
-  buffer: Buffer.from(change(readFileSync(`e2e/fixtures/${name}`, 'utf8'))),
+  buffer: Buffer.from(change(readFileSync(`${FIXTURES}/${name}`, 'utf8'))),
 });
+
+/** A table with a column more, which holds one value. */
+export const withColumn = (column: string, value: number) => (text: string) => {
+  let isHead = true;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (!line || line.startsWith('#')) return line;
+      const more = isHead ? column : value;
+      isHead = false;
+      return `${line},${more}`;
+    })
+    .join('\n');
+};
+
+/** The table at another condition, with 1.5 times the output conductance. */
+export const slow = (text: string): string => {
+  let gds = -1;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('# corner')) return '# corner: ss';
+      if (line.startsWith('# temp')) return '# temp: -40';
+      if (!line || line.startsWith('#')) return line;
+      const cells = line.split(',');
+      if (gds < 0) gds = cells.indexOf('GDS');
+      else cells[gds] = String(1.5 * Number(cells[gds]));
+      return cells.join(',');
+    })
+    .join('\n');
+};
 
 /** The OTA with every value, a gain and a requirement on it. */
 export const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {

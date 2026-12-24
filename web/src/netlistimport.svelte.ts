@@ -13,12 +13,12 @@ import {
   spiceModelFacts,
   type CharacterizedDevice,
   type CircuitTransistor,
-  type Drawing,
   type PlainNetlist,
   type SpiceCircuitSummary,
   type SpiceFile,
   type SpiceModelFacts,
 } from '@gmid/mostab-core';
+import type { Drawings } from './drawaside';
 import {
   bindingOfDevice,
   channelOf,
@@ -102,8 +102,8 @@ export interface NewSheet {
   readonly netlist: string;
   readonly unread: sheetFile.FromNetlist['unread'];
   readonly notes: sheetFile.FromNetlist['notes'];
-  /** The width of each transistor in the netlist [m], by its name in the sheet. */
-  readonly widths: Readonly<Record<string, number>>;
+  /** The size of each transistor in the netlist, by its name in the sheet. */
+  readonly stated: sheetFile.FromNetlist['stated'];
 }
 
 /** What the app keeps of a netlist while the sheet from it is open, in memory only. */
@@ -123,9 +123,8 @@ export class NetlistImport {
   #picks = $state.raw<Readonly<Record<string, ModelPick>>>({});
   #sizes = $state.raw<Readonly<Partial<Record<SizeQuestion['key'], string>>>>({});
   #opened = $state.raw<{ readonly in: string; readonly calls: readonly OpenedCall[] }>();
-  /** The last drawing of each circuit, by the name of the circuit, and what it was made from. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
-  readonly drawings = new Map<string, { readonly from: string; readonly drawing: Drawing }>();
+  readonly drawings: Drawings = new Map();
   readonly #bench: () => Bench;
 
   constructor(bench: () => Bench) {
@@ -217,7 +216,7 @@ export class NetlistImport {
     if (row.isOther) return { kind: 'other' };
     return {
       ...spiceModelFacts(model),
-      ...(row.device ? modelFactsOf(row.device, model) : { kind: 'mos' }),
+      ...(row.device ? modelFactsOf(row.device, model) : { kind: 'mos', fingers: [] }),
       polarity: row.type,
     };
   }
@@ -321,15 +320,12 @@ export class NetlistImport {
       else tables[key] = pick.binding;
     }
     keepTables(tables);
-    const widths = Object.entries(read.stated).flatMap(([name, { W }]) =>
-      W === undefined ? [] : [[name, W] as const],
-    );
     return {
       file: read.file,
       netlist: source.name,
       unread: read.unread,
       notes: read.notes,
-      widths: Object.fromEntries(widths),
+      stated: read.stated,
     };
   }
 }

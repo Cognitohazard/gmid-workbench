@@ -3,40 +3,14 @@
 // stays and what moves, and what the result says about it.
 
 import { describe, expect, it } from 'vitest';
-import { groupDevices, runConditions } from '../../corners';
-import type { DeviceTable } from '../../types';
 import { apart, converted, ota, sizesOf, wired } from './circuits.fixtures';
 import type { FileSheet } from './form';
-import { readSheet } from './read';
-import { libraryEntries, REFS, table } from '../library.fixtures';
+import { device, file, ofLibrary, runs } from './sized.fixtures';
+import { libraryEntries } from '../library.fixtures';
 import { quantityText } from '../quantity';
-import type { LinedSheet } from '../lines';
-import type { RangeEndReport, SheetDoc, SheetResult } from '../types';
-
-const condition = (corner: string, share: number): DeviceTable => ({
-  ...table,
-  id: { device: 'dev', condition: { corner, temp: 27 } },
-  grid: {
-    ...table.grid,
-    quantities: new Map(
-      [...table.grid.quantities].map(([name, column]) => [
-        name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => share * x) : column,
-      ]),
-    ),
-  },
-});
-// The second one has less current at each voltage.
-const [device] = groupDevices([condition('tt', 1), condition('ss', 0.8)]);
-
-/** The design point, and the same design at the slow condition. */
-function runs(sheet: SheetDoc | LinedSheet): readonly [SheetResult, SheetResult] {
-  const [tt, ss] = device.keys;
-  const all = runConditions(sheet, device, [tt, ss], () => device, REFS, tt);
-  const at = (key: typeof tt): SheetResult => all.find((r) => r.key === key)!.result!;
-  return [at(tt), at(ss)];
-}
-const file = (f: FileSheet): readonly [SheetResult, SheetResult] => runs(readSheet(f).lines!);
+import { readSheet } from './read';
+import { sizedDesign } from '../sized';
+import type { RangeEndReport, SheetResult } from '../types';
 
 const NODE_SEARCH = [
   'otas/folded-cascode-ota',
@@ -50,7 +24,7 @@ describe('a library sheet at another condition and at its range ends', () => {
   it.each(sheets.filter(([path]) => !NODE_SEARCH.includes(path)))(
     'has the currents and voltages of the earlier format: %s',
     (path, doc) => {
-      const [was, is] = [doc, readSheet(converted(path, doc)).lines!].map(runs);
+      const [was, is] = [runs(doc), ofLibrary(path, doc)];
       const far: string[] = [];
       const compare = (at: string, a: SheetResult | RangeEndReport, b: typeof a): void => {
         const [old, now] = [a, b].map((r) => sizesOf(r as SheetResult));
@@ -77,7 +51,7 @@ describe('a library sheet at another condition and at its range ends', () => {
   it.each(sheets.filter(([path]) => NODE_SEARCH.includes(path)))(
     'names a node where several voltages depend on one another: %s',
     (path, doc) => {
-      const [, ss] = file(converted(path, doc));
+      const [, ss] = ofLibrary(path, doc);
       expect(ss.verdict?.verdict).toBe('undetermined');
       expect(ss.warnings.find((w) => w.severity === 'error')!.message).toMatch(/V\(\w+\)/);
     },
@@ -97,6 +71,35 @@ describe('what stays and what moves in a sized design', () => {
     expect(ss.values['V(vb)']).toBeGreaterThan(tt.values['V(vb)'] + 0.01);
     expect(ss.values['V(out)']).toBeLessThan(tt.values['V(out)'] - 0.01);
   });
+
+  it.each(['gm', 'vgs', 'id', 'cgg'])(
+    'changes no number and no verdict with an equation that reads %s of the mirror diode',
+    (q) => {
+      const V_in = { name: 'V_in', owner: 'spec', value: 1.1, unit: 'V' };
+      const M6 = { ...wired('M6', 'n', 'vb vb gnd gnd'), L: 1e-6, gm_id: 10 };
+      const M5 = { ...wired('M5', 'n', 'tail vb gnd gnd'), L: 1e-6, W: '2*M6.W' };
+      // The tail current comes from a mirror, so the currents of the OTA move with V(tail).
+      const f = ota({
+        params: [{ ...V_in, operatingRange: { min: 1, max: 1.2 } }],
+        ports: ['vdd', 'inp', 'inn', 'out', 'vb'],
+        imposed: { vdd: 1.8, inp: 'V_in', inn: 'V_in' },
+        transistors: [...ota().transistors!.filter(({ name }) => name !== 'M5'), M6, M5],
+        elements: [{ name: 'IB', kind: 'I', between: ['vdd', 'vb'], value: 1e-5 }],
+        checks: [{ id: 'out', kind: 'critical', lhs: 'V(out)', op: '>=', rhs: '0.5' }],
+      } as Partial<FileSheet>);
+      const [plain, more] = [[], [{ name: 'x', expr: `M3.${q}` }]].map((equations) =>
+        file({ ...f, equations }),
+      );
+      more.forEach((r, i) => {
+        expect(r.values.x).toBeGreaterThan(0);
+        expect([r.verdict?.verdict, plain[i].verdict?.verdict]).toEqual(['feasible', 'feasible']);
+        [r, ...r.rangeEnds!].forEach((at, k) => {
+          const was = [plain[i], ...plain[i].rangeEnds!][k];
+          expect(at.checks[0].lhsValue).toBeCloseTo(was.checks[0].lhsValue, 5);
+        });
+      });
+    },
+  );
 
   /** A required output, which the gate of the pair's second transistor sets. */
   const required = (over: Partial<FileSheet> = {}): FileSheet => {
@@ -161,6 +164,35 @@ it('calculates both range ends of an OTA whose mirror node leaks', () => {
   }
 });
 
+it.each(['M3.gm', 'M3.vgs', 'V(x)', 'M4.gm'])(
+  'calculates an OTA at other inputs and conditions where an equation reads %s',
+  (expr) => {
+    const f = ota({
+      params: [
+        { name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' },
+        {
+          name: 'V_CM',
+          owner: 'spec',
+          value: 0.9,
+          unit: 'V',
+          operatingRange: { min: 0.8, max: 1 },
+        },
+      ],
+      imposed: { vdd: 1.5, inp: 'V_CM', inn: 'V_CM', vb: 'find' },
+      equations: [{ name: 'read', expr }],
+      checks: [{ id: 'read', kind: 'critical', lhs: 'abs(read)', op: '>=', rhs: '0' }],
+    });
+    for (const { verdict, values, rangeEnds } of file(f)) {
+      expect(verdict!.verdict).not.toBe('undetermined');
+      expect(Math.abs(values.read)).toBeGreaterThan(0);
+      // The two halves are equal, so the output is at the voltage of the mirror.
+      expect(values['V(out)']).toBeCloseTo(values['V(x)'], 4);
+      for (const { checks } of rangeEnds!)
+        expect(checks.find((c) => c.id === 'read')!.lhsValue).toBeGreaterThan(0);
+    }
+  },
+);
+
 describe('the parts of the hardware', () => {
   const rc = (value: string, name: string, equations: FileSheet['equations']): FileSheet =>
     ota({
@@ -181,6 +213,113 @@ describe('the parts of the hardware', () => {
   it('leave a result as it is where a longer expression reads it', () => {
     const [tt, ss] = file(rc('2*r', 'r', []));
     expect(ss.values.r).toBeGreaterThan(1.01 * tt.values.r);
+  });
+});
+
+describe('a load that moves over its range', () => {
+  /** The tail current is what the slew rate needs with the load. */
+  const loaded = (over: Partial<FileSheet> = {}): FileSheet =>
+    ota({
+      params: [
+        {
+          name: 'CL',
+          owner: 'spec',
+          value: 1e-12,
+          unit: 'F',
+          operatingRange: { min: 5e-13, max: 2e-12 },
+        },
+        { name: 'SR', owner: 'spec', value: 2e7, unit: 'V/s' },
+      ],
+      elements: [
+        { name: 'C1', kind: 'C', between: ['out', 'gnd'], value: '2*CL', testbench: true },
+        { name: 'C2', kind: 'C', between: ['out', 'x'], value: 'Cc' },
+        { name: 'C3', kind: 'C', between: ['x', 'gnd'], value: '0.1*CL' },
+      ],
+      equations: [
+        { name: 'I_tail', expr: 'SR*CL', unit: 'A' },
+        { name: 'Cc', expr: '0.3*CL', unit: 'F' },
+        { name: 'slew', expr: 'I_tail/CL', unit: 'V/s' },
+      ],
+      checks: [
+        { id: 'slew', kind: 'critical', lhs: 'slew', op: '>=', rhs: 'SR' },
+        { id: 'tail', kind: 'critical', lhs: 'M5.id', op: '>=', rhs: '0' },
+        { id: 'inside', kind: 'critical', lhs: 'Cc', op: '>=', rhs: '0' },
+      ],
+      ...over,
+    });
+  /** The left side of a check at each end of the range. */
+  const atEnds = ({ rangeEnds }: SheetResult, id: string): number[] =>
+    rangeEnds!.map((end) => end.checks.find((c) => c.id === id)!.lhsValue);
+  const expectNear = (is: readonly number[], to: readonly number[]): void =>
+    to.forEach((x, i) => expect(apart(is[i], x)).toBeLessThan(1e-4));
+
+  it('leaves the circuit the currents and the components of the design point', () => {
+    const { lines } = readSheet(loaded());
+    const [tt] = runs(lines!);
+    expectNear(atEnds(tt, 'inside'), [3e-13, 3e-13]);
+    expectNear(atEnds(tt, 'tail'), [2e-5, 2e-5]);
+    expectNear(atEnds(tt, 'slew'), [4e7, 1e7]);
+    expect(tt.verdict?.verdict).toBe('non-compliant');
+
+    const [load, ...inside] = sizedDesign(lines!, tt).doc.elements!.map((e) => e.value);
+    expect(load).toBe('2*CL');
+    expectNear(inside.map(Number), [3e-13, 1e-13]);
+  });
+
+  it('leaves them where the current is typed as a part of another one', () => {
+    const transistors = loaded().transistors!.map((t) =>
+      t.name === 'M5' ? { ...t, id: '2*I_half' } : t,
+    ) as FileSheet['transistors'];
+    const [tail, ...others] = loaded().equations!;
+    const equations = [
+      { name: 'I_half', expr: 'SR*CL/2', unit: 'A' },
+      { ...tail, expr: '2*I_half' },
+      ...others,
+    ];
+    const [tt] = file(loaded({ transistors, equations }));
+    expectNear(atEnds(tt, 'slew'), [4e7, 1e7]);
+  });
+
+  it('moves a current with the reference that it is a copy of', () => {
+    const f = loaded({
+      params: [
+        {
+          name: 'I_ref',
+          owner: 'spec',
+          value: 1e-5,
+          unit: 'A',
+          operatingRange: { min: 8e-6, max: 1.2e-5 },
+        },
+      ],
+      elements: [],
+      equations: [{ name: 'I_tail', expr: '2*I_ref', unit: 'A' }],
+      checks: [{ id: 'tail', kind: 'critical', lhs: 'M5.id', op: '>=', rhs: '0' }],
+    });
+    expectNear(atEnds(file(f)[0], 'tail'), [1.6e-5, 2.4e-5]);
+  });
+
+  it('moves the current of a load, and not the bias current, with the voltage that both are written with', () => {
+    const current = (name: string, between: string[]) => ({
+      ...{ name, kind: 'I', between, value: 'V_in/100k', testbench: true },
+    });
+    const V_in = { name: 'V_in', owner: 'spec', value: 1.2, unit: 'V' };
+    const f = {
+      ...{ formatVersion: 3, title: 'follower', ports: ['vdd', 'in', 'out', 'nb'] },
+      params: [{ ...V_in, operatingRange: { min: 1.1, max: 1.3 } }],
+      imposed: { vdd: 1.8, in: 'V_in' },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, gm_id: 12 },
+        { ...wired('M2', 'n', 'nb nb gnd gnd'), L: 5e-7, gm_id: 12 },
+      ],
+      elements: [current('IL', ['out', 'gnd']), current('IB', ['vdd', 'nb'])],
+      equations: [],
+      checks: ['M1', 'M2'].map((m) => ({
+        ...{ id: m, kind: 'critical', lhs: `${m}.id`, op: '>=', rhs: '0' },
+      })),
+    } as unknown as FileSheet;
+    const [tt] = file(f);
+    expectNear(atEnds(tt, 'M1'), [1.1e-5, 1.3e-5]);
+    expectNear(atEnds(tt, 'M2'), [1.2e-5, 1.2e-5]);
   });
 });
 

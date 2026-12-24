@@ -64,14 +64,20 @@ const isNumber = (s: string): boolean => {
   }
 };
 
-/** The requirement of a limit and its target, where the sheet compares a result with a number. */
-function targetOf({ id }: Limit, w: MapWords): { check: CheckResult; limit: string } | undefined {
+/** The requirement of a limit and its target, where the sheet compares a result with a number. `lhs` is
+ *  the result as the sheet writes it. */
+function targetOf(
+  { id }: Limit,
+  w: MapWords,
+): { check: CheckResult; lhs: string; limit: string } | undefined {
   const own = w.doc.checks.find((c) => c.id === id);
   const check = id === undefined ? undefined : w.checks.get(id);
   if (!own || !check || check.op === '==') return undefined;
   const rhs = own.rhs.trim();
   const typed = isNumber(rhs) || w.doc.params.some((p) => p.name === rhs);
-  return typed ? { check, limit: checkSideText(w.doc, check.id, check.rhsValue) } : undefined;
+  return typed
+    ? { check, lhs: own.lhs.trim(), limit: checkSideText(w.doc, check.id, check.rhsValue) }
+    : undefined;
 }
 
 /** What fails beyond an edge, in about four words: "Gain below 32 dB", "inr leaves saturation". */
@@ -99,6 +105,12 @@ export function edgeText(l: Limit, w: MapWords): string {
     target ? `${name} ${RELATION[target.check.op]} ${target.limit}` : name,
     ...(placed ? [lineText(limitPlace(l, w))] : []),
   ].join(' · ');
+}
+
+/** What a requirement compares, with the number of its target: "Av ≥ 60". */
+export function comparedText(l: Limit, w: MapWords): string | undefined {
+  const target = targetOf(l, w);
+  return target && `${target.lhs} ${RELATION[target.check.op]} ${target.limit}`;
 }
 
 /** The condition of a limit, where several are checked: "ff, 125 °C". */

@@ -56,6 +56,9 @@ export interface End extends Passes {
   readonly again?: number;
 }
 
+/** How far a search looks beyond the stretch that it is asked for. */
+export type Reach = 'every' | 'nearest';
+
 /** The values between two ends, both included. */
 export type Stretch = readonly [End, End];
 
@@ -197,9 +200,12 @@ export class ChoiceSearch {
   /** The first value from `bad` on to one side at which everything passes. `bad` fails by `b`. It
    *  goes to where `b` just holds and checks the design there. What fails there is next. The stops on
    *  the way are asked only for the requirement that fails, because it can pass, fail and pass
-   *  again. Undefined where a requirement fails up to the end of the range. */
-  #next(bad: number, b: Blocker, way: Way): Passes | undefined {
+   *  again. Undefined where a requirement fails up to the end of the range, or up to `within` from
+   *  `bad`. */
+  #next(bad: number, b: Blocker, way: Way, within = Infinity): Passes | undefined {
+    const from = bad;
     for (const stop of this.#beyond(bad, way)) {
+      if (this.#apart(bad, from) >= within) return undefined;
       while (this.#passes(stop, b)) {
         const at = this.#edge(bad, stop, b);
         const other = this.#blocker(at);
@@ -237,8 +243,8 @@ export class ChoiceSearch {
   /** How far the choice can move to one side from `good`, where everything passes. The stops are
    *  checked, the nearest first, and the first one that fails gives the end. A current that moves no
    *  node voltage changes only the scale of the design, so for it only the end of the range is
-   *  checked, unless `every` asks for each stop. */
-  #reach(good: number, way: Way, every = false): End {
+   *  checked, unless `reach` asks for every stretch. */
+  #reach(good: number, way: Way, reach?: Reach): End {
     const stops = this.#beyond(good, way);
     if (!stops.length) return { at: good };
     const last = stops[stops.length - 1];
@@ -251,11 +257,13 @@ export class ChoiceSearch {
       }
       return { at: passed };
     };
-    const scales = !every && this.steps.current;
+    const scales = reach !== 'every' && this.steps.current;
     let end = walk(scales ? [last] : stops);
     if (scales && !this.#still(good, end.at)) end = walk(stops);
     const { by } = end;
     if (!by) return end;
+    if (reach === 'nearest')
+      return { ...end, fails: stops.find((n) => this.#tried.get(n) === false) };
     // Beyond the end, only what sets it is asked: whether it passes again.
     let fails: number | undefined;
     for (const n of stops.filter((s) => way * (s - end.at) > 0)) {
@@ -290,13 +298,14 @@ export class ChoiceSearch {
   /** The stretch around the value `at` in which everything passes, or where `at` itself fails the one
    *  nearest to it, or why there is none. With `every`, all of them, the lowest first: `at` is then one
    *  of the values that are always tried, and each of those is known to pass or to fail. So where the
-   *  search starts changes only how much is calculated. */
-  around(at: number, every = false): readonly Stretch[] | NoValue {
+   *  search starts changes only how much is calculated. With `nearest`, nothing is asked beyond that one
+   *  stretch, so its ends don't say whether the design passes again further on. */
+  around(at: number, reach?: Reach): readonly Stretch[] | NoValue {
     return this.#settled<readonly Stretch[] | NoValue>(
       () => {
-        const got = this.#around(at, every);
+        const got = this.#around(at, reach);
         if ('why' in got) return got;
-        if (!every) return [got];
+        if (reach !== 'every') return [got];
         return [...this.#further(got[0], -1).reverse(), got, ...this.#further(got[1], 1)];
       },
       (got) => ('why' in got ? [] : got.flat().map((e) => e.at)),
@@ -312,7 +321,7 @@ export class ChoiceSearch {
       const b = this.#blocker(n);
       const start: Passes | undefined = b ? this.#next(n, b, way) : { at: n };
       if (!start) return out;
-      end = this.#reach(start.at, way, true);
+      end = this.#reach(start.at, way, 'every');
       out.push(way === 1 ? [start, end] : [end, start]);
     }
   }
@@ -335,26 +344,31 @@ export class ChoiceSearch {
       .reduce<Blocker | undefined>((a, b) => (a && size(a) <= size(b) ? a : b), undefined);
   }
 
-  #around(at: number, every: boolean): Stretch | NoValue {
+  #around(at: number, reach?: Reach): Stretch | NoValue {
     const b = this.#blocker(at);
-    if (!b) return [this.#reach(at, -1, every), this.#reach(at, 1, every)];
-    const down = this.#next(at, b, -1);
+    if (!b) return [this.#reach(at, -1, reach), this.#reach(at, 1, reach)];
     const up = this.#next(at, b, 1);
+    const down = this.#next(
+      at,
+      b,
+      -1,
+      up && reach === 'nearest' ? this.#apart(up.at, at) : undefined,
+    );
     const near =
       down && up ? (this.#apart(down.at, at) <= this.#apart(up.at, at) ? down : up) : (down ?? up);
     if (near) {
       // The side of `at` has its end: what fails one step before it. The design passes again in the
       // stretch on the other side of `at`.
-      const again = (near === down ? up : down)?.at;
+      const again = reach === 'nearest' ? undefined : (near === down ? up : down)?.at;
       const end: End = { ...near, fails: at, ...(again === undefined ? {} : { again }) };
       return near === down
-        ? [this.#reach(near.at, -1, every), end]
-        : [end, this.#reach(near.at, 1, every)];
+        ? [this.#reach(near.at, -1, reach), end]
+        : [end, this.#reach(near.at, 1, reach)];
     }
     const why = this.#why();
     if ('point' in why) return this.#never(why);
     if ('why' in why) return why;
-    const far = this.#reach(why.at, this.#away, every);
+    const far = this.#reach(why.at, this.#away, reach);
     return this.prefer === 'min' ? [why, far] : [far, why];
   }
 
@@ -536,9 +550,10 @@ export class ChoiceSearch {
     const known = [...this.#seen]
       .flatMap(([n, at]) => (at[b.point] ? [{ n, ...at[b.point]! }] : []))
       .sort((x, y) => way * (x.n - y.n));
-    const corner = known.find((r) => r.corner)?.corner;
-    const reason =
-      b.id === undefined && known.find((r) => way * (r.n - from) >= 0 && r.reason)?.reason;
+    const beyond = known.filter((r) => way * (r.n - from) >= 0);
+    // An end of an axis can be written with the choice, so its number can differ from value to value.
+    const corner = [...beyond, ...known].find((r) => r.corner)?.corner;
+    const reason = b.id === undefined && beyond.find((r) => r.reason)?.reason;
     return {
       ...(b.id === undefined ? {} : { id: b.id }),
       at: this.readings.probe.points[b.point],

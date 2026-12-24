@@ -5,6 +5,8 @@
 
 import { sheetFile } from '@gmid/mostab-core';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import type { Show } from './canvas';
+import type { Drawings } from './drawaside';
 import {
   fileRows,
   idOf,
@@ -31,10 +33,25 @@ export interface FileHostOpts {
   readonly made?: () => { readonly file: FileSheet; readonly undo: () => void } | undefined;
 }
 
+/** The canvas of an open sheet, as the designer left it. */
+export interface CanvasState {
+  /** What the switch shows. */
+  view: 'rows' | 'canvas' | 'voltages';
+  /** The id of the row under it, which is that of the part clicked last. */
+  row?: string;
+  /** The transistor that was clicked last in Voltages, such as `bias.M1`. */
+  transistor?: string;
+  show: Show;
+  readonly drawings: Drawings;
+}
+
 export interface FileHost {
+  readonly canvas: CanvasState;
   /** The file with its lines and its count. Undefined while no file is open. */
   readonly counted: CountedFile | undefined;
   readonly rows: FileRows | undefined;
+  /** The file before the last change, which `undo` gives back. Undefined where there is none. */
+  readonly before: FileSheet | undefined;
   /** Makes a change, or gives the reason why it is refused. */
   make(change: sheetFile.Change): string | undefined;
   /** Puts a typed text into the field at `path`, or gives the reason why it can't be there. */
@@ -108,12 +125,23 @@ export function fileHost({ file: opened, store, known, made }: FileHostOpts): Fi
     store(before);
   }
 
+  const canvas = $state<CanvasState>({
+    view: 'rows',
+    show: 'headroom',
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
+    drawings: new Map(),
+  });
+
   return {
+    canvas,
     get counted() {
       return counted;
     },
     get rows() {
       return rows;
+    },
+    get before() {
+      return lastChange?.before;
     },
     make,
     type(path, text) {

@@ -1517,6 +1517,8 @@ export interface SheetBlockReport {
   /** The block's own solved params imposed at given values instead of solved (see
    *  SheetResult.imposed). */
   imposed?: string[];
+  /** What the block's own requirements come to (see SheetResult.required). */
+  required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
   /** The block's verdict where it is designed (the design point of a run that sizes it), read from
@@ -1861,9 +1863,9 @@ export interface SizingReport {
    *  bias moves needs the geometry, and re-evaluating the authored L expression at the new
    *  bias is exactly what "fixed" forbids. */
   L: number;
-  /** The characterization width [m] of the table it was sized on (`# W:`), which W scales. Present
-   *  on a sizing that succeeded. */
-  W0?: number;
+  /** The finger width [m] of the table it was sized on (fingerWidthOf). Present on a sizing that
+   *  succeeded. */
+  Wf?: number;
   vgs: number;
   id: number;
   /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
@@ -1879,15 +1881,23 @@ export interface SizingReport {
    *  sizing that failed at the operating point — a given that did not resolve, or givens that
    *  do not size at all, is reported alone — so the UI can offer an in-place fix. */
   needs?: string[];
-  /** A sizing that failed because a quantity it derives — gm, gm/ID, the drain current or the
-   *  width — is not a positive finite number at the operating point the table gives: which, and
-   *  the value it came to. */
-  notPositive?: { quantity: 'gm' | 'gm_id' | 'id' | 'W'; value: number };
+  /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
+   *  It is one that the sizing derives at the operating point the table gives, or one of the two that
+   *  it was given (`isGiven`). */
+  notPositive?: { quantity: string; value: number; isGiven?: true };
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
-  unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
+  unresolved?: {
+    readonly name: string;
+    readonly problem: UnresolvedDevice;
+    readonly candidates?: readonly string[];
+    readonly finger?: number;
+  };
   /** A sizing that failed because the expression of a given gives no number: which given. */
   given?: string;
+  /** Where the circuit gives that quantity, and not the line of the transistor: the values without a number
+   *  that it follows from, such as a source or the voltage of a node. */
+  unread?: readonly string[];
   /** A device that is not sized because a value its givens read follows from the device itself, and no
    *  search closes the loop: the quantities on it, by their paths. */
   loop?: readonly string[];
@@ -1935,6 +1945,9 @@ export interface SizingReport {
    *  table. `smallest` is absent where the table gives none: the width of the device is then not
    *  checked, and a run says so (SheetResult.widthsNotChecked). Present on a sizing that succeeded. */
   minWidth?: { table: string; smallest?: number };
+  /** The table this device was sized on, where the device is narrower than one finger of it
+   *  (SizeResult.partFinger). */
+  partFinger?: string;
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };
@@ -2010,6 +2023,9 @@ export interface SheetResult {
    *  What follows from one says why it was not searched, never that a search did not find it.
    *  Absent where every solved param was searched. */
   unsearched?: Record<string, Unsearched>;
+  /** What each entry in `required` of a sheet file comes to in this design. An entry that has no number yet
+   *  is absent. */
+  required?: readonly RequiredValue[];
   /** Each axis-sign selector this sheet declares, with where its value comes from: the axis
    *  direction of the tables its devices read, the typed value where none records one, or a
    *  conflict between tables of opposite sign (SelectorSource). Absent where it declares none. */
@@ -2044,6 +2060,17 @@ export interface SheetResult {
    *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
    *  solves something; absent on corner checks, range ends and runs that hold solved values. */
   simplified?: SimplifiedReport;
+}
+
+/** An entry in `required` of a sheet file at a solution. The design is calculated so that the two sides are
+ *  equal, and the difference is what the tolerance of a search leaves. */
+export interface RequiredValue {
+  /** The left side as the sheet reads it, such as `V(out)`. */
+  readonly name: string;
+  readonly value: number;
+  readonly required: number;
+  /** `value` less `required`. */
+  readonly difference: number;
 }
 
 /** A designer's simplification with an exact graph meaning: each deletes couplings, so the
@@ -2380,12 +2407,19 @@ export const rangeEndFinished = (e: Pick<RangeEndReport, 'verdict' | 'error'>): 
   e.verdict !== undefined && e.error === undefined;
 
 /** The same doc with its operating range dropped, so an evaluation of it answers for the
- *  design point alone and never enters the range-end runs. Structural. */
+ *  design point alone and never enters the range-end runs. With `param`, only the range of that param
+ *  is dropped, and the ends of every other one stay. Structural. */
 export function withoutRange<D extends Pick<SheetDoc, 'operatingRange' | 'operatingAxes'>>(
   doc: D,
+  param?: string,
 ): D {
-  const { operatingRange: _range, operatingAxes: _axes, ...rest } = doc;
-  return rest as D;
+  const { operatingRange: range, operatingAxes: axes, ...rest } = doc;
+  if (param === undefined) return rest as D;
+  return {
+    ...rest,
+    ...(range ? { operatingRange: range.filter((e) => !Object.hasOwn(e.set, param)) } : {}),
+    ...(axes ? { operatingAxes: axes.filter((a) => a.param !== param) } : {}),
+  } as D;
 }
 
 /** Every read beyond a table anywhere in one evaluation's tree (see SizingReport.outside) — or,

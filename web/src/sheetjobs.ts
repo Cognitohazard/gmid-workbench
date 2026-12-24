@@ -19,12 +19,13 @@ import {
   sheetSensitivities,
   sweepAtCondition,
   sweepSheet,
-  tableAt,
+  preflightCondition,
   tableErrorDevice,
   tableErrors,
   headerOf,
   validate,
   valuesOf,
+  worksOver,
   type AnyTable,
   type CharacterizedDevice,
   type ChoiceMap,
@@ -50,6 +51,7 @@ import {
   type PropertySensitivities,
   type TableErrorOf,
   type TableHeader,
+  type WorksOver,
 } from '@gmid/mostab-core';
 import type { TableEntry } from './devstore';
 import { describeBinding } from './families';
@@ -79,6 +81,8 @@ interface RunJob<K> {
  *  - `searched`: where the feasible range of each choice is looked for, at the conditions of the run
  *    (`searchedRanges`). It takes one evaluation at most;
  *  - `feasible`: the feasible range of one choice at those conditions (`feasibleRange`);
+ *  - `worksover`: how far one value from outside the circuit can go at those conditions, with the
+ *    design held (`worksOver`);
  *  - `props`: how each result leans on each small-signal property of each device, at one
  *    condition, with the design held;
  *  - `errors`: how far the results at one condition can be off because of the spacing of the table
@@ -96,6 +100,7 @@ export type SheetJob =
   | RunJob<'findwhy'>
   | RunJob<'searched'>
   | (RunJob<'feasible'> & { param: string })
+  | (RunJob<'worksover'> & { param: string })
   | (RunJob<'map'> & { param: string; param2: string })
   | RunJob<'place'>
   | {
@@ -154,6 +159,7 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'findwhy':
     case 'searched':
     case 'feasible':
+    case 'worksover':
     case 'map':
     case 'place':
       return job.base ? [...job.keys, job.base] : [...job.keys];
@@ -175,6 +181,7 @@ export interface JobResults {
   findwhy: FindResult;
   searched: Map<string, SearchedRange | undefined>;
   feasible: FeasibleRange;
+  worksover: WorksOver;
   map: ChoiceMap;
   place: ConditionRun[];
   sweep: ConditionSweep | null;
@@ -215,7 +222,17 @@ export function runJob(
   { primary, deviceOf, refs, runs }: JobBench,
   onStep?: (step: JobStep) => void,
 ): JobResults[JobKind] {
-  const at = (key: ConditionKey): DeviceTable | undefined => valuesOf(tableAt(primary, key));
+  /** The table that the sheet itself is on at a condition, with what gives each transistor its own.
+   *  Undefined where the device of the sheet has no table there. The sheet itself can be on none where
+   *  each transistor has a finger width of its own. */
+  const at = (key: ConditionKey) => {
+    const own = preflightCondition(job.doc, primary, key, deviceOf, refs);
+    if (own.issues.some((i) => !('block' in i && i.block !== undefined))) return undefined;
+    return {
+      table: valuesOf(own.primary),
+      resolve: projectingResolver(deviceOf, key, primary),
+    };
+  };
   const { settings } = job;
   switch (job.kind) {
     case 'run':
@@ -237,6 +254,10 @@ export function runJob(
       return feasibleRange(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
         settings,
       });
+    case 'worksover':
+      return worksOver(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
+        settings,
+      });
     case 'map':
       return choiceMap(
         [job.param, job.param2],
@@ -251,8 +272,8 @@ export function runJob(
     case 'place':
       return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
     case 'sweep': {
-      const t = at(job.at);
-      if (!t) return null;
+      const here = at(job.at);
+      if (!here) return null;
       if (job.base && !sameCondition(job.base, job.at))
         return sweepAtCondition(job.doc, job.param, primary, job.at, deviceOf, refs, {
           base: job.base,
@@ -261,8 +282,8 @@ export function runJob(
           windows: true,
           range: job.range,
         });
-      const resolve = projectingResolver(deviceOf, job.at);
-      const sweep = sweepSheet(job.doc, job.param, t, job.points, resolve, undefined, {
+      const { table, resolve } = here;
+      const sweep = sweepSheet(job.doc, job.param, table, job.points, resolve, undefined, {
         settings,
         windows: true,
         range: job.range,
@@ -270,9 +291,9 @@ export function runJob(
       return { ...sweep, key: job.at, base: job.at, design: 'sized' };
     }
     case 'sens': {
-      const t = at(job.at);
-      return t
-        ? sheetSensitivities(job.doc, t, projectingResolver(deviceOf, job.at), {
+      const here = at(job.at);
+      return here
+        ? sheetSensitivities(job.doc, here.table, here.resolve, {
             refs,
             settings,
             ...(job.check !== undefined ? { check: job.check } : {}),
@@ -280,9 +301,9 @@ export function runJob(
         : null;
     }
     case 'props': {
-      const t = at(job.at);
-      return t
-        ? devicePropertySensitivities(job.doc, t, projectingResolver(deviceOf, job.at), {
+      const here = at(job.at);
+      return here
+        ? devicePropertySensitivities(job.doc, here.table, here.resolve, {
             refs,
             settings,
           })
@@ -326,17 +347,16 @@ export type ToWorker =
  *  once each, so a request carries only this outline. */
 export interface DeviceOutline extends Omit<
   CharacterizedDevice,
-  'conditions' | 'nominal' | 'nominalPassedOver'
+  'conditions' | 'nominalPassedOver'
 > {
   conditions: string[];
-  nominal: string | undefined;
 }
 
 export interface JobRequest {
   id: number;
   job: SheetJob;
-  /** Every table of the request's devices at a condition that the job does not evaluate
-   *  (jobConditions), without its values. Projection reads that much of every condition of a device:
+  /** Every table of the request's devices that the job does not evaluate (jobConditions, tablesRead),
+   *  without its values. Projection reads that much of every condition of a device:
    *  `tableAt` matches identities, and `canProjectAt` compares axes. */
   headers: [string, TableHeader][];
   /** The sheet library, when it changed since the worker last received it. */
@@ -426,7 +446,6 @@ function benchOf(
       {
         ...o,
         conditions: o.conditions.map(table),
-        nominal: o.nominal === undefined ? undefined : table(o.nominal),
       },
     ]),
   );

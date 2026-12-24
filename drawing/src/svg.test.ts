@@ -1,7 +1,7 @@
 // The picture of a drawing as SVG text.
 
 import { describe, expect, it } from 'vitest';
-import { drawCircuit, svgOf } from '.';
+import { drawCircuit, svgOf, type Part } from '.';
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
 
 const count = (s: string, what: RegExp): number => [...s.matchAll(what)].length;
@@ -14,7 +14,8 @@ describe('the picture', () => {
       const svg = svgOf(d);
       for (const name of Object.keys(parts)) expect(svg).toContain(`<g data-part="${name}">`);
       expect(count(svg, /<circle/g)).toBe(d.dots.length + d.ports.length);
-      expect(count(svg.split('<g')[0], /a\.5 \.5|a0\.5 0\.5/g)).toBe(d.crossings.length);
+      const lines = svg.split('<g data-part')[0];
+      expect(count(lines, /a0\.5 0\.5/g)).toBe(d.crossings.length);
       expect(svg).not.toMatch(/NaN|undefined/);
     },
   );
@@ -35,6 +36,49 @@ describe('the picture', () => {
     };
     expect(turned('out gnd')).toBe(false);
     expect(turned('gnd out')).toBe(true);
+  });
+
+  it('names the group of each node, and leaves a place for each value', () => {
+    const { parts, ports } = circuitOf({ M1: 'n out in gnd gnd', I1: 'I vdd out' }, [
+      'vdd',
+      'in',
+      'out',
+    ]);
+    const [m1, i1] = parts;
+    const svg = svgOf(
+      drawCircuit({
+        parts: [m1, { ...i1, label: 'bias current', room: 8 } as Part],
+        ports,
+        rooms: { vdd: 6 },
+      }),
+    );
+    const groupOf = (of: string): string => svg.split(`<g data-${of}">`)[1].split('</text>')[0];
+    for (const node of ['vdd', 'in', 'out', 'gnd']) expect(groupOf(`line="${node}`)).toContain('M');
+    expect(groupOf('node="vdd')).toMatch(/>vdd<tspan .*data-value=""><\/tspan>$/);
+    expect(groupOf('node="in')).not.toContain('data-value');
+    expect(groupOf('part="M1')).not.toContain('data-value');
+    // A name of two words stands on two lines.
+    expect(groupOf('part="I1')).toMatch(/>bias$/);
+    expect(svg).toMatch(
+      />bias<\/text><text [^>]*>current<\/text><text [^>]*data-value=""><\/text><\/g>/,
+    );
+  });
+
+  it('gives each part and each name of a node an area to click on, as wide as its text', () => {
+    const [parts, ports] = [{ M1: 'n out in gnd gnd' }, ['in', 'out']];
+    const areas = (label: string): number[] => {
+      const circuit = circuitOf(parts, ports);
+      const long = circuit.parts.map((p) => ({ ...p, label }));
+      const svg = svgOf(drawCircuit({ ...circuit, parts: long }));
+      const all = svg.matchAll(
+        /<g data-(?:part|node)="\w+"><rect data-area="" [^>]*width="([^"]+)"/g,
+      );
+      return [...all].map(([, width]) => Number(width));
+    };
+    const [short, long] = [areas('M1'), areas('MINPUTPAIR')];
+    expect(short.length).toBe(4);
+    expect(long[0]).toBeGreaterThan(short[0]);
+    expect(long.slice(1)).toEqual(short.slice(1));
   });
 
   it('writes a name that has a character of the markup', () => {

@@ -9,9 +9,11 @@
 //
 // Pure: no conversion changes its document. Zero DOM.
 
+import { fingerWidthOf } from '../finger';
+import type { DeviceTable } from '../types';
 import { namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
-import { PER_WIDTH_KEYS } from '../namespace';
+import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import {
   DEVICE_NAMES,
   FORMAT_VERSION,
@@ -47,6 +49,9 @@ import type { RelationField } from './states';
 
 /** What the designer states about one quantity of a transistor. */
 export interface Statement {
+  /** The key of the file that says it, where that is another quantity: a width that the file gives as a
+   *  number of fingers, `nf`. */
+  readonly key?: string;
   /** The expression, in the names of the sheet that holds the line. */
   readonly expr: string;
   /** The same expression as the file writes it, in the names of the line's entries. For a sheet's
@@ -91,6 +96,9 @@ export interface TransistorLine extends Pick<
   readonly region?: SheetGivens['region'];
   /** In place of the one that the sheet states for all its transistors. */
   readonly headroom?: LeastHeadroom;
+  /** The width of one finger, in place of the one that the sheet states for all its transistors: an
+   *  expression, or the number [m] that it has (withFingers). It selects the table. */
+  readonly Wf?: string | number;
   /** Whether the transistor is diode-connected, as stated or by its nodes. */
   readonly diode?: boolean;
   /** Whether the transistor is a capacitor (isCapacitor). */
@@ -126,17 +134,25 @@ export interface LinedVar extends SheetVar {
   readonly open?: 'empty' | 'find';
 }
 
-/** A part of the circuit that no table and no law here describes. Its nodes are known, and its currents
- *  are not. */
+/** A part of the circuit whose nodes are known, and its currents are not: one that no table and no law here
+ *  describes, or one that the reader leaves out. */
 export interface UnsupportedPart {
   readonly name: string;
   /** Each terminal and its node. */
   readonly nodes: Readonly<Record<string, string>>;
+  readonly model?: string;
+  /** What the part is, where the reader leaves it out because its entry has a mistake. */
+  readonly leftOut?: 'transistor' | 'capacitor' | 'other';
+  /** Whether such an entry does not name each of its nodes, so that the part can be on any node of the
+   *  sheet. */
+  readonly anywhere?: true;
 }
 
-/** Whether the sheet has a part of that name that is not supported. */
-export const isUnsupported = (sheet: LinedSheet, name: string | undefined): boolean =>
-  !!sheet.unsupported?.some((p) => p.name === name);
+/** The part of that name that is not supported or left out, or undefined. */
+export const unsupportedPart = (
+  sheet: LinedSheet,
+  name: string | undefined,
+): UnsupportedPart | undefined => sheet.unsupported?.find((p) => p.name === name);
 
 /** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`
  *  for that of the block `bias`. */
@@ -172,6 +188,14 @@ export interface SizedFrom {
   readonly typedReads: readonly TypedRead[];
 }
 
+/** Something that a sheet file states and that its lines don't hold, or not as the file states it, with a
+ *  message that says so. */
+export interface LeftOut {
+  /** The name of the entry. */
+  readonly location: string;
+  readonly message: string;
+}
+
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
   /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
@@ -184,8 +208,16 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
+  /** The components that stand outside the circuit, by their names. */
+  readonly testbench?: readonly string[];
+  /** For the top sheet of a file, what the lines leave out of the whole file: each mistake in it, and then
+   *  what the tool does not calculate with yet. The lines are then not the design of the file. */
+  readonly leftOut?: readonly LeftOut[];
   /** For every transistor in the sheet and in its blocks (coveredBy). */
   readonly headroom?: LeastHeadroom;
+  /** The width of one finger of every transistor in the sheet and in its blocks that has none of its
+   *  own (see TransistorLine.Wf). */
+  readonly Wf?: string | number;
   /** For a second copy of a block, the path of the first one. What the sheet states is read there: its
    *  values, those of its components and the voltages that it imposes. */
   readonly from?: string;
@@ -206,6 +238,21 @@ export interface HeadroomRequirement extends LeastHeadroom {
 export const readsScalar = (at: LinedSheet | TransistorLine, name: string): boolean =>
   META_PUBLISHED.has(name) && (isLine(at) || !at.fromFile || !PER_WIDTH_KEYS.has(name));
 
+/** The key of a finger width in a sheet file, and the name that an expression reads it by. */
+export const FINGER = 'Wf';
+
+/** The finger width [m] of a transistor on its table: what its line has, in a sheet with its finger widths
+ *  as numbers (withFingers), and else that of the table. */
+export const fingerOn = (
+  { Wf }: Pick<TransistorLine, 'Wf'>,
+  table: DeviceTable | undefined,
+): number | undefined => (typeof Wf === 'number' ? Wf : table && fingerWidthOf(table));
+
+/** Whether a name is that of a number which a transistor has before it is sized: a scalar of its table, or
+ *  the finger width, which selects the table. */
+export const isBeforeSizing = (name: string): boolean =>
+  META_PUBLISHED.has(name) || name === FINGER;
+
 /** An entry of a sheet as the lines name it, or a key of one. */
 export interface LineEntry {
   /** The sheet that it is in, as a path: `''` for the top one, `bias.` for that of the block `bias`. */
@@ -219,9 +266,10 @@ export interface LineEntry {
     | 'checks'
     | 'imposed'
     | 'required'
-    | 'headroom';
+    | 'headroom'
+    | typeof FINGER;
   /** The name of the entry, the `id` of a check, or the left side of a `required` entry. Empty for the
-   *  `headroom` of the sheet, which has no name. */
+   *  `headroom` and the finger width of the sheet, which have no name. */
   readonly name: string;
   /** The key of the entry. For a transistor, the quantity, and for a block, the value that it
    *  sets. */
@@ -332,6 +380,8 @@ export interface Place {
  *  and `w` are the names of the table for them. */
 export const TRANSISTOR_NAMES: ReadonlySet<string> = new Set([
   'L',
+  FINGER,
+  FINGERS,
   ...[...DEVICE_NAMES].filter((name) => name !== 'l' && name !== 'w'),
 ]);
 
@@ -428,6 +478,33 @@ export function coveredBy(
   return inSaturation(sheet, path).filter(({ line }) =>
     of ? line === of : line === undefined || !own.has(line),
   );
+}
+
+/** A least headroom of a sheet or of a block in it, as the result of the whole sheet has it. */
+export interface PlacedHeadroom extends HeadroomRequirement {
+  /** The blocks down to the sheet that states it. Its limit is in the names of that sheet. */
+  readonly path: readonly string[];
+  /** Its key in the tree of check results (treeCheckResults). */
+  readonly key: string;
+  /** The transistors that it covers, by block path. */
+  readonly devices: readonly string[];
+}
+
+/** The least headrooms of a sheet and of its blocks. */
+export function leastHeadroomsIn(
+  sheet: LinedSheet,
+  path: readonly string[] = [],
+): PlacedHeadroom[] {
+  const prefix = path.map((name) => name + PATH_SEP).join('');
+  return [
+    ...leastHeadroomsOf(sheet).map((h) => ({
+      ...h,
+      path,
+      key: prefix + h.id,
+      devices: coveredBy(sheet, h, prefix).map(({ device }) => device),
+    })),
+    ...sheet.blocks.flatMap((b) => (b.doc ? leastHeadroomsIn(b.doc, [...path, b.name]) : [])),
+  ];
 }
 
 /** Whether a line states its quantities in the names of the sheet that holds it. The line of a small

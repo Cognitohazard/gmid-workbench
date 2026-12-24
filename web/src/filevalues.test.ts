@@ -1,90 +1,11 @@
 // The numbers of a calculated sheet file as the Design tab shows them: a five-transistor OTA and a
 // common-source stage on the demo table, complete or with something missing.
 
-import {
-  groupDevices,
-  namesOnTable,
-  runConditions,
-  sheetFile,
-  typedOutside,
-  type ConditionKey,
-} from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
-import { generateDemoDevice } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
-import { fileRows, noValueWords, type FileRows, type ShownValue } from './filerows';
-import { fileValues, type FileValues } from './filevalues';
+import { ota, shown, withSpaces, words, wired } from './filevalues.fixtures';
 import { htmlPlain } from './labels';
 
-type FileSheet = sheetFile.FileSheet;
-
-const table = generateDemoDevice({
-  vds: { min: 0, max: 1.5, step: 0.05 },
-  vsb: { min: 0, max: 0.9, step: 0.05 },
-});
-const [device] = groupDevices([table]);
-const tt: ConditionKey = { corner: 'tt', temp: 27 };
-
-const wired = (name: string, type: 'n' | 'p', nodes: string) => {
-  const [d, g, s, b] = nodes.split(' ');
-  return { name, type, d, g, s, b };
-};
-const ota = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet =>
-  ({
-    formatVersion: 3,
-    title: 'five-transistor OTA',
-    params: [
-      { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' },
-      { name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' },
-      { name: 'CL', owner: 'spec', value: 1e-12, unit: 'F' },
-    ],
-    ports: ['vdd', 'inp', 'inn', 'vb'],
-    imposed: { vdd: 'VDD', inp: 1.1, inn: 1.1, vb: 'find' },
-    transistors: [
-      { ...wired('M1', 'n', 'x inp tail gnd'), L: 5e-7, gm_id: 15 },
-      { ...wired('M2', 'n', 'out inn tail gnd'), L: 5e-7, W: 'M1.W' },
-      { ...wired('M3', 'p', 'x x vdd vdd'), L: 1e-6, gm_id: 10 },
-      { ...wired('M4', 'p', 'out x vdd vdd'), L: 1e-6, W: 'M3.W' },
-      { ...wired('M5', 'n', 'tail vb gnd gnd'), L: 1e-6, gm_id: 12, id: 'I_tail' },
-    ],
-    equations: [
-      { name: 'Rout', expr: 'M2.ro || M4.ro' },
-      { name: 'gain', expr: 'M1.gm*Rout' },
-      { name: 'mixed', expr: 'V(out) + M1.id' },
-    ],
-    headroom: { min: 0.05, kind: 'advisory' },
-    checks: [
-      { id: 'gain', kind: 'critical', lhs: 'gain', op: '>=', rhs: 20 },
-      { id: 'swing', kind: 'critical', lhs: 'V(vdd) - V(x)', op: '<=', rhs: 0.7 },
-    ],
-    ...over,
-  }) as FileSheet;
-
-/** A file after the calculation: its rows, and what stands in them. */
-function shown(file: FileSheet): { rows: FileRows; values: FileValues } {
-  const { lines, findings } = sheetFile.readSheet(file);
-  const count = sheetFile.countStatements(lines!);
-  const counted = { file, lines: lines!, findings, count };
-  const runs = runConditions(lines!, device, [tt], () => device);
-  const result = runs[0].result!;
-  const columns = namesOnTable(table);
-  const rows = fileRows(
-    counted,
-    {},
-    { columnsOf: () => columns, outside: typedOutside(lines!, result) },
-  );
-  const values = fileValues({
-    ...{ counted, rows, result, runs, key: tt },
-    errors: { value: () => undefined, check: () => ({}) },
-    pointName: ({ rangeEnd }) => rangeEnd ?? 'design point',
-  });
-  return { rows, values };
-}
-const words = (value: ShownValue | undefined): string =>
-  (value && 'html' in value ? htmlPlain(value.html) : noValueWords(value)).replaceAll(
-    '\u00a0',
-    ' ',
-  );
 /** A requirement in one line: its mark, its value and its margin, then its worst point. */
 const requirement = ({ rows, values }: ReturnType<typeof shown>, of: string): string => {
   const given = values.resultFor(rows.requirements.find((r) => r.of === of)!);
@@ -180,6 +101,90 @@ describe('the numbers of a calculated sheet file', () => {
     expect(values.foundFor(rows.outside[0].field)).toBeUndefined();
   });
 
+  it('have the headroom of each transistor that must be in saturation', () => {
+    const headroomIn = (min: number, ...names: string[]) => {
+      const { headroomFor } = shown(ota({ headroom: { min, kind: 'advisory' } })).values;
+      return names.map((name) => {
+        const { value, shortOfHtml } = headroomFor(name) ?? {};
+        return [name, value ? words(value) : 'none', withSpaces(shortOfHtml ?? 'enough')].join(
+          ', ',
+        );
+      });
+    };
+    expect(headroomIn(0.05, 'M1', 'M3', 'M5')).toMatchInlineSnapshot(`
+      [
+        "M1, 551 mV, enough",
+        "M3, none, enough",
+        "M5, 294 mV, enough",
+      ]
+    `);
+    expect(headroomIn(0.3, 'M1', 'M5')).toMatchInlineSnapshot(`
+      [
+        "M1, 551 mV, enough",
+        "M5, 294 mV, 300 mV",
+      ]
+    `);
+  });
+
+  it('have a hatch for the headroom that is not calculated, and nothing at a diode', () => {
+    const { headroomFor } = shown(
+      ota({ imposed: { vdd: 'VDD', inp: 0.2, inn: 0.2, vb: 'find' } }),
+    ).values;
+    expect(
+      ['M1', 'M2', 'M3', 'M4', 'M5'].map((name) => {
+        const headroom = headroomFor(name);
+        return `${name}: ${headroom ? words(headroom.value) : 'none'}`;
+      }),
+    ).toMatchInlineSnapshot(`
+      [
+        "M1: waits for V(tail)",
+        "M2: waits for V(tail)",
+        "M3: none",
+        "M4: waits for V(tail)",
+        "M5: waits for V(tail)",
+      ]
+    `);
+  });
+
+  it('name the least headroom of every point, in red where it is short, and each point without one', () => {
+    /** The input from `min` to `max`, with a critical requirement that has no number below 0.95 V. */
+    const leastFrom = ([min, max]: [number, number]): string => {
+      const { leastHeadroom } = shown(
+        ota({
+          params: [
+            ...ota().params!,
+            { name: 'V_cm', owner: 'spec', value: 1, unit: 'V', operatingRange: { min, max } },
+          ],
+          imposed: { ...ota().imposed, inp: 'V_cm', inn: 'V_cm' },
+          equations: [...ota().equations!, { name: 'root', expr: 'sqrt(V_cm - 0.95)' }],
+          checks: [{ id: 'root', kind: 'critical', lhs: 'root', op: '>=', rhs: 0 }],
+        }),
+      ).values;
+      const { transistor, here, worst, withoutHtml } = leastHeadroom!;
+      const number = (n?: { html: string; isShort: boolean }): string =>
+        n ? `${withSpaces(n.html)}${n.isShort ? ' short' : ''}` : 'none';
+      return [
+        `${transistor} ${number(here)}`,
+        ...(worst ? [`${number(worst)} at ${worst.whereHtml}`] : []),
+        ...withoutHtml.map((where) => `not at ${where}`),
+      ].join(', ');
+    };
+    const ranges: [number, number][] = [
+      [0.9, 1.02],
+      [0.7, 1.02],
+      [0.9999999, 1.02],
+      [0.9, 1.7],
+    ];
+    expect(ranges.map(leastFrom)).toMatchInlineSnapshot(`
+      [
+        "M5 211 mV, 127 mV at V_cm=lo",
+        "M5 211 mV, −39 mV short at V_cm=lo",
+        "M5 211 mV",
+        "M5 211 mV, 127 mV at V_cm=lo, not at V_cm=hi",
+      ]
+    `);
+  });
+
   it('stay where the units do not fit, with a warning that corrects nothing', () => {
     const { rows } = complete;
     expect(rows.toCorrect).toEqual([]);
@@ -228,7 +233,30 @@ describe('a sheet file with something missing', () => {
       [
         "gain: waits for V(tail)",
         "M1.W: waits for V(tail)",
-        "V(tail): not calculated, because the tool found no solution for V(tail)",
+        "V(tail): not calculated, because no value was found for V(tail)",
+      ]
+    `);
+  });
+
+  it('names what nothing defines, and says which currents have no way out of a node', () => {
+    const undefinedSupply = shown(ota({ imposed: { ...ota().imposed, vdd: 'nope' } }));
+    expect(cells(undefinedSupply, 'V(vdd)', 'V(x)', 'M3.vds')).toMatchInlineSnapshot(`
+      [
+        "V(vdd): waits for nope",
+        "V(x): waits for nope",
+        "M3.vds: waits for nope",
+      ]
+    `);
+    const extra = ['M6', 'M7'].map((name) => ({
+      ...wired(name, 'n', 'z vb gnd gnd'),
+      ...{ L: 1e-6, W: 1e-6 },
+    }));
+    const oneWay = shown(ota({ transistors: [...ota().transistors!, ...extra] }));
+    expect(cells(oneWay, 'V(z)', 'M6.vds', 'gain')).toMatchInlineSnapshot(`
+      [
+        "V(z): not calculated, because the current of M6 and M7 leaves node z, but nothing brings it there",
+        "M6.vds: not calculated, because the current of M6 and M7 leaves node z, but nothing brings it there",
+        "gain: 30.54",
       ]
     `);
   });

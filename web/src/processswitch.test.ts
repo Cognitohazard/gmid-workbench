@@ -19,9 +19,27 @@ import {
 
 /** A device as the bench groups one, with only what the header's chips read. */
 const dev = (pdk: string, device: string, polarity: 'n' | 'p'): CharacterizedDevice =>
-  ({ deviceUid: deviceUidFrom({ pdk, device, polarity }), device }) as CharacterizedDevice;
+  ({
+    deviceUid: deviceUidFrom({ pdk, device, polarity }),
+    device,
+    conditions: [{ id: { device }, meta: { pdk } }],
+  }) as unknown as CharacterizedDevice;
 
 describe('processDeviceChips', () => {
+  it('names every finger width of a device, each unit once', () => {
+    const label = (...widths: number[]): string => {
+      const device = {
+        ...dev('a', 'nch', 'n'),
+        conditions: widths.map((W) => ({ id: { device: 'nch' }, meta: { pdk: 'a', W } })),
+      } as unknown as CharacterizedDevice;
+      return processDeviceChips([device], device)[0].label.replaceAll('\u00a0', ' ');
+    };
+    expect(label(4e-6)).toBe('nch');
+    expect(label(4e-6, 1e-6)).toBe('nch · 1, 4 µm finger');
+    expect(label(1e-6, 5e-7)).toBe('nch · 500 nm, 1 µm finger');
+    expect(label(1e-6, 2.5e-7, 4e-6, 5e-7)).toBe('nch · 250, 500 nm, 1, 4 µm finger');
+  });
+
   it("names the active process's devices by name, and no other process's", () => {
     const a = [dev('demo_a', 'nmos_demo', 'n'), dev('demo_a', 'pmos_demo', 'p')];
     const b = [dev('demo_b', 'nmos_demo_hv', 'n')];

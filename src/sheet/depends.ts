@@ -4,7 +4,7 @@
 // stands for (structure.ts). Structural: no table is read. Pure; zero DOM.
 
 import { cornerCheckShape } from './coverage';
-import { asLines, passedTo, type LinedSheet, type Member } from './lines';
+import { asLines, inNamesOfSheet, passedTo, type LinedSheet, type Member } from './lines';
 import {
   COORDINATES,
   partsOf,
@@ -107,6 +107,17 @@ export interface TypedVoltages {
  */
 export function typedVoltages(doc: SheetDoc | LinedSheet): TypedVoltages {
   const tree = treeOf(asLines(doc));
+  const isAssumed = (p: SheetVar): boolean => classOf(p) === 'assumed';
+  // An invalid class is reported on the param itself.
+  const lacksClass = (p: SheetVar): boolean =>
+    classOf(p) === 'unclassified' && p.class === undefined && p.unit?.trim() === 'V';
+  // Most sheets have none, and what each transistor follows from takes a while to read.
+  if (
+    ![...tree.levels.values()].some(({ params }) =>
+      params.some((p) => isAssumed(p) || lacksClass(p)),
+    )
+  )
+    return { assumed: [], unclassified: [] };
   const from = followsFrom(tree, doc);
   const devices = new Map<string, string[]>();
   for (const lv of tree.levels.values()) {
@@ -118,12 +129,9 @@ export function typedVoltages(doc: SheetDoc | LinedSheet): TypedVoltages {
   }
   const typed = ownParams(tree).filter(({ id }) => devices.has(id));
   return {
-    assumed: typed.flatMap(({ id, p }) => (classOf(p) === 'assumed' ? [id.slice(2)] : [])),
-    // An invalid class is reported on the param itself.
+    assumed: typed.flatMap(({ id, p }) => (isAssumed(p) ? [id.slice(2)] : [])),
     unclassified: typed.flatMap(({ id, p }) =>
-      classOf(p) === 'unclassified' && p.class === undefined && p.unit?.trim() === 'V'
-        ? [{ param: id.slice(2), devices: devices.get(id) as string[] }]
-        : [],
+      lacksClass(p) ? [{ param: id.slice(2), devices: devices.get(id) as string[] }] : [],
     ),
   };
 }
@@ -256,9 +264,18 @@ export function statedBy(tree: SheetTree, lv: Level, quantity: string): StatedBy
   return undefined;
 }
 
+/** The number that a sheet file types in a transistor itself, by the name that the sheet reads it by
+ *  (`M1.L`). */
+function typedIn(tree: SheetTree, { line, parent }: Level, quantity: string): StatedBy | undefined {
+  const written = line && inNamesOfSheet(line) ? line.states[quantity]?.written : undefined;
+  if (!line || !parent || !written || tree.meanings(written, parent.path).size) return undefined;
+  return { at: parent, param: `${line.name}.${quantity}` };
+}
+
 /** What sets the point that a transistor is read at. */
 export interface SetterOf {
-  /** The value that the designer types for it, on the transistor's own sheet or on one above. */
+  /** The value that the designer types for it, on the transistor's own sheet or on one above, or in
+   *  the transistor (typedIn). */
   readonly typed?: StatedBy;
   /** The two nodes that give it, for a voltage that does not follow from such a value. */
   readonly nodes?: readonly [string, string];
@@ -268,7 +285,8 @@ export interface SetterOf {
  *  `vds`). Neither where the transistor states an expression, or where a search, a hold or a choice of
  *  the length gives the value. */
 export function setterOf(tree: SheetTree, lv: Level, quantity: string): SetterOf {
-  const by = statedBy(tree, lv, quantity === 'l' ? 'L' : quantity);
+  const stated = quantity === 'l' ? 'L' : quantity;
+  const by = statedBy(tree, lv, stated);
   const p = by?.at.params.find((q) => q.name === by.param);
   const typed = p && !engineSolved(p) && !holds(p) && !finds(p) ? by : undefined;
   const id = `d:${lv.path}${quantity}`;
@@ -277,7 +295,8 @@ export function setterOf(tree: SheetTree, lv: Level, quantity: string): SetterOf
   const rests = (x: StatedBy): boolean =>
     !!relation && restsOn(tree.graph, relation).has(`p:${x.at.path}${x.param}`);
   if (nodes && !(typed && rests(typed))) return { nodes };
-  return typed ? { typed } : {};
+  const set = typed ?? (by ? undefined : typedIn(tree, lv, stated));
+  return set ? { typed: set } : {};
 }
 
 /** The transistors that each param of a tree states the `quantity` of (statedBy), by the path of the

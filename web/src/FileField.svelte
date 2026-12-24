@@ -4,7 +4,7 @@
   // click in an empty one that is left to set opens a list of what else can set it. A text that can't be
   // there stays, and the reason stands under the field until the next entry, while the file keeps what it
   // had.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { markInvalid } from './eng';
   import { htmlPlain } from './labels';
   import type { FieldOffer, FieldOffers, FieldView } from './filerows';
@@ -45,7 +45,11 @@
   } = $props();
 
   const id = $props.id();
-  const text = $derived(found?.text ?? view.text);
+  /** What the file has here. */
+  const given = $derived(view.text);
+  const text = $derived(found?.text ?? given);
+  /** What the field showed before the designer typed in it. */
+  let shown = '';
   let input = $state<HTMLInputElement>();
   let list = $state.raw<FieldOffers>();
   let chosen = $state(0);
@@ -63,15 +67,24 @@
     onPick?.(offer);
   }
 
+  const isTyped = (): boolean => input?.value !== shown;
+
+  function show(): void {
+    shown = text;
+    if (!input) return;
+    input.value = text;
+    markInvalid(input, null);
+  }
+
   /** Takes over what is typed, and tells whether the field holds something then. */
   function accept(): boolean {
     if (!input) return false;
     const typed = input.value.trim();
-    const refused = typed === text ? undefined : onType(typed);
-    markInvalid(input, refused ?? null);
+    const refused = !isTyped() || typed === text ? undefined : onType(typed);
     // The field shows what was understood. A text that leaves the value to an equation can take the field
     // away.
-    if (refused === undefined) void tick().then(() => input && (input.value = text));
+    if (refused === undefined) void tick().then(() => input && show());
+    else markInvalid(input, refused);
     return refused === undefined && typed !== '';
   }
 
@@ -87,20 +100,22 @@
     } else if (e.key === 'ArrowDown') return openList();
     else if (e.key !== 'Escape') return;
     else if (input.value === '' && onTakeBack?.()) closeList();
-    else {
-      input.value = text;
-      markInvalid(input, null);
-      return;
-    }
+    else return show();
     e.preventDefault();
     e.stopPropagation();
   }
 
-  // A mark describes what was typed, so it goes when the file has something else here.
+  // Another text in the file replaces what was typed. A number that the tool finds in the meantime does
+  // not.
+  $effect(() => {
+    void given;
+    const field = input;
+    untrack(show);
+    return () => field && markInvalid(field, null);
+  });
   $effect(() => {
     void text;
-    const field = input;
-    return () => field && markInvalid(field, null);
+    if (!isTyped()) untrack(show);
   });
 </script>
 
@@ -121,12 +136,14 @@
     data-field={view.id}
     placeholder={hint}
     title={found?.title ?? text}
-    value={text}
     bind:this={input}
     onchange={() => void accept()}
     oninput={closeList}
     onclick={openList}
-    onblur={closeList}
+    onblur={() => {
+      closeList();
+      if (!isTyped()) show();
+    }}
     onkeydown={onKey}
   />{#if list}<OfferList
       id="{id}-list"

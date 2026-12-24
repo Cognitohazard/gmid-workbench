@@ -119,7 +119,7 @@ describe('the smallest width of a transistor', () => {
     expect(check.lhsValue).toBeCloseTo(W * nm, 15);
     expect(check.status).toBe(status);
     expect(res.verdict?.verdict).toBe(status === 'fail' ? 'non-compliant' : 'feasible');
-    expect(widthCopies([res.sizing!.W], res.sizing!.W0!, SMALLEST)).toEqual([copies]);
+    expect(widthCopies([res.sizing!.W], res.sizing!.Wf!, SMALLEST)).toEqual([copies]);
   });
 
   it.each<[string, Partial<SheetGivens>]>([

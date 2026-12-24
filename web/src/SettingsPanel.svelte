@@ -13,8 +13,14 @@
     /** Set on a stored record that is not on the bench (it could not be restored). */
     note?: string;
   };
-  /** A sheet on the dashboard, kept with the layout. */
-  export type SheetRow = { id: string; title: string; tab: string; bytes: number };
+  /** A sheet on the dashboard, kept with the layout, and the designs of it that were kept. */
+  export type SheetRow = {
+    id: string;
+    title: string;
+    tab: string;
+    bytes: number;
+    kept: readonly { at: number; bytes: number }[];
+  };
   /** The device picks the process switch remembered for one pair of processes. */
   export type PicksRow = { key: string; label: string; text: string };
 </script>
@@ -28,6 +34,7 @@
   import { tick } from 'svelte';
   import { formatQuantity } from '@gmid/mostab-core';
   import SolverSettings from './SolverSettings.svelte';
+  import { keptNames, stampText } from './clock';
   import { CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
@@ -51,6 +58,7 @@
     onSetStored,
     onDeleteTable,
     onDeleteSheet,
+    onDeleteKept,
     onDeleteEverything,
     onClearTables,
     picks = [],
@@ -66,6 +74,7 @@
     onSetStored: (key: string, stored: boolean) => void;
     onDeleteTable: (key: string) => void;
     onDeleteSheet: (id: string) => void;
+    onDeleteKept: (id: string, at: number) => void;
     /** Resolves once the stored tables are deleted (or the delete has failed and said so). */
     onDeleteEverything: () => Promise<void>;
     /** Take every table off the bench and delete the stored copies, keeping the layout. */
@@ -123,15 +132,13 @@
    *  slider does not move under the pointer as everything rescales. */
   let uiZoomDrag = $derived(settings.fontUi);
 
+  const HELD_KEPT =
+    'keep the restored layout first (the line above the dashboard): until then the stored copy keeps this design';
   const size = (b: number | undefined): string =>
     b === undefined ? 'size unknown' : formatQuantity(b, 'B');
   /** An import date as local `YYYY-MM-DD hh:mm`. */
-  const stamp = (ms: number | undefined): string => {
-    if (ms === undefined) return 'import date not recorded';
-    const t = new Date(ms);
-    const p = (n: number): string => String(n).padStart(2, '0');
-    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
-  };
+  const stamp = (ms: number | undefined): string =>
+    ms === undefined ? 'import date not recorded' : stampText(ms);
 
   /** Move keyboard focus to the element `sel` names once the DOM has caught up. */
   const focusSoon = (sel: string): void => {
@@ -329,6 +336,24 @@
                 data-delete-sheet>Delete</button
               >
             </div>
+            {@const names = keptNames(s.kept.map((k) => k.at))}
+            {#each s.kept as { at, bytes }, i (at)}
+              <div class="row" data-stored-kept={at}>
+                <span class="k">{names[i]}</span>
+                <span class="note">{s.title} · {size(bytes)}</span>
+                <span class="sp"></span>
+                <button
+                  class="btn"
+                  use:disabledWhy={sheetsHeld ? HELD_KEPT : null}
+                  onclick={() => {
+                    onDeleteKept(s.id, at);
+                    afterDelete();
+                  }}
+                  title="Remove this kept design. The sheet stays as it is."
+                  data-delete-kept>Delete</button
+                >
+              </div>
+            {/each}
           {:else}
             <p class="none">No sheet is on the dashboard.</p>
           {/each}

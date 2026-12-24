@@ -48,11 +48,24 @@ loaded tables, the nominal condition and the corner selection. A sheet file hold
 corners, so one sheet runs on benches with different corners. See [Two questions: feasibility, and
 compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
+## Bias branch
+
+A bias branch is a branch from the supply to ground that only sets gate voltages, such as the reference side
+of a current mirror. The view `Voltages` shows the bias branches after those of the signal path. See
+[The voltages of a sheet with a circuit](ui.md#the-voltages-of-a-sheet-with-a-circuit).
+
 ## Block
 
 A block is a child sheet that a sheet composes. The child is embedded or is a reference to a
 library sheet. The sheet file writes it as one entry of `blocks`, and a parent reads its values as
 `name__key`. See [Composition](sheet-format.md#composition).
+
+## Canvas
+
+The canvas is the drawing of the circuit of a sheet in its Design tab. The app makes it from the
+connections, and a click on a part opens the row of that part. The switch `Rows | Canvas | Voltages` shows it
+in place of the rows. See
+[The canvas of a sheet with a circuit](ui.md#the-canvas-of-a-sheet-with-a-circuit).
 
 ## Cause
 
@@ -214,6 +227,14 @@ Feasible is one of the four verdicts of a sheet. It is about every point that is
 word for one point is [compliant](#compliance). It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
+## Finger width
+
+The finger width is the width of one finger of a transistor. A transistor is drawn as a number of equal
+fingers, so its width is the finger width times that number. Each finger width has tables of its own.
+The sheet file writes `Wf` on the sheet, or on one transistor. The number of fingers is `nf` there, and
+you can give it in place of the width `W`. See
+[The finger width](sheet-format.md#the-finger-width).
+
 ## Floating node
 
 A floating group is a group of nodes that no imposed voltage and no port reaches through the
@@ -317,6 +338,12 @@ or a requirement. A value is a parameter or an equation, and a search is one sol
 requirement item is any check, of any check kind. Its status is `ok`, `failed` or `withheld`. See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
+## Kept design
+
+A kept design is a stored copy of a sheet, to compare a later design with it. It holds the sheet with the
+copies of its blocks and the time, and no results. The button `Keep` stores one, and the screen names it
+by its time, as in `kept 14:20`. See [Two designs side by side](ui.md#two-designs-side-by-side).
+
 ## Left to set
 
 A value is left to set while its field is empty and the design needs it. The same holds for a missing
@@ -342,14 +369,15 @@ millivolts for the saturation of a transistor. See
 
 The app matches the parts of a sheet with the parts of a SPICE netlist by type and connections, and
 lists what differs. The result never changes the verdict of the sheet. The screen calls the action
-`compare with a netlist`. See
+`compare with a netlist`, or `a netlist…` in the list of `Compare`. See
 [The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
 
 ## Nominal condition
 
 The nominal condition is the condition that the bench designates as nominal. Sheets size there by
 default. Until you designate one, the app picks the tt condition nearest 27 °C. It picks none when
-two are equally near. The screen marks the nominal condition with a star. See
+two are equally near. It holds for the tables of every finger width of the device. The screen marks the
+nominal condition with a star. See
 [Header chips](ui.md#header-chips).
 
 ## Non-compliant
@@ -383,7 +411,8 @@ The sheet file writes `operatingRange`. A sheet with a circuit shows it as `must
 
 What stands outside the circuit is the supply, the inputs, the bias currents, the loads and every other
 part of the test bench. The application gives these values, so the design doesn't choose them. The
-sheet file has a voltage of this kind in `imposed`, and writes `"testbench": true` for a component. See
+sheet file has a voltage of this kind in `imposed`, and writes `"testbench": true` for a component. The
+two inputs of a differential pair are tied where both entries of `imposed` name one parameter. See
 [The Design tab of a sheet with a circuit](ui.md#the-design-tab-of-a-sheet-with-a-circuit).
 
 ## Pass-through column
@@ -610,6 +639,12 @@ condition that you check at. The four verdicts of a sheet and the four of a poin
 are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
 [The checks and the verdict](ui.md#the-checks-and-the-verdict).
 
+## Voltages
+
+The view `Voltages` shows each branch of a circuit from the supply to ground as a column drawn to scale.
+Each transistor has its V_DSAT and its headroom in it. See
+[The voltages of a sheet with a circuit](ui.md#the-voltages-of-a-sheet-with-a-circuit).
+
 ## Withheld
 
 A withheld item depends on an item that failed, so the engine does not evaluate it. It names the
@@ -622,3 +657,11 @@ The wiring of a sheet is its netlist. It names the node of each device terminal 
 voltages that the sheet holds. The voltages of each device are differences of its node voltages.
 The sheet file writes `nodes` and `levels`, in format version 2. See
 [Wiring](sheet-format.md#wiring-nodes-levels).
+
+## Works over
+
+The range over which a design works, for one value from [outside the circuit](#outside-the-circuit), is
+every number of it at which all critical requirements hold. W and L of each transistor stay as they are,
+and so do the other values. It covers every checked condition and both ends of each other operating range.
+Each end names the requirement that fails beyond it. The screen says `works over, with these sizes`. The
+function is `worksOver`. See [How far a value from outside can go](ui.md#how-far-a-value-from-outside-can-go).

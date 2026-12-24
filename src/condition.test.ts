@@ -99,13 +99,13 @@ describe('a table stored before conditions were records', () => {
     );
     expect(conditionLabel(legacy)).toBe(conditionLabel(current));
     const [a] = groupDevices([legacy, { ...demo, id: { device: 'nch', corner: 'ss', temp: 27 } }]);
-    expect(a.nominal).toBe(legacy);
+    expect(a.nominal).toEqual({ corner: 'tt', temp: 27 });
   });
 
   it('is still selected by a stored key', () => {
     const [d] = groupDevices([legacy]);
-    expect(tableAt(d, conditionKeyOf({ corner: 'tt', temp: 27 }))).toBe(legacy);
-    expect(tableAt(d, { corner: 'tt', temp: 85 })).toBeUndefined();
+    expect(tableAt(d, conditionKeyOf({ corner: 'tt', temp: 27 }), undefined)).toBe(legacy);
+    expect(tableAt(d, { corner: 'tt', temp: 85 }, undefined)).toBeUndefined();
   });
 });
 
@@ -197,8 +197,8 @@ describe('a dimension the designer adds', () => {
     expect(missing[0]).toContain('n_tt.csv');
     expect(missing[0]).toContain('vdd');
     const [d] = groupDevices([table]);
-    expect(tableAt(d, { corner: 'tt', temp: 27, vdd: 1.8 })).toBeUndefined();
-    expect(tableAt(d, { corner: 'tt', temp: 27 })).toBe(table);
+    expect(tableAt(d, { corner: 'tt', temp: 27, vdd: 1.8 }, undefined)).toBeUndefined();
+    expect(tableAt(d, { corner: 'tt', temp: 27 }, undefined)).toBe(table);
   });
 
   it('takes its fill, recorded as filled, when the file does not declare it', () => {
@@ -275,7 +275,7 @@ describe('the temperature the engine reads a table at', () => {
     expect(conditionOf(hot.id)).toEqual({ corner: 'tt' });
     const [d] = groupDevices([cold, hot], { dimensions: CORNER_ONLY });
     expect(d.duplicates).toEqual([{ corner: 'tt' }]);
-    expect(tableAt(d, { corner: 'tt' })).toBeUndefined();
+    expect(tableAt(d, { corner: 'tt' }, undefined)).toBeUndefined();
     expect(tableTempC(cold)).toBe(27);
     expect(tableTempC(hot)).toBe(125);
   });
@@ -305,7 +305,7 @@ describe('a script importing files at named conditions', () => {
       { corner: 'ff', temp: 27, vdd: 1.98 },
     ]);
     expect(d.duplicates).toEqual([]);
-    expect(tableAt(d, { corner: 'ff', temp: 27, vdd: 1.8 })).toBe(tables[1]);
+    expect(tableAt(d, { corner: 'ff', temp: 27, vdd: 1.8 }, undefined)).toBe(tables[1]);
   });
 });
 

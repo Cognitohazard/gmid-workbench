@@ -120,8 +120,10 @@
     reseatDashboard,
     canPlot,
     deviceKey,
+    joinTableName,
     tableNameParts,
     tableNames,
+    type TableName,
     tableConditionText,
     tableUid,
     defaultBias,
@@ -160,12 +162,19 @@
     benchDevices,
     provenanceOf,
     readable,
+    deviceEntries,
     deviceOptions,
     deviceLookup,
     deviceRevision,
-    migrateNominals,
+    entryTableAt,
+    isNominal,
+    nominalsAfter,
+    nominalsOf,
     parseRegistry,
     REGISTRY_VERSION,
+    shownAt,
+    type DeviceEntry,
+    type TableMove,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
   import { qaCountParts, qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
@@ -287,7 +296,9 @@
         active: Math.max(0, kept.indexOf(tables[activeIdx])),
         nominalByFamily,
         dimensions,
-        names: Object.fromEntries(kept.map((d) => [tableUid(d.table), deviceKey(d.table)])),
+        names: Object.fromEntries(
+          kept.map((d) => [tableUid(d.table), deviceKey(d.table, benchTables)]),
+        ),
       });
     }
   });
@@ -315,10 +326,12 @@
   // to carry over, and the first save writes the versioned shape.
   const ownReg = loadJSON(REG_KEY, parseRegistry, () => null);
   const bootReg = ownReg ?? loadJSON(REG_KEY_BEFORE, parseRegistry, () => null);
-  // deviceUid → the table uid the bench designates as that device's nominal condition. Seeded
+  // deviceUid → the condition the bench designates as that device's nominal. Seeded
   // from the registry before the first save effect can run, so a restore never writes an empty
   // set over the stored designations.
-  let nominalByFamily = $state<Record<string, string>>({ ...(bootReg?.nominalByFamily ?? {}) });
+  let nominalByFamily = $state<Record<string, ConditionKey>>({
+    ...(bootReg?.nominalByFamily ?? {}),
+  });
   // The bench's condition dimensions: what a table's condition is made of, in order. Set on the
   // import screen, kept with the registry, and passed to every import and to the grouping.
   let dimensions = $state<ConditionDimension[]>([...(bootReg?.dimensions ?? DEFAULT_DIMENSIONS)]);
@@ -344,6 +357,13 @@
   const deviceOf = $derived(deviceLookup(devices));
   const benchTables = $derived(tables.map((d) => d.table));
   const primaryDevice = $derived(device ? deviceOf(tableUid(device)) : undefined);
+  /** What the bench can show: one entry for each finger width of each device. */
+  const entries = $derived(deviceEntries(devices));
+  /** The entry of the active table. */
+  const shownEntry = $derived.by(() => {
+    const uid = device && tableUid(device);
+    return entries.find((e) => e.tables.some((t) => tableUid(t) === uid));
+  });
   // Data-trust checks that only exist once several tables claim to be one device (duplicate
   // conditions, disagreeing axes, ranges, widths, provenance). Derived, so they are recomputed
   // on every import, restore, removal and redesignation rather than stored and left to age —
@@ -429,11 +449,10 @@
       }
     }
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
-    // Records whose stored key is not what the current algorithm computes. The registry names
-    // tables by uid in TWO places now (the order, and every designation), so a re-key that
-    // rewrote only the order would leave designations pointing at keys nothing holds.
+    // Each stored table by its uid, and by the key it was stored under where the current algorithm
+    // computes another uid: an earlier build stored a designation by either (nominalsOf).
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive migration scratch, discarded below
-    const rekey = new Map<string, string>();
+    const byUid = new Map<string, AnyTable>();
     // Imports that raced ahead keep their position, stay active, and are never
     // treated as unlisted leftovers; restored tables append behind them, ordered by
     // the STORED key's registry slot (a recomputed uid may not match what the
@@ -447,16 +466,11 @@
     for (const { key, entry, made } of stored) {
       const uid = tableUid(entry.table);
       found.add(uid);
+      byUid.set(uid, entry.table).set(key, entry.table);
       if (have.has(uid)) {
-        // A fresh import superseded this record; drop a stale-keyed copy. Both spellings are
-        // in hand here, so the migration map records them: a designation naming the old key
-        // would otherwise read as unresolved while the table it names is on the bench. A copy
-        // under the current key is the import's to keep or delete (session only), which it
-        // has already asked for.
-        if (key !== uid) {
-          void deleteTable(key);
-          rekey.set(key, uid);
-        }
+        // A fresh import superseded this record; drop a stale-keyed copy. A copy under the current
+        // key is the import's to keep or delete (session only), which it has already asked for.
+        if (key !== uid) void deleteTable(key);
         continue;
       }
       // The registry recorded the key the table was STORED under; match and delete
@@ -472,7 +486,6 @@
         // the record; the registry effect below then records the new uids. Only a stored
         // record is ever re-keyed: a session-only table has no record to come back from.
         void moveTable(key, uid, entry);
-        rekey.set(key, uid);
       } else if (made) void putEntry(uid, entry);
       restored.push({
         item: { ...entry, stored: true },
@@ -489,11 +502,8 @@
         .map((uid) => ({ uid, name: bootReg.names?.[uid] ?? uid }));
     }
     // In the same breath as the tables themselves: the save effect fires as soon as `tables`
-    // changes below, and it would persist designations that still name the pre-migration uids.
-    // A designation whose table did NOT come back is left exactly as it was — it reads as an
-    // unresolved designation, which is the visible truth, where dropping it would let the
-    // device quietly designate a different corner.
-    if (rekey.size) nominalByFamily = migrateNominals(nominalByFamily, rekey);
+    // changes below, and it writes only designated conditions.
+    nominalByFamily = { ...nominalsOf(bootReg?.nominalTables ?? {}, byUid), ...nominalByFamily };
     if (!restored.length) return;
     restored.sort((a, b) => a.rank - b.rank);
     const wasEmpty = tables.length === 0;
@@ -520,7 +530,7 @@
   }
   /** The loaded tables whose values this browser could not read, by name. */
   const unreadTables = $derived(
-    tables.filter((d) => unread.has(tableUid(d.table))).map((d) => deviceKey(d.table)),
+    tables.filter((d) => unread.has(tableUid(d.table))).map((d) => deviceKey(d.table, benchTables)),
   );
   /** What an import did not do, a line for each file or table it is about. */
   let importErrors = $state<ImportNote[]>([]);
@@ -598,7 +608,7 @@
     const nominal = device?.nominal;
     return {
       ...(active ? { active: conditionKeyOf(active.id) } : {}),
-      ...(nominal ? { nominal: conditionKeyOf(nominal.id) } : {}),
+      ...(nominal ? { nominal } : {}),
       ...(device ? { loaded: device.keys } : {}),
     };
   };
@@ -756,7 +766,7 @@
   const settingsTables = $derived<TableRow[]>([
     ...tables.map((d) => ({
       key: tableUid(d.table),
-      name: deviceKey(d.table),
+      name: deviceKey(d.table, benchTables),
       condition: conditionLabel(d.table),
       bytes: d.stored ? d.bytes : undefined,
       importedAt: d.importedAt,
@@ -970,6 +980,7 @@
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
     // Another sheet in the panel is not the one from the netlist.
     if (patch.sheet || patch.file === EMPTY_FILE) imported.delete(cfg.id);
+    if (!cfg.kept?.length) delete cfg.kept;
     // A sheet panel has a document or a file.
     if (patch.file) delete cfg.sheet;
     else if (patch.sheet) delete cfg.file;
@@ -1225,7 +1236,9 @@
   function openConditions(): void {
     screen = {
       mode: 'stored',
-      rows: tables.map((d) => rowOf(deviceKey(d.table), d.table, dimensions, d.warnings)),
+      rows: tables.map((d) =>
+        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, d.warnings),
+      ),
     };
   }
 
@@ -1312,42 +1325,34 @@
       const { stored } = tables[placeOf(from)] ?? { stored: false };
       moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, stored) });
     }
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive migration scratch, discarded below
-    const rekey = new Map<string, string>();
-    for (const p of plan)
-      if (tableUid(p.to) !== tableUid(p.from)) rekey.set(tableUid(p.from), tableUid(p.to));
     // The device each moved table belonged to, read before the bench regroups.
     const lookupBefore = deviceOf;
     const deviceBefore = plan.map((p) => lookupBefore(tableUid(p.from)));
     const next = tables.map((d) => moves.get(tableUid(d.table)) ?? d);
     tables = next;
-    if (rekey.size) nominalByFamily = migrateNominals(nominalByFamily, rekey);
 
     const notes: string[] = [];
-    // A table given another device: the designation that named it follows it, and what bound
-    // the old device is checked against the bench as it now is.
+    // A table given another device: what bound the old device is checked against the bench as it now
+    // is.
     const moved = plan.flatMap((p, i) => {
       const was = deviceBefore[i];
       const now = deviceOf(tableUid(p.to));
       return was && now && was.deviceUid !== now.deviceUid ? [{ p, was, now }] : [];
     });
-    // Every designation a moved table carried is lifted first, then given to its new device
-    // where that device has none — so two tables trading devices trade their designations. An
-    // old device left with members and no designation keeps naming the table, which reads as
-    // unresolved, and says so; one left with no members has nothing to designate.
-    const carried = moved.filter((m) => nominalByFamily[m.was.deviceUid] === tableUid(m.p.to));
-    const nominal = { ...nominalByFamily };
-    for (const m of carried) delete nominal[m.was.deviceUid];
-    for (const m of carried) nominal[m.now.deviceUid] ??= tableUid(m.p.to);
-    for (const m of carried) {
-      if (nominal[m.was.deviceUid] !== undefined) continue;
-      if (!devices.some((f) => f.deviceUid === m.was.deviceUid)) continue;
-      nominal[m.was.deviceUid] = tableUid(m.p.to);
+    // A designated condition follows the table that had it (nominalsAfter).
+    const changes = plan.flatMap((p, i): TableMove[] => {
+      const [was, now] = [deviceBefore[i]?.deviceUid, deviceOf(tableUid(p.to))?.deviceUid];
+      if (!was || !now) return [];
+      return [{ was, now, from: conditionKeyOf(p.from.id), to: conditionKeyOf(p.to.id) }];
+    });
+    const { nominals, left } = nominalsAfter(nominalByFamily, changes, devices);
+    for (const uid of left) {
+      const m = moved.find((x) => x.was.deviceUid === uid)!;
       notes.push(
         `device ${m.was.device}: its designated nominal condition ${deviceKey(m.p.to)} now belongs to ${m.now.device} — designate another`,
       );
     }
-    if (carried.length) nominalByFamily = nominal;
+    nominalByFamily = nominals;
     // A sheet's chosen conditions are read in the active table's device: a chosen condition
     // that device no longer holds, because its table moved away, is listed.
     const primary = next[activeIdx] ? deviceOf(tableUid(next[activeIdx].table)) : undefined;
@@ -1434,7 +1439,7 @@
     const removed = before.map((d) => dimensionName(d.name)).filter((n) => !live.includes(n));
     const rows = tables
       .filter((d) => !skip.has(tableUid(d.table)))
-      .map((d) => rowOf(deviceKey(d.table), d.table, after));
+      .map((d) => rowOf(deviceKey(d.table, benchTables), d.table, after));
     if (!rows.length) return [];
     const applied = applyRows(rows, after, removed);
     const kept = (name: string, why: string): ImportNote => ({
@@ -1478,27 +1483,27 @@
     t.meta.filled?.includes(field) ? ` (assumed: ${why})` : '';
 
   /** Designate (or, on the condition that already holds it, un-designate) a device's nominal.
-   *  A designation names a TABLE, so it survives a reload and goes visibly unresolved if that
-   *  table leaves — the one thing it must never do is slide to another corner unannounced. */
-  function designate(deviceUid: string, uid: string): void {
+   *  A designation names a CONDITION, so it holds for every finger width, survives a reload and goes
+   *  visibly unresolved if the tables there leave — the one thing it must never do is slide to another
+   *  corner unannounced. */
+  function designate(deviceUid: string, key: ConditionKey): void {
     const { [deviceUid]: current, ...rest } = nominalByFamily;
-    nominalByFamily = current === uid ? rest : { ...rest, [deviceUid]: uid };
+    nominalByFamily =
+      current && sameCondition(current, key) ? rest : { ...rest, [deviceUid]: { ...key } };
   }
 
-  /** The device's conditions that CAN be overlaid: every member but the active one, which is
-   *  already the curve the others are drawn against. */
-  const overlayable = (f: CharacterizedDevice): number[] =>
-    f.conditions
-      .map((t) => indexOfUid.get(tableUid(t)) ?? -1)
-      .filter((i) => i >= 0 && i !== activeIdx);
-  const deviceOverlaid = (f: CharacterizedDevice): boolean => {
-    const idx = overlayable(f);
+  /** The tables of an entry that CAN be overlaid: each one but the active one, which is already the
+   *  curve the others are drawn against. */
+  const overlayable = (e: DeviceEntry): number[] =>
+    e.tables.map((t) => indexOfUid.get(tableUid(t)) ?? -1).filter((i) => i >= 0 && i !== activeIdx);
+  const deviceOverlaid = (e: DeviceEntry): boolean => {
+    const idx = overlayable(e);
     return idx.length > 0 && idx.every((i) => overlayIdx.includes(i));
   };
-  /** Draw the whole corner spread of one device, or clear it. */
-  function toggleDeviceOverlay(f: CharacterizedDevice): void {
-    const idx = overlayable(f);
-    overlayIdx = deviceOverlaid(f)
+  /** Draw the whole corner spread of one entry, or clear it. */
+  function toggleDeviceOverlay(e: DeviceEntry): void {
+    const idx = overlayable(e);
+    overlayIdx = deviceOverlaid(e)
       ? overlayIdx.filter((i) => !idx.includes(i))
       : [...overlayIdx, ...idx.filter((i) => !overlayIdx.includes(i))];
   }
@@ -1566,13 +1571,16 @@
     if (section) settingsSection = section;
     settingsOpen = true;
   }
+  /** The size of a value in the browser's storage, which has two bytes for each character. */
+  const bytesOf = (stored: unknown): number => 2 * JSON.stringify(stored).length;
   /** The sheets on the dashboard, kept in the browser with its layout. */
   const settingsSheets = $derived<SheetRow[]>(
     (dashboard?.sheets ?? []).map((p) => ({
       id: p.id,
       tab: 'Sheets',
       title: sheetTitle(p),
-      bytes: 2 * JSON.stringify(p.file ?? p.sheetStored ?? p.sheet ?? null).length,
+      bytes: bytesOf(p.file ?? p.sheetStored ?? p.sheet ?? null),
+      kept: (p.kept ?? []).map(({ at, file }) => ({ at, bytes: bytesOf(file) })),
     })),
   );
   function setStoredByKey(key: string, stored: boolean): void {
@@ -1615,6 +1623,11 @@
     if (!dashboard || layoutLost?.held) return;
     removeSheet(id);
   }
+  /** Remove a kept design of a sheet, under the same condition. */
+  function deleteKept(id: string, at: number): void {
+    const cfg = layoutLost?.held ? undefined : dashboard?.sheets.find((p) => p.id === id);
+    if (cfg) changePanel(cfg, { kept: cfg.kept?.filter((k) => k.at !== at) });
+  }
   /**
    * Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
    * layout, the imported sheets and the settings too. The empty registry clear all writes is kept
@@ -1643,24 +1656,23 @@
     overlayIdx = overlayIdx.includes(i) ? overlayIdx.filter((k) => k !== i) : [...overlayIdx, i];
   }
 
-  // What each chart panel's "overlay another table…" menu offers: per device, every condition
-  // at once, then each condition on its own; the table the bench reads is never offered.
-  const overlayMenu = $derived.by(() => {
-    const labels = deviceOptions(devices);
-    return devices
-      .map((f, k) => {
-        const idx = overlayable(f);
+  // What each chart panel's "overlay another table…" menu offers: per device and finger width, every
+  // condition at once, then each condition on its own; the table the bench reads is never offered.
+  const overlayMenu = $derived(
+    entries
+      .map((e) => {
+        const idx = overlayable(e);
         return {
-          key: f.deviceUid,
-          label: labels[k].label,
+          key: e.uid,
+          label: e.label,
           all:
             idx.length > 1
-              ? { on: deviceOverlaid(f), toggle: () => toggleDeviceOverlay(f) }
+              ? { on: deviceOverlaid(e), toggle: () => toggleDeviceOverlay(e) }
               : undefined,
           // The table the bench reads is listed first and cannot be ticked off: it is always
           // drawn, and the entry says so rather than leaving the reader to wonder where it went.
           items: [
-            ...(f === primaryDevice && activeIdx >= 0 && activeIdx < tables.length
+            ...(e === shownEntry && activeIdx >= 0 && activeIdx < tables.length
               ? [
                   {
                     key: tableUid(tables[activeIdx].table),
@@ -1682,8 +1694,8 @@
           ],
         };
       })
-      .filter((g) => g.items.length > 0);
-  });
+      .filter((g) => g.items.length > 0),
+  );
 
   function onDrop(e: DragEvent): void {
     e.preventDefault();
@@ -1733,7 +1745,7 @@
   /** What the bench says about a device's nominal condition: unresolved, missing, assumed, or a
    *  declared table passed over. */
   function nominalNotesOf(f: CharacterizedDevice): QAWarning[] {
-    const multi = f.conditions.length > 1;
+    const multi = f.keys.length > 1;
     const out: QAWarning[] = [];
     if (f.nominalSource === 'unresolved')
       out.push({
@@ -1816,8 +1828,7 @@
   /** Every table on the bench by the name the QA strip gives it: device, process and condition,
    *  no two alike (tableNames). */
   const qaNames = $derived(tableNames(tables.map((d) => d.table)));
-  const fullName = (p: { device: string; rest: string } | undefined): string =>
-    p ? [p.device, p.rest].filter(Boolean).join(' · ') : '';
+  const fullName = (p: TableName | undefined): string => (p ? joinTableName(p) : '');
   /** The other loaded tables that carry findings of their own, each by its name, linked from the
    *  open list. */
   const qaOthers = $derived(
@@ -1841,11 +1852,9 @@
       o.t.table.id.device === here.id.device &&
       pdkOf(o.t.table) === pdkOf(here)
     ) {
-      // What tells it from the table read now: its condition, and its place on the bench where
-      // the two claim the same one.
-      const pdk = pdkOf(here);
-      const rest = qaNames[o.i]?.rest ?? '';
-      const own = pdk && rest.startsWith(`${pdk} · `) ? rest.slice(pdk.length + 3) : rest;
+      // What tells it from the table read now: its finger width, its condition, and its place on the
+      // bench where the two claim the same one.
+      const own = [qaNames[o.i]?.finger, qaNames[o.i]?.condition].filter(Boolean).join(' · ');
       return `${own}: ${qaCountText(o.t.warnings)}`;
     }
     return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;
@@ -1886,14 +1895,17 @@
   let fileInput = $state<HTMLInputElement>();
   let dashMenu = $state<HTMLDetailsElement>();
   let devDetails = $state<HTMLDetailsElement>();
-  /** Read another device, at the condition the bench reads now when it holds one, else at its
-   *  nominal, else its first. */
-  function pickDevice(deviceUid: string): void {
-    const f = devices.find((x) => x.deviceUid === deviceUid);
-    if (!f || f === primaryDevice) return;
-    const key = device ? conditionKeyOf(device.id) : undefined;
-    const t = (key && tableAt(f, key)) || f.nominal || f.conditions[0];
-    const i = t ? indexOfUid.get(tableUid(t)) : undefined;
+  /** Read another entry, at the condition the bench reads now when it holds one, else at the nominal of
+   *  its device, else its first. */
+  function pickDevice(uid: string): void {
+    const e = entries.find((x) => x.uid === uid);
+    if (!e || e === shownEntry) return;
+    const { nominal } = e.device;
+    const t =
+      (device && entryTableAt(e, conditionKeyOf(device.id))) ??
+      (nominal && entryTableAt(e, nominal)) ??
+      e.tables[0];
+    const i = indexOfUid.get(tableUid(t));
     if (i !== undefined) select(i);
   }
   /** The Conditions chips' menu is open. */
@@ -2017,16 +2029,19 @@
   }
   /** The condition the bench reads now: where the device it moves to is read. */
   const benchKey = (): ConditionKey | undefined => (device ? conditionKeyOf(device.id) : undefined);
-  /** The table a binding reads, as the engine projects it at `key`: its device's table there. A
-   *  binding to one table names its device, as the engine reads it. */
+  /** The table that a transistor reads at `key`, as the engine projects it: of the device that its
+   *  binding `b` names, or of `own` without one, and of its finger width. A binding to one table names
+   *  its device, as the engine reads it. */
   function readTable(
-    b: string,
+    b: string | undefined,
+    finger: number | undefined,
     key: ConditionKey | undefined,
+    own: CharacterizedDevice | undefined,
     move: (f: CharacterizedDevice) => CharacterizedDevice | undefined = (f) => f,
   ): AnyTable | undefined {
-    const f = deviceOf(b);
-    const g = f && move(f);
-    return g && key ? tableAt(g, key) : undefined;
+    const f = b === undefined ? undefined : deviceOf(b);
+    const on = b === undefined ? own : f && move(f);
+    return on && key && tableAt(on, key, finger);
   }
   /** Where the active device lands under these picks, the condition it is read at there, and the
    *  table each binding reads at that condition. */
@@ -2036,7 +2051,7 @@
     conditions: Picks,
   ): {
     target: CharacterizedDevice | undefined;
-    tableFor: (b: string | undefined) => AnyTable | undefined;
+    tableFor: (b: string | undefined, finger: number | undefined) => AnyTable | undefined;
   } {
     const move = (f: CharacterizedDevice): CharacterizedDevice | undefined =>
       plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
@@ -2046,7 +2061,7 @@
     const key = shown && conditionKeyOf(shown.id);
     return {
       target,
-      tableFor: (b) => (b === undefined ? shown : readTable(b, key, move)),
+      tableFor: (b, finger) => readTable(b, finger, key, target, move),
     };
   }
   function outsideUnder(
@@ -2057,7 +2072,7 @@
     return outsideIn(readerUnder(plan, chosen, conditions).tableFor);
   }
   /** The typed values of every open sheet that lie outside the tables reading them. */
-  function outsideIn(tableFor: (b: string | undefined) => AnyTable | undefined) {
+  function outsideIn(tableFor: Parameters<typeof outsideValues>[1]) {
     const refs = sheetRefIndex();
     return sheetPanels().flatMap((p) =>
       outsideValues(resolveSheetRefs(p.doc, refs).doc, tableFor).map((o) => ({
@@ -2081,9 +2096,11 @@
     conditions: Picks,
   ): { table: AnyTable | undefined; missed: 'none' | 'two' | undefined } {
     const m = matchCondition(at, target, conditions);
-    const landed = landing(target, m);
+    const finger = shownEntry?.finger;
+    const landed = landing(target, m, finger);
     if (landed) return { table: landed, missed: undefined };
-    return { table: target.nominal ?? target.conditions[0], missed: m ? 'two' : 'none' };
+    const table = shownAt(target, target.nominal, finger) ?? target.conditions[0];
+    return { table, missed: m ? 'two' : 'none' };
   }
   /** The bench's conditions that have no match on `target` under `conditions`, as text. */
   function unmatchedOn(
@@ -2347,7 +2364,7 @@
   const outsideNow = $derived.by(() => {
     if (!lastSwitch) return [];
     const key = benchKey();
-    return outsideIn((b) => (b === undefined ? device : readTable(b, key)));
+    return outsideIn((b, finger) => readTable(b, finger, key, primaryDevice));
   });
   // A switch whose process is no longer the bench's (a table selected elsewhere, a clear) has
   // nothing left to undo from the banner.
@@ -2392,6 +2409,7 @@
   onSetStored={setStoredByKey}
   onDeleteTable={deleteStoredTable}
   onDeleteSheet={deleteSheetPanel}
+  onDeleteKept={deleteKept}
   onDeleteEverything={deleteEverything}
   onClearTables={clearAll}
   picks={rememberedPicks}
@@ -2427,14 +2445,15 @@
           >{/each}
       </span>
       <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
-         the nominal is starred, and a click reads another. The last chip's menu designates the
-         nominal and opens the conditions of every loaded table. -->
+         the nominal is starred, and a click reads another. They are those of the finger width that the
+         bench reads. The last chip's menu designates the nominal and opens the conditions of every
+         loaded table. -->
       <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
         <span class="hlab" id="conditions-label">Conditions</span>
         <Help text={CONTROL_HELP.deviceConditions} />
-        {#each primaryDevice.conditions as t (tableUid(t))}
+        {#each shownEntry?.tables ?? [] as t (tableUid(t))}
           {@const label = conditionLabel(t)}
-          {@const nominal = primaryDevice.nominal === t}
+          {@const nominal = isNominal(primaryDevice, t)}
           {@const reading = tableUid(t) === tableUid(device)}
           <button
             type="button"
@@ -2469,15 +2488,13 @@
           >
           {#if condMenu}
             {@const designated =
-              primaryDevice.nominal !== undefined &&
-              tableUid(primaryDevice.nominal) === tableUid(device) &&
-              primaryDevice.nominalSource === 'designated'}
+              isNominal(primaryDevice, device) && primaryDevice.nominalSource === 'designated'}
             <span class="cmenu" role="group" aria-label="condition actions" use:focusFirst>
               <button
                 type="button"
                 onclick={() => {
                   condMenu = false;
-                  designate(primaryDevice.deviceUid, tableUid(device));
+                  designate(primaryDevice.deviceUid, conditionKeyOf(device.id));
                 }}
                 title={CONTROL_HELP.nominal}
                 data-designate={designated ? 'clear' : 'set'}
@@ -2771,10 +2788,11 @@
         >
         <span class="qasum"
           ><span class="device" title={fullName(qaNames[activeIdx])} data-device
-            ><span class="dname">{qaNames[activeIdx]?.device}</span
-            >{#if qaNames[activeIdx]?.rest}<span class="drest"
-                >&nbsp;· {qaNames[activeIdx]?.rest}</span
-              >{/if}</span
+            ><span class="dname"><bdi>{qaNames[activeIdx]?.device}</bdi></span><span class="drest"
+              >{#each ['finger', 'process', 'condition'] as const as part (part)}{#if qaNames[activeIdx]?.[part]}<span
+                    class={part}>&nbsp;· {qaNames[activeIdx]?.[part]}</span
+                  >{/if}{/each}</span
+            ></span
           ><span class="qac" data-qa-count>&nbsp;— {qaCount}</span></span
         >
       </button>
@@ -2886,9 +2904,11 @@
     {#if viewed}
       {@const { sheet } = viewed}
       {#if viewerTable}
-        {@const { device: name, rest } = tableNameParts(viewerTable)}
+        {@const parts = tableNameParts(viewerTable, benchTables)}
+        {@const rest = joinTableName({ ...parts, device: '' })}
         <span class="vdev" data-viewed-device
-          ><span class="vname">{name}</span>{#if rest}<span class="vrest">&nbsp;· {rest}</span
+          ><span class="vname">{parts.device}</span>{#if rest}<span class="vrest"
+              >&nbsp;· {rest}</span
             >{/if}</span
         >
       {/if}
@@ -2915,17 +2935,15 @@
         ><span class="hlab">Device</span>
         <select
           class="sel"
-          value={primaryDevice?.deviceUid}
+          value={shownEntry?.uid}
           onchange={(e) => {
             pickDevice(e.currentTarget.value);
             // A pick that found no table leaves the bench where it was, and the select says so.
-            e.currentTarget.value = primaryDevice?.deviceUid ?? '';
+            e.currentTarget.value = shownEntry?.uid ?? '';
           }}
           data-device-select
         >
-          {#each deviceOptions(devices) as o, i (o.binding)}<option value={devices[i].deviceUid}
-              >{o.label}</option
-            >{/each}
+          {#each entries as e (e.uid)}<option value={e.uid}>{e.label}</option>{/each}
         </select>
       </label>
       <!-- Where the table shown came from: its condition, how and when it was characterized, and
@@ -3119,9 +3137,7 @@
           <p>Its curves come from a table. Load one, or pick a loaded one in the sheet.</p>
           <div class="acts">
             <button class="btn primary" onclick={() => fileInput?.click()}>Load tables</button>
-            <button
-              class="btn"
-              onclick={() => viewed.sheet.goTo(idOf(row.path), { opensForm: true })}
+            <button class="btn" onclick={() => viewed.sheet.goTo(idOf(row.path), true)}
               >Pick a table in the sheet</button
             >
           </div>
@@ -3168,6 +3184,12 @@
                   titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
                   onOpen: (k) => (dd.activeSheet = k),
+                  onNew: openSheet,
+                  files: dd.sheets.flatMap((p) =>
+                    p.file && p.id !== cfg.id
+                      ? [{ id: p.id, title: sheetTitle(p), file: p.file }]
+                      : [],
+                  ),
                 }}
               />
             </div>
@@ -3673,8 +3695,9 @@
     min-width: 0;
     white-space: nowrap;
   }
-  /* The count stays whole, and so do the process and the condition that tell the tables apart;
-     only a device name too long for the line gives way, at its end. */
+  /* The count stays whole, and so do the finger width and the condition that tell the tables
+     apart. Only a device name too long for the line gives way, at its start, because the names of
+     one process differ at their end. */
   /* The table's name in monospace, as the mock and the condition chips set it. */
   .qasum .device {
     display: flex;
@@ -3686,6 +3709,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    direction: rtl;
   }
   .qasum .drest {
     flex: none;
@@ -3706,6 +3730,10 @@
     }
     .qasum .device {
       font-size: 0.6875rem;
+    }
+    /* The header shows the process right above. */
+    .qasum .process {
+      display: none;
     }
     .qarow {
       column-gap: var(--s-2);

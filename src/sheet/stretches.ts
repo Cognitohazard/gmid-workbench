@@ -7,14 +7,16 @@
 // region is outside it over the whole stretch, because no design that satisfies the sheet lies there.
 // Pure; zero DOM.
 
-import { AXIS_DEFAULT_BIAS } from '../namespace';
-import { valueOf, type Pass, type Reading, type Step } from './calculate';
+import { AXIS_DEFAULT_BIAS, FINGERS } from '../namespace';
+import { isSignedByCgs } from '../smallsignal/terms';
+import { valueOf, type Pass, type Reading, type Step, type Term } from './calculate';
 import { isOutsideRegion } from './checks';
 import { axisDirection } from './forms';
-import type { TransistorLine } from './lines';
+import { FINGER, fingerOn, type TransistorLine } from './lines';
 import {
   NoSpan,
   hasOneSign,
+  magnitude,
   minus,
   pointSpan,
   product,
@@ -186,11 +188,14 @@ export class SpanPass {
     const step = this.pass.of.order.givenBy.get(c);
     if (!step || step.kind === 'param')
       return new NoSpan<StretchReason>({ kind: 'unknown-name', name });
+    const terms = step.kind === 'expression' ? this.pass.of.order.sums.get(step.id) : undefined;
     try {
       const s =
         step.kind === 'transistor'
           ? this.quantitiesOf(step)([...step.gives].find(([, at]) => at === c)![0])
-          : this.read(step.reading);
+          : terms
+            ? terms.map((term) => this.termOf(term)).reduce(sum, pointSpan(0))
+            : this.read(step.reading);
       return [...s.value, ...s.slope].every(Number.isFinite)
         ? s
         : new NoSpan<StretchReason>({ kind: 'sign', expr: name, values: s.value });
@@ -198,6 +203,24 @@ export class SpanPass {
       if (!(e instanceof NoSpan)) throw e;
       return e as NoSpan<StretchReason>;
     }
+  }
+
+  /** One term of a sum that the engine adds up by itself. The columns of a transistor have the signs that
+   *  the sum has (capacitanceOn). */
+  private termOf({ charge, reading }: Term): Span {
+    if (!charge) return this.read(reading);
+    const column = (name: string): Span => this.cell(reading.cells.get(name)!, name);
+    const signed = (name: string): Span => {
+      const cgs = column('cgs').value;
+      if (!hasOneSign(cgs))
+        throw new NoSpan<StretchReason>({ kind: 'sign', expr: 'cgs', values: cgs });
+      return cgs[0] < 0 ? minus(column(name)) : column(name);
+    };
+    return charge.terms
+      .map(([name, count]) =>
+        product(pointSpan(count), isSignedByCgs(name) ? signed(name) : magnitude(column(name))),
+      )
+      .reduce(sum, pointSpan(0));
   }
 
   private read({ src, literal, cells, scalars, unplaced }: Reading): Span {
@@ -293,6 +316,8 @@ export class SpanPass {
           return product(wider(), W0);
         case 'w0':
           return W0;
+        case FINGERS:
+          return over(read('W'), pointSpan(fingerOn(line, table) ?? NaN), FINGER);
         // With no stated width, the current is stated, or it follows from the stated gm.
         case 'id':
           return isStated('W')

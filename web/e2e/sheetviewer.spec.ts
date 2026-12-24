@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, N_TABLE, OTA, P_TABLE, table, whole, type Opened } from './circuit';
+import { inPanel, N, OTA, P, table, whole, type Opened } from './circuit';
 import {
   confirmImport,
   dashMenu,
@@ -118,6 +118,39 @@ test('a value that is not a choice names what sets it, and leads there', async (
   await expect(design.locator('[data-curves="M5"]')).toBeFocused();
 });
 
+test('the way back opens the row of the transistor on the canvas, and beside the voltages', async ({
+  page,
+}) => {
+  const { design, row } = await open(page, whole());
+  const switchTo = (name: string) => design.getByRole('button', { name, exact: true }).click();
+  await switchTo('Canvas');
+  await design.locator('[data-part="M1"]').click();
+  await design.locator('[data-curves="M1"]').click();
+  await list(page).selectOption({ label: 'M3, M4 · OTA with a circuit' });
+  await back(page).click();
+  await expect(design.locator('[data-part="M3"]')).toBeVisible();
+  await expect(design.locator('[data-curves="M3"]')).toBeFocused();
+  await expect(row('transistors.0')).toBeHidden();
+
+  await switchTo('Voltages');
+  await showView(page, 'viewer');
+  await back(page).click();
+  await expect(design.locator('[data-curves="M3"]')).toBeFocused();
+});
+
+test('the curves are those of the finger width that the sheet names', async ({ page }) => {
+  const wide = (text: string): string => text.replace(/^# W: .*$/m, '# W: 2e-6');
+  const { params } = whole();
+  const finger = { name: 'W_finger', owner: 'choice', value: 2e-6, unit: 'm' };
+  const sheet = whole({ Wf: 'W_finger', params: [...params, finger] });
+  await view(page, 'M1', sheet, [table(N), table(N, wide), table(P, wide)]);
+  await expect(page.locator('[data-viewed-device]')).toHaveText(
+    /^nmos_demo\s· 2\sµm\sfinger · tt$/,
+  );
+  await expect(bar(page).locator('[data-verdict-sentence]')).toContainText(' at tt');
+  for (let i = 0; i < 4; i++) await pointOnCurve(charts(page).nth(i), `chart ${i}`);
+});
+
 test('a wrong text stays in its field with its message, and an equation takes the field away', async ({
   page,
 }) => {
@@ -145,7 +178,7 @@ test('the Viewer names the one condition of the curves, where the bench has seve
   page,
 }) => {
   const ss = (text: string): string => text.replace('# corner: tt', '# corner: ss');
-  const tables = [N_TABLE, P_TABLE].flatMap((name) => [table(name), table(name, ss)]);
+  const tables = [N, P].flatMap((name) => [table(name), table(name, ss)]);
   await view(page, 'M1', whole(), tables);
   await expect(page.locator('[data-viewed-device]')).toHaveText(/^nmos_demo\s· tt$/);
 });
@@ -305,7 +338,7 @@ test('a transistor without a size has its fields, and curves without a point', a
 });
 
 test('a transistor without a table says so, and leads to its form', async ({ page }) => {
-  const { design } = await view(page, 'M3', whole(), [table(N_TABLE)]);
+  const { design } = await view(page, 'M3', whole(), [table(N)]);
   const empty = page.locator('[data-empty="no-table"]');
   await expect(empty).toContainText('M3 has no table');
   await empty.getByRole('button', { name: 'Pick a table in the sheet' }).click();
@@ -313,7 +346,7 @@ test('a transistor without a table says so, and leads to its form', async ({ pag
     design.locator('[data-row="transistors.2"]').locator('select[name="device"]'),
   ).toBeVisible();
   // With the table loaded, the same entry has its curves.
-  await page.locator('.load input[type=file]').setInputFiles([table(P_TABLE)]);
+  await page.locator('.load input[type=file]').setInputFiles([table(P)]);
   await confirmImport(page);
   await showView(page, 'viewer');
   await expect(empty).toHaveCount(0);

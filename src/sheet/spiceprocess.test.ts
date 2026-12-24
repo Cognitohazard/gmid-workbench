@@ -13,7 +13,9 @@ import {
 } from './spiceprocess';
 import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
 import { resolveSheetRefs, runSheet } from './index';
-import { atHalfMicron, REFS, table } from './library.fixtures';
+import { atHalfMicron, REFS, wideTable } from './library.fixtures';
+
+const table = wideTable();
 
 describe('the open processes', () => {
   const at = ['d', 'g', '0', 'b'] as const;
@@ -226,17 +228,17 @@ describe('a netlist written in a process’s form', () => {
   });
 });
 
-describe('each transistor as copies of its table’s width', () => {
-  // Three widths on one table width: the table width, ten times it, and 7.3 times it, which is not
-  // a whole multiple and is written as 7 copies of 1.0429 times the table width.
+describe('each transistor as fingers of the width of its table', () => {
+  // Three widths on one finger width: that width, ten times it, and 7.3 times it, which is not a whole
+  // multiple and is written as 7 copies of 1.0429 times the finger width.
   const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
   const five = sizedNetlist(doc, runSheet(doc, table));
-  const on = (W0: number, W0known = true): SizedNetlist => ({
+  const on = (Wf: number, isKnown = true): SizedNetlist => ({
     ...five,
     devices: five.devices.slice(0, 3).map((d, i) => ({
       ...d,
-      W: [1, 10, 7.3][i] * W0,
-      ...(W0known ? { W0 } : { W0: undefined }),
+      W: [1, 10, 7.3][i] * Wf,
+      ...(isKnown ? { Wf } : { Wf: undefined }),
     })),
     elements: [],
     levels: [],
@@ -249,7 +251,7 @@ describe('each transistor as copies of its table’s width', () => {
       .filter((l) => /^[XM]/.test(l))
       .map((l) => l.split(/\s+/).join(' '));
 
-  it('writes sky130 cards in bare microns with m copies of the 1 um table width', () => {
+  it('writes sky130 cards in bare microns with m copies of a 1 um finger', () => {
     const text = spiceText(on(1e-6), {
       model: () => 'sky130_fd_pr__nfet_01v8',
       pdk: () => 'sky130',
@@ -260,11 +262,11 @@ describe('each transistor as copies of its table’s width', () => {
       'XMin out vinn tail 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1.04286 nf=1 m=7',
     ]);
     expect(text).toContain(
-      '* widths: each transistor is m copies in parallel (m=). The table (# W:) scales',
+      '* widths: each transistor is m copies in parallel (m=), and each copy is one',
     );
   });
 
-  it('writes gf180mcu cards in u-suffixed microns with m copies of the 10 um table width', () => {
+  it('writes gf180mcu cards in u-suffixed microns with m copies of a 10 um finger', () => {
     const text = spiceText(on(10e-6), { model: () => 'nfet_03v3', pdk: () => 'gf180mcu' });
     expect(cardLines(text)).toEqual([
       'XMbias vbn vbn 0 0 nfet_03v3 L=0.5u W=10u nf=1 m=1',
@@ -304,17 +306,17 @@ describe('each transistor as copies of its table’s width', () => {
     expect(said(spiceText(wide))).not.toContain(rule);
   });
 
-  it('writes one device of the full width where the table width is not known, and says so', () => {
+  it('writes one device of the full width where the finger width is not known, and says so', () => {
     const text = spiceText(on(1e-6, false));
     expect(cardLines(text)).toEqual([
       'Mbias vbn vbn 0 0 nmos W=1u L=0.5u m=1',
       'Mtail tail vbn 0 0 nmos W=10u L=0.5u m=1',
       'Min out vinn tail 0 nmos W=7.3u L=0.5u m=1',
     ]);
-    expect(text).toContain('* the table width of bias, tail, in is not known, so each is one');
+    expect(text).toContain('* the finger width of bias, tail, in is not known, so each is one');
   });
 
-  it('writes one narrow copy below the table width, and rounds at half a table width', () => {
+  it('writes one narrow copy below the finger width, and rounds at half a finger', () => {
     const net = on(1e-6);
     const ws = [0.3e-6, 1.49e-6, 1.5e-6];
     // Three lengths, so that no two of them match and each one is rounded alone.
@@ -328,7 +330,11 @@ describe('each transistor as copies of its table’s width', () => {
     ]);
   });
 
-  it('carries the width the run sized against from the table', () => {
-    expect(five.devices.every((d) => d.W0 === table.meta.W)).toBe(true);
+  it('takes the finger width from the table, also where that has several fingers', () => {
+    expect(five.devices.map((d) => d.Wf)).toEqual(five.devices.map(() => table.meta.W));
+    const extra = { ...table.meta.extra, finger_width: '2e-6' };
+    const several = { ...table, meta: { ...table.meta, extra } };
+    const net = sizedNetlist(doc, runSheet(doc, several));
+    expect(net.devices.map(({ W, Wf }) => [W, Wf])).toEqual(five.devices.map(({ W }) => [W, 2e-6]));
   });
 });
