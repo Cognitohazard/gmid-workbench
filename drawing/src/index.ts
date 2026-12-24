@@ -11,7 +11,10 @@ import type { PlacedPart } from './symbols';
 export type { Kept, KeptPlace, KeptPort } from './keep';
 export { grouped, isMirror, isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
-export type { Circuit, Component, Part, Transistor } from './parts';
+export type { Bipolar, Box, Circuit, Component, Part, Side, Terminal, Transistor } from './parts';
+export { SHAPES, transformOf, type Shape } from './shapes';
+export { svgOf } from './svg';
+export type { BoxShape, PlacedPart } from './symbols';
 
 export interface Drawing extends Routed {
   readonly parts: readonly PlacedPart[];

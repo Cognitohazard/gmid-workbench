@@ -5,25 +5,68 @@
 /** The reference node. */
 export const GROUND = 'gnd';
 
-/** An n-channel or a p-channel MOS transistor on its four nodes. */
+/** A MOS transistor on its four nodes. It is n-channel, p-channel, or `mos` where nothing tells which. */
 export interface Transistor {
   readonly name: string;
-  readonly kind: 'n' | 'p';
+  readonly kind: 'n' | 'p' | 'mos';
   readonly d: string;
   readonly g: string;
   readonly s: string;
   readonly b: string;
 }
 
+/** A bipolar transistor on its collector, base and emitter, and on its substrate where that is a node of
+ *  its own. It is `bipolar` where nothing tells which type it is. */
+export interface Bipolar {
+  readonly name: string;
+  readonly kind: 'npn' | 'pnp' | 'bipolar';
+  readonly c: string;
+  readonly b: string;
+  readonly e: string;
+  readonly s?: string;
+}
+
 /** A part between two nodes, in the order of a SPICE line. The current of a current source flows inside it
- *  from the first node to the second. The first node of a voltage source is the positive one. */
+ *  from the first node to the second. The first node of a voltage source is the positive one, and the
+ *  first node of a diode is its anode. */
 export interface Component {
   readonly name: string;
-  readonly kind: 'R' | 'C' | 'I' | 'V';
+  readonly kind: 'R' | 'L' | 'C' | 'D' | 'I' | 'V';
   readonly between: readonly [string, string];
 }
 
-export type Part = Transistor | Component;
+export type Side = 'left' | 'right' | 'top' | 'bottom';
+
+/** A terminal of a box: the name that stands inside its edge, and the node that it is on. Without a side,
+ *  a supply is at the top, ground is at the bottom, and any other node takes the side with the shorter
+ *  line. */
+export interface Terminal {
+  readonly name: string;
+  readonly node: string;
+  readonly side?: Side;
+}
+
+/** Any other part, such as a block or a call of a circuit that is not known. It is drawn as a box with its
+ *  name, and with `text` under the name. */
+export interface Box {
+  readonly name: string;
+  readonly kind: 'box';
+  readonly text?: string;
+  readonly terminals: readonly Terminal[];
+}
+
+export type Part = Transistor | Bipolar | Component | Box;
+
+/** The nodes of a part, each with the name of its terminal. */
+export function terminalsIn(p: Part): (readonly [terminal: string, node: string])[] {
+  if ('between' in p) return p.between.map((w, i) => [`${i + 1}`, w]);
+  if ('terminals' in p) return p.terminals.map((t) => [t.name, t.node]);
+  if ('g' in p) return (['d', 'g', 's', 'b'] as const).map((t) => [t, p[t]]);
+  return (['c', 'b', 'e', 's'] as const).flatMap((t) => {
+    const node = p[t];
+    return node === undefined ? [] : [[t, node] as const];
+  });
+}
 
 export interface Circuit {
   readonly parts: readonly Part[];
@@ -59,11 +102,11 @@ export const isSupply = (
   });
 
 /**
- * The resistors that carry no direct current because of how they are connected, such as a nulling resistor
- * in series with a compensation capacitor. One end of each is on a node where every other component is a
- * capacitor, and that node is not in `joined`: the nodes that a transistor, a block or something outside is
- * on. Both ends are then at one DC voltage, whatever the value. Kirchhoff's current law of the core reads
- * it.
+ * The resistors and inductors that carry no direct current because of how they are connected, such as a
+ * nulling resistor in series with a compensation capacitor. One end of each is on a node where every other
+ * component is a capacitor, and that node is not in `joined`: the nodes that a transistor, a block or
+ * something outside is on. Both ends are then at one DC voltage, whatever the value. Kirchhoff's current
+ * law of the core reads it.
  */
 export function idleResistors<C extends Pick<Component, 'kind' | 'between'>>(
   components: readonly C[],
@@ -76,7 +119,7 @@ export function idleResistors<C extends Pick<Component, 'kind' | 'between'>>(
   return new Set(
     components.filter((e) => {
       const [a, z] = e.between;
-      return e.kind === 'R' && a !== z && (isDeadEnd(a, e) || isDeadEnd(z, e));
+      return (e.kind === 'R' || e.kind === 'L') && a !== z && (isDeadEnd(a, e) || isDeadEnd(z, e));
     }),
   );
 }
