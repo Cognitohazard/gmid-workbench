@@ -1417,6 +1417,22 @@ library sheet that child points at, like the rest of that sheet's internals, and
 rebind it, detach the reference (the referenced block itself can always be rebound, because its
 binding is part of the sheet that includes it).
 
+**The tables inside a block of a sheet in format version 3.** The entry of a block can name the table of
+any transistor inside it, and the sheet of the block stays unchanged. `device` gives the table of each
+transistor that names none. `devices` gives the table of single transistors, by the path from the block to
+each one:
+
+```json
+{ "name": "bias", "ref": "bias", "device": "nch", "devices": { "ref": "nch_lvt", "X.out": "nch_hv" } }
+```
+
+`X.out` is the transistor `out` in the block `X` of this block. A path that ends at a block, such as
+`X`, does what `device` does in the entry of that block. Where several entries name a table for one
+transistor, the outermost entry wins, and a transistor named by its own path wins over its block. Two blocks
+with the same `ref` can have different tables, because each table belongs to the entry that names it. A
+part that is a second placement of another one (`placed`) has the table of the first, so the path has
+to name the first. A path that leads to nothing is a finding of the sheet.
+
 ### References
 
 Instead of embedding a child, a block may point at a sheet in the [library](terms.md#library).

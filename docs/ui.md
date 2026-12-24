@@ -1698,13 +1698,18 @@ A switch to a different process moves each device to a device of the same polari
 (`processswitch.ts`). The match uses the polarity, because device names differ between processes.
 If the new process has one candidate, the switch takes it. If it has several, a popover asks you to
 pick one, and it can remember the pick for that ordered pair of processes. The popover also lists
-each typed value that lies outside the new tables. With no candidate, a block moves to the device of
-the same name in the new process. That device is not loaded, so the sheet reads undetermined and
-names the block. If the new process has no candidate for the active device, the popover disables
-the switch and gives the reason. A block bound to one table moves with the device of that table,
-because the engine reads the device at the condition of each run. A block bound to a device of a
-third process stays. Where both processes are declared, its sheet warns that the design mixes
-processes.
+each typed value that lies outside the new tables. With no candidate, a transistor or a block moves to
+the device of the same name in the new process. That device is not loaded, so the sheet reads
+undetermined and names the transistor or the block. If the new process has no candidate for the active
+device, the popover disables the switch and gives the reason. A block bound to one table moves with the
+device of that table, because the engine reads the device at the condition of each run. A block bound to
+a device of a third process stays. Where both processes are declared, its sheet warns that the design
+mixes processes.
+
+A sheet file holds a copy of the sheet of each block, so the switch also moves the transistors inside its
+blocks (`parts.ts`). It names the new device in the entry of the block that the designer placed, also for
+a transistor of a block further in. So each copy stays the version that the designer took, and Switch back
+leaves the file exactly as it was.
 
 The switch also moves each condition that the bench reads to the same condition of the new device.
 These are the condition of the active table and each condition of the corner selection. A

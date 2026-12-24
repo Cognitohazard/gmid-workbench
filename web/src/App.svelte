@@ -32,6 +32,8 @@
     DERIVED_QUANTITIES,
     cloneDoc,
     withParams,
+    boundForRun,
+    paramLabelOf,
     resolveSheetRefs,
     sheetFile,
     tableAt,
@@ -199,7 +201,8 @@
     processDeviceChips,
     processKeyOf,
     refusal,
-    slotName,
+    slotCount,
+    withoutTable,
     slotsOf,
     spanText,
     stayText,
@@ -210,7 +213,7 @@
     type StoredPicks,
     UNDECLARED,
   } from './processswitch';
-  import { partAt, withDevice, type PartPath } from './parts';
+  import { devicesNamed, withDevice, type KeptSheet, type PartPath } from './parts';
   import { sheetRefIndex } from './sheetlib.svelte';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
@@ -1957,8 +1960,11 @@
     })),
   );
   /** Every sheet on the bench. */
-  const sheetPanels = (): { id: string; doc: SheetDoc }[] =>
-    (dashboard?.sheets ?? []).flatMap((p) => (p.sheet ? [{ id: p.id, doc: p.sheet }] : []));
+  const sheetPanels = (): { id: string; doc: KeptSheet }[] =>
+    (dashboard?.sheets ?? []).flatMap((p) => {
+      const doc = p.file ?? p.sheet;
+      return doc ? [{ id: p.id, doc }] : [];
+    });
   let switchPlan = $state.raw<Plan | null>(null);
   /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
    *  first, cancelling it leaves the switch as it is. */
@@ -2069,17 +2075,27 @@
     chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
     conditions: Picks,
   ) {
-    return outsideIn(readerUnder(plan, chosen, conditions).tableFor);
+    const { target, tableFor } = readerUnder(plan, chosen, conditions);
+    return outsideIn(target, tableFor);
   }
-  /** The typed values of every open sheet that lie outside the tables reading them. */
-  function outsideIn(tableFor: Parameters<typeof outsideValues>[1]) {
+  /** The typed values of every open sheet that lie outside the tables reading them, where `active` is
+   *  the active device. */
+  function outsideIn(
+    active: CharacterizedDevice | undefined,
+    tableFor: Parameters<typeof outsideValues>[1],
+  ) {
     const refs = sheetRefIndex();
-    return sheetPanels().flatMap((p) =>
-      outsideValues(resolveSheetRefs(p.doc, refs).doc, tableFor).map((o) => ({
+    return (dashboard?.sheets ?? []).flatMap(({ file, sheet }) => {
+      const doc = file
+        ? sheetFile.readSheet(file).lines
+        : sheet && resolveSheetRefs(sheet, refs).doc;
+      if (!doc || !active) return [];
+      return outsideValues(boundForRun(doc, active, deviceOf), tableFor).map((o) => ({
         ...o,
-        sheet: p.doc.title,
-      })),
-    );
+        param: file ? paramLabelOf(doc, o.param) : o.param,
+        sheet: doc.title,
+      }));
+    });
   }
   function conditionsText(to: Process, target: CharacterizedDevice | undefined): string {
     if (!target) return `${to.label} has no device for the active device to move to.`;
@@ -2166,6 +2182,22 @@
     applySwitch(fresh, chosen, conditions, remember, true);
   }
 
+  /** Moves each part that is still on its device `before` to `after`. Gives the panels of the sheets
+   *  that have such parts. */
+  function moveParts(writes: SwitchRecord['writes']): DashPanel[] {
+    const moved = <S extends KeptSheet>(sheet: S, mine: SwitchRecord['writes']): S =>
+      mine.reduce((now, { path, before, after }) => {
+        const part = devicesNamed(now).find((x) => x.path.join() === path.join());
+        return part?.device === before ? withDevice(now, path, after) : now;
+      }, sheet);
+    return (dashboard?.sheets ?? []).filter((p) => {
+      const mine = writes.filter((w) => w.panelId === p.id);
+      if (p.file && mine.length)
+        p.file = moved($state.snapshot(p.file) as sheetFile.FileSheet, mine);
+      else if (p.sheet && mine.length) p.sheet = moved(p.sheet, mine);
+      return mine.length > 0;
+    });
+  }
   function applySwitch(
     plan: Plan,
     chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
@@ -2187,19 +2219,11 @@
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
-    for (const p of dashboard.sheets) {
-      if (!p.sheet) continue;
-      const mine = writes.filter((w) => w.panelId === p.id);
-      if (mine.length) {
-        let doc = p.sheet;
-        for (const w of mine)
-          if (partAt(doc, w.path)?.device === w.before) doc = withDevice(doc, w.path, w.after);
-        p.sheet = doc;
-        // The switched sheet is the designer's document from now on, as after any edit: a
-        // stored copy a lossy restore kept in its place would otherwise be put back over it.
-        delete p.sheetStored;
-        delete p.sheetLost;
-      }
+    // A switched sheet is the designer's document from now on, as after any edit: a stored copy a
+    // lossy restore kept in its place would otherwise be put back over it.
+    for (const p of moveParts(writes)) {
+      delete p.sheetStored;
+      delete p.sheetLost;
     }
     // Each condition the bench chose moves to its match on the device it moves to. One with no
     // match leaves the selection, and a base with none gives way to that device's nominal; the
@@ -2251,21 +2275,18 @@
     const lines = plan.rows.map((r) => {
       const word = POLARITY_WORD[polarityOf(r.source)];
       const c = chosen.get(r.source.deviceUid);
-      const how = !c
-        ? `${plan.to.label} holds none, so ${r.slots.map(slotName).join(', ')} ${r.slots.length === 1 ? 'is' : 'are'} left unbound`
-        : r.candidates.length === 1
+      if (!c)
+        return `${word} ${r.source.device} → nothing (${plan.to.label} has no ${word}, so ${withoutTable(r.slots)})`;
+      const how =
+        r.candidates.length === 1
           ? `the only ${word}`
           : !asked && r.remembered
             ? `remembered pick of ${r.candidates.length}`
             : `your pick of ${r.candidates.length}`;
-      const n = r.slots.length;
-      const what = [
-        r.active ? 'the active device' : '',
-        n ? `${n} ${n === 1 ? 'block' : 'blocks'}` : '',
-      ]
+      const what = [r.active ? 'the active device' : '', slotCount(r.slots)]
         .filter(Boolean)
         .join(', ');
-      return `${word} ${r.source.device} → ${c ? c.device : 'nothing'} (${how}; ${what})`;
+      return `${word} ${r.source.device} → ${c.device} (${how}; ${what})`;
     });
     const condRemembered = (k: string): boolean => Object.hasOwn(plan.remembered, k);
     for (const a of condAsks) {
@@ -2325,15 +2346,7 @@
   function switchBack(): void {
     const rec = lastSwitch;
     if (!rec || !dashboard) return;
-    for (const p of dashboard.sheets) {
-      const mine = rec.writes.filter((w) => w.panelId === p.id);
-      if (mine.length && p.sheet) {
-        let doc = p.sheet;
-        for (const w of mine)
-          if (partAt(doc, w.path)?.device === w.after) doc = withDevice(doc, w.path, w.before);
-        p.sheet = doc;
-      }
-    }
+    moveParts(rec.writes.map((w) => ({ ...w, before: w.after, after: w.before })));
     if (rec.corners) dashboard.corners = rec.corners.before;
     const i = indexOfUid.get(rec.activeBefore);
     if (i !== undefined) select(i);
@@ -2364,7 +2377,7 @@
   const outsideNow = $derived.by(() => {
     if (!lastSwitch) return [];
     const key = benchKey();
-    return outsideIn((b, finger) => readTable(b, finger, key, primaryDevice));
+    return outsideIn(primaryDevice, (b, finger) => readTable(b, finger, key, primaryDevice));
   });
   // A switch whose process is no longer the bench's (a table selected elsewhere, a clear) has
   // nothing left to undo from the banner.
@@ -2578,8 +2591,7 @@
           )
           .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
       {:else}
-        No length or bias voltage typed as a param lies outside {sw.to.label}'s tables; a value the
-        sheet reads through an expression is checked when it runs.
+        Typed lengths and bias voltages fit {sw.to.label}'s tables.
       {/if}
       {conditionsText(sw.to, primaryDevice)}
       {#if sw.unmatched}

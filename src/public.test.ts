@@ -33,6 +33,7 @@ const questionsOf = (asked: SheetDoc | LinedSheet): Record<string, () => unknown
   bindDeclaredPolarity: () =>
     core.bindDeclaredPolarity(asked, 'n', core.channelLookup(none, table)),
   compareNetlist: () => core.compareNetlist(asked, net, circuit),
+  boundForRun: () => core.boundForRun(asked, device, () => undefined),
   devicePropertySensitivities: () =>
     core.devicePropertySensitivities(asked, table, undefined, { refs: REFS }),
   equationsAt: () => core.equationsAt(asked, []),

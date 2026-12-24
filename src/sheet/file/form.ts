@@ -164,7 +164,9 @@ export interface FileBlock extends Described {
   /** Each port of the block and the node it is joined to, or null for one that is left open. */
   ports?: Record<string, string | null>;
   params?: Record<string, Expression>;
-  /** The table of single transistors in the block, by the name of each. */
+  /** The table of single transistors in the block, by the path to each: `ref`, or `X.ref` for one in its
+   *  block X. The path to a block gives the table of its transistors that name none, as `device` in the
+   *  entry of that block does. */
   devices?: Record<string, string>;
   simplifications?: FileSimplification[];
 }
