@@ -6,6 +6,7 @@ import { importMostab } from '../import';
 import { validate } from '../qa';
 import { resolveSheetRefs, runSheet } from '../sheet';
 import { REFS, atHalfMicron, table } from '../sheet/library.fixtures';
+import { spiceModelFacts } from '../sheet/spiceprocess';
 import { sizedNetlist, spiceText, type SpiceTextOptions } from '../sheet/spice';
 import type { DeviceTable } from '../types';
 import { spiceCircuit } from './circuit';
@@ -15,7 +16,7 @@ import { tableLines, tableModelFacts } from './tablelines';
 const DEVICE = 'X1 d g s b nch_lvt_mac l=30n w=1u nf=1 multi=1';
 const MODELS = ".lib '/pdk/models/top.l' tt";
 
-/** The demo table, which holds lengths from 0.1 to 10 um, with these two lines in its header. */
+/** The demo table, which holds lengths from 0.18 to 2 um, with these two lines in its header. */
 const stating = (device?: string, models?: string, polarity: 'n' | 'p' = 'n'): DeviceTable => ({
   ...table,
   meta: {
@@ -213,7 +214,7 @@ describe('that netlist read back', () => {
     expect(cards(text).some((c) => /(multi|m)=([2-9]|\d\d)$/.test(c))).toBe(true);
     const file = readSpice(text);
     const c = spiceCircuit(file, file.circuits[0].name, (m) =>
-      tableModelFacts(m.startsWith('p') ? p : n),
+      tableModelFacts(m.startsWith('p') ? p : n, m),
     )!;
     expect([c.questions, c.notes, c.unread]).toEqual([[], [], []]);
     expect(c.transistors.map((t) => t.polarity)).toEqual(wide.devices.map((d) => d.polarity));
@@ -226,11 +227,30 @@ describe('that netlist read back', () => {
 
   it('counts the copies of both parameters, and says that it does not use one that no table names', () => {
     const file = readSpice('* t\nX1 d g 0 0 nch l=1u w=1u nf=1 multi=2 m=3\n.end');
-    const read = (facts = tableModelFacts(stating(DEVICE))) => spiceCircuit(file, '', () => facts)!;
+    const read = (t = stating(DEVICE.replace('nch_lvt_mac', 'NCH'))) =>
+      spiceCircuit(file, '', (m) => tableModelFacts(t, m))!;
     expect(read().transistors[0].copies.value).toBe(6);
     expect(read().notes).toEqual([]);
-    const other = read(tableModelFacts(stating()));
+    const other = read(stating());
     expect(other.transistors[0].copies.value).toBe(3);
     expect(other.notes[0].reason).toContain('has the parameter multi, and the app does not use it');
+  });
+
+  it.each([
+    ['of no known process', DEVICE, 'M1 d g 0 0 foo l=0.5 w=2'],
+    [
+      'of a process with another unit',
+      DEVICE.replace('30n', '0.5').replace('1u', '1'),
+      'X1 d g 0 0 nfet_03v3 L=0.5u W=2u',
+    ],
+  ])('keeps the unit of a model %s that is given to a table with a line', (_, line, card) => {
+    const t = stating(line);
+    expect(reasons(t)).toEqual([]);
+    const [transistor] = spiceCircuit(readSpice(`* t\n${card}\n.end`), '', (m) => ({
+      ...spiceModelFacts(m),
+      ...tableModelFacts(t, m),
+    }))!.transistors;
+    expect(transistor.L!.value).toBeCloseTo(0.5e-6, 12);
+    expect(transistor.W!.value).toBeCloseTo(2e-6, 12);
   });
 });

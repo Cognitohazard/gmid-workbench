@@ -69,5 +69,12 @@ it('is found by the model that one of its tables states for a netlist, and gives
   for (const model of ['nch_lvt', 'NCH_lvt_mac'])
     expect(deviceOfModel(devices, model)?.device).toBe('nch_lvt');
   expect(deviceOfModel(devices, 'nch_mac')).toBeUndefined();
-  expect(modelFactsOf(devices[0])).toMatchObject({ polarity: 'n', unit: 1, copies: 'multi' });
+  expect(modelFactsOf(devices[0], 'NCH_lvt_mac')).toMatchObject({
+    polarity: 'n',
+    unit: 1,
+    copies: 'multi',
+  });
+  const other = modelFactsOf(devices[0], 'foo');
+  expect(other).toMatchObject({ polarity: 'n' });
+  expect([other.unit, other.copies]).toEqual([undefined, undefined]);
 });

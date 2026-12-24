@@ -172,10 +172,13 @@ export const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
 export const devicePdk = (f: CharacterizedDevice): string =>
   f.conditions[0] ? pdkOf(f.conditions[0]) : '';
 
-/** What the tables of a device say of the model of a netlist that it was characterized from. The
- *  nominal table wins over the others. */
-export const modelFactsOf = (f: CharacterizedDevice): SpiceModelFacts =>
-  Object.assign({}, ...[...f.conditions, ...(f.nominal ? [f.nominal] : [])].map(tableModelFacts));
+/** What the tables of a device say of a model of a netlist whose transistors read them. The nominal
+ *  table wins over the others. */
+export const modelFactsOf = (f: CharacterizedDevice, model: string): SpiceModelFacts =>
+  Object.assign(
+    {},
+    ...[...f.conditions, ...(f.nominal ? [f.nominal] : [])].map((t) => tableModelFacts(t, model)),
+  );
 
 /** The devices with this SPICE model name: the one that a table of the device states for a netlist, or
  *  the name of the device. */

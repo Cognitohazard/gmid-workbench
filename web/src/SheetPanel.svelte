@@ -2993,7 +2993,7 @@
     // A loaded device of that name says what type it is, and its lengths tell the unit.
     (model) => {
       const named = deviceOfModel(bench.devices, model, bench.primary && devicePdk(bench.primary));
-      return named && modelFactsOf(named);
+      return named && modelFactsOf(named, model);
     },
   );
   let netlistOpen = $state(false);

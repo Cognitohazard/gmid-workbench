@@ -197,7 +197,7 @@ export class NetlistImport {
     if (row.isOther) return { kind: 'other' };
     return {
       ...spiceModelFacts(model),
-      ...(row.device ? modelFactsOf(row.device) : { kind: 'mos' }),
+      ...(row.device ? modelFactsOf(row.device, model) : { kind: 'mos' }),
       polarity: row.type,
     };
   }

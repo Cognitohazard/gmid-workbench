@@ -82,11 +82,14 @@ export function tableLines(table: DeviceTable): TableLines {
   };
 }
 
-/** What a table says of the model of a netlist that its transistor was simulated with. */
-export function tableModelFacts(table: DeviceTable): SpiceModelFacts {
+/** What a table says of a model of a netlist whose transistors read it. The unit and the copies of its
+ *  transistor line count only for the model that the line names, because the designer can also give the
+ *  table to a model that another process writes in its own way. */
+export function tableModelFacts(table: DeviceTable, model: string): SpiceModelFacts {
   const polarity = table.meta.polarity?.device;
   const lengths = axisSpan(table, 'l');
-  const card = tableLines(table).transistor?.card;
+  const own = tableLines(table).transistor;
+  const card = own?.model.toLowerCase() === model.toLowerCase() ? own.card : undefined;
   return {
     kind: 'mos',
     ...(polarity ? { polarity } : {}),

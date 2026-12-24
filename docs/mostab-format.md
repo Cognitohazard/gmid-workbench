@@ -127,8 +127,8 @@ of a design have them, each transistor is written as its own table says, and a c
 transistors whose table has no line. QA warns about a line that cannot be read, with the reason (rule
 `unreadable-header`), and the netlist is written without that line.
 
-When the tool reads a netlist, it finds the table by the model name in the transistor line too. It then
-reads the sizes in the unit of that line, and the copies from its parameter.
+When the tool reads a netlist, it finds the table by the model name in the transistor line too. For that
+model, it reads the sizes in the unit of the line, and the copies from its parameter.
 
 **Strict-superset rule:** any other `# key: value` line (for example `# mostab: 0.1`,
 `# license: …`, `# source: …`) is preserved verbatim through import, under its
