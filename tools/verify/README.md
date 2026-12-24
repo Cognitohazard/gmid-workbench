@@ -431,7 +431,7 @@ simulator's own:
   same width tracks the table to 0.2 % on id and 0.1 % on gm, and stays within 0.25 %
   of the copies across the sweep. **Realize table-derived W as m copies in parallel of
   W/m**, where m is W over the characterization width, rounded to a whole number and at
-  least 1. The Sizer and the SPICE export write this form (`m=` on each card). At a whole
+  least 1. The Sizer and the netlist export write this form (`m=` on each card). At a whole
   multiple it is the characterized device itself, and it needs no simulator option. A
   multi-finger instance (`nf` above 1) tracks the table as well, but needs
   `.option wnflag=1` (as the deck sets) or the `ngbehavior=hsa` compatibility mode:

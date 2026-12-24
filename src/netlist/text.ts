@@ -30,13 +30,14 @@ const TOP_HEADER = /^\*\*(?=\.subckt\s)/i;
  * The statements of a file: comments and empty lines removed, and each line that opens with `+`
  * joined to the statement before it, over comments and empty lines between them. The commented header
  * of the top circuit is a statement too, with its two asterisks. A `+` with no statement before it is
- * a statement of its own.
+ * a statement of its own. In Spectre, one backslash at the end of a line continues it.
  */
-export function statements(text: string): Statement[] {
+export function statements(text: string, language: 'spice' | 'spectre' = 'spice'): Statement[] {
+  const continued = language === 'spectre' ? '\\' : '\\\\';
   const out: Statement[] = [];
   /** Whether the lines that continue a comment (`*+`) belong to the header before them. */
   let header = false;
-  /** Whether the line before ends in two backslashes, which continue it too. */
+  /** Whether the line before ends in backslashes, which continue it too. */
   let open = false;
   text
     .replace(/^\ufeff/, '')
@@ -58,8 +59,8 @@ export function statements(text: string): Statement[] {
       if (!body) return;
       const joins = open || (body.startsWith('+') && last && !header);
       if (body.startsWith('+') && joins) body = body.slice(1).trim();
-      open = body.endsWith('\\\\');
-      if (open) body = body.slice(0, -2).trim();
+      open = body.endsWith(continued);
+      if (open) body = body.slice(0, -continued.length).trim();
       if (joins) last.text = `${last.text} ${body}`.trim();
       else out.push({ line: i + 1, text: body });
       header = false;

@@ -62,6 +62,7 @@
     type Imported,
     type NewSheet,
   } from './netlistimport.svelte';
+  import { forgetProcessLines } from './processlines.svelte';
   import NetlistScreen from './NetlistScreen.svelte';
   import Panel from './Panel.svelte';
   import Viewer from './Viewer.svelte';
@@ -1641,6 +1642,7 @@
   function deleteEverything(): Promise<void> {
     clearAll();
     clearUserSheets();
+    forgetProcessLines();
     settings = { ...DEFAULTS };
     removeAppKeys([REG_KEY]);
     return clearTables().then((ok) => {

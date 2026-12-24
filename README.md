@@ -22,7 +22,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Reuse in a new process or a larger circuit.** The calculation behind a design often stays in a notebook, so a new process means a new start. Here, the sheet keeps the equations and the decisions of the designer. With the tables of the new process, the same sheet calculates the sizes again. A finished circuit, such as an OTA, can also be a block of a larger circuit. The repository has 45 example circuits, and each designer can build a library of their own.
 
-The app also plots gm/ID charts, sizes a single transistor and searches a library for an amplifier that meets a spec. It shows how many millivolts each transistor has left before it leaves saturation. It exports the sized circuit as a SPICE netlist for the final simulation. The app is one HTML file that needs no network, so data under a non-disclosure agreement stays on the designer's machine. A Node script gives the same results as the app.
+The app also plots gm/ID charts, sizes a single transistor and searches a library for an amplifier that meets a spec. It shows how many millivolts each transistor has left before it leaves saturation. It exports the sized circuit as a netlist for ngspice, HSPICE or Spectre, for the final simulation. The app is one HTML file that needs no network, so data under a non-disclosure agreement stays on the designer's machine. A Node script gives the same results as the app.
 
 [docs/how-it-works.md](docs/how-it-works.md) explains how the tool calculates a design. [docs/sheet-format.md](docs/sheet-format.md) explains how to write a sheet.
 
@@ -67,13 +67,17 @@ The tables are large, and the script makes them again. The repository therefore 
 
 ### Model limits
 
-**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The Viewer and the SPICE export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. In the export, transistors that match, such as the two sides of a mirror, get copies of one width, as nearly as their widths allow. Copies of different widths would put the ratio of their currents off. To draw wider or narrower fingers, load [tables of each finger width](docs/mostab-format.md#several-finger-widths). A table can also state the smallest width that the process draws, in its `# min_width:` line. Then m is never so large that a copy is below that width, and a design with a narrower transistor is non-compliant. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
+**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The Viewer and the netlist export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. In the export, transistors that match, such as the two sides of a mirror, get copies of one width, as nearly as their widths allow. Copies of different widths would put the ratio of their currents off. To draw wider or narrower fingers, load [tables of each finger width](docs/mostab-format.md#several-finger-widths). A table can also state the smallest width that the process draws, in its `# min_width:` line. Then m is never so large that a copy is below that width, and a design with a narrower transistor is non-compliant. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
 **Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA of the library reads 24.3 nV/√Hz, as in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS has an effective γ of about 1.6 at a gm/ID of 12 and a length of 0.5 µm. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
-## SPICE export
+## Netlist export
 
-The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only when the evaluation found a design, and it states the verdict in the header. For any other result, it gives the reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. For any other process, two lines in the header of a table state how its transistor is written and which file loads its models ([Lines for a netlist](docs/mostab-format.md#lines-for-a-netlist)). Without them, the netlist has generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node whose voltage is set by feedback outside the sheet. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
+**Netlist…** in the Export menu of a sheet writes the evaluated design as a netlist for ngspice, HSPICE or Spectre. The export writes a netlist only when the evaluation found a design, and it states the verdict in the header. For any other result, it gives the reason. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node whose voltage is set by feedback outside the sheet. It runs an operating point and an AC sweep. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
+
+**The models of your process.** For sky130 and gf180mcu in ngspice, the netlist loads the models of the process that the tables name in their `# pdk:` header, at the corner and temperature of the design. For any other process or simulator, paste three lines from a netlist that runs: one NMOS, one PMOS and the line that loads the models. You can also paste the whole netlist. The export then writes each transistor as your lines do, with the sizes of the design. Your browser keeps the lines for each process and simulator, and you can delete them in Settings. The header of a table can also hold the lines for ngspice and HSPICE ([Lines for a netlist](docs/mostab-format.md#lines-for-a-netlist)). Without any lines, each transistor has the name of its table, and no models are loaded.
+
+**What was tested.** The ngspice netlists of the library run in ngspice. The HSPICE and Spectre netlists have not been run in those simulators.
 
 ## Scripting the core
 
@@ -180,7 +184,7 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
   console.log(L, r.verdict.verdict, r.values.vos);
 }
 
-// The sized design as an ngspice netlist.
+// The sized design as an ngspice netlist. { simulator: 'spectre' } writes it for Spectre, and 'hspice' for HSPICE.
 console.log(spiceText(sizedNetlist(ota, base)));
 ```
 
