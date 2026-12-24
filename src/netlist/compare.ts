@@ -21,6 +21,7 @@ import { grouped, isMirror, isSupply } from '@gmid/circuit-drawing';
 import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { unwiredDevices } from '../sheet/nodes';
+import type { LinedSheet } from '../sheet/lines';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
 import { amount, known, over, parallel, same, sum, times, type Amount } from './amount';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
@@ -1000,7 +1001,7 @@ function exchanged(ports: readonly PortPair[], misnamed: readonly string[][]): P
  * the ratios of the sizes that are missing are not compared.
  */
 export function compareNetlist(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   net: SizedNetlist,
   circuit: SpiceCircuit,
   options: CompareOptions = {},

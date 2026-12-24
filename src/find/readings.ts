@@ -13,6 +13,7 @@ import type { PointProbe, ProbedPoint } from '../corners';
 import { pointReason } from '../corners/describe';
 import {
   isHardCheck,
+  marginOf,
   type CheckMargin,
   type CornerKey,
   type Line,
@@ -59,10 +60,7 @@ function readingOf(got: ProbedPoint, atRangeEnd: boolean): Reading {
     if (!isHardCheck(c.kind) || c.op === '==') continue;
     if (c.status === 'na') answered = false;
     // The margin the verdict reads: one on its own limit is zero, and passes.
-    else {
-      const { marginPct, margin, region } = c;
-      margins.set(id, { marginPct, ...(region ? { margin, region } : {}) });
-    }
+    else margins.set(id, marginOf(c));
   }
   const index = atRangeEnd ? 1 : 0;
   const corner = got.run.points[index]?.corner;

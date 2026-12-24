@@ -26,7 +26,6 @@ import {
   bindingCheck,
   choiceKnobs,
   clampMargin,
-  cloneDoc,
   finds,
   deviceName,
   devicesIn,
@@ -41,7 +40,6 @@ import {
   rangeEndNames,
   rangePoints,
   refusedIn,
-  resolvedSheet,
   runSheet,
   sheetSensitivities,
   sweepSheet,
@@ -66,6 +64,11 @@ import type {
   SheetVar,
   Settings,
 } from '../sheet';
+import type { LinedSheet } from '../sheet/lines';
+import { openedSheet } from '../sheet/resolve';
+
+/** A sheet to search, as its document or as its lines. */
+type Sheet = SheetDoc | LinedSheet;
 
 // ---------------------------------------------------------------------------------------
 // Which sheets the search is specified over
@@ -524,7 +527,7 @@ const FULL_REASON = 'Open the sheet for the full reason.';
  */
 function causeOf(
   res: SheetResult,
-  doc: SheetDoc,
+  doc: Sheet,
   refs: SheetRefIndex | undefined,
   { stop, moved }: { stop?: Stopped; moved: boolean },
 ): string {
@@ -564,7 +567,7 @@ function causeOf(
 }
 
 /** A range end of a run, as a text names it: "CM_dc = 950 mV". */
-const placeOf = (doc: SheetDoc, res: SheetResult, end: string): string =>
+const placeOf = (doc: Sheet, res: SheetResult, end: string): string =>
   rangeEndNames(doc, res.rangeEnds).get(end) ?? end;
 
 /** The check that `of` names over a run: at its design point, or at the range end where its margin is
@@ -589,7 +592,7 @@ function worstOver(
 /** A margin of worstOver as a candidate reports it, with the range end that it was read at. */
 function placed(
   m: ReturnType<typeof worstOver>,
-  doc: SheetDoc,
+  doc: Sheet,
   res: SheetResult,
 ): (NamedMargin & Placed) | undefined {
   if (!m) return undefined;
@@ -599,23 +602,12 @@ function placed(
 
 /** A requirement that fails, in the sheet's words: its label with the block it is in, and both
  *  sides in the unit that the sheet shows them in. */
-function failText(
-  res: RunChecks,
-  doc: SheetDoc,
-  id: string,
-  refs: SheetRefIndex | undefined,
-): string {
-  const whole = resolvedSheet(doc, refs).doc;
+function failText(res: RunChecks, doc: Sheet, id: string, refs: SheetRefIndex | undefined): string {
+  const whole = openedSheet(doc, refs).doc;
   const label = checkLabelOf(whole, id);
   const r = treeCheckResults({ checks: res.checks, blocks: res.blocks }).get(id);
   if (!r || !Number.isFinite(r.lhsValue) || !Number.isFinite(r.rhsValue)) return `${label} fails.`;
-  const path = id.split(PATH_SEP);
-  const own = path.pop() ?? id;
-  const at = path.reduce<SheetDoc | undefined>(
-    (d, name) => d?.blocks?.find((q) => q.name === name)?.doc,
-    whole,
-  );
-  const side = (v: number): string => checkSideText(at, own, v);
+  const side = (v: number): string => checkSideText(whole, id, v);
   const [is, limit] = [side(r.lhsValue), side(r.rhsValue)];
   // A miss smaller than the digits shown reads as two equal numbers, so the margin tells it.
   const margin = is === limit ? ` The margin is ${checkMarginText(marginOf(r))}.` : '';
@@ -636,7 +628,7 @@ function failText(
  * one account of what was consumed rather than two accumulators to keep in step.
  */
 function applySpec(
-  doc: SheetDoc,
+  doc: Sheet,
   spec: PickerSpec,
 ): { ignored: SpecMismatch[]; over: Record<string, number> } {
   const ignored: SpecMismatch[] = [];
@@ -716,7 +708,7 @@ export function requirementOf(
  * loop gain that stays below 1, is a rule of the circuit and not a target.
  */
 function targetsOf(
-  doc: SheetDoc,
+  doc: Sheet,
   fields: readonly string[],
 ): { check: SheetCheck; field?: TargetField }[] {
   // A sheet is searched only after it validates, but it is read here before that.
@@ -742,11 +734,11 @@ function targetsOf(
  * value is an example of the library and nobody asked for it. The search and the sheet that a
  * result opens as both read it.
  */
-export function markTargets(
-  doc: SheetDoc,
+export function markTargets<D extends Sheet>(
+  doc: D,
   fields: readonly string[],
   critical: CriticalTargets = {},
-): SheetDoc {
+): D {
   const kinds = new Map<SheetCheck, SheetCheck['kind']>(
     targetsOf(doc, fields).map(({ check, field }) => [
       check,
@@ -761,7 +753,7 @@ export function markTargets(
  *  PickerCandidate states. */
 function missedTargetsOf(
   res: SheetResult,
-  doc: SheetDoc,
+  doc: Sheet,
   fields: readonly string[],
 ): Pick<PickerCandidate, 'missed' | 'notCalculated'> {
   const missed: MissedTarget[] = [];
@@ -794,7 +786,7 @@ function missedTargetsOf(
  *  set the sensitivity readout ranks — so the ranking and the scan can never disagree about
  *  what is in play) narrowed to those with a finite slider range to scan across. A length the sheet
  *  gives to its own search is not moved: it is read at the value found for it. */
-function knobsOf(doc: SheetDoc): Knob[] {
+function knobsOf(doc: Sheet): Knob[] {
   return choiceKnobs(doc).filter((p): p is Knob => sweepable(p) && !finds(p));
 }
 
@@ -828,7 +820,7 @@ type Knob = SheetVar & { min: number; max: number };
  * knobs would make the cached round descend on a knob a fresh ranking would have refused.
  */
 function rankKnobs(
-  doc: SheetDoc,
+  doc: Sheet,
   knobs: readonly Knob[],
   target: string | undefined,
   table: DeviceTable | undefined,
@@ -883,7 +875,7 @@ function bestSample(sw: SheetSweep): { x: number; feasible: boolean; score: numb
 }
 
 interface RepairOutcome {
-  doc: SheetDoc;
+  doc: Sheet;
   res: SheetResult;
   /** Set whenever the search stopped without closing — the budget, the round cap, or nothing
    *  left to try — so a "did not close" is never a bare margin the reader could mistake for a
@@ -925,7 +917,7 @@ const limitStop = (meter: Meter): Stopped => ({
  * also what lets it be kept and reused while the point holds, instead of being bought twice.
  */
 function repair(
-  doc0: SheetDoc,
+  doc0: Sheet,
   res0: SheetResult,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
@@ -1071,22 +1063,22 @@ function repair(
  * bracket miss should say less, not throw.
  */
 function leastCurrent(
-  doc0: SheetDoc,
+  doc0: Sheet,
   res0: SheetResult,
   lower: boolean,
-  run: (doc: SheetDoc) => SheetResult,
+  run: (doc: Sheet) => SheetResult,
   meter: Meter,
-): { doc: SheetDoc; res: SheetResult } {
+): { doc: Sheet; res: SheetResult } {
   // One evaluation at the design point and one at each range end.
   const cost = 1 + rangePoints(doc0).length;
-  const asked = (doc: SheetDoc): { doc: SheetDoc; res: SheetResult } => {
+  const asked = (doc: Sheet): { doc: Sheet; res: SheetResult } => {
     meter.evals += cost;
     return { doc, res: run(doc) };
   };
   let best = cost > 1 ? asked(doc0) : { doc: doc0, res: res0 };
   const knobs = knobsOf(doc0).filter((k) => k.unit === CURRENT_UNIT && k.value > 0);
   if (knobs.length === 0) return best;
-  const scaled = (s: number): SheetDoc =>
+  const scaled = (s: number): Sheet =>
     withParams(doc0, Object.fromEntries(knobs.map((k) => [k.name, k.value * s])));
 
   let lo: number; // fails
@@ -1245,7 +1237,7 @@ export function runCaveats(res: SheetResult): RunCaveats {
  */
 export function pickTopology(
   spec: PickerSpec,
-  sheet: SheetRefEntry,
+  sheet: Pick<SheetRefEntry, 'path'> & { readonly doc: Sheet },
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: PickerOptions = {},
@@ -1261,13 +1253,13 @@ export function pickTopology(
   };
   const { refs, settings } = opts;
 
-  // Clone before overriding: a library doc is shared by every candidate in the run, and the
-  // search must not leave a mark on it. The search evaluates the design point alone, so the
+  // Every candidate of a run shares the sheets of the library, so a change here makes a new sheet
+  // and leaves the given one as it is. The search evaluates the design point alone, so the
   // operating range is left out until the last step (leastCurrent). The sheet is validated as it
   // will be searched, with the spec applied, and one that does not validate is refused before any
   // search, whole range included: a defect IN the range stops the candidate the way it stops the
   // sheet everywhere else, and an entry the spec replaces is not one the search would meet.
-  const whole = withFound(cloneDoc(sheet.doc));
+  const whole = withFound(sheet.doc);
   const { ignored, over } = applySpec(whole, spec);
   const applied = Object.keys(over);
   const supplied = SPEC_FIELDS.filter((f) => {
@@ -1275,13 +1267,13 @@ export function pickTopology(
     return v !== undefined && Number.isFinite(v);
   }).length;
   const specified = withParams(markTargets(whole, applied, opts.critical), over);
-  const invalid = validateSheet(resolvedSheet(specified, refs).doc)
+  const invalid = validateSheet(openedSheet(specified, refs).doc)
     .filter((w) => w.severity === 'error')
     .map((w) => w.message);
   const start = invalid.length ? specified : withoutRange(specified);
   const defaults = new Map(start.params.map((p) => [p.name, p.value]));
 
-  const run = (d: SheetDoc): SheetResult => runSheet(d, table, resolveDevice, refs, { settings });
+  const run = (d: Sheet): SheetResult => runSheet(d, table, resolveDevice, refs, { settings });
   const res0 = run(start);
   meter.evals += 1;
 

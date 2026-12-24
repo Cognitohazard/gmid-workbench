@@ -10,7 +10,8 @@ import { DERIVED_FORMS } from '../derive';
 import { SMALL_SIGNAL_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import type { DeviceResolver } from './circuit';
-import { evaluateSheet } from './eval';
+import { evaluateLines } from './eval';
+import { placedDevices } from './flat';
 import { operatingPointOf } from './report';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
@@ -29,9 +30,9 @@ import {
   type SheetResult,
   type SizingReport,
 } from './types';
-import { blockWires, deviceWires, linesOf, placementsOf } from './lines';
+import { asLines, type LinedSheet } from './lines';
 import { partsOf, reach, relationsOf, treeOf, type StructureRelation } from './structure';
-import { resolvedSheet, type SheetRefIndex } from './resolve';
+import { openedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
 import { validateSheet } from './validate';
@@ -96,7 +97,7 @@ export interface PropertySensitivities {
  * the view cannot answer for one side of a pair.
  */
 export function devicePropertySensitivities(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: PropertyOptions = {},
@@ -108,7 +109,7 @@ export function devicePropertySensitivities(
     solvedReads: [],
     error,
   });
-  const r = resolvedSheet(doc, opts.refs);
+  const r = openedSheet(doc, opts.refs);
   if (
     r.warnings.some((w) => w.severity === 'error') ||
     validateSheet(r.doc).some((w) => w.severity === 'error')
@@ -116,7 +117,7 @@ export function devicePropertySensitivities(
     return empty('The sheet does not validate, so it has no formulas to read.');
   const probeDoc = withoutRange(r.doc);
   const settings = opts.settings;
-  const base = evaluateSheet(probeDoc, table, resolveDevice, { settings, operatingPoint: true });
+  const base = evaluateLines(probeDoc, table, resolveDevice, { settings, operatingPoint: true });
   const baseOutside = outsideIn(base);
   if (baseOutside.length)
     return empty(
@@ -161,7 +162,7 @@ export function devicePropertySensitivities(
         continue;
       }
       const at = (factor: number): SheetResult =>
-        evaluateSheet(probeDoc, table, resolveDevice, {
+        evaluateLines(probeDoc, table, resolveDevice, {
           settings,
           imposed,
           perturb: { device, key, factor },
@@ -282,32 +283,22 @@ export interface SizedTransistor {
 }
 
 /** Every transistor that the run `base` of `doc` sized. `doc` has its blocks resolved. */
-export function sizedDevices(doc: SheetDoc, base: SheetResult): SizedTransistor[] {
+export function sizedDevices(doc: SheetDoc | LinedSheet, base: SheetResult): SizedTransistor[] {
+  const placed = placedDevices(treeOf(asLines(doc)).levels.values());
+  const places = new Map(placed.map((d) => [d.name, d.placements?.length]));
   const out: SizedTransistor[] = [];
-  const add = (
-    device: string,
-    { W, L }: SizingReport,
-    wires: ReturnType<typeof placementsOf>,
-    point: SizedTransistor['point'],
-  ): void => {
-    out.push({ device, W, L, placements: wires?.length ?? 1, ...(point ? { point } : {}) });
+  const add = (device: string, { W, L }: SizingReport, point: SizedTransistor['point']): void => {
+    out.push({ device, W, L, placements: places.get(device) ?? 1, ...(point ? { point } : {}) });
   };
-  if (base.sizing?.ok)
-    add(OWN_DEVICE, base.sizing, deviceWires(doc), operatingPointOf(base.values, base.sizing));
-  const walk = (
-    d: SheetDoc | undefined,
-    reports: readonly SheetBlockReport[] | undefined,
-    path: string,
-  ): void => {
+  if (base.sizing?.ok) add(OWN_DEVICE, base.sizing, operatingPointOf(base.values, base.sizing));
+  const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
     for (const rep of reports ?? []) {
-      const block = d?.blocks?.find((b) => b.name === rep.name);
       const at = childPath(path, rep.name);
-      if (d && rep.sizing?.ok)
-        add(at, rep.sizing, block?.doc && deviceWires(block.doc, blockWires(d, block)), rep.point);
-      walk(block?.doc, rep.blocks, at);
+      if (rep.sizing?.ok) add(at, rep.sizing, rep.point);
+      walk(rep.blocks, at);
     }
   };
-  walk(doc, base.blocks, '');
+  walk(base.blocks, '');
   return out;
 }
 
@@ -331,8 +322,8 @@ const SMALL_SIGNAL_READERS: ReadonlySet<string> = (() => {
  * (`amp.L_x`): a transistor's directly, or through equations and what one sheet gives another. Held
  * in this view, such a value would move with the property in the hardware.
  */
-function solvedReads(doc: SheetDoc): string[] {
-  const { graph } = treeOf(linesOf(doc));
+function solvedReads(doc: LinedSheet): string[] {
+  const { graph } = treeOf(doc);
   const solves = (x: StructureRelation | undefined): boolean => x?.kind === 'constraint';
   const reads = (id: string): readonly string[] => {
     const by = relationsOf(graph).get(id);

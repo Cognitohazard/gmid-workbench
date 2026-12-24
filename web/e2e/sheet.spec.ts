@@ -3109,11 +3109,11 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   );
   expect((await sentence.locator('.slead').innerText()).match(/undetermined/gi)).toHaveLength(1);
   await expect(sentence).not.toContainText('The verdict is');
-  // The pair under the tail is searched as a search inside a search, which the reason says once.
-  // A pair needs no simplification to separate it, so no declaration is offered.
+  // The reason says once where the engine searched. V_tail is searched alone, so no simplification is
+  // offered to separate it.
   await sentence.locator('[data-why] summary').click();
   const why = await sentence.innerText();
-  expect(why.match(/it searched for mir_err\./g) ?? []).toHaveLength(1);
+  expect(why.match(/then searched the physical range\./g) ?? []).toHaveLength(1);
   expect(why.match(/^Declare /gm) ?? []).toHaveLength(0);
 
   expect(errors).toEqual([]);

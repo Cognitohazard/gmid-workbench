@@ -7,12 +7,15 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet, validateSheet } from './index';
 import { asRead, heldDocument, heldShape } from './lines.fixtures';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { signedMirrorDemo } from '../demo';
+import { ldo } from './ldo.fixtures';
+import { loadedAt, loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { withOverrides } from './overrides';
 import { resolvedSheet } from './resolve';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
 import type { DeviceTable } from '../types';
-import { engineSolved, PATH_SEP, type SheetDoc } from './types';
+import { engineSolved, PATH_SEP, type SheetDoc, type SheetElement } from './types';
 
 /** How the engine found each of the sheet's own solved params that it found: by one search of its
  *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
@@ -60,24 +63,96 @@ const calculated = (doc: SheetDoc): string[] =>
 
 describe('the full circuit searches in the structural analysis order', () => {
   it.each([
-    ['multistage/fd-telescopic-ota.json', [['V_a'], ['V_s'], ['V_b']]],
-    ['multistage/two-stage-miller-ota.json', [['V_tail'], ['out_share']]],
-    ['otas/current-mirror-ota.json', [['V_tail'], ['out_share']]],
+    ['multistage/fd-telescopic-ota.json', undefined, [['V_a'], ['V_s'], ['V_b']]],
+    ['multistage/two-stage-miller-ota.json', undefined, [['V_tail']]],
+    ['otas/current-mirror-ota.json', undefined, [['V_tail'], ['out_share']]],
     [
       'otas/folded-cascode-ota.json',
-      [['V_fold'], ['V_c'], ['V_tail', 'V_fold_r', 'V_c_r', 'out_share']],
+      undefined,
+      [['V_fold'], ['V_c'], ['V_c_r'], ['V_fold_r'], ['V_tail']],
     ],
     [
       'otas/telescopic-cascode-ota.json',
-      [['V_a'], ['V_b'], ['V_tail', 'V_ar', 'V_br', 'out_share']],
+      undefined,
+      [['V_a'], ['V_b'], ['V_br'], ['V_ar'], ['V_tail']],
     ],
-  ])('%s: searches one at a time what reads no other', (path, sets) => {
-    const doc = sheet(path);
+    // A current that does not scale with the tail current leaves a pair, or a larger set.
+    ['otas/telescopic-cascode-ota.json', 'x', [['V_a'], ['V_b'], ['V_br'], ['V_tail', 'V_ar']]],
+    ['otas/telescopic-cascode-ota.json', 'br', [['V_a'], ['V_b'], ['V_tail', 'V_ar', 'V_br']]],
+  ])('%s (loaded node: %s): searches one at a time what reads no other', (path, node, sets) => {
+    const doc = node ? loadedAt(node, sheet(path)) : sheet(path);
     expect(ownSets(evaluated(doc))).toEqual(sets);
     expect(searchOrder(evaluated(doc))).toEqual(sets);
     // What the engine searched: each param alone or with its set, as the sets say.
     const found = settled(runSheet(doc, table, undefined, REFS).items);
     expect(found).toEqual(expected(sets, sets.flat()));
+  });
+
+  it('searches the tail node alone where a resistor with no current joins two gates', () => {
+    const ota = sheet('otas/five-transistor-ota.json');
+    const bias: SheetElement = { name: 'R_g', kind: 'R', between: ['vinn', 'vinp'], value: 1e6 };
+    const doc: SheetDoc = { ...ota, elements: [...(ota.elements ?? []), bias] };
+    expect(ownSets(evaluated(doc))).toEqual([['V_tail']]);
+    expect(calculated(evaluated(doc))).toEqual(['mir_err']);
+    const [plain, biased] = [ota, doc].map((d) => runSheet(d, table, undefined, REFS));
+    expect(biased.values.V_tail).toBe(plain.values.V_tail);
+    expect(biased.values.mir_err).toBe(plain.values.mir_err);
+  });
+
+  it('calculates the error of a mirror, also where the current of its reference is a typed number', () => {
+    const bias = sheet('mirrors-bias/beta-multiplier-bias.json');
+    expect(calculated(evaluated(bias))).toEqual(['mir_err']);
+    const typed = evaluated(withOverrides(bias, { 'mpd.I_d': 1e-5 }, REFS));
+    expect(calculated(typed)).toContain('mir_err');
+    expect(ownSets(typed)).toEqual([]);
+  });
+
+  it('finds two values that read each other in each order, and under each pair of names', () => {
+    // From 0 to 1, the relation of the second value has two solutions, so its search finds none of them.
+    // The first value has one solution there.
+    for (const [first, second] of [
+      ['a', 'b'],
+      ['b', 'a'],
+    ]) {
+      const params = [
+        [first, `${second}*${second} + 0.1`],
+        [second, `${first}*0.9 + 0.02`],
+      ].map(([name, rhs]) => ({
+        name,
+        value: 0.5,
+        min: 0,
+        max: 1,
+        designConstraint: { lhs: name, rhs },
+      }));
+      for (const listed of [params, [...params].reverse()]) {
+        const doc: SheetDoc = { title: 'pair', params: listed, equations: [], checks: [] };
+        expect(ownSets(doc).flat().sort()).toEqual(['a', 'b']);
+        const r = runSheet(doc, table);
+        expect(r.solve).toEqual({ kind: 'settled' });
+        expect(r.values[first]).toBeCloseTo(0.115324, 5);
+        expect(r.values[second]).toBeCloseTo(0.123792, 5);
+      }
+    }
+  });
+
+  it('calculates a node voltage that no other node voltage depends on', () => {
+    // The output follows from V(net1) alone, so it is calculated. V(net3) is found again at each trial
+    // of V(net1).
+    expect(ownSets(ldo)).toEqual([['V_net1', 'V_net3']]);
+    expect(calculated(ldo)).toEqual(['V_VOUT']);
+    const p = signedMirrorDemo(table);
+    const r = runSheet(ldo, table, (name) => (name === 'p' ? p : table));
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(settled(r.items)).toEqual({ V_net1: 'nested', V_net3: 'nested' });
+    const { V_net1, V_net3, V_VOUT, M1__vgs, M2__vgs, M4__vgs, M5__id, M8__id } = r.values;
+    // Kirchhoff's current law at the gate of the pass transistor, and the voltages around the pair.
+    expect(M5__id / M8__id).toBeCloseTo(1, 5);
+    expect(V_net1 + M2__vgs).toBeCloseTo(0.9, 5);
+    expect(1.8 - V_net3).toBeCloseTo(Math.abs(M4__vgs), 9);
+    expect(V_VOUT).toBeCloseTo(((V_net1 + M1__vgs) * 1.5) / 0.9, 9);
+    // The mirror splits the tail current: the two sides carry what its transistors carry.
+    expect(r.values.M1__id + r.values.M2__id).toBeCloseTo(r.values.M9__id, 12);
+    expect(r.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
   });
 
   it('every library sheet, at the design point and held: the sets are the analysis’s own', () => {

@@ -6,6 +6,7 @@
 // unresolved, which evaluation refuses to size. Zero DOM; the library map is injected.
 
 import type { QAWarning } from '../types';
+import { belowOf, isLine, linesOf, membersOf, type LinedSheet } from './lines';
 import { MAX_BLOCK_DEPTH, PATH_SEP, withFound, type SheetDoc, type SheetBlock } from './types';
 
 /** One sheet the resolver can hand out: `path` is its library id — `folder/name`, no
@@ -105,6 +106,17 @@ export function resolvedSheet(doc: SheetDoc, refs?: SheetRefIndex): ResolveResul
   return { ...r, doc: withFound(r.doc) };
 }
 
+/** The lines of the sheet that a question is asked of. A document is read as resolvedSheet gives it.
+ *  Lines hold the sheets of their blocks already, so nothing is looked up in `refs`. */
+export function openedSheet(
+  doc: SheetDoc | LinedSheet,
+  refs?: SheetRefIndex,
+): { doc: LinedSheet; warnings: QAWarning[] } {
+  if ('transistors' in doc) return { doc: withFound(doc), warnings: [] };
+  const r = resolvedSheet(doc, refs);
+  return { ...r, doc: linesOf(r.doc) };
+}
+
 function resolveDoc(
   doc: SheetDoc,
   refs: SheetRefIndex,
@@ -172,7 +184,7 @@ function resolveDoc(
   return changed ? { ...doc, blocks } : doc;
 }
 
-/** One composed block that names its own device, and the binding string it names. `path` is
+/** One transistor or block that names its own device, and the binding string it names. `path` is
  *  the block path (`amp.s1`), so a caller reporting a device it cannot supply can point at the
  *  block that asked for it rather than at the sheet as a whole. */
 export interface NamedBinding {
@@ -195,27 +207,32 @@ export interface NamedBinding {
  * on them rather than proceed against a partial tree.
  */
 export function namedBindings(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   refs?: SheetRefIndex,
 ): { bindings: NamedBinding[]; warnings: QAWarning[] } {
-  const r = resolvedSheet(doc, refs);
+  const r = openedSheet(doc, refs);
   const bindings: NamedBinding[] = [];
   collectBindings(r.doc, '', 0, bindings);
   return { bindings, warnings: r.warnings };
 }
 
-function collectBindings(doc: SheetDoc, prefix: string, depth: number, into: NamedBinding[]): void {
-  // Shape-guarded like the evaluator's own walk: a persisted doc reaches here unverified, and
-  // this must degrade to "nothing named", never throw.
-  if (depth >= MAX_BLOCK_DEPTH || !Array.isArray(doc.blocks)) return;
-  for (const block of doc.blocks) {
-    if (typeof block?.name !== 'string') continue;
-    const path = prefix + block.name;
+function collectBindings(
+  sheet: LinedSheet,
+  prefix: string,
+  depth: number,
+  into: NamedBinding[],
+): void {
+  if (depth >= MAX_BLOCK_DEPTH) return;
+  for (const member of membersOf(sheet)) {
+    // A document reaches here unverified: a block without a name is named by nothing.
+    if (typeof member.name !== 'string') continue;
+    const path = prefix + member.name;
     // Every binding the evaluator will try to resolve, on its predicate (a declared `device`,
     // whatever its content) — a blank one included, so a caller preflighting availability
     // refuses it by name here instead of meeting it as a mid-evaluation failure.
-    if (typeof block.device === 'string') into.push({ path, binding: block.device });
-    if (block.doc) collectBindings(block.doc, path + PATH_SEP, depth + 1, into);
+    if (typeof member.device === 'string') into.push({ path, binding: member.device });
+    const below = belowOf(member);
+    if (below && !isLine(below)) collectBindings(below, path + PATH_SEP, depth + 1, into);
   }
 }
 

@@ -34,14 +34,17 @@ vi.mock('./structure', async (importOriginal) => {
 });
 
 import { lineText, runSheet, simplifiedText, standardProblems } from './index';
-import { REFS, sheet, table } from './library.fixtures';
+import { REFS, sheet, table, unwiredSheet } from './library.fixtures';
 
 describe.each([
   ['the simple device', () => table],
   ['the realistic device', ekvTable],
 ] as const)('an order that misses a dependency, on %s', (_device, tableOf) => {
   it('is found when the relations are read again, and the values are not used', () => {
-    const doc = sheet('otas/telescopic-cascode-ota.json');
+    // One design point, without the ends of the operating range.
+    const { operatingAxes: _axes, ...doc } = unwiredSheet(
+      sheet('otas/telescopic-cascode-ota.json'),
+    );
     const plain = runSheet(doc, tableOf(), undefined, REFS);
     const r = runSheet(
       { ...doc, simplifications: ['no-channel-length-modulation'] },

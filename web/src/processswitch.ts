@@ -21,6 +21,7 @@
 // in the banner after it (`outsideValues`). Its field then shows what the run on those tables found.
 
 import {
+  PATH_SEP,
   axisSpan,
   deviceIdentityOf,
   deviceUidFrom,
@@ -37,10 +38,10 @@ import {
   type DeviceLookup,
   type DevicePolarity,
   type DeviceTable,
-  type SheetBlock,
   type SheetDoc,
 } from '@gmid/mostab-core';
 import { bindingOfDevice } from './families';
+import { deviceAt, devicesNamed, type PartPath } from './parts';
 import { storedKey } from './storage';
 
 /** A process on the bench: its grouping key (normalized) and its name as the tables spell it. */
@@ -92,66 +93,26 @@ export function processesOf(devices: readonly CharacterizedDevice[]): Process[] 
   return out;
 }
 
-/** One block of an open sheet that is bound to a device by its own entry. */
+/** A transistor or a block of an open sheet that names a device of its own. */
 export interface Slot {
   readonly panelId: string;
-  /** The sheet's title, for saying where a block is. */
+  /** The sheet's title, for saying where it is. */
   readonly sheet: string;
-  /** Indices into `blocks` at each level. */
-  readonly path: readonly number[];
-  readonly block: string;
+  readonly path: PartPath;
   readonly binding: string;
 }
 
-/** Every block of `doc` bound to a device by its own entry. A referenced sheet's interior
- *  belongs to the library, so only the entry that names the reference is visited. */
-export function slotsOf(panelId: string, doc: SheetDoc): Slot[] {
-  const out: Slot[] = [];
-  const visit = (d: SheetDoc, path: number[]): void => {
-    (Array.isArray(d.blocks) ? d.blocks : []).forEach((b, i) => {
-      if (!b) return;
-      const at = [...path, i];
-      if (typeof b.device === 'string' && b.device)
-        out.push({
-          panelId,
-          sheet: doc.title,
-          path: at,
-          block: at.map((k, n) => blockAt(doc, at.slice(0, n + 1))?.name ?? k).join('.'),
-          binding: b.device,
-        });
-      if (b.doc && !b.ref) visit(b.doc, at);
-    });
-  };
-  visit(doc, []);
-  return out;
-}
+/** Every transistor and block of `doc` that names a device of its own. */
+export const slotsOf = (panelId: string, doc: SheetDoc): Slot[] =>
+  devicesNamed(doc).map(({ path, device }) => ({
+    panelId,
+    sheet: doc.title,
+    path,
+    binding: device,
+  }));
 
-function blockAt(doc: SheetDoc, path: readonly number[]): SheetBlock | undefined {
-  let d: SheetDoc | undefined = doc;
-  let b: SheetBlock | undefined;
-  for (const i of path) {
-    b = d?.blocks?.[i];
-    d = b?.doc;
-  }
-  return b;
-}
-
-/** `doc` with the block at `path` rewritten by `fn`; every other block is shared. */
-export function updateBlockAt(
-  doc: SheetDoc,
-  path: readonly number[],
-  fn: (block: SheetBlock) => SheetBlock,
-  depth = 0,
-): SheetDoc {
-  return {
-    ...doc,
-    blocks: (doc.blocks ?? []).map((u, j) => {
-      if (j !== path[depth]) return u;
-      if (depth === path.length - 1) return fn(u);
-      return u.doc ? { ...u, doc: updateBlockAt(u.doc, path, fn, depth + 1) } : u;
-    }),
-  };
-}
+/** The name of a slot in a sentence, such as `bias.ref`. */
+export const slotName = ({ path }: Slot): string => path.join(PATH_SEP);
 
 /** How one device of the process being left moves. */
 export interface Row {
@@ -353,8 +314,8 @@ export const labelOf = (f: CharacterizedDevice): string =>
 /** What a block left in place says: where it stays, and whether its sheet warns of the mix. */
 export const stayText = (s: Plan['stays'][number]): string =>
   s.warns
-    ? `${s.slot.block} stays on ${s.on}, and its sheet warns that the design mixes processes`
-    : `${s.slot.block} stays on ${s.on}`;
+    ? `${slotName(s.slot)} stays on ${s.on}, and its sheet warns that the design mixes processes`
+    : `${slotName(s.slot)} stays on ${s.on}`;
 
 /** The device the active device moves to under `chosen`, the designer's picks by source uid. */
 export const activeTarget = (
@@ -418,19 +379,6 @@ export interface OutsideValue {
 const AXIS_UNIT: Readonly<Record<string, string>> = { l: 'm', vgs: 'V', vds: 'V', vsb: 'V' };
 const AXIS_WORD: Readonly<Record<string, string>> = { l: 'L', vgs: 'vgs', vds: 'vds', vsb: 'vsb' };
 
-/** The binding in force at `path` of the resolved `doc`: the nearest entry on the path that
- *  names one, or `undefined` for the active device. */
-function bindingAt(doc: SheetDoc, path: readonly number[]): string | undefined {
-  let found: string | undefined;
-  let d: SheetDoc | undefined = doc;
-  for (const i of path) {
-    const b: SheetBlock | undefined = d?.blocks?.[i];
-    if (typeof b?.device === 'string' && b.device) found = b.device;
-    d = b?.doc;
-  }
-  return found;
-}
-
 /**
  * Every typed param of the resolved sheet `doc` that a device reads as a table coordinate and
  * that lies outside that device's table, once per param. `tableFor` gives the table a binding
@@ -447,7 +395,7 @@ export function outsideValues(
   );
   for (const r of typedAxisReads(doc)) {
     if (out.some((o) => o.param === r.param)) continue;
-    const t = tableFor(bindingAt(doc, r.path));
+    const t = tableFor(deviceAt(doc, r.path));
     const value = values.get(r.param);
     const span = t ? axisSpan(t, r.axis) : undefined;
     if (!t || !span || value === undefined || onSpan(value, span)) continue;

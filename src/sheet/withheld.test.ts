@@ -118,8 +118,8 @@ describe('a failed top-level search withholds what it did not find', () => {
       polarity: 'n',
       params: [
         { name: 'c', value: 0, min: 0, max: 10, designConstraint: { lhs: '2*c', rhs: '3' } },
-        { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a', rhs: 'b + c' } },
-        { name: 'b', value: 0, min: 0, max: 10, designConstraint: { lhs: 'b', rhs: 'a + 1' } },
+        { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a - c', rhs: 'b' } },
+        { name: 'b', value: 0, min: 0, max: 10, designConstraint: { lhs: 'b - 1', rhs: 'a' } },
       ],
       equations: [
         { name: 'e', expr: 'c*2' },

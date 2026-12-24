@@ -618,8 +618,9 @@ describe('hold — the solve order is checked on the document a range end really
 
   it('refuses nothing across levels: a param of the sheet and one of its block can read each other', () => {
     // The parent constrains P against the child's Q; the child constrains Q against X/2; the parent
-    // wires X = P. The two are one set of the one list of searches. The fixed-hardware form finds X
-    // from its hold instead, so there Q is calculated from it. Neither has anything to refuse.
+    // wires X = P. Q stands alone in its relation, so it is calculated at each value of P. The
+    // fixed-hardware form finds X from its hold instead, and Q follows from it. Neither has anything to
+    // refuse.
     const doc: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -648,7 +649,7 @@ describe('hold — the solve order is checked on the document a range end really
       ],
     };
     expect(errors(doc)).toEqual([]);
-    expect(searchOrder(doc)).toEqual([['P', 'c.Q']]);
+    expect(searchOrder(doc)).toEqual([['P']]);
     expect(searchOrder(heldShape(doc))).toEqual([['c.X'], ['P']]);
   });
 

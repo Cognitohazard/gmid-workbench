@@ -1,29 +1,36 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addSheet, confirmImport, pickSheet, sheetTab } from './helpers';
+import { readFileSync } from 'node:fs';
+import { addSheet, confirmImport, loadSheetFile, pickSheet, sheetTab } from './helpers';
 
 // Declaring a simplification from the sheet panel: the sheet's control after the verdict line, a
 // block's in its row, the engine's reading of each device, the simplified circuit's report in a
 // place of its own, and the declaration a group that did not settle offers, undone in one click.
 
 /** A library sheet on the demo device and its p-channel twin, once its verdict is in. */
-async function onSheet(page: Page, verdict = /feasible|non-compliant/, name = '5T OTA') {
+async function onSheet(page: Page, verdict = /feasible|non-compliant/, own?: { title: string }) {
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
+  if (own) await loadSheetFile(page, own);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, name);
+  await pickSheet(sp, own?.title ?? '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', verdict, {
     timeout: 60_000,
   });
   return sp;
 }
 
-/** The library's folded cascode OTA, whose tail node, two diode-side nodes and output split form a
- *  group of four. */
-const FOLDED = 'Folded cascode OTA';
+/** The library's folded cascode OTA with a resistor from its diode-side cascode node to ground. The
+ *  current of the resistor is no fixed part of the tail current, so the tail node and the two diode-side
+ *  nodes form a group of three. */
+const loaded = (() => {
+  const ota = JSON.parse(readFileSync('../sheets/otas/folded-cascode-ota.json', 'utf8'));
+  const load = { name: 'R_node', kind: 'R', between: ['cr', 'gnd'], value: 1e9 };
+  return { ...ota, title: 'Loaded folded cascode', elements: [...(ota.elements ?? []), load] };
+})();
 
 test('a declaration on the sheet reads each device, and the simplified circuit is reported apart', async ({
   page,
@@ -65,7 +72,8 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
     'bias, ldr are diode-connected and the same on both circuits',
   );
   await expect(report.locator('[data-simplified-values] [data-value]')).toHaveCount(2);
-  await expect(report.locator('[data-simplified-cost] [data-cost]')).toHaveCount(2);
+  // The mirror error is calculated and not searched, so only the relation of V_tail has a cost.
+  await expect(report.locator('[data-simplified-cost] [data-cost]')).toHaveCount(1);
   await expect(report.locator('[data-cost="V_tail"]')).toContainText('CM_in = CM_dc');
 
   // A typed declaration on one block's entry is nearer than the sheet's.
@@ -107,15 +115,15 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
 test('a group that did not settle offers the simplification that separates it, with undo', async ({
   page,
 }) => {
-  // Constructed: one round for linked unknowns, where the folded cascode OTA's group of four needs
-  // more, so the group does not settle and the engine names the simplification that would separate
-  // it. A pair is a search inside a search, which takes no rounds.
+  // Constructed: one round for linked unknowns, where the group of three needs more. So the group does
+  // not settle, and the engine names the simplification that would separate it. A pair is a search
+  // inside a search, which takes no rounds.
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
-  const sp = await onSheet(page, /undetermined/, FOLDED);
+  const sp = await onSheet(page, /undetermined/, loaded);
   const offer = sp.locator('[data-separate]');
-  await expect(offer).toContainText('V_tail · V_fold_r · V_c_r · out_share did not settle');
+  await expect(offer).toContainText('V_tail · V_fold_r · V_c_r did not settle');
   await expect(offer).toContainText(
     'With drain effects ignored and V_DS held at V_GS, they no longer read each other.',
   );
@@ -157,10 +165,10 @@ test('a group that does not settle says why in the verdict line, and has no map'
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
-  const sp = await onSheet(page, /undetermined/, FOLDED);
+  const sp = await onSheet(page, /undetermined/, loaded);
   // The reason is in the verdict line itself, in one sentence that names the group.
   await expect(sp.locator('[data-verdict-reason] .slead')).toHaveText(
-    'Undetermined at tt: V_tail, V_fold_r, V_c_r and out_share read each other, and the engine could not settle them.',
+    'Undetermined at tt: V_tail, V_fold_r and V_c_r read each other, and the engine could not settle them.',
     { timeout: 60_000 },
   );
   // The passes and the last move are the detail, behind "why".

@@ -22,6 +22,7 @@ import type { Tight } from './route';
 import {
   LETTER,
   REACH,
+  BOX,
   boxShape,
   nameBox,
   shapeBetween,
@@ -121,7 +122,9 @@ function besideOf(p: Prepared, side: readonly (1 | -1)[], steps: Float64Array): 
     const sides = box.terminals.map(
       (_, i): Side => set[first + i] ?? (side[first + i] === 1 ? 'right' : 'left'),
     );
-    const shape = boxShape(box, sides, (i) => {
+    // The names inside stand further apart than in a column, where the next part leaves no room for that.
+    const upright = sides.some((s) => s === 'top' || s === 'bottom');
+    const shape = boxShape(box, sides, upright ? BOX + 1 : BOX, (i) => {
       const [from, to] = reached[i] ?? [middle, middle];
       return from + to;
     });

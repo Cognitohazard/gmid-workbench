@@ -2,7 +2,7 @@
 // supplies and the ports. Nothing marks a part by hand.
 
 import { describe, expect, it } from 'vitest';
-import { circuitToDraw, type CircuitToDraw } from './circuit';
+import { circuitToDraw, sidesOf, type CircuitToDraw } from './circuit';
 import { circuitOf } from './circuits.fixtures';
 
 const runs = (all: readonly { readonly name: string }[][]): string[] =>
@@ -215,6 +215,19 @@ describe('the nodes that something outside connects to', () => {
       ['in', { input: true }],
       ['out', { input: false }],
     ]);
+  });
+
+  it('have a side on a box that stands for the circuit', () => {
+    const parts = { M1: 'n out in vss vss', M2: 'p out ib vdd vdd', MB: 'p ib ib vdd vdd' };
+    const ports = ['in', 'out', 'ib', 'vdd', 'vss', 'spare'];
+    expect(Object.fromEntries(sidesOf(circuitOf(parts, ports)))).toEqual({
+      in: 'left',
+      out: 'right',
+      ib: 'left',
+      vdd: 'top',
+      vss: 'bottom',
+      spare: 'left',
+    });
   });
 
   it('are signals at an emitter, and rails at the emitters of a mirror', () => {
