@@ -526,7 +526,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ok: true,
     W: res.W,
     L: at.L,
-    W0: res.quantities.w0,
+    Wf: fingerWidthOf(at.table),
     vgs: res.vgs,
     id: res.id,
     gmIds: [res.floor, res.ceiling],
@@ -534,9 +534,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
-    ...(res.partFinger
-      ? { partFinger: { table: table.id.device, finger: fingerWidthOf(table)! } }
-      : {}),
+    ...(res.partFinger ? { partFinger: table.id.device } : {}),
     ...(passthrough.length ? { passthrough } : {}),
     ...reportOn(table, at, res.readerNotes.length > 0),
   };
@@ -639,7 +637,15 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   });
   const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
   if (perturbed) quantities[perturbed.key] *= perturbed.factor;
-  const sized = { ok: true, W, L: at.L, W0, vgs, id: 0, ...(perturbed ? { perturbed } : {}) };
+  const sized = {
+    ok: true,
+    W,
+    L: at.L,
+    Wf: fingerWidthOf(table),
+    vgs,
+    id: 0,
+    ...(perturbed ? { perturbed } : {}),
+  };
   return {
     report: { ...sized, ...reportOn(table, at, readerNotes(table).length > 0) },
     point: {},

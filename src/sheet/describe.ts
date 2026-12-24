@@ -4258,13 +4258,16 @@ export function fingerProblemText(
   hasKey = true,
 ): [what: Line, fix: Line] {
   const loaded = t`${device} has tables for ${andLines(candidates.map((c) => t`${c}`))}`;
-  if (finger === undefined)
+  if (finger === undefined) {
+    // A finger width that names a choice without a value is open with the tables of one width too.
+    const remove = candidates.length > 1 ? t`, or remove the tables of the other widths` : t``;
     return [
       t`${has} no finger width, and ${loaded}`,
       hasKey
-        ? t`Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.`
+        ? t`Type the finger width of the sheet or of each transistor${remove}.`
         : t`Remove the tables of the other widths.`,
     ];
+  }
   const width = quantityText(finger, 'm');
   return [
     t`${has} a finger width of ${width}, and ${loaded}`,

@@ -14,7 +14,7 @@ import { sizedNetlist, spiceText } from '../spice';
 import type { SpiceModelFacts } from '../spiceprocess';
 import { numbersFrom } from './file.fixtures';
 import type { FileElement, FileSheet, FileSized } from './form';
-import { sheetFromNetlist, type FromNetlist } from './fromnetlist';
+import { otherFingers, otherFingersText, sheetFromNetlist, type FromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
 import { outsideWords } from './outside';
 import { readSheet, readText } from './read';
@@ -86,8 +86,19 @@ describe('an LDO with its test bench', () => {
       { name: 'R1', owner: 'choice', unit: 'ohm' },
       { name: 'R2', owner: 'choice', unit: 'ohm' },
     ]);
-    expect(result.stated.M9).toEqual({ model: 'sky130_fd_pr__nfet_01v8', W: 4e-6 });
-    expect(result.stated.MP).toEqual({ model: 'sky130_fd_pr__pfet_01v8', W: 2e-3 });
+    expect(result.stated.M9).toEqual({ model: 'sky130_fd_pr__nfet_01v8', W: 4e-6, nf: 4 });
+    expect(result.stated.MP).toEqual({ model: 'sky130_fd_pr__pfet_01v8', W: 2e-3, nf: 400 });
+  });
+
+  it('has the finger widths of the netlist, one for all transistors that match', () => {
+    expect(file.Wf).toBeUndefined();
+    expect(sized(file).map((t) => t.Wf)).toEqual([
+      ...['Wf_M0', 'Wf_M0', 'Wf_M1', 'Wf_M1', 'Wf_M3', 'Wf_M3', 'Wf_M3', 'Wf_M3', 'Wf_M7', 'Wf_M7'],
+      'Wf_MP',
+    ]);
+    expect(['Wf_M0', 'Wf_M1', 'Wf_M3', 'Wf_M7', 'Wf_MP'].map((n) => valueOf(file, n))).toEqual([
+      1e-6, 4e-6, 4e-6, 2e-6, 5e-6,
+    ]);
   });
 
   it('takes the sources as voltages, and the other parts of the test bench with their mark', () => {
@@ -365,6 +376,7 @@ ${MODELS}`);
       ['RD', 'choice', 10000],
       ['RS', 'choice', undefined],
       ['L_M1', 'choice', 1e-6],
+      ['Wf', 'choice', 1e-5],
     ]);
     expect(file.elements!.some((e) => e.testbench)).toBe(false);
   });
@@ -416,7 +428,7 @@ XC1 in 0 cap_mim_m3_1 W=5 L=5
 .ends
 ${MODELS}`);
     expect(file.elements!.map((e) => e.name)).toEqual(['L_M1', 'C1', 'C1_2']);
-    expect(file.params!.map((p) => p.name)).toEqual(['C1', 'C1_2', 'L_M1_2']);
+    expect(file.params!.map((p) => p.name)).toEqual(['C1', 'C1_2', 'L_M1_2', 'Wf']);
     expect(sized(file)[0].L).toBe('L_M1_2');
   });
 
@@ -548,10 +560,111 @@ ${MODELS}`);
       ['L_M1', 'M1.W'],
     ]);
     expect(file.params).toEqual([{ name: 'L_M1', owner: 'choice', unit: 'm' }]);
-    expect(result.stated.M1).toEqual({ model: 'nch' });
+    expect(result.stated.M1).toEqual({ model: 'nch', nf: 1 });
     expect(reasons(result)).toEqual([
       'The file gives no value for l1 and w1. Paste the lines that set them.',
     ]);
+  });
+});
+
+describe('the finger width of a netlist', () => {
+  /** A pair and a mirror, with the width and the fingers of each transistor. */
+  const pairOnMirror = (m1: string, m2: string, m5: string, m6: string): string =>
+    `.subckt a x y inn inp ib vss
+M1 x inn tail vss nch L=0.5u ${m1}
+M2 y inp tail vss nch L=0.5u ${m2}
+M5 ib ib vss vss nch L=1u ${m5}
+M6 tail ib vss vss nch L=1u ${m6}
+.ends
+${MODELS}`;
+  const PAIR = 'W=8u nf=2';
+  const fingers = (file: FileSheet): unknown[] => [file.Wf, ...sized(file).map((t) => t.Wf)];
+  const none = [undefined, undefined, undefined, undefined];
+
+  it('is that of the sheet where all transistors have one', () => {
+    const file = sheet(pairOnMirror(PAIR, PAIR, 'W=4u', 'W=16u nf=4 m=2'));
+    expect(fingers(file)).toEqual(['Wf', ...none]);
+    expect(file.params).toContainEqual({ name: 'Wf', owner: 'choice', value: 4e-6, unit: 'm' });
+  });
+
+  it('is that of the first of the transistors that a tie joins, and one that differs has its own', () => {
+    const file = sheet(pairOnMirror(PAIR, PAIR, 'W=2u nf=2', 'W=4u nf=2'));
+    expect(fingers(file)).toEqual([undefined, 'Wf_M1', 'Wf_M1', 'Wf_M5', 'Wf_M6']);
+    expect(['Wf_M1', 'Wf_M5', 'Wf_M6'].map((n) => valueOf(file, n))).toEqual([4e-6, 1e-6, 2e-6]);
+  });
+
+  it('stays out where the netlist does not determine it', () => {
+    const file = sheet(pairOnMirror(PAIR, PAIR, 'W={w}', 'W=4u nf={n}'));
+    expect(fingers(file)).toEqual([undefined, 'Wf_M1', 'Wf_M1', undefined, undefined]);
+  });
+
+  const withTables = (text: string, ...widths: number[]): FromNetlist =>
+    sheetFromNetlist(text, { facts: () => ({ kind: 'mos', fingers: widths }) });
+  const text = pairOnMirror(PAIR, PAIR, 'W=1u', 'W=5u nf=1 m=4');
+
+  it('stays out where no table has it, and a warning says so', () => {
+    const warnings = (result: FromNetlist): string[] =>
+      result.otherFingers.map((o) =>
+        `${o.model}: ${otherFingersText(o)}`.replaceAll('\u00a0', ' '),
+      );
+    const result = withTables(text, 1e-6, 4.0001e-6);
+    expect(fingers(sheetOf(result))).toEqual([undefined, 'Wf_M1', 'Wf_M1', 'Wf_M5', undefined]);
+    expect(warnings(result)).toEqual([
+      'nch: 5 µm in the netlist, 1 µm and 4 µm in its tables. ' +
+        'Load tables for fingers of 5 µm, or draw fingers of about 1 µm or 4 µm.',
+    ]);
+    // It goes once a table with that width is loaded.
+    const now = (...widths: number[]) =>
+      otherFingers(sheetOf(result), result.stated, () => widths).map((o) => o.model);
+    expect(now(1e-6)).toEqual(['nch']);
+    expect(now(1e-6, 5e-6)).toEqual([]);
+    const many = withTables(pairOnMirror('W=2u', 'W=3u', 'W=4u', 'W=4u'), 1e-6);
+    expect(fingers(sheetOf(many))).toEqual([undefined, ...none]);
+    expect(warnings(many)).toEqual([
+      'nch: 2 µm to 4 µm in the netlist, 1 µm in its tables. ' +
+        'Load tables for fingers of 2 µm to 4 µm, or draw fingers of about 1 µm.',
+    ]);
+    const without = withTables(text);
+    expect(fingers(sheetOf(without))).toEqual([undefined, ...none]);
+    expect(warnings(without)).toEqual([
+      'nch: 1 µm to 5 µm in the netlist, and it has no table. ' +
+        'Load tables for fingers of 1 µm to 5 µm.',
+    ]);
+  });
+
+  it('is that of a near table, or of one that no other number of fingers brings nearer', () => {
+    const found = (size: string, ...widths: number[]): [unknown, number] => {
+      const result = withTables(pairOnMirror('W=1u', 'W=1u', 'W=1u', size), ...widths);
+      const file = sheetOf(result);
+      const name = sized(file).at(-1)!.Wf ?? file.Wf;
+      return [
+        name === undefined ? undefined : valueOf(file, String(name)),
+        result.otherFingers.length,
+      ];
+    };
+    // The netlist that the tool writes draws 25.2 µm as 24 fingers of 1.05 µm, and 1.4 µm as one finger.
+    expect(found('W=1.05u m=24', 1e-6)).toEqual([1e-6, 0]);
+    expect(found('W=1.4u', 1e-6)).toEqual([1e-6, 0]);
+    expect(found('W=1.4u m=4', 1e-6)).toEqual([undefined, 1]);
+    expect(found('W=0.4u', 1e-6)).toEqual([undefined, 1]);
+    expect(found('W=8u nf=2', 1e-6, 3.5e-6, 5e-6)).toEqual([3.5e-6, 0]);
+  });
+
+  it('gives the number of fingers with the width of the netlist', () => {
+    const wide = { ...table, meta: { ...table.meta, W: 4e-6 } };
+    const result = sheetFromNetlist(`.subckt a out in vdd
+M1 out in 0 0 nch L=0.5u W=8u nf=2 m=3
+R1 vdd out 1k
+.ends
+.model nch nmos`);
+    expect(result.stated.M1).toEqual({ model: 'nch', W: 24e-6, nf: 6 });
+    const file = sheetOf(result);
+    const { lines } = readSheet({
+      ...file,
+      imposed: { vdd: 1.2, in: 0.5 },
+      transistors: [{ ...sized(file)[0], W: result.stated.M1.W }],
+    });
+    expect(runSheet(lines!, wide).values.M1__nf).toBeCloseTo(6, 9);
   });
 });
 
@@ -629,11 +742,11 @@ ${MODELS}`);
     expect(sized(file).slice(-2)).toEqual([
       {
         ...{ name: 'M4', type: 'n', d: 'out', g: 'vss', s: 'vss', b: 'vss' },
-        ...{ region: 'none', L: 'L_M4', W: 'W_M4' },
+        ...{ region: 'none', L: 'L_M4', Wf: 'Wf_M4', W: 'W_M4' },
       },
       {
         ...{ name: 'M5', type: 'n', d: 'out', g: 'in', s: 'out', b: 'vss' },
-        ...{ region: 'none', L: 'L_M5', W: 'W_M5' },
+        ...{ region: 'none', L: 'L_M5', Wf: 'Wf_M5', W: 'W_M5' },
       },
     ]);
     expect([valueOf(file, 'W_M4'), valueOf(file, 'W_M5')]).toEqual([6e-6, 1e-6]);
@@ -715,8 +828,8 @@ XM2 out out vdd vdd core_p l=0.18 w=8 nf=2
     const result = sheetFromNetlist(text, { facts });
     expect(lines(sheetOf(result))).toEqual(['M1 n out in gnd gnd', 'M2 p out out vdd vdd']);
     expect(result.stated).toEqual({
-      M1: { model: 'core_n', W: 8e-6 },
-      M2: { model: 'core_p', W: 16e-6 },
+      M1: { model: 'core_n', W: 8e-6, nf: 2 },
+      M2: { model: 'core_p', W: 16e-6, nf: 2 },
     });
   });
 });

@@ -1624,17 +1624,20 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   const { open } = netlist;
   if (open) {
     const none = new Set<string>();
-    // Of two ways to give the currents, the better one searches for fewer values together.
-    const ways = [true, false].map((isWidthFirst) =>
-      chooseWithSearches(
+    // Of two ways to give the currents, the better one searches for fewer values together. The first way does
+    // where it searches for each value alone.
+    const chooseBy = (isWidthFirst: boolean) => {
+      const x = chooseWithSearches(
         { ...netlist, shares: [], open },
         read,
         () => knownWith(none),
         isWidthFirst,
-      ),
-    );
-    const [first, second] = ways.map((x) => largestGroup(netlist, x, relations));
-    const chosen = ways[second < first ? 1 : 0];
+      );
+      return { chosen: x, together: largestGroup(netlist, x, relations) };
+    };
+    const first = chooseBy(true);
+    const second = first.together > 1 ? chooseBy(false) : first;
+    const { chosen } = second.together < first.together ? second : first;
     return { ...chosen, plan: withHalves(chosen.plan, same) };
   }
   const conditions = sumsOf(b, netlist);

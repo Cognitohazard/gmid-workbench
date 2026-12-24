@@ -2,6 +2,8 @@
   // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
   import {
+    andList,
+    fingersOf,
     GROUND,
     nodeVoltageName,
     quantityLabel,
@@ -42,7 +44,7 @@
   let {
     host,
     rows,
-    widths,
+    stated,
     devices,
     deviceOf,
     onGo,
@@ -53,8 +55,8 @@
   }: {
     host: FileHost;
     rows: FileRows;
-    /** The width of each transistor in the netlist that the sheet is from [m]. */
-    widths?: Readonly<Record<string, number>>;
+    /** The size of each transistor in the netlist that the sheet is from. */
+    stated?: sheetFile.FromNetlist['stated'];
     /** The devices that have a table. */
     devices: readonly DeviceOption[];
     /** The device that a transistor names. */
@@ -254,9 +256,21 @@
       return refused;
     };
 
+  /** The width of each transistor in the netlist [m]. */
+  const widths = $derived(
+    Object.fromEntries(
+      Object.entries(stated ?? {}).flatMap(([name, { W }]) => (W === undefined ? [] : [[name, W]])),
+    ),
+  );
   /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
-  const canTakeWidths = $derived(
-    !!widths && sheetFile.unsizedTransistors(file).some((name) => name in widths),
+  const canTakeWidths = $derived(sheetFile.unsizedTransistors(file).some((name) => name in widths));
+  /** The models that the loaded tables describe with other fingers than the netlist. */
+  const others = $derived(
+    sheetFile.otherFingers(file, stated ?? {}, (t) => {
+      const on = 'device' in t && typeof t.device === 'string' ? deviceOf(t.device) : undefined;
+      const loaded = on ? fingersOf(on) : [];
+      return loaded.length ? loaded : undefined;
+    }),
   );
 
   /** Does what an entry of the list under an empty field says. */
@@ -563,7 +577,7 @@
               class="link"
               title="Give each transistor that no other one sizes its width in the netlist"
               onclick={() => {
-                make(sheetFile.takeWidths(file, widths!));
+                make(sheetFile.takeWidths(file, widths));
                 void focusOpener('widths');
               }}
               data-take-widths>take W from the netlist</button
@@ -576,6 +590,19 @@
           >
         </span>
       </h3>
+      <!-- The sheet is then sized on tables of another transistor than the netlist has. -->
+      {#if others.length}
+        <details class="fingers" data-other-fingers>
+          <summary
+            ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
+              others.map((o) => o.model),
+            )}</summary
+          >
+          {#each others as o (o.model)}
+            <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
+          {/each}
+        </details>
+      {/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>
@@ -921,6 +948,23 @@
   }
   .note .link {
     font: inherit;
+  }
+  .fingers {
+    margin: var(--s-1) 0;
+    overflow-wrap: anywhere;
+  }
+  /* A second line starts where the text starts, as the reason under it does. */
+  .fingers summary {
+    padding-left: 1.2em;
+    text-indent: -1.2em;
+    cursor: pointer;
+  }
+  .fingers .g {
+    text-indent: 0;
+  }
+  .fingers p {
+    margin: 0 0 0 1.2em;
+    color: var(--muted);
   }
   .between {
     display: flex;

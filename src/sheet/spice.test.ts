@@ -376,7 +376,7 @@ describe('spiceText', () => {
         expect(c.slice(1, 5)).toEqual([p.d, p.g, p.s, p.b].map(spiceNode));
         expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
         // m copies of the sized width over m, so the total is the sized width.
-        const [m] = widthCopies([d.W!], d.W0!);
+        const [m] = widthCopies([d.W!], d.Wf!);
         expect(valueOf(c[8])).toBe(m);
         expect(close(valueOf(c[6]) * m, d.W!)).toBe(true);
         expect(close(valueOf(c[7]), d.L!)).toBe(true);
@@ -534,7 +534,7 @@ describe('spiceText', () => {
     ): { text: string; m: (at: string) => number; each: (at: string) => number } => {
       const { doc, res } = run(path);
       const net = sizedNetlist(doc, res);
-      const devices = net.devices.map((d) => ({ ...d, W0: 1e-6, ...change(d) }));
+      const devices = net.devices.map((d) => ({ ...d, Wf: 1e-6, ...change(d) }));
       const text = spiceText({ ...net, devices }, model ? { model } : {});
       const card = (at: string): string[] =>
         cards(text).find(

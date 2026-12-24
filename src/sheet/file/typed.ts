@@ -7,6 +7,7 @@
 import { statedUnit, unitSpelling, type UnitRead } from '../../expr/units';
 import { namespaceUnit } from '../../namespace';
 import { asciiMinus, displayConversion, parseDisplay, spellUnit } from '../../units';
+import { FINGER } from '../lines';
 import { ELEMENT_UNITS, isConstantName, type CheckOp } from '../types';
 import type { FileChoice, FileElement, FileParam } from './form';
 import { nodeRead } from './names';
@@ -34,6 +35,9 @@ export const quantityField = (transistor: string, quantity: string): Field => ({
   owner: 'choice',
   unit: namespaceUnit(quantity),
 });
+
+/** The finger width of the sheet, for each transistor that has none of its own. */
+export const sheetFinger: Field = { name: FINGER, owner: 'choice', unit: namespaceUnit(FINGER) };
 
 /** The factor of a width that a transistor takes from another one, such as `m_M5` in `m_M5*M6.W`. */
 export const factorField = (transistor: string): Field => ({

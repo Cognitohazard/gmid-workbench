@@ -41,7 +41,14 @@ export {
   type FileTransistor,
   type FileUnsupported,
 } from './form';
-export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
+export {
+  otherFingers,
+  otherFingersText,
+  sheetFromNetlist,
+  type FromNetlist,
+  type FromNetlistOptions,
+  type OtherFingers,
+} from './fromnetlist';
 export { nodeOfVoltage, withDots, withJoinedNames } from './names';
 export { rangeFaults, type RangeFault } from './ranges';
 export { outsideWords, type OutsideWord, type OutsideWords } from './outside';

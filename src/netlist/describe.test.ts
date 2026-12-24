@@ -142,6 +142,22 @@ describe('the sentence of a difference', () => {
     });
   });
 
+  it('writes fingers of another width than those of the tables, with how each side draws them', () => {
+    expect(only(['pmos W=4.95684u L=0.5u m=1', 'pmos W=2.5u L=0.5u m=2'])).toEqual({
+      head: 's2 has fingers of 10 µm in the sheet and of 2.5 µm in the netlist.',
+      sheet: ['s2 is 1 × 4.957 µm'],
+      netlist: ['Ms2 is 2 × 2.5 µm'],
+      look: ['Draw fingers of about 10 µm in the schematic, or load tables for fingers of 2.5 µm.'],
+    });
+    const both = only(
+      ['pmos W=0.281729u L=0.5u m=1', 'pmos W=0.281729u L=0.5u m=1 nf=2'],
+      ['pmos W=0.281729u L=0.5u m=1\n', 'pmos W=0.281729u L=0.5u m=1 nf=2\n'],
+    );
+    expect(both.head).toBe(
+      'ld1 and ld1o have fingers of 10 µm in the sheet and of 140.9 nm in the netlist.',
+    );
+  });
+
   it('names two devices, short where they are of one library', () => {
     const table = (d: { polarity: string }) => `sky130_fd_pr__${d.polarity}fet_01v8`;
     const five = load('otas/five-transistor-ota.json');
@@ -207,7 +223,7 @@ describe('the row of a difference', () => {
   it('has the width of a finger, and keeps the sentence with the consequence', () => {
     const r = compare(c, edited(text, ['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u']));
     expect(rows(c, r)).toEqual([
-      ['finger width of ld2', 'not stated', '3.094 µm, and 1.031 µm in bias'],
+      ['finger width of ld2', '1.031 µm', '3.094 µm, and 1.031 µm in bias'],
     ]);
     expect(differenceTexts(r, c.doc)[0].row.headSaysMore).toBe(true);
   });

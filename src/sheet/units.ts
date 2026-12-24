@@ -24,7 +24,7 @@ import {
   type UnitRead,
 } from '../expr/units';
 import { namespaceUnit } from '../namespace';
-import { andList, spellUnit } from '../units';
+import { fewNames, spellUnit } from '../units';
 import type { QAWarning } from '../types';
 import { scaleOf, scaleOfUnit, type Scale } from './file/scale';
 import { asLines, isLine, membersOf, openedOf, type LinedSheet } from './lines';
@@ -361,11 +361,7 @@ export function unitsNotChecked(sheet: LinedSheet, path = '', depth = 0): UnitsN
  *  `CL has no unit · p_out and SR not checked`. Undefined where there are none. */
 export function unitsNotCheckedText(list: readonly UnitsNotChecked[]): string | undefined {
   if (!list.length) return undefined;
-  const few = (names: readonly string[]): string =>
-    names.length > 3
-      ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
-      : andList(names);
   const without = [...new Set(list.flatMap((u) => u.without))];
   const where = list.map(({ name, path }) => (path ? `${name} of ${path}` : name));
-  return `${few(without)} ${without.length > 1 ? 'have' : 'has'} no unit · ${few(where)} not checked`;
+  return `${fewNames(without)} ${without.length > 1 ? 'have' : 'has'} no unit · ${fewNames(where)} not checked`;
 }
