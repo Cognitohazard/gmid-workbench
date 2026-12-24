@@ -123,6 +123,18 @@ function evenSteps(
   return { ...scale, stops };
 }
 
+/** The values from `lo` to `hi` that are tried for anything but a length or a gm/ID, on a scale that holds
+ *  the value `here`: in equal ratios over a decade or more, or with `inRatios`. */
+export function placeBetween(
+  lo: number,
+  hi: number,
+  here: number,
+  inRatios = false,
+): Pick<Place, 'steps' | 'scale'> {
+  const scale = lo > 0 && (inRatios || hi / lo >= 10) ? 'log' : 'linear';
+  return { steps: evenSteps(lo, hi, STEPS, here, scale), scale };
+}
+
 /**
  * Where the choice `p` is searched, or why it can't be. The range that the designer accepts comes
  * first. Without one, a choice that sets the length or the gm/ID of a transistor is searched over
@@ -186,12 +198,9 @@ export function placeFor(
   const hi = max ?? p.max;
   if (lo === undefined || hi === undefined || !(lo < hi)) return undefined;
   const current = p.unit === 'A';
-  const scale = lo > 0 && (current || hi / lo >= 10) ? 'log' : 'linear';
+  const { steps, scale } = placeBetween(lo, hi, here, current);
   return {
-    steps: {
-      ...evenSteps(lo, hi, STEPS, here, scale),
-      ...(current ? { current: true as const } : {}),
-    },
+    steps: { ...steps, ...(current ? { current: true as const } : {}) },
     scale,
     ends: [min === undefined ? 'sweep' : 'range', max === undefined ? 'sweep' : 'range'],
   };

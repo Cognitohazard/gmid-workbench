@@ -176,6 +176,8 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
+  /** The components that stand outside the circuit, by their names. */
+  readonly testbench?: readonly string[];
   /** For every transistor in the sheet and in its blocks (coveredBy). */
   readonly headroom?: LeastHeadroom;
   /** On a sheet from a file whose transistors have the sizes of a design point. */

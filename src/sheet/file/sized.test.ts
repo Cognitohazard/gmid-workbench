@@ -10,6 +10,7 @@ import type { FileSheet } from './form';
 import { readSheet } from './read';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { quantityText } from '../quantity';
+import { sizedDesign } from '../sized';
 import type { LinedSheet } from '../lines';
 import type { RangeEndReport, SheetDoc, SheetResult } from '../types';
 
@@ -181,6 +182,89 @@ describe('the parts of the hardware', () => {
   it('leave a result as it is where a longer expression reads it', () => {
     const [tt, ss] = file(rc('2*r', 'r', []));
     expect(ss.values.r).toBeGreaterThan(1.01 * tt.values.r);
+  });
+});
+
+describe('a load that moves over its range', () => {
+  /** The tail current is what the slew rate needs with the load. */
+  const loaded = (over: Partial<FileSheet> = {}): FileSheet =>
+    ota({
+      params: [
+        {
+          name: 'CL',
+          owner: 'spec',
+          value: 1e-12,
+          unit: 'F',
+          operatingRange: { min: 5e-13, max: 2e-12 },
+        },
+        { name: 'SR', owner: 'spec', value: 2e7, unit: 'V/s' },
+      ],
+      elements: [
+        { name: 'C1', kind: 'C', between: ['out', 'gnd'], value: '2*CL', testbench: true },
+        { name: 'C2', kind: 'C', between: ['out', 'x'], value: 'Cc' },
+        { name: 'C3', kind: 'C', between: ['x', 'gnd'], value: '0.1*CL' },
+      ],
+      equations: [
+        { name: 'I_tail', expr: 'SR*CL', unit: 'A' },
+        { name: 'Cc', expr: '0.3*CL', unit: 'F' },
+        { name: 'slew', expr: 'I_tail/CL', unit: 'V/s' },
+      ],
+      checks: [
+        { id: 'slew', kind: 'critical', lhs: 'slew', op: '>=', rhs: 'SR' },
+        { id: 'tail', kind: 'critical', lhs: 'M5.id', op: '>=', rhs: '0' },
+        { id: 'inside', kind: 'critical', lhs: 'Cc', op: '>=', rhs: '0' },
+      ],
+      ...over,
+    });
+  /** The left side of a check at each end of the range. */
+  const atEnds = ({ rangeEnds }: SheetResult, id: string): number[] =>
+    rangeEnds!.map((end) => end.checks.find((c) => c.id === id)!.lhsValue);
+  const expectNear = (is: readonly number[], to: readonly number[]): void =>
+    to.forEach((x, i) => expect(apart(is[i], x)).toBeLessThan(1e-4));
+
+  it('leaves the circuit the currents and the components of the design point', () => {
+    const { lines } = readSheet(loaded());
+    const [tt] = runs(lines!);
+    expectNear(atEnds(tt, 'inside'), [3e-13, 3e-13]);
+    expectNear(atEnds(tt, 'tail'), [2e-5, 2e-5]);
+    expectNear(atEnds(tt, 'slew'), [4e7, 1e7]);
+    expect(tt.verdict?.verdict).toBe('non-compliant');
+
+    const [load, ...inside] = sizedDesign(lines!, tt).doc.elements!.map((e) => e.value);
+    expect(load).toBe('2*CL');
+    expectNear(inside.map(Number), [3e-13, 1e-13]);
+  });
+
+  it('leaves them where the current is typed as a part of another one', () => {
+    const transistors = loaded().transistors!.map((t) =>
+      t.name === 'M5' ? { ...t, id: '2*I_half' } : t,
+    ) as FileSheet['transistors'];
+    const [tail, ...others] = loaded().equations!;
+    const equations = [
+      { name: 'I_half', expr: 'SR*CL/2', unit: 'A' },
+      { ...tail, expr: '2*I_half' },
+      ...others,
+    ];
+    const [tt] = file(loaded({ transistors, equations }));
+    expectNear(atEnds(tt, 'slew'), [4e7, 1e7]);
+  });
+
+  it('moves a current with the reference that it is a copy of', () => {
+    const f = loaded({
+      params: [
+        {
+          name: 'I_ref',
+          owner: 'spec',
+          value: 1e-5,
+          unit: 'A',
+          operatingRange: { min: 8e-6, max: 1.2e-5 },
+        },
+      ],
+      elements: [],
+      equations: [{ name: 'I_tail', expr: '2*I_ref', unit: 'A' }],
+      checks: [{ id: 'tail', kind: 'critical', lhs: 'M5.id', op: '>=', rhs: '0' }],
+    });
+    expectNear(atEnds(file(f)[0], 'tail'), [1.6e-5, 2.4e-5]);
   });
 });
 
