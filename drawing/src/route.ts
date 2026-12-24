@@ -33,6 +33,8 @@ export interface NameTag extends Dot {
 /** A supply or ground: a line over or under the parts, or a short bar at one terminal. */
 export interface Rail {
   readonly node: string;
+  /** Whether it is over the parts that it joins, or under them. */
+  readonly side: 'top' | 'bottom';
   readonly y: number;
   readonly x1: number;
   readonly x2: number;
@@ -81,7 +83,7 @@ export interface ToRoute {
 }
 
 /** What the longest line may cost before a name stands in its place. */
-const LONGEST = { byName: 60, port: 70, other: 400 } as const;
+const LONGEST = { byName: 60, port: 70, rail: 16, other: 400 } as const;
 /** The cost of each name in place of a line. */
 const NAME_COST = 40;
 /** What it costs to put an input on the right edge, or an output on the left one. */
@@ -123,9 +125,12 @@ export function route(input: ToRoute): Routed | undefined {
     for (const t of terminalsOf(p)) {
       const id = ids.get(t.node)!;
       b.pin[at(t.x, t.y)] = id;
-      if (t.gate || !isRail(t.node)) pins.set(id, [...(pins.get(id) ?? []), t]);
+      if (t.level || !isRail(t.node)) pins.set(id, [...(pins.get(id) ?? []), t]);
     }
   }
+  /** The points of the lines that go straight to a rail, where a gate is on the rail too. A line can join
+   *  the gate to them. */
+  const toRail = new Map<number, Set<number>>();
   railLines(true, supplies);
   railLines(false, grounds);
 
@@ -143,7 +148,7 @@ export function route(input: ToRoute): Routed | undefined {
     .map(([id, ps]) => ({
       id,
       rank: Number(byName.has(nodes[id])) * 2 + Number(ports.has(nodes[id])),
-      size: span(ps.map((p) => p.x)) + span(ps.map((p) => p.y)),
+      size: toRail.has(id) ? 0 : span(ps.map((p) => p.x)) + span(ps.map((p) => p.y)),
       toEdge: Math.min(...ps.map((p) => Math.min(p.x, width - 1 - p.x))),
     }))
     .sort((p, q) => p.rank - q.rank || p.size - q.size || p.toEdge - q.toEdge);
@@ -174,15 +179,17 @@ export function route(input: ToRoute): Routed | undefined {
   return drawn();
 
   /** The line over or under the parts for the rail with the most of them, and a bar of its own for each
-   *  other terminal: on another rail, or with something in its way. A supply is up. */
+   *  other terminal: on another rail, or with something in its way. A supply is up. A terminal without room
+   *  for a bar is joined to its rail as a gate is. */
   function railLines(up: boolean, these: ReadonlySet<string>): void {
-    const drops = parts.flatMap(terminalsOf).filter((t) => !t.gate && these.has(t.node));
+    const drops = parts.flatMap(terminalsOf).filter((t) => !t.level && these.has(t.node));
     const count = (w: string): number => drops.filter((d) => d.node === w).length;
     const [main] = [...these].sort((p, q) => count(q) - count(p));
     const edge = up ? 0 : height - 1;
     const step = up ? -1 : 1;
-    const reached: number[] = [];
-    for (const { node, x, y } of drops) {
+    const reached: Pin[] = [];
+    for (const pin of drops) {
+      const { node, x, y } = pin;
       const id = ids.get(node)!;
       const free = (to: number): boolean => {
         for (let j = y + step; j !== to + step; j += step)
@@ -193,23 +200,32 @@ export function route(input: ToRoute): Routed | undefined {
       const to = far ? edge : y + step;
       const bar = [x - 1, x, x + 1].map((i) => at(i, to));
       if (!far && bar.some((c) => b.blocked[c] || b.pin[c] || across[c] || down[c])) {
-        names.push({ node, x: x + left, y: y + top, at: 'right' });
+        pins.set(id, [...(pins.get(id) ?? []), pin]);
         continue;
       }
-      line(node, x, y, x, to);
       for (let j = y; j !== to + step; j += step) down[at(x, j)] = id;
-      if (far) reached.push(x);
+      if (far) reached.push(pin);
       else {
-        rail(node, to, x - 1, x + 1);
+        line(node, x, y, x, to);
+        rail(node, up, to, x - 1, x + 1);
         for (const c of bar) b.blocked[c] = 1;
       }
     }
     if (!reached.length) return;
-    rail(main, edge, Math.min(...reached) - 2, Math.max(...reached) + 2);
+    const id = ids.get(main)!;
+    const joined = new Set<number>();
+    for (const { x, y } of reached) {
+      if (!pins.has(id)) line(main, x, y, x, edge);
+      for (let j = y; j !== edge + step; j += step) joined.add(at(x, j));
+    }
+    if (pins.has(id)) toRail.set(id, joined);
+    const xs = reached.map((t) => t.x);
+    rail(main, up, edge, Math.min(...xs) - 2, Math.max(...xs) + 2);
     for (let x = 0; x < width; x++) b.blocked[at(x, edge)] = 1;
   }
-  function rail(node: string, y: number, x1: number, x2: number): void {
-    rails.push({ node, y: y + top, x1: x1 + left, x2: x2 + left });
+  function rail(node: string, up: boolean, y: number, x1: number, x2: number): void {
+    const side = up ? 'top' : 'bottom';
+    rails.push({ node, side, y: y + top, x1: x1 + left, x2: x2 + left });
   }
   function line(node: string, x1: number, y1: number, x2: number, y2: number): void {
     lines.push({ node, x1: x1 + left, y1: y1 + top, x2: x2 + left, y2: y2 + top });
@@ -220,6 +236,9 @@ export function route(input: ToRoute): Routed | undefined {
   function straight(id: number): void {
     const own: Group[] = [];
     groups.set(id, own);
+    const drop = toRail.get(id);
+    if (drop) own.push(new Set(drop));
+    for (const c of drop ?? []) down[c] = id;
     let above: Pin | undefined;
     for (const p of [...pins.get(id)!].sort((q, r) => q.x - r.x || q.y - r.y)) {
       const way: number[] = [];
@@ -251,7 +270,8 @@ export function route(input: ToRoute): Routed | undefined {
     const near = (g: Group): number =>
       Math.min(...[...g].map((c) => Math.abs(xOf[c] - x) + Math.abs(yOf[c] - y)));
     for (const g of rest.sort((p, q) => near(p) - near(q))) {
-      const limit = byName.has(node) ? LONGEST.byName : LONGEST.other;
+      const kind = isRail(node) ? 'rail' : byName.has(node) ? 'byName' : 'other';
+      const limit = LONGEST[kind];
       const ways = ps
         .map((p) => at(p.x, p.y))
         .filter((c) => g.has(c))
@@ -357,15 +377,23 @@ export function route(input: ToRoute): Routed | undefined {
     return false;
   }
 
-  /** Whether lines show the whole node. A gate on a rail shows the name of the rail. */
+  /** Whether a line joins a group to its rail. */
+  function onRail(id: number, g: Group): boolean {
+    const [drop] = toRail.get(id) ?? [];
+    return drop !== undefined && g.has(drop);
+  }
+  /** Whether lines show the whole node. A gate that no line joins to its rail shows the name of the
+   *  rail. */
   function whole(id: number): boolean {
+    const [first, ...more] = groups.get(id)!;
     const port = ports.has(nodes[id]) && !ends.has(id);
-    return groups.get(id)!.length === 1 && !port && !isRail(nodes[id]);
+    return !more.length && !port && (!isRail(nodes[id]) || onRail(id, first));
   }
   /** The groups that show the name of the node. The one at the edge has the name of the port. */
   function named(id: number): Group[] {
     const end = ends.get(id);
-    return whole(id) ? [] : groups.get(id)!.filter((g) => !end || !g.has(at(end.x, end.y)));
+    if (whole(id)) return [];
+    return groups.get(id)!.filter((g) => !(end && g.has(at(end.x, end.y))) && !onRail(id, g));
   }
   /** Which ways the lines of a node leave a point: right, left, down, up. */
   function arms(id: number, c: number): boolean[] {
@@ -378,11 +406,14 @@ export function route(input: ToRoute): Routed | undefined {
     const own = groups.get(id)!;
     const end = ends.get(id);
     // Each group of terminals that no line joins to the others costs a name, also where the port has it.
-    const apart = own.filter((g) => pins.get(id)!.some((p) => g.has(at(p.x, p.y))));
+    const apart = own.filter(
+      (g) => !onRail(id, g) && pins.get(id)!.some((p) => g.has(at(p.x, p.y))),
+    );
     let cost = whole(id) ? 0 : NAME_COST * apart.length;
     if (end && (end.side === 'left') !== ports.get(end.node)!.input) cost += OTHER_EDGE;
     for (const g of own)
       for (const c of g) {
+        if (toRail.get(id)?.has(c)) continue;
         const ways = arms(id, c);
         const [level, upright] = [ways[0] || ways[1], ways[2] || ways[3]];
         cost += ways.filter(Boolean).length / 2;

@@ -4,8 +4,10 @@
 // crossing joins nothing. A test compares what it reads with the circuit. Pure; zero DOM.
 
 import type { Drawing } from '.';
-import { GROUND, type Circuit } from './parts';
-import { LETTER, REACH, nameBox, terminalsOf, type PlacedPart } from './symbols';
+import { grouped } from './matched';
+import { GROUND, terminalsIn, type Circuit, type Part } from './parts';
+import type { Rail } from './route';
+import { LETTER, bodyText, extentOf, nameBox, terminalsOf, type PlacedPart } from './symbols';
 
 /** The terminals that one node joins, such as `M1.d`, and the names that the drawing shows on it. The two
  *  ends of a resistor or a capacitor have one name, because its symbol does not tell them apart. */
@@ -33,15 +35,22 @@ const segmentsOf = (d: Drawing): Segment[] => [
   ...d.rails.map((r) => ({ x1: r.x1, y1: r.y, x2: r.x2, y2: r.y })),
 ];
 
+/** Whether the symbol of a part leaves its two ends alike. The symbol of a transistor of an unknown type
+ *  has no arrow. */
+const isAlike = (kind: Part['kind']): boolean => /^(R|L|C|mos|bipolar)$/.test(kind);
+
 /** What each terminal of a part is called, from what its symbol shows: the upper one, the lower one and
- *  the gate. */
-function terminalNames({ part }: PlacedPart): string[] {
+ *  the gate. A box shows the names itself. */
+function terminalNames({ part, shape }: PlacedPart): string[] {
   const { name, kind } = part;
+  if (shape) return shape.pins.map((p) => `${name}.${p.name}`);
+  if (isAlike(kind)) return [name, name, `${name}.${kind === 'mos' ? 'g' : 'b'}`];
   if (kind === 'n') return [`${name}.d`, `${name}.s`, `${name}.g`];
   if (kind === 'p') return [`${name}.s`, `${name}.d`, `${name}.g`];
-  if (kind === 'I' || part.plus === part.upper) return [`${name}.1`, `${name}.2`];
-  if (kind === 'V') return [`${name}.2`, `${name}.1`];
-  return [name, name];
+  if (kind === 'npn') return [`${name}.c`, `${name}.e`, `${name}.b`];
+  if (kind === 'pnp') return [`${name}.e`, `${name}.c`, `${name}.b`];
+  const up = kind === 'I' || part.first === part.upper;
+  return up ? [`${name}.1`, `${name}.2`] : [`${name}.2`, `${name}.1`];
 }
 
 /** The nodes that a drawing shows. */
@@ -99,6 +108,9 @@ const inOrder = (nodes: readonly ReadNode[]): ReadNode[] =>
     .map(({ terminals, names }) => ({ terminals: [...terminals].sort(), names }))
     .sort((a, b) => (a.terminals.join() < b.terminals.join() ? -1 : 1));
 
+/** The terminal of a transistor that has no line: its body or its substrate. */
+const substrateOf = (p: Part): string | undefined => ('g' in p ? 'b' : 'c' in p ? 's' : undefined);
+
 /** The nodes of a circuit in the same form, each with its name. */
 function nodesOf({ parts }: Circuit): ReadNode[] {
   const at = new Map<string, string[]>();
@@ -106,12 +118,19 @@ function nodesOf({ parts }: Circuit): ReadNode[] {
     at.set(node, [...(at.get(node) ?? []), terminal]);
   };
   for (const p of parts)
-    if ('between' in p) {
-      const alike = p.kind === 'R' || p.kind === 'C';
-      p.between.forEach((w, i) => put(w, alike ? p.name : `${p.name}.${i + 1}`));
-    } else for (const t of ['d', 'g', 's'] as const) put(p[t], `${p.name}.${t}`);
+    for (const [t, node] of terminalsIn(p)) {
+      if (t === substrateOf(p)) continue;
+      const alike = isAlike(p.kind) && t !== ('g' in p ? 'g' : 'b');
+      put(node, alike ? p.name : `${p.name}.${t}`);
+    }
   return inOrder([...at].map(([node, terminals]) => ({ terminals, names: [node] })));
 }
+
+/** How far from the middle of a part no line may come, to the sides and up and down. */
+const clearOf = (p: PlacedPart): readonly [number, number] => {
+  const [w, h] = extentOf(p);
+  return p.shape ? [w, h] : p.turned ? [w, 1] : [1, h];
+};
 
 /** What a reader could take wrongly or not see, one line for each place. */
 function unclear(d: Drawing): string[] {
@@ -129,8 +148,9 @@ function unclear(d: Drawing): string[] {
       if (through && !d.dots.some((p) => p.x === x && p.y === y)) out.push(`no dot at ${x} ${y}`);
       if (!shown(x, y)) out.push(`line outside at ${x} ${y}`);
     }
-    for (const { part, x, y, turned } of d.parts) {
-      const [w, h] = turned ? [REACH, 1] : [1, REACH];
+    for (const p of d.parts) {
+      const { part, x, y } = p;
+      const [w, h] = clearOf(p);
       const inside =
         Math.max(s.x1, s.x2) > x - w &&
         Math.min(s.x1, s.x2) < x + w &&
@@ -153,14 +173,16 @@ function unclear(d: Drawing): string[] {
     if (p.x !== (p.side === 'left' ? d.left : right)) out.push(`port ${p.node} not at the edge`);
   d.parts.forEach((a, i) => {
     if (!shown(a.x, a.y)) out.push(`${a.part.name} outside`);
-    for (const b of d.parts.slice(i + 1))
-      if (Math.abs(a.x - b.x) < 2 * REACH && Math.abs(a.y - b.y) < 2 * REACH)
+    for (const b of d.parts.slice(i + 1)) {
+      const [[aw, ah], [bw, bh]] = [extentOf(a), extentOf(b)];
+      if (Math.abs(a.x - b.x) < aw + bw && Math.abs(a.y - b.y) < ah + bh)
         out.push(`${a.part.name} on ${b.part.name}`);
+    }
   });
   return out;
 }
 
-interface Box {
+interface Area {
   readonly name: string;
   readonly x1: number;
   readonly x2: number;
@@ -175,29 +197,36 @@ export function touching(d: Drawing): string[] {
     ...d.names,
     // The name of a port reads inwards from its edge, over its line.
     ...d.ports.map((p) => ({ ...p, at: p.side === 'left' ? 'over' : 'before' })),
-  ].map(({ node, x, y, at }): Box => {
+  ].map(({ node, x, y, at }): Area => {
     const long = node.length * LETTER;
     if (at === 'over') return { name: node, x1: x, x2: x + long, y1: y - 1.5, y2: y - 0.5 };
     if (at === 'before') return { name: node, x1: x - long, x2: x, y1: y - 1.5, y2: y - 0.5 };
     const x1 = at === 'right' ? x + 0.5 : x - 0.5 - long;
     return { name: node, x1, x2: x1 + long, y1: y - 0.5, y2: y + 0.5 };
   });
-  const names = d.parts.map((p): Box => {
+  const names = d.parts.flatMap((p): Area[] => {
+    // The name of a box stands inside it.
+    if (p.shape) return [];
     const { x1, x2 } = nameBox(p);
     const y = p.turned ? p.y - 2 : p.y;
-    return { name: p.part.name, x1, x2, y1: y - 0.5, y2: y + 0.5 };
+    const half = bodyText(p.part) ? 1.2 : 0.5;
+    return [{ name: p.part.name, x1, x2, y1: y - half, y2: y + half }];
   });
-  const bodies = d.parts.map(({ part, x, y, side, turned }): Box => {
-    const { name, gate } = part;
+  const bodies = d.parts.map(({ part, x, y, side, turned, shape }): Area => {
+    const name = `the body of ${part.name}`;
+    if (shape) {
+      const { w, h } = shape;
+      return { name, x1: x - w, x2: x + w, y1: y - h, y2: y + h };
+    }
     const [x1, x2] =
-      turned || gate === undefined ? [x - 1, x + 1] : side === 1 ? [x, x + 1.5] : [x - 1.5, x];
-    return { name: `the body of ${name}`, x1, x2, y1: y - 1, y2: y + 1 };
+      turned || part.gate === undefined ? [x - 1, x + 1] : side === 1 ? [x, x + 1.5] : [x - 1.5, x];
+    return { name, x1, x2, y1: y - 1, y2: y + 1 };
   });
-  const lines = d.lines.map((l): Box => {
+  const lines = d.lines.map((l): Area => {
     const [x1, x2] = [Math.min(l.x1, l.x2), Math.max(l.x1, l.x2)];
     return { name: l.node, x1, x2, y1: Math.min(l.y1, l.y2), y2: Math.max(l.y1, l.y2) };
   });
-  const over = (a: Box, b: Box): boolean =>
+  const over = (a: Area, b: Area): boolean =>
     a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
   const all = [...nodes, ...names];
   return all.flatMap((a, i) => {
@@ -208,37 +237,55 @@ export function touching(d: Drawing): string[] {
   });
 }
 
-/** The body node of each transistor: what the drawing says, or ground and the supply where it says
- *  nothing. */
-function bodiesOf(d: Drawing): Map<string, string> {
-  const supply = d.rails.map((r) => r.node).find((w) => w !== GROUND);
+/** The nodes that the drawing lets a reader take for the body of each transistor: the one that it states.
+ *  Where it states none, the body is at the only ground, or at the only supply for a p-channel
+ *  transistor. A drawing without a rail for ground has it at `gnd`. */
+function bodiesOf(d: Drawing): Map<string, readonly string[]> {
+  const only = (side: Rail['side'], none: string[]): string[] => {
+    const nodes = [...new Set(d.rails.filter((r) => r.side === side).map((r) => r.node))];
+    return nodes.length === 1 ? nodes : nodes.length ? [] : none;
+  };
+  const [supply, ground] = [only('top', []), only('bottom', [GROUND])];
   return new Map(
-    d.parts.flatMap(({ part }) =>
-      part.kind === 'n' || part.kind === 'p'
-        ? [[part.name, part.body ?? (part.kind === 'n' ? GROUND : (supply ?? ''))]]
-        : [],
-    ),
+    d.parts.flatMap(({ part }) => {
+      if (!('gate' in part)) return [];
+      const usual =
+        part.kind === 'p' ? supply : part.kind === 'mos' ? [...ground, ...supply] : ground;
+      return [[part.name, part.body === undefined ? usual : [part.body]]];
+    }),
   );
 }
 
 /** What a drawing shows in another way than its circuit has it, and what a reader could take wrongly. It
  *  is empty for each drawing. */
 export function faultsOf(d: Drawing, circuit: Circuit): string[] {
-  const own = new Map(nodesOf(circuit).map(({ terminals, names }) => [terminals.join(), names[0]]));
-  const read = new Map(readBack(d).map(({ terminals, names }) => [terminals.join(), names]));
+  // Two nodes can have the same terminals, because the two ends of a resistor have one name.
+  const byTerminals = (nodes: readonly ReadNode[]): Map<string, ReadNode[]> =>
+    grouped(nodes, ({ terminals }) => terminals.join());
+  const nodes = nodesOf(circuit);
+  const [own, read] = [byTerminals(nodes), byTerminals(readBack(d))];
+  const namesAt = (of: Map<string, ReadNode[]>, ts: string): string[] =>
+    (of.get(ts) ?? []).flatMap((n) => n.names);
+  const missing = (ts: string): number => own.get(ts)!.length - (read.get(ts)?.length ?? 0);
   const ends = new Set([...d.ports, ...d.rails].map((e) => e.node));
-  const used = new Set(own.values());
+  const used = new Set(nodes.flatMap((n) => n.names));
   const bodies = bodiesOf(d);
   return [
-    ...[...own].filter(([ts]) => !read.has(ts)).map(([ts, node]) => `${node} does not join ${ts}`),
+    ...[...own.keys()]
+      .filter((ts) => missing(ts) > 0)
+      .map((ts) => `${namesAt(own, ts).join(' or ')} does not join ${ts}`),
     ...[...read.keys()].filter((ts) => !own.has(ts)).map((ts) => `${ts} are joined`),
-    ...[...read].flatMap(([ts, names]) =>
-      names.filter((w) => own.has(ts) && w !== own.get(ts)).map((w) => `${w} stands at ${ts}`),
+    ...[...read.keys()].flatMap((ts) =>
+      namesAt(read, ts)
+        .filter((w) => own.has(ts) && !namesAt(own, ts).includes(w))
+        .map((w) => `${w} stands at ${ts}`),
     ),
     ...circuit.ports.filter((w) => used.has(w) && !ends.has(w)).map((w) => `no port ${w}`),
-    ...circuit.parts.flatMap((p) =>
-      'b' in p && bodies.get(p.name) !== p.b ? [`the body of ${p.name} is not at ${p.b}`] : [],
-    ),
+    ...circuit.parts.flatMap((p) => {
+      const at = terminalsIn(p).find(([t]) => t === substrateOf(p))?.[1];
+      const right = at === undefined || bodies.get(p.name)?.includes(at);
+      return right ? [] : [`the body of ${p.name} is not at ${at}`];
+    }),
     ...unclear(d),
   ];
 }

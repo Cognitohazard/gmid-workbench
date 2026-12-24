@@ -9,7 +9,7 @@ It is pure TypeScript with no dependency. Bundle it with your program, for examp
 A circuit is plain data, so you can also send it as JSON:
 
 ```ts
-import { drawCircuit } from '@gmid/circuit-drawing';
+import { drawCircuit, svgOf } from '@gmid/circuit-drawing';
 
 const drawing = drawCircuit({
   parts: [
@@ -18,14 +18,17 @@ const drawing = drawCircuit({
   ],
   ports: ['vdd', 'in', 'out'],
 });
+const picture = svgOf(drawing);
 ```
 
-- A transistor has the kind `n` or `p`, and its drain, gate, source and body nodes.
-- A resistor `R`, a capacitor `C`, a current source `I` and a voltage source `V` stand between two nodes, in the order of a SPICE line.
+- A MOS transistor has the kind `n` or `p`, and its nodes `d`, `g`, `s` and `b`. Where you don't know the channel type, the kind is `mos`, and its symbol has no arrow.
+- A bipolar transistor has the kind `npn`, `pnp` or `bipolar`, its nodes `c`, `b` and `e`, and its substrate `s` where you want to state it.
+- A resistor `R`, an inductor `L`, a capacitor `C`, a diode `D`, a current source `I` and a voltage source `V` stand between two nodes, in the order of a SPICE line.
+- Any other part has the kind `box`. It has a list of `terminals`, each with its `name` and its `node`, and an optional `text` under the name of the part. A terminal can also have a `side`: `left`, `right`, `top` or `bottom`.
 - The ports are the nodes that something outside connects to.
 - The reference node has the name `gnd`.
 
-Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror.
+Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
 
 ## Output
 
@@ -33,7 +36,7 @@ All places are whole steps of the grid, and `y` grows downwards.
 
 | Field | Content |
 |---|---|
-| `parts` | Each part with the middle of its symbol, and the side of its gate. A part with `turned` lies down. |
+| `parts` | Each part with the middle of its symbol, and the side of its gate. A part with `turned` lies down. A box has a `shape`, with its size and the places of its terminals. |
 | `lines` | The straight pieces of each node |
 | `dots` | The points where lines of one node join |
 | `crossings` | The points where two nodes cross without a connection. You can draw a jump there. |
@@ -43,6 +46,8 @@ All places are whole steps of the grid, and `y` grows downwards.
 | `left`, `top`, `width`, `height` | The edges of the drawing |
 | `cost` | How hard the lines are to read: their length, corners and crossings, and each name in place of a line |
 | `tight` | The points where a name still has too little room |
+
+`svgOf` gives the drawing as SVG text. It takes the colour of the text around it, so it fits a light or a dark page. Each part is a group with the name of the part in `data-part`. To draw the symbols yourself, use `SHAPES`, which has each of them as SVG path data, and `transformOf`, which brings one to its place.
 
 You can keep parts and ports at places of your own. Give them as the second argument, and the other parts keep their usual places:
 

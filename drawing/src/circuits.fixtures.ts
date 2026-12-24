@@ -1,25 +1,42 @@
 // Circuits for the tests of the drawing, each written as a SPICE netlist is. Outside the vitest glob, and
 // not exported from the package.
 
-import type { Circuit, Part } from './parts';
+import type { Circuit, Component, Part, Side } from './parts';
 
 export interface TestCircuit {
   readonly parts: Record<string, string>;
   readonly ports: readonly string[];
 }
 
-/** A circuit from one entry for each part. A transistor is its channel type and its drain, gate, source
- *  and body nodes, such as `n out in gnd gnd`. A component is its kind and its two nodes, such as
- *  `R vdd out`. */
+/** A circuit from one entry for each part: its kind and its nodes in the order of a SPICE line, such as
+ *  `n out in gnd gnd`, `npn out in gnd` or `R vdd out`. A box is its text and its nodes, such as
+ *  `box opamp inp inn out`. Its terminals have numbers, unless a node has the form `node:name:side`. */
 export const circuitOf = (
   parts: Record<string, string>,
   ports: readonly string[] = [],
 ): Circuit => ({
   parts: Object.entries(parts).map(([name, entry]): Part => {
-    const [kind, a, z, s, b] = entry.split(' ');
-    return kind === 'n' || kind === 'p'
-      ? { name, kind, d: a, g: z, s, b }
-      : { name, kind: kind as 'R' | 'C' | 'I' | 'V', between: [a, z] };
+    const [kind, ...nodes] = entry.split(' ');
+    const [a, z, s, b] = nodes;
+    switch (kind) {
+      case 'n':
+      case 'p':
+      case 'mos':
+        return { name, kind, d: a, g: z, s, b };
+      case 'npn':
+      case 'pnp':
+      case 'bipolar':
+        return { name, kind, c: a, b: z, e: s, ...(b === undefined ? {} : { s: b }) };
+      case 'box': {
+        const terminals = nodes.slice(1).map((t, i) => {
+          const [node, own = String(i + 1), side] = t.split(':');
+          return { name: own, node, ...(side ? { side: side as Side } : {}) };
+        });
+        return { name, kind, text: a, terminals };
+      }
+      default:
+        return { name, kind: kind as Component['kind'], between: [a, z] };
+    }
   }),
   ports,
 });
@@ -157,5 +174,78 @@ export const CIRCUITS: Record<string, TestCircuit> = {
   'one transistor with a separate body': {
     ports: ['out', 'in', 's', 'well'],
     parts: { M1: 'p out in s well' },
+  },
+  'a bandgap with an amplifier that is not known, and a switch of an unknown type': {
+    ports: ['vdd', 'en', 'por', 'vref'],
+    parts: {
+      M1: 'p x vg vdd vdd',
+      M2: 'p y vg vdd vdd',
+      M3: 'p vref vg vdd vdd',
+      MPD: 'mos vg en vdd vdd',
+      MS: 'n vg por gnd gnd',
+      XA: 'box opamp1 x y vg vdd gnd',
+      R1: 'R y z',
+      R2: 'R vref q',
+      Q1: 'pnp gnd gnd x',
+      Q2: 'pnp gnd gnd z',
+      Q3: 'pnp gnd gnd q',
+    },
+  },
+  'an input with protection diodes, and two decoupling capacitors': {
+    ports: ['vdd', 'pad', 'out'],
+    parts: {
+      D1: 'D gnd pad',
+      D2: 'D pad vdd',
+      R1: 'R pad g',
+      M1: 'n out g gnd gnd',
+      M2: 'p out g vdd vdd',
+      MC1: 'n gnd vdd gnd gnd',
+      MC2: 'p vdd gnd vdd vdd',
+    },
+  },
+  'a bipolar differential pair': {
+    ports: ['vcc', 'inp', 'inn', 'out', 'ib', 'sub'],
+    parts: {
+      Q1: 'npn a inp t sub',
+      Q2: 'npn out inn t sub',
+      Q3: 'npn t ib gnd',
+      Q4: 'npn ib ib gnd',
+      Q5: 'pnp a a vcc',
+      Q6: 'pnp out a vcc',
+      Q7: 'bipolar vcc out e',
+      RE: 'R e gnd',
+    },
+  },
+  'an oscillator with two inductors': {
+    ports: ['vdd', 'outp', 'outn', 'ib'],
+    parts: {
+      L1: 'L vdd outp',
+      L2: 'L vdd outn',
+      C1: 'C outp outn',
+      M1: 'n outp outn t gnd',
+      M2: 'n outn outp t gnd',
+      M3: 'n t ib gnd gnd',
+      M4: 'n ib ib gnd gnd',
+    },
+  },
+  'two blocks whose ports have a side': {
+    ports: ['vdd', 'inp', 'inn', 'ib', 'vout'],
+    parts: {
+      ota: 'box first_stage inp:INP:left inn:INN:left a:OUT:right vdd:VDD:top ib:IB:left gnd:GND:bottom',
+      drv: 'box class_AB a:IN:left vout:OUT:right vdd:VDD:top gnd:GND:bottom',
+      CC: 'C a vout',
+      R1: 'R vout gnd',
+    },
+  },
+  'a box with twelve terminals, and boxes with two': {
+    ports: ['vdd', 'in', 'out', 'ck'],
+    parts: {
+      XC: 'box chopper in ck a b c d e f g out vdd gnd',
+      M1: 'n a b gnd gnd',
+      M2: 'p c b vdd vdd',
+      XR: 'box rpoly vdd d',
+      XF: 'box rpoly e f',
+      C1: 'C g gnd',
+    },
   },
 };

@@ -17,9 +17,10 @@ const flatOfSheet = (doc: SheetDoc): FlatCircuit =>
 
 /** The parts of a plain list, each as a line with its kind and its nodes. */
 const listed = ({ parts }: CircuitOfSheet): string[] =>
-  parts.map((p) =>
-    [p.name, p.kind, ...('between' in p ? p.between : [p.d, p.g, p.s, p.b])].join(' '),
-  );
+  parts.map((p) => {
+    const nodes = 'between' in p ? p.between : 'g' in p ? [p.d, p.g, p.s, p.b] : [];
+    return [p.name, p.kind, ...nodes].join(' ');
+  });
 /** The same lines, from the flat circuit. */
 const stated = ({ devices, elements }: FlatCircuit): string[] => [
   ...devices.flatMap(({ name, line, wires }) =>
@@ -91,13 +92,13 @@ describe('the plain list', () => {
     expect(circuit.undrawn).toEqual([]);
   });
 
-  it('leaves out a transistor whose table states no channel type, and says so', () => {
+  it('has a transistor whose table states no channel type, without a type', () => {
     const devices = flat.devices.map((d) =>
       d.name === 'load' ? { ...d, line: { ...d.line, polarity: undefined } } : d,
     );
     const circuit = circuitOfSheet({ ...flat, devices, sheets: [{ ...sheet, open: [] }] });
-    expect(circuit.parts.map((p) => p.name)).toEqual(['pair[0]', 'pair[1]', 'I1', 'V1', 'C1']);
-    expect(circuit.undrawn).toEqual(['load']);
+    expect(listed(circuit)).toContain('load mos out x vdd vdd');
+    expect(circuit.undrawn).toEqual([]);
   });
 });
 

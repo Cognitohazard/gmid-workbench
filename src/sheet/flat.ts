@@ -327,24 +327,17 @@ export function gateNodesOf(levels: Iterable<Level>, device: string): string[] |
 
 /** A flat circuit as the plain list that a drawing is made from. */
 export interface CircuitOfSheet extends Circuit {
-  /** The transistors that are not in the list, because they name too few nodes or their table states no
-   *  channel type. */
+  /** The transistors that are not in the list, because they name too few nodes. */
   readonly undrawn: readonly string[];
 }
 
 export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
   const { sheets, devices, elements, levels, unwired, halfWired } = flat;
   const parts: Part[] = [];
-  const undrawn = [...unwired, ...halfWired];
-  for (const device of devices) {
-    const { name, line, wires } = device;
-    const kind = line.polarity;
-    if (kind === undefined) undrawn.push(name);
-    else
-      wires.forEach(({ d, g, s, b }, i) =>
-        parts.push({ name: placedName(device, i), kind, d, g, s, b }),
-      );
-  }
+  for (const device of devices)
+    device.wires.forEach(({ d, g, s, b }, i) =>
+      parts.push({ name: placedName(device, i), kind: device.line.polarity ?? 'mos', d, g, s, b }),
+    );
   for (const { sheet, element, from, to } of elements)
     parts.push({
       name: childPath(sheet.inst, element.name),
@@ -355,6 +348,6 @@ export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
   return {
     parts,
     ports: [...portsOf(sheets[0]), ...open, ...levels.map((l) => l.wire)],
-    undrawn,
+    undrawn: [...unwired, ...halfWired],
   };
 }

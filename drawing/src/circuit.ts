@@ -3,17 +3,32 @@
 // reads no value and gives no place. Pure; zero DOM.
 
 import { branchesOf, type Branch, type SeriesPart } from './branches';
-import { GROUND, currentInto, idleResistors, isSupply, type Circuit, type Part } from './parts';
+import {
+  GROUND,
+  currentInto,
+  idleResistors,
+  isSupply,
+  terminalsIn,
+  type Box,
+  type Circuit,
+  type Part,
+  type Side,
+} from './parts';
 
-/** A part of a drawing. Current passes it from `upper` to `lower`, so `upper` is drawn above. */
+/** A part of a drawing that stands between two nodes. Current passes it from `upper` to `lower`, so
+ *  `upper` is drawn above. */
 export interface DrawnPart extends SeriesPart {
-  readonly kind: 'n' | 'p' | 'R' | 'C' | 'I' | 'V';
+  readonly kind: Part['kind'];
+  /** The node of the gate of a MOS transistor, or of the base of a bipolar one. */
   readonly gate?: string;
-  /** The positive node of a voltage source, which can be the upper or the lower one. */
-  readonly plus?: string;
-  /** The node of its body, where the drawing has to say it: it is neither ground under an n-channel
-   *  transistor nor the only supply over a p-channel one. */
+  /** The node of the first terminal, which can be the upper or the lower one, where the symbol tells the
+   *  two apart: the positive end of a voltage source, the anode of a diode, the first node of a box. */
+  readonly first?: string;
+  /** The node of its body or its substrate, where the drawing has to say it: it is neither ground nor the
+   *  only supply over a p-channel transistor. */
   readonly body?: string;
+  /** Present on a box with two nodes. */
+  readonly box?: Box;
 }
 
 /** Parts under one another. */
@@ -31,6 +46,8 @@ export interface CircuitToDraw {
   /** Parts in series that carry no direct current and touch no rail, such as a compensation capacitor
    *  with its resistor. They are drawn lying down, between two columns. */
   readonly bridges: readonly (readonly DrawnPart[])[];
+  /** The boxes that stand beside the columns, because no two of their nodes are known to be its ends. */
+  readonly boxes: readonly Box[];
   readonly supplies: ReadonlySet<string>;
   readonly grounds: ReadonlySet<string>;
   /** The ports of the circuit that a part is on, without the supplies and ground. */
@@ -39,7 +56,11 @@ export interface CircuitToDraw {
 
 export const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
 
-export const isTransistor = (p: DrawnPart): boolean => p.kind === 'n' || p.kind === 'p';
+export const isTransistor = (p: DrawnPart): boolean => p.gate !== undefined;
+
+/** The node of the drain or the collector of a transistor whose type is known. */
+const drainOf = ({ kind, upper, lower }: DrawnPart): string =>
+  kind === 'p' || kind === 'pnp' ? lower : upper;
 
 /** The channel type or kind that parts must share to stand side by side over or under one part. */
 const alike = (parts: readonly DrawnPart[]): boolean =>
@@ -91,8 +112,9 @@ function stateDirections(
 
 /**
  * The nodes that something outside holds and that current only leaves (`starts`), or only enters. Such a
- * node is a rail where bodies and no drains are on it, or where a component joins it to the circuit. An
- * output has only drains, or a component from there to one of the rails `known`.
+ * node is a rail where bodies and no drains are on it, or where a component, an emitter, or a transistor
+ * of an unknown type with its body there joins it to the circuit. An output has only drains, or a
+ * component from there to one of the rails `known`.
  */
 function railsOf(
   starts: boolean,
@@ -109,8 +131,11 @@ function railsOf(
   const gates = new Set(stated.flatMap((b) => b.parts.map((p) => p.gate)));
   return [...outside].filter((w) => {
     const here = stated.filter((b) => ends(b)[0] === w);
-    const joined = here.some(
-      (b) => !isTransistor(near(b)) && !(known.has(ends(b)[1]) && !b.parts.some(isTransistor)),
+    const joined = here.some((b) =>
+      isTransistor(near(b))
+        ? near(b).kind === (starts ? 'pnp' : 'npn') ||
+          (near(b).kind === 'mos' && near(b).body === w)
+        : !(known.has(ends(b)[1]) && !b.parts.some(isTransistor)),
     );
     return (
       here.length > 0 &&
@@ -184,6 +209,7 @@ function columnsOf(runs: readonly Run[], isRail: (node: string) => boolean): Own
 function markBias(
   columns: readonly OwnColumn[],
   bridges: readonly Run[],
+  boxed: ReadonlySet<string>,
   isRail: (node: string) => boolean,
   outputs: ReadonlySet<string>,
 ): void {
@@ -192,7 +218,7 @@ function markBias(
     const outer = [...columns.filter((x) => x !== c).flatMap((x) => x.parts), ...bridges.flat()];
     return (
       c.parts.every((p) => p.kind === 'C') ||
-      [...own].some((w) => outputs.has(w)) ||
+      [...own].some((w) => outputs.has(w) || boxed.has(w)) ||
       outer.some((p) => p.kind !== 'C' && (own.has(p.upper) || own.has(p.lower)))
     );
   };
@@ -214,30 +240,45 @@ function markBias(
  *  on one node. */
 const currentPart = (p: Part): DrawnPart => {
   const { name, kind } = p;
-  if ('between' in p) {
-    const [upper, lower] = p.between;
+  if ('between' in p || 'terminals' in p) {
+    const [upper, lower] = terminalsIn(p).map(([, node]) => node);
     return {
       name,
       kind,
       upper,
       lower,
       either: kind !== 'I',
-      ...(kind === 'V' ? { plus: upper } : {}),
+      ...(/^(V|D|box)$/.test(kind) ? { first: upper } : {}),
+      ...('terminals' in p ? { box: p } : {}),
     };
   }
-  const [upper, lower] = currentInto(p.kind, 'd') === -1 ? [p.d, p.s] : [p.s, p.d];
-  return { name, kind, upper, lower, either: false, gate: p.g, body: p.b };
+  if ('g' in p) {
+    const known = p.kind === 'mos' ? undefined : p.kind;
+    const [upper, lower] = currentInto(known, 'd') === -1 ? [p.d, p.s] : [p.s, p.d];
+    return { name, kind, upper, lower, either: !known, gate: p.g, body: p.b };
+  }
+  const [upper, lower] = kind === 'pnp' ? [p.e, p.c] : [p.c, p.e];
+  const body = p.s === undefined ? {} : { body: p.s };
+  return { name, kind, upper, lower, either: kind === 'bipolar', gate: p.b, ...body };
 };
 
+/** Whether a part is a box that stands beside the columns. A box with two nodes stands in a column, unless
+ *  the caller gives them a side. */
+const isBeside = (p: Part): p is Box =>
+  p.kind === 'box' && (p.terminals.length !== 2 || p.terminals.some((t) => t.side !== undefined));
+
 /** The parts that direct current passes, and those that it doesn't: the capacitors, and the resistors in
- *  series with one. */
+ *  series with one. The boxes beside the columns are in neither, because nothing is known of their
+ *  currents. */
 export function partsIn({ parts, ports }: Circuit): { passed: DrawnPart[]; idle: DrawnPart[] } {
   const components = parts.filter((p) => 'between' in p);
-  const joined = parts.flatMap((p) => ('g' in p ? [p.d, p.g, p.s, p.b] : []));
+  const joined = parts.flatMap((p) =>
+    'between' in p ? [] : terminalsIn(p).map(([, node]) => node),
+  );
   const resistors = idleResistors(components, new Set([GROUND, ...ports, ...joined]));
   const isIdle = (p: Part): boolean => 'between' in p && (p.kind === 'C' || resistors.has(p));
   return {
-    passed: parts.filter((p) => !isIdle(p)).map(currentPart),
+    passed: parts.filter((p) => !isIdle(p) && !isBeside(p)).map(currentPart),
     idle: parts.filter(isIdle).map((p) => ({ ...currentPart(p), either: true })),
   };
 }
@@ -245,36 +286,58 @@ export function partsIn({ parts, ports }: Circuit): { passed: DrawnPart[]; idle:
 export function circuitToDraw(circuit: Circuit): CircuitToDraw {
   const outside = new Set(circuit.ports.filter((w) => w !== GROUND));
   const { passed: parts, idle } = partsIn(circuit);
-  const transistors = circuit.parts.filter((p) => 'g' in p);
-  const gates = new Set(transistors.map((p) => p.g));
-  const on = transistors.map((p) => ({ polarity: p.kind, nodes: p }));
+  const boxes = circuit.parts.filter(isBeside);
+  const boxed = new Set(boxes.flatMap((p) => p.terminals.map((t) => t.node)));
+  const gates = new Set(parts.flatMap((p) => p.gate ?? []));
+  const on = circuit.parts.flatMap((p) =>
+    p.kind === 'n' || p.kind === 'p' ? [{ polarity: p.kind, nodes: p }] : [],
+  );
 
-  const ends = new Set([...outside, GROUND]);
+  const ends = new Set([...outside, GROUND, ...boxed]);
   const held = (w: string): boolean => isSupply(w, on);
   const branches = stateDirections(branchesOf(parts, ends), ends, held);
   const stated = branches.filter(tells);
-  const supplies = new Set(railsOf(true, stated, outside, new Set([GROUND]), held));
+  /** The nodes that a box takes in at the side that the caller gives. */
+  const taken = (side: Side): string[] =>
+    boxes.flatMap((p) => p.terminals.flatMap((t) => (t.side === side ? [t.node] : [])));
+  // A signal can come in at the top of a box too. It is then also at a gate, at a drain, or at the left
+  // or right of a box.
+  const signals = new Set([
+    ...taken('left'),
+    ...taken('right'),
+    ...parts.filter(isTransistor).flatMap((p) => [p.gate, drainOf(p)]),
+  ]);
+  const railsAt = (side: Side): string[] =>
+    taken(side).filter((w) => outside.has(w) && !signals.has(w));
+  const up = railsAt('top');
+  const supplies = new Set([...railsOf(true, stated, outside, new Set([GROUND]), held), ...up]);
   const rails = new Set([GROUND, ...supplies]);
-  const grounds = new Set([GROUND, ...railsOf(false, stated, outside, rails, held)]);
+  const down = railsAt('bottom').filter((w) => !supplies.has(w));
+  const grounds = new Set([GROUND, ...railsOf(false, stated, outside, rails, held), ...down]);
   const isRail = (w: string): boolean => supplies.has(w) || grounds.has(w);
+  // A body on the only supply or the only ground of the circuit needs no word.
+  const used = new Set(circuit.parts.flatMap((p) => terminalsIn(p).map(([, w]) => w)));
+  const only = (of: ReadonlySet<string>): string | undefined => {
+    const [first, ...more] = [...of].filter((w) => used.has(w));
+    return more.length ? undefined : first;
+  };
+  const [top, bottom] = [only(supplies), only(grounds)];
   const shown = (p: DrawnPart): DrawnPart => {
-    const usual =
-      p.kind === 'n'
-        ? grounds.size === 1 && p.body === GROUND
-        : supplies.size === 1 && supplies.has(p.body ?? '');
+    const [low, high] = [p.body === bottom, p.body === top];
+    const usual = p.kind === 'p' ? high : p.kind === 'mos' ? low || high : low;
     const { body, ...rest } = p;
     return body === undefined || usual ? rest : { ...rest, body };
   };
 
-  const busy = new Set([...outside, GROUND, ...gates, ...parts.flatMap((p) => [p.upper, p.lower])]);
+  const busy = new Set([...ends, ...gates, ...parts.flatMap((p) => [p.upper, p.lower])]);
   const runs: Run[] = [];
   const bridges: Run[] = [];
   for (const b of [...branches, ...branchesOf(idle, busy)]) {
     const [a, z] = [b.parts[0].upper, last(b.parts).lower];
-    if (b.directed) runs.push(b.parts.map(shown));
-    else if (supplies.has(a) || grounds.has(z)) runs.push([...b.parts]);
-    else if (supplies.has(z) || grounds.has(a)) runs.push(flip(b.parts));
-    else bridges.push([...b.parts]);
+    const run = b.parts.map(shown);
+    if (b.directed || supplies.has(a) || grounds.has(z)) runs.push(run);
+    else if (supplies.has(z) || grounds.has(a)) runs.push(flip(run));
+    else (run.some(isTransistor) ? runs : bridges).push(run);
   }
 
   // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. A current
@@ -283,12 +346,12 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
   const passed = parts.filter((p) => p.upper !== p.lower);
   const enters = (w: string): boolean =>
     !passed.some((p) =>
-      isTransistor(p)
-        ? (p.kind === 'n' ? p.upper : p.lower) === w && p.gate !== w
+      isTransistor(p) && !p.either
+        ? drainOf(p) === w && p.gate !== w
         : p.upper === w || p.lower === w,
-    );
+    ) && !taken('right').includes(w);
   const columns = columnsOf(runs, isRail);
-  markBias(columns, bridges, isRail, new Set([...outside].filter((w) => !enters(w))));
+  markBias(columns, bridges, boxed, isRail, new Set([...outside].filter((w) => !enters(w))));
 
   const ports = new Map(
     [...outside]
@@ -300,6 +363,7 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
   return {
     columns,
     bridges,
+    boxes,
     supplies,
     grounds,
     ports,
