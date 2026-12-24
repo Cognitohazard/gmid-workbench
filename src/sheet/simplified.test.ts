@@ -39,7 +39,7 @@ import {
 import { resolvedSheet } from './resolve';
 import { runVerdict } from './items';
 import { linesOf } from './lines';
-import { OPEN_RULINGS, withSimplifiedProof, type Cause } from './states';
+import { noSolutionCause, OPEN_RULINGS, withSimplifiedProof } from './states';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
 
@@ -474,12 +474,12 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       simple ? [0.567, 1.647] : [0.563, 1.731],
     );
     expect(lo.stepped ?? hi.stepped).toBeUndefined();
-    // The full circuit: the same numbers on the simple device; the high end stepped in on the
-    // realistic one. Undetermined either way, and the simplified report is no part of why.
-    expect(r.verdict?.verdict).toBe('undetermined');
+    // The full circuit has its own proof, on its own numbers: the same ones on the simple device, and
+    // on the realistic one the high end stepped in.
+    expect(r.verdict?.verdict).toBe('infeasible');
     const full = search(r.items);
-    expect(full.status === 'failed' && full.cause.kind).toBe('no-crossing');
-    if (full.status !== 'failed' || full.cause.kind !== 'no-crossing') return;
+    expect(full.status === 'failed' && full.cause.kind).toBe('no-solution');
+    if (full.status !== 'failed' || full.cause.kind !== 'no-solution') return;
     expect(full.cause.data.circuit).toBeUndefined();
     const ends = full.cause.data.ends;
     if (simple) expect(ends.map((e) => Number(e.lhs.toFixed(3)))).toEqual([0.567, 1.647]);
@@ -711,30 +711,33 @@ describe.each(DEVICES)(
     });
 
     it('reads a proof on the simplified circuit in one place, as the open ruling says', () => {
-      // A full circuit with no design, and a search on the simplified circuit that ends proved.
+      // A search that ends proved on the simplified circuit. On the full circuit it finds no solution
+      // and proves nothing.
       const doc = withValues(atHalfMicron('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
-      expect(r.verdict?.verdict).toBe('undetermined');
-      const full = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
-      if (full.status !== 'failed' || full.cause.kind !== 'no-crossing')
-        throw new Error('no search');
-      const { notProof: _n, endsRead: _e, ...data } = full.cause.data;
-      const cause: Cause = { kind: 'no-solution', data: { ...data, shown: 'monotonic' } };
-      const proved: Item = { ...full, cause };
-      const before = runVerdict(linesOf(doc), r.items!);
+      const isTail = (i: Item): boolean => i.kind === 'search' && i.name === 'V_tail';
+      const proved = r.items!.find(isTail)!;
+      if (proved.status !== 'failed' || proved.cause.kind !== 'no-solution')
+        throw new Error('no proof');
+      const { cause } = proved;
+      const { direction: _shown, ...data } = cause.data;
+      const open: Item = { ...proved, cause: noSolutionCause(data, true) };
+      const items = r.items!.map((i) => (isTail(i) ? open : i));
+      const before = runVerdict(linesOf(doc), items);
+      expect(before.verdict?.verdict).toBe('undetermined');
       expect(OPEN_RULINGS.simplifiedProof).toBe('undetermined');
-      expect(runVerdict(linesOf(doc), r.items!, { simplified: [proved] })).toEqual(before);
+      expect(runVerdict(linesOf(doc), items, { simplified: [proved] })).toEqual(before);
       const ruling = OPEN_RULINGS as { simplifiedProof: 'undetermined' | 'infeasible' };
       try {
         ruling.simplifiedProof = 'infeasible';
-        expect(runVerdict(linesOf(doc), r.items!, { simplified: [proved] }).verdict).toEqual({
+        expect(runVerdict(linesOf(doc), items, { simplified: [proved] }).verdict).toEqual({
           verdict: 'infeasible',
           decidedBy: [{}],
           failed: [{ kind: 'search', path: [], name: 'V_tail', cause }],
         });
         // Where the full circuit proved there is no design, its proof stands.
         const own = { verdict: 'infeasible' as const, failed: [] };
-        expect(withSimplifiedProof(own, r.items!, [proved])).toBe(own);
+        expect(withSimplifiedProof(own, items, [proved])).toBe(own);
         // Where the full circuit has a design, it decides.
         const designed = runSheet(fiveT(), tableOf(), undefined, REFS);
         expect(runVerdict(linesOf(fiveT()), designed.items!, { simplified: [proved] })).toEqual(

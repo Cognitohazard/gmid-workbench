@@ -12,6 +12,7 @@ import { formatProblems, nodesProblems, sheetFormat, unwiredDevices, wiringRefus
 import { openCircuit } from './circuit';
 import type { Poly } from './linear';
 import { quantityText } from './quantity';
+import { DEFAULT_SETTINGS } from './settings';
 import { wiringOf } from './ranges';
 import { chooseGivers, type NodePlan } from './plan';
 import { STATEMENT_KINDS, type VoltageStatement } from './voltages';
@@ -709,6 +710,23 @@ describe('the source follower: an ideal bias, a held drain, a derived source', (
     );
     expect(r.nodes!.levels.out).toBeUndefined();
     expect(r.nodes!.tainted).toEqual(['out']);
+  });
+
+  it('quotes the two voltages with as many digits as tell them apart', () => {
+    const doc = follower(false);
+    const vgs = vgsOf(runSheet(follower(true), t), 'm');
+    const near = {
+      ...doc,
+      params: doc.params.map((p) => (p.name === 'vgs_est' ? { ...p, value: vgs + 2e-5 } : p)),
+    };
+    const settings = { ...DEFAULT_SETTINGS, closureTol: 1e-5 };
+    const [raised] = nodesWarnings(runSheet(near, t, undefined, undefined, { settings }));
+    const [, one, other] =
+      /puts node in ([\d.]+)\smV above node out\. .* put it ([\d.]+)\smV above\./.exec(
+        raised.message,
+      )!;
+    expect(Number(other) - Number(one)).toBeGreaterThan(0.01);
+    expect(raised.message).toContain('and the limit is 0.01\u00a0mV.');
   });
 
   it('closes once the estimate is solved, derives the source, and keeps vgs - vgs_est as a satisfied constraint', () => {

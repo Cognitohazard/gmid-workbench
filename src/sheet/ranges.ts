@@ -149,6 +149,12 @@ function linearValue(p: Poly, valueOf: (atom: string) => number | undefined): nu
   return sum;
 }
 
+/** How far a solved node can be from below and to above, as far as each end is known. */
+type Reach = readonly [number | undefined, number | undefined];
+
+/** The node that bounds another one on one side, with its voltage, or why there is none. */
+type Bound = { readonly v: number; readonly wire: string } | { readonly why: string };
+
 /** A wire-level param's reading of the wiring: its range between the wires around it, or why none
  *  was read. */
 type WiringRead =
@@ -178,14 +184,10 @@ export function readWiringRanges(
     }
     return wiring?.held.get(w);
   };
-  /** One param's wiring range, from the outer ends of the others' current ranges (rule 3). */
-  const read = (
-    name: string,
-    reach: ReadonlyMap<string, [number, number]>,
-  ): WiringRead | undefined => {
-    const sw = wiring?.wires.get(name);
-    if (!sw) return undefined;
-    const bound = (side: 'below' | 'above'): { v: number; wire: string } | { why: string } => {
+  /** The node that bounds one param on each side, or why none does, from the outer ends of the
+   *  others' current ranges (rule 3). */
+  const bounds = (name: string, sw: SolvedWire, reach: ReadonlyMap<string, Reach>) => {
+    const bound = (side: 'below' | 'above'): Bound => {
       const ns = sw[side];
       if (!ns.length) return { why: `no device's channel joins it to a node ${side} it` };
       let best: { v: number; wire: string } | undefined;
@@ -194,8 +196,7 @@ export function readWiringRanges(
         if (v === undefined)
           for (const [q, other] of wiring?.wires ?? [])
             if (q !== name && other.wires.includes(n.wire)) {
-              const r = reach.get(q);
-              if (r) v = side === 'below' ? r[0] : r[1];
+              v = reach.get(q)?.[side === 'below' ? 0 : 1];
             }
         if (v !== undefined && (!best || (side === 'below' ? v > best.v : v < best.v)))
           best = { v, wire: n.wire };
@@ -212,8 +213,13 @@ export function readWiringRanges(
           `solved`,
       };
     };
-    const lo = bound('below');
-    const hi = bound('above');
+    return { lo: bound('below'), hi: bound('above') };
+  };
+  /** One param's wiring range. */
+  const read = (name: string, reach: ReadonlyMap<string, Reach>): WiringRead | undefined => {
+    const sw = wiring?.wires.get(name);
+    if (!sw) return undefined;
+    const { lo, hi } = bounds(name, sw, reach);
     if ('why' in lo || 'why' in hi)
       return {
         why: [lo, hi].flatMap((b) => ('why' in b ? [b.why] : [])).join('; '),
@@ -230,28 +236,31 @@ export function readWiringRanges(
   };
 
   if (once) return new Map(names.map((n) => [n, read(n, reach0)]));
-  // The rounds (rule 3): each param's reach is its author's range, widened to its wiring range.
-  const reach = new Map(reach0);
-  let reads = new Map<string, WiringRead | undefined>();
+  // The rounds (rule 3): each param's reach is its author's range, widened to its wiring range. One end
+  // can be known before the other, because each comes from the nodes on its own side.
+  const reach = new Map<string, Reach>(reach0);
   let widened = true;
   // Each round carries a range end at least one solved neighbour further, so 2n + 2 rounds cover
   // every chain; the cap is a backstop, and a reading it cut short is not used (below).
   for (let round = 0; widened && round <= 2 * names.length + 2; round++) {
-    reads = new Map(names.map((n) => [n, read(n, reach)]));
     widened = false;
     for (const n of names) {
-      const r = reads.get(n);
-      if (!r || !('range' in r)) continue;
-      const at = reach.get(n);
-      const next: [number, number] = at
-        ? [Math.min(at[0], r.range[0]), Math.max(at[1], r.range[1])]
-        : r.range;
-      if (!at || next[0] !== at[0] || next[1] !== at[1]) {
+      const sw = wiring?.wires.get(n);
+      if (!sw) continue;
+      const { lo, hi } = bounds(n, sw, reach);
+      if ('v' in lo && 'v' in hi && !(lo.v < hi.v)) continue;
+      const [from, to] = reach.get(n) ?? [];
+      const next: Reach = [
+        'v' in lo ? Math.min(from ?? lo.v, lo.v) : from,
+        'v' in hi ? Math.max(to ?? hi.v, hi.v) : to,
+      ];
+      if (next[0] !== from || next[1] !== to) {
         reach.set(n, next);
         widened = true;
       }
     }
   }
+  const reads = new Map(names.map((n) => [n, read(n, reach)]));
   // A reading still widening when the rounds stopped could bound a wire by a neighbour's range
   // before it widened: none of it is used.
   if (widened)

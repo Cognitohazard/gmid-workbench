@@ -612,21 +612,33 @@ function placed(
  *  such as gm/ID or V_GS, or its current or its gm for each metre of width. */
 export type Placement = { readonly [quantity: string]: number } | undefined;
 
-/** What places the operating point that a line states: the one quantity it binds that does not scale
- *  with the width, or the ratio of the two that do. The circuit can give the current density of a
- *  transistor whose line states its current and its width. */
+/** The quantity that places the operating point that a line states, and where the line states it as a
+ *  ratio, the two quantities of it: the one quantity it binds that does not scale with the width, or
+ *  the ratio of two that do. The circuit can give the current density of a transistor whose line states
+ *  its current and its width. */
+export function placedBy(
+  line: TransistorLine,
+  isGiven: (quantity: string) => boolean,
+): { readonly quantity: string; readonly ratio?: readonly [string, string] } | undefined {
+  const bound = boundBy(line);
+  const free = bound.find(widthInvariant);
+  if (free !== undefined) return { quantity: free };
+  if (isGiven('id_w')) return { quantity: 'id_w' };
+  const [scaled, other] = bound.filter((k) => k !== 'W');
+  if (other !== undefined) return { quantity: 'gm_id', ratio: ['gm', 'id'] };
+  return scaled === undefined ? undefined : { quantity: `${scaled}_w`, ratio: [scaled, 'W'] };
+}
+
+/** What places the operating point that a line states, apart from its width (placedBy). A line that
+ *  states no width has none. */
 export function placement(line: TransistorLine, stated: Stated): Placement {
-  const free = boundBy(line).find(widthInvariant);
-  if (free !== undefined) {
-    const v = stated(free);
-    return v === undefined ? undefined : { [free]: v };
-  }
-  const density = stated('id_w');
-  if (density !== undefined) return { id_w: density };
-  const W = stated('W');
-  const scaled = boundBy(line).find((k) => k !== 'W');
-  const v = scaled === undefined ? undefined : stated(scaled);
-  return W === undefined || v === undefined ? undefined : { [`${scaled}_w`]: v / W };
+  const by = placedBy(line, (k) => stated(k) !== undefined);
+  if (!by) return undefined;
+  const { quantity, ratio = [quantity] } = by;
+  const [v, W] = ratio.map(stated);
+  if (v === undefined) return undefined;
+  if (ratio.length === 1) return { [quantity]: v };
+  return ratio[1] !== 'W' || W === undefined ? undefined : { [quantity]: v / W };
 }
 
 /**

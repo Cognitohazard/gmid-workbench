@@ -26,7 +26,7 @@ import { axesOf, signsOf } from './forms';
 import { add, constPoly, factorsOf, mul, type Poly } from './linear';
 import { unionFind } from './nodes';
 import { decomposeGraph } from './structure';
-import { idAcrossBox, type TableCheckRecord, type TableReason } from './tablecheck';
+import { idAcrossBox, type CurrentReason, type TableCheckRecord } from './tablecheck';
 import { GROUND, type DeviceNodes } from './types';
 
 type Range = readonly [number, number];
@@ -58,7 +58,7 @@ export type OnePointReason =
   /** These nodes depend on one another and give more products than MOST_PRODUCTS. */
   | { readonly kind: 'too-many'; readonly nodes: readonly string[] }
   /** The current of a transistor doesn't move as the rule needs, at this length. */
-  | { readonly kind: 'table'; readonly L: number; readonly why: TableReason | WrongWay };
+  | { readonly kind: 'table'; readonly L: number; readonly why: CurrentReason | WrongWay };
 
 /** What the table of a transistor shows at its length, for one placement of it (`in`, `pair[1]`). */
 export type PlacedCheck = TableCheckRecord & { readonly placed: string; readonly L: number };
@@ -234,7 +234,7 @@ function withoutCurrent(
 // The current of a table -------------------------------------------------------------------------
 
 type Moves =
-  { readonly checks: readonly TableCheckRecord[] } | { readonly why: TableReason | WrongWay };
+  { readonly checks: readonly TableCheckRecord[] } | { readonly why: CurrentReason | WrongWay };
 
 /** The range of a node above itself. */
 const ZERO: Range = [0, 0];

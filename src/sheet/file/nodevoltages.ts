@@ -3,7 +3,7 @@
 // loop drives to keep one. It reads names and signs, and it calculates no design. Pure; zero DOM.
 
 import { scalarScope } from '../../expr';
-import { currentsAt, type NodeCurrent } from '../balances';
+import { currentsAt, flowsOneWay, type NodeCurrent } from '../balances';
 import { flatCircuit, portsOf, REF, type FlatElement } from '../flat';
 import { valueIn } from '../forms';
 import { add, type Poly } from '../linear';
@@ -59,16 +59,6 @@ export function heldBySource(tree: SheetTree, typed: readonly string[]): Set<str
   const currentOf = ({ element, sheet }: FlatElement): number =>
     (sheet === top ? valueIn(element.value, values) : undefined) ?? 1;
   const currents = currentsAt(flat);
-  // A resistor and a voltage source can carry a current either way.
-  const ways = (c: NodeCurrent): readonly number[] => {
-    if ('device' in c) return [c.into];
-    if (c.element.element.kind !== 'I') return [1, -1];
-    return [c.into * Math.sign(currentOf(c.element))];
-  };
-  const isOneWay = (parts: readonly NodeCurrent[]): boolean => {
-    const all = parts.flatMap(ways);
-    return !(all.includes(1) && all.includes(-1));
-  };
   const feedsOnly = (c: NodeCurrent): boolean =>
     'element' in c &&
     c.element.element.kind === 'R' &&
@@ -77,7 +67,7 @@ export function heldBySource(tree: SheetTree, typed: readonly string[]): Set<str
   return new Set(
     typed.filter((node) => {
       const parts = currents.get(node) ?? [];
-      return isOneWay(parts) || parts.every(feedsOnly);
+      return flowsOneWay(parts, currentOf) || parts.every(feedsOnly);
     }),
   );
 }

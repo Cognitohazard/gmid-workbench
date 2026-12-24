@@ -58,6 +58,15 @@ export type SourceValue = (source: FlatElement) => number | undefined;
 /** Whether a component carries a current either way, as the rest of the circuit asks. */
 const eitherWay = (c: NodeCurrent): boolean => 'element' in c && c.element.element.kind !== 'I';
 
+/** Whether the currents of a node can only bring current there, or only take it, or give none. A current
+ *  source flows the way that the sign of its value gives. */
+export function flowsOneWay(currents: readonly NodeCurrent[], currentOf: SourceValue): boolean {
+  const ways = currents.flatMap((c) =>
+    eitherWay(c) ? [1, -1] : [c.into * ('element' in c ? Math.sign(currentOf(c.element) ?? 0) : 1)],
+  );
+  return !(ways.includes(1) && ways.includes(-1));
+}
+
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
  *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
  *  because these carry a current either way. Each comes with all nodes that are joined to it. */
@@ -74,12 +83,8 @@ function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, rea
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
   const out = new Map<string, readonly string[]>();
   for (const [w, nodes] of joined) {
-    const ways = [...nodes]
-      .flatMap((x) => currents.get(x) ?? [])
-      .filter((c) => !eitherWay(c))
-      .map((c) => c.into * ('element' in c ? Math.sign(currentOf(c.element) ?? 0) : 1));
-    if (![...nodes].some((x) => held.has(x)) && !(ways.includes(1) && ways.includes(-1)))
-      out.set(w, [...nodes]);
+    const own = [...nodes].flatMap((x) => currents.get(x) ?? []).filter((c) => !eitherWay(c));
+    if (![...nodes].some((x) => held.has(x)) && flowsOneWay(own, currentOf)) out.set(w, [...nodes]);
   }
   return out;
 }
