@@ -251,7 +251,13 @@ export interface Place {
   readonly members: readonly Member[];
 }
 
-const EVERY_QUANTITY: readonly string[] = [...DEVICE_NAMES];
+/** What a transistor gives that has a line of its own. `L` and `W` are its length and its width, and `l`
+ *  and `w` are the names of the table for them. */
+export const TRANSISTOR_NAMES: ReadonlySet<string> = new Set([
+  'L',
+  ...[...DEVICE_NAMES].filter((name) => name !== 'l' && name !== 'w'),
+]);
+const EVERY_QUANTITY: readonly string[] = [...TRANSISTOR_NAMES];
 
 const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
 

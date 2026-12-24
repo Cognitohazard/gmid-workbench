@@ -101,6 +101,8 @@ describe('the first mistake of a line', () => {
     ['A = V(VOUTT)', 'unknown-name', 'V(VOUTT)', ['A = V(VOUT)']],
     ['A = M1.gmm*R1', 'unknown-quantity', 'M1.gmm', ['A = M1.gm*R1']],
     ['A = M1.xyz*R1', 'unknown-quantity', 'M1.xyz', []],
+    ['A = 2*M1.l', 'unknown-quantity', 'M1.l', ['A = 2*M1.L']],
+    ['A = 2*M1.w', 'unknown-quantity', 'M1.w', ['A = 2*M1.W']],
     ['A = M1*R1', 'part', 'M1.ro', []],
     ['A = 2 pi R1', 'missing-times', '*', ['A = 2*pi*R1']],
     ['A = 2 V( VOUT )', 'missing-times', '*', ['A = 2*V( VOUT )']],

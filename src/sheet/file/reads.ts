@@ -21,8 +21,8 @@ import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
 import { andList, spellUnit } from '../../units';
 import { loopedEquations } from '../depends';
 import { nodesIn } from '../flat';
-import { membersOf, namesProvided, type LinedSheet } from '../lines';
-import { DEVICE_NAMES, IDENTIFIER, PROVIDE_SEP } from '../types';
+import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../lines';
+import { IDENTIFIER, PROVIDE_SEP } from '../types';
 import { unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
 import { fieldAt, fieldsOf, ownName, unitsOfNumber } from './fields';
@@ -72,12 +72,14 @@ export interface LineReader {
 }
 
 /** The quantities that equations read most, which a list shows first. */
-const FIRST_QUANTITIES = ['ro', 'gds', 'gm', 'gm_id', 'id', 'cgg', 'W'];
-/** The quantities of a transistor. The width of its table is no quantity of the transistor. */
+const FIRST_QUANTITIES = ['ro', 'gds', 'gm', 'gm_id', 'id', 'cgg', 'W', 'L'];
+/** The quantities of a transistor. */
 const OFFERED: readonly string[] = [
   ...new Set([
     ...FIRST_QUANTITIES,
-    ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => q.key).filter((k) => k !== 'w'),
+    ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
+      .map((q) => q.key)
+      .filter((k) => TRANSISTOR_NAMES.has(k)),
   ]),
 ];
 const HEADROOM = 'headroom';
@@ -155,7 +157,7 @@ export function lineReader(
   const offered = readable.filter(({ name }) => !own.has(name));
   const known = new Set([
     ...readable.map((n) => n.name),
-    ...transistors.flatMap((t) => [...DEVICE_NAMES].map((q) => `${t}.${q}`)),
+    ...transistors.flatMap((t) => [...TRANSISTOR_NAMES].map((q) => `${t}.${q}`)),
   ]);
   /** The requirement of the headroom is a line, and no value of the sheet. */
   const headroom = [

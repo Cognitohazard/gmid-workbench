@@ -56,6 +56,7 @@ import {
   placeOf,
   restated,
   solvedRelation,
+  TRANSISTOR_NAMES,
   type SolvedStatement,
   type LinedSheet,
   type Place,
@@ -422,7 +423,8 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
       : is('nothing');
   if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
     return meaningOf(sheet, name, from);
-  const quantity = !!lv.line && DEVICE_NAMES.has(name) && !META_PUBLISHED.has(name);
+  const names = isLine(lv.at) && !lv.at.block ? TRANSISTOR_NAMES : DEVICE_NAMES;
+  const quantity = !!lv.line && names.has(name) && !META_PUBLISHED.has(name);
   const own = quantity && lv.line?.states[name]?.expr.trim() !== name;
   const given = !!lv.line && post && (from.gives?.(lv.path, name) ?? own);
   if (lv.params.some((p) => p.name === name)) return is(given ? 'device' : 'param');
