@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The part of the line under the title that names what is left to set or to correct. Each name leads
-  // to its field.
+  // The part of the line under the title that names what is left to set or to correct, or which parts
+  // are not supported. Each name leads to its field or its row.
   import { itemLine, type Item } from './filerows';
 
   let {
@@ -9,7 +9,7 @@
     onGo,
   }: {
     items: readonly Item[];
-    kind: 'left to set' | 'to correct';
+    kind: 'left to set' | 'to correct' | 'not supported';
     /** Brings the field or the row of an item into view. */
     onGo: (to: string) => void;
   } = $props();
@@ -28,9 +28,10 @@
 <span
   data-to-correct={kind === 'to correct' ? '' : undefined}
   data-left-to-set={kind === 'left to set' ? '' : undefined}
-  >{` · ${items.length} ${kind}: `}{#each line.groups as group, k (k)}{k
+  data-not-supported={kind === 'not supported' ? '' : undefined}
+  >{` · ${kind === 'not supported' ? '' : `${items.length} `}${kind}: `}{#each line.groups as group, k (k)}{k
       ? ' · '
-      : ''}{#if group.quantityHtml}{@html `${group.quantityHtml} of `}{/if}{#each group.items as item, i (item.to)}{i
+      : ''}{#if group.quantityHtml}{@html `${group.quantityHtml} of `}{/if}{#each group.items as item, i (i)}{i
         ? ', '
         : ''}{@render link(item)}{/each}{/each}{#if line.more}&nbsp;· <button
       type="button"

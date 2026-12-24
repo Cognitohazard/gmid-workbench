@@ -24,6 +24,7 @@ import {
   type ConditionKey,
   type ConditionValue,
   type DeviceTable,
+  type LinedSheet,
   type QAWarning,
   type SheetDoc,
 } from '@gmid/mostab-core';
@@ -253,19 +254,32 @@ export function followCornerKeys(
   return out;
 }
 
-/**
- * The composed blocks in a sheet, at any depth, whose device binding is exactly `binding`: a
- * table's uid (a binding written before bindings named devices, which a table under a new
- * condition no longer answers to) or a device's. Each is given by its path of block names.
- */
-export function blocksBoundTo(doc: SheetDoc | undefined, binding: string, at = ''): string[] {
-  const out: string[] = [];
-  for (const b of doc?.blocks ?? []) {
-    const path = at ? `${at}.${b.name}` : b.name;
-    if (b.device === binding) out.push(path);
-    out.push(...blocksBoundTo(b.doc, binding, path));
-  }
-  return out;
+/** A part of a sheet that is bound to a device: a block, or a transistor of a sheet file. */
+export interface BoundPart {
+  readonly kind: 'block' | 'transistor';
+  /** Its path of block names, and its own name. */
+  readonly path: string;
+}
+
+/** The parts of a sheet, at any depth, whose device binding is one that `isAsked` is true for. */
+export function partsBoundTo(
+  doc: SheetDoc | LinedSheet | undefined,
+  isAsked: (binding: string) => boolean,
+  at = '',
+): BoundPart[] {
+  if (!doc) return [];
+  const lines = 'transistors' in doc ? doc.transistors : [];
+  const own = (parts: readonly { name: string; device?: string }[], kind: BoundPart['kind']) =>
+    parts
+      .filter(({ device }) => device !== undefined && isAsked(device))
+      .map(({ name }) => ({ kind, path: at + name }));
+  return [
+    ...own(lines, 'transistor'),
+    ...(doc.blocks ?? []).flatMap((b) => [
+      ...own([b], 'block'),
+      ...partsBoundTo(b.doc, isAsked, `${at}${b.name}.`),
+    ]),
+  ];
 }
 
 /** One process's rows on the screen: the process the files declare (`''` when they declare none)

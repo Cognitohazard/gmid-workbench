@@ -719,6 +719,13 @@ function namesGiven(table: DeviceTable): ReadonlySet<string> {
   return given;
 }
 
+/** Every name that a table gives a transistor of a sheet file, so also the columns that only this table
+ *  has. */
+export const namesOnTable = (table: DeviceTable): string[] => [
+  ...namesGiven(table),
+  ...passthroughKeys(table.grid).map(passthroughName),
+];
+
 /**
  * The names a sheet reads the quantities of one of its transistors by. `used` holds the names that
  * the sheet gives a meaning of its own.

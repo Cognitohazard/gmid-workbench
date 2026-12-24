@@ -1,15 +1,18 @@
 <script lang="ts">
-  // A field of a sheet file: a typed text, nothing, or `find`, which leaves the value to the tool. A
+  // A field of a sheet file: a typed text, nothing, or `find`, which leaves the value to the tool. Then
+  // it shows the number that the tool finds, and a typed number takes its place. A
   // click in an empty one that is left to set opens a list of what else can set it. A text that can't be
   // there stays, and the reason stands under the field until the next entry, while the file keeps what it
   // had.
   import { markInvalid } from './eng';
   import { htmlPlain } from './labels';
   import type { FieldOffer, FieldOffers, FieldView } from './filerows';
+  import type { FoundValue } from './filevalues';
   import OfferList from './OfferList.svelte';
 
   let {
     view,
+    found,
     isWrong = false,
     size = 'full',
     hint,
@@ -20,6 +23,8 @@
     onNext,
   }: {
     view: FieldView;
+    /** The number that the tool finds, or why there is none yet. Absent for a value that is not to find. */
+    found?: FoundValue;
     /** Whether a message stands at the field. */
     isWrong?: boolean;
     /** The field of a factor is short. */
@@ -39,6 +44,7 @@
   } = $props();
 
   const id = $props.id();
+  const text = $derived(found?.text ?? view.text);
   let input = $state<HTMLInputElement>();
   let list = $state.raw<FieldOffers>();
   let chosen = $state(0);
@@ -59,12 +65,12 @@
   /** Takes over what is typed, and tells whether the field holds something then. */
   function accept(): boolean {
     if (!input) return false;
-    const text = input.value.trim();
-    const refused = text === view.text ? undefined : onType(text);
+    const typed = input.value.trim();
+    const refused = typed === text ? undefined : onType(typed);
     markInvalid(input, refused ?? null);
     // The field shows what was understood.
-    if (refused === undefined) input.value = view.text;
-    return refused === undefined && text !== '';
+    if (refused === undefined) input.value = text;
+    return refused === undefined && typed !== '';
   }
 
   function onKey(e: KeyboardEvent): void {
@@ -80,7 +86,7 @@
     else if (e.key !== 'Escape') return;
     else if (input.value === '' && onTakeBack?.()) closeList();
     else {
-      input.value = view.text;
+      input.value = text;
       markInvalid(input, null);
       return;
     }
@@ -90,7 +96,7 @@
 
   // A mark describes what was typed, so it goes when the file has something else here.
   $effect(() => {
-    void view.text;
+    void text;
     const field = input;
     return () => field && markInvalid(field, null);
   });
@@ -112,8 +118,8 @@
     aria-label={htmlPlain(view.labelHtml)}
     data-field={view.id}
     placeholder={hint}
-    title={view.text}
-    value={view.text}
+    title={found?.title ?? text}
+    value={text}
     bind:this={input}
     onchange={() => void accept()}
     oninput={closeList}

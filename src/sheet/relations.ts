@@ -140,10 +140,8 @@ export class Relations {
   /** The open choices, each with the level of its sheet. */
   readonly open: { readonly id: string; readonly p: LinedVar; readonly lv: Level }[] = [];
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
-   *  and that no statement names. */
-  readonly missing: StatementPlace[] = [];
-  /** The relations that stand in for the statements in `missing`, by their ids. */
-  readonly absent = new Set<string>();
+   *  and that no statement names. Each one is by the id of the relation that stands in for it. */
+  readonly absent = new Map<string, StatementPlace>();
   /** The nodes that are fed from outside, or that only gates connect to, and that need a voltage and have
    *  none yet. */
   readonly empty = new Map<string, StatementPlace>();
@@ -319,10 +317,8 @@ export class Relations {
       else if (p.open && p.role !== 'spec') this.open.push({ id, p, lv });
       else {
         // The tool looks for no spec, so one without a value is still to set in any case.
-        if (p.open) {
-          this.missing.push(placeOfValue(lv, p));
-          this.absent.add(id);
-        } else this.fixed.set(id, p.value);
+        if (p.open) this.absent.set(id, placeOfValue(lv, p));
+        else this.fixed.set(id, p.value);
         // A choice can stay open in place of its number, and a spec can't.
         const at = p.role === 'spec' ? undefined : own;
         this.algebra.push({ id, reads: [id], form: atomPoly(id), gives: [id], at });
@@ -448,9 +444,8 @@ export class Relations {
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
       if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
-        this.missing.push(at);
         this.laws.push({ id: `s:${w}`, reads: [id] });
-        this.absent.add(`s:${w}`);
+        this.absent.set(`s:${w}`, at);
       } else if (!stated.has(id) && !this.driven.has(w) && !isCoupled) this.empty.set(w, at);
     }
   }

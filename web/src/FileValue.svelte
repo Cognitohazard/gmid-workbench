@@ -1,7 +1,8 @@
 <script lang="ts">
-  // A number of the design of a sheet file. Until there is one, a hatched cell stands there and names
-  // what it waits for on pointing and on focus.
-  import type { ShownValue } from './filerows';
+  // A number of the design of a sheet file, with its table error. Until there is one, a hatched cell
+  // stands there and names what it waits for on pointing and on focus.
+  import ErrorMark from './ErrorMark.svelte';
+  import { markOf, noValueWords, type ShownValue } from './filerows';
   import { htmlPlain } from './labels';
 
   let {
@@ -16,30 +17,22 @@
     onOpen?: () => void;
   } = $props();
 
-  /** The most names that the text of a hatched cell gives. */
-  const MOST_NAMES = 2;
-  const waits = $derived.by((): string => {
-    if (value && 'html' in value) return '';
-    const names = value?.waitsFor.map(htmlPlain) ?? [];
-    if (!names.length) return 'not calculated';
-    const more = names.length - MOST_NAMES;
-    return `waits for ${names.slice(0, MOST_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  });
+  const why = $derived(value && 'html' in value ? '' : noValueWords(value));
 </script>
 
 {#snippet shown()}{#if value && 'html' in value}<span class="number">{@html value.html}</span
     >{:else}<span class="hatch"></span>{/if}{/snippet}
 
 {#if onOpen}
-  <button type="button" title="{waits ? `${waits}. ` : ''}Type {htmlPlain(what)}" onclick={onOpen}
+  <button type="button" title="{why ? `${why}. ` : ''}Type {htmlPlain(what)}" onclick={onOpen}
     >{@render shown()}</button
   >
-{:else if waits}
+{:else if why}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <span role="img" tabindex="0" aria-label="{htmlPlain(what)} {waits}" title={waits}
+  <span role="img" tabindex="0" aria-label="{htmlPlain(what)} {why}" title={why}
     >{@render shown()}</span
   >
-{:else}{@render shown()}{/if}
+{:else}{@render shown()}<ErrorMark mark={markOf(value)} about={htmlPlain(what)} />{/if}
 
 <style>
   button {

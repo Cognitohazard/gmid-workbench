@@ -28,7 +28,6 @@
     conditionLabel,
     conditionText,
     pdkOf,
-    deviceUidOf,
     EXAMPLES,
     DERIVED_QUANTITIES,
     cloneDoc,
@@ -41,8 +40,10 @@
     type ConditionDimension,
     type QAWarning,
     type Severity,
+    type DeviceLookup,
     type DeviceTable,
     type Grid,
+    type LinedSheet,
     type SheetDoc,
     type CornerSelection,
   } from '@gmid/mostab-core';
@@ -66,7 +67,7 @@
   import ImportScreen from './ImportScreen.svelte';
   import {
     applyRows,
-    blocksBoundTo,
+    partsBoundTo,
     followCornerKeys,
     notImported,
     rowOf,
@@ -139,7 +140,6 @@
   import { plainTable } from './sheetEvaluator.svelte';
   import {
     benchDevices,
-    bindingOfDevice,
     provenanceOf,
     deviceOptions,
     deviceLookup,
@@ -1181,7 +1181,8 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive migration scratch, discarded below
     const rekey = new Map<string, string>();
     // The device each moved table belonged to, read before the bench regroups.
-    const deviceBefore = plan.map((p) => deviceOf(tableUid(p.from)));
+    const lookupBefore = deviceOf;
+    const deviceBefore = plan.map((p) => lookupBefore(tableUid(p.from)));
     const next = [...tables];
     for (const p of plan) {
       const entry: Loaded = { ...tables[p.idx], table: p.to, warnings: validateFile(p.to, p.name) };
@@ -1255,48 +1256,48 @@
           );
     }
     for (const panel of dashboard?.sheets ?? []) {
-      const name = panel.sheet?.title || 'untitled sheet';
-      for (const p of plan) notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
-      for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, panel.sheet, m));
+      const name = (panel.file ?? panel.sheet)?.title || 'untitled sheet';
+      const doc = panel.file ? sheetFile.readSheet(panel.file).lines : panel.sheet;
+      for (const p of plan) notes.push(...boundParts(`sheet "${name}"`, doc, p));
+      for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, doc, m, lookupBefore));
     }
     for (const lib of userSheets()) {
-      for (const p of plan) notes.push(...boundBlocks(`library sheet "${lib.name}"`, lib.doc, p));
-      for (const m of moved) notes.push(...boundDevice(`library sheet "${lib.name}"`, lib.doc, m));
+      for (const p of plan) notes.push(...boundParts(`library sheet "${lib.name}"`, lib.doc, p));
+      for (const m of moved)
+        notes.push(...boundDevice(`library sheet "${lib.name}"`, lib.doc, m, lookupBefore));
     }
     conditionNotes = notes;
     return refused;
   }
 
-  /** A sheet's blocks bound to a table whose identity a change replaced, as unresolved notes. */
-  function boundBlocks(
+  /** A sheet's parts bound to a table whose identity a change replaced, as unresolved notes. */
+  function boundParts(
     where: string,
-    doc: SheetDoc | undefined,
+    doc: SheetDoc | LinedSheet | undefined,
     p: { from: DeviceTable; to: DeviceTable },
   ): string[] {
     if (tableUid(p.from) === tableUid(p.to)) return [];
-    return blocksBoundTo(doc, tableUid(p.from)).map(
-      (path) =>
-        `${where}: block ${path} is bound to the table ${deviceKey(p.from)}, which is now ${deviceKey(p.to)} — bind the block to its device again`,
+    return partsBoundTo(doc, (b) => b === tableUid(p.from)).map(
+      ({ kind, path }) =>
+        `${where}: ${kind} ${path} is bound to the table ${deviceKey(p.from)}, which is now ${deviceKey(p.to)} — bind the ${kind} to its device again`,
     );
   }
 
-  /** A sheet's blocks bound to the device a table left, when that binding no longer resolves. */
+  /** A sheet's parts bound to the device a table left, as `lookupBefore` read the binding, when that
+   *  binding no longer resolves. */
   function boundDevice(
     where: string,
-    doc: SheetDoc | undefined,
+    doc: SheetDoc | LinedSheet | undefined,
     m: { p: { from: DeviceTable; to: DeviceTable }; was: CharacterizedDevice },
+    lookupBefore: DeviceLookup,
   ): string[] {
-    const bindings = new Set([
-      bindingOfDevice(m.was.deviceUid),
-      bindingOfDevice(deviceUidOf(m.p.from)),
-    ]);
-    return [...bindings]
-      .filter((b) => !deviceOf(b))
-      .flatMap((b) => blocksBoundTo(doc, b))
-      .map(
-        (path) =>
-          `${where}: block ${path} is bound to the device ${m.was.device}, which no longer has a table — ${deviceKey(m.p.from)} is now ${deviceKey(m.p.to)}; bind the block to a device again`,
-      );
+    // A binding to the table itself has a note of its own (boundParts).
+    const isLost = (b: string): boolean =>
+      b !== tableUid(m.p.from) && !deviceOf(b) && lookupBefore(b)?.deviceUid === m.was.deviceUid;
+    return partsBoundTo(doc, isLost).map(
+      ({ kind, path }) =>
+        `${where}: ${kind} ${path} is bound to the device ${m.was.device}, which no longer has a table — ${deviceKey(m.p.from)} is now ${deviceKey(m.p.to)}; bind the ${kind} to a device again`,
+    );
   }
 
   /**

@@ -95,7 +95,9 @@ function blockRead(
     table,
     resolveDevice,
     depth,
-  }: Pick<CircuitLevel, 'table' | 'depth'> & Pick<Asked, 'resolveDevice'>,
+    isFromFile,
+  }: Pick<CircuitLevel, 'table' | 'depth'> &
+    Pick<Asked, 'resolveDevice'> & { readonly isFromFile?: boolean },
   block: Member,
   seen: Set<string>,
 ): { at: LinedSheet | TransistorLine; table: DeviceTable | undefined } | UnreadBlock {
@@ -131,11 +133,10 @@ function blockRead(
   // A child names its own device id (else it inherits the parent table). A named device that the
   // resolver cannot supply fails closed with a clear, attributed message — rather than the generic
   // "no device to size against" the sizing would otherwise raise.
-  const noTable = (device: NonNullable<NotReadData['device']>): UnreadBlock => ({
-    message: noTableMessage(name, device),
-    device,
-    own: true,
-  });
+  const noTable = (found: NonNullable<NotReadData['device']>): UnreadBlock => {
+    const device = isFromFile && isLine(block) ? { ...found, isTransistor: true as const } : found;
+    return { message: noTableMessage(name, device), device, own: true };
+  };
   // A block that declares a channel type no single loaded device of the process has (see
   // bindDeclaredPolarity): not sized on the other type's table, but withheld, with the fix.
   if (block.device === undefined && block.channel) {
@@ -415,8 +416,13 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
     };
     levels.set(from.path, level);
     const seen = new Set<string>();
+    const isFromFile = !isLine(at) && at.fromFile;
     for (const member of place.members) {
-      const found = blockRead({ table, depth: from.depth, resolveDevice }, member, seen);
+      const found = blockRead(
+        { table, depth: from.depth, resolveDevice, isFromFile },
+        member,
+        seen,
+      );
       if (!('at' in found)) {
         unread.set(member, found);
         continue;

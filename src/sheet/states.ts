@@ -6,7 +6,7 @@
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './types';
 import type { ProofDirection } from './proof';
-import type { StructureProblem, StructureWhy } from './gate';
+import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { SyntaxProblem } from '../expr';
 
@@ -60,6 +60,8 @@ export interface NotReadData {
     readonly problem: UnresolvedDevice;
     /** For `unchosen`: the devices of the declared type the block could be bound to, by name. */
     readonly candidates?: readonly string[];
+    /** It is a transistor of a sheet file. In an earlier format a transistor is a block. */
+    readonly isTransistor?: true;
   };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;
@@ -611,7 +613,11 @@ export type WithheldOn =
   | (ItemRef & {
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
+      /** For `device`, as in NotReadData. */
+      readonly isTransistor?: true;
       readonly unfound?: true;
+      /** Where a sheet file does not determine the item: what it waits for (SheetResult.waitsFor). */
+      readonly blockers?: readonly Blocker[];
       readonly frame?: undefined;
     })
   /** An item of the parent sheet, named as the parent names it: a block that is not evaluated
@@ -620,6 +626,7 @@ export type WithheldOn =
   | (ItemRef & {
       readonly frame: 'parent';
       readonly cause?: undefined;
+      readonly blockers?: readonly Blocker[];
       /** The block's own params whose value from the parent gives no number. */
       readonly inputs?: readonly string[];
     })
@@ -630,7 +637,10 @@ export type WithheldOn =
       readonly frame: 'design';
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
+      /** For `device`, as in NotReadData. */
+      readonly isTransistor?: true;
       readonly unfound?: true;
+      readonly blockers?: undefined;
     });
 
 /** The pointer that an item waiting on a failed one keeps. */
@@ -639,15 +649,18 @@ export const pointerTo = (
 ): ItemRef & {
   readonly cause: CauseName;
   readonly device?: UnresolvedDevice;
+  readonly isTransistor?: true;
   readonly unfound?: true;
 } => {
-  const device = f.cause.kind === 'not-read' ? f.cause.data.device?.problem : undefined;
+  const { problem: device, isTransistor } =
+    (f.cause.kind === 'not-read' ? f.cause.data.device : undefined) ?? {};
   return {
     kind: f.kind,
     path: f.path,
     name: f.name,
     cause: f.cause.kind,
     ...(device ? { device } : {}),
+    ...(isTransistor ? { isTransistor } : {}),
     ...(f.cause.kind === 'not-determined' && f.cause.data.why === 'not-found'
       ? { unfound: true as const }
       : {}),

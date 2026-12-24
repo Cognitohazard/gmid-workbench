@@ -61,6 +61,7 @@ import {
   type Shape,
 } from './form';
 import { listOf, type Lists } from './entries';
+import { fieldWords } from './fields';
 import { withJoinedNames, withReads } from './names';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
@@ -451,10 +452,15 @@ function linesOfFile(
     if (p.value === FIND) return 'find';
     return Object.hasOwn(at(p).written, 'value') ? undefined : 'empty';
   };
-  const valueLine = (p: FileParam): LinedVar => {
+  const valueLine = (p: FileParam, words: string | undefined): LinedVar => {
     const [stated] = line<Partial<LinedVar>, FileParam>(p, IN_LINES.param);
     const open = openAs(p);
-    return { value: NaN, ...stated, ...(open ? { open } : {}) } as LinedVar;
+    return {
+      value: NaN,
+      ...(words === undefined ? {} : { label: words }),
+      ...stated,
+      ...(open ? { open } : {}),
+    } as LinedVar;
   };
 
   const axisOf = (p: FileParam): SheetAxis[] => {
@@ -569,6 +575,7 @@ function linesOfFile(
     const unsupported = elements.flatMap((e): UnsupportedPart[] =>
       e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes }] : [],
     );
+    const words = fieldWords(sheet);
     const copies = copiesOf(sheet);
     for (const b of whole.blocks ?? [])
       if (b.ref !== undefined && !copies.has(b.ref)) notInFile.push(keyOf(at(b), 'ref'));
@@ -597,7 +604,7 @@ function linesOfFile(
       title: sheet.title ?? '',
       ...(sizes.length ? { provides: [...new Set([...(rest.provides ?? []), ...sizes])] } : {}),
       ...(circuit ? {} : { nodes: 'none' }),
-      params: params.map(valueLine),
+      params: params.map((p) => valueLine(p, words.get(p.name))),
       equations: equations.flatMap((e) => line<SheetEquation, FileEquation>(e, IN_LINES.equation)),
       checks: checks.flatMap((c) => line<SheetCheck, FileCheck>(c, IN_LINES.check)),
       ...(levels.length ? { levels: Object.fromEntries(levels) } : {}),

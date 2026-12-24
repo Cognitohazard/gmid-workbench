@@ -110,7 +110,6 @@ const MISTAKES: readonly {
     button: 'use M1.gm',
     gives: 'a = 2*M1.gm',
   },
-  { line: 'a = 2*M1.gmm', says: 'M1 has no gmm.', button: 'use M1.gm', gives: 'a = 2*M1.gm' },
   { line: 'a = 2 M1.gm', says: 'A * is missing.', button: 'add it', gives: 'a = 2*M1.gm' },
   {
     line: 'a = C1 || M2.cgg',
@@ -150,7 +149,6 @@ const MISTAKES: readonly {
     gives: 'a = 2*10p',
   },
   { line: 'a = M1*2', says: 'M1 needs a quantity, such as M1.ro.' },
-  { line: 'a = V(VOUT) + M0.id', says: 'V plus A.' },
   { line: 'Rout = MP.ro/2', says: 'Rout is defined already.' },
   { line: 'M8 = 3', says: 'M8 is a transistor.' },
   { line: 'M1.gm = 3', says: 'Type it in the row of M1.' },

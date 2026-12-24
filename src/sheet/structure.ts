@@ -464,7 +464,9 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   if (split) {
     const kid = lv.kids.get(split[0]);
     const { columns, gives } = from;
-    const isColumn = kid && isLine(kid.at) && columns?.(kid.path)?.has(split[1]);
+    // While a transistor of a sheet file has no table, a name that nothing defines can be a column of it.
+    const isColumn =
+      kid && isLine(kid.at) && columns && (columns(kid.path)?.has(split[1]) ?? !kid.at.block);
     const m =
       kid && (isColumn || kid.provides.includes(split[1]))
         ? meaningOf(kid, split[1], { post: true, columns, gives })

@@ -10,6 +10,7 @@
     paramLabelOf,
     WITHHELD_NAME,
     type Limit,
+    type LinedSheet,
     type SheetDoc,
     type SheetVar,
   } from '@gmid/mostab-core';
@@ -42,7 +43,7 @@
     undecided,
     onSet,
   }: {
-    doc: SheetDoc;
+    doc: SheetDoc | LinedSheet;
     choices: readonly SheetVar[];
     host: ChoiceHost;
     /** The requirements that have a column, the one to rank by at the front: the key of its changes,

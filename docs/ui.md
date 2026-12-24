@@ -472,7 +472,7 @@ A device is usually read between two stored points of its table, so a number can
 amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
 (`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
 
-Marks show in the check rows, the values, the operating points, the solved
+Marks show in the check rows, the values, the transistors, the operating points, the solved
 fields, the cards of the blocks, the corners and the Sizer. There, a number with no mark has an error
 of 1 % or less. These places have no marks:
 
@@ -635,7 +635,33 @@ transistor keeps a quantity that the sheet gives already, with the same reason.
 A range is also to correct when it can't be right. The message is `The lowest value is above the
 highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
 
-A number that is not calculated is a hatch, and its text for a screen reader says what it waits for.
+**Each row shows the numbers of the result beside its fields** (`filevalues.ts`). `Transistors` has W, I_D,
+V_GS and V_DS, `Nodes` has the voltages, and a requirement has its value and its margin. These rules
+hold:
+
+- A value that the tool finds stands on the sunk ground of its field, in place of `find`.
+- A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
+  it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
+  and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
+  `waits for V(tail)`. Without a table it says `not calculated, because transistor M3 has no table`.
+- A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
+  Sensitivity tab and the Sweep tab say `gm/ID of M1`.
+
+**The line under the title always says what stops the numbers.** After what is to correct and what is left to
+set, it names a table that is missing and each part without a law, for example `Undetermined at tt ·
+no table for nch` or `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the
+import, and the name of a part leads to its row in `Components`.
+
+`Check at` and the chips of the corners stand above the requirements. The table of the conditions and the
+line on what the result rests on stand below the equations. The chips and the table are hidden while
+something is left to set or to correct, because no corner has a verdict then.
+
+The [table error](#the-table-error) of a number follows it in its row, and its reason opens under the row.
+The headings of `Requirements`, `Equations` and `Transistors` tell whether the errors are calculated. The
+heading of `Nodes` says `table error not calculated`, because the estimate does not cover the voltages.
+
+A choice of this sheet has no range for a chart. So the Sweep tab takes the range that the Sensitivity tab
+looks in.
 
 Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
 then the equations. In a narrow group, the numbers of a transistor stand under its fields.
@@ -1156,7 +1182,6 @@ The list offers `headroom` only on a requirement line. These messages occur only
 | --------------------------------------------------- | ----------------------------------------------- | ------------------------------ |
 | `2*M1.gmm`                                          | M1 has no gmm.                                  | `use M1.gm`                    |
 | `M1*2`                                              | M1 needs a quantity, such as M1.ro.             | none                           |
-| `V(out) + M1.id`                                    | V plus A.                                       | none                           |
 | `2*10 pF`                                           | A unit stands only beside a single number.      | `use 2*10p`                    |
 | `M9.gm`, and there is no M9                         | M9 is not defined.                              | none, or the nearest name      |
 | `10 mega`                                           | 10 mega is not a number.                        | none                           |
@@ -1176,9 +1201,15 @@ because the calculation can search for the value.
 
 **An expression in a field gets the same check as a line.** This holds for each value of a transistor, a
 component, a node and a source, and for the ratio of a mirror. The field is red, and the message stands
-under its row with its button. If the unit of the expression is another one than that of the field, the
-message names both. For `M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` A new name gets its
-empty line in the equations.
+under its row with its button. A new name gets its empty line in the equations.
+
+**Units that don't fit give a note and no mistake.** The line `a1 = V(out) + M1.id` keeps its number, and
+`V plus A.` stands below it in the warning colour. A field whose expression has another unit gets such a
+note too. For `M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` The note doesn't count as `to
+correct`, and it changes no verdict, because the number can still be the one that the designer wants.
+
+**A line can read each column of the table.** After `M1.`, the list also offers a column that only the table
+of M1 has, such as `rg`. While M1 has no table, such a name waits for the table and is no mistake.
 
 **A limit is shown with a prefix also where its unit is not known.** So `GBW >= 10M` reads `10 M`. The unit
 stands beside it as soon as an equation gives one, for example `Hz` from `GBW = M1.gm/(2*pi*C1)`. The
