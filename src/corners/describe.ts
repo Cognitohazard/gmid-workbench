@@ -25,6 +25,7 @@ import {
   nm,
   noDesignClause,
   deviceProblemText,
+  fingerProblemText,
   upperFirst,
   pointedAt,
   quantityText,
@@ -39,6 +40,7 @@ import {
   findingLines,
   checkMarginText,
 } from '../sheet/describe';
+import { fingerProblem } from '../sheet/devices';
 import {
   pointerTo,
   type SizedVerdict,
@@ -654,6 +656,15 @@ export function conditionIssueText(
         issue.device,
         t`so the engine runs none of its conditions`,
       );
+    case 'finger-width': {
+      const { blocks = [], loaded, finger } = issue;
+      const who = blocks.length ? andLines(blocks.map((b) => [nm(b)])) : t`The sheet`;
+      const [what, fix] = fingerProblemText(nm(issue.device), {
+        ...fingerProblem(finger, loaded),
+        has: t`${who} ${blocks.length > 1 ? 'have' : 'has'}`,
+      });
+      return said([t`${what}.`, t`So the engine did not run this condition.`, fix]);
+    }
     case 'no-design':
       return issue.reason === 'no-design-at-base'
         ? said([

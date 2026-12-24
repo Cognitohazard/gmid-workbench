@@ -22,6 +22,8 @@ import {
   type Place,
   type TransistorLine,
   mapMembers,
+  FINGER,
+  fingerOn,
 } from './lines';
 import { axesOf, axisDirection } from './forms';
 import { statesWiring } from './flat';
@@ -59,18 +61,40 @@ import {
  *  quotes the binding as stored. */
 export type BindingNamer = (binding: string) => string;
 
-/** Resolve a device id to its lookup table (for a block that names its own device).
+/** The device of a sheet (DeviceResolver.own). */
+export interface OwnDevice {
+  readonly name: string;
+  readonly channel?: 'n' | 'p';
+  /** The process that its tables declare, or `''`. */
+  readonly process: string;
+  /** Its table for a finger width [m], or for the only one there is. */
+  readonly table: (finger: number | undefined) => DeviceTable | undefined;
+}
+
+/** Resolve a device id to its lookup table (for a block that names its own device), for a transistor
+ *  with fingers of `finger` [m] where the sheet states a finger width.
  *  Absent ⇒ children inherit the parent's table. The resolver may also say how to name a binding
  *  in a sentence (`nameOf`), for the one sentence the engine writes about a binding it could not
  *  resolve; a plain function is a resolver without one. */
-export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
+export type DeviceResolver = ((id: string, finger?: number) => DeviceTable | undefined) & {
   readonly nameOf?: BindingNamer;
-  /** Why a binding gives no table (see UnresolvedDevice); without it, the device is taken as not
-   *  loaded. */
-  readonly whyNot?: (binding: string) => UnresolvedDevice;
+  /** Why a binding gives no table for a finger width [m] (see UnresolvedDevice); without it, the
+   *  device is taken as not loaded. No binding is the device of the sheet. */
+  readonly whyNot?: (binding: string | undefined, finger?: number) => UnresolvedDevice;
+  /** The finger widths [m] that a binding has tables for. No binding is the device of the sheet. */
+  readonly fingers?: (binding: string | undefined) => readonly number[];
+  /** The device of the sheet, where it is loaded with the tables of each finger width. The table that
+   *  the caller gives beside the resolver is only the one of the sheet's own finger width. */
+  readonly own?: OwnDevice;
   /** Where the caller gives the sheet no table of its own device, why (see UnresolvedDevice): the
    *  sizing then names that device and the fix, rather than that there is no device. */
-  readonly ownDevice?: { readonly name: string; readonly problem: UnresolvedDevice };
+  readonly ownDevice?: {
+    readonly name: string;
+    readonly problem: UnresolvedDevice;
+    /** For a finger width (NotReadData.device). */
+    readonly candidates?: readonly string[];
+    readonly finger?: number;
+  };
   /** The binding of each loaded device of a channel type, of the process the run is about: what a
    *  block that declares its type and names no device is bound by (bindDeclaredPolarity). */
   readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
@@ -333,6 +357,15 @@ function simplifiedLine(line: TransistorLine, s: Declaration | undefined): Trans
       };
 }
 
+/** The finger width of a transistor, which its sheet reads as `M1__Wf`. */
+const fingerScalar = (
+  at: LinedSheet | TransistorLine,
+  table: DeviceTable | undefined,
+): Record<string, number> => {
+  const width = isLine(at) && inNamesOfSheet(at) ? fingerOn(at, table) : undefined;
+  return width === undefined || Number.isNaN(width) ? {} : { [FINGER]: width };
+};
+
 /** The levels of a tree from its top down. */
 function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> {
   const { resolveDevice, circuit } = asked;
@@ -387,10 +420,11 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
       ...(own ? { cover: own } : {}),
       ...(line && table ? { names: tableNames(line, table, used) } : {}),
       scalars: Object.fromEntries(
-        Object.entries(scalars).filter(
+        Object.entries({ ...scalars, ...fingerScalar(at, table) }).filter(
           ([n]) =>
-            readsScalar(names, n) &&
-            ![...place.params, ...place.equations].some((x) => x.name === n),
+            n === FINGER ||
+            (readsScalar(names, n) &&
+              ![...place.params, ...place.equations].some((x) => x.name === n)),
         ),
       ),
       // A document the evaluation already set from its tables keeps the sources read from the one the

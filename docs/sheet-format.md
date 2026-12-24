@@ -1280,6 +1280,26 @@ These blocks stay sheets of their own, and every check in them is reported:
 - One of its givens reads a quantity of its own table or transistor, such as `T`, `UT`, `w` or `gm`.
 - The parent does not set one of its params, and that param has no number of its own.
 
+### The finger width
+
+A transistor is drawn as a number of equal fingers, and the tool sizes it on a table of a transistor
+with fingers of that width. A device can have tables of several finger widths (see
+[Several finger widths](mostab-format.md#several-finger-widths)). The rules are the same for each
+transistor:
+
+- Where all the tables of its device have one finger width, the transistor reads those.
+- Where there are several, the finger width of the transistor selects one of them. A transistor without
+  one is not sized, and the message names the finger widths that are loaded. The same holds for a finger
+  width that is not loaded.
+
+The tool never reads the table of a near finger width, and it calculates nothing between two of them.
+So a sweep of a finger width takes the loaded ones only, and a finger width has no sensitivity.
+
+Two warnings are about the fingers. The first one names the transistors that are narrower than one
+finger of their table, because the table then describes wider transistors. The second one names two
+transistors that are drawn to match and have different finger widths. The ratio of their currents is
+then not the ratio of their widths.
+
 ### Naming a block's device
 
 A block's `device` is looked up when the sheet is evaluated, by whoever evaluates it, and the two
@@ -1312,9 +1332,11 @@ README's *Scripting the core*).
 Any other string — a free key such as `"pmos"` that runs from a script — names nothing the app
 knows. A block whose device is not loaded, has no table at the condition the design is sized at, has
 two tables that claim that condition, or has tables that do not sweep the same axes, is not
-sized: the engine sizes the rest of the design, withholds that block and everything that reads
-it, and says in the verdict which device it is, the blocks sized on it and the one fix (load its
-table, remove one of the two tables, or load tables that sweep the same axes) — the same verdict
+sized. Neither is one without a finger width whose device has tables of several
+([The finger width](#the-finger-width)). The engine sizes the rest of the design, withholds that
+block and everything that reads it, and says in the verdict which device it is, the blocks sized on it
+and the one fix (load its table, remove one of the two tables, or load tables that sweep the same
+axes) — the same verdict
 `runSheet` gives with the projecting resolver. Where a table is missing, the app leads with the
 device to load and the blocks sized on it, and runs the sheet again once that table is loaded. A
 condition the design is only checked at is not run at all while one of its devices gives no table

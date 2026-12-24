@@ -45,6 +45,7 @@ import {
   isLine,
   type LinedSheet,
   type Member,
+  FINGER,
 } from './lines';
 import { selectorReads } from './nodes';
 import { isVoltage, loopsOf, rowOf, type NodePlan, type VoltageLoop } from './plan';
@@ -350,6 +351,7 @@ export function repeatedStatements(
   // evaluated on. Where the level names a table that is not resolved, it is not known. A constant
   // that no table gives is the expression scope's.
   const constantAt = (name: string, at: Level): number | null | undefined => {
+    if (name === FINGER) return levels.get(at.path)?.scalars[name] ?? null;
     if (!META_PUBLISHED.has(name)) return undefined;
     const table = levels.get(at.path)?.table;
     if (table) return sheetScalars(table.meta)[name];

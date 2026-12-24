@@ -33,7 +33,6 @@ import {
   type SolveFailure,
   splitProvide,
   PATH_SEP,
-  META_PUBLISHED,
   GROUND,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
@@ -55,6 +54,7 @@ import {
   type LinedSheet,
   type LineEntry,
   type TransistorLine,
+  isBeforeSizing,
 } from './lines';
 import { expressionSites } from './sites';
 import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
@@ -712,7 +712,7 @@ function readerOf(
         : at.line &&
             (kind === 'device' ||
               (kind === 'nothing' && blocks.length) ||
-              (kind === 'value' && META_PUBLISHED.has(name)))
+              (kind === 'value' && isBeforeSizing(name)))
           ? find({ kind: 'device', path: blocks, name: OWN_DEVICE })
           : undefined;
     // A name that has no number though what it stands for has one is a quantity of the device.
@@ -1591,6 +1591,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-polarity': 'never-an-error',
   'sheet-polarity-bound': 'never-an-error',
   'sheet-mixed-process': 'never-an-error',
+  'sheet-finger-width': 'never-an-error',
   'sheet-display-unit': 'never-an-error',
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',

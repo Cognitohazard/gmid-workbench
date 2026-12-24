@@ -40,6 +40,7 @@ import {
   PER_WIDTH_KEYS,
   SIZING_SCALARS,
   TABLE_AFFIX,
+  FINGERS,
 } from '../namespace';
 import { CONSTANTS } from '../constants';
 import {
@@ -73,6 +74,8 @@ import {
   type Place,
   type Member,
   type TransistorLine,
+  FINGER,
+  isBeforeSizing,
 } from './lines';
 import { capacitanceOn, type TerminalCapacitance } from '../smallsignal/terms';
 import type { NodePart } from './capacitance';
@@ -500,6 +503,8 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   }
   if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
     return meaningOf(sheet, name, from);
+  // A transistor of a file has a finger width before it is sized.
+  if (name === FINGER && lv.line && inNamesOfSheet(lv.line)) return is('value');
   const quantity = !!lv.line && isQuantity(lv.line, name) && !META_PUBLISHED.has(name);
   const own = quantity && lv.line?.states[name]?.expr.trim() !== name;
   const given = !!lv.line && post && (from.gives?.(lv.path, name) ?? own);
@@ -525,7 +530,7 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
       if (!affix || affix === TABLE_AFFIX) return { ...m, kind: 'device' };
     }
     // A sheet provides what it has a value for, and a constant is no value of a sheet.
-    if (m?.kind === 'value' && !META_PUBLISHED.has(m.name)) return { ...m, kind: 'nothing' };
+    if (m?.kind === 'value' && !isBeforeSizing(m.name)) return { ...m, kind: 'nothing' };
     return m ?? is('nothing');
   }
   if (lv.line && post && SIZED_META.has(name)) return is('device');
@@ -693,7 +698,7 @@ function boundAt(
     const m = meaningOf(lv, n, from);
     if (m.kind === 'nothing') unplaced.push(`${m.at.path}${m.name}`);
     else if (m.kind !== 'value') binds[n] = unknown(m);
-    else if (m.at !== lv) scalars[n] = { level: m.at.path, name: m.name };
+    else if (m.at !== lv || m.name !== n) scalars[n] = { level: m.at.path, name: m.name };
   }
   return { ids: Object.values(binds), expr: String(expr), at: lv.path, binds, scalars, unplaced };
 }
@@ -941,8 +946,9 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
     if (mirrored && q === 'id')
       say(q, [`${reference}id`, ...widthOf.filter((u) => u !== `${reference}W`)]);
     else if (mirrored && q === 'id_w') say(q, [`${reference}${q}`]);
-    // The sized device's own scalar: its width, after the sizing.
-    else if (SIZED_META.has(q)) say(q, [d('W')]);
+    // The sized device's own scalar: its width, after the sizing. The number of its fingers follows
+    // from the width too.
+    else if (SIZED_META.has(q) || q === FINGERS) say(q, [d('W')]);
     // Its current over its width gives this one (planOf).
     else if (q === 'id_w' && placed === 'size') continue;
     else say(q, [d('vgs'), ...bias, ...(widthInvariant(q) ? [] : [d('W')])]);

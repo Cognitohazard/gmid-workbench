@@ -11,6 +11,7 @@
 import type { OutsideTable, AnyTable } from '../types';
 import { chainOf, setterOf, statedBy } from './depends';
 import { devicesOf } from './devices';
+import { fingerOf, withFingers } from './fingers';
 import { asLines, type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
 import { treeOf } from './structure';
@@ -39,6 +40,8 @@ export interface AxisRead {
   readonly path: readonly string[];
   /** The binding of its device. Absent for the device of the sheet. */
   readonly device?: string;
+  /** Its finger width [m]. Absent where the sheet states none. */
+  readonly finger?: number;
   /** The table axis the value is read on (`l`, `vgs`, `vds`, `vsb`). */
   readonly axis: string;
 }
@@ -49,7 +52,7 @@ export interface AxisRead {
  * block's own givens are followed; an unresolved reference is simply not entered.
  */
 export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
-  const sheet = asLines(doc);
+  const sheet = withFingers(asLines(doc));
   const tree = treeOf(sheet);
   const on = devicesOf(sheet);
   return [...tree.levels.values()].flatMap((lv) =>
@@ -60,7 +63,16 @@ export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
       if (!typed || engineSolved(typed)) return [];
       const device = on.get(blockPath(lv.path))?.device;
       const path = chainOf(lv).map((m) => m.name);
-      return [{ param: typed.name, path, ...(device === undefined ? {} : { device }), axis }];
+      const finger = fingerOf(lv.line);
+      return [
+        {
+          param: typed.name,
+          path,
+          ...(device === undefined ? {} : { device }),
+          ...(finger === undefined ? {} : { finger }),
+          axis,
+        },
+      ];
     }),
   );
 }

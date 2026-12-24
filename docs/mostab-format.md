@@ -8,8 +8,9 @@ write an exporter without reading the Workbench source.
 
 ## Scope: one file, one table
 
-One file describes **one table**: one device, at one process corner, at one
-temperature. Each (corner, temperature) condition is a separate file. The viewer
+One file describes **one table**: one device with one finger width, at one process corner, at one
+temperature. Each (corner, temperature) condition is a separate file, and so is each finger width of
+one condition. The viewer
 groups files by `pdk`, device name, and polarity into one **device** —
 one entry selectable by (corner, temp) condition — so those three
 headers are the device's identity, and files that should read as one device
@@ -22,6 +23,18 @@ therefore kept apart by declaring a distinct `pdk` in **both** — declaring it
 in one file alone joins the other to it. A useful naming
 convention (used by the bundled datasets, not required by the parser) is
 `<device>__<corner>__<temp>C.mostab.csv`.
+
+## Several finger widths
+
+The width of one finger changes the current for each micrometre, the gate voltage and gm/g_ds. So each
+finger width that you want to draw needs files of its own, at the same conditions as the others. They
+have the same `pdk`, `device` and `polarity`, and differ in `# W:`. If the characterized transistor has
+several fingers, give the width of one in `# finger_width:`. The app then groups the files as one
+device. Two finger widths that differ by less than 0.1 % count as one.
+
+The app reads each table as it is and makes up nothing between two finger widths. The device menu of
+the Viewer has an entry for each of them, such as `nch · 1 µm finger` and `nch · 4 µm finger`. Files
+of different finger widths can sweep different voltages and lengths.
 
 ## File container
 
@@ -49,7 +62,8 @@ Keys the importer interprets:
 | `corner` | Process corner (table identity) | string | `tt` |
 | `temp` (alias `temperature`) | Simulation temperature | number, °C | 27 |
 | `pdk` | Process/technology namespace (device identity) | string | undeclared |
-| `W` (alias `width`) | Characterization channel width | number, m | — |
+| `W` (alias `width`) | Characterization channel width, of all fingers together | number, m | — |
+| `finger_width` | Width of one finger of the characterized transistor. It selects the transistors that read the table, see [Several finger widths](#several-finger-widths) | number above 0, m | `W`, so the transistor counts as one finger |
 | `polarity` (alias `type`) | Declared channel type; see [Sign conventions](#units-and-sign-conventions) | `n`/`nmos`/`nch`/`nfet`/`nmosfet` or `p`/`pmos`/`pch`/`pfet`/`pmosfet` | undeclared |
 | `drawing_grid` | The step that a channel length can be drawn in. A length that the app finds is a whole number of these steps (see [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer)) | number, m | 5e-9, and the result says so |
 | `min_width` | The smallest channel width that the design rules let this device be drawn at. The app checks each transistor sized on the table against it (see [The smallest width](sheet-format.md#the-smallest-width-min_width)) | number above 0, m | no width is checked, and the result says so |

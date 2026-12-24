@@ -326,14 +326,14 @@ describe('nominal designation', () => {
       table({ corner: 'tt', temp: 85 }),
       table({ corner: 'tt', temp: 27 }),
     ]);
-    expect(conditionOf(f.nominal!.id).temp).toBe(27);
+    expect(f.nominal!.temp).toBe(27);
     expect(f.nominalSource).toBe('auto');
   });
 
   it('falls to the tt condition nearest 27 °C when none sits there', () => {
     // |85 − 27| = 58 against |125 − 27| = 98.
     const f = soleDevice([table({ corner: 'tt', temp: 125 }), table({ corner: 'tt', temp: 85 })]);
-    expect(conditionOf(f.nominal!.id).temp).toBe(85);
+    expect(f.nominal!.temp).toBe(85);
   });
 
   it('designates nothing when two tt conditions are equidistant from 27 °C', () => {
@@ -345,7 +345,7 @@ describe('nominal designation', () => {
 
   it('lets a sole member speak for itself, whatever condition it names', () => {
     const f = soleDevice([table({ corner: 'ss', temp: -40 })]);
-    expect(conditionOf(f.nominal!.id).corner).toBe('ss');
+    expect(f.nominal!.corner).toBe('ss');
     expect(f.nominalSource).toBe('auto');
   });
 
@@ -358,10 +358,9 @@ describe('nominal designation', () => {
   it('takes a bench designation over the automatic rule', () => {
     const chosen = table({ corner: 'ss', temp: -40 });
     const [f] = groupDevices([table({ corner: 'tt' }), chosen], {
-      nominalByDevice: new Map([[deviceUidOf(chosen), 'the-chosen-one']]),
-      uidOf: (t) => (t === chosen ? 'the-chosen-one' : 'other'),
+      nominalByDevice: new Map([[deviceUidOf(chosen), conditionKeyOf(chosen.id)]]),
     });
-    expect(f.nominal).toBe(chosen);
+    expect(f.nominal).toEqual(conditionKeyOf(chosen.id));
     expect(f.nominalSource).toBe('designated');
   });
 
@@ -370,31 +369,18 @@ describe('nominal designation', () => {
     // choosing it, and the stale designation would never be noticed.
     const tt = table({ corner: 'tt' });
     const [f] = groupDevices([tt], {
-      nominalByDevice: new Map([[deviceUidOf(tt), 'a-table-that-left']]),
-      uidOf: () => 'still-here',
-    });
-    expect(f.nominal).toBeUndefined();
-    expect(f.nominalSource).toBe('unresolved');
-  });
-
-  it('reads a designation it cannot match as unresolved, not as no designation', () => {
-    // Supplying the map without `uidOf` gives core nothing to match against — the same
-    // visible outcome as a designated member that left, never a silent fall-through.
-    const tt = table({ corner: 'tt' });
-    const [f] = groupDevices([tt], {
-      nominalByDevice: new Map([[deviceUidOf(tt), 'someone']]),
+      nominalByDevice: new Map([[deviceUidOf(tt), { corner: 'ss', temp: 27 }]]),
     });
     expect(f.nominal).toBeUndefined();
     expect(f.nominalSource).toBe('unresolved');
   });
 
   it('reads a designation landing on a duplicated condition as unresolved', () => {
-    // The designated table resolves, but every projection at its condition refuses — so
+    // The designated condition is loaded, but every projection at it refuses — so
     // advertising it as the nominal would advertise a condition no run can use.
     const chosen = table({ corner: 'tt' });
     const [f] = groupDevices([chosen, table({ corner: 'tt' })], {
-      nominalByDevice: new Map([[deviceUidOf(chosen), 'chosen']]),
-      uidOf: (t) => (t === chosen ? 'chosen' : 'other'),
+      nominalByDevice: new Map([[deviceUidOf(chosen), conditionKeyOf(chosen.id)]]),
     });
     expect(f.nominal).toBeUndefined();
     expect(f.nominalSource).toBe('unresolved');
@@ -408,14 +394,14 @@ describe('nominal designation', () => {
 describe('projection to one condition', () => {
   it('resolves the unique member at a condition, and nothing at an unclaimed one', () => {
     const f = soleDevice([table({ corner: 'tt' }), table({ corner: 'ss', temp: -40 })]);
-    expect(conditionOf(tableAt(f, key('tt'))!.id).corner).toBe('tt');
-    expect(tableAt(f, key('ff'))).toBeUndefined();
+    expect(conditionOf(tableAt(f, key('tt'), undefined)!.id).corner).toBe('tt');
+    expect(tableAt(f, key('ff'), undefined)).toBeUndefined();
   });
 
   it('refuses a condition two tables claim, rather than picking the later one', () => {
     const first = table({ corner: 'ss', temp: -40 });
     const f = soleDevice([first, table({ corner: 'ss', temp: -40 })]);
-    expect(tableAt(f, key('ss', -40))).toBeUndefined();
+    expect(tableAt(f, key('ss', -40), undefined)).toBeUndefined();
   });
 
   it('keeps a duplicate at one condition from poisoning the others', () => {
@@ -426,8 +412,8 @@ describe('projection to one condition', () => {
       table({ corner: 'ss', temp: -40 }),
       table({ corner: 'ss', temp: -40 }),
     ]);
-    expect(tableAt(f, key('ss', -40))).toBeUndefined();
-    expect(conditionOf(tableAt(f, key('tt'))!.id).corner).toBe('tt');
+    expect(tableAt(f, key('ss', -40), undefined)).toBeUndefined();
+    expect(conditionOf(tableAt(f, key('tt'), undefined)!.id).corner).toBe('tt');
   });
 
   it('lists the conditions it holds once each, in load order', () => {
@@ -510,12 +496,13 @@ describe('validateFamily', () => {
     ).toEqual(['device-sweep-range']);
   });
 
-  it('reports differing characterization widths and quantity columns', () => {
-    const f = soleDevice([
-      table({ meta: { W: 1e-5 }, quantities: ['id', 'gm', 'gds'] }),
-      table({ corner: 'ss', meta: { W: 2e-5 }, quantities: ['id', 'gm'] }),
-    ]);
-    expect(rules(f).sort()).toEqual(['device-quantities', 'device-width']);
+  it('reports differing quantity columns within one finger width, and not between two', () => {
+    const at = (corner: string, W: number, quantities: string[]) =>
+      table({ corner, meta: { W }, quantities });
+    const one = [at('tt', 1e-5, ['id', 'gm', 'gds']), at('ss', 1e-5, ['id', 'gm'])];
+    expect(rules(soleDevice(one))).toEqual(['device-quantities']);
+    const two = [at('tt', 1e-5, ['id', 'gm', 'gds']), at('ss', 2e-5, ['id', 'gm'])];
+    expect(rules(soleDevice(two))).toEqual([]);
   });
 
   it('warns that a name-only device may not be one device when its provenance disagrees', () => {
@@ -922,7 +909,7 @@ describe('runCondition', () => {
       undefined,
       sizedAt,
     );
-    const script = runSheet(doc, valuesOf(tableAt(primary, sizedAt)), noDevices);
+    const script = runSheet(doc, valuesOf(tableAt(primary, sizedAt, undefined)), noDevices);
     expect(script.verdict?.verdict).toBe('undetermined');
 
     const [sized, held] = runs;
@@ -970,7 +957,7 @@ describe('runCondition', () => {
     ]);
     const mixedScript = runSheet(
       mixedDoc,
-      valuesOf(tableAt(primary, sizedAt)),
+      valuesOf(tableAt(primary, sizedAt, undefined)),
       projectingResolver(mixedLookup, sizedAt),
     );
     expect(mixed.state === 'not-evaluated' && mixed.result?.verdict).toEqual(mixedScript.verdict);
@@ -1006,7 +993,7 @@ describe('runCondition', () => {
         },
       ],
     };
-    const res = runSheet(reading, valuesOf(tableAt(primary, key('tt', 27))), noDevices);
+    const res = runSheet(reading, valuesOf(tableAt(primary, key('tt', 27), undefined)), noDevices);
     expect(res.verdict?.verdict).toBe('undetermined');
     const text = verdictText(res.verdict!).map(lineText);
     expect(text).toEqual([
@@ -1016,7 +1003,7 @@ describe('runCondition', () => {
     const said = verdictText(
       runSheet(
         reading,
-        valuesOf(tableAt(primary, key('tt', 27))),
+        valuesOf(tableAt(primary, key('tt', 27), undefined)),
         Object.assign((): undefined => undefined, { nameOf: () => 'pmos_demo · demo_c' }),
       ).verdict!,
       [],
@@ -1041,7 +1028,7 @@ describe('runCondition', () => {
     expect(run.issues[0]).toMatchObject({ device: 'nch_tail', block: 'tailblk' });
     const script = runSheet(
       withTail('tail-binding'),
-      valuesOf(tableAt(primary, key('tt'))),
+      valuesOf(tableAt(primary, key('tt'), undefined)),
       projectingResolver(() => child, key('tt')),
     );
     expect(run.result?.verdict).toEqual(script.verdict);
@@ -1075,7 +1062,7 @@ describe('runCondition', () => {
     const three = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'), retag(dev, 'tt'));
     const res = runSheet(
       withTail('tail-binding'),
-      valuesOf(tableAt(primary, key('tt'))),
+      valuesOf(tableAt(primary, key('tt'), undefined)),
       projectingResolver(() => three, key('tt')),
     );
     expect(verdictText(res.verdict!).map(lineText)).toEqual([
@@ -1102,7 +1089,7 @@ describe('runCondition', () => {
     ]);
     const script = runSheet(
       withTail('tail-binding'),
-      valuesOf(tableAt(primary, key('tt'))),
+      valuesOf(tableAt(primary, key('tt'), undefined)),
       projectingResolver(() => child, key('tt')),
     );
     expect(script.verdict?.verdict).toBe('undetermined');
@@ -2807,7 +2794,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     const plain = sweepSheet(
       doc,
       param,
-      valuesOf(tableAt(device, tt)),
+      valuesOf(tableAt(device, tt, undefined)),
       4,
       projectingResolver(noDevices, tt),
       REFS,
@@ -2923,7 +2910,7 @@ describe('a condition its file did not declare', () => {
     // A headerless file reads as tt@27, but a declared tt@85 beside it is the nominal ...
     const hot = table({ temp: 85 });
     const f = soleDevice([filled(['corner', 'temp']), hot]);
-    expect(f.nominal).toBe(hot);
+    expect(f.nominal).toEqual(conditionKeyOf(hot.id));
     expect(f.nominalSource).toBe('auto');
     expect(f.nominalAssumed).toBeUndefined();
     // ... and with only a declared ss beside it, the device has no automatic nominal at all.
@@ -2939,7 +2926,7 @@ describe('a condition its file did not declare', () => {
   it('is the nominal only where no member declares its condition, and the device says so', () => {
     const a = filled(['temp']);
     const f = soleDevice([a, filled(['temp'], { corner: 'ss' })]);
-    expect(f.nominal).toBe(a);
+    expect(f.nominal).toEqual(conditionKeyOf(a.id));
     expect(f.nominalAssumed).toEqual(['temp']);
     expect(f.nominalPassedOver).toBeUndefined();
     // A sole member speaks for itself, assumed fields and all.
@@ -2948,8 +2935,7 @@ describe('a condition its file did not declare', () => {
     expect(only.nominalAssumed).toEqual(['corner', 'temp']);
     // A bench designation is the bench's statement, whatever the file declared.
     const designated = groupDevices([a, table({ corner: 'ss' })], {
-      nominalByDevice: new Map([[deviceUidOf(a), 'A']]),
-      uidOf: (t) => (t === a ? 'A' : 'B'),
+      nominalByDevice: new Map([[deviceUidOf(a), conditionKeyOf(a.id)]]),
     })[0];
     expect(designated.nominalSource).toBe('designated');
     expect(designated.nominalAssumed).toBeUndefined();
@@ -2958,11 +2944,11 @@ describe('a condition its file did not declare', () => {
   it('names the assumed field in device QA labels', () => {
     const w = validateDeviceConditions(
       soleDevice([
-        filled(['temp'], { meta: { W: 1e-5 } }),
-        table({ corner: 'ss', meta: { W: 2e-5 } }),
+        filled(['temp'], { quantities: ['id', 'gm', 'gds'] }),
+        table({ corner: 'ss', quantities: ['id', 'gm'] }),
       ]),
     );
-    expect(w.find((x) => x.rule === 'device-width')?.message).toContain(
+    expect(w.find((x) => x.rule === 'device-quantities')?.message).toContain(
       'tt\u00a0·\u00a027\u00a0°C (assumed)',
     );
   });
@@ -3284,7 +3270,7 @@ describe('what a set of condition runs says as data', () => {
     expect(on).toEqual([{ kind: 'requirement', path: [], name: 'floor' }]);
     // The same item, failed with the same cause, as in the list the sheet's own run gives.
     const mine = run.items?.find((i) => i.kind === 'requirement' && i.name === 'floor');
-    const sheets = runSheet(doc, valuesOf(tableAt(primary, tt))).items?.find(
+    const sheets = runSheet(doc, valuesOf(tableAt(primary, tt, undefined))).items?.find(
       (i) => i.kind === 'requirement' && i.name === 'floor',
     );
     expect(mine?.status).toBe('failed');
@@ -3303,7 +3289,7 @@ describe('what a set of condition runs says as data', () => {
       ],
     };
     const run = runCondition(doc, primary, tt, noDevices);
-    const alone = runSheet(doc, valuesOf(tableAt(primary, tt)));
+    const alone = runSheet(doc, valuesOf(tableAt(primary, tt, undefined)));
     expect(run.result?.verdict?.verdict).toBe('undetermined');
     expect(run.result?.values).toEqual(alone.values);
     expect(run.result?.items).toEqual(alone.items);

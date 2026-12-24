@@ -67,6 +67,7 @@ const questionsOf = (asked: SheetDoc | LinedSheet): Record<string, () => unknown
   tableErrorDevice: () =>
     core.tableErrorDevice(asked, device, key, none, REFS, key, errors, { value: 'Av' }),
   tableErrors: () => core.tableErrors(asked, device, key, none, REFS, key),
+  tablesRead: () => core.tablesRead(asked, device, [key], none, { refs: REFS }),
   typedAxisReads: () => core.typedAxisReads(asked),
   choiceMap: () => core.choiceMap(['gm_id_in', 'L_in'], asked, table, undefined, none, REFS),
   differenceTexts: () => core.differenceTexts(compared, asked),

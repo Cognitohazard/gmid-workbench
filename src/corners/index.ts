@@ -45,6 +45,7 @@ import type {
 } from '../types';
 import { DEFAULT_TEMP_C } from '../constants';
 import { UNIT_SPACE } from '../units';
+import { byFinger, fingerName, isSameFinger, type FingerTables } from '../finger';
 
 export type { ConditionDimension, ConditionKey, ConditionValue } from '../types';
 export {
@@ -63,14 +64,17 @@ export {
   valueIn,
   withCondition,
   withDevice,
+  extraScalar,
   type WithConditionResult,
 } from '../condition';
+export { byFinger, fingerName, fingerWidthOf, isSameFinger, type FingerTables } from '../finger';
 import {
   DEFAULT_DIMENSIONS,
   conditionKeyId,
   conditionKeyOf,
   conditionOf,
   dimensionName,
+  extraScalar,
   isTableId,
   sameCondition,
   temperatureText,
@@ -126,10 +130,11 @@ import {
 } from '../sheet';
 import { pointedAt } from '../sheet/describe';
 import { asksEveryPoint, withValidation } from '../sheet/items';
+import { treeOf } from '../sheet/structure';
 import { withoutWidths } from '../sheet/widths';
 import {
-  OWN_DEVICE,
   PATH_SEP,
+  blockPath,
   isHardCheck,
   rangePoints,
   type CornerKey,
@@ -155,14 +160,10 @@ import { notCalculated, withFindings } from '../sheet/items';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
 import { openedSheet } from '../sheet/resolve';
 import { unwalkedReport } from '../sheet/wiring';
-import {
-  evaluateLines,
-  inheritedPolarityWarnings,
-  mixedProcessWarnings,
-  whyUnmeasured,
-} from '../sheet/eval';
+import { evaluateLines, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import { devicesOf } from '../sheet/devices';
+import { devicesOf, fingerProblem, tablesAsked, type TablesAsked } from '../sheet/devices';
+import { fingerChoices, fingerOf, withFingers } from '../sheet/fingers';
 import type { LinedSheet } from '../sheet/lines';
 
 // --- condition identity --------------------------------------------------------
@@ -266,19 +267,6 @@ function memberOr(
  *  same as knowing they differ. */
 export type DevicePolarity = 'n' | 'p' | 'unknown';
 
-/**
- * An `extra` metadata scalar by case-insensitive key. Two reasons it is not a plain property
- * read: `extra` preserves the header's original case verbatim (the strict-superset rule), and
- * a table stored before a header became first-class still carries it here.
- */
-export function extraScalar(t: AnyTable, key: string): string | number | undefined {
-  const extra = t.meta.extra;
-  if (!extra) return undefined;
-  const want = key.toLowerCase();
-  for (const [k, v] of Object.entries(extra)) if (k.toLowerCase() === want) return v;
-  return undefined;
-}
-
 /** The table's process namespace as supplied, or `''` when it declares none. Falls back to the
  *  legacy `extra` entry so a table stored before `# pdk:` was promoted groups with a freshly
  *  imported copy of the same file instead of forming a second, blank-namespace device. */
@@ -347,7 +335,8 @@ export function deviceIdentityOf(uid: string): DeviceIdentity | undefined {
 }
 
 /**
- * One logical device: every loaded table that shares its identity, indexed by condition.
+ * One logical device: every loaded table that shares its identity, by condition and by finger width
+ * (fingerWidthOf). One condition holds one table for each finger width.
  */
 export interface CharacterizedDevice {
   /** The bench-resolved grouping key (process namespace, device name, polarity). Usually every
@@ -358,25 +347,25 @@ export interface CharacterizedDevice {
   readonly device: string;
   /** Members in load order. */
   readonly conditions: readonly AnyTable[];
-  /** The conditions the device holds, in load order, once each. A condition two members claim
-   *  appears once: it is one condition two tables characterize, and every mode that offers it
-   *  offers the condition rather than the tables. */
+  /** The conditions the device holds, in load order, once each. A condition several members claim
+   *  appears once: every mode that offers it offers the condition rather than the tables. */
   readonly keys: readonly ConditionKey[];
-  /** Conditions claimed by more than one member. Nothing projects at these: load order is not
-   *  a choice between two characterizations, so an ambiguous condition refuses until the bench
-   *  removes one or replaces it explicitly. */
+  /** Conditions claimed by more than one member of one finger width. No table of that width projects
+   *  at these: load order is not a choice between two characterizations, so an ambiguous condition
+   *  refuses until the bench removes one or replaces it explicitly. */
   readonly duplicates: readonly ConditionKey[];
-  /** The condition a run means by "nominal", or `undefined` when nothing designates one. */
-  readonly nominal: AnyTable | undefined;
+  /** The condition a run means by "nominal", or `undefined` when nothing designates one. It holds for
+   *  every finger width of the device. */
+  readonly nominal: ConditionKey | undefined;
   /** Where `nominal` came from: `auto` (the fill rule: by default tt nearest 27 °C), `designated` (a bench choice that
-   *  resolved), `unresolved` (a bench choice naming a member that is no longer loaded — the
+   *  resolved), `unresolved` (a bench choice of a condition that no loaded member has — the
    *  auto rule is deliberately NOT reapplied, so a stale designation stays visible instead of
    *  silently sliding to another corner), or `none` (no rule produced one). */
   readonly nominalSource: 'auto' | 'designated' | 'unresolved' | 'none';
   /** Which way an `unresolved` designation is unusable, because the two are repaired
-   *  differently: the member it names is not loaded (`absent` — designate another), or that
-   *  member is loaded but more than one table claims its condition (`ambiguous` — remove all
-   *  but one of them). Absent unless `nominalSource` is `unresolved`. */
+   *  differently: no table is loaded at the condition (`absent` — designate another), or more
+   *  than one table of each finger width claims it (`ambiguous` — remove all but one of them).
+   *  Absent unless `nominalSource` is `unresolved`. */
   readonly unresolvedNominal?: 'absent' | 'ambiguous';
   /** Where the nominal rule (a designation, or the automatic rule) lands on a condition that more
    *  than one table claims: that condition. No table there is nominal, but a design asked about
@@ -396,14 +385,9 @@ export interface CharacterizedDevice {
 }
 
 export interface GroupDevicesOptions {
-  /** deviceUid → the identity of the member the bench designates nominal, in the CALLER's id
-   *  space. Core never derives a table identity of its own: it compares whatever `uidOf`
-   *  returns, so no uid scheme enters the numerics. Supplying a designation without `uidOf`
-   *  leaves it unmatchable, which reads as an unresolved designation rather than as no
-   *  designation at all. */
-  readonly nominalByDevice?: ReadonlyMap<string, string>;
-  /** The caller's identity for a table (the bench's content uid). */
-  readonly uidOf?: (t: AnyTable) => string;
+  /** deviceUid → the condition that the bench designates nominal. One that no table of the device
+   *  has reads as an unresolved designation rather than as no designation at all. */
+  readonly nominalByDevice?: ReadonlyMap<string, ConditionKey>;
   /** The condition dimensions whose fills the automatic nominal reads; DEFAULT_DIMENSIONS when
    *  absent. */
   readonly dimensions?: readonly ConditionDimension[];
@@ -478,25 +462,32 @@ function buildDevice(
   conditions: AnyTable[],
   opts: GroupDevicesOptions | undefined,
 ): CharacterizedDevice {
-  const seen = new Map<string, { key: ConditionKey; count: number }>();
-  for (const t of conditions) {
-    const key = conditionKeyOf(t.id);
-    const id = conditionKeyId(key);
-    const hit = seen.get(id);
-    if (hit) hit.count++;
-    else seen.set(id, { key, count: 1 });
-  }
-  const keys = [...seen.values()].map((e) => e.key);
-  const duplicates = [...seen.values()].filter((e) => e.count > 1).map((e) => e.key);
+  const keys = distinctKeys(conditions);
+  const duplicates = keys.filter((key) =>
+    byFinger(conditions).some(({ tables }) => tablesAt(tables, key).length > 1),
+  );
   return {
     deviceUid,
     device: conditions[0]?.id.device ?? '',
     conditions,
     keys,
     duplicates,
-    ...designate(conditions, duplicates, deviceUid, opts),
+    ...designate(conditions, keys, deviceUid, opts),
   };
 }
+
+/** The conditions of some tables in their order, once each. */
+const distinctKeys = (tables: readonly AnyTable[]): ConditionKey[] =>
+  tables
+    .map((t) => conditionKeyOf(t.id))
+    .filter((key, i, all) => all.findIndex((k) => sameCondition(k, key)) === i);
+
+const tablesAt = (tables: readonly AnyTable[], key: ConditionKey): AnyTable[] =>
+  tables.filter((t) => sameCondition(conditionKeyOf(t.id), key));
+
+/** Whether a run can read a table at `key`: some finger width has one table there, and not several. */
+const isUsable = (tables: readonly AnyTable[], key: ConditionKey): boolean =>
+  byFinger(tables).some((of) => tablesAt(of.tables, key).length === 1);
 
 /** The dimensions of a table's condition its file did not declare (TableMeta.filled). */
 const assumedCondition = (t: AnyTable): string[] => {
@@ -504,24 +495,14 @@ const assumedCondition = (t: AnyTable): string[] => {
   return (t.meta.filled ?? []).filter((f) => f !== 'device' && names.includes(dimensionName(f)));
 };
 
-/** An automatic nominal, with the fields of its condition that were filled in when there are any. */
-function autoNominal(
-  t: AnyTable,
-): Pick<CharacterizedDevice, 'nominal' | 'nominalSource' | 'nominalAssumed'> {
-  const assumed = assumedCondition(t);
-  return assumed.length
-    ? { nominal: t, nominalSource: 'auto', nominalAssumed: assumed }
-    : { nominal: t, nominalSource: 'auto' };
-}
-
-/** The nominal rule: a bench designation if there is one, else a sole member speaking for
- *  itself, else the member whose condition sits at every dimension's fill — by default the tt
- *  member closest to 27 °C (fillMember). Every ambiguity — two tt temperatures equidistant from
- *  27, or two tables claiming the winning condition — yields no designation rather than a
- *  load-order winner, because which characterization is nominal is a statement about the bench,
- *  not about which file arrived first. A designation that lands on a duplicated condition is
- *  unusable the same way a vanished one is: every projection at that condition refuses, so it
- *  reads as unresolved rather than advertising a nominal no run can use.
+/** The nominal rule: a bench designation if there is one, else a sole condition speaking for
+ *  itself, else the condition that sits at every dimension's fill — by default tt closest to 27 °C
+ *  (fillCondition). Every ambiguity — two tt temperatures equidistant from 27, or two tables of one
+ *  finger width claiming the winning condition — yields no designation rather than a load-order
+ *  winner, because which characterization is nominal is a statement about the bench, not about which
+ *  file arrived first. A designation that lands on a condition at which no finger width has a single
+ *  table is unusable the same way a vanished one is: every projection there refuses, so it reads as
+ *  unresolved rather than advertising a nominal no run can use.
  *
  *  The automatic rule reads DECLARED conditions only while the device has any: a file that
  *  declares no corner is `tt`, and one that declares no temperature is at 27 °C, by default
@@ -530,7 +511,7 @@ function autoNominal(
  *  fills its condition in reads them, and its nominal then says which fields were assumed. */
 function designate(
   conditions: readonly AnyTable[],
-  duplicates: readonly ConditionKey[],
+  keys: readonly ConditionKey[],
   deviceUid: string,
   opts: GroupDevicesOptions | undefined,
 ): Pick<
@@ -544,81 +525,108 @@ function designate(
 > {
   const wanted = opts?.nominalByDevice?.get(deviceUid);
   if (wanted !== undefined) {
-    const uidOf = opts?.uidOf;
-    const hit = uidOf && conditions.find((t) => uidOf(t) === wanted);
-    if (!hit)
+    const key = keys.find((k) => sameCondition(k, wanted));
+    if (!key)
       return { nominal: undefined, nominalSource: 'unresolved', unresolvedNominal: 'absent' };
-    if (duplicates.some((d) => sameCondition(d, conditionKeyOf(hit.id))))
+    if (!isUsable(conditions, key))
       return {
         nominal: undefined,
         nominalSource: 'unresolved',
         unresolvedNominal: 'ambiguous',
-        ambiguousAt: conditionKeyOf(hit.id),
+        ambiguousAt: key,
       };
-    return { nominal: hit, nominalSource: 'designated' };
+    return { nominal: key, nominalSource: 'designated' };
   }
-  if (conditions.length === 1) return autoNominal(conditions[0]);
   const fills = (opts?.dimensions ?? DEFAULT_DIMENSIONS).filter((d) => d.fill !== undefined);
   const declared = conditions.filter((t) => assumedCondition(t).length === 0);
   const pool = declared.length ? declared : conditions;
   // Set aside: the filled-in members the rule would have read, had it read them.
-  const setAside = declared.length
-    ? conditions.filter((t) => !declared.includes(t) && atTextFills(t, fills))
-    : [];
+  const isSole = keys.length === 1 && isUsable(conditions, keys[0]);
+  const setAside =
+    declared.length && !isSole
+      ? conditions.filter((t) => !declared.includes(t) && atTextFills(conditionKeyOf(t.id), fills))
+      : [];
   const passed = setAside.length ? { nominalPassedOver: setAside } : {};
-  const near = fills.length ? fillMember(pool, fills) : undefined;
-  if (near) return { ...autoNominal(near), ...passed };
-  // The rule asked of each condition once: where it lands on one that more than one table
-  // claims, that is where a nominal design is sized.
-  const once = pool.filter(
-    (t, i) =>
-      pool.findIndex((u) => sameCondition(conditionKeyOf(u.id), conditionKeyOf(t.id))) === i,
-  );
-  const landed = fills.length ? fillMember(once, fills) : once.length === 1 ? once[0] : undefined;
-  const at = landed && conditionKeyOf(landed.id);
-  return at && duplicates.some((d) => sameCondition(d, at))
-    ? { nominal: undefined, nominalSource: 'none', ambiguousAt: at, ...passed }
-    : { nominal: undefined, nominalSource: 'none', ...passed };
+  // The rule is asked of each condition once: where it lands on one that more than one table of
+  // each finger width claims, that is where a nominal design is sized.
+  const asked = distinctKeys(pool);
+  const [sole, ...others] = asked;
+  const key = isSole
+    ? keys[0]
+    : fills.length
+      ? fillCondition(asked, fills)
+      : others.length
+        ? undefined
+        : sole;
+  if (key === undefined) return { nominal: undefined, nominalSource: 'none', ...passed };
+  if (!isSole && !isUsable(pool, key))
+    return { nominal: undefined, nominalSource: 'none', ambiguousAt: key, ...passed };
+  // A condition that its files did not declare says so (CharacterizedDevice.nominalAssumed).
+  const assumed = assumedCondition(tablesAt(pool, key)[0]);
+  return {
+    nominal: key,
+    nominalSource: 'auto',
+    ...(assumed.length ? { nominalAssumed: assumed } : {}),
+    ...passed,
+  };
 }
 
-/** Whether a table's condition holds every text dimension's fill (by default: its corner is tt). */
-const atTextFills = (t: AnyTable, fills: readonly ConditionDimension[]): boolean => {
-  const key = conditionKeyOf(t.id);
-  return fills.every(
+/** Whether a condition holds every text dimension's fill (by default: its corner is tt). */
+const atTextFills = (key: ConditionKey, fills: readonly ConditionDimension[]): boolean =>
+  fills.every(
     (d) => typeof d.fill !== 'string' || key[dimensionName(d.name)] === d.fill.trim().toLowerCase(),
   );
-};
 
-/** The single member at every dimension's fill, dimension by dimension in order: a text
- *  dimension keeps the members whose value is its fill, a number dimension the members closest
- *  to its fill (a missing or non-finite value never is). `undefined` unless exactly one member
- *  is left — which covers both an exact straddle (17 and 37 around 27) and a duplicated winning
- *  condition. */
-function fillMember(
-  pool: readonly AnyTable[],
+/** The single condition at every dimension's fill, dimension by dimension in order: a text
+ *  dimension keeps the conditions whose value is its fill, a number dimension those closest to its
+ *  fill (a missing or non-finite value never is). `undefined` unless exactly one is left, as for an
+ *  exact straddle (17 and 37 around 27). */
+function fillCondition(
+  pool: readonly ConditionKey[],
   fills: readonly ConditionDimension[],
-): AnyTable | undefined {
-  let left = pool.filter((t) => atTextFills(t, fills));
+): ConditionKey | undefined {
+  let left = pool.filter((key) => atTextFills(key, fills));
   for (const d of fills) {
     if (typeof d.fill !== 'number') continue;
     const name = dimensionName(d.name);
     const fill = d.fill;
-    const dist = (t: AnyTable): number => {
-      const v = conditionKeyOf(t.id)[name];
+    const dist = (key: ConditionKey): number => {
+      const v = key[name];
       return typeof v === 'number' ? Math.abs(v - fill) : NaN;
     };
     const best = Math.min(...left.map(dist).filter(Number.isFinite));
-    left = left.filter((t) => dist(t) === best);
+    left = left.filter((key) => dist(key) === best);
   }
   return left.length === 1 ? left[0] : undefined;
 }
 
-/** The device's unique table at one condition — the ONE projection rule. `undefined` when no
- *  member claims the condition AND when several do: an ambiguous condition never resolves to a
- *  winner, here or anywhere else. */
-export function tableAt(f: CharacterizedDevice, key: ConditionKey): AnyTable | undefined {
-  if (f.duplicates.some((d) => sameCondition(d, key))) return undefined;
-  return f.conditions.find((t) => sameCondition(conditionKeyOf(t.id), key));
+/** The finger widths [m] that a device has tables for, the narrowest first. */
+export const fingersOf = (f: CharacterizedDevice): number[] =>
+  byFinger(f.conditions).flatMap(({ width }) => width ?? []);
+
+/** The tables of a device that a transistor with fingers of `width` [m] reads, or of the only finger
+ *  width there is where `width` is not stated. Undefined where there are several, or none of that
+ *  width: another width is never read in its place. */
+function atFinger(f: CharacterizedDevice, width: number | undefined): FingerTables | undefined {
+  const all = byFinger(f.conditions);
+  const [only, ...others] = all;
+  // Tables that state no width are no other one. They are sized on nowhere, and that says why.
+  if (width === undefined || (only?.width === undefined && !others.length))
+    return others.length ? undefined : only;
+  return all.find((of) => of.width !== undefined && isSameFinger(of.width, width));
+}
+
+/** The device's unique table at one condition, for a transistor with fingers of `width` [m]
+ *  (undefined where it states none) — the ONE projection rule. `undefined` when no table of that
+ *  width claims the condition AND when several do: neither an ambiguous condition nor an open finger
+ *  width ever resolves to a winner, here or anywhere else. */
+export function tableAt(
+  f: CharacterizedDevice,
+  key: ConditionKey,
+  width: number | undefined,
+): AnyTable | undefined {
+  const [only, ...others] = tablesAt(atFinger(f, width)?.tables ?? [], key);
+  return others.length ? undefined : only;
 }
 
 /** `t` for an evaluation. Every table that the engine sizes on comes through here, so an evaluation
@@ -657,6 +665,7 @@ export type ConditionIssueKind =
   | 'absent-condition'
   | 'ambiguous-condition'
   | 'incompatible-table'
+  | 'finger-width'
   | 'invalid-sheet-or-ref'
   | 'runtime-evaluation'
   | 'no-design'
@@ -671,6 +680,8 @@ export type ConditionIssueKind =
  *    `blocks` is every block that names the same binding, `block` first; the issue is said once.
  *  - `ambiguous-condition`: two or more tables of `device` claim this condition.
  *  - `incompatible-table`: the tables of `device` do not sweep the same axes, so none projects.
+ *  - `finger-width`: the tables of `device` are for the finger widths `loaded` [m], and none is for
+ *    `finger`; without `finger`, there are several and the blocks state none.
  *  - `invalid-sheet-or-ref`: validation found an error; `on` is the item it is on, in the item list
  *    the declined run carries (ConditionRun.items), the same list and cause the sheet shows.
  *  - `runtime-evaluation`: the run did not complete; `on` is the failed items whose number is not
@@ -699,6 +710,14 @@ export type ConditionIssue =
   | {
       readonly kind: 'incompatible-table';
       readonly device: string;
+      readonly block?: string;
+      readonly blocks?: readonly string[];
+    }
+  | {
+      readonly kind: 'finger-width';
+      readonly device: string;
+      readonly finger?: number;
+      readonly loaded: readonly number[];
       readonly block?: string;
       readonly blocks?: readonly string[];
     }
@@ -801,35 +820,60 @@ export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined
 };
 
 /** Project every device binding to ONE condition: each binding answers with its device's table
- *  at `key`, and with nothing when no device answers to it or the condition does not project.
- *  The one place a binding becomes a table, so a verdict, a chart and a probe taken under it can
- *  never be reading different conditions of the same design. */
-export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): DeviceResolver {
+ *  of a finger width at `key`, and with nothing when no device answers to it or the condition does not
+ *  project. The one place a binding becomes a table, so a verdict, a chart and a probe taken under it
+ *  can never be reading different conditions of the same design. `primary` is the sheet's own device,
+ *  which a transistor without a device of its own can read at another finger width than the sheet's. */
+export function projectingResolver(
+  deviceOf: DeviceLookup,
+  key: ConditionKey,
+  primary?: CharacterizedDevice,
+): DeviceResolver {
+  const named = (binding: string | undefined): CharacterizedDevice | undefined =>
+    binding === undefined ? primary : deviceOf(binding);
   // On the preflight's own grounds (canProjectAt): a device whose tables do not sweep the same
-  // axes, or that two tables claim here, gives no table, and says why. Asked once per binding.
+  // axes, or that two tables claim here, gives no table, and says why. Asked once per binding and
+  // finger width.
   const asked = new Map<string, ConditionIssue | undefined>();
-  const issue = (binding: string): ConditionIssue | undefined => {
-    if (!asked.has(binding)) {
-      const device = deviceOf(binding);
-      asked.set(binding, device ? canProjectAt(device, key) : undefined);
+  const issue = (binding: string | undefined, finger?: number): ConditionIssue | undefined => {
+    const id = JSON.stringify([binding ?? null, String(finger)]);
+    if (!asked.has(id)) {
+      const device = named(binding);
+      asked.set(id, device ? canProjectAt(device, key, finger) : undefined);
     }
-    return asked.get(binding);
+    return asked.get(id);
   };
-  const resolve = (binding: string): DeviceTable | undefined => {
-    const device = deviceOf(binding);
-    return device && !issue(binding) ? valuesOf(tableAt(device, key)) : undefined;
+  const tableOf = (binding: string | undefined, finger?: number): DeviceTable | undefined => {
+    const device = named(binding);
+    return device && !issue(binding, finger) ? valuesOf(tableAt(device, key, finger)) : undefined;
   };
-  const whyNot = (binding: string): UnresolvedDevice => {
-    const kind = issue(binding)?.kind;
-    return kind ? unresolvedOf(kind) : 'not-loaded';
+  const whyNot = (binding: string | undefined, finger?: number): UnresolvedDevice => {
+    const why = issue(binding, finger);
+    return why ? unresolvedOf(why) : 'not-loaded';
+  };
+  const fingers = (binding: string | undefined): readonly number[] => {
+    const device = named(binding);
+    return device ? fingersOf(device) : [];
   };
   // As the lookup names a binding, which knows the device's process; else a loaded device's own
   // name; else the binding as stored.
   const nameOf = (binding: string): string =>
     deviceOf.nameOf?.(binding) ?? deviceOf(binding)?.device ?? binding;
-  return Object.assign(resolve, {
+  const channel = primary && channelOf(primary);
+  return Object.assign((binding: string, finger?: number) => tableOf(binding, finger), {
     whyNot,
     nameOf,
+    fingers,
+    ...(primary
+      ? {
+          own: {
+            name: primary.device,
+            ...(channel ? { channel } : {}),
+            process: primary.conditions[0] ? pdkOf(primary.conditions[0]) : '',
+            table: (finger: number | undefined) => tableOf(undefined, finger),
+          },
+        }
+      : {}),
     ...(deviceOf.byPolarity ? { byPolarity: deviceOf.byPolarity } : {}),
   });
 }
@@ -860,37 +904,64 @@ export function preflightCondition(
   deviceOf: DeviceLookup,
   refs?: SheetRefIndex,
 ): ConditionPreflight {
-  return preflightBindings(namedBindings(doc, refs).bindings, primaryDevice, key, deviceOf);
+  const sheet = openedSheet(doc, refs).doc;
+  return preflightTables(tablesAsked(withFingers(sheet)), primaryDevice, key, deviceOf);
 }
 
-function preflightBindings(
-  bindings: readonly NamedBinding[],
+/** The tables that a calculation of a sheet at some conditions reads, once each: of each of its devices,
+ *  those of the finger widths that the sheet states. A sweep of the choice `sweep` that is a finger width
+ *  reads those of every loaded one. */
+export function tablesRead(
+  doc: SheetDoc | LinedSheet,
+  primaryDevice: CharacterizedDevice,
+  keys: readonly ConditionKey[],
+  deviceOf: DeviceLookup,
+  { refs, sweep }: { readonly refs?: SheetRefIndex; readonly sweep?: string } = {},
+): AnyTable[] {
+  const sheet = openedSheet(doc, refs).doc;
+  const isOfAll = sweep !== undefined && fingerChoices(sheet).has(sweep);
+  const read = tablesAsked(boundForRun(sheet, primaryDevice, deviceOf)).flatMap((asked) => {
+    const device = asked.device === undefined ? primaryDevice : deviceOf(asked.device);
+    if (!device) return [];
+    const widths = isOfAll ? fingersOf(device) : [asked.finger];
+    return keys.flatMap((key) => widths.flatMap((width) => tableAt(device, key, width) ?? []));
+  });
+  return [...new Set(read)];
+}
+
+function preflightTables(
+  asked: readonly TablesAsked[],
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
 ): ConditionPreflight {
   const issues: ConditionIssue[] = [];
-  const primary = memberFor(primaryDevice, key, issues);
-  // Each binding is asked once, and its issue names every block that names it.
-  const blocksOf = new Map<string, string[]>();
-  for (const b of bindings) blocksOf.set(b.binding, [...(blocksOf.get(b.binding) ?? []), b.path]);
-  for (const [binding, blocks] of blocksOf) {
-    const b = { binding, path: blocks[0] };
-    const device = deviceOf(b.binding);
+  // Each device is asked once for each finger width, and its issue names every block that asks.
+  const [own] = asked;
+  let isOwnTold = false;
+  let primary: AnyTable | undefined;
+  for (const { device: binding, finger, blocks, isRead } of asked) {
+    const device = binding === undefined ? primaryDevice : deviceOf(binding);
     if (!device) {
       issues.push({
         kind: 'absent-condition',
-        device: b.binding,
+        device: binding ?? '',
         missing: 'device',
-        block: b.path,
+        block: blocks[0],
         blocks,
       });
       continue;
     }
-    // A child bound to the primary's own device was already preflighted above; a second
-    // issue for the same missing condition would list one problem twice.
-    if (device.deviceUid === primaryDevice.deviceUid) continue;
-    memberFor(device, key, issues, blocks);
+    // What a block that is bound to the sheet's own device lacks is one problem with what the sheet
+    // lacks.
+    if (isOwnTold && device.deviceUid === primaryDevice.deviceUid && Object.is(finger, own.finger))
+      continue;
+    const issue = canProjectAt(device, key, finger);
+    if (!issue && !blocks.length) primary = tableAt(device, key, finger);
+    // An open finger width is no problem where every transistor has its own.
+    if (!issue || (issue.kind === 'finger-width' && !isRead)) continue;
+    issues.push({ ...issue, ...(blocks.length ? { block: blocks[0], blocks } : {}) });
+    isOwnTold ||= !blocks.length;
   }
   return { primary, issues };
 }
@@ -928,9 +999,10 @@ function boundForRun(
 ): LinedSheet {
   const byPolarity = deviceOf.byPolarity;
   const first = primaryDevice.conditions[0];
-  if (!byPolarity || !first) return doc;
+  const sheet = withFingers(doc);
+  if (!byPolarity || !first) return sheet;
   const process = pdkOf(first);
-  return bindDeclaredPolarity(doc, channelOf(primaryDevice), {
+  return bindDeclaredPolarity(sheet, channelOf(primaryDevice), {
     byPolarity: (p) => byPolarity(p, process),
     polarityOf: (b) => {
       const d = deviceOf(b);
@@ -1065,7 +1137,8 @@ function runSet(
   ): ConditionRun => {
     const here = prepared.blockers.length
       ? prepared.blockers
-      : preflightBindings(prepared.bindings, primaryDevice, key, deviceOf).issues;
+      : preflightTables(tablesAsked(withFingers(prepared.doc)), primaryDevice, key, deviceOf)
+          .issues;
     return here.length
       ? refused(prepared, key, 'checked', here)
       : refused(prepared, key, 'checked', [issue], pointed);
@@ -1208,19 +1281,22 @@ export function pointProbe(
    *  point, tries others, and comes back to it for the other points. */
   const designs = new Map<string, ReturnType<typeof designAt>>();
 
-  // The device of every part, and no table of it: a page asks which tables a design is on before it has
-  // read their values.
+  // The device and the finger width of every part, and no table of it: a page asks which tables a design
+  // is on before it has read their values.
   const on = devicesOf(bound);
+  const { levels } = treeOf(bound);
 
   return {
     doc: prepared.doc,
     points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
     tables: (chain) => {
-      const part = on.get(chain.map(({ name }) => name).join(PATH_SEP) || OWN_DEVICE);
+      const path = chain.map(({ name }) => `${name}${PATH_SEP}`).join('');
+      const part = on.get(blockPath(path));
       // No loaded device has the channel type that the part states.
       if (!part || (part.device === undefined && part.without)) return [];
       const device = part.device === undefined ? primaryDevice : deviceOf(part.device);
-      return asked.flatMap((key) => (device && tableAt(device, key)) ?? []);
+      const finger = fingerOf(levels.get(path)?.at);
+      return asked.flatMap((key) => (device && tableAt(device, key, finger)) ?? []);
     },
     at: (set, point) => {
       const id = JSON.stringify(set);
@@ -1319,10 +1395,12 @@ export function sweepAtCondition(
       complete: run.state === 'evaluated',
     };
   };
+  const resolve = projectingResolver(deviceOf, key, primaryDevice);
+  const fingers = loadedFingers(doc, param, undefined, resolve);
   const sweep = sweepOf(
     range === 'checked' ? doc : withoutRange(doc),
     param,
-    opts.points ?? SWEEP_POINTS,
+    fingers ?? opts.points ?? SWEEP_POINTS,
     refs,
     sample,
     opts.windows ? sample : undefined,
@@ -1400,8 +1478,7 @@ function runPrepared(
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? prepared.doc;
   const runDoc = boundForRun(toRun, primaryDevice, deviceOf);
-  const bindings = runDoc === toRun ? prepared.bindings : namedBindings(runDoc).bindings;
-  const preflight = preflightBindings(bindings, primaryDevice, key, deviceOf);
+  const preflight = preflightTables(tablesAsked(runDoc), primaryDevice, key, deviceOf);
   const { issues } = preflight;
   // A device with no single table here, a block's or the sheet's own, does not stop the design
   // from being sized: the engine sizes the rest, withholds what reads that device, and says so in
@@ -1426,7 +1503,7 @@ function runPrepared(
     primary === undefined
       ? issues.find((i) => unresolvable(i) && 'device' in i && i.block === undefined)
       : undefined;
-  const projected = projectingResolver(deviceOf, key);
+  const projected = projectingResolver(deviceOf, key, primaryDevice);
   // The sheet's device named as a block bound to it would name it (the lookup's namer, through
   // that block's binding), so one device is one clause; else by its own name.
   const ownName = (): string => {
@@ -1437,10 +1514,13 @@ function runPrepared(
   };
   const resolve: DeviceResolver =
     own && 'device' in own
-      ? Object.assign((b: string) => projected(b), {
-          ...(projected.nameOf ? { nameOf: projected.nameOf } : {}),
-          ...(projected.whyNot ? { whyNot: projected.whyNot } : {}),
-          ownDevice: { name: ownName(), problem: unresolvedOf(own.kind) },
+      ? Object.assign(projected, {
+          ownDevice: {
+            name: ownName(),
+            ...(own.kind === 'finger-width'
+              ? fingerProblem(own.finger, own.loaded)
+              : { problem: unresolvedOf(own) }),
+          },
         })
       : projected;
   const evaluated = evaluateLines(toRun, primary, resolve, {
@@ -1450,13 +1530,9 @@ function runPrepared(
     ...(operatingPoint ? { operatingPoint: true } : {}),
     ...end,
   });
-  // As runSheet does: a block sized on a table of the other polarity is said once for this run,
-  // with the tables this condition binds (see inheritedPolarityWarnings); so is a block bound to a
-  // device of another process (mixedProcessWarnings).
-  const bound = [
-    ...inheritedPolarityWarnings(toRun, primary, resolve),
-    ...mixedProcessWarnings(toRun, primary, resolve),
-  ];
+  // As runSheet does: what the tables of the transistors give is said once for this run, with the
+  // tables this condition binds.
+  const bound = tableWarnings(toRun, primary, resolve);
   const result: SheetResult = {
     ...withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? []),
     assumptions: [...prepared.assumptions],
@@ -1508,51 +1584,47 @@ function runPrepared(
 export function canProjectAt(
   device: CharacterizedDevice,
   key: ConditionKey,
+  finger: number | undefined,
 ): ConditionIssue | undefined {
-  if (new Set(device.conditions.map(axisSignature)).size > 1)
-    return { kind: 'incompatible-table', device: device.device };
-  if (device.duplicates.some((d) => sameCondition(d, key)))
-    return { kind: 'ambiguous-condition', device: device.device };
-  if (!tableAt(device, key))
-    return { kind: 'absent-condition', device: device.device, missing: 'condition' };
+  const of = atFinger(device, finger);
+  if (!of && device.conditions.length)
+    return {
+      kind: 'finger-width',
+      device: device.device,
+      ...(finger === undefined || Number.isNaN(finger) ? {} : { finger }),
+      loaded: fingersOf(device),
+    };
+  const { tables = [] } = of ?? {};
+  const name = fingerName(device.device, finger, fingersOf(device));
+  if (new Set(tables.map(axisSignature)).size > 1)
+    return { kind: 'incompatible-table', device: name };
+  if (tablesAt(tables, key).length > 1) return { kind: 'ambiguous-condition', device: name };
+  if (!tableAt(device, key, finger))
+    return { kind: 'absent-condition', device: name, missing: 'condition' };
   return undefined;
-}
-
-/** The device's table at `key`, or `undefined` with the refusal appended to `issues`, naming the
- *  `blocks` that ask for it (none for the sheet's own device). */
-function memberFor(
-  device: CharacterizedDevice,
-  key: ConditionKey,
-  issues: ConditionIssue[],
-  blocks?: readonly string[],
-): AnyTable | undefined {
-  const issue = canProjectAt(device, key);
-  if (issue) {
-    issues.push({ ...issue, ...(blocks === undefined ? {} : { block: blocks[0], blocks }) });
-    return undefined;
-  }
-  return tableAt(device, key);
 }
 
 /** A preflight issue the engine can size around (runPrepared): a block's device with no single
  *  table at the condition (not loaded, none at it, more than one claiming it, or tables that
  *  disagree), or the sheet's own device where more than one table claims the condition or its
- *  tables disagree. A sheet asked at a condition its own device has no table at is refused. */
+ *  tables disagree. A finger width without a table is one too. A sheet asked at a condition its own
+ *  device has no table at is refused. */
 const unresolvable = (i: ConditionIssue): boolean =>
-  'device' in i &&
-  (i.block !== undefined
-    ? i.kind === 'absent-condition' ||
-      i.kind === 'ambiguous-condition' ||
-      i.kind === 'incompatible-table'
-    : i.kind === 'ambiguous-condition' || i.kind === 'incompatible-table');
+  'device' in i && (i.block !== undefined || i.kind !== 'absent-condition');
 
-/** Why a device gives no table here, from its preflight issue's kind. */
-const unresolvedOf = (kind: ConditionIssue['kind']): UnresolvedDevice =>
-  kind === 'ambiguous-condition'
-    ? 'ambiguous'
-    : kind === 'incompatible-table'
-      ? 'incompatible'
-      : 'not-at-condition';
+/** Why a device gives no table here, from its preflight issue. */
+const unresolvedOf = (issue: ConditionIssue): UnresolvedDevice => {
+  switch (issue.kind) {
+    case 'ambiguous-condition':
+      return 'ambiguous';
+    case 'incompatible-table':
+      return 'incompatible';
+    case 'finger-width':
+      return fingerProblem(issue.finger, issue.loaded).problem;
+    default:
+      return 'not-at-condition';
+  }
+};
 
 /** That an evaluation did not complete: the failed items whose number is not there (incompleteOn),
  *  whose own text says why. */

@@ -43,6 +43,7 @@ import {
   type LinedSheet,
   type Member,
   type TransistorLine,
+  isBeforeSizing,
 } from './lines';
 import { capacitanceId } from './voltages';
 import { withWiring, withoutWiring } from './wiring';
@@ -81,7 +82,6 @@ import {
   type SolveFailure,
   type SolveRange,
   type Unsearched,
-  META_PUBLISHED,
 } from './types';
 import type { Sized } from './transistor';
 
@@ -399,9 +399,7 @@ export class Report {
     const from =
       kind === 'param' || kind === 'equation' || kind === 'capacitance'
         ? cell !== undefined && this.originOf(cell)
-        : place.line &&
-          (kind === 'device' || META_PUBLISHED.has(own)) &&
-          this.originOfDevice(place);
+        : place.line && (kind === 'device' || isBeforeSizing(own)) && this.originOfDevice(place);
     return from || this.failedBelow(at.path, level.path);
   }
 

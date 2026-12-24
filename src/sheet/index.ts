@@ -49,8 +49,8 @@ import {
 import {
   evaluateLines,
   evaluateSheet,
-  inheritedPolarityWarnings,
-  mixedProcessWarnings,
+  loadedFingers,
+  tableWarnings,
   withVerdict,
   type DeviceResolver,
 } from './eval';
@@ -228,13 +228,9 @@ export function runSheet(
     settings: opts.settings,
     ...(opts.operatingPoint ? { operatingPoint: true } : {}),
   });
-  // A block sized on a table of the other polarity is a fact of the document and its binding,
-  // said once for the run rather than by every evaluation inside it (see inheritedPolarityWarnings).
-  // So is a block bound to a device of another process (mixedProcessWarnings).
-  const bound = [
-    ...inheritedPolarityWarnings(sheet, table, resolveDevice),
-    ...mixedProcessWarnings(sheet, table, resolveDevice),
-  ];
+  // What the tables of the transistors give is said once for the run, and not by every evaluation
+  // inside it.
+  const bound = tableWarnings(sheet, table, resolveDevice);
   const { items, ...verdicts } = judged(sheet, res, pre);
   // Each block's own list is the run's list, validation's findings included, under its path.
   const blocks = blockLists(sheet, items, res.blocks, false);
@@ -477,8 +473,8 @@ export interface SweepSample {
 }
 
 /**
- * The one way a sheet is traced across one parameter's slider range: at each of `n` evenly spaced
- * samples, override that parameter, hand the document to `sample` to evaluate, and collect every
+ * The one way a sheet is traced across one parameter's slider range: at each of some evenly spaced
+ * samples, or at each of the given values inside the range, override that parameter, hand the document to `sample` to evaluate, and collect every
  * check's relative margin plus the sample's verdict. What "evaluate" means is the caller's —
  * the design sized at each sample (sweepSheet), or sized at one condition and held at another
  * (sweepAtCondition in corners) — and everything else, the check list, the range-end curves and
@@ -491,7 +487,7 @@ export interface SweepSample {
 export function sweepOf(
   doc: SheetDoc | LinedSheet,
   param: string,
-  n: number,
+  samples: number | readonly number[],
   refs: SheetRefIndex | undefined,
   sample: (doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample,
   probe: ((doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample) | undefined,
@@ -514,7 +510,12 @@ export function sweepOf(
     };
   }
 
-  const pts = Math.max(2, Math.min(401, Math.floor(n)));
+  const { min, max } = v;
+  let x: readonly number[];
+  if (typeof samples === 'number') {
+    const n = Math.max(2, Math.min(401, Math.floor(samples)));
+    x = Array.from({ length: n }, (_, i) => min + ((max - min) * i) / (n - 1));
+  } else x = samples.filter((value) => value >= min && value <= max);
   // Resolve refs ONCE — the tree is constant across the sweep, only param values move —
   // so ref'd children's hard checks ride the sweep like embedded ones.
   const r = openedSheet(doc, refs);
@@ -538,7 +539,6 @@ export function sweepOf(
     marginPct: [],
     rangeEnd: e.name,
   }));
-  const x: number[] = [];
   const passed: boolean[] = [];
   const verdicts: (DesignVerdict | SizedVerdict | null)[] = [];
   const complete: boolean[] = [];
@@ -590,9 +590,7 @@ export function sweepOf(
   /** Each sample's items. A curve that joins late reads the ones before it for its gap. */
   const itemsAt: (readonly Item[])[] = [];
 
-  for (let i = 0; i < pts; i++) {
-    const t = v.min + ((v.max - v.min) * i) / (pts - 1);
-    x.push(t);
+  for (const [i, t] of x.entries()) {
     const s = sample(withParams(r.doc, { [param]: t }), findings);
     const { res } = s;
     passed.push(passes(s));
@@ -624,7 +622,7 @@ export function sweepOf(
     param,
     unit: v.unit ?? '',
     range,
-    x,
+    x: [...x],
     // A width is checked only where the table gives a smallest width, which the document does not say.
     checks: [
       ...checks.filter(
@@ -639,7 +637,8 @@ export function sweepOf(
     failing: failedAt,
     values: [...curves.values()],
   };
-  if (!probe) return out;
+  // Between two given values there is nothing to find an edge at.
+  if (!probe || typeof samples !== 'number') return out;
   const past = x.map((_, i): PastEdge => ({
     failing: failedAt[i],
     outside: beyond[i],
@@ -720,7 +719,8 @@ function windowsOf(
 /**
  * Trace a leaf sheet across one parameter's slider range: at each of `n` evenly spaced samples,
  * override that parameter, evaluate — the design sized afresh at that value — and collect every
- * check's relative margin plus its verdict (see sweepOf). Pure; never throws.
+ * check's relative margin plus its verdict (see sweepOf). A choice that is a finger width takes only
+ * the loaded ones (loadedFingers). Pure; never throws.
  */
 export function sweepSheet(
   doc: SheetDoc | LinedSheet,
@@ -746,7 +746,8 @@ export function sweepSheet(
       complete: isComplete({ items }),
     };
   };
-  return sweepOf(swept, param, n, refs, sample, opts.windows ? sample : undefined, range);
+  const samples = loadedFingers(doc, param, table, resolveDevice) ?? n;
+  return sweepOf(swept, param, samples, refs, sample, opts.windows ? sample : undefined, range);
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.

@@ -1,11 +1,22 @@
 // The device that each transistor and block of a sheet is on, and the table that it reads. An entry
-// that names no device is on that of the block around it, and at the top on that of the sheet. Every
-// part of the code that asks for the device or the table of a transistor asks here. Pure; zero DOM.
+// that names no device is on that of the block around it, and at the top on that of the sheet. Of the
+// tables of a device, a transistor reads those of its finger width. Every part of the code that asks
+// for the device or the table of a transistor asks here. Pure; zero DOM.
 
+import { fingerName, fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import type { DeviceTable } from '../types';
 import type { DeviceResolver } from './circuit';
-import { asLines, inNamesOfSheet, isLine, type LinedSheet, type Member } from './lines';
-import type { NotReadData } from './states';
+import { fingerOf } from './fingers';
+import {
+  asLines,
+  belowOf,
+  inNamesOfSheet,
+  isLine,
+  transistorOf,
+  type LinedSheet,
+  type Member,
+} from './lines';
+import { isFingerProblem, type NotReadData, type UnresolvedDevice } from './states';
 import { treeOf } from './structure';
 import { blockPath, type SheetDoc } from './types';
 
@@ -14,9 +25,28 @@ export interface OnDevice {
   /** The binding that names the device. Absent for the device of the sheet. */
   readonly device?: string;
   readonly table?: DeviceTable;
-  /** Why the entry has no table. Absent where the sheet itself was given none. */
+  /** Why the entry has no table. Absent where the sheet itself was given none, and for a block whose
+   *  transistors state their finger widths and the block none. */
   readonly without?: NonNullable<NotReadData['device']>;
 }
+
+/** Whether a table can be that of a transistor with fingers of `finger` [m]. A table that states no
+ *  width is refused where it is sized on, which says why. */
+const fits = (table: DeviceTable, finger: number | undefined): boolean => {
+  const width = fingerWidthOf(table);
+  return finger === undefined || width === undefined || isSameFinger(width, finger);
+};
+
+/** Why no table is that of a finger width, with the widths that there are. */
+export const fingerProblem = (
+  finger: number | undefined,
+  loaded: readonly number[],
+): Pick<NonNullable<NotReadData['device']>, 'problem' | 'candidates' | 'finger'> => ({
+  candidates: loaded.map(fingerText),
+  ...(finger === undefined || Number.isNaN(finger)
+    ? { problem: 'finger-open' }
+    : { problem: 'finger-not-loaded', finger }),
+});
 
 /** What `member` is on, in a sheet that is on `around`. */
 export function deviceFor(
@@ -38,24 +68,90 @@ export function deviceFor(
       },
     };
   }
-  const device = member.device;
-  if (device === undefined) return around;
+  const finger = fingerOf(belowOf(member));
+  const { device = around.device } = member;
+  if (member.device === undefined) {
+    if (around.without || !isLine(member)) return around;
+    if (around.table ? fits(around.table, finger) : device === undefined && finger === undefined)
+      return around;
+  }
   // What is in a block without a table is not calculated either.
   if (around.without) return { device, without: around.without };
-  const table = resolve?.(device);
+
+  const given = device === undefined ? resolve?.own?.table(finger) : resolve?.(device, finger);
+  const table = given && fits(given, finger) ? given : undefined;
   // A transistor in the names of its sheet states its channel type, and the wiring reads it that
   // way. A table of the other type gives the numbers of a different device.
   const stated = isLine(member) && inNamesOfSheet(member) ? member.polarity : undefined;
   const type = table?.meta.polarity?.device;
   if (table && !(stated && type && stated !== type)) return { device, table };
-  return {
-    device,
-    without: {
-      binding: device,
-      name: resolve?.nameOf?.(device) ?? device,
-      problem: table ? 'other-type' : (resolve?.whyNot?.(device) ?? 'not-loaded'),
-    },
+
+  // Without the tables of each finger width at hand, the one that was given says what is loaded.
+  const other =
+    given && !table ? given : device === undefined && !resolve?.own ? around.table : undefined;
+  const why: UnresolvedDevice = table
+    ? 'other-type'
+    : other
+      ? 'finger-not-loaded'
+      : (resolve?.whyNot?.(device, finger) ?? 'not-loaded');
+  const loaded = other ? [fingerWidthOf(other) ?? []].flat() : (resolve?.fingers?.(device) ?? []);
+  const name =
+    device === undefined
+      ? (resolve?.own?.name ?? around.table?.id.device ?? '')
+      : (resolve?.nameOf?.(device) ?? device);
+  const without: NonNullable<NotReadData['device']> = {
+    binding: device ?? '',
+    ...(isFingerProblem(why)
+      ? { name, ...fingerProblem(finger, loaded) }
+      : { name: fingerName(name, finger, loaded), problem: why }),
   };
+  // Each transistor in a block states its own finger width where the block states none, so only
+  // they are without a table.
+  if (isFingerProblem(why) && !transistorOf(member)) return { device };
+  return { device, without };
+}
+
+/** The tables of a device that a sheet asks for, those of one finger width. */
+export interface TablesAsked {
+  /** The binding of the device. Absent for the device of the sheet. */
+  readonly device?: string;
+  /** The finger width [m] (fingerOf). */
+  readonly finger?: number;
+  /** The blocks that name the device, and the transistors that have the finger width. Empty for what the
+   *  sheet itself is on. */
+  readonly blocks: readonly string[];
+  /** Whether a transistor reads them. No one does where each one in a block has a finger width of its
+   *  own. */
+  readonly isRead: boolean;
+}
+
+/** What a sheet asks of its devices, once each: first what the sheet itself is on, and then what its
+ *  blocks and transistors are, in their order. The sheet has its finger widths as numbers and its
+ *  blocks bound by their channel types (bindDeclaredPolarity). */
+export function tablesAsked(sheet: LinedSheet): TablesAsked[] {
+  const all = new Map<string, { -readonly [K in keyof TablesAsked]: TablesAsked[K] }>();
+  const ask = (device: string | undefined, finger: number | undefined) => {
+    // JSON has one word for a finger width without a value and for none.
+    const id = JSON.stringify([device ?? null, String(finger)]);
+    const known = all.get(id) ?? { device, finger, blocks: [], isRead: false };
+    all.set(id, known);
+    return known;
+  };
+  const on = new Map<string, ReturnType<typeof ask>>();
+  for (const { path, member, parent, line, at } of treeOf(sheet).levels.values()) {
+    const around = parent && on.get(parent.path);
+    const finger = fingerOf(at);
+    const isOwn = member?.device !== undefined;
+    // A block of another finger width asks for no table: its transistors do.
+    const asked =
+      around && !isOwn && (!line || Object.is(finger, around.finger))
+        ? around
+        : ask(member?.device ?? around?.device, finger);
+    on.set(path, asked);
+    if (asked !== around && member) asked.blocks = [...asked.blocks, blockPath(path)];
+    if (line && !(member?.channel && !isOwn)) asked.isRead = true;
+  }
+  return [...all.values()];
 }
 
 /** What each transistor and block of a sheet is on, by the path that a result names it by. `own` is what

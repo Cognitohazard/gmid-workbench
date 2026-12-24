@@ -3,6 +3,7 @@
 // them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
+import { FINGERS } from '../namespace';
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
 import { capacitanceOn } from '../smallsignal/terms';
@@ -663,7 +664,7 @@ export class Relations {
         sheet: sheetPath(lv),
         list: 'transistors',
         name: line.name,
-        key,
+        key: said.key ?? key,
       };
       const { written, at: from = lv.path } = said;
       const is = this.is(this.quantity(lv, key), written, from, false);
@@ -689,6 +690,11 @@ export class Relations {
     for (const q of all) {
       if (COORDINATES.includes(q)) continue;
       const id = `d:${path}${q}`;
+      if (q === FINGERS) {
+        const gives = [id, `d:${path}W`];
+        this.laws.push({ id: `t:${id}`, reads: gives, gives });
+        continue;
+      }
       const gives = [id, ...(widthInvariant(q) ? [] : [`d:${path}W`])];
       const point = q === 'gm_id' ? [L, vgs] : [L, vgs, ...others];
       this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });

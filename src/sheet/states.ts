@@ -45,7 +45,16 @@ export type UnresolvedDevice =
    *  loaded in the process the run is about (see bindDeclaredPolarity). */
   | 'no-type'
   /** The same, where several are: the designer binds it to one (`candidates`). */
-  | 'unchosen';
+  | 'unchosen'
+  /** The device has tables of several finger widths (`candidates`) and the transistor has none, or the
+   *  finger width of the transistor has no value yet. */
+  | 'finger-open'
+  /** The device has no table of the finger width of the transistor. `candidates` are those it has. */
+  | 'finger-not-loaded';
+
+/** The two reasons that are about a finger width. */
+export const isFingerProblem = (why: UnresolvedDevice): boolean =>
+  why === 'finger-open' || why === 'finger-not-loaded';
 
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */
@@ -62,8 +71,11 @@ export interface NotReadData {
     readonly binding: string;
     readonly name: string;
     readonly problem: UnresolvedDevice;
-    /** For `unchosen`: the devices of the declared type the block could be bound to, by name. */
+    /** For `unchosen`: the devices of the declared type the block could be bound to, by name. For a
+     *  finger width: those that the device has tables for, as a reader sees them. */
     readonly candidates?: readonly string[];
+    /** For `finger-not-loaded`: the finger width [m] of the transistor. */
+    readonly finger?: number;
   };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;
