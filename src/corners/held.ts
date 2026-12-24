@@ -27,6 +27,7 @@ import {
   projectingResolver,
   runConditions,
   tableAt,
+  valuesOf,
   type CharacterizedDevice,
   type ConditionRun,
   type DeviceLookup,
@@ -139,7 +140,7 @@ export function heldAt(
     design: holdDesign(
       openedSheet(doc, refs).doc,
       sized.result,
-      tableAt(primaryDevice, key),
+      valuesOf(tableAt(primaryDevice, key)),
       projectingResolver(deviceOf, key),
       settings,
     ),

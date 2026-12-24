@@ -27,7 +27,7 @@ const storedKeys = (page: Page): Promise<string[]> =>
   page.evaluate(
     () =>
       new Promise<string[]>((resolve, reject) => {
-        const req = indexedDB.open('gmid', 1);
+        const req = indexedDB.open('gmid');
         req.onupgradeneeded = () => {
           if (!req.result.objectStoreNames.contains('tables'))
             req.result.createObjectStore('tables');
@@ -193,7 +193,7 @@ test('retention: a table stored before import dates were recorded restores and s
       },
     };
     await new Promise<void>((resolve, reject) => {
-      const req = indexedDB.open('gmid', 1);
+      const req = indexedDB.open('gmid');
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains('tables')) req.result.createObjectStore('tables');
       };
@@ -268,7 +268,7 @@ test('retention: an unreadable record beside a stored table does not stop the re
   await page.evaluate(
     () =>
       new Promise<void>((resolve, reject) => {
-        const req = indexedDB.open('gmid', 1);
+        const req = indexedDB.open('gmid');
         req.onsuccess = () => {
           const tx = req.result.transaction('tables', 'readwrite');
           tx.objectStore('tables').put({ v: 1, table: {} }, 'unreadable');

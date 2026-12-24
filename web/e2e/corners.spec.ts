@@ -702,31 +702,36 @@ test('sheet panel: a block card gives the worst verdict of its own block, not th
   expect(errors).toEqual([]);
 });
 
-test('sheet panel: the worker is sent the tables a job evaluates, and the outline of the rest', async ({
+test('sheet panel: the worker is sent the tables a job evaluates, and what the rest say of themselves', async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
-  // Every job request the page posts to a sheet worker, as the ids of the full tables and of the
-  // outlines it carries.
+  // Every job request the page posts to a sheet worker, with the ids of the tables that the worker got
+  // for it since its last job, and of the tables that it carries without their values.
   await page.addInitScript(() => {
-    const seen: { kind: string; keys: number; tables: string[]; outlines: string[] }[] = [];
+    const seen: { kind: string; keys: number; tables: string[]; headers: string[] }[] = [];
     (window as unknown as { __jobs: typeof seen }).__jobs = seen;
+    const sent = new WeakMap<Worker, string[]>();
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, msg: unknown, ...rest: never[]) {
       const m = msg as {
+        table?: [string];
         job?: { kind: string; keys?: unknown[] };
-        tables?: [string][];
-        outlines?: [string][];
+        headers?: [string][];
       };
-      if (m && m.job && m.tables && m.outlines)
+      const tables = sent.get(this) ?? [];
+      if (m.table) sent.set(this, [...tables, m.table[0]]);
+      if (m.job && m.headers) {
         seen.push({
           kind: m.job.kind,
           keys: m.job.keys?.length ?? 1,
-          tables: m.tables.map(([uid]) => uid),
-          outlines: m.outlines.map(([uid]) => uid),
+          tables,
+          headers: m.headers.map(([uid]) => uid),
         });
+        sent.delete(this);
+      }
       return post.call(this, msg, ...rest);
     } as typeof Worker.prototype.postMessage;
   });
@@ -734,7 +739,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
     page.evaluate(() =>
       (
         window as unknown as {
-          __jobs: { kind: string; keys: number; tables: string[]; outlines: string[] }[];
+          __jobs: { kind: string; keys: number; tables: string[]; headers: string[] }[];
         }
       ).__jobs.filter((j) => j.kind === 'run'),
     );
@@ -749,23 +754,23 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
   await expect(sp.locator('.scond')).toHaveText('at tt');
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
 
-  // One condition asked: the job carries that condition's table, and the other condition only as
-  // an outline — what projection reads of it, with no columns.
+  // One condition asked: the worker gets that condition's table, and the job carries the other one
+  // without its values, which is what projection reads of it.
   const [first] = await runs();
   expect(first.keys).toBe(1);
   expect(first.tables).toHaveLength(1);
-  expect(first.outlines).toHaveLength(1);
-  expect(first.outlines[0]).not.toBe(first.tables[0]);
+  expect(first.headers).toHaveLength(1);
+  expect(first.headers[0]).not.toBe(first.tables[0]);
 
-  // Every condition asked: the job carries the one table the worker does not hold yet, and no
-  // outline — and the verdicts at both conditions are the ones the corner-mode test reads.
+  // Every condition asked: the worker gets the one table that it does not hold yet, and the verdicts at
+  // both conditions are the ones the corner-mode test reads.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ non-compliant');
   const all = (await runs()).find((j) => j.keys === 2);
-  expect(all?.tables).toEqual(first.outlines);
-  expect(all?.outlines).toEqual([]);
+  expect(all?.tables).toEqual(first.headers);
+  expect(all?.headers).toEqual([]);
 
   expect(errors).toEqual([]);
 });
@@ -902,7 +907,7 @@ test('registry: a version-1 bench with a legacy pdk key restores, re-keys, and k
       },
     });
     await new Promise<void>((resolve, reject) => {
-      const req = indexedDB.open('gmid', 1);
+      const req = indexedDB.open('gmid');
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains('tables')) req.result.createObjectStore('tables');
       };
@@ -1202,7 +1207,7 @@ test('bench: a stored table that cannot be restored is named, kept, and deletabl
   // A record the restore cannot read: an axis list with nothing in it.
   await page.evaluate(async () => {
     await new Promise<void>((resolve, reject) => {
-      const req = indexedDB.open('gmid', 1);
+      const req = indexedDB.open('gmid');
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains('tables')) req.result.createObjectStore('tables');
       };

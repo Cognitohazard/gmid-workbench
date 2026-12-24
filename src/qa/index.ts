@@ -4,7 +4,7 @@
 // returns structured QAWarnings. canonicalizeTable() folds signed (PMOS) source
 // conventions into magnitudes, recording the polarity that was applied.
 
-import type { Axis, DeviceTable, Grid, Polarity, QAWarning, TableMeta } from '../types';
+import type { Axis, DeviceTable, Grid, Polarity, QAWarning, AnyTable, TableMeta } from '../types';
 import type { CharacterizedDevice } from '../corners';
 import { conditionOf, tableTempC } from '../condition';
 import {
@@ -1334,8 +1334,8 @@ function idSign(table: DeviceTable): QAWarning[] {
  *  carry it. One entry means the device's tables agree; more means it does not, and the map already
  *  says which corner is the odd one out. */
 function byFact(
-  conditions: readonly DeviceTable[],
-  fact: (t: DeviceTable) => string,
+  conditions: readonly AnyTable[],
+  fact: (t: AnyTable) => string,
 ): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const t of conditions) {

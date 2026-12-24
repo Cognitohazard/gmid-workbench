@@ -23,6 +23,7 @@ import {
   type ConditionDimension,
   type ConditionKey,
   type ConditionValue,
+  type AnyTable,
   type DeviceTable,
   type QAWarning,
   type SheetDoc,
@@ -32,7 +33,7 @@ export interface ImportRow {
   /** The file the table came from, or the stored table's label when the screen is reopened. */
   readonly name: string;
   /** The table as imported or stored. */
-  readonly table: DeviceTable;
+  readonly table: AnyTable;
   /** Each dimension's value as text, by dimension name; '' when the table has none. Under
    *  `device`, the device the table characterizes. */
   cells: Record<string, string>;
@@ -43,6 +44,9 @@ export interface ImportRow {
   /** Every QA finding on the table as it was read or stored, as its import raised it. */
   warnings: readonly QAWarning[];
 }
+
+/** The device and the condition that a row gives its table, with the metadata that goes with them. */
+export type Identity = Pick<DeviceTable, 'id' | 'meta'>;
 
 /** One line under the header about a file or a table that an import left as it was. */
 export interface ImportNote {
@@ -95,7 +99,7 @@ export function dimensionRefusal(
 /** A table's row: its condition's value in each bench dimension, as text. */
 export function rowOf(
   name: string,
-  table: DeviceTable,
+  table: AnyTable,
   dimensions: readonly ConditionDimension[],
   warnings: readonly QAWarning[] = [],
 ): ImportRow {
@@ -155,7 +159,7 @@ export function addDimension(
 
 /** The temperature a table's file declared, if it did: the importer moves `# temp:` out of the
  *  headers it keeps as text, and fills it only when the file is silent. */
-const declaredTemp = (t: DeviceTable): number | undefined =>
+const declaredTemp = (t: AnyTable): number | undefined =>
   t.meta.filled?.includes('temp') ? undefined : t.meta.temp;
 
 /** Take a dimension out of the screen: no row's condition will hold it. */
@@ -174,18 +178,18 @@ export function removeDimension(
 }
 
 /**
- * Each row's table under the device and condition the screen shows: a typed device name through
+ * The identity of each row's table as the screen shows it: a typed device name through
  * `withDevice`, then every declared value set (a blank one taken out) and every dimension removed
  * on the screen taken out, through `withCondition` against the screen's dimension list. A row the change is refused for carries the reason and
- * gives no table; the caller applies nothing while any row does.
+ * gives no identity; the caller applies nothing while any row does.
  */
 export function applyRows(
   rows: readonly ImportRow[],
   dimensions: readonly ConditionDimension[],
   removed: readonly string[],
-): { rows: ImportRow[]; tables: (DeviceTable | undefined)[] } {
+): { rows: ImportRow[]; identities: (Identity | undefined)[] } {
   const live = names(dimensions);
-  const tables: (DeviceTable | undefined)[] = [];
+  const identities: (Identity | undefined)[] = [];
   const out = rows.map((r) => {
     const changes: Record<string, ConditionValue | null> = {};
     for (const n of removed) if (!live.includes(n)) changes[n] = null;
@@ -194,14 +198,15 @@ export function applyRows(
       const text = (r.cells[n] ?? '').trim();
       changes[n] = text === '' ? null : text;
     }
+    const { id, meta } = r.table;
     const moved = r.declared.includes('device')
-      ? withDevice(r.table, r.cells.device ?? '')
-      : ({ ok: true, table: r.table } as const);
+      ? withDevice({ id, meta }, r.cells.device ?? '')
+      : ({ ok: true, table: { id, meta } } as const);
     const res = moved.ok ? withCondition(moved.table, changes, dimensions) : moved;
-    tables.push(res.ok ? res.table : undefined);
+    identities.push(res.ok ? res.table : undefined);
     return res.ok ? { ...r, error: undefined } : { ...r, error: res.error };
   });
-  return { rows: out, tables };
+  return { rows: out, identities };
 }
 
 /**
@@ -210,15 +215,17 @@ export function applyRows(
  * of that name is there. Read from the bench's own grouping, so the screen and the bench agree.
  */
 export function deviceFit(
-  table: DeviceTable,
+  table: AnyTable,
   name: string,
-  bench: readonly DeviceTable[],
+  bench: readonly AnyTable[],
 ): 'joins' | 'apart' | 'new' {
-  const moved = withDevice(table, name);
+  const { id, meta } = table;
+  const moved = withDevice({ id, meta }, name);
   if (!moved.ok) return 'new';
   const others = bench.filter((t) => t !== table);
-  const groups = groupDevices([...others, moved.table]);
-  const own = groups.find((g) => g.conditions.includes(moved.table));
+  const as: AnyTable = { ...table, ...moved.table };
+  const groups = groupDevices([...others, as]);
+  const own = groups.find((g) => g.conditions.includes(as));
   if (!own) return 'new';
   if (own.conditions.length > 1) return 'joins';
   const key = deviceIdentityOf(own.deviceUid)?.device;
@@ -319,7 +326,7 @@ export function groupSummary(
 
 /** The polarity a table declares, as the screen says it (undefined when it declares none): a declared PMOS export is accepted
  *  signed and its value columns are read as magnitudes, which the label says. */
-export function polarityLabel(table: DeviceTable): string | undefined {
+export function polarityLabel(table: AnyTable): string | undefined {
   const p = table.meta.polarity;
   if (!p) return undefined;
   // A declared PMOS export is read in the signed convention and folded to magnitudes on import.
