@@ -26,13 +26,15 @@
   // tolerances and caps; Appearance the theme and sizes; Export names the formats the export
   // menus write. The bench state stays in App, which passes it in with the actions on it.
   import { tick } from 'svelte';
-  import { formatQuantity } from '@gmid/mostab-core';
+  import { formatQuantity, SIMULATORS } from '@gmid/mostab-core';
   import SolverSettings from './SolverSettings.svelte';
   import { CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
   import { describeBinding } from './families';
   import { forgetTable, keptTables } from './netlistimport.svelte';
+  import { linesText } from './netlistrows';
+  import { allKept, keepLines } from './processlines.svelte';
   import { KEY_LABELS, storedKeys } from './storage';
   import {
     droppedUserSheets,
@@ -331,6 +333,36 @@
             </div>
           {:else}
             <p class="none">No sheet is on the dashboard.</p>
+          {/each}
+
+          <h4 class="sh">
+            Lines of your process <span class="x">· pasted for the netlist export</span>
+          </h4>
+          {#each allKept() as l (`${l.simulator} ${l.of} ${l.name}`)}
+            {@const lines = linesText(l)}
+            {@const simulator = SIMULATORS[l.simulator].title}
+            <div class="row" data-kept-lines={l.name}>
+              <span class="k">{l.name}</span>
+              <span class="note"
+                >{simulator} · {lines.length}
+                {lines.length === 1 ? 'line' : 'lines'} · {size(
+                  new Blob([lines.join('\n')]).size,
+                )}</span
+              >
+              <span class="sp"></span>
+              <button
+                class="btn"
+                onclick={() => {
+                  keepLines(l, l.simulator, undefined);
+                  afterDelete();
+                }}
+                title="Forget these lines: the next netlist of {l.name} for {simulator} asks again"
+                aria-label="Delete the {simulator} lines of {l.name}"
+                data-forget-lines>Delete</button
+              >
+            </div>
+          {:else}
+            <p class="none">No line is kept.</p>
           {/each}
 
           <h4 class="sh" title={CONTROL_HELP.userSheets}>Sheets you imported</h4>

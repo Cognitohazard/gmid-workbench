@@ -7,6 +7,7 @@
   let {
     title,
     width = 760,
+    isColumn = false,
     head,
     children,
     foot,
@@ -16,6 +17,8 @@
     title: string;
     /** The most that the dialog takes, in CSS pixels. */
     width?: number;
+    /** Whether the parts of the body share its height, so that one that can shrink scrolls by itself. */
+    isColumn?: boolean;
     /** What stands beside the title. */
     head?: Snippet;
     children: Snippet;
@@ -76,7 +79,7 @@
     <button class="btn quiet close" onclick={onclose} aria-label="Close" data-dialog-close>✕</button
     >
   </div>
-  <div class="db">{@render children()}</div>
+  <div class="db" class:column={isColumn}>{@render children()}</div>
   {#if foot}<div class="df">{@render foot()}</div>{/if}
 </div>
 
@@ -130,5 +133,9 @@
     padding: var(--s-2) var(--s-3);
     overflow: auto;
     min-height: 0;
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
   }
 </style>

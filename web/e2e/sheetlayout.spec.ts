@@ -108,12 +108,12 @@ test('sheet layout: from 64 rem the result column stands beside the design and s
   const sheetBox = (await sheet.boundingBox())!;
   expect((await result.boundingBox())!.height).toBeLessThanOrEqual(sheetBox.height + 1);
 
-  // Copy results and the SPICE export share one Export menu.
+  // Copy results and the netlist export share one Export menu.
   const menu = sp.locator('[data-export-menu]');
   await expect(menu.locator('summary')).toHaveText('Export ▾', { useInnerText: true });
   await menu.locator('summary').click();
   await expect(menu.locator('[data-copy-results]')).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: /SPICE/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Netlist…' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).not.toHaveAttribute('open');
 });

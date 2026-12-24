@@ -1,0 +1,290 @@
+// The rows of the netlist export, one for each process of a design: what its tables and the pasted lines say
+// of its transistors and models for one simulator, and what is left to set. The lines that the browser keeps
+// are in processlines.svelte.ts.
+
+import {
+  axisSpan,
+  loadedFile,
+  modelsAtCorner,
+  processLines,
+  SIMULATORS,
+  spiceProcessOf,
+  tableLines,
+  type AnyTable,
+  type CharacterizedDevice,
+  type LinesFault,
+  type ProcessLines,
+  type ProcessTable,
+  type Simulator,
+  type TableLines,
+} from '@gmid/mostab-core';
+import { channelOf } from './families';
+
+/** The table of a transistor at the condition of the netlist. */
+export interface ExportTable extends ProcessTable {
+  /** The process that it names (`# pdk:`). */
+  readonly pdk?: string;
+  /** What its header says. Those lines are in SPICE. */
+  readonly stated: TableLines;
+}
+
+/** The table `at` of a device, for a transistor of one channel type. */
+export function exportTable(
+  device: CharacterizedDevice,
+  at: AnyTable | undefined,
+  type: 'n' | 'p',
+): ExportTable {
+  return {
+    name: device.device,
+    polarity: channelOf(device) ?? type,
+    pdk: device.conditions.find((t) => t.meta.pdk)?.meta.pdk,
+    lengths: at && axisSpan(at, 'l'),
+    stated: at ? tableLines(at) : { unread: [] },
+  };
+}
+
+/** Whose lines are kept: a process, or a table that names no process. */
+export interface LinesOwner {
+  readonly of: 'process' | 'table';
+  readonly name: string;
+}
+
+/** The lines of a process for one simulator, as they are kept. */
+export interface KeptLines extends LinesOwner {
+  readonly simulator: Simulator;
+  readonly transistors: readonly string[];
+  /** The lines that load the models, by the corner that they were pasted at. A table can name none (`''`). */
+  readonly models: readonly { readonly corner: string; readonly lines: readonly string[] }[];
+  /** The model that the designer picked for a table. */
+  readonly picks: Readonly<Record<string, string>>;
+  /** The model of each other table, which was the only one that it could be when the lines were pasted. */
+  readonly matches: Readonly<Record<string, string>>;
+}
+
+/** What stands in an open field, with the models that were picked for the tables. */
+export interface LinesDraft {
+  readonly text: string;
+  readonly picks: Readonly<Record<string, string>>;
+}
+
+/** The tables of a design that stand in one row, and which of them need pasted lines. */
+export interface RowTables extends LinesOwner {
+  readonly tables: readonly ExportTable[];
+  readonly asks: readonly ExportTable[];
+  readonly needsModels: boolean;
+}
+
+/** What a row says of one table. */
+export interface TableFact {
+  readonly table: string;
+  readonly model?: string;
+  /** The models to choose from, where only the designer can tell. */
+  readonly choices?: readonly string[];
+}
+
+export interface ProcessRow extends RowTables {
+  readonly simulator: Simulator;
+  readonly corner: string;
+  readonly text: string;
+  readonly read: ProcessLines;
+  readonly facts: readonly TableFact[];
+  /** The files that the models come from: `top.scs, tt`. */
+  readonly models?: string;
+  /** What no line gives yet, in words. */
+  readonly left: readonly string[];
+  readonly fault?: LinesFault;
+  readonly isComplete: boolean;
+  /** What the netlist says of models that were given at another corner. */
+  readonly aboutModels?: string;
+}
+
+const isSame = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((line, i) => line === b[i]);
+
+/** What the header of a table says for a simulator. Spectre doesn't read lines in SPICE. */
+export const statedFor = (table: ExportTable, simulator: Simulator): TableLines =>
+  simulator === 'spectre' ? { unread: [] } : table.stated;
+
+/** The rows of a design. A table that ngspice needs no line for is in none: the tool has the data of its
+ *  process. */
+export function rowTables(tables: readonly ExportTable[], simulator: Simulator): RowTables[] {
+  const rows = new Map<string, { owner: LinesOwner; tables: Map<string, ExportTable> }>();
+  for (const table of tables) {
+    const isKnown = simulator === 'ngspice' && spiceProcessOf(table.pdk) !== undefined;
+    if (isKnown && !statedFor(table, simulator).transistor) continue;
+    const owner: LinesOwner = table.pdk
+      ? { of: 'process', name: table.pdk }
+      : { of: 'table', name: table.name };
+    const key = `${owner.of} ${owner.name}`;
+    const row = rows.get(key) ?? { owner, tables: new Map<string, ExportTable>() };
+    if (!row.tables.has(table.name)) row.tables.set(table.name, table);
+    rows.set(key, row);
+  }
+  return [...rows.values()].map(({ owner, tables: own }) => {
+    const all = [...own.values()];
+    return {
+      ...owner,
+      tables: all,
+      asks: all.filter((t) => !statedFor(t, simulator).transistor),
+      needsModels: all.some((t) => !statedFor(t, simulator).models),
+    };
+  });
+}
+
+/** The kept lines that load the models at a corner, and the other corner that they were pasted at. */
+function modelsAt(
+  kept: KeptLines | undefined,
+  corner: string,
+): { lines: readonly string[]; from?: string } {
+  const own = kept?.models.find((m) => m.corner === corner);
+  if (own) return { lines: own.lines };
+  for (const { corner: from, lines } of kept?.models ?? []) {
+    const moved = modelsAtCorner(lines, from, corner);
+    if (moved) return { lines: moved, from };
+  }
+  return { lines: [], ...(kept?.models.length ? { from: kept.models[0].corner } : {}) };
+}
+
+/** Every line that is kept. */
+export const linesText = (kept: KeptLines): string[] => [
+  ...kept.transistors,
+  ...kept.models.flatMap((m) => m.lines),
+];
+
+/** The kept lines as an open field shows them. */
+const textOf = (kept: KeptLines | undefined, corner: string): string =>
+  [...(kept?.transistors ?? []), ...modelsAt(kept, corner).lines].join('\n');
+
+export const draftOf = (kept: KeptLines | undefined, corner: string): LinesDraft => ({
+  text: textOf(kept, corner),
+  picks: kept?.picks ?? {},
+});
+
+/** `top.scs, tt`, and how many more lines load models. */
+const filesOf = (lines: readonly string[]): string =>
+  `${loadedFile(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more` : ''}`;
+
+const atCorner = (corner: string): string =>
+  corner ? `at ${corner}` : 'for a table without a corner';
+
+/** One row, from the lines in its open field, or otherwise from the kept ones. */
+export function processRow(
+  row: RowTables,
+  simulator: Simulator,
+  corner: string,
+  kept: KeptLines | undefined,
+  draft: LinesDraft = draftOf(kept, corner),
+): ProcessRow {
+  // A match from before counts for its own table as long as the lines are the same. In a text that changed,
+  // a second model can be the one of that table too.
+  const isKept = draft.text === textOf(kept, corner);
+  const matches = Object.entries(kept?.matches ?? {}).filter(
+    ([table]) => isKept || !row.asks.some((t) => t.name === table),
+  );
+  const read = processLines(draft.text, simulator, row.asks, {
+    ...Object.fromEntries(matches),
+    ...draft.picks,
+  });
+  const { lines, from } = modelsAt(kept, corner);
+  const isMoved = from !== undefined && isSame(read.models, lines);
+  const loads = [
+    ...new Set([
+      ...row.tables.flatMap((t) => statedFor(t, simulator).models ?? []),
+      ...(row.needsModels ? read.models : []),
+    ]),
+  ];
+  const isWithoutModels = row.needsModels && !read.models.length;
+  const left = [
+    ...read.missing,
+    ...(isWithoutModels ? [`models${from === undefined || !corner ? '' : ` at ${corner}`}`] : []),
+  ];
+  const aboutModels = !isMoved
+    ? undefined
+    : lines.length
+      ? `the lines that load the models were given ${atCorner(from)}, and here they have ${corner} in the place of ${from}`
+      : `no models are loaded: the line that loads them was given ${atCorner(from)}, and it does not show how to load them ${atCorner(corner)}`;
+  return {
+    ...row,
+    simulator,
+    corner,
+    text: draft.text,
+    read,
+    facts: row.tables.map((t) => ({
+      table: t.name,
+      model: (statedFor(t, simulator).transistor ?? read.tables.get(t.name)?.transistor)?.model,
+      ...(read.choices.has(t.name) ? { choices: read.choices.get(t.name) } : {}),
+    })),
+    ...(loads.length ? { models: filesOf(loads) } : {}),
+    left,
+    ...(left.length && read.fault ? { fault: read.fault } : {}),
+    isComplete: !left.length && !read.asked.length,
+    ...(aboutModels && row.needsModels ? { aboutModels } : {}),
+  };
+}
+
+/** How the netlist writes the transistors of a table: what its header says, and otherwise the row. */
+export function linesOf(
+  table: ExportTable,
+  simulator: Simulator,
+  rows: readonly ProcessRow[],
+): TableLines {
+  const stated = statedFor(table, simulator);
+  const row = rows.find((r) => r.tables.some((t) => t.name === table.name && t.pdk === table.pdk));
+  if (!row) return stated;
+  const transistor = stated.transistor ?? row.read.tables.get(table.name)?.transistor;
+  const models = stated.models ?? (row.read.models.join('\n') || undefined);
+  return {
+    ...(transistor ? { transistor } : {}),
+    ...(models ? { models } : {}),
+    ...(!stated.models && row.aboutModels ? { aboutModels: row.aboutModels } : {}),
+    unread: stated.unread,
+  };
+}
+
+/** What is kept after an entry in a field: nothing once the field is empty, and the same as before where the
+ *  text has no line that can be used. */
+export function keptAfter(
+  row: ProcessRow,
+  draft: LinesDraft,
+  kept: KeptLines | undefined,
+): KeptLines | undefined {
+  const { read, simulator, corner } = row;
+  if (!draft.text.trim()) return undefined;
+  if (!read.transistors.length && !read.models.length) return kept;
+  const others = kept?.models.filter((m) => m.corner !== corner) ?? [];
+  const moved = kept && modelsAt({ ...kept, models: others }, corner).lines;
+  const isNew = read.models.length > 0 && !(moved && isSame(moved, read.models));
+  const isAsked = (table: string): boolean => row.asks.some((t) => t.name === table);
+  const matches = [
+    ...Object.entries(kept?.matches ?? {}).filter(([table]) => !isAsked(table)),
+    ...row.facts.flatMap(({ table, model }) =>
+      model && isAsked(table) && draft.picks[table] !== model ? [[table, model] as const] : [],
+    ),
+  ];
+  return {
+    of: row.of,
+    name: row.name,
+    simulator,
+    transistors: read.transistors,
+    models: [...others, ...(isNew ? [{ corner, lines: read.models }] : [])],
+    picks: draft.picks,
+    matches: Object.fromEntries(matches),
+  };
+}
+
+/** The lines that a row needs, as an example in the language of its simulator. */
+export function exampleOf({ asks, needsModels, simulator, corner }: ProcessRow): string[] {
+  const { transistorExample, loadExample } = SIMULATORS[simulator];
+  const types = [...new Set(asks.map((t) => t.polarity))].sort();
+  return [
+    ...types.map((type, i) => transistorExample(i + 1, `${type}mos_model`)),
+    ...(needsModels ? [loadExample(corner || 'tt')] : []),
+  ];
+}
+
+/** Why the text of a field can't be used, in one sentence without its full stop. */
+export function faultText(fault: LinesFault): string {
+  if ('word' in fault)
+    return `${fault.word} is ${fault.of.map((s) => SIMULATORS[s].title).join(' or ')}`;
+  return `${'line' in fault ? `Line ${fault.line}: ` : ''}${fault.reason}`;
+}

@@ -1,29 +1,47 @@
 <script lang="ts">
-  // The SPICE export: a dialog over the sheet that previews the netlist written from the run's
-  // sized netlist (core `spiceText`), with the verdict in its header comment, and offers Copy and
-  // Download. It writes a netlist only for a design the engine found — feasible, or non-compliant
-  // with the verdict stated — and otherwise refuses, quoting the engine's reason as the sheet
-  // panel shows it. Nothing leaves the machine: Download saves a file the browser makes here.
+  // The netlist export: a dialog over the sheet that previews the netlist written from the run's
+  // sized netlist (core `spiceText`) for the simulator that the designer chooses, with the verdict in
+  // its header comment, and offers Copy and Download. For a process that the tool has no data of, a row
+  // asks for lines of a netlist that runs. The export writes a netlist only for a design the engine
+  // found — feasible, or non-compliant with the verdict stated — and otherwise refuses, quoting the
+  // engine's reason as the sheet panel shows it. Nothing leaves the machine: Download saves a file the
+  // browser makes here.
+  import { tick } from 'svelte';
   import {
+    SIMULATORS,
     spiceText,
     VERDICT_WORDS,
     type Line,
+    type NetlistDevice,
+    type Simulator,
     type SizedNetlist,
     type SpiceTextOptions,
   } from '@gmid/mostab-core';
   import { lookOf, type AnyVerdict } from './verdict';
   import { disabledWhy } from './disabled';
   import { copyText, download } from './export';
+  import {
+    draftOf,
+    keptAfter,
+    linesOf,
+    processRow,
+    rowTables,
+    type ExportTable,
+    type LinesDraft,
+    type ProcessRow,
+    type RowTables,
+  } from './netlistrows';
+  import { keepLines, keepSimulator, keptFor, lastSimulator } from './processlines.svelte';
   import Dialog from './Dialog.svelte';
+  import ProcessLinesRow from './ProcessLinesRow.svelte';
 
   let {
     title,
     verdict,
     net,
     options,
+    tableOf,
     refusal,
-    table,
-    generic,
     onclose,
   }: {
     /** The sheet's title, for the dialog's head and the file name. */
@@ -34,7 +52,9 @@
     /** The sized netlist, where one can be written. */
     net: SizedNetlist | undefined;
     /** How it is written: model names, the condition, the verdict's reason. */
-    options: Omit<SpiceTextOptions, 'operatingPoint'>;
+    options: Omit<SpiceTextOptions, 'operatingPoint' | 'simulator' | 'lines'>;
+    /** The table that a transistor is written from, at the condition; none for a generic model name. */
+    tableOf: (d: NetlistDevice) => ExportTable | undefined;
     /** Why no netlist is written, with the engine's reason in the panel's words; undefined when one
      *  is. */
     refusal:
@@ -45,30 +65,100 @@
           reasons: readonly Line[];
         }
       | undefined;
-    /** The device whose tables the sheet runs on, for the intro line. */
-    table?: string;
-    /** Whether a device is written with a generic nmos or pmos model name. */
-    generic?: boolean;
     onclose: () => void;
   } = $props();
 
-  const NUMBERS = [
-    'No',
-    'One',
-    'Two',
-    'Three',
-    'Four',
-    'Five',
-    'Six',
-    'Seven',
-    'Eight',
-    'Nine',
-    'Ten',
-    'Eleven',
-    'Twelve',
-  ];
-  /** A count spelt out at the start of a sentence, in digits past twelve. */
-  const spelt = (n: number): string => NUMBERS[n] ?? String(n);
+  const simulator = $derived(lastSimulator());
+  const form = $derived(SIMULATORS[simulator]);
+  const corner = $derived(options.corner ?? '');
+
+  // ── The rows of the processes. A field is open while something is missing, and while it has a draft:
+  // from the first entry in it, or a click on `edit`, until it folds.
+  let drafts = $state.raw<Readonly<Record<string, LinesDraft>>>({});
+  const idOf = (row: RowTables, by: Simulator = simulator): string => `${by} ${row.of} ${row.name}`;
+  const setDraft = (id: string, draft: LinesDraft | undefined): void => {
+    const { [id]: _gone, ...others } = drafts;
+    drafts = draft ? { ...others, [id]: draft } : others;
+  };
+  const tablesOf = (by: Simulator): RowTables[] =>
+    rowTables(net?.devices.flatMap((d) => (d.sized ? (tableOf(d) ?? []) : [])) ?? [], by);
+  const rows = $derived(
+    tablesOf(simulator).map((t) =>
+      processRow(t, simulator, corner, keptFor(t, simulator), drafts[idOf(t)]),
+    ),
+  );
+  let list = $state<HTMLElement>();
+  /** A field that has the focus loses it when the dialog closes, and there is no row to fold then. */
+  let isClosing = false;
+  function close(): void {
+    isClosing = true;
+    onclose();
+  }
+  /** What a screen reader is told of a row that changed as a whole. */
+  let told = $state('');
+
+  const textOfRow = (row: ProcessRow): string =>
+    [
+      ...row.facts.flatMap((f) => (f.model ? [`${f.table} is ${f.model}`] : [])),
+      ...(row.models ? [`models from ${row.models}`] : []),
+      ...(row.left.length ? [`left to set: ${row.left.join(', ')}`] : []),
+    ].join(', ');
+  const tell = (row: ProcessRow): void => void (told = `${row.name}: ${textOfRow(row)}`);
+
+  async function focusOn(row: RowTables, what: 'edit' | 'field'): Promise<void> {
+    await tick();
+    list
+      ?.querySelector(`[data-lines-row="${CSS.escape(row.name)}"]`)
+      ?.querySelector<HTMLElement>(`[data-lines-${what}]`)
+      ?.focus();
+  }
+
+  /** Takes an entry in the field of a row, keeps the lines that it uses, and gives the row after it. */
+  function enter(at: RowTables, by: Simulator, draft: LinesDraft): ProcessRow {
+    const kept = keptFor(at, by);
+    const row = processRow(at, by, corner, kept, draft);
+    keepLines(at, by, keptAfter(row, draft, kept));
+    setDraft(idOf(at, by), draft);
+    return row;
+  }
+  /** Folds a row where nothing is missing. */
+  function fold(row: ProcessRow): boolean {
+    if (!row.isComplete) return false;
+    setDraft(idOf(row, row.simulator), undefined);
+    return true;
+  }
+  /** A text that came as a whole folds the row, and otherwise the focus stays in the field. */
+  function enterWhole(at: RowTables, by: Simulator, draft: LinesDraft): void {
+    const row = enter(at, by, draft);
+    tell(row);
+    void focusOn(row, fold(row) ? 'edit' : 'field');
+  }
+  function type(row: ProcessRow, text: string, isPasted: boolean): void {
+    const { picks } = drafts[idOf(row)] ?? draftOf(keptFor(row, simulator), corner);
+    if (isPasted) enterWhole(row, simulator, { text, picks });
+    else enter(row, simulator, { text, picks });
+  }
+  function pick(row: ProcessRow, table: string, model: string): void {
+    const { text, picks } = drafts[idOf(row)] ?? draftOf(keptFor(row, simulator), corner);
+    tell(enter(row, simulator, { text, picks: { ...picks, [table]: model } }));
+  }
+  function edit(row: ProcessRow): void {
+    setDraft(idOf(row), draftOf(keptFor(row, simulator), corner));
+    void focusOn(row, 'field');
+  }
+  function leave(row: ProcessRow): void {
+    // The row may have changed since the focus left it.
+    const now = rows.find((r) => idOf(r) === idOf(row));
+    if (now && drafts[idOf(now)] && fold(now)) tell(now);
+  }
+  /** Takes a text that another simulator reads to that one. */
+  function use(row: ProcessRow, other: Simulator): void {
+    const text = row.text;
+    setDraft(idOf(row), undefined);
+    keepSimulator(other);
+    const at = tablesOf(other).find((t) => t.of === row.of && t.name === row.name);
+    if (at) enterWhole(at, other, { text, picks: {} });
+  }
 
   let withPoint = $state(false);
   let copied = $state(false);
@@ -80,7 +170,17 @@
       : { reason: 'the netlist is not written yet', inline: true },
   );
   const text = $derived(
-    !refusal && net ? spiceText(net, { ...options, operatingPoint: withPoint }) : undefined,
+    !refusal && net
+      ? spiceText(net, {
+          ...options,
+          simulator,
+          lines: (d) => {
+            const table = tableOf(d);
+            return table && linesOf(table, simulator, rows);
+          },
+          operatingPoint: withPoint,
+        })
+      : undefined,
   );
   const look = $derived(lookOf(verdict));
   /** Whether the panel gives a reason to quote. */
@@ -91,12 +191,7 @@
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '') || 'sheet'
-    }.sp`,
-  );
-  const devices = $derived(net?.devices.reduce((n, d) => n + d.placements.length, 0) ?? 0);
-  /** The intro line: how many transistors, on what, at which condition. */
-  const intro = $derived(
-    `${spelt(devices)} ${devices === 1 ? 'transistor' : 'transistors'}${table ? ` on the ${table} tables` : ''}${options.condition ? ` at ${options.condition}` : ''}.`,
+    }.${form.extension}`,
   );
   /** Wires the netlist holds or leaves to the outside that the sheet gives no level: the text says
    *  so in a comment, and a simulator needs a source there. */
@@ -118,8 +213,9 @@
 </script>
 
 <Dialog
-  title="SPICE netlist · {title}"
-  {onclose}
+  title="Netlist · {title}"
+  isColumn
+  onclose={close}
   data-spice-export={refusal ? 'refused' : 'netlist'}
 >
   {#snippet head()}
@@ -150,11 +246,32 @@
       </blockquote>
     {/if}
   {:else if text}
-    <p class="note" data-spice-intro>
-      {intro} The netlist keeps the sheet's node names; gnd is written as 0.{generic
-        ? ' Devices bound to no device of their channel type carry a generic nmos or pmos model name.'
-        : ''} Confirm by simulation.
-    </p>
+    <div class="simulator">
+      <span class="k" id="spice-simulator">Simulator</span>
+      <span class="seg" role="group" aria-labelledby="spice-simulator">
+        {#each Object.entries(SIMULATORS) as [key, { title: name }] (key)}
+          <button
+            aria-pressed={simulator === key}
+            onclick={() => keepSimulator(key as Simulator)}
+            data-simulator={key}>{name}</button
+          >
+        {/each}
+      </span>
+    </div>
+    <div bind:this={list}>
+      {#each rows as row (idOf(row))}
+        <ProcessLinesRow
+          {row}
+          isOpen={!row.isComplete || drafts[idOf(row)] !== undefined}
+          onText={(typed, isPasted) => type(row, typed, isPasted)}
+          onPick={(table, model) => pick(row, table, model)}
+          onEdit={() => edit(row)}
+          onLeave={() => isClosing || leave(row)}
+          onUse={(other) => use(row, other)}
+        />
+      {/each}
+    </div>
+    <p class="vh" role="status" data-lines-told>{told}</p>
     {#if unleveled.length}
       <div class="banner warn" data-spice-unleveled>
         <span class="g near" aria-hidden="true">!</span>
@@ -167,7 +284,7 @@
       </div>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <pre data-spice-text tabindex="0" aria-label="SPICE netlist">{text}</pre>
+    <pre data-spice-text tabindex="0" aria-label="netlist">{text}</pre>
   {/if}
   {#snippet foot()}
     {#if !refusal}
@@ -188,7 +305,7 @@
         class="btn primary"
         use:disabledWhy={text ? null : whyNot}
         onclick={save}
-        data-spice-download>Download .sp</button
+        data-spice-download>Download .{form.extension}</button
       >
     </span>
   {/snippet}
@@ -202,9 +319,27 @@
     display: flex;
     gap: var(--s-2);
   }
-  .note {
-    margin: 0 0 var(--s-2);
+  .simulator {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: var(--s-1) var(--s-2);
+    align-items: center;
+    margin-bottom: var(--s-3);
+  }
+  .simulator .seg {
+    justify-self: start;
+  }
+  .k {
     color: var(--muted);
+  }
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   pre {
     margin: 0;
@@ -214,7 +349,7 @@
     border-radius: var(--r-panel);
     padding: var(--s-2) var(--s-3);
     overflow: auto;
-    max-height: 52vh;
+    min-height: 8rem;
   }
   .banner {
     margin-bottom: var(--s-2);
@@ -245,6 +380,11 @@
     gap: var(--s-1);
     align-items: center;
     font-size: 0.78125rem;
+  }
+  @media (width < 640px) {
+    .simulator {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .vchip {
     display: inline-flex;
