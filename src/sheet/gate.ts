@@ -87,6 +87,8 @@ export interface StructureProblem extends StructureFinding {
 export interface Counted {
   readonly findings: readonly StructureFinding[];
   readonly open: Iterable<string>;
+  /** Whether validation refuses the netlist, so that what it says is a finding already. */
+  readonly refused?: boolean;
 }
 
 /** The quantities that a table is read at. */
@@ -206,6 +208,15 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
     return [...new Set([...ids, ...more])];
   };
 
+  /** The node voltages and the values to find that nothing gives, apart from those in `open`. */
+  const unset = (open: ReadonlySet<string>): string[] =>
+    r.unknowns.flatMap(({ id, kind, solved }) => {
+      if (kind !== 'param' || solved || open.has(id) || imposed.has(id)) return [];
+      const by = relationsOf(r).get(id);
+      const isNode = nodeOfName(partsOf(id).name) !== undefined;
+      return !by || (isNode && by.kind === 'value' && by.expr === undefined) ? [id] : [];
+    });
+
   for (const level of new Set(['', ...r.relations.map((x) => x.level)])) {
     const own = (l: string): boolean => l === level;
     /** An unknown by the name the level reads it by: `p:V_x` is `V_x`, `d:vds` is `vds`. */
@@ -274,6 +285,12 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
     if (!level && counted) {
       const open = openIn(counted);
       counted.findings.forEach((finding, i) => found.push({ finding, touches: i ? [] : open }));
+      // A search with no relation left, though the count finds one, says that the choice of what gives
+      // each voltage does not fit the circuit. No search has a result to rely on then.
+      const names = counted.refused ? [] : unset(new Set(open)).map(nameOf);
+      const solved = r.relations.flatMap((x) => (x.determines === null ? [`p:${x.about}`] : []));
+      if (names.length)
+        add({ why: 'under', names, relations: [] }, [...unset(new Set()), ...solved]);
     }
     if (!found.length) continue;
 
