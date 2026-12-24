@@ -35,7 +35,8 @@ export const wireOk = (w: unknown): w is string =>
 export const REF = '(ref)';
 
 /** What the names of a level start with in the sheet at the top: `in__` for the block `in`. */
-export const prefixAt = (at: Level): string => at.path.replaceAll(PATH_SEP, PROVIDE_SEP);
+export const prefixAt = ({ path }: Pick<Level, 'path'>): string =>
+  path.replaceAll(PATH_SEP, PROVIDE_SEP);
 
 /** The block path of a level, `''` for the top sheet. */
 const instOf = (lv: Level): string => lv.path.slice(0, -PATH_SEP.length);
@@ -191,6 +192,36 @@ export interface FlatCircuit {
   readonly elements: readonly FlatElement[];
 }
 
+const NODES = new WeakMap<LinedSheet, ReadonlySet<string>>();
+
+/** Every node that a sheet names, as it writes them. */
+export function nodesIn(doc: LinedSheet): ReadonlySet<string> {
+  let nodes = NODES.get(doc);
+  if (!nodes) {
+    const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : x === undefined ? [] : [x]);
+    const placed = [doc.nodes, ...[...doc.transistors, ...doc.blocks].map((m) => m.nodes)];
+    const joins = [...placed.flatMap(list), ...doc.blocks.map((b) => b.ports)];
+    const named = [
+      ...list(doc.ports),
+      ...Object.keys(isObject(doc.levels) ? doc.levels : {}),
+      ...joins.flatMap((at) => (isObject(at) ? Object.values(at) : [])),
+      ...list(doc.elements).flatMap((e) => (isObject(e) ? list(e.between) : [])),
+    ];
+    NODES.set(doc, (nodes = new Set(named.filter(wireOk))));
+  }
+  return nodes;
+}
+
+/** A node of the sheet at a level, as the flat circuit names it. A port is the node that the block
+ *  joins it to in the sheet above, and every other node has the name of the block before its own. */
+export function wireAt({ at, member, parent, path }: Level, w: string): string {
+  if (w === GROUND || !parent) return w;
+  const ports: unknown = isLine(at) ? undefined : at.ports;
+  const map: unknown = member && !isLine(member) ? member.ports : undefined;
+  const to = Array.isArray(ports) && ports.includes(w) && isObject(map) ? map[w] : undefined;
+  return typeof to === 'string' ? wireAt(parent, to) : `${prefixAt({ path })}${w}`;
+}
+
 const FLAT = new WeakMap<Level, FlatCircuit>();
 
 /** The flat circuit of the tree whose top is the first of `levels`, which lists each level after the
@@ -204,24 +235,22 @@ export function flatCircuit(levels: Iterable<Level>): FlatCircuit {
 
 function read(all: readonly Level[]): FlatCircuit {
   const sheets: FlatSheet[] = [];
-  const enroll = (at: Level, rename: FlatSheet['rename'], open: readonly string[]): void => {
+  const enroll = (at: Level, open: readonly string[]): void => {
+    const rename = (w: string): string => wireAt(at, w);
     sheets.push({ at, doc: at.at as LinedSheet, inst: instOf(at), rename, open });
     for (const kid of at.kids.values()) {
       const { at: child, member } = kid;
       if (isLine(child) || !flattened(child) || !member || isLine(member)) continue;
-      const prefix = prefixAt(kid);
-      const declared: unknown = child.ports;
-      const ports = new Set<string>(Array.isArray(declared) ? declared : []);
+      const ports = new Set<string>(Array.isArray(child.ports) ? child.ports : []);
       const map: Record<string, unknown> = isObject(member.ports) ? member.ports : {};
-      const joined = (w: string): string => {
-        if (w === GROUND) return GROUND;
-        const to = ports.has(w) ? map[w] : undefined;
-        return typeof to === 'string' ? rename(to) : `${prefix}${w}`;
-      };
-      enroll(kid, joined, [...ports].filter((w) => typeof map[w] !== 'string').map(joined));
+      const open = [...ports].filter((w) => typeof map[w] !== 'string');
+      enroll(
+        kid,
+        open.map((w) => wireAt(kid, w)),
+      );
     }
   };
-  enroll(all[0], (w) => w, []);
+  enroll(all[0], []);
 
   const byInst = new Map(sheets.map((s) => [s.inst, s]));
   const devices: FlatDevice[] = [];

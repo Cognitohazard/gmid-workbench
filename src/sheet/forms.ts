@@ -124,6 +124,15 @@ export function axisPoly(
  *  declares no channel type is read as n-channel. */
 export function signsOf(
   polarity: 'n' | 'p' | undefined,
+  directions: { readonly axis: 1 },
+): TerminalSigns;
+export function signsOf(
+  polarity: 'n' | 'p' | undefined,
+  directions: Partial<AxisDirections>,
+  who?: string,
+): TerminalSigns | string;
+export function signsOf(
+  polarity: 'n' | 'p' | undefined,
   { axis, bodyAxis = 1 }: Partial<AxisDirections>,
   who = '',
 ): TerminalSigns | string {
