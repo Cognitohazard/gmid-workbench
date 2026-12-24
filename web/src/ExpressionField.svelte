@@ -20,7 +20,8 @@
   // can be read.
   import { completionsAt, mistakeIn, type Completions, type TextSpan } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
-  import { qLabel } from './labels';
+  import { escapeHtml, qLabel } from './labels';
+  import OfferList, { type Offer } from './OfferList.svelte';
   import { mistakeWords, sentence, type MistakeWords } from './typingwords';
 
   let {
@@ -78,6 +79,12 @@
       if (wrong) wrong = check(text);
     });
   });
+
+  function offerOf(name: string): Offer {
+    const { meaning, detail } = byName.get(name) ?? {};
+    const meaningHtml = meaning ? escapeHtml(meaning) : qLabel(name);
+    return { key: name, nameHtml: escapeHtml(name), meaningHtml, detail };
+  }
 
   function check(line: string): MistakeWords | undefined {
     const m = mistakeIn(line, quantities, unitOf);
@@ -210,7 +217,7 @@
     aria-autocomplete="list"
     aria-expanded={!!offer}
     aria-controls="{id}-names"
-    aria-activedescendant={offer ? `${id}-${chosen}` : undefined}
+    aria-activedescendant={offer ? `${id}-names-${chosen}` : undefined}
     aria-invalid={wrong ? 'true' : undefined}
     aria-describedby={wrong ? `${id}-wrong` : undefined}
     autocomplete="off"
@@ -232,27 +239,14 @@
         >{:else}{p.text}{/if}{/each}</span
   >
   {#if offer}
-    <ul class="names" id="{id}-names" role="listbox" aria-label="names" bind:this={list}>
-      {#each offer.names as name, i (name)}
-        {@const n = byName.get(name)}
-        <!-- The focus stays in the field, whose keys move through the list, so an entry takes only
-             the pointer. -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li
-          id="{id}-{i}"
-          role="option"
-          aria-selected={i === chosen}
-          onpointerdown={(e) => e.preventDefault()}
-          onclick={() => complete(name)}
-        >
-          <span class="name">{name}</span>
-          <span class="meaning"
-            >{#if n?.meaning}{n.meaning}{:else}{@html qLabel(name)}{/if}</span
-          >
-          <span class="detail">{n?.detail ?? ''}</span>
-        </li>
-      {/each}
-    </ul>
+    <OfferList
+      id="{id}-names"
+      label="names"
+      offers={offer.names.map(offerOf)}
+      {chosen}
+      bind:list
+      onPick={complete}
+    />
   {/if}
 </span>
 {#if wrong}
@@ -304,49 +298,6 @@
     text-decoration: underline wavy var(--fail) 1px;
     text-underline-offset: 2px;
     text-decoration-skip-ink: none;
-  }
-  .names {
-    position: absolute;
-    top: calc(100% + 2px);
-    left: 0;
-    z-index: 20;
-    display: grid;
-    grid-template-columns: max-content auto max-content;
-    box-sizing: border-box;
-    width: max-content;
-    max-width: calc(100vw - 1rem);
-    max-height: 16rem;
-    margin: 0;
-    padding: var(--s-1) 0;
-    overflow-y: auto;
-    list-style: none;
-    background: var(--bg);
-    border: 1px solid var(--field-edge);
-    border-radius: var(--r-panel);
-    box-shadow: 0 4px 14px var(--shadow);
-  }
-  li {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    column-gap: var(--s-3);
-    align-items: baseline;
-    padding: var(--s-1) var(--s-3);
-    cursor: pointer;
-  }
-  li:hover {
-    background: var(--tint);
-  }
-  li[aria-selected='true'] {
-    background: var(--accent-tint);
-  }
-  .meaning {
-    font: var(--t-row);
-    font-size: inherit;
-    color: var(--muted);
-  }
-  .detail {
-    text-align: right;
   }
   /* The message has a line of its own under the controls of the row. */
   .wrong {
