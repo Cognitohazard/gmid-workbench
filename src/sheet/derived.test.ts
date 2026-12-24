@@ -8,7 +8,7 @@ import { generateDemoDevice } from '../demo';
 import { evaluateSheet, runSheet, withParams } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
-import { causeFits, sizedVerdictOf, isComplete, setOf, verdictOf, type Item } from './states';
+import { causeFits, sizedVerdictOf, isComplete, setOf, type Item } from './states';
 import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText } from './describe';
 import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -22,13 +22,13 @@ import {
 } from './types';
 import {
   atHalfMicron,
-  loadedAt,
   loadLibrary,
   namedEnds,
   sheet,
   shortTable,
   table,
   twoWayVgs,
+  unwiredSheet,
   REFS,
 } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
@@ -577,19 +577,16 @@ describe('a block that is not evaluated', () => {
 });
 
 describe('a pair found by a search inside a search, with no solution in its range', () => {
-  // With a resistor at its output, the amplifier no longer divides its tail current by a ratio of widths,
-  // so the tail node and the current error of the mirror are found together.
-  const loaded = (d: SheetDoc): SheetDoc =>
-    withParams(namedEnds(loadedAt('vinn', d)), { CM_dc: 1.75 });
-
   it('fails on the outer member with its own cause, says how it searched, and the inner member waits on it', () => {
-    const res = runSheet(loaded(sheet('otas/five-transistor-ota.json')), table, undefined, REFS);
+    // With no netlist, no law gives the current of each half, so the amplifier has a pair.
+    const d = withParams(unwiredSheet(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
+    const res = runSheet(d, table, undefined, REFS);
     const search = (n: string): Item | undefined =>
       res.items?.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === n);
     const tail = search('V_tail');
     expect(tail?.status).toBe('failed');
-    if (tail?.status !== 'failed' || tail.cause.kind !== 'no-crossing') {
-      expect(tail).toMatchObject({ cause: { kind: 'no-crossing' } });
+    if (tail?.status !== 'failed' || tail.cause.kind !== 'none-in-range') {
+      expect(tail).toMatchObject({ cause: { kind: 'none-in-range' } });
       return;
     }
     expect(setOf(tail.cause)).toBeUndefined();
@@ -597,7 +594,7 @@ describe('a pair found by a search inside a search, with no solution in its rang
     expect(tail.cause.data.nested).toEqual({ inner: 'mir_err', swapped: true });
     expect(search('mir_err')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'search', name: 'V_tail', cause: 'no-crossing' }],
+      on: [{ kind: 'search', name: 'V_tail', cause: 'none-in-range' }],
     });
     const lines = describeItem(tail).lines;
     expect(lines).toContain('V_tail and mir_err depend on each other.');
@@ -607,28 +604,6 @@ describe('a pair found by a search inside a search, with no solution in its rang
     expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_tail' });
     expect(res.verdict?.verdict).toBe('undetermined');
     expectSound(res);
-  });
-
-  it('is not a proof where the inner member has no physical range', () => {
-    // mir_err is a current ratio, not a node voltage, so the engine searched only its range on the
-    // sheet. A root of the pair outside that range is not ruled out.
-    const res = runSheet(
-      loaded(atHalfMicron('otas/five-transistor-ota.json')),
-      table,
-      undefined,
-      REFS,
-    );
-    const tail = res.items?.find((i) => i.name === 'V_tail' && i.status === 'failed');
-    expect(tail).toMatchObject({
-      cause: {
-        kind: 'no-crossing',
-        data: {
-          notProof: 'not-monotonic',
-          direction: { shown: false, reason: { kind: 'nested', inner: 'mir_err', step: 'range' } },
-        },
-      },
-    });
-    expect(verdictOf(tail ? [tail] : []).verdict).toBe('undetermined');
   });
 });
 

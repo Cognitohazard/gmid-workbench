@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet } from './index';
-import { loadedAt, REFS, sheet, table } from './library.fixtures';
+import { REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
 import { heldDocument } from './lines.fixtures';
@@ -126,10 +126,14 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
   });
 
   it('is not a proof where a width at a fixed gm/ID moves with the body bias', () => {
-    const doc = withParams(loadedAt('vinn', sheet('otas/five-transistor-ota.json')), {
-      CM_dc: { value: 1.75, max: 1.8 },
-    });
-    const r = runSheet(simplified(doc), tableOf(), undefined, REFS);
+    const doc = pairTooHigh();
+    const reads = { lhs: 'CM_in + 1000*in__W', rhs: 'CM_dc' };
+    const r = runSheet(
+      simplified(withParams(doc, { V_tail: { designConstraint: reads } })),
+      tableOf(),
+      undefined,
+      REFS,
+    );
     const c = searchCause(r.simplified?.items, 'V_tail');
     expect(c).toMatchObject({
       kind: 'no-crossing',
@@ -143,10 +147,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
     expect(expectStandard(c)).toContain(
       'The engine has no rule for how the width of transistor in moves with V_tail.',
     );
-    // On the full circuit the tail node is found together with the current error of the mirror.
-    const full = searchCause(r.items, 'V_tail');
-    expect(full.kind).toBe('no-crossing');
-    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict?.verdict).not.toBe('infeasible');
   });
 
   it('shows a relation that no device reads with no table check', () => {
@@ -804,6 +805,28 @@ describe('a pair of node voltages found by a search inside a search', () => {
     expect(lines).toContain(
       'The engine needs the sign of V_a - 0.45, and it is not the same at both ends.',
     );
+  });
+
+  it('is not a proof where the inner member has no physical range', () => {
+    // `k` is no node voltage, so it is searched in its range on the sheet alone. V_a + V_a/2 is at most
+    // 1.35 V, but nothing says that `k` lies in that range.
+    const doc = twoNodes('3', '0.6', 'V_a + k');
+    const ratio: SheetVar = {
+      name: 'k',
+      value: 0.5,
+      min: 0,
+      max: 1,
+      designConstraint: { lhs: '2*k', rhs: 'V_a' },
+    };
+    const r = runSheet({ ...doc, params: [...doc.params, ratio] }, table);
+    expect(r.verdict?.verdict).not.toBe('infeasible');
+    expect(searchCause(r.items, 'V_a')).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        notProof: 'not-monotonic',
+        direction: { shown: false, reason: { kind: 'nested', inner: 'k', step: 'range' } },
+      },
+    });
   });
 });
 

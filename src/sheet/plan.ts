@@ -165,7 +165,8 @@ export function chooseGivers(
   const resistors = all.filter((s) => s.through !== undefined);
   const asked = new Set([...typed.map(({ s }) => s.id), ...resistors.map((s) => s.through!)]);
   const flows = new FlowSystem(laws, lines, ids);
-  /** The currents that ratios of current densities give. */
+  /** The currents that ratios of current densities give, and those that Kirchhoff's current law puts at
+   *  zero. */
   const ratios = new Map<string, Row>();
   const product = (p: Product): Written => {
     const { binds, nameOf } = namer();
@@ -202,7 +203,10 @@ export function chooseGivers(
       // What gives one of its currents can read the current itself, which makes a loop of the two.
       const isLoop = !!full && Object.values(full.binds).includes(id);
       const how = full && !isLoop ? full : (plainVoltage(plain, ids) as Written);
-      const use = (): void => carry(id, how, isLoop ? plain : form);
+      const use = (): void => {
+        if (!sum.size) ratios.set(id, new Map());
+        carry(id, how, isLoop ? plain : form);
+      };
       return [{ how, order: [RANK.law, sum.size], use }];
     }),
     ...typed.flatMap(({ s, how, order }): Choice[] => {

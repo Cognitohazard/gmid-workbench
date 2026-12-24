@@ -14,7 +14,7 @@ import { resolvedSheet } from './resolve';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
 import type { DeviceTable } from '../types';
-import { engineSolved, PATH_SEP, type SheetDoc } from './types';
+import { engineSolved, PATH_SEP, type SheetDoc, type SheetElement } from './types';
 
 /** How the engine found each of the sheet's own solved params that it found: by one search of its
  *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
@@ -85,6 +85,17 @@ describe('the full circuit searches in the structural analysis order', () => {
     // What the engine searched: each param alone or with its set, as the sets say.
     const found = settled(runSheet(doc, table, undefined, REFS).items);
     expect(found).toEqual(expected(sets, sets.flat()));
+  });
+
+  it('searches the tail node alone where a resistor with no current joins two gates', () => {
+    const ota = sheet('otas/five-transistor-ota.json');
+    const bias: SheetElement = { name: 'R_g', kind: 'R', between: ['vinn', 'vinp'], value: 1e6 };
+    const doc: SheetDoc = { ...ota, elements: [...(ota.elements ?? []), bias] };
+    expect(ownSets(evaluated(doc))).toEqual([['V_tail']]);
+    expect(calculated(evaluated(doc))).toEqual(['mir_err']);
+    const [plain, biased] = [ota, doc].map((d) => runSheet(d, table, undefined, REFS));
+    expect(biased.values.V_tail).toBe(plain.values.V_tail);
+    expect(biased.values.mir_err).toBe(plain.values.mir_err);
   });
 
   it('searches the fewest of the node voltages that depend on one another', () => {
