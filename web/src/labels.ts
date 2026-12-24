@@ -241,6 +241,10 @@ const quantityUnits: ReadonlyMap<string, string> = new Map(
  *  name the namespace does not define): what an axis title shows after the name. */
 export const quantityUnit = (name: string): string => quantityUnits.get(name) ?? '';
 
+/** The unit that an axis title of the Viewer shows after the name. gm/ID is a transconductance for each
+ *  ampere there, as its field and the usual charts write it, while a sheet writes the same unit 1/V. */
+export const titleUnit = (name: string): string => (name === 'gm_id' ? 'S/A' : quantityUnit(name));
+
 /** Whether a quantity's value reads as a plain number, as its readout writes it (formatQuantity
  *  with quantityUnit): a pure number in the namespace, or a name whose unit is not declared (a
  *  custom expression, a passed-through column). */

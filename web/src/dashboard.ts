@@ -91,7 +91,7 @@ export function clampLegendCount(n: number): number {
  * The non-(l, vgs) axes pinned for sizing, each fixed at the dashboard's shared-bias value being
  * viewed (so you size at the operating point on screen) else a mid node. sizeDevice/lookupByGmId
  * need an [l × vgs] table, so the caller collapses these axes (via fixTable) before sizing. One
- * home for this policy, shared by the sizer and every design-sheet panel.
+ * home for this policy, shared by the Viewer and every design-sheet panel.
  */
 export function sizingBias(
   device: AnyTable,
@@ -108,7 +108,7 @@ export function sizingBias(
 
 /** Collapse a table's non-(l, vgs) axes to the shared bias point, yielding the [l × vgs] slice a
  *  sheet sizes on (lookupByGmId brackets gm/ID along vgs and cannot with extra live axes). The one
- *  home for the sizing reduction — the App sizer, sheet panels, and resolved child devices all use it. */
+ *  home for the sizing reduction — the Viewer, sheet panels, and resolved child devices all use it. */
 export function reduceForSizing(
   device: DeviceTable,
   sharedBias: Record<string, number>,
@@ -235,7 +235,7 @@ export interface Panel {
   legend?: LegendConfig; // many-valued family display; absent ⇒ picked curves, or the colour scale above PICK_MAX
   // The family values drawn, by series slot: slot k takes hue, dash and marker k mod 4 and sits
   // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
-  // four values spread over the family (openingValues).
+  // four values spread over the family (openingFamily). Lengths are chosen for the whole tab (Tab.lengths).
   slots?: (number | null)[];
   sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
   // render === 'sheet': a sheet file (format version 3) in place of `sheet`. A panel has one of the two.
@@ -315,6 +315,8 @@ export interface Tab {
   id: string;
   name: string;
   panels: Panel[];
+  /** The lengths its charts draw beside the one of the transistor. Absent: the opening ones. */
+  lengths?: number[];
   auto?: boolean; // the canonical Overview tab — located by this marker (not by index) so a device
   // swap re-seeds its auto panels wherever it sits, and never if the user has deleted it.
 }
@@ -328,7 +330,7 @@ export interface Dashboard {
   sheets: Panel[];
   activeSheet: number;
   // The view the bench was left on, so a reload opens where the designer was. Absent: the viewer.
-  view?: 'viewer' | 'sizer' | 'sheets' | 'picker';
+  view?: 'viewer' | 'sheets' | 'picker';
   sweep: string; // bias axis parameterizing every panel's curves (default 'vgs')
   // Which conditions and which range points every sheet on this bench asks about, and where the
   // design is sized. Bench state, never written into a sheet: the document describes the design,
@@ -494,7 +496,7 @@ function migratedCorners(befores: CornersBefore[], context: RestoreContext): Cor
 
 const uid = (): string => crypto.randomUUID();
 
-/** The most family values a panel draws at once: two charts of four series. */
+/** The most family values a panel draws at once: two charts of four series. A chart opens on half. */
 export const MAX_SLOTS = 8;
 
 /** Coerce untrusted saved series slots, or undefined (⇒ the opening values). */
@@ -508,6 +510,14 @@ function sanitizeSlots(v: unknown): (number | null)[] | undefined {
     return x;
   });
   return out.some((x) => x !== null) ? out : undefined;
+}
+
+/** The lengths stored for a viewer tab, or undefined (⇒ the opening ones). A layout in which each chart
+ *  chose its own takes the choice of its first chart. */
+function sanitizeLengths(v: unknown, panels: readonly Panel[]): number[] | undefined {
+  if (Array.isArray(v)) return [...new Set(v.filter((x) => Number.isFinite(x)))].slice(0, 64);
+  const slots = panels.find((p) => p.family === LENGTH_AXIS && p.slots)?.slots;
+  return slots?.filter((x) => x !== null);
 }
 
 /** Coerce an untrusted saved legend config, or undefined (⇒ the default for its family's size). */
@@ -822,11 +832,13 @@ export function sanitizeDashboard(
       if (panel?.render === 'sheet') fromTabs.push(panel);
       else if (panel) panels.push(panel);
     }
+    const lengths = sanitizeLengths(tt.lengths, panels);
     // A column count an earlier build stored is not read: the columns follow the window width.
     tabs.push({
       id: str(tt.id, uid()),
       name: str(tt.name, 'Tab'),
       panels,
+      ...(lengths ? { lengths } : {}),
       ...(tt.auto === true ? { auto: true } : {}),
     });
   }
@@ -855,9 +867,10 @@ export function sanitizeDashboard(
     sheets,
     activeSheet:
       typeof shown === 'number' && shown >= 0 && shown < sheets.length ? Math.floor(shown) : 0,
-    // A layout stored before sheets had their own view opens on them where it moved some there.
+    // A layout stored before sheets had their own view opens on them where it moved some there. One left
+    // on the view that sized a transistor (`sizer`) opens on the Viewer, which does that.
     ...(typeof o.view === 'string' && ['viewer', 'sizer', 'sheets', 'picker'].includes(o.view)
-      ? { view: o.view as Dashboard['view'] }
+      ? { view: o.view === 'sizer' ? 'viewer' : (o.view as Dashboard['view']) }
       : fromTabs.length
         ? { view: 'sheets' as const }
         : {}),

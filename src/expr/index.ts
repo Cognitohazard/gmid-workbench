@@ -24,7 +24,8 @@ import { withoutUnit } from './symbols';
 //   readings. Logic is written `or`, `and` and `not`, and `not a > b` is not (a > b).
 // - A number takes the prefixes of a value field: `10M` is mega and `10m` is milli. A prefix that is
 //   also a name in the expression gives the number two readings.
-// - `V(out)` is the voltage of the node `out`. It is one name, so a node and a value can share a name.
+// - `V(out)` is the voltage of the node `out`, and `C(out)` its capacitance. Each is one name, so a node
+//   and a value can share a name.
 //
 // A form that a designer can read in two ways is refused, with a sentence that says what to write.
 //
@@ -82,25 +83,33 @@ jsep.plugins.register({
         env.node = { type: 'UnaryExpression', operator, argument, prefix: true };
       } else if (operator === '!') refuseWord('not', this.index, 1);
       else if (matchAt(this, /log\s*\(/y)) refuseWord('log', this.index, 3);
-      else env.node = gobbleNodeVoltage(this) ?? gobbleNumber(this);
+      else env.node = gobbleNodeRead(this) ?? gobbleNumber(this);
     });
   },
 });
 
-const NODE_VOLTAGE = /V\s*\(\s*([A-Za-z_]\w*)\s*\)/y;
+/** The voltage of a node, `V(out)`, or its capacitance, `C(out)`. */
+const NODE_READ = /([VC])\s*\(\s*([A-Za-z_]\w*)\s*\)/y;
 
 /** The name that an expression reads the voltage of a node by. */
 export const nodeVoltageName = (node: string): string => `V(${node})`;
 
+/** The name that an expression reads the capacitance of a node by. */
+export const nodeCapacitanceName = (node: string): string => `C(${node})`;
+
 /** The node whose voltage a name is, or undefined for any other name. */
 export const nodeOfName = (name: string): string | undefined => /^V\((\w+)\)$/.exec(name)?.[1];
 
-/** Reads the voltage of a node, which is a name and no call. */
-function gobbleNodeVoltage(parser: jsep.HookScope): jsep.Expression | undefined {
-  const found = matchAt(parser, NODE_VOLTAGE);
+/** The node whose capacitance a name is, or undefined for any other name. */
+export const nodeOfCapacitance = (name: string): string | undefined =>
+  /^C\((\w+)\)$/.exec(name)?.[1];
+
+/** Reads the voltage or the capacitance of a node, which is a name and no call. */
+function gobbleNodeRead(parser: jsep.HookScope): jsep.Expression | undefined {
+  const found = matchAt(parser, NODE_READ);
   if (!found) return undefined;
   parser.index += found[0].length;
-  return { type: 'Identifier', name: nodeVoltageName(found[1]) };
+  return { type: 'Identifier', name: `${found[1]}(${found[2]})` };
 }
 
 /** What `pattern`, which is sticky, matches where the parser stands. */
@@ -575,6 +584,15 @@ const CMP: Readonly<Record<string, (x: number, y: number) => boolean>> = {
   '==': (x, y) => x === y,
   '!=': (x, y) => x !== y,
 };
+
+/** The scalar implementation of an operator between two values, for a reader that folds constants.
+ *  Undefined for an operator that the engine does not know. */
+export function scalarOperator(op: string): ((x: number, y: number) => number) | undefined {
+  if (op === 'and') return (x, y) => (x && y ? 1 : 0);
+  if (op === 'or') return (x, y) => (x || y ? 1 : 0);
+  if (op in CMP) return (x, y) => (CMP[op](x, y) ? 1 : 0);
+  return op in ARITH ? ARITH[op] : undefined;
+}
 
 /** Why the function `fn` refuses `count` arguments. Undefined for a count that it takes, and for a name
  *  that is no function. */

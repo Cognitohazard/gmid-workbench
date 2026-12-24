@@ -14,6 +14,7 @@ import {
   scalarScope,
   sheetFile,
   treeCheckResults,
+  waitsText,
   worstPointByCheck,
   type Blocker,
   type CheckResult,
@@ -36,7 +37,7 @@ import {
   type ShownValue,
 } from './filerows';
 import { escapeHtml, qLabel } from './labels';
-import type { ValueFor } from './sheetnames';
+import type { NumberFor, ValueFor } from './sheetnames';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
@@ -54,6 +55,8 @@ export interface CalculatedFile {
 /** What the Design tab takes from a calculation. */
 export interface FileValues {
   readonly valueFor: ValueFor;
+  /** For a list of many names, because it leaves out what a value waits for. */
+  readonly numberFor: NumberFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
 }
@@ -69,6 +72,7 @@ export interface FoundValue {
 /** The Design tab of a sheet without a calculation. */
 export const NO_VALUES: FileValues = {
   valueFor: () => undefined,
+  numberFor: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
 };
@@ -139,15 +143,21 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   const evaluated = (expr: unknown): number | undefined => numberIn(expr, values);
 
+  function numberFor(name: string): string | undefined {
+    const v = numberOf(name);
+    if (v === undefined) return undefined;
+    const { unit, displayUnit } = unitsOf(name);
+    // A quantity of a transistor is a plain number where its unit goes without saying, such as gm/ID.
+    return formatDisplay(v, unit, displayUnit, name.includes('.'), true);
+  }
+
   function valueFor(name: string): ShownValue | undefined {
     const v = numberOf(name);
     if (v === undefined) return waitsOf(name);
     const { unit, displayUnit: display } = unitsOf(name);
-    // A quantity of a transistor is a plain number where its unit goes without saying, such as gm/ID.
-    const isOfTransistor = name.includes('.');
-    const what = isOfTransistor ? nameHtml(name) : qLabel(name);
+    const what = name.includes('.') ? nameHtml(name) : qLabel(name);
     return {
-      html: escapeHtml(formatDisplay(v, unit, display, isOfTransistor, true)),
+      html: escapeHtml(numberFor(name)!),
       mark: errors.value(`file:${name}`, { key }, name, v, { what, unit, display }),
     };
   }
@@ -173,14 +183,20 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const cause = result.withheld?.[joined];
     if (!on.length && cause && cause !== joined && joined.split('__')[0] !== cause)
       return { waitsFor: [escapeHtml(cause)] };
-    return missing(on, noValueText(items, joined));
+    return missing(on, () => noValueText(items, joined) ?? (on.length ? waitsText(on) : undefined));
   }
 
-  /** What stands in place of a number: the fields that are left to set, by the names that the line under
-   *  the title has for them, else the sentence `why`. */
-  function missing(on: readonly Blocker[], why: string | undefined): ShownValue | undefined {
-    if (on.length && on.every((b) => b.why !== 'many'))
-      return { waitsFor: [...new Set(on.map(({ at }) => rows.nameOf(at)))] };
+  /** What stands in place of a number: the fields that are left to set and the names that nothing defines,
+   *  as the line under the title has them, else the sentence of `reason`. */
+  function missing(
+    on: readonly Blocker[],
+    reason: () => string | undefined,
+  ): ShownValue | undefined {
+    if (on.length && on.every((b) => b.why !== 'many' && b.why !== 'one-way')) {
+      const names = on.flatMap((b) => b.names?.map((n) => qLabel(n)) ?? [rows.nameOf(b.at)]);
+      return { waitsFor: [...new Set(names)] };
+    }
+    const why = reason();
     if (why === undefined) return undefined;
     return {
       why: why.replace(/^Not/, 'not').replace(/\.$/, '').replaceAll('the engine', 'the tool'),
@@ -241,7 +257,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (check.status === 'na') {
       const item = items.find((i) => i.kind === 'requirement' && !i.path.length && i.name === id);
       const on = item?.status === 'withheld' ? item.on.flatMap((o) => o.blockers ?? []) : [];
-      return missing(on, check.detail);
+      return missing(on, () => check.detail);
     }
     const atDesign = pointOf(row, check, { key });
     const tight = worst.get(check.id);
@@ -254,7 +270,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  return { valueFor, resultFor, foundFor };
+  return { valueFor, numberFor, resultFor, foundFor };
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

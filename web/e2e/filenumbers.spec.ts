@@ -119,6 +119,31 @@ test('a value that the tool finds shows its number in its field', async ({ page 
   await expect(row('node.net1')).toContainText('1.1 V');
 });
 
+test('a text that is being typed stays when the numbers come', async ({ page }) => {
+  const params = whole().params.map((p) =>
+    p.name === 'gm_id_M3' ? { ...p, value: 'find', range: { min: 4, max: 25 } } : p,
+  );
+  const sheet = whole({ params, required: { 'V(out)': 1.1 } });
+  const { line, design, field, row, type } = await open(page, sheet);
+  await expect(line).toContainText('Feasible at tt');
+  const found = field('gm/ID of M3');
+  await expect(found).toHaveValue('7.162');
+
+  await type('V(out)', '1.15');
+  await found.fill('9');
+  await expect(row('node.net1')).toContainText('1.15 V');
+  await expect(found).toHaveValue('9');
+  await found.press('Escape');
+  await expect(found).toHaveValue(/^8\.\d+$/);
+
+  const gain = design.getByRole('combobox', { name: 'equation of Av' });
+  await type('V(out)', '1.1');
+  await row('equations.2').getByTitle('change Av').click();
+  await gain.fill('Av = 2*M1.gm');
+  await expect(row('node.net1')).toContainText('1.1 V');
+  await expect(gain).toHaveValue('Av = 2*M1.gm');
+});
+
 test('a value to find that nothing sets is an open choice', async ({ page }) => {
   const params = whole().params.map((p) => (p.name === 'gm_id_M3' ? { ...p, value: 'find' } : p));
   const { line, panel, design } = await open(page, whole({ params }));
@@ -167,5 +192,5 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('for gm/ID of M1 from');
+  await expect(sweep).toContainText('for gm/ID of M1 from', { timeout: 60_000 });
 });

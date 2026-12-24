@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
-import { buildSheetRefIndex, runSheet, withParams } from '../sheet';
+import { buildSheetRefIndex, resolvedSheet, runSheet, withParams } from '../sheet';
 import type { SheetCheck, SheetDoc, SheetVar } from '../sheet';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
@@ -418,8 +418,8 @@ describe('the designs of a map', () => {
 
 describe('the gate area of a design', () => {
   it('counts each transistor of the circuit once for each place it stands in', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
-    const res = runSheet(doc, table, undefined, REFS);
+    const { doc } = resolvedSheet(sheet('otas/five-transistor-ota.json'), REFS);
+    const res = runSheet(doc, table);
     const area = (name: string): number => {
       const { W, L } = res.blocks!.find((b) => b.name === name)!.sizing!;
       return W * L;
@@ -439,6 +439,17 @@ describe('the gate area of a design', () => {
     const res = runSheet(one, tt);
     expect(gateArea(pair, res)! / gateArea(one, res)!).toBeCloseTo(2, 12);
     expect(gateArea(amp([]), { ...res, sizing: undefined })).toBeUndefined();
+  });
+
+  it('is not known where a transistor has no size', () => {
+    const file = sheet('otas/five-transistor-ota.json');
+    const { doc } = resolvedSheet(file, REFS);
+    // The tables hold no length of 1 m, so nothing sizes the load and the transistors that wait for it.
+    const res = runSheet(withParams(doc, { L_ld: 1 }), table);
+    expect(res.blocks!.filter((b) => b.sizing?.ok).map((b) => b.name)).toEqual(['bias']);
+    expect(gateArea(doc, res)).toBeUndefined();
+    // The transistors of a block whose sheet is not there are not known either.
+    expect(gateArea(file, runSheet(doc, table))).toBeUndefined();
   });
 });
 

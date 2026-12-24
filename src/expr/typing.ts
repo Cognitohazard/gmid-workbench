@@ -1,14 +1,15 @@
 // A line that a designer types, read while it is still a text: the names that complete the word at
 // the cursor, and the first mistake with its place and its corrections. Pure, deterministic, zero
 // DOM. The names that the line can read come in as a list, so nothing here knows a table or a
-// sheet. A name with a dot (`M1.gm`) is one word, and so is the voltage of a node, `V(out)`.
+// sheet. A name with a dot (`M1.gm`) is one word, and so is what a line reads of a node, `V(out)` or
+// `C(out)`.
 
 import {
   countRefusal,
   functionNames,
   nameRefusal,
+  nodeOfCapacitance,
   nodeOfName,
-  nodeVoltageName,
   parse,
   syntaxAt,
   type ExprNode,
@@ -27,16 +28,16 @@ export interface TextSpan {
 
 interface Token extends TextSpan {
   readonly kind: 'number' | 'name' | 'sign';
-  /** Its characters. The voltage of a node has no spaces here, also where the line has some. */
+  /** Its characters. `V(out)` has no spaces here, also where the line has some. */
   readonly text: string;
 }
 
 const NUMBER = String.raw`(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`;
 // The letters of a name above U+0080 are letters of an alphabet, so the minus sign U+2212 is a sign.
 const NAME = String.raw`[\p{L}_$][\p{L}\d_$]*(?:\.[\p{L}\d_$]*)*`;
-const VOLTAGE = String.raw`V\s*\(\s*([A-Za-z_]\w*)\s*\)`;
+const NODE_READ = String.raw`([VC])\s*\(\s*([A-Za-z_]\w*)\s*\)`;
 const TOKEN = new RegExp(
-  `(${NUMBER})|(?!(?:and|or|not)\\b)(${VOLTAGE}|${NAME})|\\w+|\\|\\||&&|[=!]==|=[<>]|[<>=!]=|<<|>>|\\*\\*|\\S`,
+  `(${NUMBER})|(?!(?:and|or|not)\\b)(${NODE_READ}|${NAME})|\\w+|\\|\\||&&|[=!]==|=[<>]|[<>=!]=|<<|>>|\\*\\*|\\S`,
   'gu',
 );
 
@@ -46,7 +47,7 @@ function tokensOf(line: string, known?: ReadonlySet<string>): Token[] {
   const out: Token[] = [];
   for (const m of line.matchAll(TOKEN)) {
     const kind = m[1] !== undefined ? 'number' : m[2] !== undefined ? 'name' : 'sign';
-    const word = m[3] === undefined ? m[0] : nodeVoltageName(m[3]);
+    const word = m[3] === undefined ? m[0] : `${m[3]}(${m[4]})`;
     const to = m.index + m[0].length;
     const last = out.at(-1);
     if (kind === 'name' && last?.kind === 'number') {
@@ -95,13 +96,15 @@ export interface Completions {
   readonly names: readonly string[];
 }
 
-/** The voltage of a node with its bracket still open, or closed. */
-const OPEN_VOLTAGE = /(?<![\p{L}\d_$.])(V\s*\(\s*)[A-Za-z_]?\w*\s*\)?/gu;
+/** What a line reads of a node, with its bracket still open, or closed. */
+const OPEN_NODE_READ = /(?<![\p{L}\d_$.])(([VC])\s*\(\s*)[A-Za-z_]?\w*\s*\)?/gu;
+/** The node that a name reads the voltage or the capacitance of. */
+const nodeIn = (name: string): string | undefined => nodeOfName(name) ?? nodeOfCapacitance(name);
 
 /**
  * The names that start as the word before the cursor does. None before the second letter of a word,
- * unless the word has a dot: after `M8.` every name of M8 fits. After `V(` every node fits, and a node
- * is found by its own name too. A name that is typed in full comes first, then the others in the order
+ * unless the word has a dot: after `M8.` every name of M8 fits. After `V(` or `C(` every node fits, and
+ * a node is found by its own name too. A name that is typed in full comes first, then the others in the order
  * of `names`, and a name that only fits without its `_` or its dot (`gmid` for `gm_id`) comes after
  * them.
  */
@@ -110,13 +113,18 @@ export function completionsAt(
   cursor: number,
   names: readonly string[],
 ): Completions | undefined {
-  const voltage = [...line.matchAll(OPEN_VOLTAGE)]
-    .map(({ index, 0: text, 1: start }) => ({ from: index, at: index + start.length, text }))
+  const read = [...line.matchAll(OPEN_NODE_READ)]
+    .map(({ index, 0: text, 1: start, 2: letter }) => ({
+      from: index,
+      at: index + start.length,
+      text,
+      letter,
+    }))
     .find(({ from, at, text }) => at <= cursor && cursor <= from + text.replace(/\)$/, '').length);
-  if (voltage) {
-    const { from, at, text } = voltage;
+  if (read) {
+    const { from, at, text, letter } = read;
     const node = line.slice(at, cursor).trim().toLowerCase();
-    const found = names.filter((n) => nodeOfName(n)?.toLowerCase().startsWith(node));
+    const found = names.filter((n) => n[0] === letter && nodeIn(n)?.toLowerCase().startsWith(node));
     return found.length ? { span: { from, to: from + text.length }, names: found } : undefined;
   }
   const word = tokensOf(line).find((t) => t.kind === 'name' && t.from < cursor && cursor <= t.to);
@@ -127,7 +135,7 @@ export function completionsAt(
   const rank = (name: string): number =>
     name === typed
       ? 0
-      : spoken(name).toLowerCase().startsWith(start)
+      : (nodeIn(name) ?? name).toLowerCase().startsWith(start)
         ? 1
         : !/[_.]/.test(typed) && bare(name).startsWith(start)
           ? 2

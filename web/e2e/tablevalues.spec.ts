@@ -23,6 +23,8 @@ import {
   selectCondition,
   selectTable,
   showView,
+  sizingFields,
+  typeSizing,
 } from './helpers';
 
 // The app starts from what each stored table says of itself, and reads the values of a table when a
@@ -198,16 +200,15 @@ test('table values: a chart reads its table and its overlays when they are drawn
   const chart = page.locator('.grid .panel').first();
   await expect(chart.locator('.cell[role=figure]').first()).toBeVisible();
   expect((await seen()).reads).toHaveLength(1);
-  // The chart of another condition replaces it, and the Sizer sizes on the same table.
+  // The chart of another condition replaces it, and the transistor is sized on the same table.
   await selectCondition(page, 'ss');
   await expect.poll(async () => (await seen()).reads.length).toBe(2);
   await expect(chart.locator('.cell[role=figure]').first()).toBeVisible();
   await overlayTable(page, 'pmos_twin', 'tt');
   await expect.poll(async () => (await seen()).reads.length).toBe(3);
-  await showView(page, 'sizer');
-  await expect(page.locator('[data-sizer-device]')).toContainText('ss');
-  await showView(page, 'viewer');
-  await expect(chart.locator('.cell[role=figure]').first()).toBeVisible();
+  await typeSizing(page, { gm_id: '15', id: '10u' });
+  await expect(sizingFields(page).locator('[data-bind="W"] input')).not.toHaveValue('');
+  await expect(chart.locator('.pchart').first()).toHaveAttribute('data-point', /"x"/);
   expect((await seen()).reads).toHaveLength(3);
   expect(errors).toEqual([]);
 });

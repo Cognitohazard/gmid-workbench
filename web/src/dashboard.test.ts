@@ -114,3 +114,30 @@ describe('the kept designs of a sheet', () => {
     expect(keptAs(twice, file('c'))).toBeUndefined();
   });
 });
+
+describe('a layout stored by an earlier version', () => {
+  const chart = (slots?: (number | null)[]) => ({
+    id: 'c',
+    xExpr: 'gm_id',
+    yExpr: 'id_w',
+    family: 'l',
+    ...(slots ? { slots } : {}),
+  });
+  const stored = (over: object, panels: object[] = [chart()]) =>
+    sanitizeDashboard({ tabs: [{ id: 't', name: 'T', panels }], activeTab: 0, ...over })!;
+
+  it('opens on the Viewer where it was on the view that sized a transistor', () => {
+    expect(stored({ view: 'sizer' }).view).toBe('viewer');
+    expect(stored({ view: 'picker' }).view).toBe('picker');
+  });
+
+  it('gives a tab the lengths that its first chart had, and no choice where it had none', () => {
+    const lengths = (...panels: object[]) => stored({}, panels).tabs[0].lengths;
+    expect(lengths(chart([null, 5e-7, 1e-6, null]), chart([2e-6]))).toEqual([5e-7, 1e-6]);
+    expect(lengths(chart())).toBeUndefined();
+    const own = sanitizeDashboard({
+      tabs: [{ id: 't', name: 'T', lengths: [1e-6, 1e-6, 'x', NaN], panels: [chart([5e-7])] }],
+    })!;
+    expect(own.tabs[0].lengths).toEqual([1e-6]);
+  });
+});

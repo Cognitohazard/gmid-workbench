@@ -16,7 +16,7 @@
   } from './filerows';
   import type { ResultFor } from './filevalues';
   import SheetLine from './SheetLine.svelte';
-  import { sheetNames, type ValueFor } from './sheetnames';
+  import { sheetNames, type NumberFor } from './sheetnames';
 
   let {
     file,
@@ -24,7 +24,7 @@
     field,
     under,
     below,
-    valueFor,
+    numberFor,
     resultFor,
     onChange,
     onGo,
@@ -37,7 +37,7 @@
     under: Snippet<[FieldView]>;
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
-    valueFor: ValueFor;
+    numberFor: NumberFor;
     resultFor: ResultFor;
     /** Makes a change, or gives the reason why it is refused. */
     onChange: (change: sheetFile.Change) => string | undefined;
@@ -46,7 +46,7 @@
   } = $props();
 
   const NEW = 'new.requirement';
-  const names = $derived(sheetNames(file, rows.reader, 'requirement', valueFor));
+  const names = $derived(sheetNames(file, rows.reader, 'requirement', numberFor));
   let root = $state<HTMLElement>();
   /** The id of the row whose text is open. */
   let open = $state<string>();

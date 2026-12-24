@@ -4,29 +4,27 @@
 
 import {
   GROUND,
+  OWN_DEVICE,
   sheetFile,
   sizedDevices,
   type LinedSheet,
   type SheetDoc,
   type SheetResult,
 } from '../sheet';
-import { placedDevices } from '../sheet/flat';
-import { asLines } from '../sheet/lines';
-import { treeOf } from '../sheet/structure';
+import { asLines, transistorsIn } from '../sheet/lines';
 
 export const GOAL = 'gate area';
 
 /** W times L of every transistor of the design that `result` is a run of, each placement counted [m²].
- *  Undefined where the design has no transistor or one of them has no size. `doc` has its blocks
- *  resolved. */
+ *  Undefined where the design has no transistor, or where one of them has no size. `doc` has its blocks
+ *  resolved. A block that is not resolved also leaves no area, because its transistors are not known. */
 export function gateArea(doc: SheetDoc | LinedSheet, result: SheetResult): number | undefined {
-  const sized = sizedDevices(doc, result);
-  const names = new Set(sized.map((d) => d.device));
-  // The sum without a transistor that has no size is too small, and nothing would show that.
-  if (placedDevices(treeOf(asLines(doc)).levels.values()).some((d) => !names.has(d.name)))
-    return undefined;
-  const area = sized.reduce((sum, d) => sum + d.W * d.L * d.placements, 0);
-  return area > 0 && Number.isFinite(area) ? area : undefined;
+  const areas = new Map(sizedDevices(doc, result).map((d) => [d.device, d.W * d.L * d.placements]));
+  const area = transistorsIn(asLines(doc)).reduce(
+    (sum, { device, line }) => sum + ((line && areas.get(device || OWN_DEVICE)) ?? NaN),
+    0,
+  );
+  return area > 0 ? area : undefined;
 }
 
 /** The current that the supplies of a circuit deliver together [A], with the currents of its loads. A

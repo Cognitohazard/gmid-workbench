@@ -1,7 +1,10 @@
 // The small-signal terms of each part, and the capacitances between the terminals of a transistor.
 
 import { describe, expect, it } from 'vitest';
+import { fallbackMessage } from '../derive';
+import type { Terminal } from '../sheet/types';
 import {
+  capacitanceOn,
   capacitancesOf,
   componentTerms,
   transistorTerms,
@@ -56,6 +59,71 @@ describe('the capacitances of a transistor', () => {
   it('name the first column that the table lacks', () => {
     expect(capacitancesOf(TOTALS)).toEqual({ missing: 'cgd' });
     expect(capacitancesOf({ ...FULL, cgg: NaN })).toEqual({ missing: 'cgg' });
+  });
+});
+
+describe('the capacitance of the terminals on one node', () => {
+  const has =
+    (q: Quantities) =>
+    (column: string): boolean =>
+      Object.hasOwn(q, column);
+  const on = (terminals: string, q: Quantities) =>
+    capacitanceOn([...terminals] as Terminal[], has(q));
+
+  it('is the sum over them of the matrix, for each way to join them', () => {
+    const { between } = setOf(FULL);
+    for (const terminals of [
+      'g',
+      'd',
+      's',
+      'b',
+      'dg',
+      'gs',
+      'ds',
+      'sb',
+      'gb',
+      'dgs',
+      'dsb',
+      'gsb',
+    ]) {
+      const whole = [...terminals].flatMap((x) =>
+        [...terminals].map((y) => between[`c${x}${y}` as 'cgg']),
+      );
+      // Two different terminals have the capacitance between them with the other sign.
+      const sum = [...terminals].reduce((all, x) => all + 2 * between[`c${x}${x}` as 'cgg'], 0);
+      const entry = sum - whole.reduce((all, c) => all + c, 0);
+      for (const q of [FULL, negated(FULL)])
+        expect(Math.abs(on(terminals, q).of(q)! - entry) / entry, terminals).toBeLessThan(1e-12);
+    }
+  });
+
+  it('says the sum as it is calculated, with the columns that it reads', () => {
+    expect(on('dg', FULL)).toMatchObject({
+      text: 'cgg + cdd - cgd - cdg',
+      columns: ['cgg', 'cdd', 'cgd', 'cdg'],
+      fallbacks: [],
+    });
+    expect(on('dg', WITH_GATE).text).toBe('cgg + cdd - 2*cgd');
+    expect(on('gs', WITH_GATE).text).toBe('cgg + css - 2*cgs');
+    // Nothing stands for CDS and CSD, so the sum leaves them out.
+    expect(on('ds', WITH_GATE).text).toBe('cdd + css');
+    expect(on('ds', WITH_GATE).fallbacks.map(({ form }) => form)).toEqual(['0', '0']);
+  });
+
+  it('reads what the other terminals have where the body is one of them', () => {
+    expect(on('dsb', FULL)).toMatchObject({ text: 'cgg', columns: ['cgg'] });
+    expect(on('b', FULL).text).toBe('cgg + cdd + css - cgd - cgs - cdg - cds - csg - csd');
+    const [well] = on('dsb', FULL).fallbacks;
+    expect(fallbackMessage(well)).toBe(
+      'the capacitance of the well is read as 0 because no table holds it — the capacitance of the ' +
+        'node leaves it out',
+    );
+  });
+
+  it('has no number where the table lacks a column that nothing stands for', () => {
+    const { cdd: _, ...bare } = WITH_GATE;
+    expect(on('dg', bare).of(bare)).toBeUndefined();
+    expect(on('g', bare).of(bare)).toBe(TOTALS.cgg);
   });
 });
 

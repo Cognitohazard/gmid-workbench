@@ -51,9 +51,8 @@
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
-  import { axisUnit, baseUnit, escapeHtml, qLabel } from './labels';
+  import { baseUnit, escapeHtml } from './labels';
   import { copyAsTyped } from './mathml';
-  import { commitEng, fieldText } from './eng';
   import AddSheetMenu from './AddSheetMenu.svelte';
   import {
     forgetTables,
@@ -63,8 +62,8 @@
   } from './netlistimport.svelte';
   import NetlistScreen from './NetlistScreen.svelte';
   import Panel from './Panel.svelte';
+  import Viewer from './Viewer.svelte';
   import Help from './Help.svelte';
-  import Sizer from './Sizer.svelte';
   import Picker from './Picker.svelte';
   import ImportScreen from './ImportScreen.svelte';
   import {
@@ -206,7 +205,7 @@
   // until the first import.
   // The loaded devices accumulate across imports so any subset can be overlaid for comparison
   // (NMOS vs PMOS, corner vs corner). `device` is the active/primary one — it drives the
-  // dashboard, the expression pickers, the bias sliders, and the sizer. It is `undefined` only in
+  // dashboard, the expression pickers, the bias, and the sizing. It is `undefined` only in
   // the empty boot state, which the template gates behind a load prompt. The overlay set is
   // chart-only and in-memory. A loaded table is either STORED — persisted LOCALLY in IndexedDB
   // (client-only — nothing ever leaves the machine) so a reload restores it — or SESSION-ONLY:
@@ -230,19 +229,12 @@
   const active = $derived(tables[activeIdx]);
   const device = $derived(active?.table);
   const overlays = $derived(overlayIdx.map((i) => tables[i]?.table).filter((d) => d !== undefined));
-  /** The values of the tables that the charts and the Sizer show. The views stay mounted, so the tables
-   *  of the charts stay while another view is shown. */
+  /** The values of the tables that the Viewer shows. The views stay mounted, so its tables stay while
+   *  another view is shown. */
   const valuesFor = shownTables(
-    () =>
-      !device ? [] : view === 'viewer' ? [device, ...overlays] : view === 'sizer' ? [device] : [],
+    () => (device && view === 'viewer' ? [device, ...overlays] : []),
     () => (device ? [device, ...overlays] : []),
   );
-  /** The table that the Sizer shows: the one before, while the values of the next one are read. */
-  let sized: DeviceTable | undefined;
-  const sizerTable = $derived.by(() => {
-    const now = view === 'sizer' && device && !unread.has(tableUid(device));
-    return (sized = now ? (valuesFor(device) ?? sized) : undefined);
-  });
   const warnings = $derived(active?.warnings ?? []);
 
   // The registry sidecar: load order + active index + each device's nominal designation, so a
@@ -762,27 +754,20 @@
       : 'Settings',
   );
 
-  // Operating point: sharedBias carries a value for EVERY non-sweep multi-value axis, so
-  // any panel can pin the axes it doesn't fan. Seeded on a device/sweep change only (never
-  // on tab/panel edits), so the operating point persists.
-  const biasAxes = $derived.by(() => {
-    if (!device || !dashboard) return [];
-    return device.grid.axes.filter((a) => a.name !== sweep && a.values.length > 1);
-  });
-  // The per-axis slider bind:value={sharedBias[a.name]} needs $state's deep proxy; a
-  // writable $derived yields a plain object whose per-key mutations are not reactive.
+  // The bias: a value for every axis that the table sweeps. The fields of the Viewer show and write it,
+  // and its charts are held at it. Seeded on a device change only (never on a sweep, tab or panel edit),
+  // so the operating point persists.
+  // The fields write single keys, which needs $state's deep proxy; a writable $derived yields a plain
+  // object whose per-key mutations are not reactive.
   // eslint-disable-next-line svelte/prefer-writable-derived
   let sharedBias = $state<Record<string, number>>({});
   $effect(() => {
-    sharedBias = Object.fromEntries(biasAxes.map((a) => [a.name, defaultBias(a)]));
+    sharedBias = Object.fromEntries(
+      (device?.grid.axes ?? [])
+        .filter((a) => a.name !== LENGTH_AXIS && a.values.length > 1)
+        .map((a) => [a.name, defaultBias(a)]),
+    );
   });
-  // Bias fields shown = bias axes that at least one panel in the ACTIVE tab actually pins (does
-  // not fan into its family). An axis every visible panel fans is inert here, so it's
-  // hidden — but its value is still held, and a panel that DOES pin it (single-curve, or a
-  // differently-fanned panel) gets the right bias and brings its field back.
-  const shownBiasAxes = $derived(
-    activeTab ? biasAxes.filter((a) => activeTab.panels.some((p) => p.family !== a.name)) : [],
-  );
 
   // The derived quantities this device computes by a fallback form rather than their definition
   // (a noise figure without a gmb column), and the 27 °C it is read at when it declares no
@@ -1515,7 +1500,7 @@
     void clearTables();
     saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily: {} });
     removeJSON(REG_KEY_BEFORE);
-    // The sizer's persisted problem is design data too: "forget everything" must
+    // What was typed in the fields of the Viewer is design data too: "forget everything" must
     // leave no retained record the UI can no longer show or delete.
     removeJSON(SIZER_KEY);
     // So are the device picks the process switch remembered.
@@ -1689,14 +1674,12 @@
     void loadFiles(e.dataTransfer?.files);
   }
 
-  // ── The app's views, one tab each: the viewer (the dashboard of charts), the sizer
-  // (bind any two, read the rest), the design sheets, and the picker (search the library for a design type). Each
-  // takes the full width; the sizer and the picker need a table, so they are offered once one is
-  // loaded.
-  type View = 'viewer' | 'sizer' | 'sheets' | 'picker';
+  // ── The app's views, one tab each: the viewer (a transistor beside the charts of its table), the design
+  // sheets, and the picker (search the library for a design type). Each takes the full width; the picker
+  // needs a table, so it is offered once one is loaded.
+  type View = 'viewer' | 'sheets' | 'picker';
   const VIEWS: readonly { id: View; label: string; title: string }[] = [
-    { id: 'viewer', label: 'Viewer', title: 'charts of the loaded tables' },
-    { id: 'sizer', label: 'Sizer', title: CONTROL_HELP.size },
+    { id: 'viewer', label: 'Viewer', title: CONTROL_HELP.viewer },
     { id: 'sheets', label: 'Sheets', title: CONTROL_HELP.sheet },
     { id: 'picker', label: 'Picker', title: CONTROL_HELP.picker },
   ];
@@ -1886,9 +1869,6 @@
   let fileInput = $state<HTMLInputElement>();
   let dashMenu = $state<HTMLDetailsElement>();
   let devDetails = $state<HTMLDetailsElement>();
-  /** A bias typed past the end of the tables' sweep, and the end it reads instead: said beside
-   *  the field while that value stands. */
-  let biasClamps = $state<Record<string, { typed: number; at: number; end: 'top' | 'bottom' }>>({});
   /** Read another device, at the condition the bench reads now when it holds one, else at its
    *  nominal, else its first. */
   function pickDevice(deviceUid: string): void {
@@ -2866,9 +2846,7 @@
     {/if}
   </div>
 {/if}
-<!-- One row of the controls every chart reads, under the tabs of the views that read them: the
-     device, the bias fields, the sweep and the dashboard's own actions. It wraps on a narrow
-     window. The sizer has its own bias fields, which follow the same shared bias. -->
+<!-- The device that the Viewer shows, and the menu of its charts. -->
 {#if dashboard && device && view === 'viewer'}
   {@const d = dashboard}
   <div class="viewbar" data-viewbar>
@@ -2893,7 +2871,7 @@
          each field its file did not declare, which is the importer's default and says so. Closed
          until clicked, so the row stays one line. -->
     <details class="devdetails" data-device-details bind:this={devDetails}>
-      <summary class="btn" title="where the table shown came from">details</summary>
+      <summary class="btn quiet" title="where the table shown came from">details</summary>
       <dl class="prov" data-provenance>
         <!-- A field the file did not declare is the importer's default, and says so. -->
         <dt>device</dt>
@@ -2941,69 +2919,9 @@
         {/each}
       </dl>
     </details>
-    {#each shownBiasAxes as a (a.name)}
-      {@const lo = a.values[0]}
-      {@const hi = a.values[a.values.length - 1]}
-      <label class="fld vfld" data-bias={a.name} title={CONTROL_HELP.bias}
-        ><span class="k">{@html qLabel(a.name)} <span class="u">{axisUnit(a.name)}</span></span
-        ><input
-          class="num"
-          value={fieldText(sharedBias[a.name], axisUnit(a.name))}
-          onchange={(e) =>
-            commitEng(
-              e.currentTarget,
-              sharedBias[a.name],
-              (v) => {
-                if (v == null) return;
-                // The tables hold the bias they were swept over: a value past an end reads that
-                // end, and the row says so — a clamp is a fallback, never a silent one.
-                const at = Math.min(Math.max(v, Math.min(lo, hi)), Math.max(lo, hi));
-                const { [a.name]: was, ...rest } = biasClamps;
-                // Committing the clamped value again (the field already shows it) keeps the note.
-                biasClamps =
-                  was && Math.abs(v - was.at) <= 1e-9 * Math.max(1, Math.abs(was.at))
-                    ? { ...rest, [a.name]: { ...was, at } }
-                    : at === v
-                      ? rest
-                      : {
-                          ...rest,
-                          [a.name]: {
-                            typed: v,
-                            at,
-                            end: at === Math.max(lo, hi) ? 'top' : 'bottom',
-                          },
-                        };
-                sharedBias[a.name] = at;
-                e.currentTarget.value = fieldText(at, axisUnit(a.name));
-              },
-              false,
-              axisUnit(a.name),
-            )}
-          aria-label={`${a.name} for every chart`}
-        /></label
-      >
-    {/each}
-    {#each shownBiasAxes as a (a.name)}
-      {@const c = biasClamps[a.name]}
-      {#if c && sharedBias[a.name] === c.at}
-        <span class="sweepnote" data-bias-note={a.name}
-          >{a.name} = {formatQuantity(c.typed, axisUnit(a.name))} is outside the table — clamped to
-          {formatQuantity(c.at, axisUnit(a.name))}, the table's {c.end}</span
-        >
-      {/if}
-    {/each}
-    <label class="vfld axis"
-      ><span class="hlab">Sweep</span>
-      <select class="sel" value={sweep} onchange={(e) => (d.sweep = e.currentTarget.value)}>
-        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-      </select>
-    </label>
-    <Help text={CONTROL_HELP.sweep} />
-    {#if d.sweep !== sweep}<span class="sweepnote" data-sweep-note
-        >{d.sweep} is not swept by this device — {sweep} is used, and the layout keeps {d.sweep}</span
-      >{/if}
     <span class="grow"></span>
-    <!-- The dashboard's own actions in one menu: its tabs, a panel from a template or blank. -->
+    <!-- What every chart shares, in one menu: the axis they run along, their tabs, and a panel from a
+         template or blank. -->
     <details class="dashmenu" data-dash-menu bind:this={dashMenu}>
       <summary class="btn">{activeTab && d.tabs.length > 1 ? activeTab.name : 'Charts'} ▾</summary>
       <div class="dmenu">
@@ -3056,6 +2974,18 @@
         {#if d.tabs.length > 1}
           <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
         {/if}
+        <div class="sweep">
+          <label class="vfld axis"
+            ><span class="hlab">Sweep</span>
+            <select class="sel" value={sweep} onchange={(e) => (d.sweep = e.currentTarget.value)}>
+              {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+            </select>
+          </label>
+          <Help text={CONTROL_HELP.sweep} />
+        </div>
+        {#if d.sweep !== sweep}<span class="sweepnote" data-sweep-note
+            >{d.sweep} is not swept by this device — {sweep} is used, and the layout keeps {d.sweep}</span
+          >{/if}
       </div>
     </details>
   </div>
@@ -3073,24 +3003,9 @@
   ondragleave={() => (dragging = false)}
   ondrop={onDrop}
 >
-  <!-- Every view stays mounted while a table is loaded, so a search, a sizing or a chart keeps
+  <!-- Every view stays mounted while a table is loaded, so a search, a sheet or a chart keeps
        its state when the designer looks at another tab; only the selected one is shown. -->
   {#if device}
-    <div
-      class="pane"
-      id="pane-sizer"
-      role="tabpanel"
-      aria-labelledby="view-sizer"
-      hidden={view !== 'sizer'}
-    >
-      <!-- Mounted only while shown: its sizing marks every gm/ID chart while it is in use, and it
-           restores its problem from storage when it comes back. -->
-      {#if sizerTable}<Sizer
-          device={sizerTable}
-          {sharedBias}
-          deviceName={deviceKey(sizerTable)}
-        />{/if}
-    </div>
     <div
       class="pane"
       id="pane-picker"
@@ -3110,41 +3025,31 @@
     </div>
   {/if}
   {#if device && dashboard && activeTab}
+    {@const tab = activeTab}
     <div
-      class="grid"
+      class="viewerpane"
       id="pane-viewer"
       role="tabpanel"
       aria-labelledby="view-viewer"
       hidden={view !== 'viewer'}
     >
-      {#each activeTab.panels as cfg (cfg.id)}
-        <Panel
-          {device}
-          {overlays}
-          {valuesFor}
-          {bench}
-          {sweep}
-          {sharedBias}
-          {cfg}
-          families={multiAxes}
-          options={exprOptions}
-          {styleVersion}
-          onChange={(patch) => changePanel(cfg, patch)}
-          onRemove={() => removePanel(cfg.id)}
-          {overlayMenu}
-        />
-      {/each}
-      {#if activeTab.panels.length === 0}
-        <div class="empty empty-state" data-empty="no-panels">
-          <h3>This tab is empty</h3>
-          <p>Add a chart of the device. Design sheets open in the Sheets view.</p>
-          <div class="acts">
-            <button class="btn primary" onclick={() => addPanel()} data-empty-panel
-              >Add a chart</button
-            >
-          </div>
-        </div>
-      {/if}
+      <Viewer
+        {device}
+        {overlays}
+        {valuesFor}
+        {bench}
+        {sweep}
+        {sharedBias}
+        {tab}
+        families={multiAxes}
+        options={exprOptions}
+        {styleVersion}
+        {overlayMenu}
+        onLengths={(l) => (tab.lengths = l)}
+        onPanel={changePanel}
+        onRemove={removePanel}
+        onAdd={() => addPanel()}
+      />
     </div>
     <!-- The design sheets: one shown at a time, chosen by title; every one stays mounted, so each
          keeps its evaluation while another is shown. -->
@@ -3173,7 +3078,7 @@
                 {valuesFor}
                 {bench}
                 {sweep}
-                {sharedBias}
+                bias={{}}
                 {cfg}
                 families={multiAxes}
                 options={exprOptions}
@@ -3325,10 +3230,14 @@
     flex-shrink: 0;
     display: flex;
     align-items: baseline;
-    flex-wrap: wrap;
     gap: 1rem;
     padding: var(--s-1) var(--s-3);
     border-bottom: 1px solid var(--rule);
+  }
+  /* A long device name gives way, so the row stays one line on a phone. */
+  .viewbar > .vfld,
+  .viewbar .sel {
+    min-width: 0;
   }
   .vr {
     width: 1px;
@@ -3427,13 +3336,15 @@
   .axis select {
     font: inherit;
   }
+  .sweep {
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
+  }
   .vfld {
     display: inline-flex;
     align-items: center;
     gap: var(--s-1);
-  }
-  .vfld .num {
-    width: 5rem;
   }
   .dashmenu {
     position: relative;
@@ -3829,7 +3740,7 @@
     width: min(36rem, calc(100% - 2rem));
     margin: 2rem auto 0;
   }
-  /* A full-width view: the sizer or the picker takes the whole width under the tabs. */
+  /* A full-width view: the picker takes the whole width under the tabs. */
   .pane {
     flex: 1 1 auto;
     min-width: 0;
@@ -3837,14 +3748,19 @@
     display: flex;
     overflow: auto;
   }
+  .viewerpane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
   .pane[hidden],
+  .viewerpane[hidden],
   .grid[hidden],
   .sheetspane[hidden],
   .sheetslot[hidden],
   .qalist[hidden] {
     display: none;
   }
-  .pane > :global(.sizer),
   .pane > :global(.picker) {
     width: auto;
     flex: 1 1 auto;

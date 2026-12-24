@@ -694,6 +694,63 @@ equation that takes a constant's name (`k`, `T`, `eps`, …) is what every expre
 reads under that name, and what the engine follows when it works out what reads what; validation
 warns about it too, naming the constant it shadows.
 
+### The capacitance of a node (`C(mir)`)
+
+A sheet in format version 3 can read the capacitance of a node. `C(mir)` is a number in farads, beside
+`V(mir)` for the voltage of the same node:
+
+```json
+{ "name": "p_mir", "expr": "M3.gm/(2*pi*C(mir))", "unit": "Hz" }
+```
+
+It is the capacitance of the node with every other node at AC ground. The engine adds up what the
+circuit has on the node:
+
+- **Each transistor.** A gate adds `cgg`, a drain adds `cdd` and a source adds `css`, at the size and the
+  operating point of that transistor. Where two terminals of one transistor are on the node, the engine
+  takes off what lies between them. A diode-connected transistor adds `cgg + cdd - cgd - cdg`.
+- **Each capacitor** with one end on the node, such as the load. A capacitor with both ends there adds
+  nothing.
+
+The designer writes the Miller effect. `C(in)` holds `cgd` of the input transistor one time, so the input
+of a common-source stage has `C(in) + Av*M1.cgd`. To leave out a compensation capacitor that is on the
+node, write `C(o1) - Cc`.
+
+A node inside a block has everything that the whole circuit puts there, such as the gates of the next
+stage. Where the block is open alone, its test bench is on the node.
+
+An equation, a requirement and a statement of a transistor can read `C(mir)`. The voltage of an imposed
+node can't, because it reads typed values only. If `gm` of a transistor reads a node that its own drain is
+on, the transistor depends on its own operating point. The engine refuses this in the same way as a sum
+that you write by hand.
+
+**Lesser forms.** A table can lack a capacitance between two terminals. The engine then uses another form:
+
+| The table lacks | The engine reads | `C(mir)` then |
+| --- | --- | --- |
+| `cdg` | `cgd` | is too high where the gate and the drain of one transistor are on the node |
+| `csg` | `cgs` | is too low where the gate and the source of one transistor are on the node |
+| `cds`, `csd` | zero | leaves them out where the drain and the source of one transistor are on the node |
+
+No table holds the capacitance of a well. So where the body of a transistor is on the node, `C(mir)` leaves
+out its well. The item of each equation that reads such a node names the lesser form in `fallbacks`. What
+follows from that equation has no mark of its own. The result has one warning for each lesser form of each
+table (`sheet-node-capacitance`).
+
+**No number.** The result says why `C(mir)` has no number:
+
+- The sheet has no circuit, or it has no node of that name.
+- The node is ground, which has no capacitance of its own.
+- A part that is not supported is on the node, or a transistor there is not calculated.
+- A table lacks `cgg`, `cdd`, `css`, `cgd` or `cgs`, and the sum reads that column. A node with gates alone
+  needs `cgg` only.
+
+**In a script.** `calculated` in the result lists each value that the engine calculates by itself. Each
+entry has its name, its unit, its value and its equation in the names of the whole circuit, such as
+`M4.cgg + M3.cgg + M3.cdd - 2*M3.cgd + CL`. `parts` lists what each transistor and each capacitor adds: its
+term, its value, its terminals on the node, its table and the lesser forms. If a table lacks a column that
+the term reads, `lacks` names it. Each block has a list of its own.
+
 ### Body effect and noise-model defaults
 
 Two quantities a sheet reaches for constantly are handled in deliberately different ways, and
@@ -1081,7 +1138,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. So does a length with `prefer` for which no value was found. |
 | `outside-table` | outside the table | device | The device is asked for a point that its table does not hold. |
 | `cannot-evaluate` | cannot be calculated | any but part | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
-| `no-solution` | no solution (proved) | search | The search read the whole physical range of a node voltage, found no sign change, and showed that the relation moves one way there. |
+| `no-solution` | no solution (proved) | search | The search covered the whole physical range of a node voltage, and the engine showed that no part of it holds a solution. |
 | `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
 | `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
@@ -2317,7 +2374,7 @@ load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rule
   choices. More rows follow beside this one only where it has another stretch or the smallest gate area.
 - **Designs.** The map names the design on the sheet, the one with the smallest gate area that was found,
   and the one with the most [room](terms.md#room). The gate area is the sum of W times L over every placed
-  transistor.
+  transistor. A design where a transistor has no size has no gate area.
 
 ```js
 const map = choiceMap(['L_in', 'L_ld'], doc, device, keys, deviceOf, refs, base);
@@ -2380,7 +2437,9 @@ each neighbour is placed only by what holds it there:
 
 Rule 3 reads ranges that are being derived together, so they are read in rounds: every parameter
 starts at its author's range, each round derives every wiring range from the current ones and widens
-each parameter's to cover its wiring range, and the rounds stop when nothing widens. Two solved
+each parameter's to cover its wiring range, and the rounds stop when nothing widens. A parameter with no
+range of the author's starts with none. Each of its ends is then known from the round in which the nodes on
+that side are. Two solved
 nodes stacked between the rails end up bounded by the rails, which is what they share. A side is
 bounded by the neighbours on it that can be placed — a looser bound than all of them would give, and
 still one the node cannot cross. A side with none leaves no range to read, and so does a node placed
@@ -2407,13 +2466,23 @@ The check that the author's range lies outside the wiring's is made by the evalu
 validation, since the wiring's range needs the tables (a p device's direction). The tolerance is a
 fraction of the author's span, wherever the root is found.
 
+**The order in the wiring's range.** The wiring's range can hold several roots, and the one that is meant
+has each transistor in the region that its line requires. At the design point, the engine searches the whole
+range first. It then checks the region of each transistor at the root. If one is outside its region, or if the
+search finds nothing, the engine searches the parts of the range where no transistor is shown to be outside
+its region. If these hold no root either, it searches the other parts, from the low end up. It takes the lowest
+root that it finds, and the region checks fail there. It skips a part where a transistor is beyond its table,
+because nothing can be calculated there. A member of a set that is settled by sweeps, a parameter
+of a block and a corner check use only the search of the whole range.
+
 **What no crossing means.** A search over the whole wiring range that finds no crossing is a finding
-about the design — the circuit can put the node nowhere the search did not look — only where both
-ends of that search read the design: each end is an end of the range itself, and neither end read a
-device beyond its table or had one refused. An end stepped in past a stretch that does not evaluate —
-a device read beyond its table there, a gap in the data, a search in a block that finds nothing — leaves
-the stretch beyond it unread; the verdict is then undetermined, and the message says why. The outcome
-carries this as `endsRead`.
+about the design. It proves that no design exists only
+where the engine shows that no part of the range holds a root (see
+[A search that finds no root](#a-search-that-finds-no-root)). A search can also step in past a stretch at an end
+that does not evaluate. Examples are a device read beyond its table, a gap in the data, and a search in a block
+that finds nothing. The outcome carries this as `endsRead`. In a corner check, that stretch leaves the verdict
+undetermined, and the message says why. At the design point, it does so unless a transistor is outside its
+region over the whole stretch.
 
 **The note.** Every result — and every range end's report — carries `ranges`: each solved
 parameter's range, `from`, the author's range, the nodes whose voltage it is, the wiring's range with
@@ -2495,7 +2564,7 @@ The verdict of the point follows from the outcome of the search:
 | outcome | verdict of the point |
 |-|-|
 | settled and verified | compliant where every critical check holds |
-| no crossing anywhere in the range the wiring gives, and the engine shows that the relation only rises or only falls there | no operating point |
+| no crossing anywhere in the range the wiring gives, and the engine shows that no part of it holds a root | no operating point |
 | any other search with no crossing, a step, or a relation that does not single out a value | undetermined, with the message of the search as the error |
 | did not settle, which includes a member of a set that found nothing where the others stood | undetermined |
 
@@ -2505,18 +2574,41 @@ infeasible. At a checked point, it makes the sheet non-compliant.
 A critical check that fails makes the point non-compliant, also where a search it does not read
 failed.
 
-A range the wiring reads holds every voltage the circuit can put the node at, but finding no crossing
-anywhere in it, even with both ends of the search read, shows only that the relation does not
-change sign there: a relation not shown to be monotonic in the node voltage may still cross and
-cross back between the points read. So it is "no solution found (not proved)", and the verdict is
-undetermined, unless the engine shows that the relation only rises or only falls across the range.
-It shows that from the sheet's own expressions and the device tables, read at the table's
-resolution: it follows the relation back to the unknown through equations, overrides and givens,
-and checks each device the relation reads on its table (the gate voltage of a device sized at a
-fixed gm/ID along one moving bias axis; the stored drain current of a device sized from a width and
-a current, or from a gate voltage). The search must also be of the unknown alone, and every other
-unknown the relation reads must itself be shown to have only one root over the range its wiring
-allows. Then the outcome is "no solution (proved)". Where any of these fails, the result names the first that failed.
+#### A search that finds no root
+
+A range that the wiring gives holds every voltage that the transistors and the resistors of the circuit allow
+the node. Only an ideal source can take the node beyond it. A search with no crossing
+anywhere in it shows only that the relation has the same sign at the points read. Between them it can still
+cross zero and cross back. So the outcome is "no solution found (not proved)" and the verdict is
+undetermined, unless the engine shows that no part of the range holds a root.
+
+At the design point, the engine shows this over stretches of the range. For a stretch of the unknown, it
+goes through the calculation of the sheet once, in its order. For each quantity it calculates the least and the
+greatest value over the stretch, and the least and the greatest slope with the unknown. It takes those of a
+device quantity from the cells of its table that the stretch reaches, so they hold between the stored points too.
+A stretch holds no design in one of three cases:
+
+- The relation stays on one side of zero.
+- The relation only rises or only falls, and it has the same sign at both ends.
+- A transistor is outside the region that its line requires, over the whole stretch.
+
+The engine divides a stretch where it can show none of these, and it stops at a smallest size. Where every
+stretch holds no design, the outcome is "no solution (proved)".
+
+The proof has these conditions. Where one fails, the result names the first reason:
+
+- Each expression between the unknown and the relation is continuous. A comparison or a condition can jump,
+  so it stops the proof.
+- Each transistor stays in its table over the stretch, and its gate voltage moves one way with the quantity that
+  sizes it.
+- Every unknown that the relation reads from an earlier search is a node voltage that is itself shown to have one
+  root in the range that the wiring gives.
+- The search is of one unknown or of a pair, in the top sheet. A set of three or more proves nothing.
+- The circuit keeps the node inside the range, on each side. A transistor does this, because its current passes
+  from its higher node to its lower one. A resistor does it too, unless an ideal source pushes current past it. The
+  next node must be kept inside the range in the same way, up to a node with a known voltage. An example that
+  fails is a pair with an ideal current source from its tail to ground. Such a source can take the tail below
+  ground, where the engine does not search. This condition holds in a corner check too.
 
 In a corner check every width is fixed, so the engine shows this from the whole circuit instead.
 Suppose that the relation is off by the same amount at two values of the unknown. The circuit then has
@@ -2635,9 +2727,10 @@ searches the pair once more with the roles swapped. The inner relation can have 
 of the outer range only, and the first probes can all miss it.
 
 A sign change of the outer relation, with the inner member found at both ends, shows that a root
-exists. The same sign at both ends proves that the pair has no solution only where the engine
-shows, from the four corners of the two physical ranges, that the outer relation moves one way
-with the inner member solved. That needs a physical range for both members, so a pair whose inner
+exists. Without one, the pair has no solution only where the engine shows it over stretches of the
+outer member, as for one unknown. The inner relation must move one way with the inner member over
+each stretch. The two slopes of the inner relation then give the slope of the inner member with the outer
+one. That needs a physical range for both members, so a pair whose inner
 member is a ratio or a current is never proved. In a corner check, no pair is proved. Where the inner search finds nothing at a trial
 value, the outer relation gives no number there, and the finding names that value and the inner
 search's cause. That is never read as no solution.
@@ -2664,7 +2757,8 @@ cascode that is short of saturation makes its set need more. The number of sweep
 depends on itself too strongly for repeated one-unknown searches, and the solve says so — `did not
 settle in 20 sweeps`,
 naming the members and the largest move in the last sweep, in its own unit — rather than iterating
-further. Every member starts at the middle of its range, never at its stored value, so the answer
+further. Where the moves grow from one sweep to the next, a member can also find nothing beside the values
+that the others moved to. The set did not settle then either, and a wider range does not help. Every member starts at the middle of its range, never at its stored value, so the answer
 does not depend on what the sheet was saved with.
 
 A member that finds nothing inside a set — no root, or nothing that evaluates — found it with the
@@ -2764,7 +2858,7 @@ Where parameters that read each other do not settle on the full circuit, whether
 is declared, the result names each simplification under which the analysis finds them apart, so
 the designer can declare it. The engine applies none. A proof on the simplified circuit, a search
 that ends in "no solution (proved)", is read in one place for the verdict of a full circuit that
-has no design; until that is ruled, it leaves the verdict undetermined. No search proves that yet.
+has no design; until that is ruled, it leaves the verdict undetermined.
 
 Validation refuses a name that is not a simplification the engine evaluates (today only
 `no-channel-length-modulation`), so a declaration is never silently ignored; a typed drain voltage

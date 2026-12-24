@@ -9,14 +9,20 @@
 
 import { isAlike, mistakeIn, namesOn, nearName, type Mistake } from '../../expr/typing';
 import { unitSpelling } from '../../expr/units';
-import { nodeOfName, nodeVoltageName, parse } from '../../expr';
+import {
+  nodeCapacitanceName,
+  nodeOfCapacitance,
+  nodeOfName,
+  nodeVoltageName,
+  parse,
+} from '../../expr';
 import { CONSTANTS } from '../../constants';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
 import { andList } from '../../units';
 import { loopedEquations } from '../depends';
 import { nodesIn } from '../flat';
 import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../lines';
-import { DEVICE_NAMES, IDENTIFIER, PROVIDE_SEP } from '../types';
+import { DEVICE_NAMES, GROUND, IDENTIFIER, PROVIDE_SEP } from '../types';
 import { unitWords, unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
 import { factorText, fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
@@ -35,9 +41,9 @@ import { readEquation, readRequirement, readTyped } from './typed';
 
 /** A name that a line can read. */
 export interface ReadableName {
-  /** As the line writes it: `Rout`, `M1.gm`, `V(out)`. */
+  /** As the line writes it: `Rout`, `M1.gm`, `V(out)`, `C(out)`. */
   readonly name: string;
-  readonly of: 'value' | 'quantity' | 'node' | 'constant';
+  readonly of: 'value' | 'quantity' | 'node' | 'capacitance' | 'constant';
 }
 
 /** A name that a line reads and nothing defines. */
@@ -153,6 +159,9 @@ export function lineReader(
       ...blocks.flatMap(namesProvided).map(withDots),
     ].map((name) => ({ name, of: 'quantity' }) as const),
     ...[...nodes].map((n) => ({ name: nodeVoltageName(n), of: 'node' }) as const),
+    ...[...nodes]
+      .filter((n) => n !== GROUND)
+      .map((n) => ({ name: nodeCapacitanceName(n), of: 'capacitance' }) as const),
     ...Object.keys(CONSTANTS).map((name) => ({ name, of: 'constant' }) as const),
   ];
   const offered = readable.filter(({ name }) => !own.has(name));
@@ -169,7 +178,8 @@ export function lineReader(
   /** The names that a word can be another spelling of. A value `Q` can stand beside the constant `q`, and
    *  a value `vout` beside the node `VOUT`. */
   const likely = [...known].filter(
-    (n) => nodeOfName(n) === undefined && (n.length > 1 || values.includes(n)),
+    (n) =>
+      (nodeOfName(n) ?? nodeOfCapacitance(n)) === undefined && (n.length > 1 || values.includes(n)),
   );
   /** Whether a line can read `name` before a line defines it. */
   function isNew(name: string): boolean {
