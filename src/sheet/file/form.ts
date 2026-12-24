@@ -150,7 +150,8 @@ export interface FileBlock extends Described {
   name: string;
   /** The name of the sheet that it is, which the file carries in `sheets`. */
   ref?: string;
-  /** The block that this one is a second copy of: the same sizes at its own voltages. */
+  /** The block that this one is a second copy of: the same sizes at its own voltages. A second copy has
+   *  only its name, its ports, `testbench`, a label and a note of its own. */
   placed?: string;
   /** Whether the block is left out where this sheet is itself a block. */
   testbench?: boolean;
@@ -492,11 +493,21 @@ const UNSUPPORTED = kind<FileUnsupported>('part', {
   note: TEXT,
 });
 
-const BLOCK = kind<FileBlock>('block', {
+const SECOND_BLOCK = kind<
+  Pick<FileBlock, 'name' | 'label' | 'placed' | 'testbench' | 'ports' | 'note'>
+>('second copy', {
+  name: needed(PART),
+  label: TEXT,
+  placed: PART,
+  testbench: MARK,
+  ports: { names: PORT },
+  note: TEXT,
+});
+
+const BLOCK = kind<Omit<FileBlock, 'placed'>>('block', {
   name: needed(PART),
   label: TEXT,
   ref: TEXT,
-  placed: PART,
   testbench: MARK,
   device: NAME,
   ports: { names: PORT },
@@ -571,7 +582,7 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   imposed: { names: EXPRESSION, by: NODE },
   required: { names: EXPRESSION, by: EXPRESSION },
   feedback: { names: NODE, by: NODE },
-  blocks: { list: { entry: () => BLOCK } },
+  blocks: { list: { entry: ({ placed }) => (placed === undefined ? BLOCK : SECOND_BLOCK) } },
   transistors: { list: { entry: ({ placed }) => (placed === undefined ? SIZED : SECOND) } },
   elements: {
     list: { entry: (e) => (e.kind === 'unsupported' ? UNSUPPORTED : ELEMENT) },

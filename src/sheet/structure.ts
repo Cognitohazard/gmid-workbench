@@ -61,23 +61,24 @@ import {
   type TransistorLine,
 } from './lines';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
-import { flatCircuit, statesWiring } from './flat';
-import { formsOf, signsOf } from './forms';
-import { add, scale } from './linear';
+import { componentId, currentLaws, type CurrentStatement } from './currents';
+import { flatCircuit, prefixAt, statesWiring, type FlatElement } from './flat';
+import { formsOf, givenPlace, signsOf } from './forms';
+import { add, atomPoly, rankOf, scale, type Poly } from './linear';
+import { chooseGivers, isVoltage, type NodePlan, type Stated } from './plan';
 import {
   STATEMENT_KINDS,
-  chooseGivers,
+  currentTerm,
   nameFor,
   nodeId,
   plainVoltage,
   statementsOf,
-  type NodePlan,
+  zeroOf,
   type TerminalSigns,
-  type VoltageStatement,
   type Written,
 } from './voltages';
 
-export type UnknownKind = 'param' | 'equation' | 'device' | 'node';
+export type UnknownKind = 'param' | 'equation' | 'device' | 'node' | 'component';
 
 export type RelationKind =
   | 'value'
@@ -88,11 +89,12 @@ export type RelationKind =
   | 'diode'
   | 'default'
   | 'table'
-  | 'node';
+  | 'node'
+  | 'component';
 
 export interface StructureUnknown {
-  /** `p:`, `e:`, `d:` or `n:` plus the qualified name, so a param, a device quantity and a node of one
-   *  name stay apart. */
+  /** `p:`, `e:`, `d:`, `n:` or `i:` plus the qualified name, so a param, a device quantity, a node and
+   *  the current of a component stay apart where they have one name. */
   id: string;
   kind: UnknownKind;
   /** The block path prefix the unknown belongs to: `''` at the top, `in.` for a child. */
@@ -510,6 +512,11 @@ class Builder {
     return this.unknown(nodeId(wire), 'node', '', wire);
   }
 
+  /** The current of a component, by its id (componentId). */
+  component(id: string): string {
+    return this.unknown(id, 'component', '', id.slice('i:'.length));
+  }
+
   meaning(name: string, path: string, post = true): NameMeaning {
     return meaningOf(this.at.get(path) as Level, name, { ...this.opts, post });
   }
@@ -530,6 +537,7 @@ const KINDS: Readonly<Record<string, UnknownKind>> = {
   e: 'equation',
   d: 'device',
   n: 'node',
+  i: 'component',
 };
 
 /** An unknown by its id: `d:amp.m1.gm` is the quantity `gm` at the level `amp.m1.`. */
@@ -657,7 +665,9 @@ function device(b: Builder, lv: Level, line: TransistorLine, wired?: Wired): voi
   // What the line states.
   const supplied = (BINDABLE as readonly string[]).filter((k) => states[k] !== undefined);
   b.relation(`g:${P}L`, 'given', P, `${P}L`, d('L'), given('L'));
-  for (const k of supplied) b.relation(`g:${P}${k}`, 'given', P, `${P}${k}`, d(k), given(k));
+  // What gives the current of a transistor on the netlist is chosen with the node voltages (nodes).
+  for (const k of supplied)
+    if (k !== 'id' || !wired) b.relation(`g:${P}${k}`, 'given', P, `${P}${k}`, d(k), given(k));
   if (diode === true) b.relation(`g:${P}diode`, 'diode', P, `${P}vds`, d('vds'), [d('vgs')]);
   else if (states.vds !== undefined)
     b.relation(`g:${P}vds`, 'given', P, `${P}vds`, d('vds'), given('vds'));
@@ -756,11 +766,9 @@ interface Wired {
 }
 
 /** What the netlist of a sheet states, before anything is chosen from it. */
-interface Netlist {
-  readonly statements: readonly VoltageStatement[];
-  /** The unknown that each plain term of a form stands for. */
-  readonly ids: ReadonlyMap<string, string>;
+interface Netlist extends Stated {
   readonly wired: ReadonlyMap<Level, Wired>;
+  readonly sources: readonly FlatElement[];
 }
 
 /** The statements of the netlist, or undefined for a sheet that states no wiring. */
@@ -780,10 +788,29 @@ function netlistOf(b: Builder): Netlist | undefined {
     { meaning: (n, path, post) => b.meaning(n, path, post) },
     { ids, scalarsStay: true },
   );
-  const statements = statementsOf(flat, sym, ids, (dev) => signs.get(dev.at));
-  // The quantities that a source reads, which get their table relations with all the others.
-  for (const { expr, kind } of statements)
+  const voltages = statementsOf(flat, sym, ids, (dev) => signs.get(dev.at));
+  const currents: CurrentStatement[] = [];
+  for (const { at, line, name } of flat.devices) {
+    const id = `d:${at.path}id`;
+    ids.set(`${prefixAt(at)}id`, id);
+    const src = line.states.id?.written;
+    if (src !== undefined && signs.has(at) && !b.opts.refused)
+      currents.push({ id, label: name, expr: { src, at, place: givenPlace(at, 'id') } });
+  }
+  const sources = flat.elements.filter(({ element }) => element.kind === 'I');
+  const amounts = new Map<string, Poly>();
+  for (const e of flat.elements) {
+    const id = componentId(e);
+    ids.set(currentTerm(id.slice('i:'.length)), id);
+    if (sources.includes(e))
+      amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.at, undefined));
+  }
+  // The quantities that a source or a typed current reads, which get their table relations with all the
+  // others.
+  for (const { expr, kind } of voltages)
     if (expr && kind !== STATEMENT_KINDS.placement) b.bound(expr.at, expr.src, expr.post);
+  for (const { expr } of currents) b.bound(expr.at, expr.src, false);
+  for (const { element, sheet } of sources) b.bound(sheet.at, String(element.value), true);
   const wired = new Map<Level, Wired>();
   for (const { at, wires } of flat.devices) {
     const s = signs.get(at);
@@ -798,7 +825,8 @@ function netlistOf(b: Builder): Netlist | undefined {
       ends: { vgs: ends(n.g, n.s, s.m), vds: ends(n.d, n.s, s.m), vsb: ends(n.b, n.s, s.k) },
     });
   }
-  return { statements, ids, wired };
+  const laws = b.opts.refused ? [] : currentLaws(flat);
+  return { voltages, currents, laws, ids, amounts, sym, wired, sources };
 }
 
 /** The difference of two node voltages, as a relation reads it. */
@@ -811,15 +839,67 @@ function between(b: Builder, [high, low]: readonly [string, string]): Bound {
   return { ids: [x, y], expr, at: '', binds, scalars: {}, unplaced: [] };
 }
 
-/** Chooses what gives each node its voltage (chooseGivers), and writes a relation for each. */
-function nodes(b: Builder, { statements, ids, wired }: Netlist): NodePlan {
+/** Chooses what gives each node its voltage and each branch its current (chooseGivers), and writes a
+ *  relation for each. */
+function nodes(b: Builder, netlist: Netlist): NodePlan {
+  const component = (id: string, how: Bound): void =>
+    b.relation(id, 'component', '', id.slice('i:'.length), b.component(id), how);
+  for (const e of netlist.sources)
+    component(componentId(e), b.bound(e.sheet.at, String(e.element.value), true));
   const known = new Follows(b.relations);
-  for (const u of b.unknowns.values()) if (u.solved) known.add(u.id);
-  const plan = chooseGivers(statements, ids, (src, at, post) => b.bound(at, src, post), known);
+  // A quantity that nothing gives, such as the current of a transistor with no V_DS, is reported where
+  // it is read. The choice doesn't wait on it.
+  const given = new Set(b.relations.map((x) => x.determines));
+  const chosen = new Set(netlist.currents.map((s) => s.id));
+  for (const { id, kind, solved } of b.unknowns.values())
+    if (solved || !(given.has(id) || chosen.has(id) || kind === 'node' || kind === 'component'))
+      known.add(id);
+  const plan = chooseGivers(netlist, (src, at, post) => b.bound(at, src, post), known);
   for (const giver of plan.givers.values())
     b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));
-  differences(b, wired, plan, ids);
+  for (const [id, how] of plan.currents) {
+    const { kind, path } = partsOf(id);
+    if (kind === 'component') component(id, boundOf(how));
+    else b.relation(`g:${path}id`, 'given', path, `${path}id`, id, boundOf(how));
+  }
+  differences(b, netlist.wired, plan, netlist.ids);
+  calculatedLast(b, netlist, plan);
   return plan;
+}
+
+/**
+ * Gives a solved param its value from a current that the sheet types, where nothing else can find it.
+ * The relation of such a param states the balance of a node once more, so it holds whatever the param
+ * is. An example is the error of a mirror, `m1__id == mpm__id`, that only the typed current
+ * `mpd__id*(1 + mir_err)` reads. The typed current gives no current of its own, because Kirchhoff's
+ * current law does. It is a straight line in the param, so the param is calculated from it.
+ */
+function calculatedLast(b: Builder, { laws, ids, sym }: Netlist, { left }: NodePlan): void {
+  const { reads } = forward(b.relations);
+  const follows = (from: readonly string[]): Set<string> => reach(from, (id) => reads.get(id));
+  const terms = new Map([...ids].map(([term, id]) => [id, term]));
+  const rows = laws.map((row) => new Map([...row].map(([id, c]) => [terms.get(id) ?? id, c])));
+  b.relations.forEach((x, i) => {
+    const id = `p:${x.about}`;
+    const own = b.levelAt(x.level);
+    if (x.determines !== null || !x.expr || !own || follows(x.reads).has(id)) return;
+    const said = sym.srcIn(x.expr, own);
+    if (rankOf([...rows, said]).rank > rankOf(rows).rank) return;
+    for (const s of left) {
+      if (isVoltage(s)) continue;
+      const { src, at, place } = s.expr;
+      const how = zeroOf(
+        add(sym.srcIn(src, at, place, false), atomPoly(terms.get(s.id)!), -1),
+        `${prefixAt(own)}${x.about.slice(x.level.length)}`,
+        ids,
+      );
+      if (!how || follows(Object.values(how.binds)).has(id)) continue;
+      const { ids: from, ...rest } = boundOf(how);
+      b.relations[i] = { ...x, determines: id, reads: [...new Set([id, ...from])], ...rest };
+      b.unknowns.set(id, { ...b.unknowns.get(id)!, solved: false });
+      return;
+    }
+  });
 }
 
 const boundOf = (w: Written): Bound => ({
@@ -870,7 +950,7 @@ function differences(
     const node = givers.get(gate);
     const searched = Object.values(node?.binds ?? {}).some((id) => b.unknowns.get(id)?.solved);
     if (!b.fromNodes.has(own) || !searched || node?.by?.gate) continue;
-    const by = left.find((s) => s.gate && s.a === gate && s.gate !== lv);
+    const by = left.filter(isVoltage).find((s) => s.gate && s.a === gate && s.gate !== lv);
     const [from, to] = [givers.get(by?.b ?? ''), givers.get(source)];
     if (!by?.gate || !from || !to || from.root !== to.root) continue;
     if (reach([`d:${by.gate.path}vgs`], reads).has(own)) continue;

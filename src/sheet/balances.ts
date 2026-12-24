@@ -27,15 +27,18 @@ export type NodeCurrent = {
 );
 
 /** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
- *  with one. */
-export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
+ *  with one, or a transistor that is a capacitor. `isIn` picks the transistors for another reader. */
+export function currentsAt(
+  { devices, elements }: FlatCircuit,
+  isIn = (device: FlatDevice): boolean => !device.line.capacitor,
+): Map<string, NodeCurrent[]> {
   const out = new Map<string, NodeCurrent[]>();
   const put = (w: string, c: NodeCurrent): void => {
     const list = out.get(w);
     if (list) list.push(c);
     else out.set(w, [c]);
   };
-  for (const device of devices)
+  for (const device of devices.filter(isIn))
     device.wires.forEach((on, i) => {
       const placed = `${device.name}${device.wires.length > 1 ? `[${i}]` : ''}`;
       for (const end of ['d', 's'] as const) {
@@ -52,34 +55,68 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
   return out;
 }
 
-/**
- * The ports of a circuit that something outside feeds: the currents of the sheet can only flow one way
- * there, or none flows there. Examples are a supply, the output of a mirror with one transistor on it,
- * and an input that only gates connect to. Kirchhoff's current law gives the current that enters at such
- * a port, and not its voltage.
- *
- * At any other port the currents can both arrive and leave. Such a port carries no current of its own,
- * because nothing is connected to it, so its currents balance as at any other node. A resistor and a
- * voltage source can carry a current either way. `currentOf` gives the value of a current source, and
- * only its sign is read. The ports of a block are nodes of the sheet that places it, so they aren't
- * listed. `ports` asks the same question of other nodes, such as those with a typed voltage.
- */
-export function portsFedFromOutside(
-  flat: FlatCircuit,
-  currentOf: (source: FlatElement) => number | undefined,
-  ports: readonly string[] = portsOf(flat.sheets[0]),
-): Set<string> {
+/** Gives the value of a current source. Only its sign is read. */
+export type SourceValue = (source: FlatElement) => number | undefined;
+
+/** Whether a component carries a current either way, as the rest of the circuit asks. */
+const eitherWay = (c: NodeCurrent): boolean => 'element' in c && c.element.element.kind !== 'I';
+
+/** The nodes that no source holds and where the transistors and current sources can only bring current,
+ *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
+ *  because these carry a current either way. Each comes with all nodes that are joined to it. */
+function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, readonly string[]> {
   const currents = currentsAt(flat);
-  const ways = (c: NodeCurrent): readonly number[] => {
-    if ('device' in c) return [c.into];
-    if (c.element.element.kind !== 'I') return [1, -1];
-    return [c.into * Math.sign(currentOf(c.element) ?? 0)];
+  const joined = new Map(
+    [...currents.keys(), ...portsOf(flat.sheets[0])].map((w) => [w, new Set([w])]),
+  );
+  for (const c of [...currents.values()].flat()) {
+    if (!('element' in c) || !eitherWay(c)) continue;
+    const all = new Set([...joined.get(c.element.from)!, ...joined.get(c.element.to)!]);
+    for (const w of all) joined.set(w, all);
+  }
+  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  const out = new Map<string, readonly string[]>();
+  for (const [w, nodes] of joined) {
+    const ways = [...nodes]
+      .flatMap((x) => currents.get(x) ?? [])
+      .filter((c) => !eitherWay(c))
+      .map((c) => c.into * ('element' in c ? Math.sign(currentOf(c.element) ?? 0) : 1));
+    if (![...nodes].some((x) => held.has(x)) && !(ways.includes(1) && ways.includes(-1)))
+      out.set(w, [...nodes]);
+  }
+  return out;
+}
+
+/**
+ * How the currents of a node are read: `held` where a source takes what is left over, `stuck` where a
+ * current arrives or leaves and nothing can carry it on, and `balanced` at every other node, where
+ * Kirchhoff's current law holds.
+ *
+ * `fed` is a port that something outside feeds, because the currents of the sheet can only flow one way
+ * there. Examples are a supply and the output of a mirror with one transistor on it. Kirchhoff's current
+ * law gives the current that enters at such a port, and not its voltage. At any other port the currents
+ * can both arrive and leave. Such a port carries no current of its own, because nothing is connected to
+ * it. The ports of a block are nodes of the sheet that places it, so none of them is `fed`.
+ */
+export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced';
+
+/** The nodes that a current reaches, each with its currents and how they are read. */
+export function nodeRules(
+  flat: FlatCircuit,
+  currentOf: SourceValue,
+): Map<string, { readonly currents: readonly NodeCurrent[]; readonly rule: NodeRule }> {
+  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  const oneWay = oneWayNodes(flat, currentOf);
+  const ports = new Set(portsOf(flat.sheets[0]));
+  const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
+    if (held.has(w)) return 'held';
+    const nodes = oneWay.get(w);
+    if (!nodes) return 'balanced';
+    if (ports.has(w)) return 'fed';
+    return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
-  return new Set(
-    ports.filter((w) => {
-      const all = (currents.get(w) ?? []).flatMap(ways);
-      return !(all.includes(1) && all.includes(-1));
-    }),
+  return new Map(
+    [...currentsAt(flat)].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]),
   );
 }
 
@@ -101,19 +138,26 @@ export interface DrivenCircuit {
   readonly flat: FlatCircuit;
   /** The nodes at the voltage of a source. */
   readonly held: ReadonlySet<string>;
-  /** Each further statement about node voltages, as a form that is zero and is a straight line in node
-   *  voltages. For example, `out - 0.9` puts the node `out` at 0.9 V with no source. */
+  /** The nodes whose currents are not known to balance, so they give no balance, and each voltage source
+   *  whose voltage is not known to stay, by the term of its current. */
+  readonly loose?: ReadonlySet<string>;
+  /** Each further statement about the circuit, as a form that is zero. It is a straight line in node
+   *  voltages and in currents, each current by its term (currentTermOf). For example, `out - 0.9` puts
+   *  the node `out` at 0.9 V with no source. */
   readonly lines: readonly Poly[];
-  /** The value of a current source, for its sign (portsFedFromOutside). */
-  readonly currentOf: (source: FlatElement) => number | undefined;
+  readonly currentOf: SourceValue;
 }
+
+/** The term of a form that stands for a current: `i(in)`, `i(pair[1])`, `i(rbias)`. */
+export const currentTermOf = (c: NodeCurrent): string =>
+  `i(${'device' in c ? c.placed : c.terminal})`;
 
 /** How the balances of a circuit change with its unknowns. */
 export interface BalanceChanges {
   /** Each node that no source holds, and the current of each voltage source. */
   readonly unknowns: readonly string[];
   /** By node, the change of the current that leaves it per volt of each unknown. A voltage source and
-   *  each line that the caller adds has a row too, with the change of its difference. */
+   *  each line that the caller adds has a row too, with the change of its form. */
   readonly rows: ReadonlyMap<string, ReadonlyMap<string, Poly>>;
   /** The slope that each symbol of a row stands for. Any other symbol is the conductance of a resistor.
    *  Every symbol stands for a positive number. */
@@ -126,11 +170,10 @@ export interface BalanceChanges {
  * voltage must be stated. `slopesOf` names the slopes that the table of a transistor has.
  */
 export function balanceChanges(
-  { flat, held, lines, currentOf }: DrivenCircuit,
+  { flat, held, loose, lines, currentOf }: DrivenCircuit,
   slopesOf: (device: FlatDevice) => ReadonlySet<SlopeName>,
 ): BalanceChanges {
   const known = (w: string): boolean => w === GROUND || held.has(w);
-  const fed = portsFedFromOutside(flat, currentOf);
   const unknowns = new Set<string>();
   const rows = new Map<string, Map<string, Poly>>();
   const slopes = new Map<string, Slope>();
@@ -142,50 +185,60 @@ export function balanceChanges(
     if (sum.size) r.set(by, sum);
     else r.delete(by);
   };
+  /** Adds the change of a current, `k` times, to a row. */
+  const flow = (row: string, c: NodeCurrent, k: number): void => {
+    if ('device' in c) {
+      // A higher gate, drain or body voltage makes the current of an n-channel transistor larger, and
+      // that of a p-channel transistor smaller. A higher source voltage does the reverse.
+      const { device, on, placed } = c;
+      const sign = device.line.polarity === 'p' ? -k : k;
+      const has = slopesOf(device);
+      for (const [slope, by] of [
+        ['gm', on.g],
+        ['gds', on.d],
+        ['gmb', on.b],
+      ] as const) {
+        if (!has.has(slope)) continue;
+        const symbol = `${slope}(${placed})`;
+        slopes.set(symbol, { slope, device, on, placed });
+        change(row, by, scale(atomPoly(symbol), sign));
+        change(row, on.s, scale(atomPoly(symbol), -sign));
+      }
+      return;
+    }
+    const { element, from, to } = c.element;
+    if (element.kind === 'R') {
+      const g = atomPoly(`1/${c.terminal}`);
+      change(row, from, scale(g, k));
+      change(row, to, scale(g, -k));
+    } else if (element.kind === 'V') change(row, currentTermOf(c), constPoly(k));
+  };
 
   for (const { wires } of flat.devices)
     for (const { d, g, s, b } of wires)
       for (const w of [d, g, s, b]) if (!known(w)) unknowns.add(w);
-  for (const [w, currents] of currentsAt(flat)) {
+  const currents = new Map<string, NodeCurrent>();
+  for (const [w, { currents: list, rule }] of nodeRules(flat, currentOf)) {
+    for (const c of list) currents.set(currentTermOf(c), c);
     if (known(w)) continue;
     unknowns.add(w);
-    if (fed.has(w)) continue;
+    if (rule === 'fed' || loose?.has(w)) continue;
     rows.set(w, new Map());
-    for (const c of currents) {
-      if ('device' in c) {
-        // For both channel types, a higher gate, drain or body voltage makes more current leave the
-        // drain node, and a higher source voltage less. At the source node it is the reverse.
-        const { device, on, placed } = c;
-        const k = c.end === 'd' ? 1 : -1;
-        const has = slopesOf(device);
-        for (const [slope, by] of [
-          ['gm', on.g],
-          ['gds', on.d],
-          ['gmb', on.b],
-        ] as const) {
-          if (!has.has(slope)) continue;
-          const symbol = `${slope}(${placed})`;
-          slopes.set(symbol, { slope, device, on, placed });
-          change(w, by, scale(atomPoly(symbol), k));
-          change(w, on.s, scale(atomPoly(symbol), -k));
-        }
-        continue;
-      }
-      const { element, from, to } = c.element;
-      if (element.kind === 'R') {
-        const g = atomPoly(`1/${c.terminal}`);
-        change(w, w, g);
-        change(w, w === from ? to : from, scale(g, -1));
-      } else if (element.kind === 'V') change(w, `i(${c.terminal})`, constPoly(-c.into));
-    }
+    for (const c of list) flow(w, c, -c.into);
   }
   const line = (row: string, form: Poly): void => {
     rows.set(row, new Map());
-    for (const [w, c] of form) if (w !== '') change(row, w, constPoly(c));
+    for (const [term, k] of form) {
+      const c = currents.get(term);
+      if (c) flow(row, c, k);
+      else if (term !== '') change(row, term, constPoly(k));
+    }
   };
-  for (const { element, sheet, from, to } of flat.elements)
-    if (element.kind === 'V')
-      line(`v(${childPath(sheet.inst, element.name)})`, add(atomPoly(from), atomPoly(to), -1));
+  for (const { element, sheet, from, to } of flat.elements) {
+    const name = childPath(sheet.inst, element.name);
+    if (element.kind === 'V' && !loose?.has(`i(${name})`))
+      line(`v(${name})`, add(atomPoly(from), atomPoly(to), -1));
+  }
   lines.forEach((form, i) => line(`line(${i})`, form));
   return { unknowns: [...unknowns], rows, slopes };
 }

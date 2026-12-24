@@ -176,19 +176,19 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
 });
 
 // A follower: the sheet's own transistor, sized from a width and a current, with its drain at the
-// supply, its gate at V_g and its source on wire out; a second transistor below sinks the wire to
+// supply, its gate at V_g and its source on wire out; a second transistor below sinks its current to
 // ground. The source voltage is the one unknown, searched over the range the wiring allows.
 const sink = {
   title: 'Sink',
   formatVersion: 2,
   polarity: 'n',
   params: [
-    { name: 'W_k', class: 'independent', value: 2e-5, unit: 'm', role: 'spec' },
+    { name: 'I_k', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
     { name: 'vgs_k', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
     { name: 'L_k', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
     { name: 'vds_k', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
   ],
-  givens: { L: 'L_k', W: 'W_k', vgs: 'vgs_k', vds: 'vds_k', region: 'saturation' },
+  givens: { L: 'L_k', id: 'I_k', vgs: 'vgs_k', vds: 'vds_k', region: 'saturation' },
   equations: [],
   checks: [],
   provides: ['id'],

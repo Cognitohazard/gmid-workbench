@@ -70,6 +70,8 @@ export interface TransistorLine extends Pick<
   readonly region?: SheetGivens['region'];
   /** Whether the transistor is diode-connected, as stated or by its nodes. */
   readonly diode?: boolean;
+  /** Whether the transistor is a capacitor (isCapacitor). */
+  readonly capacitor?: true;
   /** Each statement, by the quantity it is about: `L`, `id`, `gm_id`, `vds` and the others that
    *  `givens` may carry. */
   readonly states: Readonly<Record<string, Statement | undefined>>;
@@ -297,6 +299,19 @@ export function wiredDiode(n: unknown): boolean {
   return !!ps && ps.every(isDiodePlacement);
 }
 
+/** Whether every placement puts the drain on the source node, and the gate on another. */
+const isDrainOnSource = (n: unknown): boolean =>
+  !!placementsOf(n)?.every((p) => typeof p.d === 'string' && p.d === p.s && p.g !== p.d);
+
+/** Whether a transistor is a capacitor from its gate to its other three terminals. Its drain and its
+ *  source are one node, so no direct current flows in it and none can size it. Its givens state a width
+ *  and a gate voltage, and no region. */
+export const isCapacitor = (givens: SheetGivens | undefined, n: unknown): boolean =>
+  givens?.region === 'none' &&
+  givens.W !== undefined &&
+  givens.vgs !== undefined &&
+  isDrainOnSource(n);
+
 /** A block's `nodes` as its parent's format reads them: nothing, in a parent of the earlier format. */
 export const blockWires = (
   parent: Pick<SheetDoc, 'formatVersion'>,
@@ -463,9 +478,10 @@ interface Kept {
   readonly from?: string;
 }
 
-/** The forms of each document: as it stands alone, and as a block whose nodes connect the gate of
- *  its transistor to the drain. */
-const FORMS = new WeakMap<SheetDoc, Map<boolean, Kept>>();
+/** The forms of each document: as it stands alone, and as a block whose nodes connect the gate or the
+ *  source of its transistor to the drain. */
+const FORMS = new WeakMap<SheetDoc, Map<string, Kept>>();
+const tiedBy = (byBlock?: unknown): string => `${wiredDiode(byBlock)} ${isDrainOnSource(byBlock)}`;
 
 const textOf = (doc: SheetDoc): string => JSON.stringify([doc.givens, doc.blocks]);
 
@@ -495,7 +511,7 @@ function unedited(doc: SheetDoc, { form, from }: Kept): boolean {
 export const linesOf = (doc: SheetDoc): LinedSheet => formOf(doc, undefined);
 
 function formOf(doc: SheetDoc, byBlock: unknown): LinedSheet {
-  const tied = wiredDiode(byBlock);
+  const tied = tiedBy(byBlock);
   let forms = FORMS.get(doc);
   if (!forms) FORMS.set(doc, (forms = new Map()));
   const kept = forms.get(tied);
@@ -544,6 +560,7 @@ function converted(doc: SheetDoc, byBlock: unknown): LinedSheet {
         ...(simplifications !== undefined ? { simplifications } : {}),
         ...statementsOf(givens, (written) => inParent(written, block)),
         ...(structuralDiode(small, nodes) ? { diode: true } : {}),
+        ...(isCapacitor(givens, deviceWires(small, nodes)) ? { capacitor: true } : {}),
         entries: small.params,
         block,
       });
@@ -558,6 +575,7 @@ function converted(doc: SheetDoc, byBlock: unknown): LinedSheet {
       ...polarityOf(doc),
       ...statementsOf(doc.givens, (written) => written),
       ...(structuralDiode(doc, byBlock) ? { diode: true } : {}),
+      ...(isCapacitor(doc.givens, deviceWires(doc, byBlock)) ? { capacitor: true } : {}),
       entries: [],
     });
   return withLines(doc, { transistors, blocks });
@@ -608,7 +626,7 @@ export function writtenOf(at: LinedSheet | TransistorLine): SheetDoc {
       ...(blocks.length ? { blocks } : {}),
     };
     // The lines of this document are these lines.
-    FORMS.set(doc, new Map([[false, { form: at }]]));
+    FORMS.set(doc, new Map([[tiedBy(), { form: at }]]));
   }
   WRITTEN.set(at, doc);
   return doc;

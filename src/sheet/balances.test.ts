@@ -2,7 +2,7 @@
 // expected rows are worked by hand from Kirchhoff's current law.
 
 import { describe, expect, it } from 'vitest';
-import { balanceChanges, currentsAt, portsFedFromOutside, type SlopeName } from './balances';
+import { balanceChanges, currentsAt, nodeRules, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import type { FlatCircuit } from './flat';
 import { atomPoly, canon, normalizeSrc, type Poly } from './linear';
@@ -57,9 +57,10 @@ describe('the currents at each node', () => {
 });
 
 describe('a port that no source holds', () => {
-  const fed = (parts: Record<string, string>, ports: string[], i = 1e-5): string[] => [
-    ...portsFedFromOutside(flatOf(parts, ports), () => i),
-  ];
+  const fed = (parts: Record<string, string>, ports: string[], i = 1e-5): string[] => {
+    const rules = nodeRules(flatOf(parts, ports), () => i);
+    return ports.filter((w) => rules.get(w)?.rule === 'fed');
+  };
 
   it('is fed from outside where every current of the sheet flows one way', () => {
     // The supply of a bias diode gives its current. At the gate line the current arrives and the
@@ -68,20 +69,24 @@ describe('a port that no source holds', () => {
     expect(fed(bias, ['vdd', 'vb'])).toEqual(['vdd']);
     // With a negative value the same source draws from the gate line, as the diode does.
     expect(fed(bias, ['vdd', 'vb'], -1e-5)).toEqual(['vdd', 'vb']);
-    // The output of a mirror, for both channel types, and the gate line that only gates connect to.
-    expect(fed({ m: 'n out vb gnd gnd' }, ['out', 'vb'])).toEqual(['out', 'vb']);
+    // The output of a mirror, for both channel types. No current reaches its gate line.
+    expect(fed({ m: 'n out vb gnd gnd' }, ['out', 'vb'])).toEqual(['out']);
     expect(fed({ m: 'p out vb vdd vdd' }, ['out', 'vdd'])).toEqual(['out', 'vdd']);
-  });
-
-  it('answers the same for nodes that are no ports', () => {
-    const flat = flatOf({ ref: 'I vdd vb', m: 'n vb vb gnd gnd' }, []);
-    expect([...portsFedFromOutside(flat, () => 1e-5, ['vdd', 'vb'])]).toEqual(['vdd']);
   });
 
   it('balances where currents can arrive and leave, and where a resistor is on it', () => {
     expect(fed({ n: 'n out in gnd gnd', p: 'p out in vdd vdd' }, ['out'])).toEqual([]);
     expect(fed({ casc: 'n a vb out gnd', in: 'n out in gnd gnd' }, ['out'])).toEqual([]);
-    expect(fed({ n: 'n out in gnd gnd', r: 'R vdd out' }, ['out'])).toEqual([]);
+    // A resistor to ground can carry the current of the transistor.
+    expect(fed({ n: 'p out in vdd vdd', r: 'R out gnd' }, ['out'])).toEqual([]);
+  });
+
+  it('is fed from outside through a resistor too', () => {
+    // The source of a follower can only bring current, so the port behind the resistor takes it.
+    const follower = { m: 'n vdd in s gnd', r: 'R s out' };
+    expect(fed(follower, ['out'])).toEqual(['out']);
+    // An input that reaches a gate through a resistor.
+    expect(fed({ m: 'n gnd g gnd gnd', r: 'R in g' }, ['in'])).toEqual(['in']);
   });
 
   it('is an unknown with no balance where it is fed, and any other node has one', () => {
@@ -90,6 +95,33 @@ describe('a port that no source holds', () => {
     expect([port.unknowns, [...port.rows.keys()]]).toEqual([['out'], []]);
     const inner = changes(flatOf(parts), ['vb']);
     expect([inner.unknowns, [...inner.rows.keys()]]).toEqual([['out'], ['out']]);
+  });
+});
+
+describe('how the currents of a node are read', () => {
+  const rules = (parts: Record<string, string>, ports: string[] = []): Record<string, string> =>
+    Object.fromEntries(
+      [...nodeRules(flatOf(parts, ports), () => 1e-5)].map(([w, r]) => [w, r.rule]),
+    );
+
+  it('is stuck where all currents flow one way and nothing carries them on', () => {
+    // A tail node with no tail transistor.
+    expect(rules({ a: 'n gnd ia t gnd', b: 'n gnd ib t gnd' })).toEqual({
+      gnd: 'held',
+      t: 'stuck',
+    });
+    // The same node with a tail, and with a resistor to ground.
+    expect(rules({ a: 'n gnd ia t gnd', tail: 'n t vb gnd gnd' }).t).toBe('balanced');
+    expect(rules({ a: 'n gnd ia t gnd', r: 'R t gnd' }).t).toBe('balanced');
+    // A current source that brings current to a source terminal.
+    expect(rules({ a: 'n gnd ia t gnd', i: 'I gnd t' }).t).toBe('stuck');
+    expect(rules({ a: 'n gnd ia t gnd', i: 'I t gnd' }).t).toBe('balanced');
+  });
+
+  it('is stuck in front of a resistor that leads nowhere, and not in front of one to a port', () => {
+    const open = { a: 'n gnd ia s gnd', r: 'R s x' };
+    expect(rules(open)).toEqual({ gnd: 'held', s: 'stuck', x: 'balanced' });
+    expect(rules(open, ['x'])).toEqual({ gnd: 'held', s: 'balanced', x: 'fed' });
   });
 });
 
@@ -128,5 +160,41 @@ describe('how each balance changes with the node voltages', () => {
       'v(v)': { a: '1', b: '-1' },
       'line(0)': { a: '0.5', b: '0.5' },
     });
+  });
+});
+
+describe('a statement about currents', () => {
+  it('changes with the voltages as the balance that it repeats', () => {
+    const flat = flatOf({
+      pair: ['n a in t gnd', 'n b in t gnd'],
+      load: 'p a bias vdd vdd',
+      rt: 'R t gnd',
+      va: 'V a c',
+      rc: 'R c gnd',
+    });
+    const held = new Set(['in', 'bias', 'vdd', 'b']);
+    const of = (loose: readonly string[], ...lines: string[]) =>
+      balanceChanges(
+        {
+          flat,
+          held,
+          loose: new Set(loose),
+          lines: lines.map(
+            (src) => new Map(src.split(' ').map((t) => [t.slice(1), t[0] === '-' ? -1 : 1])),
+          ),
+          currentOf: () => 1e-5,
+        },
+        () => ALL,
+      ).rows;
+    // The currents that leave each node: the drain of an n-channel transistor takes its current, and
+    // the drain of a p-channel one brings it.
+    const plain = of([]);
+    const said = of(['a', 't'], '+i(pair[0]) -i(load) +i(va)', '-i(pair[0]) -i(pair[1]) +i(rt)');
+    expect(said.has('a')).toBe(false);
+    expect(said.get('line(0)')).toEqual(plain.get('a'));
+    expect(said.get('line(1)')).toEqual(plain.get('t'));
+    // A source whose voltage isn't known to stay says nothing.
+    expect(plain.has('v(va)')).toBe(true);
+    expect(of(['i(va)']).has('v(va)')).toBe(false);
   });
 });

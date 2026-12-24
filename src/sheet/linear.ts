@@ -119,8 +119,13 @@ const opaque = (tag: string, ...parts: Poly[]): Poly =>
 /** Functions whose arguments may be written in any order. */
 const SYMMETRIC: ReadonlySet<string> = new Set(['min', 'max', 'par']);
 
-/** The polynomial `node` stands for, reading each identifier through `resolve`. */
-export function normalize(node: Node, resolve: Resolver): Poly {
+/** The polynomial `node` stands for, reading each identifier through `resolve`. `signOf` gives the sign
+ *  that a name always has, so that its size is the name or its negative. */
+export function normalize(
+  node: Node,
+  resolve: Resolver,
+  signOf?: (name: string) => 1 | -1 | undefined,
+): Poly {
   switch (node.type) {
     case 'Literal':
       if (typeof node.value === 'number') return constPoly(node.value);
@@ -134,14 +139,14 @@ export function normalize(node: Node, resolve: Resolver): Poly {
           : atomPoly(`unresolved(${node.name})`))
       );
     case 'UnaryExpression': {
-      const a = normalize(node.argument, resolve);
+      const a = normalize(node.argument, resolve, signOf);
       if (node.operator === '-') return scale(a, -1);
       if (node.operator === '+') return a;
       return opaque(`op${node.operator}`, a);
     }
     case 'BinaryExpression': {
-      const a = normalize(node.left, resolve);
-      const b = normalize(node.right, resolve);
+      const a = normalize(node.left, resolve, signOf);
+      const b = normalize(node.right, resolve, signOf);
       const ca = constantOf(a);
       const cb = constantOf(b);
       switch (node.operator) {
@@ -170,13 +175,16 @@ export function normalize(node: Node, resolve: Resolver): Poly {
     case 'ConditionalExpression':
       return opaque(
         'cond',
-        normalize(node.test, resolve),
-        normalize(node.consequent, resolve),
-        normalize(node.alternate, resolve),
+        normalize(node.test, resolve, signOf),
+        normalize(node.consequent, resolve, signOf),
+        normalize(node.alternate, resolve, signOf),
       );
     case 'CallExpression': {
       const fn = node.callee.type === 'Identifier' ? node.callee.name : '?';
-      const args = node.arguments.map((a) => normalize(a, resolve));
+      const [of] = node.arguments;
+      const sign = fn === 'abs' && of?.type === 'Identifier' ? signOf?.(of.name) : undefined;
+      if (sign) return scale(normalize(of, resolve), sign);
+      const args = node.arguments.map((a) => normalize(a, resolve, signOf));
       const consts = args.map(constantOf);
       // A call of a function the engine evaluates, on constant arguments, is the number it returns.
       const fold = scalarFunction(fn);
@@ -212,10 +220,10 @@ export function isLinear(p: Poly): boolean {
  * ONE opaque atom, interned by its canonical spelling, so two relations written as the same
  * non-linear value share one unknown — and a value and its negative share it with opposite signs,
  * the spelling taken with its first monomial positive. Opaque atoms are spelled with a leading `~`
- * so a caller can tell them from plain ones.
+ * so a caller can tell them from plain ones. The form of a linear form is itself.
  */
 export function linearForm(p: Poly): Poly {
-  if (isLinear(p)) return p;
+  if (isLinear(p) || hasOpaque(p)) return p;
   const first = [...p.keys()].sort()[0];
   const k = first !== undefined && (p.get(first) as number) < 0 ? -1 : 1;
   return new Map([[`~(${canon(scale(p, k))})`, k]]);

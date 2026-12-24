@@ -37,6 +37,7 @@ import {
 } from './types';
 import {
   formatOf,
+  isCapacitor,
   isDiodePlacement,
   AXIS_GIVENS,
   isSelector,
@@ -411,7 +412,7 @@ function placementProblems(
         location,
         placed({ fault: 'intent', value: p.intent, ...index }),
       );
-    if (typeof p.d === 'string' && p.d === p.s)
+    if (typeof p.d === 'string' && p.d === p.s && !isCapacitor(givens, raw))
       err(`${at}: drain and source are both on node ${p.d}, which shorts the device`, location, {
         problem: 'short',
         wires: [p.d],

@@ -11,7 +11,6 @@ import type { QAWarning } from '../types';
 import type { NodesReport, SheetBlockReport, SheetResult, WiringValues } from './types';
 import {
   FORMAT_VERSION,
-  GROUND,
   META_PUBLISHED,
   OWN_DEVICE,
   TERMINALS,
@@ -20,9 +19,10 @@ import {
   isObject,
   sheetScalars,
 } from './types';
-import { currentsAt } from './balances';
+import { nodeRules, type NodeCurrent } from './balances';
 import { statedAt, valuesAt, type Pass } from './calculate';
 import type { Circuit, CircuitLevel } from './circuit';
+import { componentId, type CurrentStatement } from './currents';
 import {
   REF,
   carriesWiring,
@@ -32,24 +32,17 @@ import {
   statesWiring,
   type FlatCircuit,
   type FlatDevice,
+  type FlatElement,
 } from './flat';
 import { axesOf, formsOf, signsOf, sourceOf, valueIn } from './forms';
 import { hasOpaque, linearForm, rankOf, type Poly } from './linear';
 import { blockWires, formatOf, isLine, type LinedSheet, type Member } from './lines';
 import { selectorReads } from './nodes';
+import { isVoltage, loopsOf, rowOf, type NodePlan, type VoltageLoop } from './plan';
 import { percentText, quantityText } from './quantity';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import type { Level } from './structure';
-import {
-  STATEMENT_KINDS,
-  byStatement,
-  formOf,
-  loopsOf,
-  nodeId,
-  rowOf,
-  type NodePlan,
-  type VoltageStatement,
-} from './voltages';
+import { STATEMENT_KINDS, byStatement, formOf, nodeId, type VoltageStatement } from './voltages';
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 
@@ -165,6 +158,10 @@ export function nodeVoltages(
   return { levels, tainted, floating: [...groups.values()] };
 }
 
+/** Whether a loop reads Ohm's law. */
+const byLaw = ({ by, around }: VoltageLoop): boolean =>
+  [by, ...around.keys()].some((s) => s.through !== undefined);
+
 /** The constraints that the loops state beyond the sizing, counted by rank (NodesReport.dof). A loop
  *  whose statements repeat each other states none, and one that merely holds at this point counts and is
  *  reported as satisfied. `form` reads a statement, and `display` names a term that could not be read. */
@@ -178,7 +175,11 @@ export function dofOf(
   const loops = new Map(loopsOf(plan).map((l) => [l.by, l]));
   const all = blocks.flatMap((b) =>
     b.loops.flatMap((misfit) => {
-      const row = rowOf(loops.get(misfit.by)!, form);
+      const loop = loops.get(misfit.by)!;
+      // Ohm's law reads the current that the balance of a node gives, so a voltage that the sheet types
+      // over a resistor can repeat it in the form of a product.
+      if (byLaw(loop) && !rowOf(loop, form).size) return [];
+      const row = rowOf(loop, (s) => linearForm(form(s)));
       return row.size ? [{ misfit, row, proven: !hasOpaque(row) }] : [];
     }),
   );
@@ -340,7 +341,9 @@ export function repeatedStatements(
     const id = plan.ids.get(term);
     return written.has(term) || (id !== undefined && fixed(id));
   };
-  const loops = rows.filter(({ row }) => row.size && [...row.keys()].every(settled));
+  // A loop through a resistor is compared after the calculation, because the balance of a node gives its
+  // current.
+  const loops = rows.filter((l) => l.row.size && !byLaw(l) && [...l.row.keys()].every(settled));
   return rankOf(loops.map((l) => l.row)).independent.map((i) => {
     const on = [...loops[i].around.keys(), loops[i].by].sort(byStatement);
     return {
@@ -361,54 +364,55 @@ interface Checked {
   readonly currentOf: (dev: FlatDevice) => number | undefined;
   readonly levels: NodesReport['levels'];
   readonly tainted: readonly string[];
-  /** The value of a component, where it has one. */
-  readonly elementOf: (e: FlatCircuit['elements'][number]) => number | undefined;
+  /** The current of a component, or undefined where it follows from a node with no trusted voltage. */
+  readonly flowing: (e: FlatElement) => number | undefined;
+  /** The currents that the lines state and that the balance of a node gives already. */
+  readonly stated: readonly StatedCurrent[];
+}
+
+/** What the line of a transistor states for its current. */
+interface StatedCurrent {
+  readonly device: string;
+  readonly current: number;
+}
+
+/** The error of a node whose currents all flow one way. No statement can balance it. */
+function oneWayError(
+  w: string,
+  currents: readonly NodeCurrent[],
+  branches: readonly { terminal: string; current: number }[],
+): QAWarning {
+  const flowing = branches.filter((b) => b.current !== 0);
+  const into = flowing.some((b) => b.current > 0);
+  const [flow, them] = flowing.length > 1 ? ['flow', 'them'] : ['flows', 'it'];
+  return {
+    rule: 'sheet-nodes',
+    severity: 'error',
+    message:
+      `the currents at node ${w} do not balance: ` +
+      `${flowing.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ')} ${flow} ` +
+      `${into ? `into the node, and nothing takes ${them}` : `out of the node, and nothing brings ${them}`}`,
+    location: 'nodes',
+    about: {
+      kind: 'netlist',
+      problem: 'one-way',
+      wires: [w],
+      devices: [...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : [])))],
+      way: into ? 'in' : 'out',
+    },
+  };
 }
 
 /** The current balance at every node that a drain or a source sits on: the sums, the warnings for
- *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), and the
- *  notes for nodes left unbalanced. */
+ *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors
+ *  for nodes whose current has nowhere to go, and the notes for nodes left unbalanced. */
 function currentBalance(
-  { flat, devices, currentOf, levels, elementOf }: Checked,
+  { flat, devices, currentOf, flowing, stated }: Checked,
   tolRel: number,
-): { balance: NodesReport['balance']; messages: string[]; notes: string[] } {
-  // A current source carries its value. A resistor carries the difference of its two voltages over its
-  // resistance, or an unknown current where one of them is not known, which leaves both of its nodes
-  // unbalanced. The current of a voltage source is what its nodes need, so it is not in the sum.
-  const branchesAt = new Map<string, { terminal: string; current?: number }[]>();
-  const unknownAt = new Map<string, string>();
-  const sourced = new Set<string>();
-  const currentIn = (e: FlatCircuit['elements'][number]): number | undefined => {
-    const value = elementOf(e);
-    if (e.element.kind !== 'R') return value;
-    const [vf, vt] = [levels[e.from]?.level, levels[e.to]?.level];
-    return value !== undefined && value > 0 && vf !== undefined && vt !== undefined
-      ? (vf - vt) / value
-      : undefined;
-  };
-  for (const [w, currents] of currentsAt(flat))
-    for (const c of currents) {
-      if ('element' in c && c.element.element.kind === 'V') {
-        sourced.add(w);
-        continue;
-      }
-      const current = 'device' in c ? currentOf(c.device) : currentIn(c.element);
-      if (current === undefined && 'element' in c && c.element.element.kind === 'R')
-        unknownAt.set(
-          w,
-          `resistor ${c.terminal} has an end with no trusted voltage, so its current is unknown`,
-        );
-      const list = branchesAt.get(w) ?? [];
-      list.push({
-        terminal: c.terminal,
-        current: current === undefined ? undefined : c.into * current,
-      });
-      branchesAt.set(w, list);
-    }
-  const imposed = new Set([GROUND, ...flat.levels.map((l) => l.wire)]);
-  const ports = new Set(portsOf(flat.sheets[0]));
+): { balance: NodesReport['balance']; messages: string[]; stuck: QAWarning[]; notes: string[] } {
   const balance: NodesReport['balance'] = [];
   const messages: string[] = [];
+  const stuck: QAWarning[] = [];
   const notes: string[] = [];
   // A device whose document declares no channel type has its current run the n way; the balance
   // below rests on that, so it says so.
@@ -419,26 +423,62 @@ function currentBalance(
           `enter at the drain and leave at the source, as an n-channel device's; declare ` +
           `"polarity" to state it.`,
       );
-  for (const [w, list] of [...branchesAt].sort(([x], [y]) => cmp(x, y))) {
-    if (ports.has(w)) continue;
-    if (list.some((b) => b.current === undefined)) {
-      const why = unknownAt.get(w);
-      if (why) notes.push(`Node ${w} is not balanced: ${why}.`);
+  /** The currents into a node, those of a voltage source left out, or undefined where one is
+   *  unknown. */
+  const into = (
+    currents: readonly NodeCurrent[],
+  ): { terminal: string; current: number }[] | undefined => {
+    const out: { terminal: string; current: number }[] = [];
+    for (const c of currents) {
+      if ('element' in c && c.element.element.kind === 'V') continue;
+      const current = 'element' in c ? flowing(c.element) : currentOf(c.device);
+      if (current === undefined) return undefined;
+      out.push({ terminal: c.terminal, current: c.into * current });
+    }
+    return out.sort((x, y) => cmp(x.terminal, y.terminal));
+  };
+  /** What a line states for the current of its transistor, against what the balance of node `w` gives
+   *  it. The transistor carries the second one. */
+  const compare = (w: string, { device, current }: StatedCurrent, given: number): void => {
+    const share = Math.abs(current - given) / given;
+    if (!(share > tolRel)) return;
+    messages.push(
+      `${capital(deviceWords(device))} states a drain current of ${amps(current)}, and the other ` +
+        `currents at node ${w} give it ${amps(given)}. The difference is ${percentText(100 * share)}, ` +
+        `and the limit is ${percentText(100 * tolRel)}. The sizes follow the nodes, not the stated ` +
+        `current.`,
+    );
+  };
+  const compared = new Set<StatedCurrent>();
+  const rules = nodeRules(flat, flowing);
+  for (const [w, { currents, rule }] of [...rules].sort(([x], [y]) => cmp(x, y))) {
+    if (rule === 'fed') continue;
+    const branches = into(currents);
+    if (!branches) {
+      const open = currents.flatMap((c) =>
+        'element' in c && c.element.element.kind === 'R' && flowing(c.element) === undefined
+          ? [c.terminal]
+          : [],
+      );
+      if (open.length)
+        notes.push(
+          `Node ${w} is not balanced: resistor ${open.at(-1)} has an end with no trusted voltage, ` +
+            `so its current is unknown.`,
+        );
       continue;
     }
-    const branches = list
-      .map((b) => ({ terminal: b.terminal, current: b.current as number }))
-      .sort((x, y) => cmp(x.terminal, y.terminal));
+    if (!branches.length) continue;
     const residual = branches.reduce((sum, b) => sum + b.current, 0);
     // A wire a level or a voltage element holds: what does not balance is what its source supplies.
-    const isImposed = imposed.has(w) || sourced.has(w);
+    const sourced = currents.some((c) => 'element' in c && c.element.element.kind === 'V');
+    const isImposed = rule === 'held' || sourced;
     // At an imposed wire where every current flows the same way, what does not balance is the current
     // the source holding the wire delivers: a supply's or ground's, or an output's the application
     // holds with one device on it — the netlist does not say which. Where currents both arrive and
     // leave, a sum is an imbalance the source hides (raised below); a wire a voltage element sets
     // carries that element's current.
     const mixed = branches.some((b) => b.current > 0) && branches.some((b) => b.current < 0);
-    const delivers = isImposed && !sourced.has(w) && !mixed;
+    const delivers = isImposed && !sourced && !mixed;
     balance.push({
       wire: w,
       residual,
@@ -447,7 +487,21 @@ function currentBalance(
       ...(delivers ? { delivered: -residual } : {}),
     });
     const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
-    if (!(Math.abs(residual) > tolRel * largest)) continue;
+    const isOff = Math.abs(residual) > tolRel * largest;
+    // A current that a line states and that the balance of a node gives already is not used. It is
+    // compared once, at the first node of its transistor whose currents balance.
+    if (rule === 'balanced' && (sourced || !isOff))
+      for (const c of currents) {
+        const said = 'device' in c && stated.find((x) => x.device === c.device.name);
+        if (!said || compared.has(said)) continue;
+        compared.add(said);
+        compare(w, said, currentOf(c.device) as number);
+      }
+    if (rule === 'stuck') {
+      stuck.push(oneWayError(w, currents, branches));
+      continue;
+    }
+    if (!isOff) continue;
     const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
     const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
     if (!isImposed)
@@ -460,14 +514,14 @@ function currentBalance(
     // imbalance in the source that imposes it. A rail, where every current flows the same way, is the
     // supply current, and a wire a voltage element sets is that element's current: both are
     // reported above and not raised.
-    else if (!sourced.has(w) && mixed)
+    else if (!sourced && mixed)
       messages.push(
         `node ${w} has an imposed voltage, and the currents its devices meet there do not balance: an ideal source ` +
           `supplies ${amps(-residual)} (${listed}; ${share}) — the source holding ` +
           `the node makes up a current the devices do not agree on`,
       );
   }
-  return { balance, messages, notes };
+  return { balance, messages, stuck, notes };
 }
 
 /** Placements of one sizing share one operating point only where the node voltages show it, every
@@ -583,31 +637,33 @@ function nodesCheck(
   const { tree } = circuit;
   const flat = flatCircuit(tree.levels.values());
   const devices = [...flat.devices].sort((x, y) => cmp(x.name, y.name));
-  const statements = [...plan.givers.values()].flatMap((g) => g.by ?? []).concat(plan.left);
+  const statements = [...plan.givers.values()]
+    .flatMap((g) => g.by ?? [])
+    .concat(plan.left.filter(isVoltage));
 
+  const cellOf = (id: string): number | undefined => pass.values[order.cell.get(id) as number];
+  /** The value of an expression that a statement is written as. */
+  const said = ({ src, at, post }: NonNullable<VoltageStatement['expr']>): number | undefined =>
+    valueIn(src, scalarScope(post ? valuesAt(pass, at.path) : statedAt(pass, at.path, src)));
   const values = new Map<VoltageStatement, number | undefined>();
   for (const s of statements) {
-    const { expr, gate, sign } = s;
-    const said = gate
-      ? pass.sized.get(gate.path)?.report.vgs
-      : expr
-        ? valueIn(
-            expr.src,
-            scalarScope(
-              expr.post ? valuesAt(pass, expr.at.path) : statedAt(pass, expr.at.path, expr.src),
-            ),
-          )
-        : 0;
-    values.set(s, said === undefined || !Number.isFinite(said) ? undefined : sign * said);
+    const { expr, gate, sign, through } = s;
+    const own = gate ? pass.sized.get(gate.path)?.report.vgs : expr ? said(expr) : 0;
+    const flowing = through === undefined ? 1 : cellOf(through);
+    const value = own === undefined || flowing === undefined ? undefined : flowing * own;
+    values.set(s, value === undefined || !Number.isFinite(value) ? undefined : sign * value);
   }
   const valueOf = (s: VoltageStatement): number | undefined => values.get(s);
+  const repeated = plan.left.filter((s): s is CurrentStatement => !isVoltage(s));
+  const typedCurrent = ({ expr }: CurrentStatement): number | undefined => {
+    const current = said({ ...expr, post: false });
+    return current === undefined || !Number.isFinite(current) ? undefined : current;
+  };
   const blocks = blocksOf(plan, valueOf);
-  const nodes = nodeVoltages(
-    plan,
-    blocks,
-    closureTol,
-    (w) => pass.values[order.cell.get(nodeId(w)) as number],
-  );
+  const nodes = nodeVoltages(plan, blocks, closureTol, (w) => cellOf(nodeId(w)));
+  // The resistors whose current Kirchhoff's current law gives. The voltages give the other ones.
+  const lawful = new Set(statements.flatMap((s) => s.through ?? []));
+  const { levels } = nodes;
   const checked: Checked = {
     flat,
     devices,
@@ -616,14 +672,20 @@ function nodesCheck(
       const s = pass.sized.get(at.path)?.report;
       return s?.ok && Number.isFinite(s.id) ? Math.abs(s.id) : undefined;
     },
-    elementOf: ({ element: { value }, sheet }) =>
-      valueIn(value, scalarScope(valuesAt(pass, sheet.at.path))),
+    flowing: (e) =>
+      e.element.kind === 'R' && !lawful.has(componentId(e)) && !(levels[e.from] && levels[e.to])
+        ? undefined
+        : cellOf(componentId(e)),
+    stated: repeated.flatMap((s) => {
+      const current = typedCurrent(s);
+      return current === undefined ? [] : [{ device: s.label, current }];
+    }),
   };
 
   // The statements that could not be read.
   const unread = statements.filter((s) => valueOf(s) === undefined);
-  /** A name that the sheet does not define, where that is why a typed voltage gives no number. */
-  const undefinedIn = ({ expr }: VoltageStatement): string | undefined => {
+  /** A name that the sheet does not define, where that is why a statement gives no number. */
+  const undefinedIn = ({ expr }: { expr?: CurrentStatement['expr'] }): string | undefined => {
     if (!expr) return undefined;
     const { src, at } = sourceOf(expr.src, expr.at, expr.place);
     return tree.reads(src, at.path, false).unplaced[0];
@@ -648,6 +710,14 @@ function nodesCheck(
             : undefined;
       if (typeof signs === 'string') return [signs];
       return why ? [`the wiring check leaves out ${who}, because ${why}`] : [];
+    }),
+    ...repeated.flatMap((s) => {
+      if (typedCurrent(s) !== undefined) return [];
+      const missing = undefinedIn(s);
+      return [
+        `the wiring check does not compare the current of ${deviceWords(s.label)}, because its id gives no number` +
+          (missing === undefined ? '' : `. The sheet does not define ${missing}`),
+      ];
     }),
     ...unread.flatMap((s) =>
       s.terminal
@@ -684,6 +754,7 @@ function nodesCheck(
       pass,
       devices.map(({ name, at }) => ({ name, path: at.path })),
     ),
+    ...currents.stuck,
     ...[
       ...open.map((b) => misfitText(b, closureTol, shareOf)),
       ...floating,
@@ -701,10 +772,11 @@ function nodesCheck(
   const form = (s: VoltageStatement): Poly => {
     let read = forms.get(s);
     if (read) return read;
-    forms.set(s, (read = linearForm(formOf(s, sym))));
+    // The form of Ohm's law reads what gives the current of its resistor.
+    forms.set(s, (read = s.through === undefined ? formOf(s, sym) : s.form));
     const { expr, terminal: t, label } = s;
     if (expr)
-      for (const m of read.keys())
+      for (const m of linearForm(read).keys())
         if (m.startsWith('~') && !names.has(m)) {
           const src = t ? sourceOf(expr.src, expr.at, '').src : expr.src;
           names.set(m, `${src} (${t ? `${deviceName(t.device)} ${PAIRS[t.pair].key}` : label})`);

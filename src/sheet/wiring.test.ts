@@ -5,16 +5,23 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
+import { lookup } from '../lookup';
 import { carriedBlockWiring, carriedConvention, carriedDocWiring, nodesProblems } from './nodes';
 import { sanitizeSheet } from './load';
+import { describe as describeItem } from './describe';
 import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
-import { asRead, heldDocument } from './lines.fixtures';
+import { asRead, heldDocument, unwired } from './lines.fixtures';
+import { linesOf } from './lines';
+import { treeOf } from './structure';
 import {
   REFS,
+  atHalfMicron,
   loadLibrary,
   notACircuit,
+  relErr,
   sheet as librarySheet,
   table as libraryTable,
   twoWayVgs,
@@ -41,6 +48,7 @@ import type {
   SheetResult,
   SheetVar,
 } from './types';
+import { DEFAULT_SETTINGS } from './settings';
 
 const t = generateDemoDevice({
   vds: { min: 0, max: 1.8, step: 0.05 },
@@ -503,13 +511,103 @@ describe('components', () => {
     expect(wiring(r)).toEqual([]);
   });
 
-  it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
-    // The device's source on a port: out is not reachable from an imposed wire, so the resistor's
-    // current is unknown.
+  it('gives a node behind a resistor the voltage that the current of the balance sets', () => {
+    // The device's source on a port: only the resistor joins out to an imposed wire. It carries the
+    // current of the device, so out is one drop below the supply.
     const r = runSheet(csStage('45000', 'floating'), t);
+    expect(r.nodes!.levels.out.level).toBeCloseTo(1.8 - 45000 * idOf(r, ['m']), 12);
+    expect(r.nodes!.balance.find((b) => b.wire === 'out')!.residual).toBeCloseTo(0, 18);
+  });
+
+  it.each([
+    { on: 'inr', node: 'mir', half: '(1 - mir_err)/2' },
+    { on: 'in', node: 'out', half: '(1 + mir_err)/2' },
+  ])(
+    'sizes $on after the drop of a resistor in series with its drain, also where its vds leaves the drop out',
+    ({ on, node, half }) => {
+      const ota = resolvedSheet(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+      const withRs = (ohms: number, states: boolean): SheetResult =>
+        runSheet(
+          {
+            ...ota,
+            blocks: ota.blocks?.map((b) =>
+              b.name === on
+                ? {
+                    ...b,
+                    nodes: { ...(b.nodes as DeviceNodes), d: 'x' },
+                    params: {
+                      ...b.params,
+                      ...(states && { vds_i: `${b.params?.vds_i} - ${ohms}*tail__id*${half}` }),
+                    },
+                  }
+                : b,
+            ),
+            elements: [{ name: 'Rs', kind: 'R', between: [node, 'x'], value: ohms }],
+          },
+          libraryTable,
+        );
+      for (const ohms of [1e3, 1e4]) {
+        const [left, stated] = [withRs(ohms, false), withRs(ohms, true)];
+        const { mir_err, V_tail } = stated.values;
+        expect(relErr(left.values.V_tail, V_tail)).toBeLessThan(1e-9);
+        expect(Math.abs((left.values.mir_err as number) - (mir_err as number))).toBeLessThan(1e-9);
+        expect(relErr(idOf(left, [on]), idOf(stated, [on]))).toBeLessThan(1e-9);
+        expect(left.verdict?.verdict).toBe(stated.verdict?.verdict);
+        expect(wiring(stated)).toEqual([]);
+        // The drop is about 10 mV per kilohm, and the wiring closes within 10 mV.
+        expect(wiring(left).map((w) => /component (\w+)/.exec(w.message)?.[1])).toEqual(
+          ohms > 1e3 ? ['Rs'] : [],
+        );
+      }
+    },
+  );
+
+  it('gives a resistor at the drain of the tail its current, where the sheet puts both of its ends at V_tail', () => {
+    const ota = resolvedSheet(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+    const withRs: SheetDoc = {
+      ...ota,
+      blocks: ota.blocks?.map((b) =>
+        b.name === 'tail' ? { ...b, nodes: { ...(b.nodes as DeviceNodes), d: 'x' } } : b,
+      ),
+      elements: [{ name: 'Rs', kind: 'R', between: ['tail', 'x'], value: 1e3 }],
+    };
+    const [without, off] = [ota, withRs].map((doc) => runSheet(doc, libraryTable));
+    // The typed voltages leave out the drop, so the sizes are the ones with no resistor.
+    const widths = (r: SheetResult) => r.blocks?.map((b) => b.sizing?.W);
+    expect(widths(off)).toEqual(widths(without));
+    expect(off.verdict?.verdict).toBe(without.verdict?.verdict);
+    const atX = off.nodes!.balance.find((b) => b.wire === 'x')!;
+    expect(atX.branches).toEqual([
+      { terminal: 'Rs', current: idOf(off, ['tail']) },
+      { terminal: 'tail.d', current: -idOf(off, ['tail']) },
+    ]);
+    // The tail carries 19 µA, which is 19 mV over 1 kΩ.
+    expect(idOf(off, ['tail'])).toBeCloseTo(19e-6, 8);
+    expect(wiring(without)).toEqual([]);
+    expect(wiring(off).map((w) => w.message)).toEqual([
+      expect.stringContaining('Component Rs puts node tail 19\u00a0mV above node x.'),
+    ]);
+  });
+
+  it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
+    // Two resistors to one more port share the current, and no imposed wire reaches the port.
+    const doc = csStage('45000', 'floating');
+    const r = runSheet(
+      {
+        ...doc,
+        ports: [...doc.ports!, 'up'],
+        elements: ['RL', 'RM'].map((name) => ({
+          name,
+          kind: 'R',
+          between: ['up', 'out'],
+          value: 45000,
+        })),
+      },
+      t,
+    );
     expect(r.nodes!.balance.find((b) => b.wire === 'out')).toBeUndefined();
     expect(r.nodes!.notes).toContain(
-      'Node out is not balanced: resistor RL has an end with no trusted voltage, so its current is unknown.',
+      'Node out is not balanced: resistor RM has an end with no trusted voltage, so its current is unknown.',
     );
   });
 
@@ -634,6 +732,48 @@ describe('the current balance at imposed nodes and lone terminals', () => {
     expect(
       wiring(r).some((w) => w.message.startsWith('the currents at node t do not balance')),
     ).toBe(true);
+    // No statement can repair it, so the verdict rests on it.
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const [sheetItem] = r.items!;
+    expect(sheetItem).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'not-determined', data: { why: 'netlist', names: ['t'] } },
+    });
+  });
+
+  it('names a transistor that is not sized, whose current the nodes pass on to the others', () => {
+    // The tail has no V_DS. The input pair reads its current, and each transistor above states the
+    // current of another one.
+    const doc = structuredClone(librarySheet('multistage/fd-telescopic-ota.json'));
+    const tail = doc.blocks!.find((b) => b.name === 'tail')!.doc as SheetDoc;
+    delete (tail.givens as SheetGivens & { vds?: string }).vds;
+    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const failed = r.items!.filter((i) => i.status === 'failed' && i.kind === 'device');
+    expect(failed.map((i) => i.path)).toEqual([['tail']]);
+    // Each current is read from the tail, and none from itself.
+    const { currents } = treeOf(linesOf(resolvedSheet(doc, REFS).doc)).nodes!;
+    expect(Object.values(currents.get('d:in.id')!.binds)).toEqual(['d:tail.id']);
+    for (const [id, how] of currents) expect(Object.values(how.binds)).not.toContain(id);
+  });
+
+  it('leaves the verdict undetermined where an input drain of an OTA is on the wrong node', () => {
+    const doc = structuredClone(librarySheet('otas/five-transistor-ota.json'));
+    doc.params.find((p) => p.name === 'vos_target')!.value = 0.03;
+    const run = (d: SheetDoc) => runSheet(d, ekvTable(), undefined, REFS);
+    expect(run(doc).verdict?.verdict).toBe('feasible');
+    // Both input drains are on the output, so only the diode of the mirror is left on its node.
+    (doc.blocks!.find((b) => b.name === 'inr')!.nodes as DeviceNodes).d = 'out';
+    const r = run(doc);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const item = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
+    const { lines, fixText } = describeItem(item, [], { list: r.items });
+    expect(lines.join(' ')).toContain(
+      'The current of transistor ldr arrives at node mir, but nothing takes it from there.',
+    );
+    expect(fixText).toBe(
+      'Correct the nodes of the transistors there, or connect the part that takes the current.',
+    );
   });
 });
 
@@ -750,6 +890,70 @@ describe("the ideal bias is held on its device's gate node only", () => {
       checks: [],
     };
     expect(levelEligibility(doc, '', 'I_bias - p__id').kind).toBe('refused');
+  });
+});
+
+describe('a transistor with its drain and its source on one node', () => {
+  const ota = withParams(librarySheet('otas/five-transistor-ota.json'), { vos_target: 0.03 });
+  /** The OTA with a transistor of 10 µm by 1 µm from its output, at 0.9 V, to its tail node. */
+  const withCapacitor = (
+    givens: Partial<SheetGivens> = { region: 'none' },
+    simplifications?: SheetDoc['simplifications'],
+  ): SheetDoc => ({
+    ...structuredClone(ota),
+    ...(simplifications ? { simplifications } : {}),
+    blocks: [
+      ...structuredClone(ota.blocks!),
+      {
+        name: 'mc',
+        doc: {
+          title: 'Capacitor',
+          polarity: 'n',
+          params: [vparam('V_c', 0)],
+          givens: { L: '1e-6', W: '10e-6', vgs: 'V_c', vds: '0', ...givens },
+          equations: [],
+          checks: [],
+          provides: ['cgg', 'id'],
+        },
+        params: { V_c: 'V_out_dc - V_tail' },
+        nodes: { d: 'tail', g: 'out', s: 'tail', b: 'gnd' },
+      },
+    ],
+  });
+  const run = (doc: SheetDoc) => runSheet(doc, ekvTable(), undefined, REFS);
+  const bare = run(ota);
+
+  it('is a capacitor with no current, and leaves the bias of the circuit as it is', () => {
+    const r = run(withCapacitor());
+    expect(r.verdict?.verdict).toBe(bare.verdict?.verdict);
+    for (const [name, v] of Object.entries(bare.values))
+      expect([name, r.values[name]]).toEqual([name, v]);
+    expect(r.values.mc__id).toBe(0);
+    // The table gives the capacitance at V_DS = 0, and the width scales it.
+    const V_tail = r.values.V_tail;
+    const at = lookup(ekvTable(), { l: 1e-6, vgs: 0.9 - V_tail, vds: 0, vsb: V_tail }, ['cgg']);
+    expect(r.values.mc__cgg).toBeCloseTo((at.values.cgg * 10e-6) / ekvTable().meta.W!, 24);
+    expect(r.items!.filter((i) => i.path[0] === 'mc' && i.status === 'failed')).toEqual([]);
+  });
+
+  it('is the same capacitor where a simplification reads each other transistor at its V_GS', () => {
+    const { blocks } = run(withCapacitor({ region: 'none' }, ['no-channel-length-modulation']));
+    const read = (name: string) => blocks!.find((b) => b.name === name)!.simplification!.read;
+    expect(read('tail')).toMatchObject({ vds: 'own-gate' });
+    expect(read('mc')).toBeNull();
+  });
+
+  it('is refused where it requires a region, or states no width', () => {
+    const shorted = 'has its drain and its source on node tail, which shorts it.';
+    for (const givens of [
+      {},
+      { region: 'none', W: undefined, id: '1e-6' },
+    ] as Partial<SheetGivens>[]) {
+      const r = run(withCapacitor(givens));
+      expect(r.verdict?.verdict).toBe('undetermined');
+      const item = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
+      expect(describeItem(item, [], { list: r.items }).lines.join(' ')).toContain(shorted);
+    }
   });
 });
 
@@ -1069,8 +1273,7 @@ describe('edges the tests above leave open', () => {
     expect(levelEligibility(doc, '', 'I_bias - p__id*(1 + 0*p__vgs)').kind).toBe('refused');
   });
 
-  it('raises an imbalance of a few per cent: the threshold is 0.1 %', () => {
-    // Two n sinks on one unrecorded wire fed by a p source carrying 1.05 times their sum: 5 % left over.
+  it('names a stated current that is a few per cent off: the limit is 0.1 %', () => {
     const doc: SheetDoc = {
       title: 'five',
       polarity: 'n',
@@ -1102,13 +1305,26 @@ describe('edges the tests above leave open', () => {
       checks: [],
     };
     const r = runSheet(doc, t);
-    expect(r.nodes!.balance.find((b) => b.wire === 'o')!.residual).toBeCloseTo(
-      0.05 * idOf(r, ['a']),
-      15,
+    // The balance gives p the current of a, and the current that the sheet copies to p is compared.
+    expect(idOf(r, ['p'])).toBe(idOf(r, ['a']));
+    expect(wiring(r).map((w) => w.message)).toEqual([
+      'Transistor p states a drain current of 10.5\u00a0µA, and the other currents at node o give it 10\u00a0µA. The difference is 5%, and the limit is 0.1%. The sizes follow the nodes, not the stated current.',
+    ]);
+    // A current that gives no number is named, because it can't be compared.
+    const { blocks, ...rest } = doc;
+    const unread = runSheet(
+      {
+        ...rest,
+        blocks: blocks!.map((b) =>
+          b.name === 'p' ? { ...b, params: { ...b.params, I: 'ratio*a__id' } } : b,
+        ),
+      },
+      t,
     );
-    expect(
-      wiring(r).some((w) => w.message.startsWith('the currents at node o do not balance')),
-    ).toBe(true);
+    expect(idOf(unread, ['p'])).toBe(idOf(r, ['a']));
+    expect(wiring(unread).map((w) => w.message)).toEqual([
+      'The wiring check does not compare the current of transistor p, because its id gives no number. The sheet does not define ratio.',
+    ]);
   });
 
   it("reads a selector's value as the walk's own sheet was evaluated, through a parent's override", () => {
@@ -2336,21 +2552,6 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   });
 });
 
-/** The same design with its netlist taken away. The diode connections that the nodes state are first
- *  written on the devices, so each device still reads what its line states. */
-const unwired = (doc: SheetDoc): SheetDoc => {
-  const strip = (d: SheetDoc): SheetDoc => {
-    const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = d;
-    if (!rest.blocks) return rest;
-    const blocks = rest.blocks.map((b) => {
-      const { nodes: _bn, ports: _bp, ...kept } = b;
-      return kept.doc ? { ...kept, doc: strip(kept.doc) } : kept;
-    });
-    return { ...rest, blocks };
-  };
-  return { ...strip(asRead(doc)), nodes: 'none' };
-};
-
 describe('wiring changes no number', () => {
   /** Expects the same result, each number within 1e-9 of its value. */
   const same = (got: unknown, want: unknown, at: string): void => {
@@ -2363,12 +2564,16 @@ describe('wiring changes no number', () => {
     } else expect(got, at).toEqual(want);
   };
 
-  // A transistor of a wired sheet reads the voltages between its nodes, and one of a sheet with no
-  // netlist reads what its line states. The two agree, up to the rounding of a sum.
+  // A transistor of a wired sheet reads the voltages between its nodes and the balance of its currents,
+  // and one of a sheet with no netlist reads what its line states. Where a search makes the two agree,
+  // they differ by what its tolerance leaves, so the searches run to a tolerance below the comparison.
   it('gives every library sheet the same values and checks with its netlist as without it', () => {
+    const settings = { ...DEFAULT_SETTINGS, solveTolRel: 1e-11, solveSweeps: 20 };
     for (const { file, doc } of loadLibrary()) {
-      const wired = runSheet(doc, libraryTable, () => libraryTable, REFS);
-      const bare = runSheet(unwired(doc), libraryTable, () => libraryTable, REFS);
+      const run = (d: SheetDoc) =>
+        runSheet(d, libraryTable, () => libraryTable, REFS, { settings });
+      const wired = run(doc);
+      const bare = run(unwired(doc));
       same(wired.values, bare.values, file);
       same(wired.checks, bare.checks, file);
     }

@@ -1452,7 +1452,12 @@ validating the unresolved document alone cannot see the child and says nothing a
 - **The gate on the source node** holds vgs at 0 — a device that is off. It is a real constraint,
   not a missing one, and is warned about as an accidental short unless the placement says
   `"intent": "off"`.
-- **The drain on the source node** shorts the device and is refused.
+- **The drain on the source node** makes the device a capacitor from its gate to its other terminals.
+  Write `"region": "none"`, a `W`, a `vgs` and `"vds": "0"` in its givens. The drain current is zero
+  because of the connection, so the node currents and the proof of one operating point leave the device
+  out. The table gives its capacitances at `vds` = 0, at the `vgs` and `vsb` of its nodes. A declared
+  simplification does not change how it is read. Without these givens, the connection is a short, and it
+  is refused.
 - **A node joins two terminals or more**, or has an imposed voltage in `levels`, or is a port. A node one terminal
   names is refused: a misspelt name is the usual cause.
 - **A node only gates touch** draws no current and nothing on the sheet sets its voltage — the check
@@ -1516,10 +1521,15 @@ statements in this order, which is the order that a designer uses:
 
 1. ground;
 2. an imposed voltage, or a voltage source;
-3. a statement that puts the node at the value of one parameter, such as `V_tail`;
-4. the gate-source voltage that the sizing gives a device, which puts its source below or above its gate;
-5. any other voltage that the givens state;
-6. a body at the voltage of its source, where the givens state no `vsb`.
+3. Kirchhoff's current law, which [gives a current](#how-a-device-gets-its-current), and Ohm's law, which
+   then gives the node at the other end of a resistor;
+4. a statement that puts the node at the value of one parameter, such as `V_tail`, where no other node is
+   at that parameter;
+5. the gate-source voltage that the sizing gives a device, which puts its source below or above its gate;
+6. a current that the givens state from values of the sheet;
+7. a current that the givens copy from another device;
+8. any other voltage that the givens state;
+9. a body at the voltage of its source, where the givens state no `vsb`.
 
 Within one step, the engine first takes the statement that reads the fewest quantities. The next rule is
 the fewest statements between the node and the imposed one. The names of the nodes and the devices
@@ -1538,6 +1548,36 @@ which way its voltages run, such as a p-channel device on a table with `vgs` of 
 a device of a netlist that validation refuses. On the simplified circuit, a `vds` that a
 [declared simplification](#a-declared-simplification-simplifications) types replaces the difference of
 the nodes.
+
+### How a device gets its current
+
+The currents into a node add up to zero. Where all currents of a node but one are known, Kirchhoff's
+current law gives the last one. The engine uses it for the drain current of each device and for the
+current of each resistor, and it reads the netlist for this. It uses the law at each node that no source
+holds. An imposed voltage holds its node, because the ideal source there takes any current. At a port
+where the devices of the sheet can't both bring and take current, a circuit outside the sheet does, so
+the law gives nothing there. A voltage source carries what its two nodes need, so these two nodes balance
+together.
+
+The `id` in the givens gives a current only where the law does not. Where the law does, the device
+carries the current from the law, and the wiring check compares the `id` with it once. For example, a load states `"id": "1.05*in__id"` and shares its
+drain node with `in` alone. The load carries the current of `in`, and a warning gives both currents and
+the difference of 5 %.
+
+All currents come before the typed voltages in the order of the statements, so a resistor in series with
+a device has its voltage drop. For example, you put 1 kΩ between the output and the drain of `in`, and its
+`vds` still reads `V_out - V_tail`. The device then sits below the output by the drop. The wiring check
+compares the `vds` with that voltage. Sometimes the sheet puts both ends of a resistor at one voltage. The
+resistor then gets its current from the law, and the wiring check names it with its voltage drop.
+
+Sometimes only such an `id` reads a solved parameter, and the relation of the parameter states the
+balance of a node once more. The relation then holds at every value of the parameter, so there is nothing
+to search. The engine calculates the parameter from the `id`, after the current of the device. In the beta multiplier, `m1` states
+`mpd__id*(1 + mir_err)`. The gate node gives `m1` the current of the mirror output `mpm`, so `mir_err` is
+the error of that current against `mpd__id`.
+
+A device that is placed several times has one current. The tail node of a matched pair then gives each
+half its share.
 
 ### What the check reports
 
@@ -1562,12 +1602,18 @@ a value that would make a loop close.
 - **Currents.** At every node a drain or source terminal sits on, the check sums the currents
   flowing into the node — an n device draws its current in at the drain and returns it at the
   source, a p device the other way, and a resistor or source as below — and reports the signed
-  sum. One terminal alone on a node is its whole current: a device whose current has nowhere to go.
-  At a node nothing holds, a sum past 0.1 % of the largest current there (the current-balance
-  tolerance; below it is what a read between table points cannot resolve) is raised: a
-  current with nowhere to go, or one current given to two
-  devices, as when one drawn input transistor carries half a tail current whose other half no device
-  draws. At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
+  sum. At a node nothing holds, a sum past 0.1 % of the largest current there (the current-balance
+  tolerance; below it is what a read between table points cannot resolve) is raised.
+- **Stated currents.** Where the givens state an `id` that [Kirchhoff's current law gives
+  already](#how-a-device-gets-its-current), the check compares the two. The warning names the device and
+  the node, and it gives both currents. The limit is the current-balance tolerance, as a fraction of the
+  current from the law. For example, a sheet draws one input transistor of a pair, and its `id` states half
+  the tail current. The law gives it the whole tail current, because no device draws the other half.
+- **A current with nowhere to go.** Sometimes all currents at a node nothing holds flow into it, or all
+  flow out of it. No value can balance such a node, so this is an error and the verdict is undetermined.
+  The result names the node and its devices. An example is an OTA with the drain of one input transistor
+  on the wrong node. Nodes that a resistor or a voltage source joins count as one node here.
+- **Currents at an imposed voltage.** At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
   and leave — an output the application holds — a sum past 0.1 % is raised as "an ideal source
   supplies X A": the devices do not agree on the current there, and holding the node hides it.
   Where every current flows the same way — a supply rail, ground — the sum is the supply current,
@@ -1603,7 +1649,7 @@ failing loop, the warning gives both voltages that the loop states, the statemen
 read along, the difference and the limit. Voltages and currents are quoted with an SI prefix (`397.4 mV`, `10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
 is not the circuit is the author's to say. The problems with the netlist itself — a misspelt node,
 a short, a node voltage that may not be imposed, a flag the nodes contradict, a selector the table
-contradicts — are errors.
+contradicts, a current with nowhere to go — are errors.
 
 The result carries the check as `nodes`: `state` (`checked-clean`, `checked-with-findings`,
 `not-applicable` for `"nodes": "none"`, or `not-evaluated`, below), every derived node voltage with
@@ -1654,7 +1700,7 @@ How each kind is counted:
 |-|-|
 | `I` | an ideal current source: its value, signed by the convention above — taken out of the `from` node's sum and added to the `to` node's |
 | `V` | a relation like a placement's, V(from) − V(to) = value, in the loops; a loop through it that does not close is reported like any other. Its current is whatever the circuit needs, so the sums at its two nodes are what it supplies: reported, and never raised as an imbalance |
-| `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. In series with a capacitor, it carries no current and its two ends have one voltage. R > 0 |
+| `R` | its current flows from `from` to `to`. Where [Kirchhoff's current law](#how-a-device-gets-its-current) gives the current, Ohm's law gives the voltage of one end from the other. Elsewhere the current is (V(from) − V(to)) / R, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. In series with a capacitor, it carries no current and its two ends have one voltage. R > 0 |
 | `C` | nothing at DC. C ≥ 0 |
 
 The value of a resistor or a source, written as an expression, may read params classed `independent`
@@ -1951,7 +1997,7 @@ sheet panel marks its header whenever any differs from its default.
 | `solveSweeps` | `20` | `1`–`40` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
 | `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner where the relation changes sign, usually after one or two halvings. Otherwise it stops once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
-| `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
+| `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. A stated `id` may differ from the current that Kirchhoff's current law gives by the same fraction. |
 | `closureTol` | `0.01` V | `0`–`1` V | How far apart two statements of one voltage may be — around a loop, or between two placements of one sizing — before the wiring check says they disagree. |
 | `nearMiss` | `0.05` | `0`–`1` | The relative margin below which a passing check reads `amber`. |
 
@@ -2396,6 +2442,16 @@ fixed gm/ID along one moving bias axis; the stored drain current of a device siz
 a current, or from a gate voltage). The search must also be of the unknown alone, and every other
 unknown the relation reads must itself be shown to have only one root over the range its wiring
 allows. Then the outcome is "no solution (proved)". Where any of these fails, the result names the first that failed.
+
+In a corner check every width is fixed, so the engine shows this from the whole circuit instead.
+Suppose that the relation is off by the same amount at two values of the unknown. The circuit then has
+two different sets of node voltages that satisfy the same statements. Between the two sets, each drain
+current moves with `vgs`, `vds` and `vsb` by the slopes of its table, and the changes at each node
+still add up to zero. The signs of the slopes and the wiring can rule this out, whatever the values of the
+slopes are. The relation then only rises or only falls. The engine checks in the table of each device
+that its current rises with `vgs` and `vds` and falls with `vsb`. An unknown that the relation reads
+from an earlier search has a tolerance, so the relation must keep its sign across that tolerance too.
+
 A range of the author's own may simply be in the wrong place, and a set's member that
 found nothing did so where the other members happened to stand, so neither says anything about the
 design either. A search with an end that read a device beyond its table, or had a device refused,
@@ -2505,7 +2561,7 @@ A sign change of the outer relation, with the inner member found at both ends, s
 exists. The same sign at both ends proves that the pair has no solution only where the engine
 shows, from the four corners of the two physical ranges, that the outer relation moves one way
 with the inner member solved. That needs a physical range for both members, so a pair whose inner
-member is a ratio or a current is never proved. Where the inner search finds nothing at a trial
+member is a ratio or a current is never proved. In a corner check, no pair is proved. Where the inner search finds nothing at a trial
 value, the outer relation gives no number there, and the finding names that value and the inner
 search's cause. That is never read as no solution.
 

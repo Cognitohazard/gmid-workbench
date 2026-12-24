@@ -768,7 +768,8 @@ export interface SheetBlock {
  * Two wires being the same name is a statement about the circuit with consequences: `g == d` is
  * a diode connection, which reads the device's table along its vds = vgs diagonal exactly as
  * `diode: true` does; `g == s` is the real constraint vgs = 0, which `intent: "off"` declares
- * deliberate (it silences only the accidental-short warning); `d == s` is refused.
+ * deliberate (it silences only the accidental-short warning); `d == s` makes the device a capacitor
+ * where its givens state `region: "none"`, a width and a gate voltage, and is refused elsewhere.
  */
 export interface DeviceNodes {
   d: string;

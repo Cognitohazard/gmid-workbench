@@ -47,7 +47,7 @@ import {
 import type { Asked, Circuit } from './circuit';
 import {
   Report,
-  unreadAt,
+  stoppedBy,
   valueText,
   type Failed,
   type PairNames,
@@ -85,6 +85,8 @@ import {
   type LinedSheet,
   type SolvedStatement,
 } from './lines';
+import { oneWayOf } from './driven';
+import type { OnePoint } from './onepoint';
 import { readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
 
 /** What a caller asks of the solve of a sheet. */
@@ -448,7 +450,7 @@ function walkBetween(
 /**
  * Whether a search that found no crossing, both ends read, proves there is no solution: its
  * relation's direction (proof.ts) where the conditions before it hold, or the first that does not.
- * In order: not a hold; the stretch the whole range the wiring allows; the unknown searched alone;
+ * In order: the stretch the whole range the wiring allows; the unknown searched alone;
  * the relation shown to move one way, every device it reads inside its table; and every param of
  * the node it reads that was found before it shown to have only one root, by the same test over its
  * own search. The verdict is noSolutionCause's.
@@ -459,7 +461,6 @@ function proofOf(
   also: readonly Unknown[],
   stage: SearchData['stage'],
 ): ProofDirection {
-  if (u.fromHold) return { shown: false, reason: { kind: 'hold' } };
   // What a block's relation reads of its parent can be another value the solve finds: nothing here
   // shows that those have one root, so nothing is proved below the top.
   if (u.path !== '') return { shown: false, reason: { kind: 'block' } };
@@ -472,16 +473,19 @@ function proofOf(
     };
   const rec = ctx.searchedEnds?.get(u.p.name);
   if (!rec) return { shown: false, reason: { kind: 'no-record' } };
+  if (ctx.run.options.cornerCheck) return aboutFull(ctx, sizedProofOf(ctx, u, rec));
   const { direction, earlier } = walkedRelation(ctx, rec);
   if (!direction.shown) return direction;
   const blocked = earlier.find((name) => !oneRoot(ctx, name, new Set([u.p.name])));
   if (blocked !== undefined) return { shown: false, reason: { kind: 'earlier', name: blocked } };
   const across = acrossBrackets(ctx, u, rec, direction, earlier);
-  if (!across.shown) return across;
-  // A sheet that declares a simplification is also solved on its simplified circuit: a proof made
-  // here, on the full circuit, says which circuit it is about.
-  return besideSimplified(ctx.run) ? { ...across, fullCircuit: true } : across;
+  return aboutFull(ctx, across);
 }
+
+/** A proof that says which circuit it is about, where a sheet that declares a simplification is also
+ *  solved on its simplified circuit. */
+const aboutFull = ({ run }: SolveContext, proof: ProofDirection): ProofDirection =>
+  proof.shown && besideSimplified(run) ? { ...proof, fullCircuit: true } : proof;
 
 /** Whether a run is of the full circuit of a sheet that is solved on its simplified circuit too. */
 const besideSimplified = ({ asked }: Run): boolean =>
@@ -511,12 +515,12 @@ const LANDED_MAX = 3;
 function landedBrackets(
   ctx: SolveContext,
   names: readonly string[],
+  readsOthers = (rec: SearchedEnds): boolean => walkedRelation(ctx, rec).earlier.length > 0,
 ): { name: string; at: Bracket }[] | ProofDirection {
   const out: { name: string; at: Bracket }[] = [];
   for (const name of names) {
     const rec = ctx.searchedEnds?.get(name);
-    if (!ctx.brackets?.has(name) || !rec || walkedRelation(ctx, rec).earlier.length)
-      return notLanded(name, 'chain');
+    if (!ctx.brackets?.has(name) || !rec || readsOthers(rec)) return notLanded(name, 'chain');
     const at = ctx.brackets.get(name);
     if (!at) return notLanded(name, 'end');
     if (at[0] !== at[1]) out.push({ name, at });
@@ -604,14 +608,54 @@ function acrossBrackets(
   return notLanded(first, 'walk', why);
 }
 
+/**
+ * The proof of a single search at fixed sizes: the circuit shows that its relation only rises or only
+ * falls (oneWayOf), so the same sign at both ends leaves no root between them.
+ *
+ * The search read each value of an earlier search where that search landed, which is off its exact root
+ * by up to the tolerance. The relation moves one way with each of them too. Its least and greatest
+ * values over their brackets are then at the corners, and the sign must be the same at each corner.
+ */
+function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): ProofDirection {
+  const notShown = (one: OnePoint): ProofReason | undefined =>
+    one.shown ? undefined : { kind: 'circuit', why: one.reason };
+  const relation = oneWayOf(ctx.run.circuit, `p:${u.id}`);
+  const { earlier, across } = relation;
+  if (!across.shown) return { shown: false, reason: { kind: 'circuit', why: across.reason } };
+  const names = earlier.map((id) => id.slice('p:'.length));
+  const members = landedBrackets(
+    ctx,
+    names,
+    (rec) => oneWayOf(ctx.run.circuit, `p:${rec.u.id}`).earlier.length > 0,
+  );
+  if (!Array.isArray(members)) return members;
+  if (members.length > LANDED_MAX) return notLanded(members[0].name, 'many');
+  for (const { name } of members) {
+    const why = notShown(relation.with(`p:${name}`));
+    if (why) return notLanded(name, 'walk', why);
+  }
+  const sign = Math.sign(lo.g as number);
+  for (let k = 0; members.length > 0 && k < 1 << (members.length + 1); k++) {
+    const at: Record<string, number> = { ...ctx.at, [u.id]: k & 1 ? hi.x : lo.x };
+    members.forEach((m, i) => (at[m.name] = m.at[(k >> (i + 1)) & 1]));
+    const pass = proofRead(ctx, at);
+    const [{ name }] = members;
+    if (typeof pass === 'string') return notLanded(name, pass);
+    const g = relationAt(pass, u);
+    if (g === undefined) return notLanded(name, 'corner');
+    if (Math.sign(g) !== sign) return notLanded(name, 'tolerance');
+  }
+  const way = (hi.g as number) > (lo.g as number) ? 'rising' : 'falling';
+  return { shown: true, way, strict: true, checks: across.checks };
+}
+
 /** Whether a param of the node, found before the search that reads it, is shown to have only one
  *  root: its own search covered the whole range its wiring allows, read both ends, was alone, and
  *  its relation moves strictly one way there, every param it reads in turn shown the same. */
 function oneRoot(ctx: SolveContext, name: string, seen: Set<string>): boolean {
   if (seen.has(name)) return false;
   const rec = ctx.searchedEnds?.get(name);
-  if (!rec || !rec.endsRead || !rec.alone || rec.u.fromHold || rec.u.range.from !== 'wiring')
-    return false;
+  if (!rec || !rec.endsRead || !rec.alone || rec.u.range.from !== 'wiring') return false;
   if (stageOf({ ...rec.u, lo: rec.lo.x, hi: rec.hi.x }) !== 'physical') return false;
   const { direction, earlier } = walkedRelation(ctx, rec);
   if (!direction.shown || !direction.strict) return false;
@@ -644,7 +688,7 @@ function nestedProofOf(
     shown: false,
     reason: { kind: 'nested', inner: inner.p.name, step, ...(why ? { why } : {}) },
   });
-  if (u.fromHold || inner.fromHold) return { shown: false, reason: { kind: 'hold' } };
+  if (ctx.run.options.cornerCheck) return { shown: false, reason: { kind: 'circuit' } };
   if (u.path !== '' || inner.path !== '') return { shown: false, reason: { kind: 'block' } };
   if (stage !== 'physical' || u.range.from !== 'wiring')
     return { shown: false, reason: { kind: 'range' } };
@@ -2094,28 +2138,22 @@ function refuseOutside(ctx: SolveContext, solving: OpenSheet): void {
  * count, and the params that wait on one of them.
  */
 function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefined {
-  const { gates, options, circuit } = ctx.run;
+  const { options, circuit } = ctx.run;
   const { graph, levels } = circuit;
   const relations = relationsOf(graph);
   const own = `p:${id}`;
   const seen = new Set([own]);
+  /** Whether it is a block that is not evaluated, or a transistor with no table or beyond its table. */
+  const isBlock = ({ level, name }: Origin): boolean =>
+    !levels.has(level) ||
+    (name === OWN_DEVICE && (!levels.get(level)?.table || ctx.beyond.has(level)));
   const read = (x: StructureRelation): Origin | undefined => {
     for (const v of x.reads) {
       if (seen.has(v)) continue;
       seen.add(v);
-      const name = v.slice('p:'.length);
-      const level =
-        v.startsWith('p:') || v.startsWith('e:') || v.startsWith('d:') ? sheetOf(name) : '';
-      if (!levels.has(level)) return unreadAt(levels, level);
-      if (v.startsWith('p:')) {
-        if (isImposed(options.imposed, name)) continue;
-        const from = ctx.unfound.get(name);
-        if (from && (!blocks || !levels.has(from.level) || from.name === OWN_DEVICE)) return from;
-      }
-      if (v.startsWith('d:') && (!levels.get(level)?.table || ctx.beyond.has(level)))
-        return { level, name: OWN_DEVICE };
-      const gate = blocks ? undefined : gates.withheld.get(v);
-      if (gate) return gate;
+      if (v.startsWith('p:') && isImposed(options.imposed, v.slice('p:'.length))) continue;
+      const stop = stoppedBy(v, circuit, ctx);
+      if (stop && (!blocks || isBlock(stop))) return stop;
       const by = relations.get(v);
       const from = by && by.determines !== null ? read(by) : undefined;
       if (from) return from;

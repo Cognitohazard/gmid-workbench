@@ -27,6 +27,7 @@ import {
 } from './tablecheck';
 import { CONSTANTS } from '../constants';
 import type { DeviceTable } from '../types';
+import type { OnePointReason } from './onepoint';
 import { DEVICE_NAMES, isConstantName, sheetScalars, type SizingReport } from './types';
 import type { TransistorLine } from './lines';
 import { type StructureRelation, type StructureUnknown } from './structure';
@@ -36,8 +37,9 @@ import { type StructureRelation, type StructureUnknown } from './structure';
 export type ProofReason =
   | ExpressionReason
   | TableReason
-  /** The search is of a hold: a sized design is not checked. */
-  | { readonly kind: 'hold' }
+  /** At fixed sizes, the circuit isn't shown to move one way with the unknown (oneWayOf). A pair is
+   *  not checked there, so it has no `why`. */
+  | { readonly kind: 'circuit'; readonly why?: OnePointReason }
   /** The stretch searched is not the whole range the wiring allows. */
   | { readonly kind: 'range' }
   /** The unknown is settled together with others by repetition. */
@@ -294,7 +296,10 @@ export function walkRelation(inp: WalkInput): WalkResult {
     ): InputMotion<ProofReason> => {
       const values = level.sizing.map((s, i) => (s?.ok ? (read(s, i) ?? NaN) : NaN));
       return {
-        dir: settled(walk(`d:${P}${k}`), values, `${P}${k}`),
+        // Read where a rule asks for it: a V_GS from gm/ID doesn't depend on the current.
+        get dir() {
+          return settled(walk(`d:${P}${k}`), values, `${P}${k}`);
+        },
         ends: [values[0], values[1]],
       };
     };

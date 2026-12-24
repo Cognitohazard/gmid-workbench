@@ -249,7 +249,8 @@ describe('a line with two placements', () => {
     expect(atTail(res)?.branches.map((b) => b.terminal)).toEqual(['in[0].s', 'in[1].s', 'tail.d']);
     expect(atTail(res)?.residual).toBeCloseTo(0, 15);
 
-    // At the whole tail current in each, the node carries one tail current too many.
+    // The balance of the node gives each half its current. Where the line states the whole tail
+    // current, that is twice as much, and the check says so.
     const twice: SheetDoc = {
       ...doc,
       blocks: doc.blocks?.map((b) =>
@@ -257,7 +258,12 @@ describe('a line with two placements', () => {
       ),
     };
     const off = runSheet(twice, table, undefined, REFS);
-    expect(atTail(off)?.residual).toBeCloseTo(off.values.tail__id as number, 15);
+    expect(off.values.in__id).toBe(res.values.in__id);
+    expect(off.warnings.map((w) => w.message)).toContainEqual(
+      expect.stringMatching(
+        /^Transistor in states a drain current of .+, and the other currents at node tail give it .+\. The difference is 100%/,
+      ),
+    );
   });
 });
 

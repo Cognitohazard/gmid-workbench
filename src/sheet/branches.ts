@@ -29,11 +29,12 @@ export interface Branch<P extends SeriesPart = SeriesPart> {
 export type CurrentPart = SeriesPart &
   ({ readonly device: FlatDevice; readonly on: DeviceNodes } | { readonly element: FlatElement });
 
-/** Every part of a flat circuit that carries direct current. */
+/** Every part of a flat circuit that carries direct current. A transistor that is a capacitor is among
+ *  them, with both its ends on one node. */
 export function currentParts(flat: FlatCircuit): CurrentPart[] {
   const ends = new Map<DeviceNodes | FlatElement, { upper?: string; lower?: string }>();
   const out: CurrentPart[] = [];
-  for (const [node, currents] of currentsAt(flat))
+  for (const [node, currents] of currentsAt(flat, () => true))
     for (const c of currents) {
       const own = 'device' in c ? c.on : c.element;
       const at = ends.get(own) ?? {};

@@ -854,7 +854,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
         // current is different there. `vds` counts here: a drain move is exactly how a tail's
         // current follows the tail node.
         const point = Object.keys(states).filter((k) => k !== 'W' && k !== 'L' && keyMoved(k));
-        if (states.id === undefined && point.length && !geometry.length)
+        if (states.id === undefined && point.length && !geometry.length && !lv.line.capacitor)
           out.push(readCurrentMoves(point));
       } else if (held.levels.get(path)?.line?.states.id === undefined) {
         // Held on its gate voltage because a hold balances its current (cornerCheckDoc): its

@@ -645,10 +645,14 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     expect(relErr(res.values.out_share - 0.5, rest.share - 0.5)).toBeLessThan(1e-2);
     expect(relErr(res.values.in__id, iOut)).toBeLessThan(1e-3);
     expect(relErr(res.values.inr__id, iDiode)).toBeLessThan(1e-3);
-    // Each cascode carries the current of the pair transistor under it, and the diode side's
-    // mirror device the diode side's, handed on to the last bit.
-    for (const name of ['casc_n', 'casc_p'])
-      expect([name, block(res, name).id]).toEqual([name, block(res, 'in').id]);
+    // Each cascode carries the current of the transistor at its source: the NMOS cascode that of the
+    // pair, and the PMOS cascode that of the mirror. The mirror device of the diode side carries the
+    // current of that side. The balance of a node hands each on to the last bit.
+    for (const [name, from] of [
+      ['casc_n', 'in'],
+      ['casc_p', 'mir'],
+    ])
+      expect([name, block(res, name).id]).toEqual([name, block(res, from).id]);
     for (const name of ['casc_nr', 'casc_pr', 'mirr'])
       expect([name, block(res, name).id]).toEqual([name, block(res, 'inr').id]);
   });
@@ -1097,8 +1101,9 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(relErr(block(res, 'pcs_r').vgs, block(res, 'pcs').vgs)).toBeLessThan(1e-12);
     expect(relErr(block(res, 'pcs_r').id, rest.iPr)).toBeLessThan(1e-3);
     const diodeFold = block(res, 'pcs_r').id - res.values.inr__id;
-    for (const name of ['nmir_r', 'ncasc_r', 'pcasc_r'])
-      expect([name, block(res, name).id]).toEqual([name, diodeFold]);
+    expect(relErr(block(res, 'nmir_r').id, diodeFold)).toBeLessThan(1e-15);
+    for (const name of ['ncasc_r', 'pcasc_r'])
+      expect([name, block(res, name).id]).toEqual([name, block(res, 'nmir_r').id]);
     // The fold current is written once, into the mirror's diode side; the two cascodes in series
     // with it read that device's current rather than restating the subtraction.
     const params = (name: string) => doc.blocks!.find((u) => u.name === name)!.params!;
