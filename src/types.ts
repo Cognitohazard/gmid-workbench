@@ -246,6 +246,7 @@ export type NetlistProblem =
   | 'level-refused'
   | 'level-gate'
   | 'one-way'
+  | 'unbalanced'
   | 'other';
 
 /** What one finding of the netlist check is about (FindingAbout `netlist`). */

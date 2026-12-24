@@ -18,8 +18,8 @@ import {
   conditionText,
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
-import { strides } from '../grid';
-import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
+import { flatIndex, interp1, strides } from '../grid';
+import { UNIT_SPACE, andList, formatQuantity, withMinus } from '../units';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
 import {
   DERIVED_FORMS,
@@ -61,6 +61,17 @@ const GM_ID_UNIT_ERROR = 45;
  *  other reading on a table whose temperature was assumed: a gm/ID that would need a colder one
  *  to be physical is a unit error whatever the temperature. Well below any qualification range. */
 const COLDEST_PLAUSIBLE_C = -200;
+
+/** How far gm/ID may lie below the smooth curve around it, relative to gm/ID, before QA says so
+ *  (rule `gm-id-dent`). The largest dent on the generated gf180mcu tables is 0.1 %. On the sky130
+ *  tables it is 2.6 % for the 5 V nfet and 11 % for the 1.8 V pfet, whose model has a hump in
+ *  moderate inversion that measured transistors do not show. */
+const DENT_WARN = 0.03;
+
+/** The part of the curve that is searched for a dent: ID·L/W above this [A], because leakage sets
+ *  the current below it, and gm/ID above this [S/A], because few devices are sized for less. */
+const DENT_MIN_CURRENT = 1e-9;
+const DENT_MIN_GM_ID = 4;
 
 /** Per-step vgs spacing above this (in volts) is coarse enough to warn. */
 const VGS_STEP_WARN = 0.01; // 10 mV
@@ -227,34 +238,56 @@ function countWhere(col: ArrayLike<number>, pred: (x: number) => boolean): numbe
   return n;
 }
 
+/** Whether `x` beats `y` as the value to read on an axis. */
+type Better = (x: number, y: number) => boolean;
+
+/** The body bias to read a table at: the source at the body, or as near to it as the table has. */
+const nearerZero: Better = (x, y) => Math.abs(x) < Math.abs(y);
+
+/** The index on each axis of the stored value that beats every other one, and 0 on an axis that
+ *  `better` does not name. */
+function preferred(grid: Grid, better: Readonly<Record<string, Better>>): number[] {
+  return grid.axes.map(({ name, values }) => {
+    const beats = better[name];
+    let best = 0;
+    if (beats) for (let i = 1; i < values.length; i++) if (beats(values[i], values[best])) best = i;
+    return best;
+  });
+}
+
+/** Which way along vds the device saturates: 1 toward positive values, −1 toward negative ones (a
+ *  signed p-channel export). On an axis that crosses zero only the declared polarity tells, so the
+ *  answer is undefined where the table declares none. */
+function saturationSense(vds: Axis, polarity: Polarity | undefined): 1 | -1 | undefined {
+  const first = vds.values[0];
+  const last = vds.values[vds.values.length - 1];
+  if (first < 0 && last > 0) return polarity && (polarity.device === 'p' ? -1 : 1);
+  return last <= 0 ? -1 : 1;
+}
+
+/** Why a check that needs the direction of saturation did not run (see saturationSense). */
+const noSense = ({ values }: Axis): string =>
+  `vds runs from ${values[0]}${UNIT_SPACE}V to ${values[values.length - 1]}${UNIT_SPACE}V, through ` +
+  `zero, and the table declares no polarity, so the direction in which the device saturates is ` +
+  `not known`;
+
 /** A table's full-drive point: the shortest length, the largest gate-source and drain-source
  *  voltages in magnitude (a signed PMOS export sweeps them negative), and the source at the body
  *  (the vsb nearest 0). Any other axis is read at its first value. The flat index, and the point
  *  in words; undefined for a grid with no vgs axis. */
 function fullDrive(grid: Grid): { at: number; where: string } | undefined {
   if (!grid.axes.some((a) => a.name === 'vgs')) return undefined;
-  const st = strides(grid.shape);
-  let at = 0;
-  const where: string[] = [];
-  grid.axes.forEach((a, d) => {
-    const v = a.values;
-    // Whether value `x` drives harder than the best so far, chosen once for the axis: the shortest
-    // length, the largest gate and drain voltage, the body bias nearest 0, and the first node of
-    // any other axis.
-    const better: ((x: number, y: number) => boolean) | undefined =
-      a.name === 'l'
-        ? (x, y) => x < y
-        : a.name === 'vgs' || a.name === 'vds'
-          ? (x, y) => Math.abs(x) > Math.abs(y)
-          : a.name === 'vsb'
-            ? (x, y) => Math.abs(x) < Math.abs(y)
-            : undefined;
-    let best = 0;
-    if (better) for (let i = 1; i < v.length; i++) if (better(v[i], v[best])) best = i;
-    at += best * st[d];
-    where.push(`${a.name} = ${v[best]}`);
+  const harder = (x: number, y: number): boolean => Math.abs(x) > Math.abs(y);
+  const at = preferred(grid, {
+    l: (x, y) => x < y,
+    vgs: harder,
+    vds: harder,
+    vsb: nearerZero,
   });
-  return { at, where: where.join(', ') };
+  return {
+    at: flatIndex(grid.shape, at),
+    where: grid.axes.map((a, d) => `${a.name} = ${a.values[at[d]]}`).join(', '),
+  };
 }
 
 /**
@@ -373,6 +406,9 @@ export function validate(table: DeviceTable): QAWarning[] {
     }
   }
 
+  // --- gm/ID against current: it bends only one way in a real transistor ---
+  out.push(...gmIdDent(table));
+
   // --- gds along vds: it falls in a real transistor ---
   // Walk gds along vds within each L-slice, in order of increasing |vds|: ascending on a
   // non-negative axis, descending on a non-positive one (a signed PMOS export, whose vds runs from
@@ -394,21 +430,11 @@ export function validate(table: DeviceTable): QAWarning[] {
   else if (vdsAxis.values.length < 2)
     out.push(notChecked(GDS_FALLS, 'vds', 'the table holds vds at a single value'));
   else {
-    const first = vdsAxis.values[0];
-    const last = vdsAxis.values[vdsAxis.values.length - 1];
-    const declared = table.meta.polarity?.device;
+    const sense = saturationSense(vdsAxis, table.meta.polarity);
     // Axes are ascending, so walking toward larger |vds| (or toward a p-channel device's
     // negative vds) runs back to front.
-    const descending = first < 0 && last > 0 ? declared === 'p' : last <= 0;
-    if (first < 0 && last > 0 && !declared)
-      out.push(
-        notChecked(
-          GDS_FALLS,
-          'vds',
-          `vds runs from ${first}${UNIT_SPACE}V to ${last}${UNIT_SPACE}V, through zero, and the table declares no ` +
-            `polarity, so the direction in which the device saturates is not known`,
-        ),
-      );
+    const descending = sense === -1;
+    if (sense === undefined) out.push(notChecked(GDS_FALLS, 'vds', noSense(vdsAxis)));
     else
       forEachLSlice(grid, (lIndex, lValue) => {
         const sl = sliceIndices(grid, lIndex, 'vds');
@@ -820,6 +846,141 @@ export function validate(table: DeviceTable): QAWarning[] {
     ...smallestWidth(table),
     ...idSign(table),
   );
+  return out;
+}
+
+/**
+ * How far each point lies below the upper concave envelope of all of them, for `x` in ascending
+ * order. The envelope is the lowest curve above the points that bends only downward, so a point of
+ * a curve that bends only downward lies on it, at 0.
+ */
+function belowEnvelope(x: readonly number[], y: readonly number[]): number[] {
+  const top: number[] = [];
+  for (let i = 0; i < x.length; i++) {
+    for (; top.length > 1; top.pop()) {
+      const [a, b] = top.slice(-2);
+      if ((y[b] - y[a]) * (x[i] - x[a]) > (y[i] - y[a]) * (x[b] - x[a])) break;
+    }
+    top.push(i);
+  }
+  const topX = top.map((i) => x[i]);
+  const topY = top.map((i) => y[i]);
+  return y.map((v, i) => interp1(topX, topY, x[i]) - v);
+}
+
+/** The lengths at `indices` of an axis, ascending, as a sentence lists them. Neighbours on the axis
+ *  read as one range: `180 nm and 400 nm to 2 µm`. */
+function lengthRuns(values: Float64Array, indices: readonly number[]): string {
+  const runs: [number, number][] = [];
+  for (const i of indices) {
+    const run = runs.at(-1);
+    if (run?.[1] === i - 1) run[1] = i;
+    else runs.push([i, i]);
+  }
+  const text = (i: number): string => formatQuantity(values[i], 'm');
+  return andList(runs.map(([a, b]) => (a === b ? text(a) : `${text(a)} to ${text(b)}`)));
+}
+
+/**
+ * A dent in gm/ID that a real transistor does not have, one finding for the table. Against the
+ * drain current, both on log scales, gm/ID bends only downward: it is level in weak inversion and
+ * falls ever more steeply from there. A device model that is wrong in moderate inversion can put a
+ * dent in that curve. The dent is how far gm/ID lies below the upper concave envelope of its own
+ * points. It is read at each length, at the middle drain voltage and with the source at the body,
+ * from stored values only. How deep the dent is does not tell how wrong the model is.
+ */
+function gmIdDent(table: DeviceTable): QAWarning[] {
+  const { grid, meta } = table;
+  const { W } = meta;
+  const gm = grid.quantities.get('gm');
+  const id = grid.quantities.get('id');
+  const li = axisIndex(grid, 'l');
+  const gi = axisIndex(grid, 'vgs');
+  if (!gm || !id || gi < 0) return [];
+
+  const DENT = 'whether gm/ID has a dent that a real transistor does not have';
+  if (li < 0) return [notChecked(DENT, 'l', 'the table has no length column')];
+  if (W === undefined)
+    return [notChecked(DENT, 'W', 'the table does not give the width of the simulated device')];
+  const vds = grid.axes.find((a) => a.name === 'vds');
+  const sense = vds ? saturationSense(vds, meta.polarity) : 1;
+  if (vds && sense === undefined) return [notChecked(DENT, 'vds', noSense(vds))];
+
+  // The middle drain voltage is the first stored one from half of the largest up. It is compared by
+  // magnitude, so a signed export is read at the same point as an unsigned one.
+  const drain = (v: number): number => v * (sense ?? 1);
+  const half = vds ? Math.max(...Array.from(vds.values, drain)) / 2 : 0;
+  const at = preferred(grid, {
+    vds: (x, y) => drain(x) >= half && (drain(y) < half || drain(x) < drain(y)),
+    vsb: nearerZero,
+  });
+
+  const lengths = grid.axes[li].values;
+  const step = strides(grid.shape)[gi];
+  const dented: number[] = [];
+  const unread: number[] = [];
+  let deepest = 0;
+  let lowest = Infinity;
+  let highest = 0;
+  lengths.forEach((L, i) => {
+    at[li] = i;
+    const start = flatIndex(grid.shape, at);
+    const current = (j: number): number => Math.abs(id[start + j * step]);
+    // The sweep between its smallest and its largest current. Past the smallest one, leakage from
+    // the gate to the drain raises the current again, and gm is no longer that of the channel.
+    let off = 0;
+    let on = 0;
+    for (let j = 1; j < grid.shape[gi]; j++) {
+      if (current(j) < current(off)) off = j;
+      if (current(j) > current(on)) on = j;
+    }
+    const curve: { current: number; gmId: number }[] = [];
+    for (let j = Math.min(off, on); j <= Math.max(off, on); j++) {
+      const gmId = Math.abs(gm[start + j * step]) / current(j);
+      if ((current(j) * L) / W > DENT_MIN_CURRENT && gmId > DENT_MIN_GM_ID)
+        curve.push({ current: current(j), gmId });
+    }
+    // Two points or fewer have no point between them that could lie below the others.
+    if (curve.length < 3) {
+      unread.push(i);
+      return;
+    }
+    curve.sort((a, b) => a.current - b.current);
+    const below = belowEnvelope(
+      curve.map((p) => Math.log(p.current)),
+      curve.map((p) => Math.log(p.gmId)),
+    ).map(Math.expm1);
+    if (!below.some((d) => d > DENT_WARN)) return;
+    dented.push(i);
+    below.forEach((d, k) => {
+      if (d <= DENT_WARN) return;
+      deepest = Math.max(deepest, d);
+      lowest = Math.min(lowest, curve[k].gmId);
+      highest = Math.max(highest, curve[k].gmId);
+    });
+  });
+
+  const out: QAWarning[] = [];
+  if (dented.length)
+    out.push({
+      rule: 'gm-id-dent',
+      severity: 'warning',
+      message:
+        `gm/ID has a dent at L ${lengthRuns(lengths, dented)}, up to ` +
+        `${Number((deepest * 100).toPrecision(2))}${UNIT_SPACE}% deep, at gm/ID ` +
+        `${lowest.toFixed(1)} to ${highest.toFixed(1)}${UNIT_SPACE}S/A. A real transistor does ` +
+        `not have one, so the model may be wrong there. The tool uses the table as it is.`,
+      location: 'gm/id',
+    });
+  if (unread.length)
+    out.push(
+      notChecked(
+        `${DENT}, at L ${lengthRuns(lengths, unread)}`,
+        'gm/id',
+        `fewer than three points have ID·L/W above ${formatQuantity(DENT_MIN_CURRENT, 'A')} and ` +
+          `gm/ID above ${DENT_MIN_GM_ID}${UNIT_SPACE}S/A`,
+      ),
+    );
   return out;
 }
 

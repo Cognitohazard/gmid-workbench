@@ -26,7 +26,7 @@
     type OverlayCurvesXY,
     type OverlayLine,
   } from '@gmid/mostab-core';
-  import { markedNoiseLabel } from './approx';
+  import { isApproximate, markedNoiseLabel } from './approx';
   import type { Bench } from './families';
   import {
     SERIES,
@@ -1105,7 +1105,7 @@
       {noiseNote}
     </p>{/if}
   {#each tableNotes as { said, name } (`${said.about} ${name}`)}
-    {#if said.about === 'flicker-slope'}<p class="pnote wrap"><ReaderMark {said} {name} /></p>
+    {#if isApproximate(said)}<p class="pnote wrap"><ReaderMark {said} {name} /></p>
     {:else}<p class="pwarn wrap">! <ReaderMark {said} {name} /></p>{/if}
   {/each}
   {#if display}
@@ -1167,13 +1167,14 @@
   {/if}
 
   {#if cfg.render === 'sheet'}
-    {#if cfg.sheet || cfg.sheetLost}
+    {#if cfg.file || cfg.sheet || cfg.sheetLost}
       <!-- A sheet restored with a loss shows what it lost; one that could not be restored at all
            (no `sheet`) opens refused with the reason, its stored copy kept until a pick replaces it. -->
       <SheetPanel
         cfg={cfg.sheet ?? UNRESTORED_SHEET}
+        file={cfg.file}
         restoreLost={cfg.sheetLost}
-        unrestored={!cfg.sheet}
+        unrestored={!cfg.sheet && !cfg.file}
         restoreStored={cfg.sheetStored}
         cornersBefore={cfg.cornersBefore}
         sweep={cfg.sheetSweep ?? ''}
@@ -1181,6 +1182,7 @@
         {bench}
         {styleVersion}
         onChange={(s) => onChange({ sheet: s })}
+        onFile={(file) => onChange({ file })}
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}

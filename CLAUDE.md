@@ -53,6 +53,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
 - `device/` — sizing from any two given quantities, mismatch (Pelgrom), and thermal and integrated noise
 - `netlist/` — reads a SPICE netlist as circuits, opens one circuit as a flat list of parts, nodes and sizes, and compares it with the circuit of a sheet
+- `smallsignal/` — the small-signal circuit of a calculated sheet, and its solution at one frequency
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 

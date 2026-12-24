@@ -1,4 +1,7 @@
-// The netlist of an LDO and its test bench, as a schematic editor writes it.
+// The netlist of an LDO and its test bench, as a schematic editor writes it, and the sheet from it.
+
+import type { FileSheet } from './form';
+import { sheetFromNetlist } from './fromnetlist';
 
 export const LDO = `** sch_path: ldo_bench.sch
 **.subckt ldo_bench
@@ -35,3 +38,6 @@ XR2 VFB GND GND sky130_fd_pr__res_high_po_0p35 L=195 mult=1 m=1
 .ends
 .GLOBAL GND
 .end`;
+
+/** The sheet from this netlist. The gm/ID of five transistors and two resistances are left to set. */
+export const ldoSheet = (): FileSheet => (sheetFromNetlist(LDO) as { file: FileSheet }).file;

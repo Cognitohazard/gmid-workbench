@@ -4,7 +4,7 @@
 
 import { checkUnit } from './labels';
 import { DERIVED_FORMS } from '../derive';
-import { BASE_KEYS } from '../namespace';
+import { BASE_KEYS, SLOPES_OF_GM } from '../namespace';
 import {
   CHECK_OPS,
   engineSolved,
@@ -256,9 +256,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
         : { kind: 'sheet', path: [], name: '', status: 'ok' }),
   ];
+  // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
+  const isBelow = place.tree.isFromFile && place.path !== '' && !sheetWritten && !twice.length;
   const withheldOn = (name: string): WithheldOn[] | undefined => {
     const c = res.withheld?.[name];
-    return c === undefined ? undefined : [onOf(written, refOfCause(at, res, c))];
+    if (c === undefined) return undefined;
+    const ref = refOfCause(at, res, c);
+    return [isBelow && c === STRUCTURE ? { ...ref, frame: 'parent' } : onOf(written, ref)];
   };
   // One item for each name, so a name declared twice, which the structure gate withholds, is one
   // item.
@@ -324,35 +328,41 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         });
         continue;
       }
+      if (p.expr !== undefined && !Number.isFinite(res.values[p.name])) {
+        expression({ kind: 'value', path: [], name: p.name }, 'param', p.expr);
+        continue;
+      }
+      const value = p.open || p.expr !== undefined ? res.values[p.name] : p.value;
       out.push(
-        typeof p.value === 'number' && Number.isFinite(p.value)
+        typeof value === 'number' && Number.isFinite(value)
           ? { kind: 'value', path: [], name: p.name, status: 'ok' }
           : {
               kind: 'value',
               path: [],
               name: p.name,
               status: 'failed',
-              cause: finds(p)
-                ? {
-                    kind: 'not-determined',
-                    data: {
-                      why: 'not-found',
-                      names: [p.name],
-                      message: `no value was found for "${p.name}"`,
+              cause:
+                finds(p) || p.open
+                  ? {
+                      kind: 'not-determined',
+                      data: {
+                        why: 'not-found',
+                        names: [p.name],
+                        message: `no value was found for "${p.name}"`,
+                      },
+                    }
+                  : // Validation's own finding, which every run of the sheet carries on this item.
+                    {
+                      kind: 'not-read',
+                      data: {
+                        why: 'field',
+                        where: p.name,
+                        message: `param "${p.name}" is not a finite number`,
+                        entry: 'param',
+                        field: { name: 'value', value: p.value, problem: 'not-a-number' },
+                        stage: 'validation',
+                      },
                     },
-                  }
-                : // Validation's own finding, which every run of the sheet carries on this item.
-                  {
-                    kind: 'not-read',
-                    data: {
-                      why: 'field',
-                      where: p.name,
-                      message: `param "${p.name}" is not a finite number`,
-                      entry: 'param',
-                      field: { name: 'value', value: p.value, problem: 'not-a-number' },
-                      stage: 'validation',
-                    },
-                  },
             },
       );
       continue;
@@ -448,9 +458,10 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     // about, and withheld on what it reads otherwise.
     const about = res.structure?.find((q) => q.relations.includes(e.name));
     calculated.set(e.name, () =>
-      sheetWritten?.status === 'failed' &&
-      sheetWritten.cause.kind === 'not-determined' &&
-      sheetWritten.cause.data.structure
+      isBelow ||
+      (sheetWritten?.status === 'failed' &&
+        sheetWritten.cause.kind === 'not-determined' &&
+        sheetWritten.cause.data.structure)
         ? { ...ref, status: 'withheld', on: withheldOn(e.name) as WithheldOn[] }
         : about
           ? { ...ref, status: 'failed', cause: structureCause([about]) }
@@ -669,6 +680,8 @@ function readerOf(
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
     const { kind, name, blocks } = meaning(n);
+    // A read calculates a slope of gm, so a table lacks no column for it.
+    if (SLOPES_OF_GM.has(name)) return undefined;
     if (!blocks.length) {
       if (kind !== 'device') return undefined;
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
@@ -680,6 +693,18 @@ function readerOf(
       ? { name, by: { kind: 'device', path: blocks, name: OWN_DEVICE } }
       : undefined;
   };
+  /** The end of its table that leaves the slope of gm that `n` names without a number. */
+  const slopeEndOf = (n: string): CannotEvaluateData['slopeEnd'] => {
+    const { kind, name, blocks } = meaning(n);
+    if (!SLOPES_OF_GM.has(name) || (kind !== 'device' && kind !== 'nothing')) return undefined;
+    const { sizing } = blocks.reduce<Partial<Pick<SheetResult, 'sizing' | 'blocks'>>>(
+      (at, b) => at.blocks?.find((x) => x.name === b) ?? {},
+      res,
+    );
+    return sizing?.slopeEnd && sizing.vgs !== undefined
+      ? { ...sizing.slopeEnd, vgs: sizing.vgs, device: blocks.join('.') }
+      : undefined;
+  };
   return {
     undeclared,
     evidence: (exprs) => {
@@ -687,6 +712,8 @@ function readerOf(
         (n) => !has(n) && !(isConstantName(n) && !(n in res.values)),
       );
       for (const n of missing) {
+        const slopeEnd = slopeEndOf(n);
+        if (slopeEnd) return { why: 'not-finite', notFinite: [n], slopeEnd };
         const column = lacking(n);
         if (column) return { why: 'no-column', ...column };
       }
@@ -899,8 +926,8 @@ function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn
     return depth < items.length ? resolveOn(items, next as WithheldOn, depth + 1) : hit.on[0];
   }
   // A block whose own sheet item is not failed: the first failed item inside it, other than a
-  // requirement that fails, which withholds nothing.
-  if (hit.kind === 'sheet') {
+  // requirement that fails, which withholds nothing. What waits on the sheet above waits on none of them.
+  if (hit.kind === 'sheet' && !(ownSheet(o) && o.frame === 'parent')) {
     const inside = items.find(
       (i) =>
         i.status === 'failed' &&
@@ -926,9 +953,12 @@ function splitCheckText(
 type Reading = Pick<ReturnType<typeof readerOf>, 'undeclared' | 'evidence'>;
 
 /** What leaves an expression without a number where every item it reads is ok, as data: a column
- *  the table of a device it reads lacks, the names it reads that have no number, or the operation
- *  inside it that gives none. */
-type NoNumberEvidence = Pick<CannotEvaluateData, 'why' | 'by' | 'notFinite' | 'operation'> & {
+ *  the table of a device it reads lacks, the names it reads that have no number, with the end of the
+ *  table where that leaves a slope of gm without one, or the operation inside it that gives none. */
+type NoNumberEvidence = Pick<
+  CannotEvaluateData,
+  'why' | 'by' | 'notFinite' | 'slopeEnd' | 'operation'
+> & {
   readonly name?: string;
 };
 
@@ -1466,6 +1496,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-table-temperature': 'never-an-error',
   'sheet-channel-capacitance': 'never-an-error',
   'sheet-flicker-slope': 'never-an-error',
+  'sheet-gm-slope': 'never-an-error',
   'sheet-undeclared': 'never-an-error',
   'sheet-units': 'never-an-error',
 };

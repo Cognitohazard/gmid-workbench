@@ -575,6 +575,70 @@ Four tabs divide the rest of the panel:
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
 
+### The Design tab of a sheet with a circuit
+
+A sheet in format version 3 holds its circuit, so its Design tab has one row for each part
+(`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
+equations. The right column has these groups:
+
+- `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
+  Transistors that take their sizes from one another stand together, under `matched pair`,
+  `current mirror` or the like. A row then says `as M1` in place of a field, also while the length of M1
+  is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
+  circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
+  rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
+- The ratio of a mirror is a field in its row, as in `W is 2 × M6`. It takes `find` like any other
+  ratio.
+- `Outside the circuit` has the supply, the inputs, the bias currents and the loads. The word for each
+  one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
+  another. `design point` is the value at which the design is sized, and `must work over` is its
+  operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
+- `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
+
+A name opens the form with the connections of its part, and the cursor returns to the name when the form
+closes. Undo takes back each change of the sheet.
+
+A field has one of three states, and one function decides it for every group (`stateOf` in
+`filerows.ts`):
+
+- A typed number or expression stands in a field with an edge.
+- An empty field that the design needs has a dashed blue edge. It is left to set.
+- `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
+  takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
+  and …`, which are left to set while they are empty. If something else sets the value, that
+  stands under it, for example `V(out) sets it`. A supply, a reference and a load take no `find`, because
+  the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
+  says so.
+
+Blue means only what is left to set. A field that you opened yourself and that the design can do without
+is plain. An empty supply that no result needs says `no result needs it`.
+
+The line under the title counts what is left to set and names it, for example `7 left to set: gm/ID of
+M0, M1`. It also counts what is to correct. With more than seven names it gives the first five, and `3
+more` shows the rest. A name leads to its field and puts the cursor there. Enter in a field that was left
+to set goes on to the next one of the line, and a field that had a value keeps the cursor.
+
+A list opens under an empty field after a click in it, or on its name in the line. The first line
+says that nothing sets the value, or what gives it already. Then come one voltage and one current that
+you can type instead, and `find`. An entry writes `find` into the empty field, and the cursor goes to
+the field of that entry. Escape takes both back. At a port with a diode-connected transistor and no
+source, the list also has `a current into ib`. That entry adds the bias current, with the cursor in its
+field. Up, Down and Enter work as in the list of a typed
+expression, and a typed character closes the list.
+
+A statement that is one too many has a red field and a message under its row, for example `KCL already
+gives V(out).` The message stands at the value that you typed last. One button clears that value, and
+a second one gives up another value in its place, such as `find V(vinn)`. The list of what sets a
+transistor keeps a quantity that the sheet gives already, with the same reason.
+
+A range is also to correct when it can't be right. The message is `The lowest value is above the
+highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
+
+A number that is not calculated is a hatch, and its text for a screen reader says what it waits for.
+
+Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
+then the equations. In a narrow group, the numbers of a transistor stand under its fields.
+
 ### A length found from the requirements
 
 You can give a channel length to a search. It finds the length nearest the end that you prefer at
@@ -918,6 +982,13 @@ A table can give no slope of the flicker noise. Each chart that reads `ef` or `f
 the Sizer, then show `≈ flicker slope 1 assumed · none in the table`. The mark is muted and starts with
 ≈, because the slope is a stand-in and the data is not wrong. A sheet gives one warning, as it does for
 the overlap. The data-quality line stays silent, because the table is complete for every other figure.
+
+A table can have a V_GS step above 50 mV, which is too wide for the slopes of gm. Each chart that reads
+`dgm` or `d2gm` then shows `≈ g_m′ and g_m″ from a V_GS step of 100 mV`, in the same muted form. A sheet
+gives one warning. The screen writes `dgm` as g_m′ and `d2gm` as g_m″. In a field, the designer types
+the plain names. If the designer types `gm2` in a chart, the message is `gm2 is not defined. The slope
+of gm along V_GS is dgm.` A curve of a slope ends before the two ends of the V_GS sweep on every table,
+so the line that counts the points not drawn leaves those points out.
 
 ### Header chips
 
@@ -1324,7 +1395,8 @@ number.
 - Sources and loads holds the sources, capacitors and resistors that only one side has. They do not
   count, because they are often in the testbench. A resistor or capacitor of the netlist counts when
   the sheet states such parts of its own. A source inside the subcircuit always counts.
-- Lines not read, Names without a value and Notes hold what the reader says about the file.
+- Lines not read, Names without a value and Notes hold what the reader says about the file. Notes also
+  names each part that the comparison leaves out because it does nothing, such as one with zero copies.
 - Your answers holds what you said about the models and the device types.
 
 When too much differs, each entry would be a guess. This is so when more than a quarter of the
@@ -1362,6 +1434,9 @@ place of a source, because a source there would fight the circuit. The file hold
 each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
 the sheet, with the extension `.sp`.
+
+`Empty sheet` in the menu of the sheets starts a sheet with a circuit from nothing. You add its
+transistors and components one by one.
 
 An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
 empty bench, an empty tab, the Sheets view and the Picker view use it. The empty bench is the app

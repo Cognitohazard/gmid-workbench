@@ -115,6 +115,7 @@ Alias map (source header → canonical key):
 | `cjd`, `capbd` | `cjd` | drain junction capacitance |
 | `cjs`, `capbs` | `cjs` | source junction capacitance |
 | `qg`, `qd`, `qs`, `qb` | themselves | |
+| `dgm`, `d2gm` | themselves | |
 | `vt`, `vt0`, `vth` | `vth` | |
 | `vdssat`, `vdsat` | `vdsat` | |
 | `vgs`, `vds`, `vsb` | themselves | |
@@ -175,6 +176,7 @@ the drain current bends into saturation, and by their coarser step above that.
 | `qg`, `qd`, `qs`, `qb` | C | optional: terminal charges |
 | `vth`, `vdsat` | V | optional |
 | `gmb` | S | optional: body transconductance; the body effect, and the second half of the channel's noise conductance `gm + gmb` |
+| `dgm`, `d2gm` | S/V, S/V² | optional: the slope of `gm` along the magnitude of `vgs`, and the slope of that slope. A table without them gives both from `id` and `gm`, see [The slopes of gm](sheet-format.md#the-slopes-of-gm-dgm-d2gm) |
 | `sth` | A²/Hz | optional: drain thermal-noise current PSD; where present, the thermal-noise figures are read from it |
 | `sfl` | A²/Hz | optional: drain flicker-noise current PSD at 1 Hz |
 | `gamma` | 1 | optional: thermal-noise factor γ against `gm + gmb`; read as stored, ahead of the γ that `sth` gives |
@@ -363,6 +365,11 @@ importer's QA pass warns (it never edits data) when:
 - the slope of the flicker noise, from `ef` or `# EF:`, is outside 0.5 to 2 (rule `ef-range`);
 - `cgg`, `cgs` and `cgd` hold only the channel part of the gate capacitance (rule
   `channel-capacitance`, see [Capacitances](#capacitances));
+- gm/ID has a dent of more than 3 % (rule `gm-id-dent`). Against the drain current, both on log
+  scales, gm/ID of a real transistor only bends downward, so the device model may be wrong at the
+  dent. The check reads the stored points at each length, at the middle `vds` and at the `vsb`
+  nearest 0. It covers gm/ID above 4 S/A and `id`·L/W above 1 nA. The depth of the dent does not
+  tell how wrong the model is, and noise in measured data can also cause a dent;
 - `gds` does not fall at any step of `vds` at a length (rule `gds-never-falls`, as information).
   In a real transistor it falls, so the column is probably wrong, or it comes from a simple model
   with a constant `gds`;

@@ -28,6 +28,7 @@ import {
 } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
+import type { SlopeEnd } from '../read';
 import { additiveCoefficient, namesOf } from '../expr';
 import { CONSTANTS } from '../constants';
 import { UNIT_SPACE, andList, formatQuantity } from '../units';
@@ -791,6 +792,9 @@ export { GROUND } from '@gmid/circuit-drawing';
 /** The document format this engine writes. A document with no `formatVersion` is read in the
  *  earlier format; one that states another number is not read (see SheetDoc.formatVersion). */
 export const FORMAT_VERSION = 2;
+
+/** The format version of the sheet file, which `src/sheet/file` reads and writes. */
+export const FILE_VERSION = 3;
 
 /**
  * A passive or ideal source between two wires. `I` drives `value` amperes from `between[0]` to
@@ -1884,6 +1888,8 @@ export interface SizingReport {
    *  readerNotes). A run says each one once for each table, where something reads such a figure
    *  (readerWarnings). Absent where the table owes nothing. */
   readerNotes?: { table: string; notes: ReaderNote[] };
+  /** The end of its table that the device is too close to for a slope of gm (SizeResult.slopeEnd). */
+  slopeEnd?: SlopeEnd & { readonly table: string };
   /** The smallest width that the table this device was sized on gives (TableMeta.minWidth), with the
    *  table. `smallest` is absent where the table gives none: the width of the device is then not
    *  checked, and a run says so (SheetResult.widthsNotChecked). Present on a sizing that succeeded. */
@@ -2220,6 +2226,9 @@ export interface SolveRange {
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];
+  /** The part of the wiring's range that is searched first on a sheet from a file, where the author
+   *  states no range for a node: the transistors around the node are in saturation there. */
+  first?: [number, number];
   /** The wires whose level the param is, where it is one (see wiringOf); absent for a param
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];

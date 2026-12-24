@@ -224,20 +224,14 @@ export class SpanPass {
       read = (quantity) => {
         throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity });
       };
-    else {
-      const { isStated, stated } = this.statedIn(step);
-      read = this.quantities(line, { device, table }, isStated, stated);
-    }
+    else read = this.quantities(step, line, { device, table });
     this.placed.set(step, read);
     return read;
   }
 
   /** The voltages that a transistor is read at. */
-  private bias(
-    { diode }: TransistorLine,
-    isStated: (k: string) => boolean,
-    stated: (k: string) => Span,
-  ): Record<string, Span> {
+  private bias(step: TransistorStep, { diode }: TransistorLine): Record<string, Span> {
+    const { isStated, stated } = this.statedIn(step);
     return Object.fromEntries(
       BIAS_AXES.flatMap((axis) => {
         if (axis === 'vds' && diode) return [];
@@ -254,13 +248,13 @@ export class SpanPass {
 
   /** What gives each quantity of a transistor over the stretch. Throws where it can't be placed. */
   private quantities(
+    step: TransistorStep,
     line: TransistorLine,
     { device, table }: Pick<Transistor, 'device' | 'table'>,
-    isStated: (k: string) => boolean,
-    stated: (k: string) => Span,
   ): (name: string) => Span {
+    const { isStated, stated } = this.statedIn(step);
     const L = stated('L');
-    const by = placedBy(line, isStated);
+    const by = placedBy(step);
     if (!by || L.value[0] !== L.value[1])
       throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity: by ? 'l' : 'vgs' });
     const over = (a: Span, b: Span, expr: string): Span => {
@@ -276,7 +270,7 @@ export class SpanPass {
       L: L.value[0],
       diode: line.diode === true,
       by: { quantity, at },
-      bias: this.bias(line, isStated, stated),
+      bias: this.bias(step, line),
     });
     const W0 = pointSpan(table.meta.W ?? NaN);
     /** How many times as wide as the table's the transistor is. */
@@ -287,7 +281,7 @@ export class SpanPass {
         : over(read('id'), placed.at('id'), 'id'));
     const read = (name: string): Span => {
       if (name === quantity) return at;
-      if (name !== 'vds' && name !== 'vsb' && line.states[name] !== undefined) return stated(name);
+      if (name !== 'vds' && name !== 'vsb' && isStated(name)) return stated(name);
       switch (name) {
         case 'W':
           return product(wider(), W0);
@@ -337,16 +331,16 @@ export class SpanPass {
     if (region === 'triode') return !!vdsat && isOutsideRegion(region, lo, vdsat[1]);
     const least = vdsat
       ? vdsat[0]
-      : this.leastVdsat(line, { device: deviceAt(step.level), table }, stated);
+      : this.leastVdsat(step, line, { device: deviceAt(step.level), table });
     return least !== undefined && isOutsideRegion(region, hi, least);
   }
 
   /** The least VDSAT that the table holds at the voltages of a transistor, whatever its gate voltage
    *  is, where the transistor can't be placed. A voltage beyond the table is read at its end. */
   private leastVdsat(
+    step: TransistorStep,
     line: TransistorLine,
     { device, table }: Pick<Transistor, 'device' | 'table'>,
-    stated: (k: string) => Span,
   ): number | undefined {
     const ends = (name: string): Range | undefined => {
       const v = table.grid.axes.find((a) => a.name === name)?.values;
@@ -355,8 +349,7 @@ export class SpanPass {
     const gate = ends('vgs');
     if (!gate) return undefined;
     try {
-      const bias = this.bias(line, (k) => line.states[k] !== undefined, stated);
-      const within = Object.entries(bias).map(([name, s]): [string, Span] => {
+      const within = Object.entries(this.bias(step, line)).map(([name, s]): [string, Span] => {
         const [lo, hi] = ends(name) ?? [-Infinity, Infinity];
         const clamped = s.value.map((x) => Math.min(Math.max(x, lo), hi));
         return [name, { value: [clamped[0], clamped[1]], slope: [0, 0] }];
@@ -364,7 +357,7 @@ export class SpanPass {
       return tableSpans({
         device,
         table,
-        L: stated('L').value[0],
+        L: this.statedIn(step).stated('L').value[0],
         diode: false,
         by: { quantity: 'vgs', at: { value: gate, slope: [0, 0] } },
         bias: Object.fromEntries(within),

@@ -23,7 +23,7 @@ import {
 } from './linear';
 import { AXIS_GIVENS, isSelector, passedTo } from './lines';
 import type { Level, SheetTree } from './structure';
-import { META_PUBLISHED } from './types';
+import { GROUND, META_PUBLISHED } from './types';
 import type { TerminalSigns } from './voltages';
 
 /** The value of an expression, or of a number, in a scope; undefined where it is neither, does not
@@ -276,6 +276,11 @@ export function formsOf(
         : atom(spelt, 'p:');
     }
     if (kind === 'equation') return atom(`eq(${spelt})`, 'e:');
+    if (kind === 'node') {
+      if (name === GROUND) return new Map();
+      ids?.set(`n:${name}`, `n:${name}`);
+      return atomPoly(`n:${name}`);
+    }
     if (kind === 'device') {
       const given = at.line?.states[name]?.written;
       return (AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string'

@@ -12,6 +12,7 @@ import {
   passthroughName,
   quantityAvailability,
   quantityLabel,
+  quantitiesOf,
   spellUnit,
   unavailableText,
   type DeviceTable,
@@ -21,7 +22,7 @@ import { FUNCTIONS } from './typingwords';
 import type { TypedName } from './ExpressionField.svelte';
 
 /** A label inside a list, where only a name starts with a capital. */
-const inList = (label: string | undefined): string | undefined =>
+export const inList = (label: string | undefined): string | undefined =>
   label && label.charAt(0).toLowerCase() + label.slice(1);
 
 /**
@@ -32,7 +33,7 @@ const inList = (label: string | undefined): string | undefined =>
 export function viewerNames(table: DeviceTable, sweep: string): TypedName[] {
   const { grid, meta } = table;
   const axes = new Set(grid.axes.map((a) => a.name));
-  const columns = [...grid.quantities.keys()].filter((k) => k === sweep || !axes.has(k));
+  const columns = quantitiesOf(grid).filter((k) => k === sweep || !axes.has(k));
   const scalars = metaScalars(meta);
   const has = (n: string): boolean => columns.includes(n) || Object.hasOwn(scalars, n);
   const quantity = (name: string): TypedName => ({
@@ -59,6 +60,11 @@ export function viewerNames(table: DeviceTable, sweep: string): TypedName[] {
 
   for (const a of quantityAvailability(table))
     if (!out.has(a.key)) out.set(a.key, { name: a.key, unavailable: unavailableText(a) });
+  if (!out.has('gm2'))
+    out.set('gm2', {
+      name: 'gm2',
+      unavailable: 'gm2 is not defined. The slope of gm along V_GS is dgm',
+    });
   for (const name of axes)
     if (!out.has(name))
       out.set(name, { name, unavailable: `${name} has one value on each curve of a chart` });

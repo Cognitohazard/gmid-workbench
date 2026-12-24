@@ -93,7 +93,7 @@ function checked(all: readonly Said[]) {
       sym: NO_FORMS,
     },
     () => ({ expr: '0', at: '', binds: {} }),
-    new Set<string>(),
+    Object.assign(new Set<string>(), { by: () => undefined }),
   )!;
   const valueOf = (s: VoltageStatement): number => (s as Said).value;
   const at = (w: string): number => {

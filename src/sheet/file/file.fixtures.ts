@@ -16,8 +16,8 @@ export const EXAMPLES = {
 export const example = (name: keyof typeof EXAMPLES): FileSheet =>
   JSON.parse(EXAMPLES[name]) as FileSheet;
 
-/** A common-source stage with a current source as its load. Each transistor states two quantities, its
- *  length and its drain voltage, so the calculation has all that it needs. */
+/** A common-source stage with a current source as its load and an imposed output voltage. Each transistor
+ *  states its length, its current and its gm/ID, so the tool finds the voltage of its gate. */
 export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet =>
   ({
     formatVersion: 3,
@@ -36,15 +36,15 @@ export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}):
       { name: 'L_in', owner: 'choice', value: 5e-7, unit: 'm', range: { min: 1.8e-7, max: 2e-6 } },
     ],
     ports: ['vdd', 'in', 'vb', 'out'],
-    imposed: { vdd: 'VDD', out: 'V_out' },
+    imposed: { vdd: 'VDD', out: 'V_out', in: 'find', vb: 'find' },
     transistors: [
       {
         ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-        ...{ L: 'L_in', id: 'I1', gm_id: 'gm_id_in', vds: 'V_out' },
+        ...{ L: 'L_in', id: 'I1', gm_id: 'gm_id_in' },
       },
       {
         ...{ name: 'M2', type: 'p', d: 'out', g: 'vb', s: 'vdd', b: 'vdd' },
-        ...{ L: 5e-7, id: 'I1', gm_id: 9, vds: 'VDD - V_out' },
+        ...{ L: 5e-7, id: 'I1', gm_id: 9 },
       },
     ],
     equations: [{ name: 'A0', expr: 'M1.gm/(M1.gds + M2.gds)', unit: 'V/V' }],
@@ -61,4 +61,53 @@ export function numbersFrom(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+type Holder = Record<string | number, unknown>;
+
+/** Every object and list in some data. */
+const holders = (x: unknown, out: Holder[] = []): Holder[] => {
+  if (typeof x === 'object' && x !== null) {
+    out.push(x as Holder);
+    for (const item of Object.values(x)) holders(item, out);
+  }
+  return out;
+};
+const VALUES = [
+  null,
+  '',
+  -1,
+  0,
+  1e300,
+  NaN,
+  true,
+  'a.b.c',
+  'V(',
+  '((',
+  [],
+  {},
+  [[]],
+  { name: 1 },
+  '__proto__',
+];
+const KEYS = ['__proto__', 'constructor', 'toString', 'name', '0', '', 'V(x)', 'a__b'];
+
+/** Changes one to three places of a sheet to something that a file can hold and a sheet can't always. */
+export function damage(sheet: FileSheet, next: () => number): void {
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)];
+  for (let n = 0; n < 1 + 2 * next(); n++) {
+    const holder = pick(holders(sheet));
+    const key = pick(Object.keys(holder));
+    const how = Array.isArray(holder) ? 0.8 * next() : next();
+    if (how < 0.4) holder[key] = structuredClone(pick(VALUES));
+    else if (how < 0.6) delete holder[key];
+    else if (how < 0.8) holder[key] = structuredClone(pick(holders(sheet)));
+    else
+      Object.defineProperty(holder, pick(KEYS), {
+        value: structuredClone(pick(VALUES)),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+  }
 }

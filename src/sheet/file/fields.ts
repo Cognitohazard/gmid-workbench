@@ -36,6 +36,7 @@ import { rescaled, scaleOf, scaleOfUnit, type Scale } from './scale';
 import type { EntryPath } from './text';
 import {
   componentField,
+  factorField,
   freeName,
   limitField,
   namedValue,
@@ -117,6 +118,29 @@ export function resultsOf(file: FileSheet): (expr: unknown) => Result {
 // The fields and their numbers
 // ---------------------------------------------------------------------------------------------
 
+/** What a width such as `4*M0.W`, `(3/2)*M0.W` or `M0.W` says: the transistor that it is taken from, and
+ *  the factor without its parentheses. A width that says anything else is taken from none, and neither is
+ *  one with a factor that reads a transistor. */
+export function widthFrom(said: unknown): { of: string; times?: string } | undefined {
+  const [, single, inside, of] = WIDTH.exec(String(said)) ?? [];
+  const times = single ?? inside?.trim();
+  if (of === undefined || /[A-Za-z_]\w*\./.test(inside ?? '')) return undefined;
+  return { of, ...(times === undefined ? {} : { times }) };
+}
+const WIDTH =
+  /^\s*(?:(?:([A-Za-z_]\w*|\d+\.?\d*|\.\d+)|\(((?:[^()]|\([^()]*\))*)\))\s*\*\s*)?([A-Za-z_]\w*)\.W\s*$/;
+
+/** A factor as an expression writes it, in parentheses where it is an expression itself. */
+export const factorText = (times: string): string =>
+  /^[\w.]+$/.test(times) ? times : `(${times})`;
+
+/** The name that the field at `path` reads, or else what it says. The one in a width such as `m_M5*M6.W` is
+ *  the factor. */
+const readAt = (file: FileSheet, path: EntryPath): unknown => {
+  const said = at(file, path);
+  return (path[0] === 'transistors' && path[2] === 'W' && widthFrom(said)?.times) || said;
+};
+
 /** The field for a number that gets a name, or undefined where `path` leads to another key. */
 export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
   const [list, i, key, name] = path;
@@ -132,7 +156,9 @@ export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
   }
   if (path.length !== 3) return undefined;
   if (list === 'transistors' && QUANTITIES.includes(String(key)))
-    return quantityField(String(entry.name), String(key));
+    return readAt(file, path) === at(file, path)
+      ? quantityField(String(entry.name), String(key))
+      : factorField(String(entry.name));
   if (list === 'elements' && key === 'value')
     return componentField(entry as unknown as FileElement);
   if (list === 'checks' && key === 'rhs') {
@@ -166,7 +192,7 @@ export function fieldsOf(file: FileSheet): { path: EntryPath; field: Field }[] {
  * designer chose is none, and neither is that of another field, to which this one is tied.
  */
 export function ownName(file: FileSheet, path: EntryPath, field: Field): string | undefined {
-  const name = at(file, path);
+  const name = readAt(file, path);
   if (typeof name !== 'string') return undefined;
   if (name === field.name) return name;
   const isNumbered = name.startsWith(field.name) && /^_\d+$/.test(name.slice(field.name.length));
@@ -205,7 +231,7 @@ export function withFieldNames(file: FileSheet, names: readonly (string | undefi
   const to = new Map<string, string>();
   const fields = fieldsOf(file);
   for (const name of names) {
-    const reader = fields.find(({ path }) => name !== undefined && at(file, path) === name);
+    const reader = fields.find(({ path }) => name !== undefined && readAt(file, path) === name);
     if (!reader || reader.field.name === name || !entryOf(file, 'value', name)) continue;
     to.set(name!, freeName(reader.field.name, taken));
     taken.add(to.get(name!)!);

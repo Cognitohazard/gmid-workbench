@@ -130,6 +130,48 @@ describe('one change in the netlist of the two-stage OTA', () => {
     expect(ac.nodeDifferences[0].between).toEqual(['Vprobe']);
   });
 
+  it('parts that do nothing, each with a note', () => {
+    const idle = [
+      'M90 out vinp vdd vdd pmos W=1u L=1u m=0',
+      'R90 out vdd 1k m=0',
+      'R91 o1 o1 1k',
+      'V90 o1 probe 0',
+      'R92 o1 probe 1k',
+      'M91 out out out vdd pmos W=1u L=1u',
+      'D90 out vdd dio m=0',
+    ];
+    const r = change(plus(idle.join('\n')));
+    expect(counts(r)).toEqual({});
+    expect(isSameCircuit(r)).toBe(true);
+    expect(r.notes.map((n) => n.reason)).toEqual([
+      'M90 has zero copies, so it is left out.',
+      'R90 has zero copies, so it is left out.',
+      'R91 has both ends on one node, so it is left out.',
+      'R92 has both ends on one node, so it is left out.',
+      'M91 has its drain, gate and source on one node, so it is left out.',
+      'D90 has zero copies, so it is left out.',
+    ]);
+  });
+
+  it('a transistor of the sheet with zero copies: it is only in the sheet, and a note says why', () => {
+    const line = text.split('\n').find((l) => l.startsWith('M'))!;
+    const r = change([line, `${line.replace(/ m=\S+/, '')} m=0`]);
+    expect(counts(r)).toEqual({ onlySheet: 1 });
+    expect(r.notes).toHaveLength(1);
+  });
+
+  it('a resistor with both ends on one node in the sheet too', () => {
+    const idle = load('multistage/two-stage-miller-ota.json', (d) => {
+      (d as { elements?: unknown }).elements = [
+        { name: 'R1', kind: 'R', between: ['o1', 'o1'], value: '1e3', class: 'independent' },
+      ];
+    });
+    const own = spiceText(idle.net);
+    expect(own).toMatch(/^RR1 +o1 +o1 /m);
+    expect(counts(compare(idle, own))).toEqual({});
+    expect(counts(compare(idle, own.replace(/^RR1.*$/m, '')))).toEqual({});
+  });
+
   it('every width twice as large, which changes no ratio', () => {
     expect(
       isSameCircuit(

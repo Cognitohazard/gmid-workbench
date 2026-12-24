@@ -131,4 +131,4 @@ Each derived quantity has one definition, in `src/namespace.ts`. Some definition
 
 A transistor usually sits between the stored points of its table, so each number can be off by a small amount. The tool estimates this amount from the table alone, and it is called the [table error](terms.md#table-error). The app shows it beside a number where it is above 1 %. The estimate does not cover the node voltages and the delivered currents, and the app says so there. A check also has the mark when its margin is smaller than its error, because the table cannot decide such a check. The estimate never changes a number or a verdict. [Table error](sheet-format.md#table-error) gives the method.
 
-Some tables give one gm/ID at several gate voltages. The tool then takes the gate voltage nearest strong inversion, and the transistor carries a warning.
+Some tables give one gm/ID at several gate voltages. The tool then takes the gate voltage nearest strong inversion, and the transistor carries a warning. Near the largest gm/ID of a table, gm/ID hardly sets the width. The transistor then carries a warning that tells how much the width changes for 1 % more gm/ID.

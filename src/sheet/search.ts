@@ -19,6 +19,7 @@ import {
   unitOfSides,
   SIMPLIFICATION_NAMES,
   firstSimplification,
+  structureOrigin,
   type StartRefusal,
   type SimplificationName,
   type SolveFailure,
@@ -141,8 +142,10 @@ export function separatedBy(doc: LinedSheet, names: readonly string[]): Simplifi
   // without one.
   if (names.length < 2) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
+  // A sheet from a file has its searches written into it here, and its own graph makes them.
+  const origin = structureOrigin(doc);
   return SIMPLIFICATION_NAMES.filter((s) => {
-    const sets = searchSets(circuitGraph(doc, { assume: [s] })).map(own);
+    const sets = searchSets(circuitGraph(origin, { assume: [s] })).map(own);
     // One that its relation gives directly is in no set.
     return names.every((n) => !sets.some((set) => set.length > 1 && set.includes(n)));
   });
@@ -222,7 +225,7 @@ export interface Unknown extends Solved {
   /** A node under a gate, re-solved in a corner check (see SheetVar.hold). */
   readonly field: RelationField;
   readonly fromHold: boolean;
-  /** The stretch one search runs over: the author's range, or a stage's (see searchStaged). */
+  /** The stretch one search runs over: the range that comes first, or a stage's (see searchStaged). */
   readonly lo: number;
   readonly hi: number;
   /** The span of the range: the tolerance is never coarser than Settings.solveTolRel of it (see
@@ -248,7 +251,7 @@ export function unknownOf(
   const what = `${fromHold ? 'hold' : 'solved'} param "${p.name}"`;
   // One that states no range and has none to read never reaches here (constraintIssue refuses it).
   const range = searchRangeOf(p, what, read, path === '');
-  const [lo, hi] = range.author ?? range.range;
+  const [lo, hi] = range.author ?? range.first ?? range.range;
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
   const permits = read && 'range' in read && read.from === 'wiring' ? read.range : undefined;
@@ -629,12 +632,13 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  * put the wire, the whole wiring range. A root found there outside the author's range is used: the
  * author's range picks which root is meant where there are several, and bounds nothing (the region
  * and saturation checks say what the design requires). A budget that ran out is the search's answer
- * at once; nothing a second stage does can give it back.
+ * at once; nothing a second stage does can give it back. A node of a sheet from a file is searched the
+ * same way, first where the transistors around it are in saturation.
  */
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
   if (u.range.from !== 'wiring') return search(ctx, u, how);
-  if (u.range.author) {
+  if (u.range.author ?? u.range.first) {
     const first = search(ctx, u, how);
     const [wlo, whi] = u.range.range;
     if (first.ok ? first.x >= wlo && first.x <= whi : outOfBudget(first.failure)) return first;
@@ -1220,6 +1224,9 @@ const NARROW_STEPS = 4;
  *  terms, and the ways a probe is taken and a failure is said. */
 interface Searcher {
   u: Unknown;
+  /** Where in its range a search looks for a point that evaluates, in this order, where neither end of
+   *  the range does. */
+  parts: readonly number[];
   /** The unknown's tolerance at `x`, in its own units (tolAt). */
   tol(x: number): number;
   /** The circuit calculated with the unknown at `x`; undefined when the budget ran out. */
@@ -1338,6 +1345,7 @@ function searcher(
   }
   return {
     u,
+    parts: ctx.run.asked.doc.fromFile ? PARTS : PARTS.slice(0, 1),
     tol,
     probe,
     probes: () => probes,
@@ -1398,6 +1406,12 @@ function searcher(
   };
 }
 
+/** The middle of a range, then the middle of each half, and so on. The range of a node from its wiring can
+ *  be much wider than the part of it where the circuit can be calculated. */
+const PARTS: readonly number[] = [2, 4, 8, 16, 32].flatMap((n) =>
+  Array.from({ length: n / 2 }, (_, i) => (2 * i + 1) / n),
+);
+
 /** A point a search tried that gave no number, as UnevaluableAt holds it. */
 const unevaluablePoint = (s: Searcher, p: Probe): UnevaluablePoint => ({
   x: p.x,
@@ -1437,12 +1451,17 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
   if (lo.g === undefined || hi.g === undefined) {
     let mid: Probe | undefined;
     if (lo.g === undefined && hi.g === undefined) {
-      mid = s.probe((u.lo + u.hi) / 2);
-      if (!mid) return s.exhausted();
-      // Three failed points show nothing about the rest of the range: a stretch that evaluates
+      const tried: Probe[] = [];
+      for (const part of s.parts) {
+        mid = s.probe(u.lo * (1 - part) + u.hi * part);
+        if (!mid) return s.exhausted();
+        if (mid.g !== undefined) break;
+        tried.push(mid);
+      }
+      // The failed points show nothing about the rest of the range: a stretch that evaluates
       // between them, with a root in it, is not ruled out. So this is not "no solution".
-      if (mid.g === undefined) {
-        const points = [lo, mid, hi].map((p) => unevaluablePoint(s, p));
+      if (mid?.g === undefined) {
+        const points = [lo, tried[0], hi].map((p) => unevaluablePoint(s, p));
         return s.fail(unevaluableCause(s.data(), { where: 'nowhere', points }, points[0]), lo);
       }
     }

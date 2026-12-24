@@ -1,10 +1,11 @@
-// The content of a loaded table as one short string: what a stored value that rests on a table is
-// compared by, and what the app's table identity is built from.
+// The content of a loaded table or of a sheet as one short string: what a stored value that rests on it
+// is compared by, and what the app's table identity is built from.
 //
 // Pure; zero DOM.
 
 import type { DeviceTable } from './types';
 import { conditionOf } from './condition';
+import { DESCRIPTIVE_KEYS, isObject } from './sheet/types';
 
 /** A 32-bit FNV-1a hash, fed text and columns in order. */
 export class ContentHash {
@@ -30,6 +31,40 @@ export class ContentHash {
   toString(): string {
     return (this.#h >>> 0).toString(36);
   }
+}
+
+/**
+ * A 64-bit FNV-1a hash of a text, as 16 hexadecimal digits. It is written into files, so the same text
+ * must always give the same hash. The hash is kept as two halves of 32 bits, because the product of 64
+ * bits has no exact number.
+ */
+export function textHash(text: string): string {
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
+  for (let i = 0; i < text.length; i++) {
+    low = (low ^ text.charCodeAt(i)) >>> 0;
+    // The prime is 2^40 + 0x1b3.
+    const product = low * 0x1b3;
+    high = (high * 0x1b3 + Math.floor(product / 2 ** 32) + (low << 8)) >>> 0;
+    low = product >>> 0;
+  }
+  return [high, low].map((half) => half.toString(16).padStart(8, '0')).join('');
+}
+
+/** `o` without its words, which move no number. A block's parameter or a node can have the name of
+ *  such a key, so only the objects that hold words are read this way. */
+export const withoutWords = (o: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(o).filter(([k]) => !DESCRIPTIVE_KEYS.has(k)));
+
+/** `v` as text that is the same for the same content, with the keys of every object in one order. */
+export function contentText(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(contentText).join(',')}]`;
+  if (!isObject(v)) return JSON.stringify(v) ?? 'null';
+  return `{${Object.keys(v)
+    .filter((k) => v[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${contentText(v[k])}`)
+    .join(',')}}`;
 }
 
 /** A table's identity as its hash reads it. A condition with a text corner and a numeric

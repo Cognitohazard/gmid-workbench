@@ -2,19 +2,35 @@
   // A dropdown that renders quantity symbols/equations (native <select> can't show subscripts or
   // fractions). Trigger shows the selected quantity's rendered symbol; the open menu lists every
   // option with its rendered definition. Closes on select, Escape, or an outside pointerdown.
-  import { qLabel } from './labels';
+  import { htmlPlain, qLabel } from './labels';
   import { equationHtml } from './mathml';
+
+  interface Option {
+    value: string;
+    label: string;
+    formula?: string;
+    /** Words beside the symbol, for a list that shows no formulas. */
+    meaning?: string;
+    /** Why the quantity can't be picked. It is listed with the reason, and disabled. */
+    unavailableHtml?: string;
+  }
 
   let {
     value,
     options,
     title,
+    heading,
+    hasCustom = true,
     onPick,
   }: {
     value: string;
-    /** `unavailable`: why this table cannot compute the quantity; listed, disabled, with it. */
-    options: { value: string; label: string; formula?: string; unavailable?: string }[];
+    /** A function is called when the list opens, for options that take a calculation. */
+    options: readonly Option[] | (() => readonly Option[]);
     title?: string;
+    /** The first line of the list, which names what is picked. */
+    heading?: string;
+    /** Whether the list ends with an entry for a typed expression. */
+    hasCustom?: boolean;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
 
@@ -22,7 +38,8 @@
   let root = $state<HTMLElement>();
   let trigger = $state<HTMLButtonElement>();
   let menu = $state<HTMLUListElement>();
-  const cur = $derived(options.find((o) => o.value === value));
+  const listed = $derived(typeof options !== 'function' ? options : open ? options() : []);
+  const isListed = $derived(typeof options === 'function' || listed.some((o) => o.value === value));
 
   function pick(v: string): void {
     open = false;
@@ -100,12 +117,13 @@
     onclick={() => (open = !open)}
     onkeydown={onKey}
   >
-    <span class="qsym">{@html cur ? qLabel(cur.value) : value}</span>
+    <span class="qsym">{@html isListed ? qLabel(value) : value}</span>
     <span class="qcar" aria-hidden="true">▾</span>
   </button>
   {#if open}
-    <ul class="qmenu" role="listbox" bind:this={menu} onkeydown={onKey}>
-      {#each options as o}
+    <ul class="qmenu" role="listbox" aria-label={heading} bind:this={menu} onkeydown={onKey}>
+      {#if heading}<li class="qhead" role="presentation">{heading}</li>{/if}
+      {#each listed as o}
         <!-- role=presentation: the exposed a11y tree must be listbox → option, without
              listitem wrappers in between. -->
         <li role="presentation">
@@ -115,29 +133,32 @@
             role="option"
             aria-selected={o.value === value}
             data-value={o.value}
-            title={o.unavailable ?? o.label}
+            title={o.unavailableHtml === undefined ? o.label : htmlPlain(o.unavailableHtml)}
             class:sel={o.value === value}
-            aria-disabled={o.unavailable !== undefined}
-            data-unavailable={o.unavailable}
+            aria-disabled={o.unavailableHtml !== undefined}
+            data-unavailable={o.unavailableHtml && htmlPlain(o.unavailableHtml)}
             onclick={() => {
-              if (o.unavailable === undefined) pick(o.value);
+              if (o.unavailableHtml === undefined) pick(o.value);
             }}
           >
             <span class="qsym">{@html qLabel(o.value)}</span>
-            {#if o.unavailable}<span class="qwhy">{o.unavailable}</span>
+            {#if o.unavailableHtml}<span class="qwhy">{@html o.unavailableHtml}</span>
+            {:else if o.meaning}<span class="qmeaning">{o.meaning}</span>
             {:else if o.formula}<span class="qeq">= {@html equationHtml(o.formula)}</span>{/if}
           </button>
         </li>
       {/each}
-      <li role="presentation">
-        <button
-          type="button"
-          class="qopt qcustom"
-          role="option"
-          aria-selected={false}
-          onclick={() => pick('__custom__')}>ƒx custom…</button
-        >
-      </li>
+      {#if hasCustom}
+        <li role="presentation">
+          <button
+            type="button"
+            class="qopt qcustom"
+            role="option"
+            aria-selected={false}
+            onclick={() => pick('__custom__')}>ƒx custom…</button
+          >
+        </li>
+      {/if}
     </ul>
   {/if}
 </span>
@@ -212,10 +233,27 @@
     cursor: default;
     color: var(--muted);
   }
+  .qhead {
+    padding: 0.15rem 0.5rem;
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  /* The meanings stand below one another. */
+  .qhead ~ li .qsym {
+    min-width: 2.5rem;
+  }
+  .qopt .qmeaning {
+    font-weight: 400;
+    color: var(--muted);
+  }
   .qopt .qwhy {
     color: var(--muted);
     font-size: 0.85em;
     margin-left: 0.5rem;
+  }
+  .qhead ~ li .qwhy {
+    margin-left: 0;
+    font-size: inherit;
   }
   .qopt.sel {
     background: var(--tint);

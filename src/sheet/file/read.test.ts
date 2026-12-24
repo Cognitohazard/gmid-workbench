@@ -6,7 +6,7 @@ import { standardProblems } from '../describe';
 import { SheetTree, treeOf } from '../structure';
 import { MAX_BLOCK_DEPTH } from '../types';
 import { countStatements } from '../count';
-import { EXAMPLES, example, numbersFrom } from './file.fixtures';
+import { damage, EXAMPLES, example, numbersFrom } from './file.fixtures';
 import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
 import { pathOf, placeOf, readSheet, readText, type FileRead } from './read';
 import { writeSheet } from './write';
@@ -47,13 +47,13 @@ const linesOfSheet = (raw: unknown) => {
 };
 
 describe('the examples', () => {
-  it('reads both without a finding, and names what is not calculated yet', () => {
+  it('reads both without a finding, and leaves nothing out of the calculation', () => {
     const ota = readText(EXAMPLES['five-transistor-ota']);
     expect(ota.findings).toEqual([]);
-    expect(ways(ota.notYet)).toEqual(['required/V(out)']);
+    expect(ota.notYet).toEqual([]);
     const twoStage = readText(EXAMPLES['two-stage-ota']);
     expect(twoStage.findings).toEqual([]);
-    expect(ways(twoStage.notYet).sort()).toEqual(['required/V(out)']);
+    expect(twoStage.notYet).toEqual([]);
   });
 
   it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
@@ -83,6 +83,7 @@ describe('the lines of a file', () => {
   it('writes each entry with the keys of the calculation', () => {
     expect(linesOfSheet(small())).toEqual({
       formatVersion: 2,
+      fromFile: true,
       title: 'amplifier',
       params: [
         { name: 'VDD', role: 'spec', class: 'independent', value: 1.8, unit: 'V' },
@@ -242,8 +243,10 @@ describe('the lines of a file', () => {
     expect(doc!.required).toBeUndefined();
     expect(doc!.equations.map((e) => e.name)).toEqual(['A0']);
     expect(doc!.checks.map((c) => c.id)).toEqual(['b']);
-    expect(ways(read({}).notYet)).toEqual(['blocks/0/params/W1']);
-    expect(ways(read({ W1: 1e-6 }).notYet)).toEqual([]);
+    const left = (params: object) =>
+      countStatements(read(params).lines!).left.map(({ at }) => [at.list, at.name, at.key]);
+    expect(left({})).toContainEqual(['blocks', 'a', 'W1']);
+    expect(left({ W1: 1e-6 })).not.toContainEqual(['blocks', 'a', 'W1']);
   });
 
   it('says of a sheet without a node that it is not a circuit', () => {
@@ -258,6 +261,13 @@ describe('the lines of a file', () => {
 });
 
 describe('the names in a file', () => {
+  const inner = {
+    ports: ['out'],
+    transistors: [
+      { name: 'ref', type: 'n', d: 'out', g: 'out', s: 'x', b: 'gnd', L: 5e-7, id: 'I1' },
+    ],
+    provides: ['ref.vgs'],
+  };
   const lines = linesOfSheet(
     small({
       transistors: [
@@ -265,15 +275,7 @@ describe('the names in a file', () => {
         { name: 'M2', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 'M1.L', W: '2*M1.W' },
       ],
       blocks: [{ name: 'bias', ref: 'bias', ports: { out: 'in' } }],
-      sheets: [
-        copy('bias', {
-          ports: ['out'],
-          transistors: [
-            { name: 'ref', type: 'n', d: 'out', g: 'out', s: 'x', b: 'gnd', L: 5e-7, id: 'I1' },
-          ],
-          provides: ['ref.W'],
-        }),
-      ],
+      sheets: [copy('bias', inner)],
     }),
   );
   const tree = treeOf(lines);
@@ -292,7 +294,16 @@ describe('the names in a file', () => {
 
   it('a sheet reads each quantity of its transistors, and none that no transistor has', () => {
     expect(ids('M1__gm/M1__gds + M1__noname', '')).toEqual(['d:M1.gm', 'd:M1.gds', '? M1__noname']);
-    expect(ids('bias__ref__W + bias__ref__L', '')).toEqual(['d:bias.ref.W', '? bias__ref__L']);
+    expect(ids('M1__L + bias__ref__gm', '')).toEqual(['d:M1.L', '? bias__ref__gm']);
+  });
+
+  it('a sheet reads the W and L of each transistor in a block, whatever the block provides', () => {
+    expect(ids('bias__ref__W + bias__ref__L', '')).toEqual(['d:bias.ref.W', 'd:bias.ref.L']);
+    const outer = { blocks: [{ name: 'b', ref: 'bias' }], sheets: [copy('bias', inner)] };
+    const nested = linesOfSheet(
+      small({ blocks: [{ name: 'a', ref: 'outer' }], sheets: [copy('outer', outer)] }),
+    );
+    expect(treeOf(nested).reads('a__b__ref__L', '').ids).toEqual(['d:a.b.ref.L']);
   });
 
   it('reads a column of the table under its own name, where the table is known', () => {
@@ -313,12 +324,6 @@ describe('the names in a file', () => {
 describe('what the calculation does not read yet', () => {
   const M1 = { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
   it.each<[string, Partial<Record<keyof FileSheet, unknown>>, string[]]>([
-    [
-      'a value that the tool finds',
-      { params: [{ name: 'L1', owner: 'choice', value: 'find' }] },
-      ['params/0/value'],
-    ],
-    ['a voltage that the tool finds', { imposed: { vdd: 'VDD', in: 'find' } }, ['imposed/in']],
     ['a goal', { goal: { min: 'M1.W' } }, ['goal']],
     ['a number of sigmas', { sigmas: 3 }, ['sigmas']],
     [
@@ -331,8 +336,6 @@ describe('what the calculation does not read yet', () => {
       { transistors: [{ ...M1, [BOTH_WAYS]: true }] },
       [`transistors/0/${BOTH_WAYS}`],
     ],
-    ['a voltage of a node', { equations: [{ name: 'a', expr: 'V(out)/2' }] }, ['equations/0/expr']],
-    ['a required current', { required: { 'M1.id': 1e-5 } }, ['required/M1.id']],
     [
       'a quantity that no search starts from',
       { transistors: [{ ...M1, vnth_m: 1e-8 }] },
@@ -370,11 +373,6 @@ describe('what the calculation does not read yet', () => {
     expect(notYet[0].message).toMatch(/ yet\.$/);
     expect(file).toBe(raw);
     expect(lines).toBeDefined();
-  });
-
-  it('says of an empty value that it has none', () => {
-    const { notYet } = readSheet(small({ params: [{ name: 'L1', owner: 'choice' }] }));
-    expect(notYet.map((f) => f.message)).toEqual(['choice L1 has no value.']);
   });
 });
 
@@ -694,34 +692,6 @@ describe('the text of a file', () => {
 
 describe('a damaged file', () => {
   const COUNT = 500;
-  type Holder = Record<string | number, unknown>;
-
-  /** Every object and list in some data. */
-  const holders = (x: unknown, out: Holder[] = []): Holder[] => {
-    if (typeof x === 'object' && x !== null) {
-      out.push(x as Holder);
-      for (const item of Object.values(x)) holders(item, out);
-    }
-    return out;
-  };
-  const VALUES = [
-    null,
-    '',
-    -1,
-    0,
-    1e300,
-    NaN,
-    true,
-    'a.b.c',
-    'V(',
-    '((',
-    [],
-    {},
-    [[]],
-    { name: 1 },
-    '__proto__',
-  ];
-  const KEYS = ['__proto__', 'constructor', 'toString', 'name', '0', '', 'V(x)', 'a__b'];
 
   it('gives a finding or a sheet, and never an exception, for a random change of the data', () => {
     const next = numbersFrom(1);
@@ -729,21 +699,7 @@ describe('a damaged file', () => {
     let found = 0;
     for (let i = 0; i < COUNT; i++) {
       const sheet = example(pick(['five-transistor-ota', 'two-stage-ota'] as const));
-      for (let n = 0; n < 1 + 2 * next(); n++) {
-        const holder = pick(holders(sheet));
-        const key = pick(Object.keys(holder));
-        const how = Array.isArray(holder) ? 0.8 * next() : next();
-        if (how < 0.4) holder[key] = structuredClone(pick(VALUES));
-        else if (how < 0.6) delete holder[key];
-        else if (how < 0.8) holder[key] = structuredClone(pick(holders(sheet)));
-        else
-          Object.defineProperty(holder, pick(KEYS), {
-            value: structuredClone(pick(VALUES)),
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-      }
+      damage(sheet, next);
       const text = writeSheet(sheet);
       const read = readText(text);
       if (read.findings.length) found++;

@@ -83,6 +83,7 @@ test('each mistake says what is wrong, and a button corrects it', async ({ page 
     ['2 gm/id', 'A * is missing.', ['add it'], '2*gm/id'],
     ['gmm/id', 'gmm is not defined.', ['use gm'], 'gm/id'],
     ['gain*gm', 'gain is not defined.', []],
+    ['gm2/gm', 'gm2 is not defined. The slope of gm along V_GS is dgm.', []],
     ['20*log(av0)', 'log has two meanings.', ['use log10', 'use ln'], '20*log10(av0)'],
     [
       'gm*ro || 10k',
@@ -159,7 +160,7 @@ test('on a phone, the list and the message stay inside the window', async ({ pag
   await expect(panel.getByRole('listbox')).toBeVisible();
   await inside(panel.getByRole('listbox'));
   // Each name stays on one line.
-  for (const name of await panel.locator('.names .name').all())
+  for (const name of await panel.locator('.offers .name').all())
     expect((await name.boundingBox())!.height).toBeLessThan(24);
   await y.press('Escape');
   await typeExpression(y, 'gm*ro || 10k');

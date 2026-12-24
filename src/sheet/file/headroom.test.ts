@@ -22,14 +22,14 @@ import { pathOf, readSheet } from './read';
 type Change = Partial<FileSheet>;
 type Typed = { V_mid?: number; V_out?: number };
 
-/** Two transistors in a stack, each with a typed current and gm/ID, on nodes at typed voltages. M1 has
+/** Two transistors in a stack, each with a typed current and gm/ID, on nodes at imposed voltages. M1 has
  *  the lower drain-source voltage. */
 const stack = (more: Change = {}, typed: Typed = {}): FileSheet =>
   ({
     formatVersion: 3,
     title: 'stack',
     ports: ['in', 'bias'],
-    imposed: { out: 'V_out', mid: 'V_mid' },
+    imposed: { out: 'V_out', mid: 'V_mid', in: 'find', bias: 'find' },
     params: [
       { name: 'I1', owner: 'choice', value: 1e-5, unit: 'A' },
       { name: 'V_out', owner: 'choice', value: typed.V_out ?? 0.9, unit: 'V' },
@@ -42,11 +42,11 @@ const stack = (more: Change = {}, typed: Typed = {}): FileSheet =>
   }) as FileSheet;
 const M1 = {
   ...{ name: 'M1', type: 'n', d: 'mid', g: 'in', s: 'gnd', b: 'gnd' },
-  ...{ L: 1e-6, id: 'I1', gm_id: 12, vds: 'V_mid' },
+  ...{ L: 1e-6, id: 'I1', gm_id: 12 },
 } as FileSized;
 const M2 = {
   ...{ name: 'M2', type: 'n', d: 'out', g: 'bias', s: 'mid', b: 'gnd' },
-  ...{ L: 5e-7, id: 'I1', gm_id: 12, vds: 'V_out - V_mid', vsb: 'V_mid' },
+  ...{ L: 5e-7, id: 'I1', gm_id: 12 },
 } as FileSized;
 
 const least = (min: number | string, kind: 'critical' | 'advisory' = 'critical') => ({ min, kind });
@@ -57,7 +57,7 @@ const withBlock = (inner: FileSheet, more: Change = {}): FileSheet =>
     formatVersion: 3,
     title: 'with a block',
     ports: ['in', 'in1', 'bias'],
-    imposed: { x: 'V_x' },
+    imposed: { x: 'V_x', in: 'find', in1: 'find', bias: 'find' },
     params: [
       { name: 'V_x', owner: 'choice', value: 0.6, unit: 'V' },
       { name: 'I9', owner: 'choice', value: 1e-5, unit: 'A' },
@@ -65,7 +65,7 @@ const withBlock = (inner: FileSheet, more: Change = {}): FileSheet =>
     transistors: [
       {
         ...{ name: 'M9', type: 'n', d: 'x', g: 'in', s: 'gnd', b: 'gnd' },
-        ...{ L: 1e-6, id: 'I9', gm_id: 12, vds: 'V_x' },
+        ...{ L: 1e-6, id: 'I9', gm_id: 12 },
       },
     ],
     blocks: [{ name: 'cas', ref: 'stack', ports: { in: 'in1', bias: 'bias' } }],
@@ -290,8 +290,7 @@ describe('the checks of a least headroom', () => {
     const of = 'warning least headroom of M1: the headroom asked of M1 has no effect, because M1';
     expect(with1({ region: 'triode' })).toEqual([`${of} must be in triode`]);
     expect(with1({ region: 'none' })).toEqual([`${of} can be in any region`]);
-    const { vds: _vds, ...rest } = M1 as FileSized & { vds: string };
-    const diode = { ...rest, g: 'mid', headroom: least(0.05) } as FileSized;
+    const diode = { ...M1, g: 'mid', headroom: least(0.05) } as FileSized;
     expect(said(stack({ transistors: [diode, M2] }))).toEqual([`${of} is diode-connected`]);
   });
 

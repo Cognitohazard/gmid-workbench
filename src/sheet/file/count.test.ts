@@ -261,6 +261,9 @@ describe('a choice that the tool finds', () => {
     expect(open('I_tail', bandwidth)).toEqual({ ...RIGHT, noRange: ['params/I_tail/value'] });
     const range = { min: 1e-6, max: 1e-4 };
     expect(open('I_tail', bandwidth, { range })).toEqual(RIGHT);
+    // A search needs both ends.
+    for (const half of [{ min: 1e-6 }, { max: 1e-4 }])
+      expect(open('I_tail', bandwidth, { range: half }).noRange).toEqual(['params/I_tail/value']);
     expect(open('L_in', bandwidth)).toEqual(RIGHT);
     expect(open('I_tail', { 'not in.gm': 0 }).noRange).toEqual(['params/I_tail/value']);
   });
@@ -444,6 +447,34 @@ describe('an empty field', () => {
     expect(instead).toContain('required/V(out)');
     expect(instead).not.toContain('imposed/vinn');
     expect(new Set(instead).size).toBe(instead.length);
+  });
+
+  it('is not the voltage of a gate that a capacitor joins to a signal, which needs no source', () => {
+    const between = (m1: object, imposed: object = {}) => ({
+      ...circuit({}, [['m1', 'out', 'sum', 'gnd', m1]]),
+      ports: ['sum'],
+      imposed: { out: 0.9, ...imposed },
+      elements: [
+        { name: 'Cs', kind: 'C', between: ['sum', 'gnd'], value: 2e-12 },
+        { name: 'Cf', kind: 'C', between: ['sum', 'out'], value: 5e-13 },
+      ],
+    });
+    expect(countOf(between(POINT))).toEqual(RIGHT);
+    expect(countOf(between({ W: 1e-6, id: 2e-5 }))).toEqual(RIGHT);
+    // A bias source can hold it too.
+    expect(countOf(between({ W: 1e-6 }, { sum: 0.6 }))).toEqual(RIGHT);
+    // With nothing that gives its voltage, a statement is missing.
+    expect(counted(between({ W: 1e-6 })).left.map(({ givenBy }) => givenBy)).toEqual([undefined]);
+    // A capacitor to ground only keeps a bias voltage quiet.
+    const bias = between(POINT);
+    for (const elements of [[], bias.elements.slice(0, 1)]) {
+      const { left, given } = countOf({ ...bias, elements });
+      const by = ['transistors/m1/gm_id'];
+      expect({ left, given }).toEqual({ left: [], given: { 'imposed/sum': by } });
+    }
+    // The output takes a current, so it needs its source with a capacitor on it too.
+    const { out: _, ...imposed } = bias.imposed;
+    expect(countOf({ ...bias, imposed }).left).toEqual(['imposed/out']);
   });
 
   it('is not the voltage of a supply that nothing reads', () => {
