@@ -2128,6 +2128,19 @@ describe('the feedback a sheet says holds a node', () => {
     ).toEqual(['feedback "out": the loop drives another port than the node it holds']);
   });
 
+  it('accepts one loop that holds the mean of two outputs', () => {
+    const { out: _, ...levels } = doc.levels!;
+    const lined = { ...linesOf(doc), levels, feedback: { out: 'vinn', mir: 'vinn' } };
+    const errsWith = (required: Record<string, string>): string[] =>
+      nodesProblems({ ...lined, required })
+        .filter((w) => w.location === 'feedback')
+        .map((w) => w.message);
+    expect(errsWith({ '(V(out) + V(mir))/2': '0.9' })).toEqual([]);
+    expect(errsWith({ 'V(out)': '0.9', 'V(mir)': '0.9' })).toEqual([
+      'feedback: "out" and "mir" both name vinn — one loop drives an input',
+    ]);
+  });
+
   it('is a key of the netlist format, refused in the earlier one', () => {
     const { formatVersion: _, ...earlier } = { ...doc, feedback: { out: 'vinn' } };
     expect(

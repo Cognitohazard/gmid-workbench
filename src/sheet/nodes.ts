@@ -579,7 +579,9 @@ function levelProblems(ctx: LintContext): void {
   }
 }
 
-/** Feedback: each entry names a node this sheet holds and a port of it, the input the loop drives. */
+/** Feedback: each entry names a node this sheet holds and a port of it, the input the loop drives. One
+ *  loop drives an input, and it can hold two nodes where one requirement reads both, such as the mean of
+ *  two outputs. */
 function feedbackProblems(ctx: LintContext): void {
   const fb: unknown = ctx.doc.feedback;
   if (fb === undefined) return;
@@ -587,18 +589,15 @@ function feedbackProblems(ctx: LintContext): void {
     ctx.err('feedback must map each imposed node to the port the loop drives', 'feedback');
     return;
   }
-  // The nodes whose voltage the design must reach.
-  const reached = new Set(
-    Object.keys(ctx.doc.required ?? {}).flatMap((left) =>
-      treeOf(ctx.doc)
-        .reads(left, '')
-        .ids.map(partsOf)
-        .flatMap(({ kind, name }) => (kind === 'node' ? [name] : [])),
-    ),
+  // The nodes whose voltage each requirement reads.
+  const reached = Object.keys(ctx.doc.required ?? {}).map((left) =>
+    treeOf(ctx.doc).nodesRead(left),
   );
+  const isReached = (...nodes: string[]): boolean =>
+    reached.some((read) => nodes.every((w) => read.includes(w)));
   const drivenBy = new Map<string, string>();
   for (const [w, input] of Object.entries(fb)) {
-    if (!ctx.imposed.has(w) && !reached.has(w))
+    if (!ctx.imposed.has(w) && !isReached(w))
       ctx.err(
         `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
           `listed in levels`,
@@ -612,7 +611,7 @@ function feedbackProblems(ctx: LintContext): void {
       );
     else if (input === w)
       ctx.err(`feedback "${w}": the loop drives another port than the node it holds`, 'feedback');
-    else if (drivenBy.has(input))
+    else if (drivenBy.has(input) && !isReached(drivenBy.get(input)!, w))
       ctx.err(
         `feedback: "${drivenBy.get(input)}" and "${w}" both name ${input} — one loop drives an input`,
         'feedback',

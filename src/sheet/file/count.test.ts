@@ -180,6 +180,15 @@ describe('a statement that is one too many', () => {
     expect(countOf(file).tooMany.map(([first]) => first)).toEqual(['required/in.gm']);
   });
 
+  it('is a size before the mean of two outputs that one loop holds', () => {
+    const path = 'multistage/fd-telescopic-ota';
+    const { doc } = REFS.get(path) as { doc: unknown };
+    const { file } = convertSheet(doc, { path, library: REFS });
+    const [conflict] = countOf(withKeys(file!, 'transistors', 'cascn', { W: 1e-5 })).tooMany;
+    const mean = conflict.indexOf('required/(V(outn) + V(outp))/2');
+    expect(mean).toBeGreaterThan(conflict.indexOf('transistors/load/L'));
+  });
+
   it('is a current that the others add up to, without the rest of the circuit', () => {
     const typed = ota.transistors!.map((t) => {
       const { W: _, gm_id: __, ...rest } = t as unknown as Record<string, unknown>;
@@ -513,9 +522,10 @@ describe('a value that the tool finds', () => {
   it('is set by the nearest statement, and each statement sets only one value', () => {
     const path = 'otas/gain-boosted-cascode-ota';
     const { doc } = REFS.get(path) as { doc: unknown };
-    const { file } = convertSheet(doc, { path, library: REFS });
+    const { feedback, ...file } = convertSheet(doc, { path, library: REFS }).file!;
     // The boosting amplifiers hold the sources of the cascodes.
-    expect(foundIn(file!)).toMatchObject({
+    const gates = Object.fromEntries(Object.values(feedback!).map((gate) => [gate, FIND]));
+    expect(foundIn({ ...file, imposed: { ...file.imposed, ...gates } })).toMatchObject({
       'imposed/vinn': 'required/V(out)',
       'imposed/vgn': 'required/V(a)',
       'imposed/vgp': 'required/V(b)',

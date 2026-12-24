@@ -87,17 +87,47 @@ export const currentCount = (tree: SheetTree, node: string): number =>
   currentsAt(flatCircuit(tree.levels.values())).get(node)?.length ?? 0;
 
 /**
- * The port that a feedback loop outside the sheet drives to keep the voltage of each of `nodes`:
- * the nearest gate whose rise lowers the node, which is the inverting input of an amplifier. A rise of
- * the gate of a transistor lowers its drain and raises its source, and a rise of its source raises its
- * drain. `imposed` has the nodes that a source holds, and `stated` the ports that the sheet names.
+ * The pairs among `nodes` that are the same node of two equal halves, such as the two outputs of a fully
+ * differential amplifier. The same parts are at both: the transistors there have a placement on each.
+ */
+export function equalHalves(tree: SheetTree, nodes: readonly string[]): [string, string][] {
+  const currents = currentsAt(flatCircuit(tree.levels.values()));
+  const partOf = (c: NodeCurrent): string =>
+    'device' in c
+      ? `${c.device.at.path} ${c.end}`
+      : `${c.element.element.kind} ${c.element.element.value} ${c.into}`;
+  const partsAt = (node: string): string => (currents.get(node) ?? []).map(partOf).sort().join();
+  const isOnTransistor = (node: string): boolean =>
+    !!currents.get(node)?.some((c) => 'device' in c);
+  const pairs: [string, string][] = [];
+  for (const node of nodes.filter(isOnTransistor)) {
+    if (pairs.some((pair) => pair.includes(node))) continue;
+    const others = nodes.filter((x) => x !== node && partsAt(x) === partsAt(node));
+    if (others.length === 1) pairs.push([node, others[0]]);
+  }
+  return pairs;
+}
+
+/**
+ * The port that a feedback loop outside the sheet drives, for each node that a loop keeps at its voltage.
+ * `loops` has the node of each loop, or the two outputs whose mean it keeps. `imposed` has the nodes that
+ * a source holds, and `stated` the ports that the sheet names.
  *
- * Each loop needs a port of its own. Where the nodes don't get one each, the result has only the
- * stated ones, because two outputs that share an input need a loop that the circuit doesn't show.
+ * - At the source of one transistor, such as a cascode, the loop drives the gate of that transistor. An
+ *   amplifier that boosts the gain does this.
+ * - At any other node, it is the nearest gate whose rise lowers the node, which is the inverting input of
+ *   an amplifier.
+ * - For the mean of two outputs, it is the nearest gate that moves both the same way.
+ *
+ * A rise of the gate of a transistor lowers its drain and raises its source, and a rise of its source
+ * raises its drain.
+ *
+ * Each loop needs a port of its own. Where the loops don't get one each, the result has only the stated
+ * ones, because two outputs that share an input need a loop that the circuit doesn't show.
  */
 export function loopPorts(
   tree: SheetTree,
-  nodes: readonly string[],
+  loops: readonly (readonly string[])[],
   imposed: ReadonlyMap<string, unknown>,
   stated: Readonly<Record<string, string>> = {},
 ): Record<string, string> {
@@ -107,7 +137,8 @@ export function loopPorts(
   const open = new Set(
     portsOf(flat.sheets[0]).filter((node) => !imposed.has(node) && !currents.has(node)),
   );
-  const nearest = (start: string): string | undefined => {
+  /** The open gates that move a node, the nearest first, each with whether the node rises with it. */
+  const gatesOf = (start: string): { node: string; rises: boolean }[] => {
     const steps = [{ node: start, rises: true }];
     const step = (node: string, rises: boolean): void => {
       const isEnd = node === GROUND || imposed.has(node);
@@ -115,10 +146,7 @@ export function loopPorts(
         steps.push({ node, rises });
     };
     for (const { node, rises } of steps) {
-      if (open.has(node)) {
-        if (!rises) return node;
-        continue;
-      }
+      if (open.has(node)) continue;
       for (const { d, g, s } of placed) {
         if (d === g) continue;
         if (node === d) {
@@ -127,12 +155,27 @@ export function loopPorts(
         } else if (node === s) step(g, rises);
       }
     }
-    return undefined;
+    return steps.filter(({ node }) => open.has(node));
   };
   const stands = new Map(Object.entries(stated));
-  const found = nodes.map((node) => [node, stands.get(node) ?? nearest(node)] as const);
+  const others = loops.filter((nodes) => !nodes.some((node) => stands.has(node)));
+  const boosted = new Map(
+    others.flatMap(([node, second]) => {
+      const on = second === undefined ? placed.filter(({ s }) => s === node) : [];
+      return on.length === 1 && open.has(on[0].g) ? [[node, on[0].g] as const] : [];
+    }),
+  );
+  // The gate of a cascode with such an amplifier follows its source, so no other loop drives it.
+  for (const gate of boosted.values()) open.delete(gate);
+  const portOf = ([node, second]: readonly string[]): string | undefined => {
+    if (second === undefined) return boosted.get(node) ?? gatesOf(node).find((x) => !x.rises)?.node;
+    const ofSecond = gatesOf(second);
+    return gatesOf(node).find((x) => ofSecond.some((y) => y.node === x.node && y.rises === x.rises))
+      ?.node;
+  };
+  const found = others.map((nodes) => [nodes, portOf(nodes)] as const);
   const ports = new Set([...stands.values(), ...found.map(([, port]) => port)]);
-  const isWhole =
-    !ports.has(undefined) && ports.size === new Set([...stands.keys(), ...nodes]).size;
-  return { ...(isWhole ? Object.fromEntries(found) : {}), ...stated } as Record<string, string>;
+  const isWhole = !ports.has(undefined) && ports.size === stands.size + found.length;
+  const all = found.flatMap(([nodes, port]) => nodes.map((node) => [node, port] as const));
+  return { ...(isWhole ? Object.fromEntries(all) : {}), ...stated } as Record<string, string>;
 }

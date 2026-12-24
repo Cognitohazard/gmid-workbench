@@ -82,3 +82,7 @@ export const readsNodeVoltage = (expr: string): boolean => NODE_VOLTAGE.test(exp
 
 /** The node of an expression that is the voltage of one node and nothing else. */
 export const nodeOfVoltage = (expr: string): string | undefined => ONE_NODE_VOLTAGE.exec(expr)?.[1];
+
+/** The voltage of one node, or the mean voltage of two. */
+export const meanVoltage = ([node, second]: readonly string[]): string =>
+  second === undefined ? nodeVoltage(node) : `(${nodeVoltage(node)} + ${nodeVoltage(second)})/2`;
