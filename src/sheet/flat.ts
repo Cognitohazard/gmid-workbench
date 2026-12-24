@@ -371,7 +371,9 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const ports: unknown[] = Array.isArray(doc.ports) ? doc.ports : [];
   const outside = new Set<unknown>([GROUND, ...ports, ...outsideIn(doc)]);
   // A block is connected by its nodes, or by the map of its ports where it wires itself.
-  const joined = [...doc.transistors, ...doc.blocks, ...(doc.unsupported ?? [])].map((b) => b.nodes);
+  const joined = [...doc.transistors, ...doc.blocks, ...(doc.unsupported ?? [])].map(
+    (b) => b.nodes,
+  );
   for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
     for (const at of Array.isArray(joins) ? joins : [joins])
       if (isObject(at)) for (const w of Object.values(at)) outside.add(w);
