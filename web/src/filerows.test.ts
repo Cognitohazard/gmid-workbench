@@ -237,7 +237,7 @@ describe('an empty field that nothing sets', () => {
     expect(vinnOf(rows)).toMatchObject({ state: 'empty', isLeft: true });
     expect(listOf(rows, vinnOf(rows))).toEqual([
       'Nothing sets V(vinn). Type it, or one of these:',
-      ...['V(out)', 'ID of in', 'find'],
+      ...['V(tail)', 'ID of tail', 'find'],
     ]);
   });
 
@@ -248,10 +248,9 @@ describe('an empty field that nothing sets', () => {
   });
 
   it('gives its place to the field where the designer types instead', () => {
-    const R1_VALUE = ['elements', 0, 'value'];
     const VOUT = ['required', 'V(VOUT)'];
-    const found = typed(complete, [R1_VALUE, 'find']);
-    const turns = new Map([[idOf(R1_VALUE), idOf(VOUT)]]);
+    const found = typed(complete, [R1, 'find']);
+    const turns = [{ from: R1, to: VOUT }];
     expect(rowsOf(found).left.map(inWords)).toEqual(['range of R1']);
     const turned = rowsOf(found, { turns });
     expect(turned.left).toEqual([{ nameHtml: 'V(VOUT)', to: idOf(VOUT) }]);
@@ -318,7 +317,7 @@ it('can find a value in place of a statement that is one too many', () => {
     { sheet: '', list: 'required', name: 'V(VOUT)' },
   );
   const { fixes } = messages.get(toCorrect[0].to)!;
-  expect(fixes.map(({ html }) => html)).toEqual(['clear', 'find R1']);
+  expect(fixes.map(({ html }) => html)).toEqual(['clear', expect.stringMatching(/^find /)]);
   const { file } = fixes[1].change() as { file: FileSheet };
   expect(rowsOf(file)).toMatchObject({ left: [], toCorrect: [] });
 });

@@ -221,10 +221,12 @@
         onFind={(instead) => find(view, instead)}
         onTakeBack={() => takeFindBack(view)}
       />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
-    >{#if note}{@const { by, says } = note}<span class="note" data-note
-        >{#if by}<button type="button" class="link" onclick={() => onGo(by.to)}
-            >{@html inWords(by)}</button
-          >{' '}{/if}{says}</span
+    >{#if note}<span class="note" data-note
+        >{#if note.by}{@const { by } = note}<button
+            type="button"
+            class="link"
+            onclick={() => onGo(by.to)}>{@html inWords(by)}</button
+          >&#32;{/if}{note.says}</span
       >{/if}</span
   >
 {/snippet}

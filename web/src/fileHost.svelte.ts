@@ -5,7 +5,7 @@
 
 import { sheetFile } from '@gmid/mostab-core';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { fileRows, idOf, placeAt, type CountedFile, type FileRows } from './filerows';
+import { fileRows, idOf, placeAt, type CountedFile, type FileRows, type Turn } from './filerows';
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
@@ -59,7 +59,7 @@ export function fileHost({ file: opened, store }: FileHostOpts): FileHost {
   let last = $state.raw<sheetFile.StatementPlace>();
   const quantities = new SvelteMap<string, string>();
   const places = new SvelteSet<string>();
-  const turns = new SvelteMap<string, string>();
+  let turns = $state.raw<readonly Turn[]>([]);
 
   const counted = $derived.by((): CountedFile | undefined => {
     if (!file) return undefined;
@@ -108,17 +108,16 @@ export function fileHost({ file: opened, store }: FileHostOpts): FileHost {
       make(sheetFile.typeValue(file, path, 'find'));
       if (!instead) return;
       places.add(idOf(instead));
-      // The last one stands at the end.
-      turns.delete(idOf(path));
-      turns.set(idOf(path), idOf(instead));
+      turns = [{ from: path, to: instead }, ...turns];
     },
     takeFindBack(id) {
-      const [from, to] = [...turns].at(-1) ?? [];
-      if (from === undefined || to !== id) return undefined;
+      const [turn, ...others] = turns;
+      if (!turn || idOf(turn.to) !== id) return undefined;
+      const from = idOf(turn.from);
       if (!lastChange || idOf(lastChange.path) !== from) return undefined;
       takeBack(lastChange);
-      places.delete(to);
-      turns.delete(from);
+      places.delete(id);
+      turns = others;
       return from;
     },
     get canUndo() {
@@ -127,7 +126,9 @@ export function fileHost({ file: opened, store }: FileHostOpts): FileHost {
     undo() {
       if (!lastChange) return;
       takeBack(lastChange);
-      for (const opened of [quantities, places, turns]) opened.clear();
+      quantities.clear();
+      places.clear();
+      turns = [];
     },
   };
 }

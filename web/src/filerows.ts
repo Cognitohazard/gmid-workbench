@@ -63,6 +63,12 @@ export interface Message {
   readonly fixes: readonly { readonly html: string; readonly change: () => Change }[];
 }
 
+/** Where the file keeps the number that the field at `path` reads by its name. */
+function valueOf(file: FileSheet, path: Path): Path | undefined {
+  const definition = entryOf(file, 'value', at(file, path));
+  return definition && [...definition, 'value'];
+}
+
 /** The id of a place that the count names. The sheet of a block has no fields here. */
 const idAt = (file: FileSheet, place: Place): string =>
   place.sheet ? '' : idOf(pathOf(file, place) ?? []);
@@ -296,9 +302,13 @@ export interface Opened {
   readonly quantities?: ReadonlyMap<string, string>;
   /** The ids of the places whose fields are opened, such as the voltage of a node or a range. */
   readonly places?: ReadonlySet<string>;
-  /** The ids of the fields that got `find` from their list, each with the id of the field where the
-   *  designer types instead. */
-  readonly turns?: ReadonlyMap<string, string>;
+  /** The fields that got `find` from their list, each with the field where the designer types instead. */
+  readonly turns?: readonly Turn[];
+}
+
+export interface Turn {
+  readonly from: Path;
+  readonly to: Path;
 }
 
 /** What the rows come from: a sheet file with the lines, the findings and the count of it. */
@@ -749,11 +759,13 @@ function givenBy(what: string, balances: readonly string[], others: readonly str
 function withTurns(
   file: FileSheet,
   left: StatementCount['left'],
-  turns: Opened['turns'],
+  turns: readonly Turn[] = [],
 ): StatementCount['left'] {
   return left.map((l) => {
-    const to = turns?.get(idAt(file, l.at));
-    const at = to === undefined ? undefined : l.instead.find((place) => idAt(file, place) === to);
+    const isFrom = ({ from }: Turn): boolean =>
+      [from, valueOf(file, from)].some((path) => path && idOf(path) === idAt(file, l.at));
+    const to = turns.find(isFrom)?.to;
+    const at = to && l.instead.find((place) => idAt(file, place) === idOf(to));
     return at ? { at, instead: [] } : l;
   });
 }

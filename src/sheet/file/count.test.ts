@@ -542,6 +542,22 @@ describe('an equation that sets nothing', () => {
         });
   });
 
+  it('names the nodes whose currents it repeats', () => {
+    const balancesOf = (file: unknown) => counted(file).tooMany.map(({ balances }) => balances);
+    const chain = circuit({ g1: 0.6 }, [
+      below,
+      ['m2', 'y', 'g2', 'x', { gm_id: 12 }],
+      ['m3', 'vdd', 'g3', 'y', { gm_id: 12 }],
+    ]);
+    const repeating = (required: object) => balancesOf({ ...chain, required });
+    expect(repeating({ 'm1.id': 'm2.id' })).toEqual([['x']]);
+    expect(repeating({ 'm1.id': 'm3.id' })).toEqual([['x', 'y']]);
+    // A reference current gives the current of its diode.
+    const diode = circuit({}, [['m1', 'ref', 'ref', 'gnd', { ...POINT, id: 5e-6 }]]);
+    const source = { name: 'I1', kind: 'I', between: ['vdd', 'ref'], value: 5e-6 };
+    expect(balancesOf({ ...diode, imposed: { vdd: 1.8 }, elements: [source] })).toEqual([['ref']]);
+  });
+
   it('does not hide that a current is missing', () => {
     const { tooMany, choices } = withEquation(series({ gm_id: 12 }), ['m1.id/m2.id', '1']);
     expect(tooMany).toEqual([['required/m1.id/m2.id']]);
