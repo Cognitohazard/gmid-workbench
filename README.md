@@ -75,13 +75,45 @@ The tables are large, and the script makes them again. The repository therefore 
 
 The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only when the evaluation found a design, and it states the verdict in the header. For any other result, it gives the reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. For any other process, two lines in the header of a table state how its transistor is written and which file loads its models ([Lines for a netlist](docs/mostab-format.md#lines-for-a-netlist)). Without them, the netlist has generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node whose voltage is set by feedback outside the sheet. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
 
+## Schematic of a netlist
+
+A command draws the schematic of a SPICE or CDL netlist as an SVG picture. For example, a program or a code assistant that works on a netlist can use it to show a person the circuit. Build it once from the repository root:
+
+```sh
+npm ci
+npm run build      # writes dist/draw.mjs
+node dist/draw.mjs amp.spice amp.svg
+```
+
+`dist/draw.mjs` is one file. It runs with Node 20 or later on any machine, and it needs no network, no sizes and no process.
+
+The command prints a report as JSON:
+
+| Field | Content |
+|---|---|
+| `circuit` | The circuit in the picture |
+| `circuits` | Each circuit of the netlist, with its ports, its number of transistors and the circuits that it calls |
+| `untyped` | The transistor models whose channel type nothing states. A clear name, such as `nch_lvt`, gives a guess, and the picture uses it. A transistor of any other model has no arrow. |
+| `notes` | What the picture shows in another way than a line of the netlist |
+| `unread` | The lines that the picture leaves out, each with the reason |
+| `faults` | Where the picture differs from the netlist. The command reads each picture back into its connections and compares them, so this list is empty. |
+
+- `--circuit ota` draws the circuit `ota`. Without it, the command takes the circuit with the most transistors that no other circuit calls.
+- `--nmos modn` and `--pmos modp` give the channel type of a model. You can repeat them. A `.model` line in the netlist wins over them.
+
+A call of a subcircuit that the netlist does not define is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the netlist, and `--circuit` draws that circuit.
+
+Of a CDL netlist, the command reads the subcircuits, their parts and their calls. It skips the lines that start with `*.`, so a global node needs a `.GLOBAL` line or a name that ends with `!`. It cannot read a call that names its ports with `$PINS`, and the report lists such a call under `unread`.
+
+The exit code is 0 where the picture was drawn. It is 1 where nothing was drawn or `faults` has an entry, and 2 for a mistake in the arguments. The reason goes to the standard error output.
+
 ## Scripting the core
 
 The core package, `@gmid/mostab-core`, is a pure TypeScript library with no DOM. A Node script can import tables, size devices, run design sheets and write netlists with it, and it gets the same results as the app. Build it once from the repository root:
 
 ```sh
 npm ci
-npm run build      # writes dist/index.js and its type declarations
+npm run build      # writes dist/index.js, its type declarations, and dist/draw.mjs
 ```
 
 Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. From another directory, import `dist/index.js` by its path. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
@@ -184,7 +216,7 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 console.log(spiceText(sizedNetlist(ota, base)));
 ```
 
-**Read a SPICE netlist.** `readSpice` reads the SPICE that ngspice runs and xschem writes. `spiceCircuit` then opens one circuit of the file as a list of transistors, elements, nodes and sizes.
+**Read a SPICE netlist.** `readSpice` reads the SPICE that ngspice runs and xschem writes, and CDL as in [Schematic of a netlist](#schematic-of-a-netlist). `spiceCircuit` then opens one circuit of the file as a list of transistors, elements, nodes and sizes.
 
 ```js
 import { readSpice, spiceCircuit } from './dist/index.js';
@@ -198,7 +230,7 @@ console.log(amp.unread, amp.questions, amp.notes);
 
 `spiceCircuit` opens each subcircuit that the file defines, so a transistor inside a call has a name such as `X1.XM3`. It calculates the parameters, and it gives sizes in metres. `W` and `L` are the sizes of one copy, and `W` is the total of all fingers. The number of fingers and the number of parallel copies stand beside them.
 
-Each component of the file is in the result, or its line is in `unread` with the reason. When `unread` has a line, `complete` is false. A size that depends on a parameter without a value has a text and no value, and a note names the missing parameters. The reader opens no other file, so paste the parameters or the subcircuits that an `.include` line names. It does not read `.if` blocks, the Spectre and CDL formats, or the digital and behavioural `A` devices of ngspice.
+Each component of the file is in the result, or its line is in `unread` with the reason. When `unread` has a line, `complete` is false. A size that depends on a parameter without a value has a text and no value, and a note names the missing parameters. The reader opens no other file, so paste the parameters or the subcircuits that an `.include` line names. It does not read `.if` blocks, the Spectre format, or the digital and behavioural `A` devices of ngspice.
 
 The reader knows the transistors of sky130 and gf180mcu by their model names. A transistor of another process can give up to three questions. They ask for the channel type, the unit of `L` and `W`, and whether `W` is the width of one finger. To answer them, pass what is known of a model as the third argument:
 
@@ -207,18 +239,7 @@ const known = (model) => (model === 'nch' ? { polarity: 'n', unit: 1, width: 'on
 spiceCircuit(file, file.proposed, known);
 ```
 
-**Draw a SPICE netlist.** `circuitFromNetlist` reads one circuit of a netlist as a plain list of parts and ports. `drawCircuit` finds the places of the parts and the lines between them, and `svgOf` gives the schematic as an SVG picture.
-
-```js
-import { circuitFromNetlist, drawCircuit, svgOf } from './dist/index.js';
-import { writeFileSync } from 'node:fs';
-
-const circuit = circuitFromNetlist(readFileSync('amp.spice', 'utf8'));
-writeFileSync('amp.svg', svgOf(drawCircuit(circuit)));
-console.log(circuit.untyped, circuit.notes, circuit.unread);
-```
-
-The drawing needs no sizes and no process. Where no `.model` line and no known process states the channel type of a model, `untyped` lists the model. A clear name, such as `nch_lvt`, gives a guess, and the drawing uses it. A transistor of any other model has no arrow until you pass the type, `{ facts: known }` as the second argument. A call of a subcircuit that the file does not define is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the file, and the second argument `{ circuit: 'ota' }` gives the drawing of that circuit. The [README of the drawing](drawing/README.md) describes the parts, the places and the lines.
+**Draw a circuit.** `circuitFromNetlist` reads one circuit of a netlist as a plain list of parts and ports. `drawCircuit` finds the places of the parts and the lines between them, and `svgOf` gives the schematic as an SVG picture. The [README of the drawing](drawing/README.md) describes the parts, the places and the lines. To draw a netlist without a script of your own, use the command in [Schematic of a netlist](#schematic-of-a-netlist).
 
 **Compare a sheet with a netlist.** `compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and connections. It takes the sheet, the circuit of the evaluated sheet and the circuit of the netlist. This example uses `sheet` and `table` of the first example, `sizedNetlist` of the library example and `amp` of the reader example:
 
@@ -250,7 +271,7 @@ The app makes no network request after the page loads, and it collects no teleme
 
 ## Development
 
-The repository has three packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `@gmid/circuit-drawing`, in `drawing/`, draws the schematic of a circuit from its connections, and other programs can use it by itself. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
+The repository has three packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `@gmid/circuit-drawing`, in `drawing/`, draws the schematic of a circuit from its connections, and other programs can use it by itself. The command that draws a netlist is in `cli/` at the root. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
 
 Core, from the repository root:
 
@@ -260,7 +281,7 @@ npm test           # Vitest: the numeric and golden tests
 npm run typecheck  # tsc --noEmit
 npm run lint       # ESLint
 npm run format:check
-npm run build      # dist/index.js for plain Node
+npm run build      # dist/index.js and dist/draw.mjs for plain Node
 ```
 
 Web, from `web/`, after `npm ci` at the root:

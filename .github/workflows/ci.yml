@@ -62,11 +62,11 @@ jobs:
             tier=quick; why="pull request"
           fi
 
-          # What the core tests read: the core sources, the circuit drawing, the library sheets and
-          # PDK data they load, the README whose examples they run, the web app's pure modules they
+          # What the core tests read: the core sources, the circuit drawing, the command that draws a
+          # netlist, the library sheets and PDK data they load, the README whose examples they run, the web app's pure modules they
           # also test (labels.ts and mathml.ts; add a module here when it gains a test under
           # web/src), and the root package and build files.
-          CORE_PATHS='^(src/|drawing/|sheets/|data/|scripts/|tools/|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vitest\.config\.ts$|web/src/(labels|mathml)(\.test)?\.ts$|README\.md$|\.github/workflows/ci\.yml$)'
+          CORE_PATHS='^(src/|drawing/|cli/|sheets/|data/|scripts/|tools/|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vitest\.config\.ts$|web/src/(labels|mathml)(\.test)?\.ts$|README\.md$|\.github/workflows/ci\.yml$)'
           if [ "$tier" = full ]; then
             core=true; core_why="full tier"
           else

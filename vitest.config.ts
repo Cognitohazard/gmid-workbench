@@ -3,9 +3,14 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    // The core's suite, that of the circuit drawing, and the web app's pure modules (no DOM), which read
-    // the core from source.
-    include: ['src/**/*.test.ts', 'drawing/src/**/*.test.ts', 'web/src/**/*.test.ts'],
+    // The core's suite, that of the circuit drawing, that of the command that draws a netlist, and the web
+    // app's pure modules (no DOM), which read the core from source.
+    include: [
+      'src/**/*.test.ts',
+      'drawing/src/**/*.test.ts',
+      'cli/**/*.test.ts',
+      'web/src/**/*.test.ts',
+    ],
     environment: 'node',
   },
   // Transform TypeScript with fixed options rather than the nearest tsconfig (given as text, Vite

@@ -12,7 +12,8 @@ import { build } from 'esbuild';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 
-// A clean directory, so no file left by an earlier build (a per-module .js) can be imported.
+// A clean directory, so no file left by an earlier build (a per-module .js) can be imported. The build of
+// the command that draws a netlist writes here too, so it runs after this one.
 rmSync(dist, { recursive: true, force: true });
 
 await build({
