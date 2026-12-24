@@ -173,9 +173,7 @@ test('an end without an answer beyond it opens the reason', async ({ page }) => 
   await page.keyboard.press('Enter');
   await expect(why).toHaveAttribute('aria-expanded', 'true');
   await expect(words).toContainText('the design point');
-  await expect(words).toContainText(
-    'No value of V(out) makes the left side equal to the right side.',
-  );
+  await expect(words).toContainText('The tool found no V(out) that meets KCL at node out.');
   await outside.screenshot({ path: `${SCREENS}/works-over-why.png` });
   await page.keyboard.press('Escape');
   await expect(words).toHaveCount(0);

@@ -2335,10 +2335,7 @@
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
       open: openLimit(l),
-      reason: l.reason
-        ?.map(lineText)
-        .join(' ')
-        .replace(/(t)he engine/gi, '$1he tool'),
+      reason: l.reason?.map(lineText),
     };
   };
 

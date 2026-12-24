@@ -1367,7 +1367,8 @@ says the number, as in `Av ≥ 60`. A click opens the requirement in the Design 
 first tap shows these words, and a tap on them opens the requirement.
 
 **The limit `no answer` opens its reason,** because no requirement ends the range there. It has a dotted
-underline. A click, Enter or a tap shows the place and the reason under it, and Escape closes them.
+underline. A click, Enter or a tap shows the place and the reason under it, with each sentence on its own
+line, and Escape closes them.
 
 **The numbers of the range follow the bar.** They have one unit where both ends share it, for example
 `180 to 515 nm`. These texts take their place where there is no range:

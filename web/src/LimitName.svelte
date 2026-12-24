@@ -7,7 +7,7 @@
     /** Opens the requirement in the Design tab, where it has a row or a card there. */
     readonly open?: (e: MouseEvent) => void;
     /** Why there is no answer beyond the end, where that ends the range and no requirement does. */
-    readonly reason?: string;
+    readonly reason?: readonly string[];
   }
 </script>
 
@@ -44,7 +44,8 @@
       }}>{words.name}</button
     >{:else}<span title={words.title}>{words.name}</span>{/if}{#if isOpen && words.reason}<span
       class="tip reason"
-      data-limit-words><span>{words.title}</span><span>{words.reason}</span></span
+      data-limit-words
+      >{#each [words.title, ...words.reason] as line, k (k)}<span>{line}</span>{/each}</span
     >{:else if isOpen}<button type="button" class="tip" data-limit-words onclick={words.open}
       >{words.title}</button
     >{/if}</span
