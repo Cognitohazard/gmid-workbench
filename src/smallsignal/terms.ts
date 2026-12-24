@@ -3,7 +3,8 @@
 // share of each quantity in a result, the nodes where a noise current enters and the sum of the currents
 // at a node all read this one list. Pure; zero DOM.
 
-import type { DeviceNodes } from '../sheet/types';
+import type { FallbackNote } from '../derive';
+import type { DeviceNodes, Terminal } from '../sheet/types';
 
 /** The current `(g + jωc)·(V(plus) - V(minus))`, which leaves the node `outOf` and enters the node
  *  `into`. */
@@ -31,8 +32,51 @@ export function given(q: Quantities, name: string): number | undefined {
   return v !== undefined && Number.isFinite(v) ? v : undefined;
 }
 
+/** A terminal of a transistor whose capacitances a table gives. The body takes the rest. */
+type InTable = Exclude<Terminal, 'b'>;
+
+/** A capacitance that a table can give: the total of a terminal, or the one between two terminals. */
+export type TableCapacitance = `c${InTable}${InTable}`;
+
 /** The capacitances between two terminals, which not every table has. */
 export type Optional = 'cdg' | 'csg' | 'cds' | 'csd';
+
+/** The capacitance that stands in for one that a table lacks, or none where that one counts as zero, with
+ *  what that does to the capacitance of a node. */
+const STAND_INS: Readonly<Record<Optional, { by?: TableCapacitance; says: string }>> = {
+  cdg: { by: 'cgd', says: 'the capacitance of the node reads too high' },
+  csg: { by: 'cgs', says: 'the capacitance of the node reads too low' },
+  cds: { says: 'the capacitance of the node leaves it out' },
+  csd: { says: 'the capacitance of the node leaves it out' },
+};
+/** The capacitance between the body of a transistor and what is under it. */
+const WELL: FallbackNote = {
+  quantity: 'the capacitance of the well',
+  missing: [],
+  form: '0',
+  says: 'the capacitance of the node leaves it out',
+  inNoTable: true,
+};
+const OPTIONAL = Object.keys(STAND_INS) as readonly Optional[];
+const isOptional = (name: TableCapacitance): name is Optional => Object.hasOwn(STAND_INS, name);
+
+/**
+ * One capacitance of a transistor, or undefined where its table lacks a column that nothing stands in for.
+ *
+ * An export writes C_xy or its negative, dQ_x/dV_y. The gate and the source always attract each other's
+ * charge, so the sign of `cgs` tells which. `cds` and `csd` can have either sign themselves.
+ */
+function capacitanceOf(q: Quantities, name: TableCapacitance): number | undefined {
+  const value = given(q, name);
+  if (value === undefined) {
+    if (!isOptional(name)) return undefined;
+    const { by } = STAND_INS[name];
+    return by === undefined ? 0 : capacitanceOf(q, by);
+  }
+  if (name !== 'cds' && name !== 'csd') return Math.abs(value);
+  const cgs = given(q, 'cgs');
+  return cgs === undefined ? undefined : cgs < 0 ? -value : value;
+}
 
 /**
  * The capacitances between the terminals of a transistor. C_xy is the charge at terminal x that follows
@@ -40,7 +84,7 @@ export type Optional = 'cdg' | 'csg' | 'cds' | 'csd';
  * moves the charge of the gate, and the gate still moves the charge of the drain.
  */
 export interface Capacitances {
-  readonly between: Readonly<Record<`c${'d' | 'g' | 's' | 'b'}${'d' | 'g' | 's' | 'b'}`, number>>;
+  readonly between: Readonly<Record<`c${Terminal}${Terminal}`, number>>;
   /** The columns that the table lacks. `cdg` is then taken as `cgd`, `csg` as `cgs`, and `cds` and `csd`
    *  as zero. */
   readonly assumed: readonly Optional[];
@@ -53,18 +97,12 @@ export interface Capacitances {
  * the others in its row and in its column, and the body takes the rest.
  */
 export function capacitancesOf(q: Quantities): Capacitances | { readonly missing: string } {
-  const missing = ['cgg', 'cdd', 'css', 'cgd', 'cgs'].find((name) => given(q, name) === undefined);
+  const needed = ['cgg', 'cdd', 'css', 'cgd', 'cgs'] as const;
+  const missing = needed.find((name) => given(q, name) === undefined);
   if (missing !== undefined) return { missing };
-  const read = (name: string): number => given(q, name) as number;
-  const assumed = (['cdg', 'csg', 'cds', 'csd'] as const).filter((k) => given(q, k) === undefined);
-  // An export writes C_xy or its negative, dQ_x/dV_y. The gate and the source always attract each other's
-  // charge, so the sign of `cgs` tells which. `cds` and `csd` can have either sign themselves.
-  const sign = read('cgs') < 0 ? -1 : 1;
-  const [cgg, cdd, css] = ['cgg', 'cdd', 'css'].map((name) => Math.abs(read(name)));
-  const [cgd, cgs] = ['cgd', 'cgs'].map((name) => Math.abs(read(name)));
-  const cdg = Math.abs(given(q, 'cdg') ?? cgd);
-  const csg = Math.abs(given(q, 'csg') ?? cgs);
-  const [cds, csd] = ['cds', 'csd'].map((name) => sign * (given(q, name) ?? 0));
+  const read = (name: TableCapacitance): number => capacitanceOf(q, name) as number;
+  const [cgg, cdd, css, cgd, cgs] = needed.map(read);
+  const [cdg, csg, cds, csd] = OPTIONAL.map(read);
   const cgb = cgg - cgd - cgs;
   const cdb = cdd - cdg - cds;
   const csb = css - csg - csd;
@@ -72,9 +110,67 @@ export function capacitancesOf(q: Quantities): Capacitances | { readonly missing
   const cbb = cgb + cdb + csb;
   return {
     between: { cgg, cgd, cgs, cgb, cdg, cdd, cds, cdb, csg, csd, css, csb, cbg, cbd, cbs, cbb },
-    assumed,
+    assumed: OPTIONAL.filter((k) => given(q, k) === undefined),
   };
 }
+
+/** The capacitance of some terminals of a transistor that are on one node, to every other node. */
+export interface TerminalCapacitance {
+  /** The sum as it is calculated, by the names of the table: `cgg + cdd - 2*cgd`. */
+  readonly text: string;
+  /** The columns that it reads. */
+  readonly columns: readonly TableCapacitance[];
+  /** What stands in for each column that the table lacks, and for the well of a body on the node. */
+  readonly fallbacks: readonly FallbackNote[];
+  /** Its value, or undefined where a column that it reads has none. */
+  readonly of: (q: Quantities) => number | undefined;
+}
+
+/**
+ * The capacitance of the terminals `on` together: the total of each one, less what lies between each two
+ * of them. The charges of all four terminals add up to zero, so the terminals that are left have the same
+ * capacitance together. Where the body is one of `on`, the sum is that of the others, because a table has
+ * no column of the body. `has` tells the columns that the table has.
+ */
+export function capacitanceOn(
+  on: readonly Terminal[],
+  has: (column: string) => boolean,
+): TerminalCapacitance {
+  const counted = (['g', 'd', 's'] as const).filter((t) => on.includes(t) !== on.includes('b'));
+  const needed = counted.flatMap((x) => counted.map((y): TableCapacitance => `c${x}${y}`));
+  const lacks = (name: TableCapacitance): name is Optional => isOptional(name) && !has(name);
+  const times = new Map<TableCapacitance, number>();
+  for (const name of [...needed].sort((a, b) => Number(isTotal(b)) - Number(isTotal(a)))) {
+    const by = lacks(name) ? STAND_INS[name].by : name;
+    if (by !== undefined) times.set(by, (times.get(by) ?? 0) + (isTotal(name) ? 1 : -1));
+  }
+  const terms = [...times];
+  // The sign of `cgs` tells the one of `cds` and `csd` (capacitanceOf).
+  const isSigned = times.has('cds') || times.has('csd');
+  const columns = [...new Set([...times.keys(), ...(isSigned ? (['cgs'] as const) : [])])];
+  return {
+    text: terms
+      .map(([name, n], i) => {
+        const size = Math.abs(n) === 1 ? name : `${Math.abs(n)}*${name}`;
+        return i ? `${n < 0 ? '-' : '+'} ${size}` : size;
+      })
+      .join(' '),
+    columns,
+    fallbacks: [
+      ...needed.filter(lacks).map((name): FallbackNote => {
+        const { by = '0', says } = STAND_INS[name];
+        return { quantity: name, missing: [name], form: by, says };
+      }),
+      ...(on.includes('b') && counted.length ? [WELL] : []),
+    ],
+    of: (q) =>
+      columns.some((name) => given(q, name) === undefined)
+        ? undefined
+        : terms.reduce((sum, [name, n]) => sum + n * (capacitanceOf(q, name) as number), 0),
+  };
+}
+
+const isTotal = (name: TableCapacitance): boolean => name[1] === name[2];
 
 /** The terms of a transistor on its nodes. An n-channel and a p-channel one have the same. The body
  *  returns the current of every capacitance, because the currents into the four terminals add up to

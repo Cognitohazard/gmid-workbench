@@ -8,6 +8,7 @@ import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './typ
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
+import type { NoNodes } from './structure';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
@@ -176,6 +177,8 @@ export interface CannotEvaluateData {
   readonly side?: 'lhs' | 'rhs' | 'both';
   /** For a check: the name each side reads that no entry declares. */
   readonly sides?: { readonly lhs?: string; readonly rhs?: string };
+  /** For a name of a sheet file that reads a node and that does not resolve: why, by the name. */
+  readonly noNode?: NoNodes;
   /** For a hold that gives no number where the design is sized: the param it sets and its
    *  statement, as the sheet writes it. */
   readonly hold?: {

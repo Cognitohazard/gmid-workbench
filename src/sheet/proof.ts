@@ -249,6 +249,8 @@ export function walkRelation(inp: WalkInput): WalkResult {
       : d;
 
   const expression = (rel: StructureRelation): Direction<ProofReason> => {
+    // The parts of a sum can move opposite ways: a table takes CGD off what the gate and the drain add.
+    if (rel.sum) return notShown({ kind: 'unknown-name', name: rel.about });
     if (rel.expr === undefined) return notShown({ kind: 'cycle', name: rel.about });
     const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
     for (const n of namesOf(rel.expr)) {

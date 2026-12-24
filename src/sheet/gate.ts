@@ -14,6 +14,7 @@ import {
   relationsOf,
   restsOn,
   type CircuitGraph,
+  type NoNodes,
   type StructureRelation,
 } from './structure';
 import { OWN_DEVICE, PATH_SEP, parses } from './types';
@@ -50,6 +51,8 @@ export interface StructureFinding {
   /** For a name that does not resolve at a level that sizes a device: a column of a table other
    *  than the one evaluated could define it. */
   readonly column?: true;
+  /** For a name of a sheet file that reads a node and that does not resolve: why, by the name. */
+  readonly noNode?: NoNodes;
   /** For a name declared more than once: the 1-based position of each declaration in the level's
    *  params list, and in its equations list. */
   readonly places?: readonly number[];
@@ -94,6 +97,8 @@ export interface GateOptions {
    *  does not hold, because its sheet is not known or it is nested too deep.
    *  The block's own item says why it is not evaluated, and what reads it waits on that block. */
   readonly waits?: (level: string, name: string) => boolean;
+  /** Why a name of a level that nothing defines reads no node (StructureFinding.noNode). */
+  readonly noNode?: (level: string, names: readonly string[]) => { readonly noNode?: NoNodes };
   /** What the count of the statements of a sheet file finds. */
   readonly counted?: Counted;
   /** The unknowns that something outside the graph leaves without a value, by their ids, each with what
@@ -128,6 +133,12 @@ export interface Origin {
   /** Whether it is a part that is not supported. */
   readonly isPart?: true;
 }
+
+/** A part that is not supported, by its path, as what a quantity waits on. */
+export const originOfPart = (part: string): Origin => {
+  const at = part.lastIndexOf(PATH_SEP) + 1;
+  return { level: part.slice(0, at), name: part.slice(at), isPart: true };
+};
 
 /** The structure gate of a circuit. */
 export interface StructureGates {
@@ -217,7 +228,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   for (const level of new Set(['', ...r.relations.map((x) => x.level)])) {
     const own = (l: string): boolean => l === level;
     /** An unknown by the name the level reads it by: `p:V_x` is `V_x`, `d:vds` is `vds`. */
-    const nameOf = (id: string): string => id.slice(2 + level.length);
+    const nameOf = (id: string): string =>
+      (unknowns.get(id)?.name ?? id.slice(2)).slice(level.length);
     // Each problem with what it touches. An imposed param is a value in the run that imposes it:
     // nothing about it is found, so it is no unknown a problem can leave undetermined.
     const found: { finding: StructureFinding; touches: string[] }[] = [];
@@ -264,6 +276,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
           names: [name],
           relations: reads.map((x) => nameOf(givenBy(x))),
           ...(sized ? { column: true as const } : {}),
+          ...opts.noNode?.(level, [name]),
         },
         reads.map(givenBy),
       );
@@ -305,7 +318,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       withheld.set(id, here);
       if (u.kind === 'param') params.add(nameOf(id));
       else if (u.kind === 'equation') equations.add(nameOf(id));
-      else device = true;
+      else if (u.kind !== 'capacitance') device = true;
     }
     levels.set(level, {
       problems: found.map((f) => f.finding),

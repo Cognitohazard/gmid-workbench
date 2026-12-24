@@ -4,7 +4,7 @@
 
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { OP_SELECTORS } from '../device';
-import { nodeOfName, nodeVoltageName } from '../expr';
+import { nodeCapacitanceName, nodeOfCapacitance, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
@@ -74,6 +74,7 @@ import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
 import type { StatementPlace } from './relations';
+import type { NoNodes } from './structure';
 import type { TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
@@ -1809,13 +1810,34 @@ export const structureMessage = (fs: readonly StructureFinding[]): string =>
 export const structureProblems = (fs: readonly StructureFinding[]): StructureProblem[] =>
   fs.map((f) => ({ ...f, fix: lineText(upperFirst(structureFix(f))) }));
 
+/** Why a name that an expression of `sheet` reads stands for nothing: no entry defines it, or it reads a
+ *  node that is not there (NoNode). */
+const notDefinedLine = (n: string, noNode?: NoNodes, sheet = 'the sheet'): Line => {
+  const node = nodeOfName(n) ?? nodeOfCapacitance(n) ?? n;
+  switch (noNode?.[n]) {
+    case 'ground':
+      return t`ground has no capacitance of its own`;
+    case 'no-node':
+      return t`${sheet} has no node ${nm(node)}`;
+    case 'no-circuit':
+      return t`${sheet} has no circuit, so the tool does not know what is on node ${nm(node)}`;
+    default:
+      return t`${sheet} does not define ${nm(n)}`;
+  }
+};
+
 /** What gives a value to names that the sheet does not define, as the start of a sentence. A name
- *  that is read from a block, such as `load__gm`, is defined only by a value the block provides. */
-const defineLine = (ns: readonly string[]): Line => {
-  const own = ns.filter((n) => !splitProvide(n));
+ *  that is read from a block, such as `load__gm`, is defined only by a value the block provides. A name
+ *  that reads a node needs another node, or the circuit. */
+const defineLine = (ns: readonly string[], noNode?: NoNodes): Line => {
+  const own = ns.filter((n) => !splitProvide(n) && !noNode?.[n]);
+  const nodes = ns.filter((n) => noNode?.[n] && noNode[n] !== 'no-circuit');
+  const isWithoutCircuit = ns.some((n) => noNode?.[n] === 'no-circuit');
   return capitalized(
     andLines([
       ...(own.length ? [t`define ${andLines(own.map((n) => [nm(n)]))}`] : []),
+      ...(isWithoutCircuit ? [t`add the circuit to the sheet`] : []),
+      ...nodes.map((n) => t`name another node in ${nm(n)}`),
       ...ns.flatMap((n) => {
         const from = splitProvide(n);
         return from ? [t`provide ${nm(from[1])} from a block named ${nm(from[0])}`] : [];
@@ -1835,8 +1857,8 @@ function structureFix(f: StructureFinding): Line {
   switch (f.why) {
     case 'unresolved':
       return f.column && !f.names.some(splitProvide)
-        ? t`${defineLine(f.names)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
-        : t`${defineLine(f.names)}, or change ${names(f.relations, 'or')}.`;
+        ? t`${defineLine(f.names, f.noNode)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
+        : t`${defineLine(f.names, f.noNode)}, or change ${names(f.relations, 'or')}.`;
     case 'under':
       return f.names.length > 1
         ? t`Give each of ${names(f.names, 'and')} a relation that moves with it, or type their values.`
@@ -1907,6 +1929,8 @@ function structureLines(p: StructureFinding): Line[] {
   const what = ((): Line => {
     switch (p.why) {
       case 'unresolved':
+        if (p.noNode)
+          return t`${read} ${p.relations.length > 1 ? 'read' : 'reads'} ${names}, and ${notDefinedLine(p.names[0], p.noNode)}.`;
         return p.relations.length
           ? t`Nothing defines ${names}, which ${read} ${p.relations.length > 1 ? 'read' : 'reads'}.`
           : t`Nothing defines ${names}.`;
@@ -2161,6 +2185,8 @@ function refusalClause(r: LevelRefusal): Line {
       return t`it reads a quantity of ${partName(r.device)}`;
     case 'node':
       return t`it reads ${nm(nodeVoltageName(r.node))}`;
+    case 'capacitance':
+      return t`it reads ${nm(nodeCapacitanceName(r.node))}`;
     case 'equation':
       return t`it reads equation ${nm(r.name)}`;
     case 'analysis':
@@ -2212,6 +2238,10 @@ function refusalLines(r: LevelRefusal): Line[] {
     case 'node':
       return [
         t`The node voltage reads ${nm(nodeVoltageName(r.node))}, and an imposed voltage reads typed values only.`,
+      ];
+    case 'capacitance':
+      return [
+        t`The node voltage reads ${nm(nodeCapacitanceName(r.node))}, and an imposed voltage reads typed values only.`,
       ];
     case 'equation':
       return [
@@ -2418,7 +2448,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
           ? syntaxLines(given, d.syntax)
           : d.why === 'not-defined'
             ? [
-                t`${given} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`,
+                t`${given} reads ${nm(d.name)}, and ${notDefinedLine(d.name, d.noNode)}.`,
                 ...meantSlope([d.name]),
               ]
             : d.why === 'no-column'
@@ -2461,7 +2491,9 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
           : t`This block`;
     return [
       t`${block} is not calculated, because ${parentGivesNo(d.inputs)}.`,
-      ...(d.why === 'not-defined' ? [t`The parent sheet does not define ${nm(d.name)}.`] : []),
+      ...(d.why === 'not-defined'
+        ? [t`${capitalized(notDefinedLine(d.name, d.noNode, 'the parent sheet'))}.`]
+        : []),
       ...(d.why === 'syntax'
         ? syntaxLines(t`the expression for ${nm(d.inputs[0])}`, d.syntax)
         : []),
@@ -2524,7 +2556,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
       const n = d.sides?.[s];
       return n
         ? [
-            t`The ${SIDE_WORD[s]} side of ${subject} reads ${nm(n)}, and the sheet does not define ${nm(n)}.`,
+            t`The ${SIDE_WORD[s]} side of ${subject} reads ${nm(n)}, and ${notDefinedLine(n, d.noNode)}.`,
             ...meantSlope([n]),
           ]
         : [];
@@ -2542,7 +2574,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     case 'not-defined':
       return [
         ...(ref && ref.name !== d.name
-          ? [t`${subject} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
+          ? [t`${subject} reads ${nm(d.name)}, and ${notDefinedLine(d.name, d.noNode)}.`]
           : [head, t`The sheet does not define ${nm(d.name)}.`]),
         ...meantSlope([d.name]),
       ];
@@ -3088,7 +3120,7 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     if (d.why === 'no-sweep' || d.why === 'no-bias')
       return gapsFix(d.gaps ?? gapsNamed(d.name), d.why);
     if (d.given && d.why === 'not-defined')
-      return t`${defineLine([d.name])}, or change ${nm(d.given.quantity)} of ${subject}.`;
+      return t`${defineLine([d.name], d.noNode)}, or change ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'syntax')
       return t`Correct the syntax of ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'no-column')
@@ -3108,7 +3140,9 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
   if (d.inputs?.length)
     return d.why === 'not-defined'
-      ? t`Define ${nm(d.name)} in the parent sheet.`
+      ? d.noNode
+        ? t`Change the expression for ${nm(d.inputs[0])} in the parent sheet.`
+        : t`Define ${nm(d.name)} in the parent sheet.`
       : d.operation || d.why === 'syntax'
         ? t`Change the expression for ${nm(d.inputs[0])} in the parent sheet.`
         : undefined;
@@ -3121,11 +3155,11 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.rangeEnd || d.region) return undefined;
   if (d.sides && (d.sides.lhs || d.sides.rhs)) {
     const undefinedNames = [d.sides.lhs, d.sides.rhs].filter((n): n is string => !!n);
-    return t`${defineLine(undefinedNames)}, or change ${subject}.`;
+    return t`${defineLine(undefinedNames, d.noNode)}, or change ${subject}.`;
   }
   switch (d.why) {
     case 'not-defined':
-      return t`${defineLine([d.name])}, or change ${subject}.`;
+      return t`${defineLine([d.name], d.noNode)}, or change ${subject}.`;
     case 'syntax':
       return d.side && d.side !== 'both'
         ? t`Correct the ${SIDE_WORD[d.side]} side of check ${subject}.`

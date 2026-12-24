@@ -4,7 +4,7 @@
 //
 // Pure; zero DOM.
 
-import { nodeOfName, parse, type ExprNode } from '../../expr';
+import { nodeOfCapacitance, nodeOfName, parse, type ExprNode } from '../../expr';
 import { displayConversion, isPureNumberUnit } from '../../units';
 import { isConstantName } from '../types';
 import { withJoinedNames } from './names';
@@ -62,7 +62,7 @@ export function scaleOf(expr: string, of: (name: string) => Scale | undefined): 
       case 'Literal':
         return 'plain';
       case 'Identifier':
-        if (nodeOfName(n.name) !== undefined || isConstantName(n.name))
+        if ((nodeOfName(n.name) ?? nodeOfCapacitance(n.name)) !== undefined || isConstantName(n.name))
           return of(n.name) ?? 'plain';
         return of(n.name);
       case 'UnaryExpression':

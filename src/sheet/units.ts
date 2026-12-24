@@ -93,6 +93,8 @@ function unitReader(tree: UnitTree): UnitReader {
         return quantityUnit(name, m.name);
       case 'node':
         return statedUnit(name, 'V');
+      case 'capacitance':
+        return statedUnit(name, 'F');
       case 'value':
         return undefined;
       case 'nothing':
