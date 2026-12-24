@@ -238,14 +238,13 @@ function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
   // --- the gates that are left ---
   const count = () => countStatements(withSizes(sheet, base, plan).doc);
   let counted = count();
-  for (let more = true; more && counted.tooMany.length;) {
-    const over = counted.tooMany.flatMap(({ statements }) =>
-      statements.filter((at) => at.list === 'required' && loose.has(placeKey(at))),
-    );
-    more = over.length > 0;
-    if (!more) break;
-    plan.gone.add(placeKey(over[0]));
-    loose.delete(placeKey(over[0]));
+  for (;;) {
+    const over = counted.tooMany
+      .flatMap(({ statements }) => statements)
+      .find((at) => at.list === 'required' && loose.has(placeKey(at)));
+    if (!over) break;
+    plan.gone.add(placeKey(over));
+    loose.delete(placeKey(over));
     counted = count();
   }
   /** Whether the count is nearer to one design with `key` in `to`. Else it isn't added. */
