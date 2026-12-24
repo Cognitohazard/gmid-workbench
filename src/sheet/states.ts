@@ -11,12 +11,14 @@ import type { NoNumber } from './nonumber';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
- *  equation), a device, a search (one solved param), or a requirement (a check). */
-export type ItemKind = 'sheet' | 'value' | 'device' | 'search' | 'requirement';
+ *  equation), a device, a search (one solved param), a requirement (a check), or a part of the circuit
+ *  that has no table and no law here. */
+export type ItemKind = 'sheet' | 'value' | 'device' | 'search' | 'requirement' | 'part';
 
 /** Where an item is: the names of the blocks from the top sheet down to the sheet that owns it
  *  (empty for the top sheet's own), and its name there — a param's or an equation's name, a
- *  check's id, a solved param's name, `givens` for a sheet's own device, empty for the sheet. */
+ *  check's id, a solved param's name, `givens` for a sheet's own device, a part's name, empty for the
+ *  sheet. */
 export interface ItemRef {
   readonly kind: ItemKind;
   readonly path: readonly string[];
@@ -30,13 +32,14 @@ export interface ItemRef {
 // used for why something did not evaluate).
 
 /** Why a device a block names gives no table here: none of it is loaded; it is loaded, with no
- *  table at this condition; two loaded tables claim the condition; or its tables do not sweep the
- *  same axes. */
+ *  table at this condition; two loaded tables claim the condition; its tables do not sweep the
+ *  same axes; or its table is of the other channel type than the transistor states. */
 export type UnresolvedDevice =
   | 'not-loaded'
   | 'not-at-condition'
   | 'ambiguous'
   | 'incompatible'
+  | 'other-type'
   /** A block that declares its channel type and names no device, where no device of that type is
    *  loaded in the process the run is about (see bindDeclaredPolarity). */
   | 'no-type'
@@ -490,6 +493,7 @@ export interface FailsData {
 /** The closed list of causes, each with its data. */
 export type Cause =
   | { readonly kind: 'not-read'; readonly data: NotReadData }
+  | { readonly kind: 'not-supported'; readonly data: Readonly<Record<string, never>> }
   | { readonly kind: 'not-determined'; readonly data: NotDeterminedData }
   | { readonly kind: 'outside-table'; readonly data: OutsideTableData }
   | { readonly kind: 'cannot-evaluate'; readonly data: CannotEvaluateData }
@@ -506,6 +510,7 @@ export type CauseName = Cause['kind'];
 /** Every cause, in the order the definition lists them. */
 export const CAUSES: readonly CauseName[] = [
   'not-read',
+  'not-supported',
   'not-determined',
   'outside-table',
   'cannot-evaluate',
@@ -524,6 +529,9 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   // A sheet that is not read at all, or one entry whose field is malformed on a sheet that is
   // still read and evaluated (the entry named by the finding).
   'not-read': ['sheet', 'value', 'device', 'search', 'requirement'],
+  // The part says which it is by its name. Its currents are not known, so the balance of each of its
+  // nodes states nothing, and what only that balance gives is withheld on the part.
+  'not-supported': ['part'],
   // On the sheet, or on a value the sheet marks as assumed that the design rests on; on the
   // device or the selector a finding of the netlist check names; and on a solved param whose own
   // relation does not read it, which validation and the solve both refuse on its item.
@@ -622,6 +630,9 @@ export type WithheldOn =
   | (ItemRef & {
       readonly frame: 'parent';
       readonly cause?: undefined;
+      /** The item outside the block that it follows from, by its full name in the top sheet. The list of
+       *  the sheet that holds that item resolves the reference by it. */
+      readonly from?: string;
       /** The block's own params whose value from the parent gives no number. */
       readonly inputs?: readonly string[];
     })
@@ -912,7 +923,8 @@ export const NUMBER_IN_PLACE: readonly { readonly kind: CauseName; readonly why?
 ];
 
 /** The kinds of item that hold a number another item reads. A requirement holds none: what it
- *  could not say is the verdict's business, and a reader of its margin reads its own status. */
+ *  could not say is the verdict's business, and a reader of its margin reads its own status. Nor does
+ *  a part that is not supported: each quantity that follows from it is withheld on its own item. */
 const HOLDS_NUMBER: ReadonlySet<ItemKind> = new Set(['value', 'device', 'search', 'sheet']);
 
 /** Whether an item's number is there: it is ok, or failed with a cause that leaves its number in
@@ -963,7 +975,8 @@ const HARDWARE: ReadonlySet<ItemKind> = new Set(['device', 'search', 'sheet']);
 /** Whether a run has a design: every device, search and sheet item is ok, at every depth of the
  *  list. A search imposed at a given value instead of solved counts as ok (isImposed). Values and
  *  requirements do not enter: a value that gives no number or a requirement that fails leaves the
- *  hardware in place, so the range ends and checked conditions still run on it. */
+ *  hardware in place, so the range ends and checked conditions still run on it. Nor does a part that
+ *  is not supported: where it keeps a transistor from its size, that transistor is not ok. */
 export const hasDesign = (items: readonly Item[]): boolean =>
   items.every((i) => !HARDWARE.has(i.kind) || i.status === 'ok');
 
@@ -975,10 +988,11 @@ const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
   );
 
 /** How far ahead a failed item comes in a verdict: anything the engine cannot read, then
- *  an axis-sign selector its table contradicts, then the rest, then a hold that gives no number
- *  because an item that failed too gives it none. What else failed may only follow from the first
- *  two (a search a contradicted selector put past its table), and the hold follows from the item it
- *  reads, so a reader starts from the cause and its fix. */
+ *  an axis-sign selector its table contradicts, then the rest, then a part that is not supported, and
+ *  a hold that gives no number because an item that failed too gives it none. What else failed may
+ *  only follow from the first two (a search a contradicted selector put past its table), and the hold
+ *  follows from the item it reads, so a reader starts from the cause and its fix. A part has no fix
+ *  on the sheet, so whatever the designer can correct comes before it. */
 const rootRank = (f: { cause: Cause }, failed: readonly ItemRef[]): number => {
   const c = f.cause;
   if (c.kind === 'not-read') return 0;
@@ -988,7 +1002,7 @@ const rootRank = (f: { cause: Cause }, failed: readonly ItemRef[]): number => {
     (c.data.netlist ?? []).some((n) => n.problem === 'selector')
   )
     return 1;
-  return holdWaitsOn(f, failed) ? 3 : 2;
+  return c.kind === 'not-supported' || holdWaitsOn(f, failed) ? 3 : 2;
 };
 
 /** The failed item that gives a hold no number, where `f` is such a hold: a reader is told that
@@ -1022,6 +1036,8 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
  *     search reads OPEN_RULINGS.equationOnly;
  *  4. otherwise: undetermined, with each failed item and its cause.
+ * A part that is not supported fails, so the verdict is undetermined where rules 1 and 2 decide
+ * nothing. Those two read only numbers that do not follow from the part.
  * No rule reads an item that decides nothing (decidesNothing): an advisory requirement that fails or
  * gives no number, or an equation that only such requirements read. The verdict lists those
  * requirements in `missed` and `notCalculated`.

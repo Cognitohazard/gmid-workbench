@@ -394,6 +394,19 @@ ${MODELS}`);
     ]);
   });
 
+  it('gives each part, node and value a name that an equation can read', () => {
+    const file = sheet(`.subckt b in-1 or 2 vdd!
+M-1 or in-1 0 0 nch W=1u L=1u
+XM#a__b or 2 vdd! vdd! pch W=2u L=1u
+R(x) or 0 10k
+C1.5 or 0 1p
+.ends
+${MODELS}`);
+    expect(file.transistors!.map((t) => t.name)).toEqual(['M_1', 'M_a_b']);
+    expect(file.elements!.map((e) => e.name)).toEqual(['R_x', 'C1_5']);
+    expect(file.ports).toEqual(['in_1', 'nor', 'n2', 'vdd']);
+  });
+
   it('gives no name twice', () => {
     const file = sheet(`.subckt b in out
 M1 out in 0 0 nch W=1u L=1u

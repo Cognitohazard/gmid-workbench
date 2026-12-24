@@ -3,7 +3,12 @@
 // the check of the wiring, the netlist export and the comparison with a schematic read this list, so
 // they agree on which node is which. It holds names and expressions, and no values. Pure; zero DOM.
 
-import { idleResistors, type Circuit, type Part } from '@gmid/circuit-drawing';
+import {
+  idleResistors,
+  type Circuit,
+  type Part,
+  type PlacedTransistor,
+} from '@gmid/circuit-drawing';
 import {
   blockWires,
   formatOf,
@@ -57,6 +62,7 @@ export function carriesWiring(doc: LinedSheet): boolean {
     placementsOf(doc.nodes) !== undefined ||
     outsideIn(doc).length > 0 ||
     (Array.isArray(doc.elements) && doc.elements.length > 0) ||
+    !!doc.unsupported?.length ||
     membersOf(doc).some((b) => b.nodes !== undefined || (!isLine(b) && b.ports !== undefined))
   );
 }
@@ -122,9 +128,39 @@ export function placedDevices(levels: Iterable<Level>): PlacedDevice[] {
   });
 }
 
+/** The level where what a sheet states is read: its own or, for a second copy of a block, that of the
+ *  first (LinedSheet.from). */
+export const statedAt = (lv: Level): Level => (isLine(lv.at) ? undefined : firstOf(lv)) ?? lv;
+
+/** The level at a path in the circuit that `lv` stands in. */
+function levelOf(lv: Level, path: string): Level | undefined {
+  let at: Level | undefined = lv;
+  while (at.parent) at = at.parent;
+  for (const name of path.split(PATH_SEP).slice(0, -1)) at = at?.kids.get(name);
+  return at;
+}
+
+/** The level that a second placement of a transistor or of a block takes its sizes from, or undefined
+ *  for a placement that states its own. */
+function firstOf(lv: Level): Level | undefined {
+  const { at, line, parent } = lv;
+  if (!isLine(at)) return at.from === undefined ? undefined : levelOf(lv, at.from);
+  if (line?.placed === undefined || !parent) return undefined;
+  return levelOf(lv, `${line.states.L?.at ?? parent.path}${line.placed}${PATH_SEP}`);
+}
+
+/** The level of the transistor that states the width and the length of the one at `lv`: that one itself,
+ *  or the first one of a transistor that stands in the circuit more than once. */
+export function sizedAt(lv: Level): Level {
+  const first = firstOf(lv);
+  return first ? sizedAt(first) : lv;
+}
+
 /** One sheet of the flat circuit: the top one, or one whose wiring joins it (flattened). */
 export interface FlatSheet {
   readonly at: Level;
+  /** The level where its component values and its imposed voltages are read (statedAt). */
+  readonly statedAt: Level;
   readonly doc: LinedSheet;
   /** The path of the sheet, dots between blocks; `''` for the top one. */
   readonly inst: string;
@@ -180,6 +216,13 @@ export interface FlatElement {
   readonly idle: boolean;
 }
 
+/** A part of the flat circuit that is not supported, so that its currents are not known. */
+export interface FlatUnknown {
+  /** Its name with the path of its sheet, dots between blocks. */
+  readonly name: string;
+  readonly nodes: readonly string[];
+}
+
 /** The flat circuit of a sheet tree. Each list is in the order of the file. */
 export interface FlatCircuit {
   readonly sheets: readonly FlatSheet[];
@@ -193,6 +236,7 @@ export interface FlatCircuit {
    *  around it joins is left out, because that sheet sets the node. */
   readonly toFind: readonly FlatNode[];
   readonly elements: readonly FlatElement[];
+  readonly unsupported: readonly FlatUnknown[];
 }
 
 const NODES = new WeakMap<LinedSheet, ReadonlySet<string>>();
@@ -209,6 +253,7 @@ export function nodesIn(doc: LinedSheet): ReadonlySet<string> {
       ...outsideIn(doc),
       ...joins.flatMap((at) => (isObject(at) ? Object.values(at) : [])),
       ...list(doc.elements).flatMap((e) => (isObject(e) ? list(e.between) : [])),
+      ...(doc.unsupported ?? []).flatMap(({ nodes }) => Object.values(nodes)),
     ];
     NODES.set(doc, (nodes = new Set(named.filter(wireOk))));
   }
@@ -240,7 +285,8 @@ function read(all: readonly Level[]): FlatCircuit {
   const sheets: FlatSheet[] = [];
   const enroll = (at: Level, open: readonly string[]): void => {
     const rename = (w: string): string => wireAt(at, w);
-    sheets.push({ at, doc: at.at as LinedSheet, inst: instOf(at), rename, open });
+    const doc = at.at as LinedSheet;
+    sheets.push({ at, statedAt: statedAt(at), doc, inst: instOf(at), rename, open });
     for (const kid of at.kids.values()) {
       const { at: child, member } = kid;
       if (isLine(child) || !flattened(child) || !member || isLine(member)) continue;
@@ -287,6 +333,7 @@ function read(all: readonly Level[]): FlatCircuit {
   const levels: FlatLevel[] = [];
   const toFind: FlatNode[] = [];
   const elements: FlatElement[] = [];
+  const unsupported: FlatUnknown[] = [];
   for (const sheet of sheets) {
     const { at, doc, rename } = sheet;
     const held: unknown = doc.levels;
@@ -309,14 +356,47 @@ function read(all: readonly Level[]): FlatCircuit {
         idle: element.kind === 'R' && idle.has(element.name),
       });
     }
+    for (const { name, nodes } of doc.unsupported ?? [])
+      unsupported.push({
+        name: childPath(sheet.inst, name),
+        nodes: [...new Set(Object.values(nodes).map(rename))],
+      });
   }
-  return { sheets, devices, unwired, halfWired, levels, toFind, elements };
+  return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
+}
+
+/** The transistors of a circuit whose type is known, each placement of one apart. */
+export const transistorsOf = ({ devices }: FlatCircuit): PlacedTransistor[] =>
+  devices.flatMap(({ line: { polarity }, wires }) =>
+    polarity ? wires.map((nodes) => ({ polarity, nodes })) : [],
+  );
+
+/** Whether a level is a second placement of another member of its sheet. A line in the second copy of a
+ *  block names the sheet of the first copy, and stands there as in that one. */
+const isSecondPlacement = ({ member }: Level): boolean =>
+  member?.placed !== undefined && !(isLine(member) && member.states.L?.at !== undefined);
+
+/** The circuit with each transistor and each component after the one that it takes its sizes or its value
+ *  from, as in a file that lists the second placements of each sheet last. */
+export function firstPlacementsFirst(flat: FlatCircuit): FlatCircuit {
+  const rankOf = (lv: Level): string =>
+    `${lv.parent ? rankOf(lv.parent) : ''}${Number(isSecondPlacement(lv))}`;
+  const inOrder = <T>(parts: readonly T[], levelIn: (part: T) => Level): T[] =>
+    parts
+      .map((part) => ({ part, rank: rankOf(levelIn(part)) }))
+      .sort((x, y) => (x.rank < y.rank ? -1 : Number(x.rank > y.rank)))
+      .map(({ part }) => part);
+  return {
+    ...flat,
+    devices: inOrder(flat.devices, ({ at }) => at),
+    elements: inOrder(flat.elements, ({ sheet }) => sheet.at),
+  };
 }
 
 /**
  * The names of the resistors of `doc` that carry no DC current because of how they are wired, such as
  * a nulling resistor in series with a compensation capacitor (idleResistors). The node between the two is
- * no port, has no imposed voltage, and touches no transistor and no block.
+ * no port, has no imposed voltage, and touches no transistor, no block and no part that is not supported.
  */
 export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const out = new Set<string>();
@@ -327,7 +407,9 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const ports: unknown[] = Array.isArray(doc.ports) ? doc.ports : [];
   const outside = new Set<unknown>([GROUND, ...ports, ...outsideIn(doc)]);
   // A block is connected by its nodes, or by the map of its ports where it wires itself.
-  const joined = [...doc.transistors, ...doc.blocks].map((b) => b.nodes);
+  const joined = [...doc.transistors, ...doc.blocks, ...(doc.unsupported ?? [])].map(
+    (b) => b.nodes,
+  );
   for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
     for (const at of Array.isArray(joins) ? joins : [joins])
       if (isObject(at)) for (const w of Object.values(at)) outside.add(w);

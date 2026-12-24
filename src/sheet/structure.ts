@@ -70,9 +70,11 @@ import { openedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
 import {
   REF,
+  firstPlacementsFirst,
   flatCircuit,
   nodesIn,
   prefixAt,
+  sizedAt,
   statesWiring,
   wireAt,
   type FlatCircuit,
@@ -980,7 +982,8 @@ interface Netlist extends Omit<Stated, 'shares'> {
 function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefined {
   const top = b.levels[0].at as LinedSheet;
   if (!statesWiring(top) || top.nodes === 'none') return undefined;
-  const flat = flatCircuit(b.levels);
+  // Of two equal halves, the one that is calculated then has the sizes that the sheet states.
+  const flat = firstPlacementsFirst(flatCircuit(b.levels));
   // A transistor that states no drain voltage is not sized, so its voltages relate no nodes.
   const signs = new Map<Level, TerminalSigns>();
   for (const { at, line } of flat.devices) {
@@ -1028,14 +1031,14 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
     const id = componentId(e);
     ids.set(currentTerm(id.slice('i:'.length)), id);
     if (sources.includes(e))
-      amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.at, undefined));
+      amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.statedAt, undefined));
   }
   // The quantities that a source or a typed current reads, which get their table relations with all the
   // others.
   for (const { expr, kind } of voltages)
     if (expr && kind !== STATEMENT_KINDS.placement) b.bound(expr.at, expr.src, expr.post);
   for (const { expr } of currents) b.bound(expr.at, expr.src, false);
-  for (const { element, sheet } of sources) b.bound(sheet.at, String(element.value), true);
+  for (const { element, sheet } of sources) b.bound(sheet.statedAt, String(element.value), true);
   const wired = new Map<Level, Wired>();
   for (const { at, wires } of flat.devices) {
     const s = signs.get(at);
@@ -1127,7 +1130,18 @@ function placesIn(
   flat: FlatCircuit,
   values: ReadonlyMap<string, string>,
 ): (id: string) => string {
-  const partOf = (id: string): string => (id.startsWith('d:') ? `d:${partsOf(id).path}` : id);
+  /** The transistors with the width and the length of each one: itself, and those in second copies. */
+  const ofSize = new Map<string, string[]>();
+  for (const { at } of flat.devices) {
+    const { path } = sizedAt(at);
+    ofSize.set(path, [...(ofSize.get(path) ?? []), at.path]);
+  }
+  const partsIn = (id: string): string[] => {
+    const { kind, path, name } = partsOf(id);
+    if (kind !== 'device') return [id];
+    const all = name === 'W' || name === 'L' ? ofSize.get(path) : undefined;
+    return (all ?? [path]).map((of) => `d:${of}`);
+  };
   const ranks = ranksOf([
     { says: 'ground', of: [nodeId(GROUND)] },
     ...open.map(({ id, p }) => ({ says: hasRange(p) ? 'range' : 'find', of: [id] })),
@@ -1145,10 +1159,12 @@ function placesIn(
       const says = `${at?.list} ${at?.key ?? ''}`;
       const terms = form ? [...form].flatMap(([key, c]) => factorsOf(key).map((f) => [f, c])) : [];
       const all = (terms.length ? terms : reads.map((x) => [x, ''])) as [string, unknown][];
-      return all.map(([x, c]) => ({
-        says: `${says} ${c} ${x.startsWith('d:') ? partsOf(x).name : ''}`,
-        of: [`s:${id}`, partOf(x)],
-      }));
+      return all.flatMap(([x, c]) =>
+        partsIn(x).map((part) => ({
+          says: `${says} ${c} ${x.startsWith('d:') ? partsOf(x).name : ''}`,
+          of: [`s:${id}`, part],
+        })),
+      );
     }),
   ]);
   return (id) => {
@@ -1213,7 +1229,7 @@ function nodes(
   const component = (id: string, how: Bound): void =>
     b.relation(id, 'component', '', id.slice('i:'.length), b.component(id), how);
   for (const e of netlist.sources)
-    component(componentId(e), b.bound(e.sheet.at, String(e.element.value), true));
+    component(componentId(e), b.bound(e.sheet.statedAt, String(e.element.value), true));
   for (const giver of plan.givers.values())
     b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));
   // A current that a line states and that the choice leaves without a value waits on itself, or on
@@ -1464,13 +1480,16 @@ function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
 function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation[]): Chosen {
   // A quantity that nothing gives, such as the current of a transistor with no V_DS, is reported where
   // it is read. The choice doesn't wait on it.
-  const same = [...(netlist.same ?? [])].map(([id, { id: by, sign }]) => {
-    const { binds, nameOf } = namer();
-    return { id, how: { expr: `${sign === 1 ? '' : '-'}${nameOf(by)}`, at: '', binds } };
-  });
+  // A second transistor is calculated on its own nodes, which gives it the current of the first one.
+  const same = [...(netlist.same ?? [])]
+    .filter(([id]) => !id.startsWith('d:'))
+    .map(([id, { id: by, sign }]) => {
+      const { binds, nameOf } = namer();
+      return { id, how: { expr: `${sign === 1 ? '' : '-'}${nameOf(by)}`, at: '', binds } };
+    });
   const copies = same.map(({ id, how }) => relationOf(id, 'node', '', '', id, boundOf(how)));
   const sources = netlist.sources.map((e) => {
-    const how = b.bound(e.sheet.at, String(e.element.value), true);
+    const how = b.bound(e.sheet.statedAt, String(e.element.value), true);
     return relationOf(componentId(e), 'component', '', '', componentId(e), how);
   });
   const written = [...b.relations, ...tables, ...sources, ...copies];

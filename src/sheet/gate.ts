@@ -134,12 +134,15 @@ export interface StructureGate {
 /**
  * What a quantity with no number follows from: a param of the sheet at `level` that was not found, the
  * transistor of that level, which failed itself (OWN_DEVICE), a part of that sheet that is not
- * supported, or that sheet itself, where `name` is empty (STRUCTURE). The sheet itself stands for a block that is not evaluated or that its parent
- * gives no number, and for the problems of the structure gate.
+ * supported, or that sheet itself, where `name` is empty (STRUCTURE). The sheet itself stands for a
+ * block that is not evaluated or that its parent gives no number, and for the problems of the structure
+ * gate.
  */
 export interface Origin {
   readonly level: string;
   readonly name: string;
+  /** Whether it is a part that is not supported. */
+  readonly isPart?: true;
 }
 
 /** The structure gate of a circuit. */
@@ -198,10 +201,11 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
         ?.filter((v) => !imposed.has(v)),
     );
 
-  /** What the count leaves open. A transistor with an open quantity is not sized, so it has no width. One
-   *  with an open length or voltage has no operating point, so it has no gate voltage. A node with a
-   *  search has its voltage from the value that the search finds. */
-  const openIn = ({ open }: Counted): string[] => {
+  /** The unknowns `open`, which have no value, with what has none because of them. A transistor with an
+   *  open quantity is not sized, so it has no width. One with an open length or voltage has no operating
+   *  point, so it has no gate voltage. A node with a search has its voltage from the value that the search
+   *  finds. */
+  const openIn = (open: Iterable<string>): string[] => {
     const ids = [...open].filter((u) => unknowns.has(u) && !imposed.has(u));
     const more = ids.flatMap((u) => {
       const { kind, name } = partsOf(u);
@@ -222,6 +226,9 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       const isNode = nodeOfName(partsOf(id).name) !== undefined;
       return !by || (isNode && by.kind === 'value' && by.expr === undefined) ? [id] : [];
     });
+
+  /** What has no value because a statement, or the current of a part, is missing. */
+  const open = new Set(openIn([...(counted?.open ?? []), ...(opts.without?.keys() ?? [])]));
 
   for (const level of new Set(['', ...r.relations.map((x) => x.level)])) {
     const own = (l: string): boolean => l === level;
@@ -289,11 +296,11 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       }
     // The count is of the whole file, so its findings stand at the top sheet.
     if (!level && counted) {
-      const open = openIn(counted);
-      counted.findings.forEach((finding, i) => found.push({ finding, touches: i ? [] : open }));
+      const left = openIn(counted.open);
+      counted.findings.forEach((finding, i) => found.push({ finding, touches: i ? [] : left }));
       // A search with no relation left, though the count finds one, says that the choice of what gives
       // each voltage does not fit the circuit. No search has a result to rely on then.
-      const names = counted.refused ? [] : unset(new Set(open)).map(nameOf);
+      const names = counted.refused ? [] : unset(open).map(nameOf);
       const solved = r.relations.flatMap((x) => (x.determines === null ? [`p:${x.about}`] : []));
       if (names.length)
         add({ why: 'under', names, relations: [] }, [...unset(new Set()), ...solved]);
@@ -330,13 +337,12 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   }
 
   for (const [id, from] of opts.without ?? [])
-    for (const u of reachedFrom([id])) if (!withheld.has(u)) withheld.set(u, from);
+    for (const u of reachedFrom(openIn([id]))) if (!withheld.has(u)) withheld.set(u, from);
 
   // A loop through transistors is the failure of each of them, and what reads it waits on the first.
   const loops = new Map<string, readonly string[]>();
-  const open = new Set(counted && openIn(counted));
   for (const cycle of r.cycles) {
-    // With a statement missing, a loop is no fault of its own.
+    // Where a statement or a current is missing, a loop is no fault of its own.
     if (cycle.some((u) => open.has(u))) continue;
     const devices = [...new Set(cycle.filter(ofDevice).map(levelOf))];
     for (const level of devices)

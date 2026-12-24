@@ -137,8 +137,11 @@ function feedsThroughResistors(
  *
  * In a sheet file, the node that feeds others through resistors is `fed` too, and the others are
  * `balanced` (feedsThroughResistors).
+ *
+ * `part` is any node with a part that is not supported. The current of the part is not known, so the
+ * balance gives no other current, and a source there delivers one that is not known either.
  */
-export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced';
+export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced' | 'part';
 
 /** The nodes that a current reaches, each with its currents and how they are read. */
 export function nodeRules(
@@ -154,12 +157,15 @@ export function nodeRules(
   const feeds = flat.sheets[0].doc.fromFile
     ? feedsThroughResistors(flat, at, oneWay)
     : new Map<string, string>();
+  const parts = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
   const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
+    if (parts.has(w)) return 'part';
     if (held.has(w)) return 'held';
     const feed = feeds.get(w);
     if (feed !== undefined) return feed === w ? 'fed' : 'balanced';
     const nodes = oneWay.get(w);
-    if (!nodes) return 'balanced';
+    // The part can carry on what the other currents bring.
+    if (!nodes || nodes.some((x) => parts.has(x))) return 'balanced';
     if (ports.has(w)) return 'fed';
     return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
@@ -268,7 +274,7 @@ export function balanceChanges(
     for (const c of list) currents.set(currentTermOf(c), c);
     if (known(w)) continue;
     unknowns.add(w);
-    if (rule === 'fed' || loose?.has(w)) continue;
+    if (rule === 'fed' || rule === 'part' || loose?.has(w)) continue;
     rows.set(w, new Map());
     for (const c of list) flow(w, c, -c.into);
   }

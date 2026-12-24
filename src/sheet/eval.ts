@@ -85,6 +85,7 @@ import {
   belowOf,
   formatOf,
   isLine,
+  isUnsupported,
   membersOf,
   placeOf,
   type LinedSheet,
@@ -299,12 +300,12 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const key = `${options.cornerCheck === true}:${imposed.join()}`;
   let gates = byImposed.get(key);
   if (!gates) {
-    const counted = file && countedIn(file);
+    const count = file && countedIn(file);
     // What the lines leave out goes first, because it can be the reason for what the count finds.
-    const findings = [...leftOutOf(file), ...(counted?.findings ?? [])];
+    const findings = [...leftOutOf(file), ...(count?.counted.findings ?? [])];
     gates = structureGates(graph, {
       imposed,
-      ...(counted && { counted: { ...counted, findings, refused: tree.refused } }),
+      ...(count && { ...count, counted: { ...count.counted, findings, refused: tree.refused } }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
@@ -312,6 +313,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
       waits: (path, name) => {
         const [block] = splitProvide(name) ?? [];
         const level = levels.get(path);
+        if (level && !isLine(level.at) && isUnsupported(level.at, block)) return true;
         const member = level?.place.members.find((m) => m.name === block);
         // The graph has no level for a block without a sheet, nor for one nested too deep.
         return !!level && !!member && (!belowOf(member) || level.depth >= MAX_BLOCK_DEPTH);

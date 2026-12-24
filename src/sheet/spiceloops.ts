@@ -39,6 +39,8 @@ function movesIn(
   net: SizedNetlist,
   still: ReadonlySet<string>,
 ): (input: string, wires: readonly string[]) => SpiceLoop['move'] {
+  const [part] = net.unsupported;
+  if (part) return () => ({ unknown: `${part.name} is not supported` });
   for (const { path, quantities } of net.devices)
     for (const quantity of ['gm', 'gds'])
       if (given(quantities, quantity) === undefined) {

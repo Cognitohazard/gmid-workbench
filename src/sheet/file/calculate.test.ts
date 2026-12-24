@@ -656,11 +656,19 @@ describe('something in a file that its lines leave out', () => {
     expect(errors).toEqual(['The key title is written twice. Keep one of the two.']);
   });
 
-  it('does not include a second transistor of one name, which has an error of its own', () => {
-    const second = { ...wired('M1', 'n', 'out inn tail gnd'), L: 5e-7, gm_id: 10 };
-    const { verdict } = calculated(ota({ transistors: [...ota().transistors!, second] }));
+  it.each([
+    ['M1', 'Entry 1 of transistors and entry 6 of transistors both have the name M1. Rename one.'],
+    ['M 1', "M 1 can't be a name, because a space is not allowed in one. Write M_1, for example."],
+  ])('can be a transistor by the name %s, and the others have their numbers', (name, message) => {
+    const second = { ...wired(name, 'n', 'out inn tail gnd'), L: 5e-7, gm_id: 10 };
+    const f = ota(gain(20));
+    const { verdict, items, values } = calculated({
+      ...f,
+      transistors: [...f.transistors!, second],
+    });
     expect(verdict?.verdict).toBe('undetermined');
-    expect(verdict?.failed.map(({ path }) => path)).toEqual([['M1']]);
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
+    expect(values.Av).toBeGreaterThan(20);
   });
 });
 

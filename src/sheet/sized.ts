@@ -21,7 +21,7 @@ import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import { countStatements } from './count';
 import type { SizedHardware } from './coverage';
-import { flatCircuit } from './flat';
+import { flatCircuit, statedAt } from './flat';
 import {
   isLine,
   mapMembers,
@@ -132,11 +132,11 @@ function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
     const id = all.namedBy(said);
     if (id !== undefined && readsResult([id])) plan.fixed.add(id);
   };
-  for (const { at, path } of levels)
-    for (const { name, value } of isLine(at) ? [] : (at.elements ?? [])) {
+  for (const lv of levels)
+    for (const { name, value } of isLine(lv.at) ? [] : (lv.at.elements ?? [])) {
       const expr = String(value);
-      const { ids, binds } = tree.reads(expr, path);
-      if (readsResult(ids)) plan.components.add(`${path}${name}`);
+      const { ids, binds } = tree.reads(expr, statedAt(lv).path);
+      if (readsResult(ids)) plan.components.add(`${lv.path}${name}`);
       for (const id of all.behind(ids)) hardware.add(id);
       fixName({ expr, binds });
     }
@@ -146,7 +146,8 @@ function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
   // --- what each statement sets at the design point ---
   const imposed = new Set(flatCircuit(levels).levels.map(({ wire }) => wire));
   const free = [...nodes].filter(
-    ([w, { kind }]) => !imposed.has(w) && (kind === 'gates' || all.toFind.has(w)),
+    ([w, { kind }]) =>
+      !imposed.has(w) && !all.ofCopies.has(w) && (kind === 'gates' || all.toFind.has(w)),
   );
   for (const [w, node] of free) if (!driven.has(w)) plan.moving.add(placeKey(node));
   const ids = new Map([
@@ -313,6 +314,13 @@ const withFound = (sheet: LinedSheet, { moving }: Pick<Plan, 'moving'>): LinedSh
     toFind: [...new Set([...(s.toFind ?? []), ...nodesAt(moving, path)])],
   }));
 
+/** What a design point reports for the block at a path. */
+const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
+  path
+    .split(PATH_SEP)
+    .slice(0, -1)
+    .reduce<DesignPoint | undefined>((at, name) => at?.blocks?.find((b) => b.name === name), base);
+
 const numbered = (v: number): Statement => ({ expr: String(v), written: String(v) });
 
 function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardware {
@@ -322,7 +330,10 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
 
   const lineOf = (line: TransistorLine, path: string, sizing?: SizingReport): TransistorLine => {
     if (!sizing?.ok) return line;
-    const size = { W: numbered(sizing.W), L: numbered(sizing.L) };
+    // A second placement still says which sheet has the first one.
+    const at = line.placed === undefined ? undefined : line.states.L?.at;
+    const of = (v: number): Statement => ({ ...numbered(v), ...(at === undefined ? {} : { at }) });
+    const size = { W: of(sizing.W), L: of(sizing.L) };
     // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
     if (!line.nodes) {
       const { W, id = numbered(sizing.id) } = line.states;
@@ -349,10 +360,12 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       });
       return { ...m, params: Object.fromEntries(given), doc: sheetOf(m.doc, report, under) };
     });
-    const scope = scalarScope(values);
+    // A second copy of a block has the components of the first one.
+    const stated = s.from === undefined ? values : { ...reportAt(base, s.from)?.values };
+    const scope = scalarScope(stated);
     const elements = s.elements?.map((e) => {
       if (!plan.components.has(`${path}${e.name}`)) return e;
-      const value = evalFinite(String(e.value), values, scope, NO_WARN, e.name);
+      const value = evalFinite(String(e.value), stated, scope, NO_WARN, e.name);
       return value === undefined ? e : { ...e, value };
     });
     const params = s.params.map((p): LinedVar => {

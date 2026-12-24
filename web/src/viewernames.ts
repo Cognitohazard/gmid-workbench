@@ -15,7 +15,7 @@ import {
   quantitiesOf,
   spellUnit,
   unavailableText,
-  type DeviceTable,
+  type AnyTable,
 } from '@gmid/mostab-core';
 import { quantityUnit } from './labels';
 import { FUNCTIONS } from './typingwords';
@@ -30,7 +30,7 @@ export const inList = (label: string | undefined): string | undefined =>
  * with the reason. A chart holds every other axis at one value for each curve, so its expression
  * reads the sweep alone of the axes.
  */
-export function viewerNames(table: DeviceTable, sweep: string): TypedName[] {
+export function viewerNames(table: AnyTable, sweep: string): TypedName[] {
   const { grid, meta } = table;
   const axes = new Set(grid.axes.map((a) => a.name));
   const columns = quantitiesOf(grid).filter((k) => k === sweep || !axes.has(k));
