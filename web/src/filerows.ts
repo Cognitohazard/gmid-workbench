@@ -287,6 +287,8 @@ export interface OutsideRow {
   readonly part?: string;
   /** The nodes that a voltage holds. The two inputs of a pair have one row where they have one value. */
   readonly nodes?: readonly string[];
+  /** The other input of its pair, whose value it can take. Absent where one value holds both. */
+  readonly tieTo?: string;
   readonly between: string;
   readonly field: FieldView;
   /** The name of its number in the file. Absent where the row holds no number of its own. */
@@ -777,6 +779,7 @@ function outsideRows(
   places: Opened['places'],
 ): OutsideRow[] {
   const words = sheetFile.outsideWords(file, lines);
+  const untied = sheetFile.untiedInputs(file, lines);
   /** `nodes` are those that a voltage holds. A component has a name and its two ends. */
   const row = (
     path: Path,
@@ -810,6 +813,7 @@ function outsideRows(
       nameHtml,
       part,
       nodes,
+      tieTo: nodes?.map((node) => untied.get(node)).find((node) => node !== undefined),
       between: nodes ? toGround(nodes) : between(ends!),
       field,
       param: isNumber ? String(said) : undefined,

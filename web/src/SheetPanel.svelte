@@ -210,6 +210,8 @@
   import ChoiceMap from './ChoiceMap.svelte';
   import MapControls from './MapControls.svelte';
   import { mapHost } from './mapHost.svelte';
+  import { comparedText } from './mapwords';
+  import type { LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
@@ -2325,18 +2327,25 @@
   };
   const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
-   *  fails first. */
-  const limitWords = (l: Limit) => {
-    const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
+   *  fails first. A sheet with a circuit shows the number of a target and not its name. */
+  const limitWords = (l: Limit): LimitWords => {
+    const check = l.id === undefined ? undefined : mapWords.checks.get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
       : check?.minWidth
         ? `W ≥ ${SMALLEST_WIDTH_WORDS}`
-        : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
+        : (
+            (file && comparedText(l, mapWords)) ??
+            check?.text.replace(/[<>=]=/, (op) => OP_SYM[op])
+          )?.replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
       open: openLimit(l),
+      reason: l.reason
+        ?.map(lineText)
+        .join(' ')
+        .replace(/(t)he engine/gi, '$1he tool'),
     };
   };
 

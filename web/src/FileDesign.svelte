@@ -309,16 +309,26 @@
       : [],
   );
   const reachButton = () => design?.querySelector<HTMLElement>('[data-find-reach]');
-  // The button goes on to the next row while the search runs, and keeps the cursor.
+  // The button goes on to the next row while the search runs, and keeps the cursor. The last range takes
+  // the place of the button, and so its row gets the cursor.
   $effect.pre(() => {
-    if (unreached.length && document.activeElement === reachButton())
-      void tick().then(() => reachButton()?.focus({ preventScroll: true }));
+    void unreached;
+    const button = reachButton();
+    if (!button || document.activeElement !== button) return;
+    const cell = button.closest<HTMLElement>('[data-works-over]');
+    void tick().then(() => (reachButton() ?? cell)?.focus({ preventScroll: true }));
   });
 
   /** Gives each input of a pair a value of its own, and goes to the field of the second one. */
   function untieInputs([first, second]: readonly string[]): void {
     make(sheetFile.untieInputs(file, first));
     void focusField(idOf(['imposed', second]));
+  }
+
+  /** Gives an input the value of the other one of its pair, and goes to the field that is left. */
+  function tieInputs(node: string, other: string): void {
+    make(sheetFile.tieInputs(file, node));
+    void focusField(idOf(['imposed', other]));
   }
 
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
@@ -503,7 +513,7 @@
   {@const p = host.counted!.lines.params.find(({ name }) => name === param)}
   {@const range = param === undefined ? undefined : reach?.ranges.range(param)}
   {#if reach && (range || param === unreached[0])}
-    <span class="reach" data-works-over={param}>
+    <span class="reach" data-works-over={param} tabindex="-1">
       <span class="narrow">works over, with these sizes</span>
       {#if range && p}<WorksOver
           label={word}
@@ -540,9 +550,15 @@
       {:else}<span class="name plain">{row.word}</span>{/if}
       {#if row.nodes && row.nodes.length > 1}<button
           type="button"
-          class="link untie"
+          class="link tie"
           title="Give each input a voltage of its own"
           onclick={() => untieInputs(row.nodes!)}>untie</button
+        >{/if}
+      {#if row.nodes && row.tieTo}<button
+          type="button"
+          class="link tie"
+          title="Give both inputs the voltage of {row.tieTo}"
+          onclick={() => tieInputs(row.nodes![0], row.tieTo!)}>tie</button
         >{/if}
       <span class="ends">{row.between}</span>
     </span>
@@ -943,7 +959,7 @@
   .kind .link {
     font: inherit;
   }
-  .untie {
+  .tie {
     margin-left: var(--s-1);
     font: var(--t-note);
   }

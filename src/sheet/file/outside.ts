@@ -75,6 +75,22 @@ export function tiedInputs(file: FileSheet, lines: LinedSheet): string[][] {
   return [...grouped(inOrder, find).values()];
 }
 
+/** The inputs of each differential pair that two values hold: the later node, with the earlier one whose
+ *  value it can take. */
+export function untiedInputs(file: FileSheet, lines: LinedSheet): Map<string, string> {
+  const { imposed = {} } = file;
+  const order = [...nodesOf(file)];
+  const untied = new Map<string, string>();
+  for (const pair of inputPairs(lines)) {
+    const [first, second] = pair.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    const [said, other] = [imposed[first], imposed[second]];
+    if (said === other || other === undefined || other === FIND) continue;
+    if (said !== FIND && entryOf(file, 'value', said) && !untied.has(second))
+      untied.set(second, first);
+  }
+  return untied;
+}
+
 /** The words for what stands outside the circuit of a sheet. `lines` are those of `file`, with the
  *  transistors of its blocks. */
 export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {

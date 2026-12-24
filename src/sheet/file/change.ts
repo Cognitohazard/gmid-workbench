@@ -67,7 +67,7 @@ import {
   type FileSized,
 } from './form';
 import { nodeOfVoltage, reads, type NameKind } from './names';
-import { canBeFound, outsideWords, tiedInputs } from './outside';
+import { canBeFound, outsideWords, tiedInputs, untiedInputs } from './outside';
 import { readSheet } from './read';
 import { lineReader } from './reads';
 import { without } from './remove';
@@ -517,6 +517,19 @@ export function untieInputs(file: FileSheet, node: string): Change {
   if (!others.length) return GONE;
   const next = others.reduce((sheet, other) => withOwnVoltage(sheet, [other]), file);
   return changed(file, next, ['imposed', others[0]]);
+}
+
+/** Gives an input the value of the other one of its pair, so a designer moves both together. An input that
+ *  one value already holds with `node` takes that value too. */
+export function tieInputs(file: FileSheet, node: string): Change {
+  const { lines } = readSheet(file);
+  const untied = lines && untiedInputs(file, lines);
+  const nodes = tiedNodes(file, node) ?? [node];
+  const other = nodes.map((n) => untied?.get(n)).find((n) => n !== undefined);
+  if (other === undefined) return GONE;
+  const { [node]: own, [other]: shared } = file.imposed!;
+  const next = nodes.reduce((sheet, n) => withEntry(sheet, ['imposed', n], shared), file);
+  return changed(file, withoutUnread(next, String(own)), ['imposed', other]);
 }
 
 /** Gives each transistor that nothing sizes yet its width [m] of `widths`, by its name (ties.ts). */

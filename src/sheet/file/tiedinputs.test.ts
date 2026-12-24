@@ -1,5 +1,5 @@
 // The two inputs of a differential pair as one value: a netlist with two equal sources gives it, a range
-// moves both gates, and `untieInputs` gives each input a value of its own.
+// moves both gates, `untieInputs` gives each input a value of its own, and `tieInputs` makes them one.
 
 import { describe, expect, it } from 'vitest';
 import { compareNetlist, comparisonOutcome } from '../../netlist';
@@ -8,11 +8,11 @@ import { countStatements } from '../count';
 import { runSheet } from '../index';
 import { table } from '../library.fixtures';
 import { sizedNetlist, spiceText } from '../spice';
-import { rename, takeWidths, typeValue, untieInputs, type Change } from './change';
+import { rename, takeWidths, tieInputs, typeValue, untieInputs, type Change } from './change';
 import type { FileParam, FileSheet } from './form';
 import { sheetFromNetlist } from './fromnetlist';
 import { otaNetlist } from './fromnetlist.fixtures';
-import { tiedInputs } from './outside';
+import { tiedInputs, untiedInputs } from './outside';
 import { readSheet } from './read';
 
 const imported = (vinp?: string, vinn?: string): FileSheet =>
@@ -24,6 +24,9 @@ const made = (change: Change): FileSheet => {
   return change.file;
 };
 const tiesOf = (file: FileSheet): string[][] => tiedInputs(file, readSheet(file).lines!);
+const untiedOf = (file: FileSheet): [string, string][] => [
+  ...untiedInputs(file, readSheet(file).lines!),
+];
 const paramOf = (file: FileSheet, node: string): FileParam =>
   file.params!.find(({ name }) => name === file.imposed![node])!;
 const inputs = ({ imposed: { vinp, vinn } = {} }: FileSheet) => ({ vinp, vinn });
@@ -142,5 +145,52 @@ describe('the value of both inputs', () => {
     const empty = type(read, '');
     expect(inputs(empty)).toEqual({ vinp: 'V_vinp', vinn: 'V_vinp' });
     expect(empty.params!.find(({ name }) => name === 'CM')!.value).toBe(1.1);
+  });
+});
+
+describe('two values at the inputs of a pair', () => {
+  it('become the value of the first input', () => {
+    const file = imported('1.1', '1.1005');
+    expect(untiedOf(file)).toEqual([['vinn', 'vinp']]);
+    expect(made(tieInputs(file, 'vinn'))).toEqual(imported());
+    expect(tieInputs(file, 'vinp')).toHaveProperty('refused');
+    expect(untiedOf(imported())).toEqual([]);
+    expect(tieInputs(imported(), 'vinn')).toHaveProperty('refused');
+  });
+
+  it('are one again after an input is untied or gets an expression', () => {
+    const file = ranged(imported());
+    expect(made(tieInputs(made(untieInputs(file, 'vinp')), 'vinn'))).toEqual(file);
+    expect(made(tieInputs(type(file, 'V2 + 1m', 'vinn'), 'vinn'))).toEqual(file);
+  });
+
+  it('stay two where the tool finds one of them, or one has no value', () => {
+    for (const node of ['vinp', 'vinn'])
+      expect(untiedOf(type(imported('1.1', '1.2'), 'find', node))).toEqual([]);
+    const { vinn: _, ...imposed } = imported('1.1', '1.2').imposed!;
+    expect(untiedOf({ ...imported('1.1', '1.2'), imposed })).toEqual([]);
+  });
+
+  it('keep the second number in the sheet while an equation reads it', () => {
+    const file = { ...imported('1.1', '1.2'), equations: [{ name: 'half', expr: 'V3/2' }] };
+    const tied = made(tieInputs(file, 'vinn'));
+    expect(inputs(tied)).toEqual({ vinp: 'V2', vinn: 'V2' });
+    expect(tied.params).toEqual(file.params);
+  });
+
+  it('take a third input with them that has the second value', () => {
+    const file = imported('1.1', '1.2');
+    const M2 = file.transistors!.find(({ name }) => name === 'M2')!;
+    const three: FileSheet = {
+      ...file,
+      imposed: { ...file.imposed, vinx: 'V3' },
+      transistors: [...file.transistors!, { ...M2, name: 'M7', g: 'vinx' }],
+    };
+    expect(tiesOf(three)).toEqual([['vinn', 'vinx']]);
+    expect(made(tieInputs(three, 'vinn')).imposed).toMatchObject({
+      vinp: 'V2',
+      vinn: 'V2',
+      vinx: 'V2',
+    });
   });
 });

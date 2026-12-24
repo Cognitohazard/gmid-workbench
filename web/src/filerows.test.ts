@@ -565,6 +565,13 @@ describe('the two inputs of a pair', () => {
     expect(inputs(ota('1.2'))).toHaveLength(2);
   });
 
+  it('can take one value from the row of the second one', () => {
+    const ties = (file: FileSheet) =>
+      rowsOf(file).outside.flatMap(({ path, tieTo }) => (tieTo ? [[path[1], tieTo]] : []));
+    expect(ties(ota('1.2'))).toEqual([['vinn', 'vinp']]);
+    expect(ties(ota())).toEqual([]);
+  });
+
   it('have one field, which a link to either input finds', () => {
     const { outside, nodes, nameOf } = rowsOf(ota());
     const nameAt = (name: string) => nameOf({ sheet: '', list: 'imposed', name });

@@ -87,6 +87,11 @@ test('each value from outside gets how far it can go with these sizes', async ({
   );
   await expect(find).toHaveCount(0);
   await expect(outside.locator('[data-asked]')).toHaveCount(0);
+  // The requirement says its number, because the name of a target is not on the screen.
+  await expect(cell('CL').getByRole('button', { name: 'GBW' })).toHaveAttribute(
+    'title',
+    /^GBW ≥ 25\sMHz · the design point$/,
+  );
   await outside.screenshot({ path: `${SCREENS}/works-over.png` });
 
   // A name below an end leads to its requirement, or to the transistor that leaves saturation.
@@ -120,7 +125,7 @@ test('each value from outside gets how far it can go with these sizes', async ({
 test('Stop keeps the ranges that are found, and the button goes on from there', async ({
   page,
 }) => {
-  const { ends, find } = await open(page, STAGE);
+  const { cell, ends, find } = await open(page, STAGE);
   // One range takes a tenth of a second here, so the page itself stops the search in the second row.
   const stopped = page.evaluate(
     () =>
@@ -146,10 +151,43 @@ test('Stop keeps the ranges that are found, and the button goes on from there', 
   await find.click();
   await ends('CL');
   expect(await ends('VDD')).toEqual(first);
+  // The last range takes the place of the button, and its row gets the cursor.
   await expect(find).toHaveCount(0);
+  await expect(cell('CL')).toBeFocused();
 });
 
-test('both inputs of a pair have one row until they are untied', async ({ page }) => {
+test('an end without an answer beyond it opens the reason', async ({ page }) => {
+  // Without these requirements, the input goes up until the output has no operating point.
+  const [M1] = STAGE.transistors;
+  const { outside, cell, ends, find } = await open(page, {
+    ...STAGE,
+    transistors: [{ ...M1, region: 'none' }],
+    checks: STAGE.checks.map((c) => ({ ...c, rhs: c.rhs / 1e4 })),
+  });
+  await find.click();
+  expect(await ends('VIN')).toEqual(['< 300 mV', '706.3 mV', 'no answer']);
+  const why = cell('VIN').getByRole('button', { name: 'no answer' });
+  const words = cell('VIN').locator('[data-limit-words]');
+  await expect(why).toHaveAttribute('aria-expanded', 'false');
+  await why.focus();
+  await page.keyboard.press('Enter');
+  await expect(why).toHaveAttribute('aria-expanded', 'true');
+  await expect(words).toContainText('the design point');
+  await expect(words).toContainText(
+    'No value of V(out) makes the left side equal to the right side.',
+  );
+  await outside.screenshot({ path: `${SCREENS}/works-over-why.png` });
+  await page.keyboard.press('Escape');
+  await expect(words).toHaveCount(0);
+  await why.click();
+  await expect(words).toBeVisible();
+  await outside.getByRole('heading').click();
+  await expect(words).toHaveCount(0);
+});
+
+test('both inputs of a pair have one row until they are untied, and one again after a tie', async ({
+  page,
+}) => {
   const imposed = { ...OTA.imposed, vinn: 'V_vinp' };
   const { outside, row, field, type } = await open(page, { ...OTA, imposed });
   const input = row('imposed.vinp');
@@ -162,6 +200,14 @@ test('both inputs of a pair have one row until they are untied', async ({ page }
   await expect(field('V(vinn)')).toHaveValue('1.1');
   await expect(outside.getByRole('button', { name: 'untie' })).toHaveCount(0);
   await type('V(vinn)', '1.2');
+  await expect(field('V(vinp)')).toHaveValue('1.1');
+
+  // The second input takes the voltage of the first one again.
+  await expect(input.getByRole('button', { name: 'tie' })).toHaveCount(0);
+  await row('imposed.vinn').getByRole('button', { name: 'tie' }).click();
+  await expect(input).toContainText('vinp and vinn to GND');
+  await expect(row('imposed.vinn')).toHaveCount(0);
+  await expect(field('V(vinp)')).toBeFocused();
   await expect(field('V(vinp)')).toHaveValue('1.1');
 });
 

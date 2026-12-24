@@ -10,6 +10,7 @@ export {
   replaceMissing,
   setKey,
   takeWidths,
+  tieInputs,
   typeEquation,
   typeRequirement,
   typeFactor,
@@ -45,7 +46,13 @@ export {
 export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
 export { nodeOfVoltage, withDots, withJoinedNames } from './names';
 export { rangeFaults, type RangeFault } from './ranges';
-export { outsideWords, tiedInputs, type OutsideWord, type OutsideWords } from './outside';
+export {
+  outsideWords,
+  tiedInputs,
+  untiedInputs,
+  type OutsideWord,
+  type OutsideWords,
+} from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
 export type { EntryPath } from './text';
 export {

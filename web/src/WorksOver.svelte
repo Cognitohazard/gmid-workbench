@@ -68,7 +68,10 @@
     </div>
   {:else if row.fails.length}
     <p class="fails" title="These requirements fail at every value that was tried.">
-      {row.fails.map((l) => limitOf(l).name).join(', ')}
+      {#each row.fails.map(limitOf) as words, k (k)}{k ? ', ' : ''}{#if words.reason}<LimitName
+            {words}
+            side="high"
+          />{:else}{words.name}{/if}{/each}
     </p>
   {/if}
 </div>
@@ -101,8 +104,19 @@
   .short {
     color: var(--fail);
   }
-  .by {
+  .by,
+  .fails {
+    position: relative;
     font: var(--t-note);
+  }
+  /* What a name opens stands below the whole line. A reason is wider than the column, so it opens to the
+     left and stays in the panel. */
+  .works :global(.lim) {
+    position: static;
+  }
+  .works :global(.lim .reason) {
+    left: auto;
+    right: 0;
   }
   .by > :last-child {
     text-align: right;
@@ -125,9 +139,6 @@
   .none {
     font: var(--t-row);
     font-size: calc(0.8125rem * var(--text-scale));
-  }
-  .fails {
-    font: var(--t-note);
   }
   /* Under the name of the column, the bar takes the whole width. */
   @container (width < 36rem) {
