@@ -191,6 +191,7 @@ describe('the full result at one corner', () => {
         const res = ask(k)!;
         expect(treeCheckResults(res)).toEqual(treeCheckResults(end));
         expect(res.items).toEqual(end.items);
+        expect(res.designPoint!.verdict).toBe(at(runs, key, k).verdict);
         expect(res.values).toMatchObject(end.solved);
         expect(new Set(Object.keys(res.values))).toEqual(new Set(Object.keys(run.result!.values)));
       }
