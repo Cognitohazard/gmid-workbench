@@ -766,9 +766,13 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
   };
 }
 
+/** The level whose names the line of a transistor uses for a quantity. */
+const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: string): Level =>
+  b.levelAt(states[k]?.at ?? lv.path) ?? lv;
+
 /** What the line of a transistor writes for a quantity. */
-const typedIn = (b: Builder, lv: Level, { states }: TransistorLine, k: string): Bound =>
-  b.bound(b.levelAt(states[k]?.at ?? lv.path) ?? lv, states[k]?.written, false);
+const typedIn = (b: Builder, lv: Level, line: TransistorLine, k: string): Bound =>
+  b.bound(levelOfGiven(b, lv, line, k), line.states[k]?.written, false);
 
 /** Whether the circuit gives what the line of a transistor leaves out. */
 const isOpen = (line: TransistorLine): boolean =>
@@ -924,7 +928,8 @@ function table(
   const density = `d:${path}id_w`;
   for (const rule of all) {
     const id = rule.determines!;
-    const by = chosen?.known.by(id);
+    // The choice names no relation for what it writes itself.
+    const by = chosen && (chosen.known.by(id) || (chosen.plan.currents.has(id) ? '' : undefined));
     const isFirst = by === undefined && all.find((r) => r.determines === id) === rule;
     if (id === density || (by !== rule.id && !isFirst)) continue;
     const stated = b.relations.findIndex((r) => r.determines === id);
@@ -989,9 +994,14 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
     });
     if (!signs.has(at) || b.opts.refused) continue;
     const [current, width] = [line.states.id?.written, line.states.W?.written];
+    const [idAt, widthAt] = [levelOfGiven(b, at, line, 'id'), levelOfGiven(b, at, line, 'W')];
     if (current !== undefined)
-      currents.push({ id, label: name, expr: { src: current, at, place: givenPlace(at, 'id') } });
-    const form = width === undefined ? {} : { width: sym.srcIn(width, at, undefined, false) };
+      currents.push({
+        id,
+        label: name,
+        expr: { src: current, at: idAt, place: givenPlace(at, 'id') },
+      });
+    const form = width === undefined ? {} : { width: sym.srcIn(width, widthAt, undefined, false) };
     lines.push({ id, W, density, placed: placingOf(line), isAsked: isAsked(line), ...form });
   }
   const sources = flat.elements.filter(({ element }) => element.kind === 'I');
@@ -1810,6 +1820,11 @@ export class SheetTree {
     const levels = levelsOf(doc);
     this.top = levels[0];
     this.levels = new Map(levels.map((lv) => [lv.path, lv]));
+  }
+
+  /** Whether the sheet comes from a sheet file, whose statements are counted before they are calculated. */
+  get isFromFile(): boolean {
+    return !isLine(this.top.at) && this.top.at.fromFile === true;
   }
 
   get graph(): CircuitGraph {
