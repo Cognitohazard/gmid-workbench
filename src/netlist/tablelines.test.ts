@@ -141,7 +141,7 @@ describe('a netlist written by the lines of its tables', () => {
     expect(linesOf(text).filter((l) => l.startsWith('.lib'))).toEqual([MODELS]);
     expect(text).toContain('*   set ngbehavior=hsa');
     expect(said(text)).toContain('m copies in parallel (multi=)');
-    for (const absent of ['* process:', 'no models are loaded', 'leave out', 'the table has no'])
+    for (const absent of ['* process:', 'no models are loaded', 'leave out', 'no line names'])
       expect(said(text)).not.toContain(absent);
   });
 
@@ -161,7 +161,7 @@ describe('a netlist written by the lines of its tables', () => {
 
   it('names the parameters that it leaves out', () => {
     const text = written(stating(`${DEVICE} sa=0.2u nrd=0.1`, MODELS));
-    expect(said(text)).toMatch(/the cards leave out these parameters .*: sa, nrd/);
+    expect(said(text)).toMatch(/the transistors leave out these parameters .*: sa, nrd/);
     expect(cards(text).join()).not.toMatch(/sa=|nrd=/);
   });
 
@@ -173,7 +173,7 @@ describe('a netlist written by the lines of its tables', () => {
     expect(cards(text).filter((c) => / L=0\.5 W=[\d.]+ nf=1 m=\d+$/.test(c))).toHaveLength(2);
     expect(text).toContain('.include sky130A/libs.tech/ngspice/corners/tt.spice');
     expect(said(text)).toContain(
-      'ldr, ld: the table has no # netlist-device: line that can be read, so the card is as sky130 writes it',
+      'ldr, ld: no line names them, so each is written as sky130 writes it',
     );
     expect(written(stating(), stating(), pdk)).toBe(spiceText(net, pdk));
   });
@@ -181,7 +181,7 @@ describe('a netlist written by the lines of its tables', () => {
   it('says what is missing', () => {
     const none = said(written(stating(DEVICE)));
     expect(none).toContain(
-      'no models are loaded for bias, tail, in, ldr, inr, ld: the table has no # netlist-models: line',
+      'no models are loaded for bias, tail, in, ldr, inr, ld, because no line that loads them is given',
     );
     expect(none).not.toMatch(/^\.(lib|include)/m);
 
@@ -191,13 +191,13 @@ describe('a netlist written by the lines of its tables', () => {
       cards(some).filter((c) => /^M\w+ .* pmos W=[\d.]+u L=0\.5u m=\d+$/.test(c)),
     ).toHaveLength(2);
     expect(said(some)).toContain(
-      'ldr, ld: the table has no # netlist-device: line that can be read, so the card is a generic M card',
+      'and no line names ldr, ld, so each has the generic name nmos or pmos',
     );
-    expect(said(some)).toContain('no models are loaded for ldr, ld:');
+    expect(said(some)).toContain('no models are loaded for ldr, ld, because');
 
     const modelsOnly = written(stating(undefined, MODELS), undefined, { pdk: () => 'gf180mcu' });
     expect(modelsOnly).toContain(`\n${MODELS}\n`);
-    expect(said(modelsOnly)).toContain('so the card is as gf180mcu writes it');
+    expect(cards(modelsOnly)[0]).toBe('XMbias vbn vbn 0 0 nmos L=0.5u W=1.03142u nf=1 m=1');
   });
 });
 

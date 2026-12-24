@@ -336,10 +336,13 @@ describe('spiceText', () => {
       '* condition tt',
       `* verdict: ${net.verdict}`,
       '* tables: nmos_demo (bias, tail, in, inr); pmos_demo (ldr, ld)',
-      '* process: the tables declare none (no # pdk: header), so each transistor is a',
-      '*   generic M card and no models are loaded: include the models they name',
+      '* process: the tables declare none (no # pdk: header), and no line names these',
+      '*   transistors, so each has the generic name nmos or pmos, and no models are',
     ]);
-    expect(text.split('\n')[6]).toMatch(/^\* widths: /);
+    expect(text.split('\n').slice(6, 8)).toEqual([
+      '*   loaded',
+      expect.stringMatching(/^\* widths: /),
+    ]);
     expect(text.split('\n').find((l) => !l.startsWith('*'))).toMatch(/^Mbias /);
     // Every table a device reads is named, one table or several.
     expect(spiceText(net, { table: () => 'nmos_demo' })).toContain(
@@ -406,8 +409,8 @@ describe('spiceText', () => {
     const loop = (name: string) => cs.find((c) => c[0] === name)!;
     expect(loop('Vloop_out').slice(1, 3)).toEqual(['out_ref', '0']);
     expect(close(valueOf(loop('Vloop_out')[3]), res.values.V_out_dc)).toBe(true);
-    expect(loop('Lloop_out')).toEqual(['Lloop_out', 'out', 'out_loop', '1T']);
-    expect(loop('Cloop_out')).toEqual(['Cloop_out', 'out_loop', '0', '1T']);
+    expect(loop('Lloop_out')).toEqual(['Lloop_out', 'out', 'out_loop', '1t']);
+    expect(loop('Cloop_out')).toEqual(['Cloop_out', 'out_loop', '0', '1t']);
     expect(loop('Vvinn').slice(1, 3)).toEqual(['vinn_dc', '0']);
     expect(close(valueOf(loop('Vvinn')[3]), vinn.level!)).toBe(true);
     expect(loop('Eloop_out')).toEqual([

@@ -1,4 +1,4 @@
-// Every circuit of the sheet library, written by the app's own SPICE export and read back: the same
+// Every circuit of the sheet library, written by the app's own netlist export and read back: the same
 // transistors on the same nodes, with the same width and length, and the same elements.
 
 import { describe, expect, it } from 'vitest';

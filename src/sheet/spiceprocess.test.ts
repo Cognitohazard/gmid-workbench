@@ -204,27 +204,46 @@ describe('a netlist written in a process’s form', () => {
     expect(none).toContain('* no models are loaded: the condition names no corner.');
   });
 
-  it('keeps the generic form where the tables do not name one known process, and says why', () => {
+  it('keeps the name of the table where that names no single known process, and says why', () => {
     const head = (pdk: (d: NetlistDevice) => string | undefined): string => {
       const text = spiceText(net, { model, pdk, corner: 'tt' });
-      expect(text).toMatch(/^Mtail /m);
-      expect(text).not.toMatch(/^\.(lib|include)/m);
+      expect(text).toMatch(/^Mld /m);
       return lines(text)
         .filter((l) => l.startsWith('*'))
         .slice(2)
         .map((l) => l.replace(/^\*\s*/, ''))
         .join(' ');
     };
-    expect(head(() => undefined)).toContain('process: the tables declare none (no # pdk: header)');
-    expect(head((d) => (d.polarity === 'p' ? undefined : 'sky130'))).toContain(
-      'process: not every device has a loaded table that declares one',
+    const bare =
+      'names these transistors, so each has the name of its table, and no models are loaded';
+    expect(head(() => undefined)).toContain(
+      `process: the tables declare none (no # pdk: header), and no line ${bare}`,
     );
-    expect(head(() => 'ihp-sg13g2')).toContain(
-      'process: the tables declare ihp-sg13g2, which this export does not know how to call',
-    );
+    expect(head(() => 'ihp-sg13g2')).toContain(`process: no line of ihp-sg13g2 ${bare}`);
     expect(head((d) => (d.polarity === 'p' ? 'gf180mcu' : 'sky130'))).toContain(
-      'process: the tables declare more than one (sky130A, gf180mcuD)',
+      `process: the tables declare more than one (sky130A, gf180mcuD), and no line ${bare}`,
     );
+  });
+
+  it('writes the transistors of a known process beside those of an unknown one', () => {
+    const pdk = (d: NetlistDevice): string => (d.polarity === 'p' ? 'ihp-sg13g2' : 'sky130');
+    const text = spiceText(net, { model, pdk, corner: 'tt' });
+    const said = text.replace(/\n\*\s+/g, ' ');
+    expect(text).toMatch(/^XMtail .* nf=1 m=\d+$/m);
+    expect(text).toMatch(/^Mld .* W=[\d.]+u +L=0\.5u +m=\d+$/m);
+    expect(text).toContain('.include sky130A/libs.tech/ngspice/corners/tt.spice');
+    expect(said).toContain(
+      'process: no line of ihp-sg13g2 names ldr, ld, so each has the name of its table',
+    );
+    expect(said).toContain('no models are loaded for ldr, ld, because no line that loads them is');
+  });
+
+  it('uses the data of a known process for ngspice only', () => {
+    for (const simulator of ['hspice', 'spectre'] as const) {
+      const text = spiceText(net, { model, pdk: () => 'sky130', corner: 'tt', simulator });
+      expect(text).toContain('no line of sky130 names these transistors, so each has the name of');
+      expect(text).not.toMatch(/PDK_ROOT|spiceinit|^X/m);
+    }
   });
 });
 

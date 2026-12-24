@@ -68,3 +68,11 @@ export {
 export type { DifferenceRow, DifferenceText } from './describe';
 export { equationsAt } from './readers';
 export { tableLines, tableModelFacts, type TableLines } from './tablelines';
+export {
+  loadedFile,
+  modelsAtCorner,
+  processLines,
+  type LinesFault,
+  type ProcessLines,
+  type ProcessTable,
+} from './processlines';

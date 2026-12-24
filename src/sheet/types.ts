@@ -1350,7 +1350,7 @@ export interface SheetDoc {
   /**
    * The imposed wires a negative-feedback loop outside the sheet holds, each with the port that loop
    * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`. Read
-   * by the SPICE export, which writes that loop and finds from the sized circuit which way the port
+   * by the netlist export, which writes that loop and finds from the sized circuit which way the port
    * moves; the sizing does not read it.
    */
   feedback?: Record<string, string>;
