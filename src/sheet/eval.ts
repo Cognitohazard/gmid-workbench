@@ -40,10 +40,12 @@ import {
   cornerCheckDoc,
   type SizedHardware,
 } from './coverage';
+import { countedAtCondition, countedIn } from './count';
 import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
+  withSearches,
   withTableSelectors,
   type Asked,
   type Circuit,
@@ -284,15 +286,19 @@ function imposedWarnings(res: SheetResult): QAWarning[] {
  * imposed params, except the wiring, which the tables can change.
  */
 function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): StructureGates {
-  const { graph, levels } = circuit;
+  const { graph, levels, tree } = circuit;
+  // The tree holds the sheet as the file states it, without the searches that its wiring needs.
+  const { at: sheet } = tree.top;
+  const file = !isLine(sheet) && sheet.fromFile ? sheet : undefined;
   const imposed = Object.keys(options.imposed ?? {});
   let byImposed = GATES.get(graph);
   if (!byImposed) GATES.set(graph, (byImposed = new Map()));
-  const key = imposed.join();
+  const key = `${options.cornerCheck === true}:${imposed.join()}`;
   let gates = byImposed.get(key);
   if (!gates) {
     gates = structureGates(graph, {
       imposed,
+      ...(file && { counted: options.cornerCheck ? countedAtCondition(file) : countedIn(file) }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
@@ -311,7 +317,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   // A sized design's lines are rewritten by the hold (its width fixed, its gate voltage read from
   // the table), which can turn a loop the author wrote as an identity into one of two statements:
   // the count reads the design as written, at the design point.
-  const wiring = options.cornerCheck ? [] : wiringFindings(asked, circuit);
+  const wiring = options.cornerCheck || file ? [] : wiringFindings(asked, circuit);
   if (!wiring.length) return gates;
   const top = gates.levels.get('') ?? NOTHING_WITHHELD;
   const problems = [...top.problems, ...wiring];
@@ -445,7 +451,9 @@ export function evaluateLines(
   // An axis-sign selector a table sets reads the table's sign in the sheet itself, so nothing
   // read before the evaluation sees the typed value (withTableSelectors). A block bound above reads
   // the sign of the table it is bound to.
-  const doc = withTableSelectors(polar.doc, table, resolveDevice);
+  const own = withTableSelectors(polar.doc, table, resolveDevice);
+  // The wiring of a sheet from a file says what is searched for (withSearches).
+  const doc = withSearches({ doc: own, table, resolveDevice });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and

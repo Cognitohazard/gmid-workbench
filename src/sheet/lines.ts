@@ -139,6 +139,8 @@ export const isUnsupported = (sheet: LinedSheet, name: string | undefined): bool
 
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
+  /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
+  readonly fromFile?: true;
   params: LinedVar[];
   readonly transistors: readonly TransistorLine[];
   readonly blocks: readonly LinedBlock[];
@@ -273,7 +275,7 @@ export function mapMembers(
 /** A place where names are read: a sheet, or a transistor line, whose entries are read by name. */
 export interface Place {
   readonly title: string;
-  readonly params: readonly SheetVar[];
+  readonly params: readonly LinedVar[];
   readonly equations: readonly SheetEquation[];
   readonly checks: readonly SheetCheck[];
   readonly provides: readonly string[];

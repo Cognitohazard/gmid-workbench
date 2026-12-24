@@ -62,7 +62,7 @@ import {
 } from './form';
 import { sizesOf, withCopies } from './copies';
 import { listOf, refOf, type Lists } from './entries';
-import { readsNodeVoltage, withJoinedNames, withReads } from './names';
+import { withJoinedNames, withReads } from './names';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
 /** One thing that is wrong with a file. `location` is the name of the entry. */
@@ -226,10 +226,6 @@ function check(raw: Readonly<Record<string, unknown>>): Checked {
 
 /** A key that the calculation doesn't read yet. */
 const LATER = Symbol('later');
-/** What the lines hold of a key that only the count of the statements and the checks read yet. */
-class Counted {
-  constructor(readonly as: object) {}
-}
 /** A key that no calculation reads, or that is read together with other entries (`linesOfFile`). */
 const APART = Symbol('apart');
 
@@ -242,8 +238,6 @@ type Rows<T> = { readonly [K in KeyIn<T>]?: Row<NonNullable<HeldIn<T, K>>> };
 
 /** An expression as the lines write it. */
 const said = (e: Expression): string => withJoinedNames(String(e));
-/** Whether an expression reads the voltage of a node, which the calculation doesn't do yet. */
-const isLater = (e: Expression): boolean => readsNodeVoltage(String(e));
 
 const lineKind = (kind: FileCheckKind): Pick<SheetCheck, 'kind'> => ({
   kind: kind === 'critical' ? 'spec' : kind,
@@ -251,28 +245,22 @@ const lineKind = (kind: FileCheckKind): Pick<SheetCheck, 'kind'> => ({
 
 const inText =
   <K extends string>(key: K) =>
-  (value: Expression): object => {
-    const as = { [key]: said(value) };
-    return isLater(value) ? new Counted(as) : as;
-  };
+  (value: Expression): object => ({ [key]: said(value) });
 
-const headroom = ({ min, kind }: FileHeadroom): object => {
-  const as = { headroom: { min: said(min), ...lineKind(kind) } };
-  return isLater(min) ? new Counted(as) : as;
-};
+const headroom = ({ min, kind }: FileHeadroom): object => ({
+  headroom: { min: said(min), ...lineKind(kind) },
+});
 
 /** The quantities of a transistor that the calculation can start from. */
 const STATED: ReadonlySet<string> = new Set(['L', ...GIVENS_KEYS]);
 
 const DESCRIBED = { label: APART, note: APART } as const;
 
-const simplifications = (list: readonly FileSimplification[]): object | typeof LATER => {
-  const lined = list.map((s) => {
-    if (typeof s === 'string' || s.vds === undefined) return s;
-    return isLater(s.vds) ? LATER : { ...s, vds: said(s.vds) };
-  });
-  return lined.includes(LATER) ? LATER : { simplifications: lined };
-};
+const simplifications = (list: readonly FileSimplification[]): object => ({
+  simplifications: list.map((s) =>
+    typeof s === 'string' || s.vds === undefined ? s : { ...s, vds: said(s.vds) },
+  ),
+});
 
 /**
  * How the lines write each key that they don't write as the file does. A key that is not here has the
@@ -292,7 +280,7 @@ const IN_LINES: {
     owner: (role) => ({ role, class: 'independent' }),
     value: (value) => {
       if (value === FIND) return {};
-      return typeof value === 'string' ? new Counted({ expr: said(value) }) : { value };
+      return typeof value === 'string' ? { expr: said(value) } : { value };
     },
     // A sweep runs between `min` and `max`. The search and the feasible range read `range`.
     range: (range) => ({ range, ...range }),
@@ -442,26 +430,14 @@ function linesOfFile(
       if (as === LATER) {
         later(entry, key);
         if (at(entry).kind.keys[key].needed) whole = false;
-      } else if (as instanceof Counted) {
-        later(entry, key);
-        Object.assign(out, as.as);
       } else Object.assign(out, typeof as === 'string' ? { [as]: value } : as);
     }
     return whole ? [out as L] : [];
   };
 
   /** The expressions of a key that holds several by name. */
-  const expressions = (entry: object, key: string, held: object = {}): [string, string][] =>
-    Object.entries(held).map(([name, value]: [string, Expression]): [string, string] => {
-      if (isLater(value)) later(entry, key, name);
-      return [name, said(value)];
-    });
-
-  const noValue = (open: LinedVar['open'], says: string, place: Place): void => {
-    const message =
-      open === 'find' ? `The tool does not find ${says} yet.` : `${says} has no value.`;
-    if (open) notYet.push({ ...place, message });
-  };
+  const expressions = (held: object = {}): [string, string][] =>
+    Object.entries(held).map(([name, value]: [string, Expression]) => [name, said(value)]);
 
   /** What stands in place of a value. One that is there and wrong is a finding, and not open. */
   const openAs = (p: FileParam): LinedVar['open'] => {
@@ -478,9 +454,7 @@ function linesOfFile(
     if (p.owner !== 'spec' || !p.operatingRange) return [];
     const { min = p.value, max = p.value } = p.operatingRange;
     if (min === undefined || max === undefined) return [];
-    if (!isLater(min) && !isLater(max)) return [{ param: p.name, lo: said(min), hi: said(max) }];
-    later(p, 'operatingRange');
-    return [];
+    return [{ param: p.name, lo: said(min), hi: said(max) }];
   };
 
   /** The transistor that states the sizes of a second placement, or undefined with a finding. */
@@ -530,7 +504,7 @@ function linesOfFile(
   const sizedLine = (t: FileSized): TransistorLine => {
     const states = QUANTITIES.filter((q) => t[q] !== undefined).map((q): [string, Statement] => {
       const value = t[q] as Expression;
-      if (!STATED.has(q) || isLater(value)) later(t, q);
+      if (!STATED.has(q)) later(t, q);
       return [q, { expr: said(value), written: said(value) }];
     });
     const [rest] = line<TransistorLine, FileTransistor>(t, IN_LINES.transistor);
@@ -547,7 +521,6 @@ function linesOfFile(
     const nodes = nodesOf(t);
     // The current of such a transistor is zero, and only its nodes give the voltage at its gate.
     const isCapacitor = region === 'none' && W !== undefined && isDrainOnSource(nodes);
-    if (isCapacitor) later(t, 'region');
     return {
       ...says,
       name: t.name,
@@ -579,10 +552,7 @@ function linesOfFile(
 
   /** What the design must reach, as the lines write both sides. */
   const requiredOf = (sheet: FileSheet): [string, string][] =>
-    Object.entries(sheet.required ?? {}).map(([left, right]) => {
-      later(sheet, 'required', left);
-      return [said(left), said(right)];
-    });
+    Object.entries(sheet.required ?? {}).map(([left, right]) => [said(left), said(right)]);
 
   /** The lines of each copy that a block of the sheet uses, by the name that the block gives. */
   const copiesOf = (sheet: FileSheet): Map<string, LinedSheet> => {
@@ -613,9 +583,7 @@ function linesOfFile(
     const [toFind, held] = [true, false].map((isMarked) =>
       Object.entries(sheet.imposed ?? {}).filter(([, value]) => (value === FIND) === isMarked),
     );
-    for (const [node] of toFind)
-      noValue('find', `the voltage of ${node}`, keyOf(at(sheet), 'imposed', node));
-    const levels = expressions(sheet, 'imposed', Object.fromEntries(held));
+    const levels = expressions(Object.fromEntries(held));
     const required = requiredOf(sheet);
     const axes = params.flatMap(axisOf);
     const parts = elements.flatMap((e): SheetElement[] => {
@@ -631,15 +599,11 @@ function linesOfFile(
       if (b.ref !== undefined && !copies.has(b.ref)) notInFile.push(keyOf(at(b), 'ref'));
     const lined = blocks.map((b, i): LinedBlock => {
       const [rest] = line<LinedBlock, FileBlock>(b, IN_LINES.block);
-      const passed = b.params && Object.fromEntries(expressions(b, 'params', b.params));
+      const passed = b.params && Object.fromEntries(expressions(b.params));
       const own = b.ref === undefined ? undefined : copies.get(b.ref);
       const doc = own && withDevices(b, own);
-      for (const { name, open } of doc?.params ?? [])
-        if (!Object.hasOwn(b.params ?? {}, name))
-          noValue(open, `${name} of ${at(b).says}`, keyOf(at(b), 'params', name));
       return { ...rest, at: i, ...(passed ? { params: passed } : {}), ...(doc ? { doc } : {}) };
     });
-    if (!isBlock) for (const p of params) noValue(openAs(p), at(p).says, keyOf(at(p), 'value'));
     const transistors = transistorLines(sheet.transistors ?? [], blocks.length);
     const circuit =
       toFind.length +
@@ -653,6 +617,7 @@ function linesOfFile(
     const sizes = isBlock ? sizesIn({ transistors, blocks: lined }) : [];
     return {
       ...rest,
+      fromFile: true,
       title: sheet.title ?? '',
       ...(sizes.length ? { provides: [...new Set([...(rest.provides ?? []), ...sizes])] } : {}),
       ...(circuit ? {} : { nodes: 'none' }),

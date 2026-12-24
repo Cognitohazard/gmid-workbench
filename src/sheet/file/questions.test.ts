@@ -1,18 +1,23 @@
 // What the calculation answers about the lines that a sheet file gives: a transistor on a table of its
-// own, a drain voltage that is stated once more than the circuit needs, and the ends of a sweep.
+// own, and the ends of a sweep.
 
 import { describe, expect, it } from 'vitest';
 import { conditionKeyOf } from '../../condition';
 import { groupDevices, runConditions } from '../../corners';
 import { generateEkvDevice } from '../../demo/ekv';
-import { namedBindings, runSheet, sweepSheet } from '../index';
+import { namedBindings, sweepSheet } from '../index';
 import type { DeviceTable } from '../../types';
 import { amplifier } from './file.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 
 const nmos = generateEkvDevice();
-const pmos: DeviceTable = { ...nmos, id: { ...nmos.id, device: 'pmos' } };
+/** The same numbers as a PMOS. */
+const pmos: DeviceTable = {
+  ...nmos,
+  id: { ...nmos.id, device: 'pmos' },
+  meta: { ...nmos.meta, polarity: { device: 'p', signedInput: false } },
+};
 /** An NMOS with a threshold that is 0.15 V lower. */
 const lowVt = generateEkvDevice({ vtShift: -0.15 });
 const key = conditionKeyOf(nmos.id);
@@ -62,18 +67,6 @@ describe('a transistor that names its table', () => {
     expect(run.result?.warnings.map((w) => w.message)).toContainEqual(
       expect.stringContaining('no table of nmos_lvt is loaded. Load a table of nmos_lvt.'),
     );
-  });
-});
-
-describe('a voltage that a sheet file states once too often', () => {
-  it('is not compared around a loop', () => {
-    const byName = { byPolarity: () => ['pmos'] };
-    const resolve = Object.assign((n: string) => (n === 'pmos' ? pmos : undefined), byName);
-    const file = withTransistor('M2', { vds: 'VDD - V_out - 0.2' });
-    const res = runSheet(linesOf(file), nmos, resolve);
-    expect(res.nodes?.state).toBe('checked-clean');
-    expect(res.nodes?.closureError).toBe(0);
-    expect(res.structure ?? []).toEqual([]);
   });
 });
 

@@ -138,11 +138,6 @@ export function blocksOf(
     .sort((x, y) => byStatement(x.statements[0], y.statements[0]));
 }
 
-/** Whether a statement holds its node whatever the rest of the circuit says: ground, or a voltage that
- *  the sheet imposes. */
-const holds = ({ kind }: VoltageStatement): boolean =>
-  kind === STATEMENT_KINDS.ground || kind === STATEMENT_KINDS.anchor;
-
 /** The voltage of each node with the statements that it follows from, the nodes that have none because
  *  a loop on the way to them does not close, and the groups that nothing ties to a source. */
 export function nodeVoltages(
@@ -158,8 +153,9 @@ export function nodeVoltages(
   for (const wire of [...givers.keys()].sort(cmp)) {
     const via: VoltageStatement[] = [];
     let g = givers.get(wire);
-    for (; g?.by && !holds(g.by); g = givers.get(g.from as string)) via.unshift(g.by);
-    if (!g?.by) {
+    for (; g?.from !== undefined && g.from !== REF; g = givers.get(g.from))
+      if (g.by) via.unshift(g.by);
+    if (g?.root !== REF) {
       const root = g?.root ?? wire;
       groups.set(root, [...(groups.get(root) ?? []), wire]);
       continue;
@@ -642,13 +638,17 @@ const childFindingsOf = (res: { blocks?: readonly SheetBlockReport[] }): number 
  *  tolerances are `settings.closureTol` and `settings.kclTolRel`. */
 function nodesCheck(
   pass: Pass,
-  plan: NodePlan,
+  chosen: NodePlan,
   res: SheetResult,
   { closureTol, kclTolRel }: Settings,
 ): { report: NodesReport; warnings: QAWarning[] } {
   const { order, circuit } = pass.of;
   const { tree } = circuit;
   const flat = flatCircuit(tree.levels.values());
+  // The searches of a sheet from a file meet what its wiring says, so nothing is left to compare. The
+  // count of its statements names each one that says too much.
+  const isMet = flat.sheets[0].doc.fromFile === true;
+  const plan = isMet ? { ...chosen, left: [] } : chosen;
   const devices = [...flat.devices].sort((x, y) => cmp(x.name, y.name));
   const statements = [...plan.givers.values()]
     .flatMap((g) => g.by ?? [])
@@ -696,7 +696,7 @@ function nodesCheck(
   };
 
   // The statements that could not be read.
-  const unread = statements.filter((s) => valueOf(s) === undefined);
+  const unread = statements.filter((s) => !isMet && valueOf(s) === undefined);
   /** A name that the sheet does not define, where that is why a statement gives no number. */
   const undefinedIn = ({ expr }: { expr?: CurrentStatement['expr'] }): string | undefined => {
     if (!expr) return undefined;
@@ -715,7 +715,7 @@ function nodesCheck(
         .filter((s) => s.terminal?.path === dev.at.path)
         .flatMap((s) => undefinedIn(s) ?? []);
       const why =
-        states.vds === undefined && diode !== true
+        !isMet && states.vds === undefined && diode !== true
           ? 'the sheet gives it no vds'
           : keys.length
             ? `its ${[...new Set(keys)].join(' or its ')} gives no number` +

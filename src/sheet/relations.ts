@@ -49,6 +49,9 @@ export interface StatementPlace extends LineEntry {
 export interface Said {
   readonly expr: string;
   readonly binds: Readonly<Record<string, string>>;
+  /** The path of the level that it is read at, and whether after the sizing there (SheetTree.meaning). */
+  readonly at: string;
+  readonly post: boolean;
 }
 
 export interface Relation {
@@ -143,6 +146,8 @@ export class Relations {
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
    *  and that no statement names. */
   readonly missing: StatementPlace[] = [];
+  /** The relations that stand in for the statements in `missing`, by their ids. */
+  readonly absent = new Set<string>();
   /** The nodes that are fed from outside, or that only gates connect to, and that have no voltage yet. */
   readonly empty = new Map<string, StatementPlace>();
   /** The nodes whose voltage the tool finds. */
@@ -204,7 +209,7 @@ export class Relations {
       // The size of a gate or a drain voltage is that voltage, because the transistor conducts.
       (name) => (Object.hasOwn(binds, name) && isPositive(binds[name]) ? 1 : undefined),
     );
-    return { reads: ids, form, said: { expr, binds } };
+    return { reads: ids, form, said: { expr, binds, at: path, post } };
   }
 
   /** The relation that an unknown is what an expression says. */
@@ -276,8 +281,10 @@ export class Relations {
       else if (p.open && p.role !== 'spec') this.open.push({ id, p, lv });
       else {
         // The tool looks for no spec, so one without a value is still to set in any case.
-        if (p.open) this.missing.push(placeOfValue(lv, p));
-        else this.fixed.set(id, p.value);
+        if (p.open) {
+          this.missing.push(placeOfValue(lv, p));
+          this.absent.add(id);
+        } else this.fixed.set(id, p.value);
         // A choice can stay open in place of its number, and a spec can't.
         const at = p.role === 'spec' ? undefined : own;
         this.algebra.push({ id, reads: [id], form: atomPoly(id), gives: [id], at });
@@ -437,6 +444,7 @@ export class Relations {
       if (kind === 'fed' && !named.has(id)) {
         this.missing.push(at);
         this.laws.push({ id: `s:${w}`, reads: [id] });
+        this.absent.add(`s:${w}`);
       } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w)) this.empty.set(w, at);
     }
   }

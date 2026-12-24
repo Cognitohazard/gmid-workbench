@@ -1,7 +1,7 @@
 // The names in the expressions of a sheet file, from the file to the calculation and back.
 
 import { describe, expect, it } from 'vitest';
-import { nodeOfVoltage, readsNodeVoltage, withDots, withJoinedNames, withReads } from './names';
+import { nodeOfVoltage, withDots, withJoinedNames, withReads } from './names';
 
 describe('the names in an expression', () => {
   it.each([
@@ -18,8 +18,6 @@ describe('the names in an expression', () => {
     for (const text of ['V(out)', ' V( out ) ', 'V (out)']) expect(nodeOfVoltage(text)).toBe('out');
     for (const text of ['V(a) - V(b)', 'V(out)/2', '2*V(out)', 'V()', 'out', 'xV(out)'])
       expect(nodeOfVoltage(text)).toBeUndefined();
-    expect(readsNodeVoltage('1 + V( a )')).toBe(true);
-    expect(readsNodeVoltage('M1.V(a) + xV(a) + V')).toBe(false);
   });
 
   it.each([
