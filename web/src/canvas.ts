@@ -105,7 +105,7 @@ interface Places {
   readonly nodes: ReadonlyMap<string, Place>;
 }
 
-function placesOf(rows: FileRows): Places {
+export function placesOf(rows: FileRows): Places {
   const outsideAt = (outside: OutsideRow): Place => ({
     row: idOf(outside.path.slice(0, 2)),
     fields: [outside.field, outside.range?.min, outside.range?.max],

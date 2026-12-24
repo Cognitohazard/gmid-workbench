@@ -674,11 +674,11 @@ then the equations. In a narrow group, the numbers of a transistor stand under i
 
 ### The canvas of a sheet with a circuit
 
-The switch `Rows | Canvas` stands above the right column of the
+The switch `Rows | Canvas | Voltages` stands above the right column of the
 [Design tab](#the-design-tab-of-a-sheet-with-a-circuit). `Canvas` draws the circuit from its
 connections, in place of the groups (`Canvas.svelte`). A sheet opens in `Rows`, and the switch keeps its place while
-the sheet is open. Below 760 px there is no switch, because the letters of a drawing are too small
-there.
+the sheet is open. Below 760 px the switch has no `Canvas`, because the letters of a drawing are too
+small there.
 
 **A click on a part or on the name of a node opens its row under the drawing.** There you type its
 values. Only this one row stands there, and a transistor brings those that take their sizes from one
@@ -711,6 +711,56 @@ be drawn, so a line under the drawing names it and leads to its row.
 
 One component draws every schematic of the app (`Schematic.svelte`), so the canvas and the
 [drawing of a netlist](#a-new-sheet) look and scroll alike.
+
+### The voltages of a sheet with a circuit
+
+`Voltages` in the switch above the right column shows each branch of the circuit from the supply to
+ground as a column drawn to scale (`Voltages.svelte`). It answers two questions: how the branches divide the
+supply, and which transistor has the least room. Every number is one of the result. The scale is
+the same in every branch, and no box is drawn higher than its voltage.
+
+**A box is a transistor from its source to its drain.** The filled part is V_DSAT, and the open part is
+the headroom. The number beside the name is the headroom. Other parts look different, so that only the
+boxes with a headroom stand out:
+
+- A diode-connected transistor has no fill and no headroom, because it is always in saturation. It
+  says what it is for, for example `diode, gate bias of M5`.
+- A resistor is a plain box with its voltage. An ideal current source is a line with an arrow, its
+  current and its voltage. A capacitor is not drawn, because it carries no direct current.
+- A transistor that must be in triode says how far inside it is, for example `triode, 120 mV inside`. It does not
+  count for the least headroom.
+- A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
+  than the sheet requires, only its number is red.
+- A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
+- Parts at a node whose voltage is not known are one hatched box, between the next two voltages that are known. A
+  click on it says what the voltage waits for.
+
+**The branches of the signal path stand first, in the order of the canvas.** The branches that only set gate
+voltages come last. A transistor that carries the current of two branches is drawn once, across both, so these
+two stand side by side. Where they can't, a thin line leads to the node.
+
+**The names stay readable at any height.** The smallest text has 11.5 px. A box that is too low has its
+name and its number beside it, with a thin line to it. The names of two nodes at almost the same voltage move
+apart, and a thin line leads from each name to its voltage.
+
+**The line over the picture names the transistor with the least headroom,** for example `least headroom tail
+32 mV, 17 mV at 0.95 V`. The second number is the least one of all points that are checked, and the line
+says where it is. A point without an answer is named there too, as `not calculated at` that point. The
+verdict line under the title takes its headroom from the same function.
+
+**A click on a transistor shows what moves its headroom.** Each choice stands there as its own field,
+with the change for 1 % more of it. The five choices with the largest changes come first, and `more` shows
+the others. A choice that moves nothing is left out. The changes are calculated after the click. A number typed there is
+the same edit as in the row, with the same undo. A link to a field that is not there goes to `Rows`.
+
+The picture takes the width that it has, up to 9.25 rem for each branch of the signal path. In `Voltages` the
+right column of the tab is wider than in the other two views, so a folded cascode OTA fits at 1280 px. Where not
+all branches fit, those that only set gate voltages go below, under `Bias branches`, with their own
+scale. A picture that is still too wide scrolls sideways in its own frame with the scale in view, as on a
+phone.
+
+Tab goes from transistor to transistor down a branch, and then to the next branch. A screen reader reads the
+picture as a table with the branch, the transistor, V_DS, V_DSAT and the headroom.
 
 ### A length found from the requirements
 

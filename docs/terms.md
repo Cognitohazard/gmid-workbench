@@ -48,6 +48,12 @@ loaded tables, the nominal condition and the corner selection. A sheet file hold
 corners, so one sheet runs on benches with different corners. See [Two questions: feasibility, and
 compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
+## Bias branch
+
+A bias branch is a branch from the supply to ground that only sets gate voltages, such as the reference side
+of a current mirror. The view `Voltages` shows the bias branches after those of the signal path. See
+[The voltages of a sheet with a circuit](ui.md#the-voltages-of-a-sheet-with-a-circuit).
+
 ## Block
 
 A block is a child sheet that a sheet composes. The child is embedded or is a reference to a
@@ -57,7 +63,7 @@ library sheet. The sheet file writes it as one entry of `blocks`, and a parent r
 ## Canvas
 
 The canvas is the drawing of the circuit of a sheet in its Design tab. The app makes it from the
-connections, and a click on a part opens the row of that part. The switch `Rows | Canvas` shows it
+connections, and a click on a part opens the row of that part. The switch `Rows | Canvas | Voltages` shows it
 in place of the rows. See
 [The canvas of a sheet with a circuit](ui.md#the-canvas-of-a-sheet-with-a-circuit).
 
@@ -616,6 +622,12 @@ condition that you check at. The four verdicts of a sheet and the four of a poin
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The keys
 are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
 [The checks and the verdict](ui.md#the-checks-and-the-verdict).
+
+## Voltages
+
+The view `Voltages` shows each branch of a circuit from the supply to ground as a column drawn to scale.
+Each transistor has its V_DSAT and its headroom in it. See
+[The voltages of a sheet with a circuit](ui.md#the-voltages-of-a-sheet-with-a-circuit).
 
 ## Withheld
 

@@ -4,7 +4,10 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  GROUND,
   PATH_SEP,
+  PROVIDE_SEP,
+  REGION_CHECK_ID,
   checkMarginText,
   coveredBy,
   createEngine,
@@ -12,6 +15,7 @@ import {
   headroomOfRuns,
   leastHeadroomsOf,
   millivoltText,
+  nodeVoltageName,
   noValueText,
   sameCondition,
   scalarScope,
@@ -22,6 +26,8 @@ import {
   type CheckResult,
   type ConditionKey,
   type ConditionRun,
+  type DeviceHeadroom,
+  type SheetBlockReport,
   type SheetResult,
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
@@ -64,6 +70,43 @@ export interface FileValues {
   /** The headroom of a transistor, by its path, such as `bias.M3`. Absent for one that need not be in
    *  saturation. */
   readonly headroomFor: (transistor: string) => TransistorHeadroom | undefined;
+  readonly voltages: CircuitVoltages;
+  readonly leastHeadroom?: LeastHeadroom;
+}
+
+/** What the picture of the branches reads. A part and a node inside a block have its name before their own,
+ *  such as `bias.M1`. */
+export interface CircuitVoltages {
+  /** The voltage of a node [V]. */
+  readonly voltageOf: (node: string) => number | undefined;
+  /** The size of the current of a current source [A]. */
+  readonly currentOf: (source: string) => number | undefined;
+  readonly saturationOf: (transistor: string) => Saturation | undefined;
+}
+
+/** Where a sized transistor is between triode and saturation, in volts. */
+export interface Saturation {
+  /** Absent where the table has none. */
+  readonly vdsat?: number;
+  /** The region that it must be in. */
+  readonly region?: {
+    readonly is: 'saturation' | 'triode';
+    /** What is left to the edge of the region. It is negative outside. */
+    readonly margin?: number;
+    /** The headroom that the sheet asks for, where it has less. */
+    readonly shortOfHtml?: string;
+  };
+}
+
+/** The transistor that has the least headroom over every calculated point. */
+export interface LeastHeadroom {
+  readonly transistor: string;
+  /** Its headroom in the design on the screen. */
+  readonly hereHtml?: string;
+  /** The point with the least headroom, where it is another one. */
+  readonly worst?: { readonly valueHtml: string; readonly whereHtml: string };
+  /** The points that have no answer. */
+  readonly withoutHtml: readonly string[];
 }
 
 export interface TransistorHeadroom {
@@ -87,6 +130,11 @@ export const NO_VALUES: FileValues = {
   foundFor: () => undefined,
   numberFor: () => undefined,
   headroomFor: () => ({}),
+  voltages: {
+    voltageOf: () => undefined,
+    currentOf: () => undefined,
+    saturationOf: () => undefined,
+  },
 };
 
 /** What the calculation gives for a requirement. Without a limit it is only the value, and without a
@@ -142,11 +190,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { unit: unit ?? rows.reader.unitOf(name), displayUnit };
   }
 
-  /** The number of an expression of the file. */
-  function evaluated(expr: unknown): number | undefined {
+  /** The number of an expression of the file, or of a block, which has values of its own. */
+  function evaluated(expr: unknown, of = values): number | undefined {
     if (typeof expr === 'number') return expr;
     try {
-      const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
+      const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(of));
       return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
     } catch {
       return undefined;
@@ -186,8 +234,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
   }
 
-  const headrooms = new Map(headroomOfRuns(runs, key).map((h) => [h.device, h.here?.headroom]));
-  const least = leastByTransistor(counted.lines, treeCheckResults(result));
+  const leastFirst = headroomOfRuns(runs, key);
+  const leastHeadroom = leastOf(leastFirst.find((h) => h.worst));
+  const headrooms = new Map(leastFirst.map((h) => [h.device, h.here?.headroom]));
+  const checks = treeCheckResults(result);
+  const least = leastByTransistor(counted.lines, checks);
 
   function headroomFor(transistor: string): TransistorHeadroom | undefined {
     if (!headrooms.has(transistor)) return undefined;
@@ -202,6 +253,89 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return {
       value: { html: escapeHtml(millivoltText(headroom)) },
       ...(headroom < asked ? { shortOfHtml: escapeHtml(millivoltText(asked)) } : {}),
+    };
+  }
+
+  function leastOf(found: DeviceHeadroom<ErrorPoint> | undefined): LeastHeadroom | undefined {
+    if (!found?.worst) return undefined;
+    const { id, device, here, worst } = found;
+    const isHere = (at: ErrorPoint): boolean =>
+      at.rangeEnd === undefined && sameCondition(at.key, key);
+    const points = runs.flatMap(({ key, result }): ErrorPoint[] => [
+      { key },
+      ...(result?.rangeEnds ?? []).map(({ name }) => ({ key, rangeEnd: name })),
+    ]);
+    const isUnknown = (at: ErrorPoint): boolean =>
+      !isHere(at) && !Number.isFinite(checkAt(runs, at, id)?.margin);
+    const at = (point: ErrorPoint): string => escapeHtml(pointName(point));
+    return {
+      transistor: device,
+      ...(here ? { hereHtml: escapeHtml(millivoltText(here.headroom)) } : {}),
+      ...(isHere(worst.at)
+        ? {}
+        : {
+            worst: {
+              valueHtml: escapeHtml(millivoltText(worst.headroom)),
+              whereHtml: at(worst.at),
+            },
+          }),
+      withoutHtml: points.filter(isUnknown).map(at),
+    };
+  }
+
+  /** The report of a block or a transistor by its path. */
+  const reportOf = (
+    path: string,
+  ): Pick<SheetBlockReport, 'blocks' | 'point' | 'values'> | undefined =>
+    path
+      .split(PATH_SEP)
+      .reduce<Pick<SheetBlockReport, 'blocks' | 'point' | 'values'> | undefined>(
+        (at, name) => at?.blocks?.find((b) => b.name === name),
+        result,
+      );
+
+  function voltageOf(node: string): number | undefined {
+    if (node === GROUND) return 0;
+    const cut = node.lastIndexOf(PATH_SEP);
+    const name = nodeVoltageName(node.slice(cut + 1));
+    const v = (cut < 0 ? result : reportOf(node.slice(0, cut)))?.values?.[name];
+    if (Number.isFinite(v)) return v;
+    if (cut < 0 && result.withheld?.[name] !== undefined) return undefined;
+    // A supply that no value of the sheet reads has its voltage only in the check of the wiring.
+    return result.nodes?.levels[node.replaceAll(PATH_SEP, PROVIDE_SEP)]?.level;
+  }
+
+  function currentOf(source: string): number | undefined {
+    const names = source.split(PATH_SEP);
+    const own = names.pop();
+    let sheet: CountedFile['lines'] | undefined = counted.lines;
+    for (const name of names) sheet = sheet?.blocks.find((b) => b.name === name)?.doc;
+    const expr = sheet?.elements?.find(({ name }) => name === own)?.value;
+    const at = names.length ? reportOf(names.join(PATH_SEP))?.values : values;
+    const v = at && evaluated(expr, at);
+    return v === undefined ? undefined : Math.abs(v);
+  }
+
+  function saturationOf(name: string): Saturation | undefined {
+    // The second placement of a transistor has the sizes and the voltages of the first one.
+    const transistor = name.replace(/\[\d+\]$/, '');
+    const check = checks.get(`${transistor}${PATH_SEP}${REGION_CHECK_ID}`);
+    const is = check?.region;
+    const margin = is === 'saturation' ? headrooms.get(transistor) : check?.margin;
+    const shortOfHtml = headroomFor(transistor)?.shortOfHtml;
+    // The design at another condition has the numbers of the check only.
+    const point = reportOf(transistor)?.point;
+    const vdsat = point ? point.vdsat : is && check.rhsValue;
+    if (!point && !Number.isFinite(vdsat)) return undefined;
+    return {
+      ...(Number.isFinite(vdsat) ? { vdsat } : {}),
+      ...(is && {
+        region: {
+          is,
+          ...(Number.isFinite(margin) ? { margin } : {}),
+          ...(shortOfHtml === undefined ? {} : { shortOfHtml }),
+        },
+      }),
     };
   }
 
@@ -293,7 +427,19 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  return { valueFor, resultFor, foundFor, numberFor, headroomFor };
+  return {
+    valueFor,
+    resultFor,
+    foundFor,
+    numberFor,
+    headroomFor,
+    voltages: {
+      voltageOf,
+      currentOf,
+      saturationOf,
+    },
+    leastHeadroom,
+  };
 }
 
 /** The least headroom that a sheet and its blocks ask of each transistor, by its path [V]. */

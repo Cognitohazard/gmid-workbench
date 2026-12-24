@@ -8,7 +8,7 @@ import { layoutsOf, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
-export { sidesOf } from './circuit';
+export { circuitToDraw, sidesOf, type Column, type DrawnPart } from './circuit';
 export type { Kept, KeptPlace, KeptPort } from './keep';
 export { grouped, isMirror, isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
