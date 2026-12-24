@@ -2314,15 +2314,16 @@
   const shownChoices = $derived([
     ...new Map(choiceKnobs(cfg).map((p) => [p.name, p] as const)).values(),
   ]);
-  /** Opens the row or the card of a limit in the Design tab, where it has one. */
-  const openLimit = (l: Limit): (() => void) | undefined => {
+  /** Opens the row or the card of a check in the Design tab, where it has one. */
+  const openCheck = (id: string): (() => void) | undefined => {
     if (file) {
-      const row = l.id === undefined ? undefined : values.rowOf(l.id);
+      const row = values.rowOf(id);
       return row === undefined ? undefined : () => void goToField(row);
     }
-    const ref = l.id === undefined ? undefined : checkRef(l.id);
+    const ref = checkRef(id);
     return ref && linkable.has(itemKey(ref)) ? () => goToItem(ref) : undefined;
   };
+  const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
    *  fails first. */
   const limitWords = (l: Limit) => {
@@ -4273,12 +4274,9 @@
      what the design misses, or, where it misses nothing, its tightest requirement and its least
      headroom. A value stays on one line with its name. -->
 {#snippet lineName(id: string, text: string)}
-  {@const ref = checkRef(id)}
-  {#if linkable.has(itemKey(ref))}<button
-      type="button"
-      class="iref lab"
-      data-ref={itemKey(ref)}
-      onclick={() => goToItem(ref)}><code>{text}</code></button
+  {@const open = openCheck(id)}
+  {#if open}<button type="button" class="iref lab" data-ref={itemKey(checkRef(id))} onclick={open}
+      ><code>{text}</code></button
     >{:else}{text}{/if}
 {/snippet}
 <!-- A missed check as values: its name, its value and its limit, then its margin. An advisory one
@@ -4341,8 +4339,7 @@
           type="button"
           class="iref lab"
           data-more-missed
-          onclick={() => goToItem(checkRef(keyOf(second.ref)))}
-          ><code>{missed.length - 1} more</code></button
+          onclick={openCheck(keyOf(second.ref))}><code>{missed.length - 1} more</code></button
         ></span
       >{/if}
   {:else}

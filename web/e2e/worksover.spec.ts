@@ -70,7 +70,7 @@ async function open(page: Page, sheet: { title: string }): Promise<Outside> {
 }
 
 test('each value from outside gets how far it can go with these sizes', async ({ page }) => {
-  const { outside, cell, ends, find, row, field, type } = await open(page, STAGE);
+  const { outside, cell, ends, find, row, field, type, line } = await open(page, STAGE);
   await expect(find).toHaveText('Find how far each can go');
   await expect(cell('VDD').locator('[data-find-reach]')).toHaveCount(1);
   await expect(outside.locator('[data-works-over]')).toHaveCount(1);
@@ -94,6 +94,9 @@ test('each value from outside gets how far it can go with these sizes', async ({
   await expect(row('checks.1')).toBeInViewport();
   await cell('VIN').getByRole('button', { name: 'saturation of M1' }).click();
   await expect(row('transistors.0')).toBeInViewport();
+  // The names in the line under the title lead there too.
+  await line.getByRole('button', { name: 'Av' }).click();
+  await expect(row('checks.0')).toHaveClass(/sflash/);
 
   // A range that goes beyond an end is red there. A change of the design empties the column.
   await row('imposed.in').getByRole('button', { name: '+ range' }).click();
@@ -117,13 +120,26 @@ test('each value from outside gets how far it can go with these sizes', async ({
 test('Stop keeps the ranges that are found, and the button goes on from there', async ({
   page,
 }) => {
-  const { cell, ends, find } = await open(page, STAGE);
+  const { ends, find } = await open(page, STAGE);
+  // One range takes a tenth of a second here, so the page itself stops the search in the second row.
+  const stopped = page.evaluate(
+    () =>
+      new Promise<{ text?: string | null; hasFocus: boolean }>((done) => {
+        new MutationObserver((_, observer) => {
+          if (!document.querySelector('[data-works-over="VIN"] [data-find-reach]')) return;
+          observer.disconnect();
+          setTimeout(() => {
+            const button = document.querySelector<HTMLElement>('[data-find-reach]');
+            done({ text: button?.textContent, hasFocus: document.activeElement === button });
+            button?.click();
+          });
+        }).observe(document.body, { childList: true, subtree: true });
+      }),
+  );
   await find.focus();
   await page.keyboard.press('Enter');
-  await expect(cell('VIN').locator('[data-find-reach]')).toHaveText('Stop', { timeout: 30_000 });
   // The button has the cursor in its next row too.
-  await expect(find).toBeFocused();
-  await page.keyboard.press('Enter');
+  expect(await stopped).toEqual({ text: 'Stop', hasFocus: true });
   await expect(find).toHaveText('Find how far each can go');
   const first = await ends('VDD');
   await expect(find).toHaveCount(1);
