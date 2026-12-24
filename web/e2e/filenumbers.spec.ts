@@ -194,3 +194,24 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
   await expect(sweep).toContainText('for gm/ID of M1 from', { timeout: 60_000 });
 });
+
+test('a range that a typed current contradicts is named with both statements', async ({ page }) => {
+  const [M1, M2, M3, M4, , M5] = OTA.transistors;
+  const { id: _id, W: _W, ...tail } = M5 as Record<string, unknown>;
+  const range = { min: 1e-6, max: 1e-5 };
+  const { line, row } = await open(page, {
+    ...whole(),
+    params: [
+      ...whole().params.filter((p) => p.name !== 'IB'),
+      { name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range },
+    ],
+    ports: ['vdd', 'out', 'vinp', 'vinn', 'vb'],
+    imposed: { vdd: 'VDD', vinp: 'V_vinp', vinn: 'V_vinp', vb: 'find' },
+    transistors: [{ ...M1, id: 2e-5 }, M2, M3, M4, { ...tail, g: 'vb', gm_id: 10, id: 'I_tail' }],
+    elements: OTA.elements.filter((e) => e.name !== 'IB'),
+  } as { title: string });
+  await expect(line).toHaveText(
+    /^\s*Infeasible at tt: M1\.id = 20\sµA needs .* = 40\sµA, but its range ends at 10\sµA\./,
+  );
+  await expect(row('transistors.4').locator('.value.id .number')).toHaveText(/^40\sµA$/);
+});

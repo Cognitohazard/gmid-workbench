@@ -84,7 +84,9 @@ describe('an equation declared twice', () => {
   it('gives no number to the equation and to what reads it, and keeps the rest', () => {
     const good = runSheet(doc, table, undefined, REFS);
     const res = runSheet(twice, table, undefined, REFS);
-    expect(res.verdict?.verdict).toBe('non-compliant');
+    // A requirement fails too, and says nothing about a sheet with a mistake.
+    expect(good.verdict?.verdict).toBe('non-compliant');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(good.values.Av).toBeGreaterThan(0);
     expect(res.values.Rout).toBeUndefined();
     expect(res.values.Av).toBeUndefined();

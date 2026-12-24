@@ -261,8 +261,8 @@ group('a sweep', () => {
       range: 'checked',
       windows: true,
     });
-    // A requirement that fails at one range end decides the first sample; no sample passes.
-    expect(s.verdicts).toEqual(['non-compliant', ...Array(4).fill('undetermined')]);
+    // An equation reads a name that nothing defines, so a requirement that fails decides no sample.
+    expect(s.verdicts).toEqual(Array(5).fill('undetermined'));
     expect(s.windows).toEqual([]);
     const plain = sweepSheet(soft(ota), 'gm_id_in', table, 5, undefined, REFS, {
       range: 'checked',
