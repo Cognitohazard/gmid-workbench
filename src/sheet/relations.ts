@@ -14,11 +14,13 @@ import {
   type FlatDevice,
   type FlatElement,
 } from './flat';
+import { signsOf } from './forms';
 import { add, atomPoly, normalizeSrc, type Poly } from './linear';
 import {
   isLine,
   passedTo,
   solvedRelation,
+  type LineEntry,
   type LinedSheet,
   type LinedVar,
   type TransistorLine,
@@ -35,14 +37,8 @@ import { GROUND, PATH_SEP, type DeviceNodes } from './types';
 import { nodeId } from './voltages';
 
 /** A place in a sheet where a statement stands, or where one can stand. */
-export interface StatementPlace {
-  /** The sheet that it is in, as a path: `''` for the top one, `bias.` for that of the block `bias`. */
-  readonly sheet: string;
+export interface StatementPlace extends LineEntry {
   readonly list: 'params' | 'transistors' | 'blocks' | 'imposed' | 'required';
-  /** The name of the entry: a value, a transistor, a block, a node, or the left side of a requirement. */
-  readonly name: string;
-  /** The quantity of a transistor, the value of a block, or the key `value` of a value. */
-  readonly key?: string;
 }
 
 /** An expression, with the unknown that each name in it stands for. */
@@ -311,14 +307,12 @@ export class Relations {
         for (const w of [on.d, on.g, on.s, on.b])
           if (w !== GROUND && !this.nodes.has(w)) enter(w, 'gates');
         const of = placementId(device, i);
-        // A p-channel transistor states the size of each voltage. The body of an n-channel transistor
-        // is below its source, and that of a p-channel transistor is above it.
-        const sign = device.line.polarity === 'p' ? -1 : 1;
+        const { m, k } = signsOf(device.line.polarity, { axis: 1 });
         for (const q of VOLTAGES) {
           const [a, b] = ENDS[q].map((end) => on[end]);
           const id = `${of}${q}`;
           const across = add(voltage(a), voltage(b), -1);
-          const form = add(atomPoly(id), across, q === 'vsb' ? sign : -sign);
+          const form = add(atomPoly(id), across, q === 'vsb' ? -k : -m);
           this.laws.push({ id: `w:${id}`, reads: [id, ...ends(a, b)], form });
         }
         // A second placement has the same size, with voltages and a current of its own.

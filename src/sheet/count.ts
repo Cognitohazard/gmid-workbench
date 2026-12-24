@@ -309,7 +309,7 @@ function isIsolated(id: string, said: readonly Said[]): boolean {
         if (Object.hasOwn(binds, n.name) && binds[n.name] === id) times++;
         return true;
       case 'UnaryExpression':
-        return all([n.argument]) && (times === before || n.operator !== '!');
+        return all([n.argument]) && (times === before || n.operator !== 'not');
       case 'BinaryExpression':
         return all([n.left, n.right]) && (times === before || '+-*/^'.includes(n.operator));
       case 'CallExpression': {

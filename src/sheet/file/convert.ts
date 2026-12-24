@@ -25,6 +25,7 @@ import {
   ownLine,
   placementsOf,
   solvedRelation,
+  type LineEntry,
   type LinedBlock,
   type LinedSheet,
   type TransistorLine,
@@ -73,7 +74,7 @@ import {
 } from './form';
 import { nodeVoltage, withDots, withJoinedNames, withNames } from './names';
 import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
-import { readSheet, type LineEntry } from './read';
+import { readSheet } from './read';
 
 // ---------------------------------------------------------------------------------------------
 // What goes in and what comes out

@@ -181,6 +181,7 @@ describe('an open choice', () => {
     const range = { min: 1e-6, max: 1e-4 };
     expect(open('I_tail', bandwidth, { range })).toEqual(RIGHT);
     expect(open('L_in', bandwidth)).toEqual(RIGHT);
+    expect(open('I_tail', { 'not in.gm': 0 }).noRange).toEqual(['params/I_tail/value']);
   });
 });
 

@@ -115,6 +115,26 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   readonly unsupported?: readonly UnsupportedPart[];
 }
 
+/** An entry of a sheet as the lines name it, or a key of one. */
+export interface LineEntry {
+  /** The sheet that it is in, as a path: `''` for the top one, `bias.` for that of the block `bias`. */
+  readonly sheet: string;
+  readonly list:
+    | 'params'
+    | 'transistors'
+    | 'elements'
+    | 'blocks'
+    | 'equations'
+    | 'checks'
+    | 'imposed'
+    | 'required';
+  /** The name of the entry, the `id` of a check, or the left side of a `required` entry. */
+  readonly name: string;
+  /** The key of the entry. For a transistor, the quantity, and for a block, the value that it
+   *  sets. */
+  readonly key?: string;
+}
+
 /** A member of a sheet: one of its named transistors, or one of its blocks. */
 export type Member = TransistorLine | LinedBlock;
 

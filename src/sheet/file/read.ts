@@ -13,6 +13,7 @@ import type { QAWarning } from '../../types';
 import {
   isDrainOnSource,
   wiredDiode,
+  type LineEntry,
   type LinedBlock,
   type LinedSheet,
   type LinedVar,
@@ -626,25 +627,6 @@ export function readText(source: string): FileRead {
     return refused(`The key ${key} is written twice. Keep one of the two.`, path).findings;
   });
   return { ...sheet, findings: [...findings, ...twice] };
-}
-
-/** An entry of a sheet as the lines name it, or a key of one. */
-export interface LineEntry {
-  /** The sheet that it is in, as a path: `''` for the top one, `bias.` for that of the block `bias`. */
-  readonly sheet: string;
-  readonly list:
-    | 'params'
-    | 'transistors'
-    | 'elements'
-    | 'blocks'
-    | 'equations'
-    | 'checks'
-    | 'imposed'
-    | 'required';
-  /** The name of the entry, or the `id` of a requirement. */
-  readonly name: string;
-  /** The key of the entry. For a block, the value that it sets. */
-  readonly key?: string;
 }
 
 /** The entries of a list in a file, which can hold anything until the check has read it. */
