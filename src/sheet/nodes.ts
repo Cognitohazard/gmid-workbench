@@ -588,8 +588,13 @@ function levelProblems(ctx: LintContext): void {
     if (!toFind.includes(w) && (typeof e !== 'string' || !parses(e)))
       err(`levels "${w}": the node voltage must be an expression that parses`, 'levels');
     if (!ctx.touches.has(w) && !ctx.ports.has(w))
-      err(
-        `levels holds node ${w}, which no terminal, component or port of this sheet names`,
+      // In a sheet file, the supply can come before the first part on it, and every number is right without it.
+      ctx.say(
+        ctx.doc.fromFile ? 'warning' : 'error',
+        ctx.doc.fromFile
+          ? `Nothing connects to node ${w}, so its voltage has no effect. Connect a part to the node, ` +
+              `correct the name ${w}, or remove its voltage.`
+          : `levels holds node ${w}, which no terminal, component or port of this sheet names`,
         'levels',
         { problem: 'level-unnamed', wires: [w] },
       );

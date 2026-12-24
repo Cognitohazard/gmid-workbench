@@ -34,13 +34,16 @@ import {
   evaluateSheet,
   headroomOf,
   runSheet,
+  sheetFile,
   namedBindings,
   buildSheetRefIndex,
   sweepable,
   sweepSheet,
+  validateSheet,
   withParams,
 } from '../sheet';
 import { EXAMPLES } from '../sheet/examples';
+import { ota } from '../sheet/file/circuits.fixtures';
 import type {
   BindingNamer,
   CheckResult,
@@ -2063,6 +2066,36 @@ describe('runCondition', () => {
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
     expect(run.issues.map((i) => i.kind)).toEqual(['invalid-sheet-or-ref']);
+  });
+
+  const open = { name: 'M9', type: 'n', s: 'gnd', b: 'gnd', L: 5e-7, W: 1e-6 };
+  it.each<[string, Partial<Record<keyof sheetFile.FileSheet, unknown>>]>([
+    [
+      'a gate with nothing else on its node',
+      { transistors: [...ota().transistors!, { ...open, d: 'vdd', g: 'q' }] },
+    ],
+    [
+      'a drain with nothing else on its node',
+      { transistors: [...ota().transistors!, { ...open, d: 'q', g: 'inp' }] },
+    ],
+    ['feedback to a node without a part', { feedback: { out: 'q' } }],
+  ])('gives an unfinished sheet from a file the result of runSheet: %s', (_what, over) => {
+    const { lines } = sheetFile.readSheet(ota(over));
+    expect(validateSheet(lines!).some((w) => w.severity === 'error')).toBe(true);
+    const device = soleDevice([retag(libTable, 'tt', 27), retag(libTable, 'ss', 27)]);
+    const keys = [key('tt'), key('ss')];
+    const [run, elsewhere] = runConditions(lines!, device, keys, noDevices, undefined, keys[0]);
+    const plain = runSheet(lines!, valuesOf(tableAt(device, keys[0], undefined)));
+    const verdictOf = (r: SheetResult | undefined) => verdictText(r!.verdict!).map(lineText);
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    expect(verdictOf(run.result)).toEqual(verdictOf(plain));
+    expect(run.result?.values).toEqual(plain.values);
+    // The whole amplifier is calculated beside the open end.
+    const whole = runSheet(sheetFile.readSheet(ota()).lines!, libTable).values;
+    expect(plain.values.M1__gm / whole.M1__gm).toBeCloseTo(1, 9);
+    // A design that is not finished has no sizes to check at another condition.
+    expect(elsewhere).toMatchObject({ state: 'not-evaluated', design: 'checked' });
+    expect(elsewhere).not.toHaveProperty('result');
   });
 
   it('still runs a sheet whose device states no drain voltage, and returns the failed sizing', () => {

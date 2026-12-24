@@ -1040,20 +1040,35 @@ describe('a part whose entry has a mistake', () => {
     elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
     transistors: [{ ...M1, d: 'vdd', g: 'in', s: 'out', b: 'out' }],
   };
+  const calc = {
+    ...{ formatVersion: 3, title: 'one number', provides: ['k'], checks: [] },
+    equations: [{ name: 'k', expr: '2*3' }],
+  };
+  /** A mirror with a value to find that `expr` gives. */
+  const found = (expr: string) => ({
+    ...{ ...mirror, title: 'a value to find', required: { x_e: expr } },
+    params: [{ name: 'x_e', owner: 'choice', value: FIND, range: { min: 1, max: 100 } }],
+    blocks: [{ name: 'c1', ref: 'calc' }],
+    sheets: [{ name: 'calc', sheet: calc }],
+  });
   const asks = (sheet: object): string[] => {
-    const { left, tooMany } = countStatements(readSheet(sheet).lines!);
-    return [...left, ...tooMany.flatMap((x) => x.statements.map((at) => ({ at })))].map(
-      ({ at }) => `${at.list}/${at.name}`,
-    );
+    const { left, tooMany, choices } = countStatements(readSheet(sheet).lines!);
+    const places = [...left.map(({ at }) => at), ...tooMany.flatMap((x) => x.statements)];
+    return [
+      ...places.map((at) => `${at.list}/${at.name}`),
+      ...Array<string>(choices).fill('a value to pick'),
+    ];
   };
 
-  it.each<[string, object, 'elements' | 'transistors', string, object]>([
+  it.each<[string, object, 'elements' | 'transistors' | 'blocks', string, object]>([
     ['the source of a supply', mirror, 'elements', 'V1', { value: '' }],
     ['the load of a node', mirror, 'elements', 'RL', { value: '' }],
     ['the transistor that sets a gate voltage', gates, 'transistors', 'M1', { type: 'q' }],
     ['the current source of a follower', follower, 'elements', 'I1', { value: '' }],
     ['the capacitor after a resistor', nulled, 'elements', 'Cz', { value: '' }],
     ['that capacitor without its nodes', nulled, 'elements', 'Cz', { between: undefined }],
+    ['the transistor that gives a value', found('1e5*M2.id'), 'transistors', 'M2', { type: 'q' }],
+    ['the block that gives a value', found('c1.k'), 'blocks', 'c1', { name: 'c 1' }],
   ])('leaves nothing else to correct: %s', (_what, sheet, list, name, keys) => {
     expect(countOf(sheet)).toEqual(RIGHT);
     const broken = withKeys(sheet as FileSheet, list, name, keys);

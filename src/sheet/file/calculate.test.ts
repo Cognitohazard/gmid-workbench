@@ -1010,6 +1010,17 @@ describe('a sheet with a mistake', () => {
     const { 'V(vcc)': vcc, ...values } = calculated(unused).values;
     expect(vcc).toBe(1.2);
     expect(values).toEqual(calculated(ota()).values);
+    // No number depends on that voltage, so the verdict stays and the check gives a warning.
+    const res = runSheet(readSheet(unused).lines!, table, undefined, undefined, { settings });
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.warnings.filter(({ message }) => message.includes('vcc'))).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message:
+          'Nothing connects to node vcc, so its voltage has no effect. Connect a part to the node, ' +
+          'correct the name vcc, or remove its voltage.',
+      }),
+    ]);
     const [first, second] = [stacked(), stacked({ imposed: { vdd: 1.8 } })].map((r) => r.values);
     expect(first.M2__vsb).toBeCloseTo(first.M1__vgs, 9);
     expect(second['V(x)']).toBe(first['V(x)']);
