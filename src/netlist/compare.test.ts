@@ -37,6 +37,7 @@ const counts = (r: Comparison): Record<string, number> =>
       onlySheet: r.onlySheet,
       extra: r.extra.filter((x) => x.difference),
       sizes: r.sizeDifferences,
+      fingers: r.fingerDifferences,
       undecided: r.undecided,
     }).flatMap(([k, v]) => (v.length ? [[k, v.length]] : [])),
   );
@@ -113,7 +114,8 @@ describe('one change in the netlist of the two-stage OTA', () => {
       ['Ms2 out o1 vdd vdd pmos W=4.95684u', 'Ms2 out o1 vdd vdd pmos W=2.47842u'],
       plus('Ms2b vdd o1 out vdd pmos W=2.47842u L=0.5u'),
     );
-    expect(isSameCircuit(r)).toBe(true);
+    // The table has one finger of 10 µm, and two of 2.5 µm are drawn.
+    expect(counts(r)).toEqual({ fingers: 1 });
     expect(r.netlist.find((d) => d.id === 'Ms2')!.names).toEqual(['Ms2', 'Ms2b']);
   });
 
@@ -245,6 +247,29 @@ describe('one change in the netlist of the two-stage OTA', () => {
     expect(counts(r)).toEqual({ sizes: 1 });
     expect(r.sizeDifferences[0]).toMatchObject({ of: 'fingers', part: 'ld2', reference: 'bias' });
     expect(isSameCircuit(change(['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u nf=3']))).toBe(true);
+  });
+
+  it('transistors with fingers of another width than those of their tables', () => {
+    const mirror = change(
+      ['Mbias vbn vbn 0 0 nmos W=1.03142u L=0.5u', 'Mbias vbn vbn 0 0 nmos W=1.03142u L=0.5u nf=4'],
+      ['tail vbn 0 0 nmos W=1.03142u L=0.5u', 'tail vbn 0 0 nmos W=1.03142u L=0.5u nf=4'],
+      ['W=1.03142u L=0.5u m=3', 'W=2.06284u L=0.5u nf=8 m=1.5'],
+    );
+    expect(counts(mirror)).toEqual({ fingers: 1 });
+    expect(mirror.fingerDifferences[0]).toEqual({
+      sheet: 1e-5,
+      netlist: [expect.closeTo(1.03142e-6 / 4, 12)],
+      parts: { sheet: ['bias', 'tail', 'ld2'], netlist: ['Mbias', 'Mtail', 'Mld2'] },
+    });
+  });
+
+  it('no finger width where W is another one, or where the fingers are nearly as wide', () => {
+    const own = 'Ms2 out o1 vdd vdd pmos W=4.95684u L=0.5u m=1';
+    for (const other of ['W=20u L=0.5u m=1', 'W=10u L=0.5u m=4', 'W=17u L=0.5u nf=2'])
+      expect(counts(change([own, `Ms2 out o1 vdd vdd pmos ${other}`])), other).toEqual({});
+    expect(counts(change([own, 'Ms2 out o1 vdd vdd pmos W=2u L=0.5u m=8']))).toEqual({
+      fingers: 1,
+    });
   });
 
   it('one length of a mirror and one width of a pair', () => {

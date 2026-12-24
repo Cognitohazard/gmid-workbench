@@ -19,6 +19,7 @@ import {
   type ComparedTransistor,
   type Comparison,
   type DeviceTypePair,
+  type FingerDifference,
   type NodeDifference,
   type Size,
   type SizeDifference,
@@ -457,16 +458,54 @@ export function differenceTexts(c: Comparison, from: SheetDoc | LinedSheet): Dif
     };
   };
 
+  /** How a transistor is drawn: `M1 is 4 × 1 µm`. */
+  const fingersText = (x: ComparedTransistor, name: (id: string) => Line): Line =>
+    t`${name(x.id)} is ${andLines(
+      (x.fingers ?? []).map((f) => t`${sizeText(f.count, '1')} × ${sizeText(f.width, 'm')}`),
+    )}`;
+
+  const fingerDifference = ({
+    sheet: own,
+    netlist: widths,
+    parts,
+  }: FingerDifference): DifferenceText => {
+    const inSheet = t`${quantityText(own, 'm', 4)}`;
+    const [first, last] = [widths[0], widths.at(-1)!].map((w) => t`${quantityText(w, 'm', 4)}`);
+    const drawn = widths.length > 1 ? t`${first} to ${last}` : first;
+    const names = parts.sheet.map(transistorName);
+    return {
+      row: {
+        what: t`finger width of ${counted(names, 2, 1)}`,
+        sheet: inSheet,
+        netlist: drawn,
+        headSaysMore: false,
+      },
+      head: upperFirst(
+        t`${listed(names)} ${names.length === 1 ? 'has' : 'have'} fingers of ${inSheet} in the sheet and of ${drawn} in the netlist.`,
+      ),
+      sheet: parts.sheet
+        .flatMap((id) => sheet.get(id) ?? [])
+        .map((x) => fingersText(x, transistorName)),
+      netlist: parts.netlist
+        .flatMap((id) => netlist.get(id) ?? [])
+        .map((x) => fingersText(x, inFile)),
+      look: [
+        t`Draw fingers of about ${inSheet} in the schematic, or load tables for fingers of ${drawn}.`,
+      ],
+    };
+  };
+
   const sizeDifference = (d: SizeDifference): DifferenceText => {
     const [a, b] = [transistorName(d.part), transistorName(d.reference)];
     const drawn = [d.part, d.reference].flatMap((id) => netlist.get(partner.get(id) ?? '') ?? []);
     const own = [d.part, d.reference].flatMap((id) => sheet.get(id) ?? []);
     if (d.of === 'fingers') {
       const [wa, wb] = drawn.map((x) => sizeText(x.fingers![0].width, 'm'));
+      const inSheet = own[0]?.fingers?.[0].width;
       return {
         row: {
           what: t`finger width of ${a}`,
-          sheet: t`not stated`,
+          sheet: inSheet ? sizeText(inSheet, 'm') : t`not stated`,
           netlist: t`${wa}, and ${wb} in ${b}`,
           headSaysMore: true,
         },
@@ -476,12 +515,7 @@ export function differenceTexts(c: Comparison, from: SheetDoc | LinedSheet): Dif
         sheet: own.every((x) => x.W?.value !== undefined)
           ? [t`W of ${a} is ${ratioText(own[0].W!.value! / own[1].W!.value!)} ${b}`]
           : [],
-        netlist: drawn.map(
-          (x) =>
-            t`${nm(x.id)} is ${andLines(
-              x.fingers!.map((f) => t`${sizeText(f.count, '1')} × ${sizeText(f.width, 'm')}`),
-            )}`,
-        ),
+        netlist: drawn.map((x) => fingersText(x, inFile)),
         look: [t`Draw both with the same finger width.`],
       };
     }
@@ -517,6 +551,7 @@ export function differenceTexts(c: Comparison, from: SheetDoc | LinedSheet): Dif
     ...c.extra.filter((x) => x.difference && x.side === 'sheet').map((x) => missing(x.part)),
     ...c.deviceTypes.filter((d) => d.same === false).map(otherDevice),
     ...c.sizeDifferences.map(sizeDifference),
+    ...c.fingerDifferences.map(fingerDifference),
   ];
 }
 

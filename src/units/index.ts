@@ -412,3 +412,9 @@ export const andList = (names: readonly string[]): string =>
   names.length > 1
     ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
     : (names[0] ?? '');
+
+/** Names in a line that has to stay short: three of them at most, and how many more there are. */
+export const fewNames = (names: readonly string[]): string =>
+  names.length > 3
+    ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+    : andList(names);

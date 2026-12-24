@@ -250,13 +250,15 @@ export const isNominal = (f: CharacterizedDevice, t: AnyTable): boolean =>
 
 /** What the tables of a device say of a model of a netlist whose transistors read them. The tables at the
  *  nominal condition win over the others. */
-export const modelFactsOf = (f: CharacterizedDevice, model: string): SpiceModelFacts =>
-  Object.assign(
-    {},
+export function modelFactsOf(f: CharacterizedDevice, model: string): SpiceModelFacts {
+  const fingers = fingersOf(f);
+  return Object.assign(
+    fingers.length ? { fingers } : {},
     ...[...f.conditions, ...f.conditions.filter((t) => isNominal(f, t))].map((t) =>
       tableModelFacts(t, model),
     ),
   );
+}
 
 /** The devices with this SPICE model name: the one that a table of the device states for a netlist, or
  *  the name of the device. */

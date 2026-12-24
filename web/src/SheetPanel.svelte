@@ -2885,7 +2885,7 @@
    *  condition on screen, because each table loads the models at its own corner. */
   const spiceLines = (d: NetlistDevice): TableLines | undefined => {
     const dev = spiceDevice(d);
-    const at = dev && shownAt(dev, refKey, d.W0);
+    const at = dev && shownAt(dev, refKey, d.Wf);
     return at && tableLines(at);
   };
   /** Why the SPICE export cannot be opened at all, or undefined. */
@@ -5042,7 +5042,7 @@
       {#if rows}<FileDesign
           {host}
           {rows}
-          widths={imported?.widths}
+          stated={imported?.stated}
           devices={bench.options}
           deviceOf={bench.deviceOf}
           onGo={goToField}
