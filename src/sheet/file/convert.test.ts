@@ -114,7 +114,7 @@ describe('the sheets of the library', () => {
       }
     }
     expect(places).toEqual({
-      'applications/sc-settling-to-ota-spec': ['beta', 'V(x)'],
+      'applications/sc-settling-to-ota-spec': ['beta'],
       'mirrors-bias/beta-multiplier-bias': ['mir_err'],
       'multistage/class-ab-output-monticelli': ['V(gp)'],
       'multistage/fd-telescopic-ota': ['V(vbp)'],
@@ -208,6 +208,18 @@ describe('the sheets of the library', () => {
     const { file } = converted('stages/source-follower');
     expect(file!.imposed).toEqual({ vdd: 'VDD', in: 'V_in' });
     expect(converted('otas/inverter-based-ota').file!.required).toEqual({ 'V(out)': 'V_out_dc' });
+  });
+
+  it('imposes nothing at a gate between capacitors, which a source would hold still', () => {
+    const { imposed, ports } = converted('applications/sc-settling-to-ota-spec').file!;
+    expect({ imposed, ports }).toEqual({ imposed: { out: 'V_out_dc' }, ports: ['x'] });
+  });
+
+  it('imposes the typed drain voltage of a mirror output, whose current has no other way', () => {
+    const alone = converted('mirrors-bias/nmos-mirror-output').file!;
+    expect(alone.imposed).toEqual({ vb: 'vgs_ref', out: 'vds' });
+    // The mirrors of the library that type the voltage of this node get the same.
+    expect(converted('mirrors-bias/simple-mirror').file!.imposed).toEqual({ out: 'V_out' });
   });
 
   it('has a port for each gate whose typed voltage the circuit gives', () => {
