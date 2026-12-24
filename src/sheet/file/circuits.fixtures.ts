@@ -16,26 +16,12 @@ export const settings = {
 };
 
 /** What the author of a converted sheet still has to write. The earlier format does not say which voltage
- *  a supply has that only one current reads, and it types both outputs of a differential stage, though the
- *  circuit gives only their mean. */
+ *  a supply has that only one current reads. */
 const BY_HAND: Readonly<Record<string, (file: FileSheet) => FileSheet>> = {
   ...Object.fromEntries(
     ['pmos-bias-diode', 'pmos-bias-reference', 'pmos-cascode-bias'].map((name) => [
       `mirrors-bias/${name}`,
       (file: FileSheet): FileSheet => ({ ...file, imposed: { vdd: 'VDD', ...file.imposed } }),
-    ]),
-  ),
-  ...Object.fromEntries(
-    [
-      'applications/gm-c-filter-pole',
-      'multistage/fd-telescopic-ota',
-      'multistage/fd-two-stage-ota',
-    ].map((path) => [
-      path,
-      (file: FileSheet): FileSheet => ({
-        ...file,
-        required: { '(V(outp) + V(outn))/2': Object.values(file.required!)[0] },
-      }),
     ]),
   ),
 };

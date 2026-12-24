@@ -34,14 +34,7 @@ export const STRUCTURE = '';
  *  - `many`: statements of a sheet file of which one is too many (countStatements);
  *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick. */
 export type StructureWhy =
-  | 'under'
-  | 'cycle'
-  | 'unresolved'
-  | 'wiring'
-  | 'duplicate'
-  | 'left'
-  | 'many'
-  | 'pick';
+  'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate' | 'left' | 'many' | 'pick';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
