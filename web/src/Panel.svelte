@@ -23,6 +23,7 @@
     deriveColumn,
     metaScalars,
     namespaceUnit,
+    type AnyTable,
     type DeviceTable,
     type OverlayCurvesXY,
     type OverlayLine,
@@ -60,10 +61,12 @@
     GM_ID,
     MAX_SLOTS,
     UNRESTORED_SHEET,
+    tableUid,
     type Panel,
     type LegendConfig,
     type Scale,
   } from './dashboard';
+  import { UNREAD, unread } from './tablevalues.svelte';
   import { sizeMark } from './sizemark.svelte';
 
   let ovMenu = $state<HTMLDetailsElement>();
@@ -87,6 +90,7 @@
   let {
     device,
     overlays = [],
+    valuesFor,
     bench,
     sweep,
     sharedBias,
@@ -100,8 +104,10 @@
     imported,
     overlayMenu = [],
   }: {
-    device: DeviceTable;
-    overlays?: DeviceTable[];
+    device: AnyTable;
+    overlays?: AnyTable[];
+    /** A table with its values, or undefined while they are read. A sheet panel reads none. */
+    valuesFor: (t: AnyTable) => DeviceTable | undefined;
     bench: Bench;
     sweep: string;
     sharedBias: Record<string, number>;
@@ -130,12 +136,13 @@
     if (which === 'y') yCustom = v;
     else xCustom = v;
   };
+  const primary = $derived(valuesFor(device));
   /** The names that a typed expression can read on this device. */
   const typedNames = $derived(viewerNames(device, sweep));
   /** Why the engine can't calculate an expression on this device, or undefined. */
   const cannotDraw = (expr: string): string | undefined => {
     try {
-      deriveColumn(device.grid, expr, metaScalars(device.meta));
+      if (primary) deriveColumn(primary.grid, expr, metaScalars(primary.meta));
       return undefined;
     } catch (e) {
       return (e as Error).message;
@@ -196,13 +203,17 @@
       .join(' · ');
   });
 
-  // Primary first, then overlays — `meta.tableIndex` indexes this list.
-  const tablesAll = $derived([device, ...overlays]);
+  // Primary first, then overlays — `meta.tableIndex` indexes this list. A chart is drawn once the values
+  // of the primary are read, and an overlay joins it when its own are.
+  const tablesAll = $derived(
+    primary ? [primary, ...overlays.flatMap((t) => valuesFor(t) ?? [])] : [],
+  );
   // A chart of the γ-model noise (svth_m, vnth_m, gamma, or any expression reading them) plots each
   // table's own noise or the γ estimate, by the table (noiseSource), and the figures a missing
   // column made fall back: said on the chart, per table drawn, in the words of the noise line.
   const noiseNote = $derived.by((): string => {
-    if (cfg.render === 'sheet' || !(readsGamma(cfg.yExpr) || readsGamma(cfg.xExpr))) return '';
+    if (cfg.render === 'sheet' || !primary || !(readsGamma(cfg.yExpr) || readsGamma(cfg.xExpr)))
+      return '';
     const per = tablesAll.map((t) => ({
       device: deviceKey(t),
       label: markedNoiseLabel(noiseSource(t.grid), tableFallbacks(t)),
@@ -273,8 +284,10 @@
     // overlayCurvesXY (which would otherwise report a degenerate-axis error).
     if (cfg.render === 'sheet')
       return { ov: null as OverlayCurvesXY | null, err: null as string | null };
+    // While the values are read, the chart before stays. Where they cannot be read, it goes.
+    if (!primary) return { ov: null, err: unread.has(tableUid(device)) ? UNREAD : null };
     try {
-      const tables = mode === 'discrete' ? [device, ...overlays] : [device];
+      const tables = mode === 'discrete' ? tablesAll : [primary];
       const ov = overlayCurvesXY(tables, cfg.xExpr, cfg.yExpr, sweep, family || null, pinned);
       // Nothing drawable (a degenerate single device, or every table failed) is a blocking
       // message; a partial failure (some tables drew) surfaces per-table below instead.
@@ -585,7 +598,7 @@
     // source table + family value, so invert/look up against THAT device's own grid.
     const m = d.drawnMeta[c.focusedLine];
     if (!m) return null;
-    const dev = tablesAll[m.tableIndex] ?? device;
+    const dev = tablesAll[m.tableIndex];
     // The SAME sign adaptation the curves were built with — otherwise the hover
     // numbers for a signed-polarity overlay come from a different (clamped) bias
     // than the drawn curve.

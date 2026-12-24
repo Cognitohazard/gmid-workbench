@@ -27,6 +27,7 @@ import {
   advisoryValues,
   runVerdict,
   itemsOf,
+  outsideOrigin,
   resolveWithheld,
   searchItems,
   under,
@@ -86,6 +87,7 @@ import {
   type Unsearched,
   META_PUBLISHED,
 } from './types';
+import type { Sized } from './transistor';
 
 // ---------------------------------------------------------------------------------------------
 // How the searches of a circuit stand
@@ -98,8 +100,16 @@ const ITSELF: Origin = { level: '', name: STRUCTURE };
 /** An origin as the sheet at `level` names it (SheetResult.withheld): by its own name in that sheet, by
  *  the path of the block it lies in below it, and as the sheet itself (STRUCTURE) where it lies
  *  outside, because what comes from outside reaches a sheet through what its parent sets. */
-const seenFrom = ({ level: at, name }: Origin, level: string): string =>
-  at === level ? name : at.startsWith(level) ? at.slice(level.length, -PATH_SEP.length) : STRUCTURE;
+const seenFrom = ({ level: at, name, isPart }: Origin, level: string): string =>
+  at === level || (isPart && at.startsWith(level))
+    ? at.slice(level.length) + name
+    : at.startsWith(level)
+      ? at.slice(level.length, -PATH_SEP.length)
+      : STRUCTURE;
+
+/** What gives a sheet no number, as the sheet names it. What lies outside the sheet has its name in the
+ *  top sheet too. */
+type Source = ItemRef & ReturnType<typeof outsideOrigin>;
 
 /** One failure of the solve, about params of one sheet of the circuit. */
 export interface Failed {
@@ -246,7 +256,7 @@ export class Report {
   private readonly origins = new Map<number, Origin | undefined>();
   /** The places whose origin is being read. */
   private readonly asked = new Set<number>();
-  private readonly causes = new Map<string, ReadonlyMap<string, string>>();
+  private readonly causes = new Map<string, ReadonlyMap<string, Origin>>();
   private readonly sound = new Map<string, boolean>();
   private readonly levels = new Map<string, LevelReport>();
   private readonly noValues = new Map<string, readonly NoValue[]>();
@@ -460,18 +470,17 @@ export class Report {
     return known;
   }
 
-  /** The names of a level that have no number because of something else, each with what that is
-   *  (SheetResult.withheld): its params, what its blocks provide, the quantities of its transistor
-   *  and its equations. */
-  private withheldAt(level: CircuitLevel): ReadonlyMap<string, string> {
+  /** The names of a level that have no number because of something else, each with what that is: its
+   *  params, what its blocks provide, the quantities of its transistor and its equations. */
+  private withheldAt(level: CircuitLevel): ReadonlyMap<string, Origin> {
     const known = this.causes.get(level.path);
     if (known) return known;
-    const out = new Map<string, string>();
+    const out = new Map<string, Origin>();
     this.causes.set(level.path, out);
     const { path, place, at } = level;
     const values = valuesAt(this.pass, path);
     const put = (name: string, from: Origin | undefined): void => {
-      if (from) out.set(name, seenFrom(from, path));
+      if (from) out.set(name, from);
     };
     const missing = (name: string, id: string): void => {
       const { cell, givenBy } = this.pass.of.order;
@@ -517,13 +526,13 @@ export class Report {
 
   /** What the names that the count of a sheet file withholds at a level wait for
    *  (SheetResult.waitsFor). */
-  private waitsAt({ path }: CircuitLevel, withheld: ReadonlyMap<string, string>) {
+  private waitsAt({ path }: CircuitLevel, withheld: ReadonlyMap<string, Origin>) {
     const { blockers } = this.on.gates;
     const { tree } = this.pass.of.circuit;
     if (!blockers.size) return {};
     const out: Record<string, readonly Blocker[]> = {};
-    for (const [name, cause] of withheld) {
-      if (cause !== STRUCTURE) continue;
+    for (const [name, from] of withheld) {
+      if (from.isPart || seenFrom(from, path) !== STRUCTURE) continue;
       // The table gives a transistor its gate voltage, and then every other quantity with its size.
       const { at, name: own } = tree.meaning(name, path);
       const ids = at.line && own !== 'vgs' ? [`d:${at.path}W`] : tree.reads(name, path).ids;
@@ -531,6 +540,16 @@ export class Report {
       if (on.size) out[name] = [...on];
     }
     return Object.keys(out).length ? { waitsFor: out } : {};
+  }
+
+  /** A transistor as its table gives it: with its size, or else, in a sheet file, at its operating
+   *  point alone. */
+  private placedAt(path: string): Partial<Sized> {
+    const { sized, points } = this.pass;
+    const own = sized.get(path);
+    const line = this.levelAt(path)?.line;
+    const point = !own?.report.ok && line && inNamesOfSheet(line) ? points.get(path) : undefined;
+    return point ?? own ?? {};
   }
 
   // The findings of one level -------------------------------------------------------------------
@@ -596,11 +615,11 @@ export class Report {
     const warn = (w: QAWarning): void => say(w, names);
     if (!isLine(at))
       for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
-    if (place.line) checks.push(...addedChecks(place.line, table, sized ?? {}, nearMiss));
+    if (place.line) checks.push(...addedChecks(place.line, table, this.placedAt(path), nearMiss));
     for (const least of leastHeadroomsOf(at)) {
       const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
         device,
-        headroom: line && headroomAt(line, this.pass.sized.get(path + levelPrefix(device)) ?? {}),
+        headroom: line && headroomAt(line, this.placedAt(path + levelPrefix(device))),
       }));
       const limit = evalScalar(least.min, values, scope, warn, least.id);
       const check = headroomCheck(least, covered, limit, nearMiss);
@@ -629,9 +648,11 @@ export class Report {
     return checks;
   }
 
-  /** The value of an expression, with a finding that says why where it has none. */
+  /** The value of an expression, with a finding that says why where it has none. A second placement reads
+   *  its sizes in the block of the first one, and has none where that block is not evaluated. */
   private explain(reading: Reading, where: string, say: Say): number | undefined {
-    const names = this.levelAt(reading.level) as CircuitLevel;
+    const names = this.levelAt(reading.level);
+    if (!names) return undefined;
     const values = this.readBy(reading);
     const scope = sheetScope(this.pass.of.circuit.tree, names, values);
     return evalScalar(reading.src, values, scope, (w) => say(w, { names }), where);
@@ -892,7 +913,9 @@ export class Report {
       checks,
       warnings,
       ...(place.members.length ? { blocks } : {}),
-      ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
+      ...(withheld.size
+        ? { withheld: Object.fromEntries([...withheld].map(([n, o]) => [n, seenFrom(o, path)])) }
+        : {}),
       ...this.waitsAt(level, withheld),
       ...(selectors.length ? { selectors: [...selectors] } : {}),
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
@@ -973,7 +996,7 @@ export class Report {
           },
         };
     }
-    const sources: ItemRef[] = [];
+    const sources: Source[] = [];
     const undeclared: string[] = [];
     for (const { expr, values } of none)
       for (const n of namesOf(expr)) {
@@ -1025,9 +1048,13 @@ export class Report {
     parent: CircuitLevel,
     name: string,
     values: Readonly<Record<string, number>>,
-  ): ItemRef | 'constant' | undefined {
+  ): Source | 'constant' | undefined {
     const from = this.originOfName(parent, name);
-    if (from) return refOf(from, parent);
+    if (from)
+      return {
+        ...refOf(from, parent),
+        ...(seenFrom(from, parent.path) === STRUCTURE ? outsideOrigin(from) : {}),
+      };
     const { kind, at } = this.pass.of.circuit.tree.meaning(name, parent.path);
     const block = splitProvide(name)?.[0];
     if (block !== undefined && parent.place.members.some((m) => m.name === block))
@@ -1131,7 +1158,11 @@ export class Report {
       }),
     );
     const res = withSettledInSet(
-      withItems(at, this.withHeld(level, solved), { tree: this.pass.of.circuit.tree, path }),
+      withItems(at, this.withHeld(level, solved), {
+        tree: this.pass.of.circuit.tree,
+        path,
+        origins: this.withheldAt(level),
+      }),
       this.on.sheets.get(path)?.together,
       pairs,
     );
@@ -1291,6 +1322,7 @@ export class Report {
                 at?.at,
                 'evaluation',
               ),
+              here.join(PATH_SEP) + PATH_SEP,
             ),
           };
         return out;
@@ -1534,7 +1566,7 @@ export const withItems = (
     if (at < 0) items.push(failed);
     else if (items[at].status === 'ok') items[at] = failed;
   }
-  const resolved = resolveWithheld(items);
+  const resolved = resolveWithheld(items, place.path);
   return {
     ...res,
     checks: withReasons(res.checks, resolved),

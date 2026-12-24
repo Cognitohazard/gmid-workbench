@@ -11,6 +11,7 @@ import {
   runCondition,
   runConditions,
   tableAt,
+  valuesOf,
   type CharacterizedDevice,
   type ConditionAggregate,
   type ConditionIssue,
@@ -685,7 +686,9 @@ group('why a condition was not run', () => {
     };
     const run = runCondition(doc, device, tt, noDevices);
     const mine = issueFindings(run).flatMap((f) => f.lines);
-    const sheet = runSheet(doc, tableAt(device, tt)).items!.find((i) => i.name === 'floor')!;
+    const sheet = runSheet(doc, valuesOf(tableAt(device, tt))).items!.find(
+      (i) => i.name === 'floor',
+    )!;
     expect(mine.length).toBeGreaterThan(0);
     expect(mine).toEqual(
       issueFindings({ ...run, items: [sheet] } as ConditionRun).flatMap((f) => f.lines),

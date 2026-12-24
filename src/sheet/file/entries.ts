@@ -122,7 +122,7 @@ export function nodesOf(file: FileSheet): Set<string> {
 }
 
 /** What has a name of its own in a sheet, and the lists that hold it. */
-const LISTS_OF = {
+export const LISTS_OF = {
   value: ['params', 'equations'],
   part: ['transistors', 'elements', 'blocks'],
   requirement: ['checks'],
@@ -176,12 +176,13 @@ export function readsOf(file: FileSheet, value: string): number {
   return found - count(namesIn(file, 'value'), value);
 }
 
-/** The sheet that a block is. A second copy of a block is the sheet of the first one. */
-export function sheetOf(
-  file: FileSheet,
-  { ref, placed }: Partial<FileBlock>,
-): FileSheet | undefined {
-  const name = ref ?? listOf(file, 'blocks').find((b) => b.name === placed)?.ref;
+/** The name of the sheet that a block is. A second copy of a block is the sheet of the first one. */
+export const refOf = (file: FileSheet, { ref, placed }: Partial<FileBlock>): string | undefined =>
+  ref ?? listOf(file, 'blocks').find((b) => b.name === placed)?.ref;
+
+/** The sheet that a block is. */
+export function sheetOf(file: FileSheet, block: Partial<FileBlock>): FileSheet | undefined {
+  const name = refOf(file, block);
   const sheet = listOf(file, 'sheets').find((copy) => copy.name === name)?.sheet;
   return isObject(sheet) ? sheet : undefined;
 }

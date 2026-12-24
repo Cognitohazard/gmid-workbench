@@ -6,7 +6,7 @@
 // and fail is known exactly.
 
 import { describe, expect, it } from 'vitest';
-import { conditionLabelIn, groupDevices, runConditions } from '../corners';
+import { conditionLabelIn, groupDevices, runConditions, valuesOf } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import {
@@ -146,7 +146,7 @@ describe('the length it finds', () => {
           ...doc,
           params: [{ ...doc.params[0], value: v, prefer: undefined }, ...doc.params.slice(1)],
         },
-        device.conditions[0],
+        valuesOf(device.conditions[0]),
       ).sizing!.W;
     const [dev] = groupDevices([demo({ minWidth: width(612 * nm) })]);
     const [l] = find(doc, dev).lengths;
@@ -466,7 +466,8 @@ describe('the feasible range of a choice', () => {
       const { vds: _, ...givens } = doc.givens!;
       return { ...doc, givens: { ...givens, diode: true } };
     };
-    const sized = (value: number) => evaluateSheet(diode(value), triode.conditions[0]).sizing?.ok;
+    const sized = (value: number) =>
+      evaluateSheet(diode(value), valuesOf(triode.conditions[0])).sizing?.ok;
     const { searched, ends } = range(diode(12), 'gmid', triode);
     const { lo, hi } = searched!;
     expect([0.99, 1, 1.01].map((k) => sized(lo * k))).toEqual([false, true, true]);
@@ -484,7 +485,7 @@ describe('the feasible range of a choice', () => {
     const at12 = { ...doc.params.find((p) => p.name === 'gmid')!, value: 12 };
     const narrow = evaluateSheet(
       { ...doc, params: doc.params.map((p) => (p.name === 'gmid' ? at12 : p)) },
-      device.conditions[0],
+      valuesOf(device.conditions[0]),
     ).sizing!.W;
     const [dev] = groupDevices([demo({ minWidth: narrow * 0.9998 })]);
     const { searched, ends } = range(doc, 'gmid', dev);
