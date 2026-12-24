@@ -7,7 +7,6 @@ import { OP_SELECTORS } from '../device';
 import { nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
-import { versionsRead } from './nodes';
 import { apartText, checkMarginText, meantLength, quantityText, sideText } from './quantity';
 
 export {
@@ -60,6 +59,7 @@ import type {
 } from './states';
 import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
+import { versionsRead } from './nodes';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
