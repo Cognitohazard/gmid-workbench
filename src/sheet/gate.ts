@@ -126,8 +126,9 @@ export interface StructureGate {
 /**
  * What a quantity with no number follows from: a param of the sheet at `level` that was not found, the
  * transistor of that level, which failed itself (OWN_DEVICE), a part of that sheet that is not
- * supported, or that sheet itself, where `name` is empty (STRUCTURE). The sheet itself stands for a block that is not evaluated or that its parent
- * gives no number, and for the problems of the structure gate.
+ * supported, or that sheet itself, where `name` is empty (STRUCTURE). The sheet itself stands for a
+ * block that is not evaluated or that its parent gives no number, and for the problems of the structure
+ * gate.
  */
 export interface Origin {
   readonly level: string;

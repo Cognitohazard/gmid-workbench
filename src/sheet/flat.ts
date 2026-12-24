@@ -127,11 +127,25 @@ export function placedDevices(levels: Iterable<Level>): PlacedDevice[] {
  *  first (LinedSheet.from). */
 export function statedAt(lv: Level): Level {
   const from = isLine(lv.at) ? undefined : lv.at.from;
-  if (from === undefined) return lv;
+  return (from === undefined ? undefined : levelOf(lv, from)) ?? lv;
+}
+
+/** The level at a path in the circuit that `lv` stands in. */
+function levelOf(lv: Level, path: string): Level | undefined {
   let at: Level | undefined = lv;
   while (at.parent) at = at.parent;
-  for (const name of from.split(PATH_SEP).slice(0, -1)) at = at?.kids.get(name);
-  return at ?? lv;
+  for (const name of path.split(PATH_SEP).slice(0, -1)) at = at?.kids.get(name);
+  return at;
+}
+
+/** The level of the transistor that states the width and the length of the one at `lv`: that one itself,
+ *  or the first one of a transistor that stands in the circuit more than once. */
+export function sizedAt(lv: Level): Level {
+  const { line, parent } = lv;
+  if (line?.placed === undefined || !parent) return lv;
+  const sheet = line.states.L?.at ?? parent.path;
+  const first = levelOf(lv, `${sheet}${line.placed}${PATH_SEP}`);
+  return first ? sizedAt(first) : lv;
 }
 
 /** One sheet of the flat circuit: the top one, or one whose wiring joins it (flattened). */

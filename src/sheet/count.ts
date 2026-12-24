@@ -8,7 +8,7 @@
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { lineText, placeLine } from './describe';
-import type { Counted, GateOptions, Origin, StructureFinding } from './gate';
+import type { GateOptions, Origin, StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -166,12 +166,17 @@ const originOfPart = (part: string): Origin => {
 
 /** What stops the calculation of a sized design at another condition. A required voltage stays there where
  *  a loop keeps it, and moves where none does. Neither is calculated. */
-export function countedAtCondition(sheet: LinedSheet): Counted {
+export function countedAtCondition(sheet: LinedSheet): ReturnType<typeof countedIn> {
   const all = new Relations(sheet);
   const required = all.statements.flatMap(({ at }) => (at?.list === 'required' ? [at] : []));
   return {
-    findings: required.length ? [{ why: 'condition', ...saidIn(required) }] : [],
-    open: required.length ? graphOf([...all.laws, ...all.algebra, ...all.statements]).unknowns : [],
+    counted: {
+      findings: required.length ? [{ why: 'condition', ...saidIn(required) }] : [],
+      open: required.length
+        ? graphOf([...all.laws, ...all.algebra, ...all.statements]).unknowns
+        : [],
+    },
+    ...(all.unsupported.length ? { without: countedIn(sheet).without } : {}),
   };
 }
 

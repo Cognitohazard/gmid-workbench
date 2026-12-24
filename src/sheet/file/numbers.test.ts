@@ -1,47 +1,351 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../../demo';
+import { generateEkvDevice } from '../../demo/ekv';
+import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
-import { lineText, verdictText } from '../describe';
+import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';
 import { evaluateLines } from '../eval';
-import type { SheetResult } from '../types';
+import type { SheetBlockReport, SheetResult } from '../types';
 import { readSheet } from './read';
 
 // The numbers of a sheet file on the synthetic device, for blocks and transistors that stand in the
 // circuit more than once, blocks that use another device, and parts that are not supported.
 
-const nmos = generateDemoDevice({
+const AXES = {
   vds: { min: 0, max: 1.8, step: 0.1 },
   vgs: { min: 0, max: 1.8, step: 0.02 },
-});
-const TABLES: Record<string, DeviceTable> = { nch: nmos, pch: signedMirrorDemo(nmos) };
-
-const calculated = (data: object): SheetResult => {
-  const { lines, findings } = readSheet({ formatVersion: 3, title: 't', ports: [], ...data });
-  expect(findings).toEqual([]);
-  return evaluateLines(lines!, undefined, (name) => TABLES[name]);
+  vsb: { min: 0, max: 0.9, step: 0.3 },
 };
+const nmos = generateDemoDevice(AXES);
+const TABLES: Record<string, DeviceTable> = {
+  nch: nmos,
+  // An NMOS with a low threshold.
+  lvt: generateEkvDevice({ vtShift: -0.15 }),
+  pch: signedMirrorDemo(nmos),
+};
+
+const linesOf = (data: object) => {
+  const { lines, findings, notYet } = readSheet({
+    formatVersion: 3,
+    title: 't',
+    ports: [],
+    ...data,
+  });
+  expect([...findings, ...notYet]).toEqual([]);
+  return lines!;
+};
+const calculated = (data: object): SheetResult =>
+  evaluateLines(linesOf(data), undefined, (name) => TABLES[name]);
 const verdictOf = (r: SheetResult): string[] => verdictText(r.verdict!).map(lineText);
 
-const NMOS = { type: 'n', s: 'gnd', b: 'gnd' };
+/** The report of a transistor, by its path. */
+function sizeOf(r: SheetResult, path: string) {
+  const at = path
+    .split('.')
+    .reduce<SheetResult | SheetBlockReport | undefined>(
+      (sheet, name) => sheet?.blocks?.find((b) => b.name === name),
+      r,
+    );
+  const { ok, W = NaN, L = NaN, id = NaN, vgs = NaN } = at?.sizing ?? {};
+  return { ok, W, L, id, vgs };
+}
+/** Expects a transistor to be as another one, in the same result or in another one. */
+function expectSame([r, path]: [SheetResult, string], [other, as]: [SheetResult, string]): void {
+  const [x, y] = [sizeOf(r, path), sizeOf(other, as)];
+  expect(x.ok, path).toBe(true);
+  for (const q of ['W', 'L', 'id', 'vgs'] as const)
+    expect(x[q] / y[q], `${q} of ${path}`).toBeCloseTo(1, 4);
+}
+/** What each item of a result says that has no number, by its path and its name. */
+const withoutNumber = (r: SheetResult): Record<string, string> =>
+  Object.fromEntries(
+    r.items!.flatMap((i) =>
+      i.status === 'withheld' ? [[[...i.path, i.name].join('.'), textOf(i).lines.join(' ')]] : [],
+    ),
+  );
+
+const NMOS = { type: 'n', device: 'nch', s: 'gnd', b: 'gnd' };
+const PMOS = { type: 'p', device: 'pch', s: 'vdd', b: 'vdd' };
+const sheet = (name: string, data: object): object => ({
+  name,
+  sheet: { formatVersion: 3, title: name, ...data },
+});
 
 describe('the device of a transistor', () => {
+  const stage = sheet('stage', {
+    ports: ['i', 'o'],
+    transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', L: 1e-6, W: 1e-5 }],
+  });
+  const placed = (devices: object): object => ({
+    ports: ['in', 'out'],
+    imposed: { in: 0.6, out: 0.9 },
+    transistors: [{ name: 'M2', ...NMOS, device: 'lvt', d: 'out', g: 'in', L: 1e-6, W: 1e-5 }],
+    blocks: [{ name: 'a', ref: 'stage', devices, ports: { i: 'in', o: 'out' } }],
+    sheets: [stage],
+  });
+
+  it('is the one that its block names, or else its own', () => {
+    const [named, own] = [{ M1: 'lvt' }, {}].map((devices) => calculated(placed(devices)));
+    expectSame([named, 'a.M1'], [named, 'M2']);
+    expect(sizeOf(own, 'a.M1').id).toBeLessThan(0.5 * sizeOf(own, 'M2').id);
+  });
+
+  it('is named with the transistor where no table of it is loaded', () => {
+    const r = calculated(placed({ M1: 'other' }));
+    expect(verdictOf(r)).toEqual([
+      'The verdict is undetermined, because no table of other is loaded, and block a.M1 is sized ' +
+        'on it. Load a table of other.',
+    ]);
+    expect(sizeOf(r, 'M2').ok).toBe(true);
+  });
+
   it('is of the channel type that the transistor states', () => {
-    const stage = {
-      formatVersion: 3,
-      title: 'stage',
-      ports: ['i', 'o'],
-      transistors: [{ name: 'M1', ...NMOS, device: 'nch', d: 'o', g: 'i', L: 1e-6, W: 1e-5 }],
-    };
     const r = calculated({
-      ports: ['in', 'out'],
-      imposed: { in: 0.6, out: 0.9 },
+      ...placed({ M1: 'pch' }),
       transistors: [{ name: 'M2', ...NMOS, device: 'pch', d: 'out', g: 'in', L: 1e-6, W: 1e-5 }],
-      blocks: [{ name: 'a', ref: 'stage', devices: { M1: 'pch' }, ports: { i: 'in', o: 'out' } }],
-      sheets: [{ name: 'stage', sheet: stage }],
     });
     expect(verdictOf(r)).toEqual([
       'The verdict is undetermined, because the table of pch is of the other channel type, and ' +
         'blocks a.M1 and M2 are sized on it. Give them a device of their own channel type.',
     ]);
+  });
+});
+
+describe('a second placement', () => {
+  it('of a transistor has the size of the first one, and a current of its own', () => {
+    const mirror = (second: object) =>
+      calculated({
+        imposed: { vdd: 1.8, out: 1.5 },
+        transistors: [
+          { name: 'M1', ...NMOS, d: 'ref', g: 'ref', L: 5e-7, gm_id: 10 },
+          { name: 'M2', type: 'n', d: 'out', g: 'ref', s: 'gnd', b: 'gnd', ...second },
+        ],
+        elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'ref'], value: 2e-5 }],
+        equations: [{ name: 'error', expr: 'M2.id/M1.id - 1' }],
+      });
+    const r = mirror({ placed: 'M1' });
+    expect(r.verdict?.verdict).toBe('feasible');
+    // The channel of M2 is modulated by 1.5 V, and the one of M1 by its gate voltage.
+    expect(r.values.error).toBeGreaterThan(0.02);
+    expect(sizeOf(r, 'M2').W).toBe(sizeOf(r, 'M1').W);
+    const apart = mirror({ device: 'nch', L: 'M1.L', W: 'M1.W' });
+    expectSame([r, 'M2'], [apart, 'M2']);
+  });
+
+  it('of a block has voltages and currents of its own', () => {
+    const stage = {
+      ports: ['i', 'o', 'vdd'],
+      transistors: [
+        { name: 'M1', ...NMOS, d: 'o', g: 'i', L: 5e-7, id: 3e-5 },
+        { name: 'M2', ...NMOS, d: 'vdd', g: 'i', L: 1e-6, W: '2*M1.W' },
+      ],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 2e4 }],
+      equations: [{ name: 'V_R', expr: 'V(vdd) - V(o)' }],
+    };
+    const ports = { i: 'in', o: 'x', vdd: 'vdd' };
+    const r = calculated({
+      ports: ['vdd'],
+      imposed: { vdd: 1.8, in: 0.62, in2: 0.7 },
+      blocks: [
+        { name: 'a', ref: 'stage', ports },
+        { name: 'b', placed: 'a', ports: { ...ports, i: 'in2', o: 'y' } },
+      ],
+      equations: [{ name: 'step', expr: 'V(x) - V(y)' }],
+      sheets: [sheet('stage', { ...stage, imposed: {} })],
+    });
+    expect(verdictOf(r)).toEqual([]);
+    const { transistors, elements } = stage;
+    /** The stage by itself, and then that stage with fixed sizes at another input. */
+    const [alone, moved] = [
+      [0.62, transistors] as const,
+      [
+        0.7,
+        transistors.map(({ id: _, ...t }: { name: string; id?: number }) => ({
+          ...t,
+          W: sizeOf(r, `a.${t.name}`).W,
+        })),
+      ] as const,
+    ].map(([i, transistors]) =>
+      calculated({ ports: ['vdd'], imposed: { vdd: 1.8, i }, transistors, elements }),
+    );
+    for (const m of ['M1', 'M2']) {
+      expectSame([r, `a.${m}`], [alone, m]);
+      expectSame([r, `b.${m}`], [moved, m]);
+    }
+    expect(r.values.step).toBeGreaterThan(0.1);
+    expect(r.values.step).toBeCloseTo(alone.values['V(o)'] - moved.values['V(o)'], 4);
+  });
+
+  it('that is the other half of a differential circuit has the voltages of the first half', () => {
+    const half = sheet('half', {
+      ports: ['vdd', 'i', 't', 'o'],
+      transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', s: 't', L: 5e-7, gm_id: 12 }],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 1e4 }],
+    });
+    const ports = { vdd: 'vdd', t: 't' };
+    const r = calculated({
+      ports: ['vdd'],
+      imposed: { vdd: 1.8, ip: 0.9, in: 0.9 },
+      blocks: [
+        { name: 'a', ref: 'half', ports: { ...ports, i: 'ip', o: 'op' } },
+        { name: 'b', placed: 'a', ports: { ...ports, i: 'in', o: 'on' } },
+      ],
+      elements: [{ name: 'I1', kind: 'I', between: ['t', 'gnd'], value: 4e-5 }],
+      sheets: [half],
+    });
+    expect(verdictOf(r)).toEqual([]);
+    expect(r.values['V(op)']).toBeCloseTo(1.6, 9);
+    expect(r.values['V(on)']).toBe(r.values['V(op)']);
+    // The tail is the one voltage to find.
+    expect(r.ranges?.map((x) => x.param)).toEqual(['V(t)']);
+    expectSame([r, 'b.M1'], [r, 'a.M1']);
+  });
+});
+
+describe('a part that is not supported', () => {
+  const Q1 = { name: 'Q1', kind: 'unsupported', nodes: { c: 'x', b: 'vb', e: 'gnd' } };
+  const M3 = { name: 'M3', ...PMOS, d: 'x', g: 'vbp', L: 1e-6, gm_id: 10 };
+  const branch = { transistors: [M3], elements: [Q1], required: { 'V(x)': 0.9 } };
+  const M1 = { name: 'M1', ...NMOS, d: 'o', g: 'in', L: 1e-6, W: 1e-5 };
+  const R1 = { name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 1e4 };
+  /** A branch whose current only the part gives, beside one that has nothing of it. */
+  const both = (over: object = {}): object => ({
+    ...{ ...branch, transistors: [M3, M1], elements: [Q1, R1] },
+    imposed: { vdd: 1.8, vbp: 'find', in: 0.6 },
+    equations: [
+      { name: 'P3', expr: 'V(vdd)*M3.id' },
+      { name: 'V_ov', expr: '2/M3.gm_id' },
+      { name: 'P1', expr: 'V(vdd)*M1.id' },
+    ],
+    ...over,
+  });
+
+  it('leaves out only what follows from its current, and says its name', () => {
+    const r = calculated(both());
+    expect(verdictOf(r)).toEqual(['The verdict is undetermined, because Q1 is not supported.']);
+    expect(withoutNumber(r)).toEqual({
+      P3: 'P3 is not calculated, because Q1 is not supported.',
+      'M3.givens': 'Transistor M3 is not calculated, because Q1 is not supported.',
+    });
+    expect(r.withheld).toMatchObject({ P3: 'Q1', M3__id: 'Q1', M3__W: 'Q1' });
+    // The operating point of M3 needs no current.
+    expect(r.values.V_ov).toBeCloseTo(0.2, 9);
+    expect(r.values['V(vbp)']).toBeCloseTo(1.8 + r.values.M3__vgs, 9);
+    expect(r.blocks?.[0].checks).toMatchObject([{ id: 'region', status: 'pass' }]);
+    const { elements: _, ...without } = both() as { elements: object[] };
+    const alone = calculated({
+      ...without,
+      ...{ transistors: [M1], elements: [R1], required: {}, equations: [] },
+      imposed: { vdd: 1.8, in: 0.6 },
+    });
+    expectSame([r, 'M1'], [alone, 'M1']);
+    expect(r.values.P1).toBeCloseTo(1.8 * sizeOf(alone, 'M1').id, 9);
+  });
+
+  it('leaves a failed requirement that reads nothing of it non-compliant', () => {
+    const check = (id: string, lhs: string, rhs: number) => ({
+      ...{ id, lhs, op: '>=', rhs, kind: 'critical' },
+    });
+    const checks = [check('power', 'P3', 0), check('level', 'V(o)', 1.7)];
+    const r = calculated(both({ checks }));
+    expect(r.checks.map((c) => [c.id, c.status])).toEqual([
+      ['power', 'na'],
+      ['level', 'fail'],
+    ]);
+    expect(r.verdict?.verdict).toBe('non-compliant');
+    expect(calculated(both({ checks: [checks[0]] })).verdict?.verdict).toBe('undetermined');
+  });
+
+  it('takes nothing from a circuit whose currents follow without it', () => {
+    const clamp = { ...Q1, nodes: { c: 'o', b: 'in', e: 'gnd' } };
+    const data = { transistors: [M1], imposed: { in: 0.6, o: 0.9 } };
+    const [r, without] = [[clamp], []].map((elements) => calculated({ ...data, elements }));
+    expect(withoutNumber(r)).toEqual({});
+    expect(r.values).toEqual(without.values);
+    expect(lineText(notSupportedLine(r.verdict!)!)).toBe('not supported: Q1');
+  });
+
+  it('is named with its block, in the block and in the sheet around it', () => {
+    const ports = { vdd: 'vdd', vbp: 'n1' };
+    const r = calculated({
+      ports: ['vdd'],
+      imposed: { vdd: 1.8, n1: 'find' },
+      blocks: [
+        { name: 'a', ref: 'cell', ports },
+        { name: 'b', placed: 'a', ports },
+      ],
+      sheets: [sheet('cell', { ports: ['vbp', 'vdd'], ...branch })],
+    });
+    expect(verdictOf(r)).toEqual([
+      'The verdict is undetermined, because a.Q1 and b.Q1 are not supported.',
+    ]);
+    // The voltage at the part in the second copy is its own, and nothing gives it.
+    expect(withoutNumber(r)).toEqual({
+      'a.M3.givens': 'Transistor a.M3 is not calculated, because a.Q1 is not supported.',
+      'b.V(x)': 'V(x) in block b is not calculated, because b.Q1 is not supported.',
+      'b.M3.': 'Block b.M3 is not calculated, because a.Q1 is not supported.',
+    });
+    expect(r.values['V(n1)']).toBeGreaterThan(1);
+  });
+
+  it('is named by what waits on it in a block below', () => {
+    const load = { ...PMOS, d: 'o', g: 'o', L: 1e-6, gm_id: 10 };
+    const r = calculated({
+      ports: ['vdd'],
+      imposed: { vdd: 1.8 },
+      blocks: [{ name: 'a', ref: 'load', ports: { o: 'x', vdd: 'vdd' } }],
+      elements: [Q1],
+      sheets: [sheet('load', { ports: ['o', 'vdd'], transistors: [{ name: 'M5', ...load }] })],
+    });
+    expect(withoutNumber(r)).toEqual({
+      'a.M5.givens': 'Transistor a.M5 is not calculated, because Q1 is not supported.',
+    });
+    expect(r.values['V(x)']).toBeCloseTo(1.8 - 0.62, 1);
+  });
+
+  it('keeps no other point from being checked where no transistor waits on it', () => {
+    const V_in = { name: 'V_in', owner: 'spec', value: 0.6, unit: 'V' };
+    const ranged = (elements: object[]) =>
+      linesOf({
+        params: [{ ...V_in, operatingRange: { min: 0.55, max: 0.65 } }],
+        imposed: { vdd: 1.8, in: 'V_in' },
+        ...{ transistors: [M1], elements: [R1, ...elements] },
+        checks: [{ id: 'level', lhs: 'V(o)', op: '>=', rhs: 0.5, kind: 'critical' }],
+      });
+    const at = (corner: string) => ({ corner, temp: 27 });
+    const [tables] = groupDevices(
+      ['tt', 'ss'].map((corner) => ({ ...nmos, id: { device: 'nch', condition: at(corner) } })),
+    );
+    const deviceOf = Object.assign(() => tables, { byPolarity: () => ['nch'] });
+    const runs = (elements: object[]) => {
+      const keys = ['tt', 'ss'].map(at);
+      return runConditions(ranged(elements), tables, keys, deviceOf, undefined, at('tt'));
+    };
+    const clamp = { ...Q1, nodes: { c: 'vdd', b: 'in', e: 'gnd' } };
+    const [part, without] = [runs([clamp]), runs([])].map((of) =>
+      of.map(({ state, result }) => ({
+        state,
+        ends: result?.rangeEnds?.map((e) => [e.name, e.checks.map((c) => c.lhsValue)]),
+      })),
+    );
+    expect(part).toEqual(without);
+    expect(part.map((run) => run.ends?.length)).toEqual([2, 2]);
+  });
+});
+
+describe('a transistor that waits on a voltage that is not found', () => {
+  it('names the voltage', () => {
+    const load = { name: 'I1', kind: 'I', between: ['vdd', 'o'], value: 0.1 };
+    const r = calculated({
+      imposed: { vdd: 1.8, in: 0.6 },
+      transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'in', L: 1e-6, W: 1e-5 }],
+      elements: [load],
+      equations: [{ name: 'P1', expr: 'V(vdd)*M1.id' }],
+    });
+    expect(withoutNumber(r)).toMatchObject({
+      P1: 'P1 is not calculated, because the engine found no solution for V(o).',
+      'M1.givens':
+        'Transistor M1 is not calculated, because the engine found no solution for V(o).',
+    });
   });
 });

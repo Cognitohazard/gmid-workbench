@@ -328,11 +328,6 @@ describe('what the calculation does not read yet', () => {
       ['transistors/0/vnth_m'],
     ],
     [
-      'an unsupported part',
-      { elements: [{ name: 'Q1', kind: 'unsupported', nodes: { c: 'out', b: 'in', e: 'gnd' } }] },
-      ['elements/0/kind'],
-    ],
-    [
       'a measured equation',
       {
         equations: [

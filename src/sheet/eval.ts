@@ -298,7 +298,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   if (!gates) {
     gates = structureGates(graph, {
       imposed,
-      ...(file && (options.cornerCheck ? { counted: countedAtCondition(file) } : countedIn(file))),
+      ...(file && (options.cornerCheck ? countedAtCondition(file) : countedIn(file))),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];

@@ -1275,10 +1275,13 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
 function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation[]): Chosen {
   // A quantity that nothing gives, such as the current of a transistor with no V_DS, is reported where
   // it is read. The choice doesn't wait on it.
-  const same = [...(netlist.same ?? [])].map(([id, { id: by, sign }]) => {
-    const { binds, nameOf } = namer();
-    return { id, how: { expr: `${sign === 1 ? '' : '-'}${nameOf(by)}`, at: '', binds } };
-  });
+  // A second transistor is calculated on its own nodes, which gives it the current of the first one.
+  const same = [...(netlist.same ?? [])]
+    .filter(([id]) => !id.startsWith('d:'))
+    .map(([id, { id: by, sign }]) => {
+      const { binds, nameOf } = namer();
+      return { id, how: { expr: `${sign === 1 ? '' : '-'}${nameOf(by)}`, at: '', binds } };
+    });
   const copies = same.map(({ id, how }) => relationOf(id, 'node', '', '', id, boundOf(how)));
   const sources = netlist.sources.map((e) => {
     const how = b.bound(e.sheet.statedAt, String(e.element.value), true);
