@@ -591,8 +591,18 @@ export function configEligibility(
  */
 function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): string[] {
   const p = exprProvenance(doc, level, expr);
+  const { levels } = treeOf(doc);
+  /** Whether a name is read from a block whose sheet is missing, which is reported for the block. */
+  const isMissing = (name: string): boolean => {
+    const own = name.lastIndexOf(PATH_SEP) + 1;
+    const of = splitProvide(name.slice(own))?.[0];
+    const { members = [] } = levels.get(name.slice(0, own)) ?? {};
+    return members.some((m) => m.name === of && !belowOf(m));
+  };
   return [
-    ...p.unresolved.map((name) => refusalText({ reason: 'unresolved', name })),
+    ...p.unresolved.flatMap((name) =>
+      isMissing(name) ? [] : [refusalText({ reason: 'unresolved', name })],
+    ),
     ...p.crossings.analysis.map((name) => refusalText({ reason: 'analysis', name })),
   ];
 }

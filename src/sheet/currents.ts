@@ -78,6 +78,13 @@ interface Known {
   has(id: string): boolean;
 }
 
+/** What a search has to meet: a sum of currents that is zero, a ratio of current densities that is one,
+ *  where a common current drops out of what is said, or a width that a line types. */
+export type Balance =
+  | { readonly currents: Poly }
+  | { readonly ratio: Product }
+  | { readonly width: { readonly W: string; readonly form: Poly } };
+
 /** What a circuit gives from the values that are known so far. */
 export interface Flows {
   /** Each current that is not known, as a sum of known ones. */
@@ -187,24 +194,44 @@ export class FlowSystem {
   }
 
   /**
-   * The balances of the nodes that what gives the currents does not meet by itself. Each says something
+   * What the sheet and Kirchhoff's current law say that the choice of the givers does not meet by itself:
+   * the balances of nodes, and the typed widths of transistors that their table sizes. Each says something
    * that the ones before it don't, so a search has to meet it. `known` says what gives each width.
    */
   unmet(
     known: { by(id: string): string | undefined },
     amounts: ReadonlyMap<string, Poly>,
     said: Flows['currents'],
-  ): Poly[] {
+  ): Balance[] {
     const all: Known = { has: () => true };
     const isTied = (l: SizedLine): boolean => known.by(l.W)?.startsWith('g:') === true;
     const rank = (x: string): string => this.rank(x, all);
     let found = this.solve(this.rows(all, amounts, said, isTied), rank);
-    return this.laws.flatMap((law) => {
-      const row = this.put(law, found);
-      if (!row.size) return [];
+    const densities = new Set(this.lines.map((l) => l.density));
+    const out = new Map<string, Balance>();
+    const meet = (key: string, given: Row, own: Balance): void => {
+      const row = this.put(given, found);
+      if (!row.size) return;
+      const [ratio] = this.sums.differences([...row.values()]).flatMap(([plus, minus]) => {
+        const isOne = plus.length === 1 && minus.length === 1;
+        const whole = isOne ? times(plus[0], { ...minus[0], k: -minus[0].k }, -1) : ONE;
+        return isOne && [...whole.of.keys()].every((x) => densities.has(x)) ? [whole] : [];
+      });
+      out.set(ratio ? this.sums.write(ratio, (x) => x) : key, ratio ? { ratio } : own);
       found = this.solve([row], rank, found);
-      return [new Map([...law].map(([id, { k }]) => [id, k]))];
-    });
+    };
+    for (const law of this.laws)
+      meet([...law.keys()].join(), law, {
+        currents: new Map([...law].map(([id, { k }]) => [id, k])),
+      });
+    for (const line of this.lines) {
+      if (!line.width || isTied(line)) continue;
+      const own = { width: { W: line.W, form: line.width } };
+      const [row] = this.equal(line.W, line.width, all);
+      if (row) meet(line.W, row, own);
+      else out.set(line.W, own);
+    }
+    return [...out.values()];
   }
 
   /** The order in which a row gives one of its values: one that is not known, then a width, so that what
@@ -220,12 +247,7 @@ export class FlowSystem {
     said: Flows['currents'],
     isTied = (_: SizedLine): boolean => true,
   ): Row[] {
-    /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
-     *  number is a known value like any other. */
-    const equal = (x: string, form: Poly | undefined): Row[] => {
-      const row = form && constantOf(form) === undefined && this.rowOf(form, known);
-      return row && !row.has(x) ? [new Map([...row, [x, productOf([], -1)]])] : [];
-    };
+    const equal = (x: string, form: Poly | undefined): Row[] => this.equal(x, form, known);
     return [
       ...this.lines.filter(isTied).flatMap(({ W, width }) => equal(W, width)),
       // The current density of a transistor that its current and its width place says nothing more.
@@ -242,6 +264,13 @@ export class FlowSystem {
       ...[...amounts].flatMap(([id, amount]) => (said.has(id) ? [] : equal(id, amount))),
       ...[...said].map(([id, row]) => new Map([...row, [id, productOf([], -1)]])),
     ];
+  }
+
+  /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
+   *  number is a known value like any other. */
+  private equal(x: string, form: Poly | undefined, known: Known): Row[] {
+    const row = form && constantOf(form) === undefined && this.rowOf(form, known);
+    return row && !row.has(x) ? [new Map([...row, [x, productOf([], -1)]])] : [];
   }
 
   /** A form as a row, or undefined where it reads something that is not known, or a product of two
@@ -271,8 +300,10 @@ export class FlowSystem {
     for (const given of rows) {
       const row = this.put(given, found);
       // Where one value alone is left, a sum of current densities times it is zero. The sum is then
-      // zero, not the value, and the row says something about the current densities.
+      // zero, not the value, and the row says something about the current densities. The same holds for
+      // a difference of current densities that all values of the row are multiplied by.
       if (row.size === 1 && [...row.values()][0].of.size) continue;
+      if (this.sums.differences([...row.values()]).length) continue;
       const [own] = [...row.keys()]
         .flatMap((x) => (x === '' ? [] : [[x, rank(x)] as const]))
         .filter(([, at]) => at !== undefined)

@@ -2200,6 +2200,9 @@ export interface SolveRange {
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];
+  /** The part of the wiring's range that is searched first on a sheet from a file, where the author
+   *  states no range for a node: the transistors around the node are in saturation there. */
+  first?: [number, number];
   /** The wires whose level the param is, where it is one (see wiringOf); absent for a param
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];

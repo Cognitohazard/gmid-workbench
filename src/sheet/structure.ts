@@ -756,7 +756,7 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
   for (const k of bound) if (k !== 'id' || !wired) say(k, given(k));
   if (diode === true)
     b.relation(`g:${P}diode`, 'diode', P, `${P}vds`, b.device(lv, 'vds'), [b.device(lv, 'vgs')]);
-  else if (states.vds !== undefined || (wired && isOpen(line))) say('vds', given('vds'));
+  else if (states.vds !== undefined || (wired && inNamesOfSheet(line))) say('vds', given('vds'));
   if (states.vsb !== undefined || wired) say('vsb', given('vsb'));
   else b.relation(`g:${P}vsb`, 'default', P, `${P}vsb`, b.device(lv, 'vsb'), []);
   return {
@@ -881,7 +881,13 @@ function build(levels: readonly Level[], opts: LineStructureOptions): Builder {
   );
   const tables = sizings.map((x) => tablesOf(b, x));
   const chosen = netlist && planOf(b, netlist, tables.flat());
-  sizings.forEach((x, i) => table(b, x, tables[i], chosen));
+  // What the choice knows a typed width as, it compares itself with the width of the table (Balance).
+  const widths = new Set(
+    (netlist?.lines ?? []).flatMap(({ W, width }) =>
+      width && plainVoltage(width, netlist!.ids) ? [W] : [],
+    ),
+  );
+  sizings.forEach((x, i) => table(b, x, tables[i], widths, chosen));
   // The relations of one transistor stand together.
   const place = new Map(b.levels.map((lv, i) => [lv.path, i]));
   const placeOf = (x: StructureRelation): number => place.get(x.level)!;
@@ -913,6 +919,7 @@ function table(
   b: Builder,
   x: Sizing,
   all: readonly StructureRelation[],
+  widths: ReadonlySet<string>,
   chosen: Chosen | undefined,
 ): void {
   const { path } = x.lv;
@@ -927,7 +934,8 @@ function table(
     if (stated >= 0) {
       const [{ expr = '', at = '', binds = {}, scalars }] = b.relations.splice(stated, 1);
       const own = nameFor(id, new Set([...Object.keys(binds), ...Object.keys(scalars ?? {})]));
-      b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars });
+      if (!widths.has(id))
+        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars });
     }
     const reads =
       chosen && isByOwnSize(x, chosen)
@@ -1158,20 +1166,32 @@ function nodes(
     if (i < 0) {
       const { path, name } = partsOf(id);
       b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, boundOf(how));
+      const own = b.levelAt(path)!.params.find((p) => p.name === name)!;
+      b.searches.set(path, [...(b.searches.get(path) ?? []), { ...own, expr: how.expr }]);
       continue;
     }
     b.relations[i] = { ...b.relations[i], determines: id, reads: [id, ...ids], ...rest };
     b.unknowns.set(id, { ...b.unknowns.get(id)!, solved: false });
   }
   differences(b, netlist.wired, plan, netlist.ids);
-  if (netlist.open) searches(b, netlist.open, plan);
   // The current density of a transistor, where something reads it.
-  const read = new Set(b.relations.flatMap((x) => x.reads.filter((id) => id !== x.determines)));
+  const read = new Set([
+    ...b.relations.flatMap((x) => x.reads.filter((id) => id !== x.determines)),
+    ...plan.unmet.flatMap(({ binds }) => Object.values(binds)),
+  ]);
   sizings.forEach((x, i) => {
     const { path } = x.lv;
     const density = `d:${path}id_w`;
     const isOwn = isByOwnSize(x, chosen);
     const rule = tables[i].find((r) => r.determines === density);
+    // Other transistors give its current density, so its width gives its current.
+    const own = b.relations.findIndex((r) => r.id === `t:${path}id`);
+    if (x.placed === 'open' && plan.currents.has(density) && own >= 0) {
+      b.relations.splice(own, 1);
+      const binds = { [`${prefixAt(x.lv)}W`]: `d:${path}W`, [`${prefixAt(x.lv)}id_w`]: density };
+      const how = { expr: Object.keys(binds).join('*'), at: '', binds };
+      b.relation(`g:${path}id`, 'given', path, `${path}id`, `d:${path}id`, boundOf(how));
+    }
     if (!x.wired || plan.currents.has(density) || !(read.has(density) || isOwn)) return;
     b.device(x.lv, 'id_w');
     if (isOwn)
@@ -1181,6 +1201,7 @@ function nodes(
       ]);
     else if (rule) b.relations.push(rule);
   });
+  if (netlist.open) searches(b, netlist.open, plan);
 }
 
 /**
@@ -1218,7 +1239,8 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
     };
     const { lhs = '', rhs = '' } = how ?? {};
     const all = b.searches.get(path) ?? [];
-    b.searches.set(path, [...all, how ? { ...own, designConstraint: { lhs, rhs } } : own]);
+    const search = { ...own, ...own.range, designConstraint: { lhs, rhs } };
+    b.searches.set(path, [...all, how ? search : own]);
     if (!how) {
       if (isNode) b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, []);
       continue;

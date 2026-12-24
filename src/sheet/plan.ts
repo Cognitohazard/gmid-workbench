@@ -11,7 +11,13 @@
 // statement that needs the value itself gives it only where no other statement can. The graph then has
 // a loop, which its check reports. Pure; zero DOM.
 
-import { FlowSystem, type CurrentStatement, type Row, type SizedLine } from './currents';
+import {
+  FlowSystem,
+  type Balance,
+  type CurrentStatement,
+  type Row,
+  type SizedLine,
+} from './currents';
 import { REF } from './flat';
 import type { Forms } from './forms';
 import { add, atomPoly, factorsOf, mul, scale, type Poly } from './linear';
@@ -284,6 +290,22 @@ export function chooseGivers(
   const product = (p: Product): Written => {
     const { binds, nameOf } = namer();
     return { expr: flows.sums.write(p, nameOf), at: '', binds };
+  };
+  /** What a search has to meet, as an equality. The size of a transistor goes to zero with its current,
+   *  so two sizes are compared as a ratio. */
+  const balanced = (x: Balance): Equality | undefined => {
+    if ('currents' in x) return balanceOf(x.currents);
+    const said = 'ratio' in x ? product(x.ratio) : plainVoltage(x.width.form, ids);
+    if (!said) return undefined;
+    const { expr, ...rest } = said;
+    if ('ratio' in x) return { ...rest, lhs: expr, rhs: '1' };
+    const own = nameFor(x.width.W, new Set(Object.keys(rest.binds)));
+    return {
+      ...rest,
+      lhs: `${own}/(${expr})`,
+      rhs: '1',
+      binds: { ...rest.binds, [own]: x.width.W },
+    };
   };
   const give = (id: string, how: Written): void => {
     branches.set(id, how);
@@ -567,7 +589,7 @@ export function chooseGivers(
           return equalityOf(differenceOf(s, said), { ...said, expr });
         }),
         ...equalities.flatMap(({ s, sides }) => (used.has(s) ? [] : [equalityOf(...sides)])),
-        ...flows.unmet(known, amounts, said).map(balanceOf),
+        ...flows.unmet(known, amounts, said).flatMap((x) => balanced(x) ?? []),
       ],
       waits: [
         ...wires.filter((w) => !givers.has(w)).map(nodeId),
@@ -625,13 +647,13 @@ const equalityOf = (x: Written, y: Written): Equality => ({
  */
 function balanceOf(row: Poly): Equality {
   const isOfDevice = (id: string): boolean => id.startsWith('d:');
-  const leaving = [...row].filter(([id, c]) => isOfDevice(id) && c < 0);
-  const sign = leaving.length ? 1 : -1;
+  const all = [...row];
+  const sign = all.some(([id, c]) => isOfDevice(id) && c < 0) ? 1 : -1;
   const { binds, nameOf } = namer();
   const sum = (of: readonly (readonly [string, number])[]): string =>
     of.map(([id, c]) => (Math.abs(c) === 1 ? '' : `${Math.abs(c)}*`) + nameOf(id)).join(' + ');
-  const under = [...row].filter(([id, c]) => isOfDevice(id) && c * sign < 0);
-  const over = [...row].filter((x) => !under.includes(x));
+  const under = all.filter(([id, c]) => isOfDevice(id) && c * sign < 0);
+  const over = all.filter((x) => !under.includes(x));
   const [plus, minus] = [1, -1].map((k) => sum(over.filter(([, c]) => c * sign * k > 0)));
   const top = minus ? `${plus || 0} - (${minus})` : plus;
   return under.length

@@ -221,7 +221,8 @@ function biased(
   // vds cannot be collapsed without one, and a table taken at one drain voltage, or with no vds
   // column, would size the device from whatever point it happens to hold. So the omission is the
   // author's to fix on all three, and `vds` is asked for like any other axis left to declare.
-  const drain = line.diode !== true && !states.has('vds');
+  const isBlank = line.states.vds?.expr.trim() === '';
+  const drain = line.diode !== true && (!states.has('vds') || isBlank);
 
   for (const axis of BIAS_AXES) {
     // The connection already fixed it — or nothing states it, which is said below.

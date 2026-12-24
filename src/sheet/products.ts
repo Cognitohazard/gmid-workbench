@@ -92,6 +92,16 @@ export class Sums {
     );
   }
 
+  /** The differences that all of some products are multiplied by, which can each be zero. A difference is
+   *  a sum with parts of both signs: what it adds up, and what it takes away. */
+  differences(terms: readonly Product[]): (readonly [readonly Product[], readonly Product[]])[] {
+    return [...shared(terms).of].flatMap(([f, n]) => {
+      const parts = n > 0 ? (this.parts.get(f) ?? []) : [];
+      const [plus, minus] = [parts.filter((t) => t.k > 0), parts.filter((t) => t.k < 0)];
+      return plus.length && minus.length ? [[plus, minus] as const] : [];
+    });
+  }
+
   /** A product as an expression, with each term by its name. */
   write({ k, of }: Product, nameOf: (term: string) => string): string {
     const factor = (f: string): string => {

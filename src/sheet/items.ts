@@ -323,35 +323,41 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         });
         continue;
       }
+      if (p.expr !== undefined && !Number.isFinite(res.values[p.name])) {
+        expression({ kind: 'value', path: [], name: p.name }, 'param', p.expr);
+        continue;
+      }
+      const value = p.open || p.expr !== undefined ? res.values[p.name] : p.value;
       out.push(
-        typeof p.value === 'number' && Number.isFinite(p.value)
+        typeof value === 'number' && Number.isFinite(value)
           ? { kind: 'value', path: [], name: p.name, status: 'ok' }
           : {
               kind: 'value',
               path: [],
               name: p.name,
               status: 'failed',
-              cause: finds(p)
-                ? {
-                    kind: 'not-determined',
-                    data: {
-                      why: 'not-found',
-                      names: [p.name],
-                      message: `no value was found for "${p.name}"`,
+              cause:
+                finds(p) || p.open
+                  ? {
+                      kind: 'not-determined',
+                      data: {
+                        why: 'not-found',
+                        names: [p.name],
+                        message: `no value was found for "${p.name}"`,
+                      },
+                    }
+                  : // Validation's own finding, which every run of the sheet carries on this item.
+                    {
+                      kind: 'not-read',
+                      data: {
+                        why: 'field',
+                        where: p.name,
+                        message: `param "${p.name}" is not a finite number`,
+                        entry: 'param',
+                        field: { name: 'value', value: p.value, problem: 'not-a-number' },
+                        stage: 'validation',
+                      },
                     },
-                  }
-                : // Validation's own finding, which every run of the sheet carries on this item.
-                  {
-                    kind: 'not-read',
-                    data: {
-                      why: 'field',
-                      where: p.name,
-                      message: `param "${p.name}" is not a finite number`,
-                      entry: 'param',
-                      field: { name: 'value', value: p.value, problem: 'not-a-number' },
-                      stage: 'validation',
-                    },
-                  },
             },
       );
       continue;

@@ -456,7 +456,7 @@ export function openCircuit(asked: Asked): Circuit {
   let tree = byNames.get(key);
   if (!tree) {
     const at = (path: string): CircuitLevel | undefined => levels.levels.get(path);
-    tree = new SheetTree(asked.doc, {
+    tree = new SheetTree(origin, {
       lineAt: (path, line) => at(path)?.line ?? line,
       columns: (path) => {
         const names = at(path)?.names;
@@ -470,23 +470,27 @@ export function openCircuit(asked: Asked): Circuit {
     });
     byNames.set(key, tree);
   }
-  addSearches(levels.levels, tree);
   return { ...levels, tree, graph: tree.graph };
 }
 
-/** Puts the values that the wiring of a sheet needs a search for (SheetTree.searches) with the other
- *  values of each level. */
-function addSearches(levels: ReadonlyMap<string, CircuitLevel>, { searches }: SheetTree): void {
-  for (const [path, found] of searches) {
-    const lv = levels.get(path);
-    if (!lv || isLine(lv.at)) continue;
-    const others = lv.place.params.filter((p) => !found.some(({ name }) => name === p.name));
-    const params = [...others, ...found];
-    const at = { ...lv.at, params };
-    sameStructure(at, lv.at);
-    Object.assign(lv, { at, place: { ...lv.place, params } });
-  }
+/** A sheet from a file with the values that its wiring needs a search for (SheetTree.searches) beside its
+ *  own values, in each sheet of the tree. */
+export function withSearches(asked: Asked): LinedSheet {
+  if (!asked.doc.fromFile) return asked.doc;
+  const { searches } = openCircuit(asked).tree;
+  const within = (doc: LinedSheet, path: string): LinedSheet => {
+    const found = searches.get(path) ?? [];
+    const below = mapMembers(doc, (b) =>
+      isLine(b) || !b.doc ? b : { ...b, doc: within(b.doc, `${path}${b.name}${PATH_SEP}`) },
+    );
+    const others = doc.params.filter((p) => !found.some(({ name }) => name === p.name));
+    return found.length ? { ...below, params: [...others, ...found] } : below;
+  };
+  const out = within(asked.doc, '');
+  if (out !== asked.doc) sameStructure(out, asked.doc);
+  return out;
 }
+
 const TREES = new WeakMap<
   LinedSheet,
   { readonly refused: boolean; readonly byNames: Map<string, SheetTree> }

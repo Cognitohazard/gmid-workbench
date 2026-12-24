@@ -45,6 +45,7 @@ import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
+  withSearches,
   withTableSelectors,
   type Asked,
   type Circuit,
@@ -444,7 +445,9 @@ export function evaluateLines(
   // An axis-sign selector a table sets reads the table's sign in the sheet itself, so nothing
   // read before the evaluation sees the typed value (withTableSelectors). A block bound above reads
   // the sign of the table it is bound to.
-  const doc = withTableSelectors(polar.doc, table, resolveDevice);
+  const own = withTableSelectors(polar.doc, table, resolveDevice);
+  // The wiring of a sheet from a file says what is searched for (withSearches).
+  const doc = withSearches({ doc: own, table, resolveDevice });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and

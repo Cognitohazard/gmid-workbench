@@ -6,12 +6,13 @@
 // A quantity with no number gives none to what reads it. What stood in the way is read afterwards,
 // from the same order (report.ts). Pure; zero DOM.
 
-import { namesOf } from '../expr';
+import { namesOf, nodeVoltageName } from '../expr';
 import { compileExpr, DERIVED_FORMS } from '../derive';
 import { BINDABLE } from '../device';
 import type { CompiledExpr } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
-import { namesProvided, solvedRelation, type Member } from './lines';
+import { nodesIn } from './flat';
+import { isLine, namesProvided, solvedRelation, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import {
   tarjan,
@@ -450,6 +451,9 @@ function scopeOf({ tree }: Circuit, level: CircuitLevel): ReadonlyMap<string, Na
       ...(level.names?.gives ?? []),
       ...[...(level.names?.columns.values() ?? [])].flatMap((n) => n ?? []),
       ...level.place.equations.map((e) => e.name),
+      ...(isLine(level.at) || !level.at.fromFile
+        ? []
+        : [...nodesIn(level.at)].map(nodeVoltageName)),
     ];
     scope = new Map(names.map((n) => [n, tree.meaning(n, level.path)]));
     known.set(level.path, scope);

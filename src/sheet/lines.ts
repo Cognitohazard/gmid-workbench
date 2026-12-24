@@ -243,7 +243,7 @@ export function mapMembers(
 /** A place where names are read: a sheet, or a transistor line, whose entries are read by name. */
 export interface Place {
   readonly title: string;
-  readonly params: readonly SheetVar[];
+  readonly params: readonly LinedVar[];
   readonly equations: readonly SheetEquation[];
   readonly checks: readonly SheetCheck[];
   readonly provides: readonly string[];
