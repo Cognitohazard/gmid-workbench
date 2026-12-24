@@ -115,7 +115,7 @@ describe('a sheet with fixed sizes', () => {
     // The gate is so low that the second output would lie below ground.
     const { doc } = heldDocument(followers(0.8), base);
     const r = evaluateSheet(doc, table, undefined, { cornerCheck: true });
-    expect(r.sizedVerdict?.verdict).toBe('no-operating-point');
+    expect(r.designPoint?.verdict).toBe('no-operating-point');
     const search = r.items?.find((i) => i.kind === 'search' && i.name === 'V_b');
     expect(search).toMatchObject({
       status: 'failed',
