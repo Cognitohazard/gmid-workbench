@@ -126,7 +126,9 @@
   }
   input {
     box-sizing: border-box;
-    width: 5.25rem;
+    field-sizing: content;
+    min-width: 5.25rem;
+    max-width: 100%;
     height: var(--h-field);
     padding: 0 0.375rem;
     font: var(--t-value);

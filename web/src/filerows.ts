@@ -6,7 +6,7 @@
 // missing. A text whose name ends in `Html` is safe for {@html}, and every other one is plain.
 
 import { GROUND, andList, nodeVoltageName, sheetFile, shownUnit } from '@gmid/mostab-core';
-import { fieldText } from './eng';
+import { fieldText, valueText } from './eng';
 import { escapeHtml, qLabel } from './labels';
 
 const { QUANTITIES, at, entryOf, fieldAt, listOf, ownName, pathOf, readsOf, unitsIn } = sheetFile;
@@ -18,7 +18,7 @@ type Change = sheetFile.Change;
 type AnyTransistor = Partial<sheetFile.FileSized & sheetFile.FilePlaced>;
 type AnyElement = Partial<
   Omit<sheetFile.FileElement, 'kind'> & Omit<sheetFile.FileUnsupported, 'kind'>
->;
+> & { readonly kind?: unknown };
 
 /** A path of the file as one text. The element of a field or a row has it, so a link can go there. */
 export const idOf = (path: Path): string => path.join('.');
@@ -46,6 +46,8 @@ export interface FieldView {
   readonly state: FieldState;
   readonly text: string;
   readonly unit: string;
+  /** The number with its unit, as a sentence has it. Absent for an expression. */
+  readonly number?: string;
 }
 
 /** A message at a field, and the buttons that correct it. */
@@ -87,6 +89,9 @@ class Fields {
       state: stateOf(text),
       text,
       unit: shownUnit(units.unit, units.displayUnit),
+      ...(typeof held === 'number'
+        ? { number: valueText(held, units.unit, units.displayUnit) }
+        : {}),
     };
     this.shown.set(view.id, view);
     if (isNumber) this.show([...definition, 'value'], view, isOwn);
@@ -261,10 +266,19 @@ function nodesInside(file: FileSheet): string[] {
     ...listOf(file, 'blocks').flatMap((b) => Object.values(b.ports ?? {})),
   ];
   const isInside = new Set(inside);
-  return [...new Set([...(file.ports ?? []).filter((p) => isInside.has(p)), ...inside])].filter(
+  const ports = Array.isArray(file.ports) ? file.ports : [];
+  return [...new Set([...ports.filter((p) => isInside.has(p)), ...inside])].filter(
     (node): node is string => typeof node === 'string' && node !== GROUND,
   );
 }
+
+/** Whether an element is a part with a value between two nodes. Another one has no field: a part that
+ *  the tool can't calculate, or one that is wrong in the file. */
+const isPart = (e: AnyElement): e is sheetFile.FileElement =>
+  ['R', 'C', 'I', 'V'].includes(String(e.kind)) &&
+  Array.isArray(e.between) &&
+  e.between.length === 2 &&
+  e.between.every((node) => typeof node === 'string');
 
 /** The rows of a sheet file. */
 export function fileRows(
@@ -286,10 +300,10 @@ export function fileRows(
   const nodes = nodeRows(file, lines, fields, outside, isShown);
 
   const components = (listOf(file, 'elements') as AnyElement[]).flatMap((e, i): ComponentRow[] => {
-    if (e.testbench) return [];
+    if (e.testbench && isPart(e)) return [];
     const [path, name] = [['elements', i], String(e.name)];
     return [
-      e.between
+      isPart(e)
         ? {
             path,
             name,
@@ -300,7 +314,7 @@ export function fileRows(
             path,
             name,
             between: Object.values(e.nodes ?? {})
-              .map(nodeName)
+              .map((node) => nodeName(String(node)))
               .join(', '),
           },
     ];
@@ -329,7 +343,9 @@ export function fileRows(
 
   const requirements = requirementRows(file, fields);
   const values = listOf(file, 'params').flatMap(({ name }, i) =>
-    fields.at(['params', i, 'value']) ? [] : [fields.add(['params', i, 'value'], qLabel(name!))],
+    fields.at(['params', i, 'value'])
+      ? []
+      : [fields.add(['params', i, 'value'], qLabel(String(name)))],
   );
   const equations = listOf(file, 'equations').flatMap(({ name, expr }, i): EquationRow[] =>
     // The equation of a component stands in its field.
@@ -470,15 +486,8 @@ function outsideRows(
   return [
     ...[...imposed].map((node) => row(['imposed', node], words.ofVoltage(node), [node, GROUND])),
     ...(listOf(file, 'elements') as AnyElement[]).flatMap((e, i) =>
-      e.testbench && e.between
-        ? [
-            row(
-              ['elements', i, 'value'],
-              words.ofElement(e as sheetFile.FileElement),
-              e.between,
-              String(e.name),
-            ),
-          ]
+      e.testbench && isPart(e)
+        ? [row(['elements', i, 'value'], words.ofElement(e), e.between, String(e.name))]
         : [],
     ),
   ];
@@ -536,7 +545,7 @@ function requirementRows(file: FileSheet, fields: Fields): RequirementRow[] {
     ),
     ...listOf(file, 'checks').map((check, i): RequirementRow => {
       const path = ['checks', i];
-      const nameHtml = check.label ? escapeHtml(check.label) : nameOf(String(check.lhs));
+      const nameHtml = escapeHtml(String(check.label ?? '')) || nameOf(String(check.lhs));
       return {
         path,
         nameHtml,

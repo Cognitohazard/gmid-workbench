@@ -238,13 +238,22 @@
     font: var(--t-note);
     color: var(--muted);
   }
+  /* The meanings stand below one another. */
+  .qhead ~ li .qsym {
+    min-width: 2.5rem;
+  }
   .qopt .qmeaning {
+    font-weight: 400;
     color: var(--muted);
   }
   .qopt .qwhy {
     color: var(--muted);
     font-size: 0.85em;
     margin-left: 0.5rem;
+  }
+  .qhead ~ li .qwhy {
+    margin-left: 0;
+    font-size: inherit;
   }
   .qopt.sel {
     background: var(--tint);

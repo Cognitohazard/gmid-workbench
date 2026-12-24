@@ -4722,7 +4722,19 @@
       <div class="shead">
         <div class="stitle">
           {@render picker()}
-          <strong>{cfg.title}</strong>
+          {#if file}
+            <input
+              class="filetitle"
+              type="text"
+              aria-label="Title of the sheet"
+              value={file.title}
+              onchange={(e) => {
+                const title = e.currentTarget.value.trim();
+                if (title) host.make(sheetFile.setKey(file, ['title'], title));
+                else e.currentTarget.value = file.title;
+              }}
+            />
+          {:else}<strong>{cfg.title}</strong>{/if}
           <!-- The verdict of the sheet over every point that is checked, then the count of the points
          that comply, with the ones that could not be answered and the ones never run counted apart. -->
           {#if firstRun}
@@ -5035,7 +5047,7 @@
       hidden={tab !== 'design'}
       data-pane="design"
     >
-      {#if rows}<FileDesign {host} {rows} before={cornerControl} />{:else}
+      {#if rows}<FileDesign {host} {rows} devices={bench.options} before={cornerControl} />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button
             type="button"
@@ -6275,6 +6287,23 @@
     font: var(--t-title);
     font-size: calc(1.25rem * var(--text-scale));
     line-height: 1.3;
+  }
+  /* The title of a sheet file can be typed in its place. It reads as a title until it is pointed at. */
+  .filetitle {
+    field-sizing: content;
+    max-width: 100%;
+    margin-left: calc(-1 * var(--s-1));
+    padding: 0 var(--s-1);
+    font: var(--t-title);
+    font-size: calc(1.25rem * var(--text-scale));
+    line-height: 1.3;
+    color: inherit;
+    background: none;
+    border-color: transparent;
+  }
+  .filetitle:hover,
+  .filetitle:focus {
+    border-color: var(--field-edge);
   }
   /* The picker is as wide as the sheet it shows, so a long title is never cut. */
   .stitle select.rm {

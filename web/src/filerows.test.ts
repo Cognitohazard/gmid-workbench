@@ -229,3 +229,29 @@ it('says each quantity once in the line, and counts what it leaves out', () => {
   expect(itemLine(eight)).toMatchObject({ more: 3 });
   expect(itemLine(eight, true).more).toBe(0);
 });
+
+describe('a file that is wrong in one place', () => {
+  const file = example('five-transistor-ota');
+  const broken: Record<string, FileSheet> = Object.fromEntries(
+    Object.entries({
+      'a list with nothing in it': { params: [null] },
+      'a value without a name': { params: [{ value: 5 }] },
+      'ports that are not a list': { ports: 5 },
+      'a component without its nodes': { elements: [{ name: 'CL', kind: 'C', value: 'CL' }] },
+      'a component of no kind': {
+        elements: [
+          { name: 'CL', kind: null, between: ['out', 'gnd'], value: 'CL', testbench: true },
+        ],
+      },
+      'a label that is not a text': {
+        checks: [{ id: 'a', kind: 'critical', lhs: 'Av', op: '>=', rhs: 5, label: 5 }],
+      },
+    }).map(([what, wrong]) => [what, { ...file, ...wrong } as unknown as FileSheet]),
+  );
+
+  it.each(Object.keys(broken))('shows its other rows, and names %s', (what) => {
+    const rows = rowsOf(broken[what]);
+    expect(rows.groups.flatMap((g) => g.rows).length).toBe(5);
+    expect(rows.toCorrect.length).toBeGreaterThan(0);
+  });
+});

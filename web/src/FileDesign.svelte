@@ -7,6 +7,8 @@
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
+  import { GM_ID } from './dashboard';
+  import { describeBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import {
     idOf,
@@ -26,11 +28,14 @@
   let {
     host,
     rows,
+    devices,
     before,
     after,
   }: {
     host: FileHost;
     rows: FileRows;
+    /** The devices that have a table. */
+    devices: readonly DeviceOption[];
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
@@ -71,6 +76,22 @@
     ['V', 'voltage source'],
   ] as const;
 
+  /** The devices that a transistor can have. Without one, the calculation takes the active device or the
+   *  one device of its type. */
+  function deviceField(type: unknown, binding: string): PartField {
+    const loaded = devices.filter((d) => d.type === undefined || d.type === type);
+    const isLoaded = !binding || loaded.some((d) => d.binding === binding);
+    return {
+      key: 'device',
+      label: 'table',
+      value: binding,
+      options: [
+        ['', 'automatic'],
+        ...loaded.map((d) => [d.binding, d.label] as const),
+        ...(isLoaded ? [] : [[binding, `${describeBinding(binding)} (not loaded)`] as const]),
+      ],
+    };
+  }
   const transistorFields = (t: Partial<Record<string, unknown>>): PartField[] => [
     { key: 'name', label: 'name', value: String(t.name) },
     { key: 'type', label: 'type', value: String(t.type), options: TYPES },
@@ -80,6 +101,8 @@
       value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
       isNode: true,
     })),
+    // A second placement has the device of the first one.
+    ...('placed' in t ? [] : [deviceField(t.type, typeof t.device === 'string' ? t.device : '')]),
   ];
   const endsOf = (path: Path): readonly string[] =>
     (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];
@@ -102,8 +125,12 @@
 
   function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
     if (key === 'name') return make(sheetFile.rename(file, 'part', row.name, text));
-    const value = key === 'type' ? text : nodeOf(text);
-    return make(sheetFile.setKey(file, [...row.path, key], value));
+    if (key === 'device')
+      return make(sheetFile.setKey(file, [...row.path, key], text || undefined));
+    if (key !== 'type') return make(sheetFile.setKey(file, [...row.path, key], nodeOf(text)));
+    // A device of the other type can't stay.
+    const without = sheetFile.withEntry(file, [...row.path, 'device'], undefined);
+    return make(sheetFile.setKey(without, [...row.path, key], text));
   }
 
   function setElement(path: Path, name: string, key: string, text: string): string | undefined {
@@ -116,7 +143,7 @@
     return make(sheetFile.setKey(file, row.wordPath!, text || undefined));
   }
 
-  const addTransistor = ({ name, type, d, g, s, b }: Readonly<Record<string, string>>) =>
+  const addTransistor = ({ name, type, d, g, s, b, device }: Readonly<Record<string, string>>) =>
     make(
       sheetFile.add(file, 'transistors', {
         name,
@@ -125,6 +152,7 @@
         g: nodeOf(g),
         s: nodeOf(s),
         b: nodeOf(b),
+        ...(device ? { device } : {}),
       }),
     );
   const addComponent = ({ name, kind, 0: from, 1: to, place }: Readonly<Record<string, string>>) =>
@@ -214,10 +242,12 @@
           <QuantityPicker
             value={quantity}
             heading="What sets {row.name}, beside L"
+            hasCustom={false}
             options={optionsFor(row, quantity)}
             onPick={(to) => to !== quantity && host.pick(row.index, quantity, to)}
           />
-          {@render field(view)}
+          <!-- gm/ID reads as a plain number, as an analog designer says it. -->
+          {@render field(view, { hasUnit: quantity !== GM_ID })}
         </span>
       {/each}
       {#if !row.width && !row.setBy.length}<span class="tie">the circuit</span>{/if}
@@ -431,12 +461,12 @@
             {@render nameButton(id, escapeHtml(row.name), 'Rename')}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
+              {@const { number, text } = row.outside.field}
               <span class="value"
-                >{#if row.outside.field.text}{row.outside.field.text}
-                  {row.outside.field.unit}{:else}<FileValue
-                    what={voltage}
-                    value={undefined}
-                  />{/if}</span
+                ><FileValue
+                  what={voltage}
+                  value={text ? { html: escapeHtml(number ?? text) } : undefined}
+                /></span
               >
             {:else}
               <span class="value"
@@ -555,6 +585,9 @@
   .right {
     display: contents;
   }
+  .before {
+    margin-bottom: var(--s-3);
+  }
   section {
     container-type: inline-size;
     min-width: 0;
@@ -583,6 +616,7 @@
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    min-height: 1.25rem;
     margin: 0;
     padding-bottom: var(--s-1);
     font: var(--t-head);
