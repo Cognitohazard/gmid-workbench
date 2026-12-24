@@ -607,24 +607,18 @@ function linesOfFile(
     };
   };
 
-  /** The sheet of a block with the tables that the block gives its transistors. */
-  const withDevices = (b: FileBlock, doc: LinedSheet): LinedSheet => {
-    const { devices = {} } = b;
-    const given = Object.keys(devices).filter((name) => {
-      const line = doc.transistors.find((t) => t.name === name);
-      const place = keyOf(at(b), 'devices', name);
-      if (!line) report(place, `${at(b).says} has no transistor ${name}.`);
-      else if (line.placed !== undefined)
-        report(place, `${name} of ${at(b).says} has the table of ${line.placed}. Give it there.`);
-      return line?.placed === undefined;
-    });
-    if (!given.length) return doc;
-    const transistors = doc.transistors.map((t) => {
-      const name = t.placed ?? t.name;
-      return given.includes(name) ? { ...t, device: devices[name] } : t;
-    });
-    return { ...doc, transistors };
-  };
+  /** The sheet of a block with the tables that the block gives in it. Its entry takes the place of what a
+   *  block further in names. */
+  const withDevices = (b: FileBlock, doc: LinedSheet): LinedSheet =>
+    Object.entries(b.devices ?? {}).reduce((sheet, [way, device]) => {
+      const place = keyOf(at(b), 'devices', way);
+      const first = firstPlaced(sheet, way.split(PATH_SEP));
+      if (first?.join(PATH_SEP) === way) return onDevice(sheet, first, device);
+      const has = first && `has the table of ${first.join(PATH_SEP)}. Give it there.`;
+      const { says } = at(b);
+      report(place, has ? `${way} of ${says} ${has}` : `${says} has no transistor ${way}.`);
+      return sheet;
+    }, doc);
 
   /** The parts of a sheet that are not in its lines because their entries have a mistake. `held` has the
    *  entries that are there. The sheet around a block does not see its test bench. */
@@ -781,6 +775,41 @@ function fingerMessage({ of, why, loop = [] }: FingerFault, said: string): strin
         `Type a number, or read a choice or the finger width of another transistor.`
       );
   }
+}
+
+/** The path to a transistor or a block of a sheet, with the first placement of each part in place of a
+ *  second one. Undefined where the sheet has nothing there. */
+function firstPlaced(
+  { transistors, blocks }: LinedSheet,
+  [name, ...rest]: readonly string[],
+): string[] | undefined {
+  const parts = rest.length ? blocks : [...transistors, ...blocks];
+  const part = parts.find((p) => p.name === name);
+  const first = part?.placed ?? part?.name;
+  if (first === undefined || !rest.length) return first === undefined ? undefined : [first];
+  const doc = blocks.find((b) => b.name === first)?.doc;
+  const inside = doc && firstPlaced(doc, rest);
+  return inside && [first, ...inside];
+}
+
+/** The sheet with a table for the transistor or the block at a path of first placements. A transistor in
+ *  the block that names a table keeps it. */
+function onDevice(
+  sheet: LinedSheet,
+  [name, ...rest]: readonly string[],
+  device: string,
+): LinedSheet {
+  const { transistors, blocks } = sheet;
+  return {
+    ...sheet,
+    transistors: transistors.map((t) =>
+      !rest.length && (t.placed ?? t.name) === name ? { ...t, device } : t,
+    ),
+    blocks: blocks.map((b) => {
+      if (b.name !== name) return b;
+      return rest.length ? { ...b, doc: onDevice(b.doc!, rest, device) } : { ...b, device };
+    }),
+  };
 }
 
 /** The length and the width of each transistor in a block. The parent can read them, whatever the block

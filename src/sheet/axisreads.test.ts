@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { axisSpan, onSpan, typedAxisReads } from './axisreads';
+import { readSheet } from './file';
 import { sheet, REFS } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { resolveSheetRefs } from './resolve';
 import type { SheetDoc } from './types';
 
@@ -20,6 +22,44 @@ describe('typedAxisReads', () => {
       'L_ld@ldr:l',
       'L_tail@bias:l',
       'L_tail@tail:l',
+    ]);
+  });
+
+  it('names the device that each transistor is on', () => {
+    const line = (name: string, device?: string) => ({
+      ...{ name, type: 'n' as const, d: 'd', g: 'd', s: 'gnd', b: 'gnd', L: 'L', gm_id: 12 },
+      ...(device ? { device } : {}),
+    });
+    const inner = { formatVersion: 3 as const, title: 'two', ports: ['d'] };
+    const { lines } = readSheet({
+      ...inner,
+      params: [{ name: 'L', owner: 'choice', value: 5e-7, unit: 'm' }],
+      transistors: [line('M1', 'nch'), line('M2')],
+      blocks: [{ name: 'X1', ref: 'two', device: 'lvt', ports: { d: 'd' }, params: { L: 'L' } }],
+      sheets: [
+        {
+          name: 'two',
+          sheet: {
+            ...inner,
+            params: [{ name: 'L', owner: 'choice', value: 1e-6, unit: 'm' }],
+            transistors: [line('M1', 'hvt'), line('M2')],
+          },
+        },
+      ],
+    });
+    const deviceOf = (doc: LinedSheet) =>
+      typedAxisReads(doc).map((r) => [r.path.join('.'), r.param, r.device]);
+    const inBlock = [
+      ['X1.M1', 'L', 'hvt'],
+      ['X1.M2', 'L', 'lvt'],
+    ];
+    expect(deviceOf(lines!)).toEqual([...inBlock, ['M1', 'L', 'nch'], ['M2', 'L', undefined]]);
+    // One whose channel type leaves its device open reads no table.
+    const [M1, ...others] = lines!.transistors;
+    const channel = { polarity: 'n' as const, candidates: [] };
+    expect(deviceOf({ ...lines!, transistors: [{ ...M1, channel }, ...others] })).toEqual([
+      ...inBlock,
+      ['M2', 'L', undefined],
     ]);
   });
 

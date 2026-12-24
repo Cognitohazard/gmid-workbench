@@ -174,7 +174,7 @@ import { evaluateLines, loadedFingers, tableWarnings, whyUnmeasured } from '../s
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import { devicesOf, fingerProblem, tablesAsked } from '../sheet/devices';
 import { fingerChoices, fingerOf, withFingers } from '../sheet/fingers';
-import type { LinedSheet } from '../sheet/lines';
+import { asLines, type LinedSheet } from '../sheet/lines';
 
 // --- condition identity --------------------------------------------------------
 
@@ -1009,14 +1009,14 @@ const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
 /** The sheet as the engine evaluates it for `primaryDevice` (bindDeclaredPolarity, which every
  *  evaluation applies): its blocks bound or withheld by declared channel type, so a run
  *  preflights the devices it will size on. */
-function boundForRun(
-  doc: LinedSheet,
+export function boundForRun(
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   deviceOf: DeviceLookup,
 ): LinedSheet {
   const byPolarity = deviceOf.byPolarity;
   const first = primaryDevice.conditions[0];
-  const sheet = withFingers(doc);
+  const sheet = withFingers(asLines(doc));
   if (!byPolarity || !first) return sheet;
   const process = pdkOf(first);
   return bindDeclaredPolarity(sheet, channelOf(primaryDevice), {

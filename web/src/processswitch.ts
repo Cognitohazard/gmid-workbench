@@ -23,6 +23,7 @@
 import {
   PATH_SEP,
   UNIT_SPACE,
+  andList,
   axisSpan,
   deviceIdentityOf,
   deviceUidFrom,
@@ -39,11 +40,13 @@ import {
   type DeviceLookup,
   type DevicePolarity,
   type AnyTable,
-  type SheetDoc,
+  type sheetFile,
 } from '@gmid/mostab-core';
 import { bindingOfDevice, shownAt } from './families';
-import { devicesNamed, type PartPath } from './parts';
+import { devicesNamed, type KeptSheet, type PartOnDevice, type PartPath } from './parts';
 import { storedKey } from './storage';
+
+type LinedSheet = sheetFile.LinedSheet;
 
 /** A process on the bench: its grouping key (normalized) and its name as the tables spell it. */
 export interface Process {
@@ -112,20 +115,34 @@ export interface Slot {
   /** The sheet's title, for saying where it is. */
   readonly sheet: string;
   readonly path: PartPath;
+  readonly kind: PartOnDevice['kind'];
   readonly binding: string;
 }
 
-/** Every transistor and block of `doc` that names a device of its own. */
-export const slotsOf = (panelId: string, doc: SheetDoc): Slot[] =>
-  devicesNamed(doc).map(({ path, device }) => ({
+/** Every transistor and block of `sheet` that names a device of its own. */
+export const slotsOf = (panelId: string, sheet: KeptSheet): Slot[] =>
+  devicesNamed(sheet).map(({ path, kind, device }) => ({
     panelId,
-    sheet: doc.title,
+    sheet: sheet.title,
     path,
+    kind,
     binding: device,
   }));
 
+/** How many transistors and blocks the slots are, such as `2 transistors, 1 block`. */
+export const slotCount = (slots: readonly Slot[]): string =>
+  (['transistor', 'block'] as const)
+    .map((kind) => [slots.filter((s) => s.kind === kind).length, kind] as const)
+    .filter(([n]) => n)
+    .map(([n, kind]) => `${n} ${kind}${n === 1 ? '' : 's'}`)
+    .join(', ');
+
 /** The name of a slot in a sentence, such as `bias.ref`. */
 export const slotName = ({ path }: Slot): string => path.join(PATH_SEP);
+
+/** The slots that lose their table, such as `ref and out have no table`. */
+export const withoutTable = (slots: readonly Slot[]): string =>
+  `${andList(slots.map(slotName))} ${slots.length === 1 ? 'has' : 'have'} no table`;
 
 /** How one device of the process being left moves. */
 export interface Row {
@@ -353,7 +370,7 @@ export const asks = (p: Plan): boolean =>
 export function refusal(p: Plan): string | undefined {
   const r = p.rows.find((x) => x.active);
   if (!r || r.candidates.length) return undefined;
-  return `${p.to.label} holds no ${POLARITY_WORD[polarityOf(r.source)]}, so the active device ${r.source.device} has nothing to move to.`;
+  return `${p.to.label} has no ${POLARITY_WORD[polarityOf(r.source)]}, so the active device ${r.source.device} has nothing to move to.`;
 }
 
 /** The binding a block of `row` is given when it moves to `pick`: the picked device, or — with
@@ -398,16 +415,18 @@ const AXIS_WORD: Readonly<Record<string, string>> = { l: 'L', vgs: 'vgs', vds: '
  * Every typed param of the resolved sheet `doc` that a device reads as a table coordinate and
  * that lies outside that device's table, once per param. `tableFor` gives the table that a transistor
  * on a binding reads with its finger width (no binding for the active device); a device it cannot give
- * is not judged here. A length
- * given to the search is found on the tables, so it is not typed.
+ * is not judged here. A length given to the search is found on the tables, and one that is open has no
+ * value, so neither is typed.
  */
 export function outsideValues(
-  doc: SheetDoc,
+  doc: LinedSheet,
   tableFor: (binding: string | undefined, finger: number | undefined) => AnyTable | undefined,
 ): OutsideValue[] {
   const out: OutsideValue[] = [];
   const values = new Map(
-    (doc.params ?? []).flatMap((p) => (finds(p) ? [] : [[p.name, p.value] as const])),
+    (doc.params ?? []).flatMap((p) =>
+      finds(p) || !Number.isFinite(p.value) ? [] : [[p.name, p.value] as const],
+    ),
   );
   for (const r of typedAxisReads(doc)) {
     if (out.some((o) => o.param === r.param)) continue;

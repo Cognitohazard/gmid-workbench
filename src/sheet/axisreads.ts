@@ -49,21 +49,24 @@ export interface AxisRead {
 /**
  * Every typed param of `doc` that some device of its tree reads as a table coordinate, by name.
  * `doc` should be the tree with its references resolved (see resolveSheetRefs), so a library
- * block's own givens are followed; an unresolved reference is simply not entered.
+ * block's own givens are followed; an unresolved reference is simply not entered. A transistor whose
+ * channel type leaves its device open (bindDeclaredPolarity) reads no table, so it is left out.
  */
 export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
   const sheet = withFingers(asLines(doc));
   const tree = treeOf(sheet);
   const on = devicesOf(sheet);
-  return [...tree.levels.values()].flatMap((lv) =>
-    Object.keys(lv.line?.states ?? {}).flatMap((given) => {
+  return [...tree.levels.values()].flatMap((lv) => {
+    const chain = chainOf(lv);
+    if (chain.some((m) => m.channel)) return [];
+    const path = chain.map((m) => m.name);
+    const device = on.get(blockPath(lv.path))?.device;
+    const finger = fingerOf(lv.line);
+    return Object.keys(lv.line?.states ?? {}).flatMap((given) => {
       const axis = AXIS_OF_GIVEN[given];
       const by = axis && statedBy(tree, lv, given);
       const typed = by && !by.at.parent && by.at.params.find((p) => p.name === by.param);
       if (!typed || engineSolved(typed)) return [];
-      const device = on.get(blockPath(lv.path))?.device;
-      const path = chainOf(lv).map((m) => m.name);
-      const finger = fingerOf(lv.line);
       return [
         {
           param: typed.name,
@@ -73,8 +76,8 @@ export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
           axis,
         },
       ];
-    }),
-  );
+    });
+  });
 }
 
 /** A value that the designer typed and that lies outside the table of a transistor that reads it. */
