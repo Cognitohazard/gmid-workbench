@@ -75,6 +75,7 @@ import {
   prefixAt,
   statesWiring,
   wireAt,
+  type FlatCircuit,
   type FlatElement,
 } from './flat';
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
@@ -93,6 +94,8 @@ import {
   type Share,
   type Stated,
 } from './plan';
+import { strongestPairs } from './pairs';
+import { ranksOf } from './place';
 import { productOf } from './products';
 import { finest } from './ratios';
 import { hasRange, Relations } from './relations';
@@ -1049,7 +1052,7 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
   }
   const laws = b.opts.refused ? [] : currentLaws(flat);
   const all = { voltages, currents, lines, laws, ids, amounts, sym, wired, sources };
-  return shared ? withOneHalf({ ...all, ...openOf(b, shared, all) }, flat) : all;
+  return shared ? withOneHalf({ ...all, ...openOf(b, shared, all, flat) }, flat) : all;
 }
 
 /** What a sheet from a file leaves to the choice, with what it requires as statements beside the others. */
@@ -1057,6 +1060,7 @@ function openOf(
   b: Builder,
   shared: Relations,
   { voltages, currents, ids, sym }: Netlist,
+  flat: FlatCircuit,
 ): Pick<Netlist, 'voltages' | 'currents' | 'open'> {
   const equal: EqualStatement[] = [];
   const required = { voltages: [...voltages], currents: [...currents] };
@@ -1111,7 +1115,50 @@ function openOf(
   const read = new Set(shared.laws.flatMap((law) => law.reads));
   const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));
   const empty = nodes.filter((w) => shared.absent.has(`s:${w}`)).map(nodeId);
-  return { ...required, open: { finds, equal, searchOf, nodes, empty } };
+  const values = new Map(nodes.map((w) => [searchOf(w).id, nodeId(w)]));
+  const rankOf = placesIn(shared, flat, values);
+  return { ...required, open: { finds, equal, searchOf, nodes, empty, rankOf } };
+}
+
+/** What two unknowns of a sheet file, or two relations, are compared by: the place of the node or of the
+ *  part that they are about. `values` has the node of each value that a search gives one. */
+function placesIn(
+  { statements, open }: Relations,
+  flat: FlatCircuit,
+  values: ReadonlyMap<string, string>,
+): (id: string) => string {
+  const partOf = (id: string): string => (id.startsWith('d:') ? `d:${partsOf(id).path}` : id);
+  const ranks = ranksOf([
+    { says: 'ground', of: [nodeId(GROUND)] },
+    ...open.map(({ id, p }) => ({ says: hasRange(p) ? 'range' : 'find', of: [id] })),
+    ...flat.devices.flatMap(({ at, line, wires }) =>
+      wires.map(({ g, s, d, b }) => ({
+        says: `transistor ${line.polarity}`,
+        of: [`d:${at.path}`, ...[g, s, d, b].map(nodeId)],
+      })),
+    ),
+    ...flat.elements.map((e) => ({
+      says: e.element.kind,
+      of: [componentId(e), nodeId(e.from), nodeId(e.to)],
+    })),
+    ...statements.flatMap(({ id, reads, form, at }) => {
+      const says = `${at?.list} ${at?.key ?? ''}`;
+      const terms = form ? [...form].flatMap(([key, c]) => factorsOf(key).map((f) => [f, c])) : [];
+      const all = (terms.length ? terms : reads.map((x) => [x, ''])) as [string, unknown][];
+      return all.map(([x, c]) => ({
+        says: `${says} ${c} ${x.startsWith('d:') ? partsOf(x).name : ''}`,
+        of: [`s:${id}`, partOf(x)],
+      }));
+    }),
+  ]);
+  return (id) => {
+    const own = values.get(id) ?? id;
+    const { path, name } = partsOf(own);
+    const rank = ranks.get(own);
+    const place = rank ?? ranks.get(`d:${path}`);
+    if (place === undefined) return id;
+    return `${id[0]} ${String(place).padStart(6, '0')} ${rank === undefined ? name : ''}`;
+  };
 }
 
 /** The voltage that a form with one node, or with the difference of two, says: V(a) - V(b). */
@@ -1237,23 +1284,110 @@ function nodes(
     for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
 }
 
-/** The values of the sheet that move a quantity by themselves: through the voltage of a node, through the
- *  voltage across a resistor, or through the V_GS of a transistor that its nodes place. */
-function movedBy(b: Builder, netlist: Netlist, plan: NodePlan): (id: string) => Set<string> {
-  const ends = new Map<string, readonly string[]>();
-  for (const { a, b: other, through } of netlist.voltages)
-    if (through) ends.set(through, [a, other]);
-  const byNodes = new Set(b.relations.map((x) => x.id));
-  for (const [{ path }, { gate, source }] of netlist.wired)
-    if (byNodes.has(`g:${path}vgs`))
-      for (const q of ['id', 'id_w']) ends.set(`d:${path}${q}`, [gate, source]);
-  const formOf = (wire: string): Poly => plan.givers.get(wire)?.form ?? new Map();
-  return (id) => {
-    const nodes = id.startsWith('n:') ? [id.slice('n:'.length)] : (ends.get(id) ?? []);
-    const [x, y] = nodes.map(formOf);
-    const form = y ? add(x, y, -1) : (x ?? new Map());
-    return new Set([...form.keys()].flatMap(factorsOf).flatMap((f) => netlist.ids.get(f) ?? []));
+/** How much the V_DS or the V_SB of a transistor moves its current, against its V_GS: about one part in its
+ *  intrinsic gain. */
+const BY_VDS = 1 / 30;
+/** The least that a value moves a balance that reads it. */
+const LEAST = 1e-6;
+
+/** How much each value moves a quantity, from what gives the quantity. The V_GS of a transistor and a current
+ *  that is a copy of another one count fully, and a V_DS a little. Along a chain, the shares multiply. */
+function movedBy(
+  netlist: Netlist,
+  { givers }: NodePlan,
+  reads: ReadonlyMap<string, readonly string[]>,
+): (id: string) => ReadonlyMap<string, number> {
+  const formOf = (wire: string): Poly => givers.get(wire)?.form ?? new Map();
+  // Two nodes that move together do not move the voltage between them.
+  const inForm = (form: Poly): string[] =>
+    [...form.keys()].flatMap(factorsOf).flatMap((f) => netlist.ids.get(f) ?? []);
+  const behind = (id: string): readonly string[] => {
+    const read = reads.get(id) ?? [];
+    const nodes = read.filter((x) => x.startsWith('n:')).map((x) => formOf(x.slice('n:'.length)));
+    if (id.startsWith('n:')) return inForm(formOf(id.slice('n:'.length)));
+    if (nodes.length !== 2) return read;
+    return [...inForm(add(nodes[0], nodes[1], -1)), ...read.filter((x) => !x.startsWith('n:'))];
   };
+  return (id) => {
+    const moves = new Map([[id, 1]]);
+    for (const [by, share] of moves)
+      for (const x of behind(by)) {
+        const next = share * (/\.v[ds][sb]$/.test(x) ? BY_VDS : 1);
+        if (next <= (moves.get(x) ?? LEAST)) continue;
+        // A quantity that moves more than it did is followed again.
+        moves.delete(x);
+        moves.set(x, next);
+      }
+    return moves;
+  };
+}
+
+/** What the searches of a choice have to meet: each statement that gives nothing, with what it reads. */
+interface ToMeet {
+  /** The values of the sheet that stand for what is searched for. */
+  readonly values: readonly string[];
+  /** Those of them that don't wait for the designer. */
+  readonly open: readonly string[];
+  readonly said: Map<string, Equality>;
+  readonly relations: readonly { readonly id: string; readonly reads: readonly string[] }[];
+}
+
+/** What the searches of a choice have to meet, where `more` adds to what the choice leaves over. `readsOf`
+ *  gives what a quantity is calculated from. */
+function toMeet(
+  { open: left }: Netlist,
+  plan: NodePlan,
+  more: readonly Equality[],
+  readsOf: (id: string) => readonly string[] | undefined,
+): ToMeet {
+  const { searchOf, empty, rankOf } = left!;
+  const { searched } = plan;
+  const values = searched.map((id) =>
+    id.startsWith('n:') ? searchOf(id.slice('n:'.length)).id : id,
+  );
+  const open = values.filter((_, i) => !empty.includes(searched[i]));
+  const behind = (ids: Iterable<string>): Set<string> =>
+    reach(ids, (v) => readsOf(v)?.filter((u) => u !== v));
+  const openIn = (ids: Iterable<string>): Set<string> => {
+    const reached = behind(ids);
+    return new Set(open.filter((id) => reached.has(id)));
+  };
+  const all = [...plan.unmet, ...more];
+  const others = all.filter((x) => !x.ratio);
+  const ratios = finest(
+    all.flatMap((x) => x.ratio ?? []),
+    (f) => openIn(plan.sums.termsOf(productOf([f]))),
+    others.map(({ binds }) => openIn(Object.values(binds))),
+    rankOf,
+  );
+  const unmet = [
+    ...all.filter((x) => !x.ratio || ratios.includes(x.ratio)),
+    ...ratios.flatMap((r) => (all.some((x) => x.ratio === r) ? [] : [isOne(r, plan.sums)])),
+  ];
+  const said = new Map(unmet.map((x, i) => [`${i}`, x]));
+  const relations = [...said].map(([id, { binds }]) => ({
+    id,
+    reads: [...behind(Object.values(binds))],
+  }));
+  return { values, open, said, relations };
+}
+
+/** How many values have to be searched for together in the largest group of a choice. */
+function largestGroup(
+  netlist: Netlist,
+  { plan, known }: Chosen,
+  relations: readonly StructureRelation[],
+): number {
+  const byId = new Map(relations.map((x) => [x.id, x.reads]));
+  const { open, relations: said } = toMeet(netlist, plan, [], (id) => {
+    const how = id.startsWith('n:')
+      ? plan.givers.get(id.slice('n:'.length))
+      : plan.currents.get(id);
+    const given = how ?? plan.shares.get(id);
+    return given ? Object.values(given.binds) : byId.get(known.by(id) ?? '');
+  });
+  const { components } = decomposeGraph({ unknowns: open, relations: said });
+  return Math.max(0, ...components.map((x) => x.length));
 }
 
 /**
@@ -1264,54 +1398,32 @@ function movedBy(b: Builder, netlist: Netlist, plan: NodePlan): (id: string) => 
  * or a value that no statement is left for has no number, and the count of the statements names it.
  */
 function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
-  const { searchOf, empty } = netlist.open!;
-  const { searched } = plan;
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
-  const readsOf = (ids: Iterable<string>): Set<string> =>
-    reach(ids, (v) => reads.get(v)?.filter((u) => u !== v));
-  const values = searched.map((id) =>
-    id.startsWith('n:') ? searchOf(id.slice('n:'.length)).id : id,
-  );
-  const open = values.filter((_, i) => !empty.includes(searched[i]));
-  const openIn = (ids: Iterable<string>): Set<string> => {
-    const reached = readsOf(ids);
-    return new Set(open.filter((id) => reached.has(id)));
-  };
-  const all = [...plan.unmet, ...b.unmet];
-  const others = all.filter((x) => !x.ratio);
-  const ratios = finest(
-    all.flatMap((x) => x.ratio ?? []),
-    (f) => openIn(plan.sums.termsOf(productOf([f]))),
-    others.map(({ binds }) => openIn(Object.values(binds))),
-  );
-  const unmet = [
-    ...all.filter((x) => !x.ratio || ratios.includes(x.ratio)),
-    ...ratios.flatMap((r) => (all.some((x) => x.ratio === r) ? [] : [isOne(r, plan.sums)])),
-  ];
-  const said = new Map(unmet.map((x, i) => [`${i}`, x]));
-  const relations = [...said].map(([id, { binds }]) => ({
-    id,
-    reads: [...readsOf(Object.values(binds))],
-  }));
-  // A current that is a copy of another one moves with the nodes of that one, not with its own.
-  const basisOf = (ids: readonly string[]): string[] =>
-    [...reach(ids, (v) => Object.values(plan.currents.get(v)?.binds ?? {}))].filter(
-      (v) => !plan.currents.has(v),
-    );
-  const moves = movedBy(b, netlist, plan);
-  const direct = [...said].map(([id, { binds }]) => {
-    const by = basisOf(Object.values(binds)).map(moves);
-    return { id, reads: open.filter((v) => by.some((x) => x.has(v))) };
+  const { values, open, said, relations } = toMeet(netlist, plan, b.unmet, (id) => reads.get(id));
+  const movesOf = movedBy(netlist, plan, reads);
+  const pairs = relations.flatMap(({ id, reads }) => {
+    const by = Object.values(said.get(id)!.binds).map(movesOf);
+    return open.flatMap((value) => {
+      if (!reads.includes(value)) return [];
+      const sum = by.reduce((all, x) => all + (x.get(value) ?? 0), 0);
+      return [{ balance: id, value, moves: Math.max(sum / by.length, LEAST) }];
+    });
   });
-  const first = decomposeGraph({ unknowns: open, relations: direct }).matching;
-  const own = new Map([...first].map(([v, id]) => [id, v]));
-  const { matching, over } = decomposeGraph({ unknowns: open, relations }, own);
+  const { matching, over } = decomposeGraph({ unknowns: open, relations }, strongestPairs(pairs));
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
   for (const id of over) said.delete(id);
-  for (const id of values) {
+  // A balance is met with the values that move it most found before. So the search for the voltage at the
+  // sources of a pair comes before the one for the voltage of its load.
+  const before = new Map(
+    [...matching].map(([value, id]) => [
+      value,
+      pairs.flatMap((x) => (x.balance === id && x.moves > 2 * BY_VDS ? [x.value] : [])),
+    ]),
+  );
+  for (const id of tarjan(values, before).flat()) {
     const { path, name } = partsOf(id);
     const how = said.get(matching.get(id) ?? '');
     const isNode = nodeOfName(name) !== undefined;
@@ -1363,7 +1475,7 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   });
   const written = [...b.relations, ...tables, ...sources, ...copies];
   // The first relation that can give a value of a sheet file gives it, whatever the order of the file is.
-  const relations = netlist.open ? inOrder(written, ({ id }) => id) : written;
+  const relations = netlist.open ? inOrder(written, ({ id }) => netlist.open!.rankOf(id)) : written;
   const given = new Set(relations.map((x) => x.determines));
   const chosen = new Set([
     ...netlist.currents.map((s) => s.id),
@@ -1373,7 +1485,8 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   const read = (src: string, at: Level, post: boolean): Bound => b.bound(at, src, post);
   const knownWith = (open: ReadonlySet<string>): Known => {
     const known = new Follows(relations);
-    for (const { id, kind, solved } of inOrder([...b.unknowns.values()], ({ id }) => id))
+    const rankOf = netlist.open?.rankOf ?? ((id: string): string => id);
+    for (const { id, kind, solved } of inOrder([...b.unknowns.values()], ({ id }) => rankOf(id)))
       if (
         (solved && !open.has(id)) ||
         !(solved || given.has(id) || chosen.has(id) || kind === 'node' || kind === 'component')
@@ -1384,9 +1497,17 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   const { open } = netlist;
   if (open) {
     const none = new Set<string>();
-    const chosen = chooseWithSearches({ ...netlist, shares: [], open }, read, () =>
-      knownWith(none),
+    // Of two ways to give the currents, the better one searches for fewer values together.
+    const ways = [true, false].map((isWidthFirst) =>
+      chooseWithSearches(
+        { ...netlist, shares: [], open },
+        read,
+        () => knownWith(none),
+        isWidthFirst,
+      ),
     );
+    const [first, second] = ways.map((x) => largestGroup(netlist, x, relations));
+    const chosen = ways[second < first ? 1 : 0];
     return { ...chosen, plan: withHalves(chosen.plan, same) };
   }
   const conditions = sumsOf(b, netlist);

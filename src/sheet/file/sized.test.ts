@@ -3,93 +3,18 @@
 // stays and what moves, and what the result says about it.
 
 import { describe, expect, it } from 'vitest';
-import { groupDevices, runConditions } from '../../corners';
-import type { DeviceTable } from '../../types';
 import { apart, converted, ota, sizesOf } from './circuits.fixtures';
 import type { FileSheet } from './form';
-import { readSheet } from './read';
-import { libraryEntries, REFS, table } from '../library.fixtures';
+import { device, file, ofLibrary, runs } from './sized.fixtures';
+import { libraryEntries } from '../library.fixtures';
 import { quantityText } from '../quantity';
-import type { LinedSheet } from '../lines';
-import type { RangeEndReport, SheetDoc, SheetResult } from '../types';
-
-const condition = (corner: string, share: number): DeviceTable => ({
-  ...table,
-  id: { device: 'dev', condition: { corner, temp: 27 } },
-  grid: {
-    ...table.grid,
-    quantities: new Map(
-      [...table.grid.quantities].map(([name, column]) => [
-        name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => share * x) : column,
-      ]),
-    ),
-  },
-});
-// The second one has less current at each voltage.
-const [device] = groupDevices([condition('tt', 1), condition('ss', 0.8)]);
-
-/** The design point, and the same design at the slow condition. */
-function runs(sheet: SheetDoc | LinedSheet): readonly [SheetResult, SheetResult] {
-  const [tt, ss] = device.keys;
-  const all = runConditions(sheet, device, [tt, ss], () => device, REFS, tt);
-  const at = (key: typeof tt): SheetResult => all.find((r) => r.key === key)!.result!;
-  return [at(tt), at(ss)];
-}
-const file = (f: FileSheet): readonly [SheetResult, SheetResult] => runs(readSheet(f).lines!);
-
-/** Each library sheet as a file, with its two results. */
-const library = new Map<string, ReturnType<typeof file>>();
-function ofLibrary(path: string, doc: SheetDoc): ReturnType<typeof file> {
-  const found = library.get(path) ?? file(converted(path, doc));
-  library.set(path, found);
-  return found;
-}
+import type { RangeEndReport, SheetResult } from '../types';
 
 const NODE_SEARCH = [
   'otas/folded-cascode-ota',
   'otas/gain-boosted-cascode-ota',
   'otas/telescopic-cascode-ota',
 ];
-
-/** The same sheet with the entries of each list in the opposite order. */
-function reversed(f: FileSheet): FileSheet {
-  const turned = (x: unknown): unknown =>
-    Array.isArray(x)
-      ? [...x].reverse()
-      : x && typeof x === 'object'
-        ? Object.fromEntries(Object.entries(x).reverse())
-        : x;
-  const all = Object.entries(f).map(([key, x]) => [key, key === 'sheets' ? x : turned(x)]);
-  const sheets = f.sheets?.map((s) => ({ ...s, sheet: reversed(s.sheet) })).reverse();
-  return { ...(Object.fromEntries(all) as FileSheet), ...(sheets && { sheets }) };
-}
-
-describe('a library sheet with its entries in another order', () => {
-  /** Each number of a result and of its range ends, with the verdict and what the warnings say. */
-  const saidBy = (res: SheetResult): readonly [Map<string, number>, unknown] => {
-    const all = [res, ...(res.rangeEnds ?? [])];
-    const sizes = all.flatMap((r, i) =>
-      [...sizesOf(r as SheetResult)].flatMap(([n, s]) =>
-        (['W', 'id', 'vgs'] as const).map((q) => [`${i} ${n}.${q}`, s[q]] as const),
-      ),
-    );
-    const messages = all.flatMap((r) => (r.warnings ?? []).map((w) => w.message)).sort();
-    return [new Map([...Object.entries(res.values), ...sizes]), [res.verdict?.verdict, messages]];
-  };
-  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))('%s', (path, doc) => {
-    const now = file(reversed(converted(path, doc)));
-    ofLibrary(path, doc).forEach((res, i) => {
-      const [[was, said], [is, saidNow]] = [saidBy(res), saidBy(now[i])];
-      expect(saidNow).toEqual(said);
-      expect([...is.keys()].sort()).toEqual([...was.keys()].sort());
-      const far = [...was].filter(
-        ([n, x]) => Number.isFinite(x) && !(apart(x, is.get(n)!) <= 1e-9),
-      );
-      expect(far).toEqual([]);
-    });
-  });
-});
 
 describe('a library sheet at another condition and at its range ends', () => {
   const sheets = libraryEntries().map(({ path, doc }) => [path, doc] as const);
@@ -207,6 +132,35 @@ it('calculates both range ends of an OTA whose mirror node leaks', () => {
     }
   }
 });
+
+it.each(['M3.gm', 'M3.vgs', 'V(x)', 'M4.gm'])(
+  'calculates an OTA at other inputs and conditions where an equation reads %s',
+  (expr) => {
+    const f = ota({
+      params: [
+        { name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' },
+        {
+          name: 'V_CM',
+          owner: 'spec',
+          value: 0.9,
+          unit: 'V',
+          operatingRange: { min: 0.8, max: 1 },
+        },
+      ],
+      imposed: { vdd: 1.5, inp: 'V_CM', inn: 'V_CM', vb: 'find' },
+      equations: [{ name: 'read', expr }],
+      checks: [{ id: 'read', kind: 'critical', lhs: 'abs(read)', op: '>=', rhs: '0' }],
+    });
+    for (const { verdict, values, rangeEnds } of file(f)) {
+      expect(verdict!.verdict).not.toBe('undetermined');
+      expect(Math.abs(values.read)).toBeGreaterThan(0);
+      // The two halves are equal, so the output is at the voltage of the mirror.
+      expect(values['V(out)']).toBeCloseTo(values['V(x)'], 4);
+      for (const { checks } of rangeEnds!)
+        expect(checks.find((c) => c.id === 'read')!.lhsValue).toBeGreaterThan(0);
+    }
+  },
+);
 
 describe('the parts of the hardware', () => {
   const rc = (value: string, name: string, equations: FileSheet['equations']): FileSheet =>

@@ -309,13 +309,14 @@ describe('an amplifier with a fixed width for each transistor', () => {
 
   it.each([
     ['otas/current-mirror-ota', [['V(nmir)', 'V(tail)'], ['V(out)']]],
-    ['otas/five-transistor-ota', [['V(tail)', 'V(out)']]],
+    ['otas/five-transistor-ota', [['V(out)', 'V(tail)']]],
   ])('has the voltages of the design, with few searches at a time: %s', (path, sets) => {
     const [file, was] = withSizes(path);
     const is = calculated(file).values;
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
       expect(apart(was[n], is[n]), n).toBeLessThan(1e-3);
-    expect(searchSets(treeOf(readSheet(file).lines!).graph)).toEqual(sets);
+    const { graph } = treeOf(readSheet(file).lines!);
+    expect(searchSets(graph).map((set) => [...set].sort())).toEqual(sets);
   });
 
   it('searches the voltage of a node with the balance of the currents there', () => {
@@ -390,12 +391,20 @@ describe('a circuit whose currents follow from one another', () => {
   });
 
   it('names a node whose currents do not balance, before any requirement that fails there', () => {
-    const { lines } = readSheet(ota({ params: [], ...telescopic }));
+    const stage = {
+      ports: ['vdd', 'in', 'vbp'],
+      imposed: { vdd: 1.5, in: 0.6, vbp: 0.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6 },
+        { ...wired('M2', 'p', 'out vbp vdd vdd'), L, W: 1e-6 },
+      ] as FileTransistor[],
+    };
+    const { lines } = readSheet(ota({ params: [], ...stage }));
     // A value that a script gives to a node voltage takes the node off its balance.
     const { items } = evaluateLines(lines!, table, undefined, {
       settings,
       rangePoint: 'none',
-      imposed: { 'V(d)': 1.5 },
+      imposed: { 'V(out)': 0.1 },
     });
     const solution = items!.filter((i) => !isImposed(i));
     expect(solution.filter((i) => i.status === 'failed' && i.cause.kind === 'fails')).not.toEqual(
@@ -404,11 +413,11 @@ describe('a circuit whose currents follow from one another', () => {
     const verdict = verdictOf(solution);
     expect(verdict.verdict).toBe('undetermined');
     expect(verdictReason(verdict, items).map(lineText)).toEqual([
-      'The currents of transistor M6 and transistor M8 do not balance at node d, so these values are ' +
+      'The currents of transistor M1 and transistor M2 do not balance at node out, so these values are ' +
         'not a solution of the circuit.',
     ]);
     expect(verdictText(verdict).map(lineText)).toEqual([
-      'The verdict is undetermined, because the currents at node d do not balance.',
+      'The verdict is undetermined, because the currents at node out do not balance.',
     ]);
   });
 

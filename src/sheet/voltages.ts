@@ -67,15 +67,24 @@ export interface VoltageStatement {
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 
-/** The two nodes of a statement in the order of their names. */
-const pairOf = ({ a, b }: VoltageStatement): [string, string] => (cmp(a, b) <= 0 ? [a, b] : [b, a]);
+/** An order of statements that does not follow the order of the file: by their two nodes, and then by
+ *  what states them. `rankOf` gives what a node and a part are compared by, which is else their name. */
+export const statementOrder =
+  (rankOf?: (id: string) => string) =>
+  (x: VoltageStatement, y: VoltageStatement): number => {
+    const [[xa, xb], [ya, yb]] = [x, y].map(({ a, b }) =>
+      [a, b].map((w) => (rankOf ? rankOf(nodeId(w)) : w)).sort(cmp),
+    );
+    const [xp, yp] = [x, y].map(({ terminal, through }) => {
+      const id = terminal ? `d:${terminal.path}` : through;
+      return rankOf && id ? rankOf(id) : '';
+    });
+    const byNodes = cmp(xa, ya) || cmp(xb, yb) || x.kind - y.kind;
+    return byNodes || cmp(xp, yp) || cmp(x.inst, y.inst) || cmp(x.tie, y.tie);
+  };
 
-/** An order of statements that does not follow the order of the file. */
-export function byStatement(x: VoltageStatement, y: VoltageStatement): number {
-  const [xa, xb] = pairOf(x);
-  const [ya, yb] = pairOf(y);
-  return cmp(xa, ya) || cmp(xb, yb) || x.kind - y.kind || cmp(x.inst, y.inst) || cmp(x.tie, y.tie);
-}
+/** The order of statements by the names of what they are about. */
+export const byStatement = statementOrder();
 
 /** The term of a form that stands for the current of a component. */
 export const currentTerm = (label: string): string => `I(${label})`;
