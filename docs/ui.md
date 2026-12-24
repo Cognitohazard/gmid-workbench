@@ -1324,7 +1324,8 @@ number.
 - Sources and loads holds the sources, capacitors and resistors that only one side has. They do not
   count, because they are often in the testbench. A resistor or capacitor of the netlist counts when
   the sheet states such parts of its own. A source inside the subcircuit always counts.
-- Lines not read, Names without a value and Notes hold what the reader says about the file.
+- Lines not read, Names without a value and Notes hold what the reader says about the file. Notes also
+  names each part that the comparison leaves out because it does nothing, such as one with zero copies.
 - Your answers holds what you said about the models and the device types.
 
 When too much differs, each entry would be a guess. This is so when more than a quarter of the

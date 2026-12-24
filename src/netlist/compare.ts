@@ -6,7 +6,8 @@
 // reader returns. The steps are:
 //
 //  1. Prepare both sides. The two nodes of a 0 V source become one, because schematics draw current
-//     probes that way, and parts in parallel become one part.
+//     probes that way. A part of the netlist that does nothing is left out (connected.ts), and parts
+//     in parallel become one part.
 //  2. Match the transistors by type and connections (match.ts).
 //  3. Find the resistors, capacitors and sources of the sheet at the nodes where the transistors put
 //     them.
@@ -24,9 +25,10 @@ import { unwiredDevices } from '../sheet/nodes';
 import type { LinedSheet } from '../sheet/lines';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
 import { amount, known, over, parallel, same, sum, times, type Amount } from './amount';
+import { connectedParts, onOneNode } from './connected';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
-import { isProbe, probesJoined } from './probes';
-import type { SpiceCircuit, Statement } from './types';
+import { probesJoined } from './probes';
+import type { CircuitRemark, SpiceCircuit, Statement } from './types';
 
 /** A size or a value. Without a number it is known by its text only, and two equal texts are equal. */
 export interface Size {
@@ -183,6 +185,8 @@ export interface Comparison {
     readonly netlist: readonly ComparedComponent[];
   };
   readonly nodes: readonly ComparedNode[];
+  /** The parts of the netlist that are left out or read in another way, in the order of the file. */
+  readonly notes: readonly CircuitRemark[];
   /** The transistors that were found, by id. */
   readonly pairs: readonly {
     readonly sheet: string;
@@ -312,8 +316,9 @@ export const blocksOfComponent = (name: string): { blocks: string[]; name: strin
   return { name: blocks.pop()!, blocks };
 };
 
+/** The circuit of the sheet, without the parts that do nothing, and with parallel parts joined. */
 function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']>): Side {
-  const devices = net.devices.flatMap((d): Device[] =>
+  const placed = net.devices.flatMap((d): Device[] =>
     d.placements.map((p, i) => ({
       names: [d.placements.length > 1 ? `${d.path} (${i + 1})` : d.path],
       polarity: d.polarity,
@@ -325,6 +330,7 @@ function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']
       lines: [],
     })),
   );
+  const devices = placed.filter(({ nodes: { d, g, s } }) => !onOneNode([d, g, s]));
   const component = (e: NetlistElement): Component => ({
     names: [e.name],
     kind: e.kind,
@@ -334,18 +340,22 @@ function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']
   });
   return {
     devices: joinDevices(devices, (d) => deviceOfName(d.names[0])),
-    components: joinComponents(net.elements.map(component)),
+    components: joinComponents(net.elements.filter((e) => !onOneNode(e.between)).map(component)),
   };
 }
 
-/** The netlist with the two nodes of every current probe as one, and with parallel parts joined.
- *  `placed` has its transistors before they are joined. */
+/** The netlist with the two nodes of every current probe as one, without the parts that do nothing, and
+ *  with parallel parts joined. `placed` has its transistors before they are joined. */
 function netlistSide(
   circuit: SpiceCircuit,
-): Side & { placed: Device[]; nodes: ComparedNode[]; keyOf: KeyOf } {
+): Side & Pick<Comparison, 'nodes' | 'notes'> & { placed: Device[]; keyOf: KeyOf } {
   const { keyOf, rank } = probesJoined(circuit);
   const line = (p: Statement): Statement[] => [{ line: p.line, text: p.text }];
-  const devices = circuit.transistors.flatMap((t): Device[] => {
+  const notes: CircuitRemark[] = [];
+  const parts = connectedParts(circuit, keyOf, (p, reason) => {
+    notes.push({ line: p.line, text: p.text, reason });
+  });
+  const devices = parts.transistors.flatMap((t): Device[] => {
     if (!t.polarity) return [];
     const copies = amount(t.copies);
     const fingers = amount(t.fingers);
@@ -353,12 +363,7 @@ function netlistSide(
       {
         names: [t.name],
         polarity: t.polarity,
-        nodes: {
-          d: keyOf(t.nodes.d),
-          g: keyOf(t.nodes.g),
-          s: keyOf(t.nodes.s),
-          b: keyOf(t.nodes.b),
-        },
+        nodes: t.nodes,
         W: times(amount(t.W), copies),
         L: amount(t.L),
         model: t.model,
@@ -368,28 +373,26 @@ function netlistSide(
     ];
   });
   const components = [
-    ...circuit.elements
-      .filter((e) => !isProbe(e))
-      .map((e): Component => {
-        const v = amount(e.value);
-        const copies = amount(e.copies);
-        return {
-          names: [e.name],
-          kind: e.kind,
-          nodes: e.between.map(keyOf),
-          value:
-            e.kind === 'R' || e.kind === 'L'
-              ? over(v, copies)
-              : e.kind === 'V'
-                ? v
-                : times(v, copies),
-          lines: line(e),
-        };
-      }),
-    ...circuit.others.map((o): Component => ({
+    ...parts.elements.map((e): Component => {
+      const v = amount(e.value);
+      const copies = amount(e.copies);
+      return {
+        names: [e.name],
+        kind: e.kind,
+        nodes: e.between,
+        value:
+          e.kind === 'R' || e.kind === 'L'
+            ? over(v, copies)
+            : e.kind === 'V'
+              ? v
+              : times(v, copies),
+        lines: line(e),
+      };
+    }),
+    ...parts.others.map((o): Component => ({
       names: [o.name],
       kind: o.kind,
-      nodes: o.nodes.map(keyOf),
+      nodes: o.nodes,
       lines: line(o),
     })),
   ];
@@ -404,6 +407,7 @@ function netlistSide(
         .map((n) => n.name)
         .join(', '),
     })),
+    notes: notes.sort((a, b) => a.line - b.line),
     keyOf,
   };
 }
@@ -1080,6 +1084,7 @@ export function compareNetlist(
       netlist: netlist.components.map(component),
     },
     nodes: whole.nodes,
+    notes: whole.notes,
   };
   const chosenSheet = new Set(fixed.map(([a]) => a));
   const pairOf = (i: number, j: number): Comparison['pairs'][number] => ({

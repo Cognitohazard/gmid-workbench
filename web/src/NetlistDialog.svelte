@@ -307,7 +307,10 @@
                 : 'from the circuit';
   /** The note on the names without a value, and the other notes. */
   const unknown = $derived(read?.notes.find((n) => n.missing));
-  const notes = $derived(read?.notes.filter((n) => !n.missing) ?? []);
+  const notes = $derived([
+    ...(read?.notes.filter((n) => !n.missing) ?? []),
+    ...(result?.notes ?? []),
+  ]);
   /** The other files that the netlist reads, without the libraries of the process: a name without a
    *  value is often set in one of them. */
   const otherFiles = $derived([
