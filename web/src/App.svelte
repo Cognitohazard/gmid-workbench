@@ -399,7 +399,7 @@
     // What a composed child's device menu offers: one entry per DEVICE, because a child is bound
     // to a logical device and projected to whichever condition the run fixed.
     options: deviceOptions(devices),
-    revision: [deviceRevision(devices), ...unread].join('|'),
+    revision: [primaryDevice?.deviceUid, deviceRevision(devices), ...unread].join('|'),
     designate,
     // One corner selection for every sheet on the bench, stored with the layout.
     corners: dashboard?.corners ?? DEFAULT_CORNERS,

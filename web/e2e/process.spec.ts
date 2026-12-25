@@ -8,6 +8,7 @@ import {
   pickSheet,
   addSheet,
   selectTable,
+  setPickerBound,
 } from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under
@@ -108,6 +109,41 @@ test('one device of each polarity: the switch maps by polarity and switches back
   await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
   for (const name of ['ldr', 'ld'])
     await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_a');
+});
+
+test('a sheet that names no device follows the active device each time that it changes', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, 'proc-a-nmos', 'proc-b-nmos');
+  await addSheet(page);
+  const sized = page.locator('.grid .panel').last().locator('[data-sized]').first();
+  // demo_b carries half the current, so the same current takes twice the width there.
+  const width = { demo_a: 'W 1.085\u00a0µm', demo_b: 'W 2.17\u00a0µm' };
+  await expect(sized).toContainText(width.demo_a);
+  for (const name of ['demo_b', 'demo_a', 'demo_b'] as const) {
+    await process(page, name).click();
+    await expect(process(page, name)).toHaveAttribute('aria-pressed', 'true');
+    await expect(sized).toContainText(width[name]);
+  }
+});
+
+test('the results of the Picker say so when the active device has changed', async ({ page }) => {
+  // The first sheet is searched on the page and needs about 5 s here.
+  test.setTimeout(120_000);
+  await page.goto('/');
+  await load(page, 'proc-a-nmos', 'proc-b-nmos');
+  await page.locator('[data-view="picker"]').click();
+  const pk = page.locator('aside.picker');
+  await setPickerBound(page, 'evalBudget', '1');
+  await pk.locator('.pbtn').click();
+  await expect(pk.locator('tr.row').first()).toBeVisible({ timeout: 60_000 });
+  await pk.locator('.pbtn').click(); // stop
+  await expect(pk.locator('[data-progress]')).toContainText('stopped');
+  await expect(pk.locator('[data-stale]')).toHaveCount(0);
+
+  await process(page, 'demo_b').click();
+  await expect(pk.locator('[data-stale]')).toContainText('the devices have changed');
 });
 
 test('several candidates: asked once, remembered, listed in Settings and deletable', async ({
