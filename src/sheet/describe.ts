@@ -85,15 +85,8 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import {
-  endEntryNotWellFormed,
-  holdWaitsOn,
-  isFingerProblem,
-  isWithinTableError,
-  pointerTo,
-  rootsFirst,
-  verdictOf,
-} from './states';
+import { holdWaitsOn, isFingerProblem, isWithinTableError, pointerTo, rootsFirst } from './states';
+import { endEntryNotWellFormed, verdictOf } from './verdict';
 import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';

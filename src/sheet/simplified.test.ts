@@ -39,7 +39,8 @@ import {
 import { resolvedSheet } from './resolve';
 import { runVerdict } from './items';
 import { linesOf } from './lines';
-import { noSolutionCause, OPEN_RULINGS, withSimplifiedProof } from './states';
+import { noSolutionCause, OPEN_RULINGS } from './states';
+import { withSimplifiedProof } from './verdict';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
 

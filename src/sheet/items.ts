@@ -94,12 +94,6 @@ import {
   isImposed,
   isOutsideRange,
   pointerTo,
-  endEntryNotWellFormed,
-  atPoint,
-  sizedVerdictOf,
-  sheetVerdictOf,
-  verdictOf,
-  withSimplifiedProof,
   type AtEnd,
   type Attributes,
   type RunPoint,
@@ -119,6 +113,14 @@ import {
   type UnevaluableAt,
   type WithheldOn,
 } from './states';
+import {
+  endEntryNotWellFormed,
+  atPoint,
+  sizedVerdictOf,
+  sheetVerdictOf,
+  verdictOf,
+  withSimplifiedProof,
+} from './verdict';
 
 /** What a list of items is about: a sheet, or a transistor. */
 type At = LinedSheet | TransistorLine;

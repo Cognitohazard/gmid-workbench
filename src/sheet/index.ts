@@ -165,6 +165,7 @@ export {
   type SheetRefIndex,
 } from './resolve';
 export * from './states';
+export * from './verdict';
 export * from './describe';
 export * from './sensitivity';
 export * from './properties';

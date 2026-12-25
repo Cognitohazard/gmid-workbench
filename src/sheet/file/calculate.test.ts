@@ -23,7 +23,8 @@ import { runTrial as runSheet } from '../trial.fixtures';
 import { olderLdo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';
-import { isImposed, verdictOf, type Item } from '../states';
+import { isImposed, type Item } from '../states';
+import { verdictOf } from '../verdict';
 import { treeOf } from '../structure';
 import type { SheetResult } from '../types';
 import {

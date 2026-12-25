@@ -151,22 +151,19 @@ import {
   type RangePoint,
 } from '../sheet/types';
 import {
-  atPoint,
   hasDesign,
   isWithinTableError,
-  sheetVerdictOf,
   stopOf,
-  worstOf,
   incompleteOn,
   isComplete,
   marginReadable,
   type Item,
   type ItemRef,
   type MissedRequirement,
-  type PointChecked,
   type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
+import { atPoint, sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
