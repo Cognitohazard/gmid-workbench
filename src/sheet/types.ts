@@ -2412,9 +2412,10 @@ export type NoSolutionWhy = 'no-crossing' | 'step' | 'undetermined';
  *    channels join it to (see SolveRange) — the physical range. Where the author states `min`/`max`
  *    they are searched first, where they lie inside it, and with no crossing there the search goes
  *    on over the rest of it; where the author states none, it is the whole search;
- *  - `table`: for a param that states no range and is a device's length, the lengths the tables
- *    it is read on hold — from the shortest, the process's own minimum, to the longest, which is
- *    only as far as the data reaches;
+ *  - `table`: for a param that states no range and is a device's length or its gm/ID, the values
+ *    that the tables it is read on hold. The shortest length is the process's own minimum, and every
+ *    other end is only as far as the data reaches. A voltage that no node limits, such as a supply,
+ *    runs from 0 V to the largest V_DS that a table of the circuit holds;
  *  - `author`: the author's `min`/`max` alone — the param is not a wire's level, or no range could
  *    be read from the wiring (`SolveRange.why` says which).
  */
@@ -2426,6 +2427,9 @@ export interface SolveRange {
   /** The range it may be searched in: the wiring's where one is read, else the author's. */
   range: [number, number];
   from: RangeSource;
+  /** The quantity whose values the tables hold, by its name in a table. It is there where `from` is
+   *  `table`. */
+  quantity?: 'l' | 'gm_id' | 'vds';
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];

@@ -383,20 +383,18 @@ describe('the scale states its own range', () => {
     ]);
   });
 
-  it('refuses, with the reason, a volt-valued param that is no node voltage at all', () => {
+  it('looks for a voltage that no node limits in the voltages that the tables hold', () => {
     const fiveT = sheet('otas/five-transistor-ota.json');
     const doc: SheetDoc = {
       ...fiveT,
       params: [
         ...fiveT.params,
-        { name: 'V_e', value: 0.5, unit: 'V', designConstraint: { lhs: 'V_e', rhs: '0.5' } },
+        { name: 'V_e', value: 0.4, unit: 'V', designConstraint: { lhs: 'V_e', rhs: '0.5' } },
       ],
     };
-    // Validation cannot tell without the tables; the evaluation can, and says why.
     expect(validateSheet(doc).filter((w) => /"V_e"/.test(w.message))).toEqual([]);
     const r = runSheet(doc, table, undefined, REFS);
-    expect(errors(r).join('\n')).toMatch(
-      /no range can be read for "V_e" — it is not the voltage of any node, and it sets no device's length/,
-    );
+    expect(errors(r)).toEqual([]);
+    expect(r.values.V_e).toBeCloseTo(0.5, 6);
   });
 });

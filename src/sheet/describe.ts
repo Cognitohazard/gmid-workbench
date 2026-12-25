@@ -706,6 +706,20 @@ const farStep = (d: SearchData & NoSolutionRead, k: 0 | 1): boolean => {
 
 const steppedIn = (d: SearchData & NoSolutionRead): boolean => farStep(d, 0) || farStep(d, 1);
 
+/** The words for the quantity that a search without a typed range ran over. */
+const searchedWords = ({ range }: SearchData): QuantityWords =>
+  quantityWords(range.quantity ?? 'l');
+
+/** What such a search ran over. */
+const heldInTable = (d: SearchData): Line => t`the ${searchedWords(d).many} that the table holds`;
+
+/** To let such a search go further. A table limits a length and a gm/ID, and it does not limit a voltage
+ *  that no transistor has across it, such as a supply. */
+const beyondTable = (d: SearchData): Line =>
+  d.range.quantity === 'vds'
+    ? t`Give ${unknownName(d)} a range that goes further.`
+    : t`Load a table that holds a wider range of ${searchedWords(d).many}.`;
+
 /** The range a failed search was given, and how the reader names it. */
 function rangeGiven(d: SearchData): { span: [number, number]; what: Line } {
   const w = d.range.wiring?.range;
@@ -717,8 +731,7 @@ function rangeGiven(d: SearchData): { span: [number, number]; what: Line } {
         ? t`the range node ${nm(wire)} can take`
         : t`the physical range of ${unknownName(d)}`,
     };
-  if (d.stage === 'table')
-    return { span: [d.searched[0], d.searched[1]], what: t`the lengths that the table holds` };
+  if (d.stage === 'table') return { span: [d.searched[0], d.searched[1]], what: heldInTable(d) };
   return { span: [d.searched[0], d.searched[1]], what: t`the search range on the sheet` };
 }
 
@@ -1143,7 +1156,8 @@ function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line 
   const out = d.ends[closestEnd(law, d)].steppedOutside;
   if (out && tableCanHelp(d, law))
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
-  if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
+  if (d.range.from === 'table')
+    return d.ends.includes(closestPoint(law, d)) ? beyondTable(d) : undefined;
   const why = d.direction?.shown === false ? d.direction.reason : undefined;
   if (why?.kind === 'table-error') return hintOf(why.source);
   return law.kind === 'currents' && law.node !== undefined
@@ -1174,7 +1188,7 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
     d.stage === 'physical' && wire
       ? t`all that node ${nm(wire)} can take`
       : d.stage === 'table'
-        ? t`the lengths that the table holds`
+        ? heldInTable(d)
         : t`the range of ${unknownName(d)} in the sheet`;
   const a = d.range.author;
   return [
@@ -1632,8 +1646,7 @@ function noSolutionText(c: NotFoundCause, ref?: ItemRef): Line[] {
     lines.push(t`This is not a proof.`);
     if (d.direction && !d.direction.shown) lines.push(...proofReasonLines(d, d.direction.reason));
     else if (e.kind === 'sign' && c.data.notProof === 'not-monotonic') lines.push(notOneWay(d));
-  } else if (d.range.from === 'table')
-    lines.push(advice(t`Load a table that holds a wider range of lengths.`));
+  } else if (d.range.from === 'table') lines.push(advice(beyondTable(d)));
   else if (d.stage === 'sheet') lines.push(advice(t`Widen the search range of ${U}.`));
   return [...lines, ...setLines(d, ref), ...givenLines(d), ...nestedLines(d)];
 }
@@ -3828,7 +3841,7 @@ function searchFix(c: NotFoundCause, ref?: ItemRef): Line | undefined {
   const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
   if (out)
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
-  if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
+  if (d.range.from === 'table') return beyondTable(d);
   if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
   if (authors) return t`Move or widen the search range of ${U}.`;
   return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));

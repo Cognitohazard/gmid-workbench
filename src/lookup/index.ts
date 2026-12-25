@@ -474,6 +474,14 @@ function heldByLength(table: DeviceTable, key: Inversion): readonly (readonly [n
   return held;
 }
 
+/** The lowest and the highest gm/ID that the table holds, over all its lengths and voltages. */
+export function gmIdHeld(table: DeviceTable): readonly [number, number] | undefined {
+  const held = heldByLength(table, 'gm_id');
+  const lo = Math.min(...held.map(([x]) => x));
+  const hi = Math.max(...held.map(([, x]) => x));
+  return lo < hi ? [lo, hi] : undefined;
+}
+
 /** How far beyond the stored values a value can lie and still be reached, because the smooth curve
  *  between the points can pass them a little. */
 const PASSES = 0.02;

@@ -227,13 +227,28 @@ describe('the typed range of a node voltage', () => {
     const res = run(supply({ required: { 'V_s*V_s': 1.44 } }));
     expect(res.values.V_s).toBeCloseTo(1.2, 6);
   });
-  it('has to be stated for a supply, because nothing in the circuit limits it', () => {
+  it('of a node between two others that leave it no room says so', () => {
+    const res = run({
+      ...follower({ 'V(out)*V(out)': 0.16 }, 0, 1),
+      params: [{ name: 'V_m', owner: 'choice', value: 'find', unit: 'V' }],
+      imposed: { vdd: 0.6, in: 1.2, out: 0.9, mid: 'V_m' },
+      required: { 'M1.gm': 1e-4 },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in mid gnd'), L: 5e-7, W: 1e-5 },
+        { ...wired('M2', 'n', 'mid in out gnd'), L: 5e-7, W: 1e-5 },
+      ],
+      elements: [],
+    });
+    expect(reason(res)[0]).toMatch(/V_m has no range to search/);
+  });
+
+  it('of a supply without one is what the tables hold, because nothing in the circuit limits it', () => {
     const open = { name: 'V_s', owner: 'choice', value: 'find', unit: 'V' } as const;
-    const res = run(supply({ params: [open], required: { 'V(out)*V(out)': 0.1225 } }));
-    expect(reason(res)).toEqual([
-      'V_s has no range to search.',
-      'Give V_s a range, with its minimum below its maximum.',
-    ]);
+    const find = (over: object): SheetResult =>
+      run(supply({ params: [open], required: { 'V_s*V_s': 1.44 }, ...over }));
+    expect(find({}).values.V_s).toBeCloseTo(1.2, 6);
+    // Nothing between ground and the end of the tables gives this one, and that proves nothing.
+    expect(find({ required: { 'V_s*V_s': 9 } }).verdict?.verdict).toBe('undetermined');
   });
 
   const kid = (min: number, max: number): FileSheet => ({

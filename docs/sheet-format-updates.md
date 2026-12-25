@@ -10,7 +10,7 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 ## Required statements in a sheet
 
-**Give each solved param a range.** The tool searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A node voltage or a device length can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The tool names each param that has none in one message, and `solve.unknowns` lists them.
+**Give each solved param a range.** The tool searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A voltage, a device length or a gm/ID can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The tool names each param that has none in one message, and `solve.unknowns` lists them.
 
 **Write the sheet in format version 2.** Set `"formatVersion": 2`, and give the wiring in `nodes`, `levels`, `elements` and `ports`. Each sized device names its nodes. A sheet that is not a circuit declares `"nodes": "none"`. The tool reads no gate `wiring` key on a block, in any format.
 

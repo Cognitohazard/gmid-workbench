@@ -31,7 +31,7 @@ import type { FindResult } from './lengths';
 /** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
  *  change to either that can move a found length raises it, so that every stored length is found
  *  again. A change that rewrites the pinned library numbers (library.pin.test.ts) is such a change. */
-const METHOD = 15;
+const METHOD = 18;
 
 /** What a sheet, a document or its lines, says of its choices. */
 type Choices = Pick<SheetDoc, 'params' | 'findOrder'>;

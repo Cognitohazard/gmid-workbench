@@ -985,20 +985,21 @@ export const paramsOfTree = (sheet: LinedSheet): TreeParam[] =>
     }));
   });
 
-/** A solved or held param that states no range and may go without one (openRanges), with the
- *  transistors whose length it is. */
+/** A solved or held param that states no range and may go without one (openRanges). */
 export interface OpenParam extends TreeParam {
-  lengths?: readonly Level[];
+  /** The quantity that it is of some transistors, where it is their length or their gm/ID. */
+  readonly sets?: { readonly quantity: 'l' | 'gm_id'; readonly of: readonly Level[] };
 }
 
 /**
  * The solved and held params of a tree that state no range and may go without one, as far as can be
- * told before a table is read: a device's length, whose range the table gives; and, in a tree that
- * states its wiring, a param that can be a node's voltage — in volts, or with no unit — whose range
- * the wiring gives. Whether it is a node's voltage, and whether its range can be read, is settled
- * when the sheet is evaluated, where the tables say which way each device's voltages run; one whose
- * range cannot be read is refused there, with the reason. Anything else — a current, a ratio, a
- * resistance — is the design's scale, which only its author can say where to look for.
+ * told before a table is read: a device's length or its gm/ID, whose range the table gives; and, in a
+ * tree that states its wiring, a param that can be a voltage — in volts, or with no unit — whose range
+ * the wiring gives, or the tables where no node limits it. Whether it is a node's voltage, and whether
+ * its range can be read, is settled when the sheet is evaluated, where the tables say which way each
+ * device's voltages run; one whose range cannot be read is refused there, with the reason. Anything
+ * else — a current, a ratio, a resistance — is the design's scale, which only its author can say where
+ * to look for.
  */
 export function openRanges(
   sheet: LinedSheet,
@@ -1006,11 +1007,14 @@ export function openRanges(
 ): readonly OpenParam[] {
   const rangeless = params.filter(({ p }) => (solvedRelation(p) || holds(p)) && !ranged(p));
   if (!rangeless.length) return [];
-  const lengthsOf = setBy(sheet, 'L');
+  const lengths = setBy(sheet, 'L');
+  const gmIds = setBy(sheet, 'gm_id');
   const wired = flattened(sheet);
   return rangeless.flatMap((x): OpenParam[] => {
-    const lengths = lengthsOf.get(x.id);
-    if (lengths) return [{ ...x, lengths }];
+    const ofLength = lengths.get(x.id);
+    if (ofLength) return [{ ...x, sets: { quantity: 'l', of: ofLength } }];
+    const ofGmId = gmIds.get(x.id);
+    if (ofGmId) return [{ ...x, sets: { quantity: 'gm_id', of: ofGmId } }];
     return wired && (x.p.unit === undefined || x.p.unit === 'V') ? [x] : [];
   });
 }

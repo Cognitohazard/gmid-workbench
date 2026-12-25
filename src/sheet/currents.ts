@@ -8,6 +8,7 @@ import type { FlatCircuit, FlatElement } from './flat';
 import type { LineLaw } from './laws';
 import { add, constantOf, factorsOf, rankOf, type Poly } from './linear';
 import { ONE, Sums, negative, productOf, times, type Product } from './products';
+import type { EqualStatement } from './plan';
 import type { Level } from './structure';
 import { childPath } from './types';
 
@@ -27,6 +28,8 @@ export interface CurrentStatement {
   /** The transistor, as a message names it. */
   readonly label: string;
   readonly expr: { readonly src: string; readonly at: Level; readonly place: string };
+  /** The requirement on the gm that says it, which gives the gm/ID where the current is known already. */
+  readonly gm?: EqualStatement;
 }
 
 /** Kirchhoff's current law, one row for each node whose currents balance: the sum of its currents, with

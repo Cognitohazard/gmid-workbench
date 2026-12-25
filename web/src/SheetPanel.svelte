@@ -3556,6 +3556,12 @@
   const wireRows = $derived(
     Object.entries(result?.nodes?.levels ?? {}).sort(([, a], [, b]) => a.level - b.level),
   );
+  /** What a value without a typed range was searched over, by the quantity that the tables hold. */
+  const HELD_WORDS = {
+    l: 'the lengths the table holds',
+    gm_id: 'the gm/ID the table holds',
+    vds: 'the V_DS the tables hold',
+  } as const;
   /** Where a solved param was searched, in a few words; the engine's own sentence is its title. */
   const searchText = (r: SolveRange, unit: string | undefined): string => {
     const q = (v: number): string => formatQuantity(v, unit);
@@ -3565,7 +3571,7 @@
       r.from === 'wiring' && r.wiring
         ? `between ${r.wiring.below} and ${r.wiring.above}${mine ? `, ${mine}` : ''}`
         : r.from === 'table'
-          ? 'the lengths the table holds'
+          ? HELD_WORDS[r.quantity ?? 'l']
           : 'your range';
     const out = r.outside !== undefined ? ' · found outside your range' : '';
     return `${span}: ${where}${out}`;

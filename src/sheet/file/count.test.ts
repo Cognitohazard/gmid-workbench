@@ -270,7 +270,7 @@ describe('a choice that the tool finds', () => {
   });
 
   it('needs a range with both ends where the calculation searches for its value', () => {
-    expect(open('I_tail', { 'in.gm': 1e-3 }).noRange).toEqual(['params/I_tail/value']);
+    expect(open('I_tail', { 'in.gm': 1e-3 })).toEqual(RIGHT);
     const bandwidth = { 'in.gm/(in.cdd + 1e-12)': 1e7 };
     expect(open('I_tail', bandwidth)).toEqual({ ...RIGHT, noRange: ['params/I_tail/value'] });
     const range = { min: 1e-6, max: 1e-4 };
