@@ -7,7 +7,8 @@ import { evaluateLines } from './eval';
 import { converted, ota, settings, sizesOf, wired } from './file/circuits.fixtures';
 import { libraryEntries, table } from './library.fixtures';
 
-const bounds = (file: FileSheet) => boundsOf(readSheet(file).lines!);
+const all = (file: FileSheet) => boundsOf(readSheet(file).lines!, 1e-14);
+const bounds = (file: FileSheet) => all(file).of;
 const find = (name: string) => ({ name, owner: 'choice', value: 'find', unit: 'A' });
 
 /** Numbers between 0 and 1 that are the same in each run. */
@@ -171,7 +172,8 @@ describe('an empty value', () => {
         ])
           if ((entry as Record<string, unknown>)[key] !== 'find' && next() < share)
             Reflect.deleteProperty(entry, key);
-        const of = bounds(cut as FileSheet);
+        const { of, contradiction } = all(cut as FileSheet);
+        expect(contradiction).toBeUndefined();
         const out = design.filter(([id, x]) => {
           const slack = 1e-4 * Math.abs(x);
           return x < of(id)[0] - slack || x > of(id)[1] + slack;
@@ -180,4 +182,26 @@ describe('an empty value', () => {
       }
     },
   );
+});
+
+describe('a contradiction of the typed values', () => {
+  it.each(libraryEntries())('is in no sheet of the library: $path', ({ path, doc }) => {
+    expect(all(converted(path, doc)).contradiction).toBeUndefined();
+  });
+
+  it('names each typed value once, where one of them gives several currents', () => {
+    const transistors = [
+      ...ota().transistors!,
+      { ...wired('M6', 'n', 'vdd inp tail gnd'), L: 5e-7, id: '2*I_x' },
+    ];
+    const file = ota({
+      params: [...ota().params!, { name: 'I_x', owner: 'choice', value: 8e-6, unit: 'A' }],
+      transistors,
+      required: { 'M1.id': 'I_x' },
+    });
+    const { contradiction } = all(file);
+    expect(contradiction?.path).toBe('M2.');
+    expect(contradiction!.most / -4e-6).toBeCloseTo(1, 9);
+    expect(contradiction!.typed.map(({ name }) => name).sort()).toEqual(['I_tail', 'I_x']);
+  });
 });

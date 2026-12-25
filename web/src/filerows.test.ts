@@ -250,11 +250,14 @@ describe('a five-transistor OTA with its bias block', () => {
   });
 
   it('names a value and a voltage as their rows do', () => {
-    const named = ['gm_id_in', 'V(tail)'].map((name) => rows.itemFor(name));
+    const named = ['gm_id_in', 'in.gm_id', 'V(tail)'].map((name) => rows.itemFor(name));
     expect(named.map((item) => [inWords(item), item.to])).toEqual([
+      ['gm/ID of in', 'transistors.1.gm_id'],
       ['gm/ID of in', 'transistors.1.gm_id'],
       ['V(tail)', 'node.tail'],
     ]);
+    // Nothing is typed for its gm.
+    expect(rows.itemFor('in.gm').quantityHtml).toBeUndefined();
   });
 
   it('lists a value that only equations read', () => {

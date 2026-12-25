@@ -519,6 +519,14 @@ export interface StatementFalseData {
   readonly balance?: { readonly reads: number; readonly tolerance: number };
 }
 
+/** A value that the designer typed, named from the top sheet as a line of a sheet file names it, such as
+ *  `M1.id` or `amp.I_tail`. */
+export interface TypedValue {
+  readonly name: string;
+  readonly value: number;
+  readonly unit?: string;
+}
+
 /** A value that is found outside the range of its choice, which holds the values that the designer
  *  accepts (SheetVar.range). The circuit gives the value, so its number stays. */
 export interface OutsideRangeData {
@@ -534,6 +542,9 @@ export interface OutsideRangeData {
    *  Kirchhoff's current law alone show it (boundsOf), so no design has a value in the range. Absent
    *  where they don't. */
   readonly proved?: number;
+  /** For a transistor, whose current is never negative: the typed values that contradict each other,
+   *  because with them `proved`, its current, is negative. */
+  readonly typed?: readonly TypedValue[];
 }
 
 /** A requirement that does not hold: its two sides, the margin, and whether it is hard. */
@@ -617,7 +628,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'did-not-settle': ['search'],
   limit: ['search'],
   'statement-false': ['search'],
-  'outside-range': ['value', 'search'],
+  // On a transistor, that the typed values give it a negative current.
+  'outside-range': ['value', 'search', 'device'],
   fails: ['requirement'],
 };
 

@@ -97,7 +97,7 @@ Each check gives one of three answers. It is satisfied, it fails, or it cannot b
 
 1. A script gave a value to a solved parameter, so no search ran for it. The result calls this an [imposed value](terms.md#imposed-value). The verdict is undetermined even when a critical check fails, because the values are not at a solved design.
 2. A line of the sheet has a mistake, for example an equation reads a name that nothing defines, or the currents at a node do not balance. The verdict is undetermined even when a critical check fails, because the values are not those of the design in the sheet.
-3. A search proved that no solution exists, and that search was not a member of a group. The verdict is infeasible. It is also infeasible where the known currents alone show that a value cannot be in its range. For example, one side of a differential pair needs 20 µA, and the range of the tail current ends at 10 µA.
+3. A search proved that no solution exists, and that search was not a member of a group. The verdict is infeasible. It is also infeasible where the known currents alone show that a value cannot be in its range. For example, one side of a differential pair needs 20 µA, and the range of the tail current ends at 10 µA. The verdict is the same where the tail current is typed at 10 µA, because the other side would then need −10 µA.
 4. A critical check fails. The verdict is non-compliant, whatever else is still unknown.
 5. Every device is sized, every search landed in the range that the designer accepts and every critical check is satisfied. The verdict is feasible, if each corner passes too.
 6. In any other case, the verdict is undetermined. The result lists each item that failed and why.

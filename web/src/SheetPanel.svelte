@@ -202,7 +202,6 @@
     simplificationLabel,
     simplificationPhrase,
     valueWithUnit,
-    htmlPlain,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -558,10 +557,18 @@
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
+  /** Whether the typed values alone prove that no design exists. No search can then succeed, so what one
+   *  says to change would not help. */
+  const provedByTyped = $derived.by(
+    () =>
+      shownVerdict?.verdict === 'infeasible' &&
+      shownVerdict.failed.some(({ cause }) => cause.kind === 'outside-range'),
+  );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt or the
    *  mark ≈ of a value tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
+    (w.rule === 'sheet-solve' && provedByTyped) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     toldFindings.has(w) ||
@@ -1369,13 +1376,17 @@
   const isNumber = (text: string): boolean => text !== '' && Number.isFinite(Number(text));
   /** The limit of the check of the smallest width, as its relation names it. */
   const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
-  /** A named segment as the panel reads it: a check of this sheet by its label. */
-  const segLabel = (seg: Line[number]): string => {
-    if (seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name)
-      return checkLabelOf(rr.doc, seg.ref.name);
+  /** The words for a named segment where the panel has other ones, as HTML: a check of this sheet has its
+   *  label. */
+  const segLabel = (seg: Line[number]): string | undefined => {
+    const { ref, text } = seg;
+    if (ref?.kind === 'requirement' && !ref.path.length && text === ref.name) {
+      const label = checkLabelOf(rr.doc, ref.name);
+      return label === text ? undefined : escapeHtml(label);
+    }
     // A sheet file shows the number of a transistor in its row, and not the name that the file has for it.
-    const item = rows?.itemFor(seg.text);
-    return item?.quantityHtml ? htmlPlain(inWords(item)) : seg.text;
+    const item = rows?.itemFor(text);
+    return item?.quantityHtml ? inWords(item) : undefined;
   };
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
@@ -4347,13 +4358,15 @@
           />{/each}
         <!-- Everything past the lead — the search steps, a run that did not complete — is one
            click away, so the verdict stays a few lines and the controls follow it. -->
-        {#if rest.length || (partialRun && !unfound && !toCorrect.length)}
+        <!-- A proof is complete, although the run is not. -->
+        {@const partial = v === 'infeasible' ? undefined : partialRun}
+        {#if rest.length || (partial && !unfound && !toCorrect.length)}
           <details class="swhy srest" data-why>
             <summary>why</summary>
             {#each rest as l, k (k)}<p>{@render line(l)}</p>
               {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
-            {#if partialRun}
-              <p class="snotev sissue" data-not-evaluated={condLabel(partialRun.key)}>
+            {#if partial}
+              <p class="snotev sissue" data-not-evaluated={condLabel(partial.key)}>
                 {PARTIAL_VALUES}
               </p>
             {/if}
@@ -4643,17 +4656,20 @@
 {/snippet}
 
 {#snippet line(l: MarkedLine)}
-  {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
+  {#each l as seg, k (k)}{@const label =
+      seg.kind === 'text' ? undefined : segLabel(seg)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
         mark={seg.mark}
         about={seg.about ?? ''}
       />{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
         class="iref"
-        class:lab={segLabel(seg) !== seg.text}
+        class:lab={label !== undefined}
         data-ref={itemKey(seg.ref)}
-        onclick={() => goToItem(seg.ref!)}><code>{segLabel(seg)}</code></button
-      >{:else if segLabel(seg) !== seg.text}{segLabel(seg)}{:else}<code class="eqseg"
-        >{seg.text}</code
+        onclick={() => goToItem(seg.ref!)}
+        ><code
+          >{#if label === undefined}{seg.text}{:else}{@html label}{/if}</code
+        ></button
+      >{:else if label !== undefined}{@html label}{:else}<code class="eqseg">{seg.text}</code
       >{/if}{/each}
 {/snippet}
 
