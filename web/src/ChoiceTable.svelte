@@ -13,12 +13,15 @@
     type LinedSheet,
     type SheetDoc,
     type SheetVar,
+    type sheetFile,
   } from '@gmid/mostab-core';
   import type { ChoiceHost } from './choiceHost.svelte';
   import { limitsOf, spokenRange } from './choicerange';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
   import FeasibleBar from './FeasibleBar.svelte';
+  import FileMessage from './FileMessage.svelte';
+  import type { Message } from './filerows';
   import { isRatioZero, signedRatio } from './labels';
   import LimitName, { type LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
@@ -35,6 +38,8 @@
     notReady,
     undecided,
     onSet,
+    noteOf,
+    onMake,
   }: {
     doc: SheetDoc | LinedSheet;
     choices: readonly SheetVar[];
@@ -52,6 +57,9 @@
     /** Whether that is because the verdict is not decided. */
     undecided: boolean;
     onSet: (name: string, value: number) => void;
+    /** What the designer should know about the typed value of a choice, with what the buttons change. */
+    noteOf: (name: string) => Message | undefined;
+    onMake: (change: sheetFile.Change) => void;
   } = $props();
 
   let picked = $state<string>();
@@ -149,7 +157,8 @@
               : undecided
                 ? WITHHELD_NAME
                 : ''}
-          <tr data-choice={name}>
+          {@const note = noteOf(name)}
+          <tr data-choice={name} class:noted={note}>
             <th class="l name" scope="row">{label}</th>
             <td class="value"
               ><span class="fld" class:solved={found}
@@ -209,6 +218,11 @@
               >
             {/each}
           </tr>
+          {#if note}<tr class="note"
+              ><td class="l" colspan={6 + checks.length}
+                ><FileMessage message={note} isNote {onMake} /></td
+              ></tr
+            >{/if}
         {/each}
       </tbody>
     </table>
@@ -295,6 +309,15 @@
   tbody tr > * {
     /* The height of two lines of a limit, so a row keeps its height when its range comes. */
     height: 2.5rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  /* A note belongs to the row above it. */
+  .noted > *,
+  .note > td {
+    border-bottom: 0;
+  }
+  .note > td {
+    height: auto;
     border-bottom: 1px solid var(--rule);
   }
   .name {
@@ -397,6 +420,18 @@
       min-width: 0;
       padding: 0 !important;
       border: 0;
+    }
+    tbody tr.noted {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+    tbody tr.note {
+      display: block;
+      padding-top: 0;
+    }
+    .note > td {
+      display: block;
+      border-bottom: 0;
     }
     .name {
       grid-area: name;

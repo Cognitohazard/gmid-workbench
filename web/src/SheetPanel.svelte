@@ -155,6 +155,7 @@
     firstSimplification,
     type SimplificationName,
     type SheetSimplification,
+    lengthsBetween,
     typedOutside,
     sheetFile,
   } from '@gmid/mostab-core';
@@ -1269,6 +1270,12 @@
     const sized = result?.blocks?.find(({ name }) => name === transistor)?.sizing;
     return device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || sized?.Wf);
   };
+  /** The lengths of a sheet file that a table doesn't store at the conditions that are checked. */
+  const betweenLengths = $derived(
+    file && primary
+      ? lengthsBetween(rr.doc, primary, keys, bench.deviceOf, { result: homeRun?.result })
+      : [],
+  );
   /** What the tables and the calculation tell of a sheet file. */
   const known = $derived.by((): Known => {
     return {
@@ -1277,6 +1284,7 @@
         return table && namesOnTable(table);
       },
       outside: file ? toCorrect : [],
+      lengths: file && primary && { lengths: betweenLengths, keys, conditionName: condText },
     };
   });
   /** The numbers of a sheet file at their places in the Design tab. */
@@ -6470,6 +6478,8 @@
         notReady={undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
         {undecided}
         onSet={setParam}
+        noteOf={(name) => rows?.lengthNotes.get(rows.fieldFor(name)?.id ?? '')}
+        onMake={(change) => host.make(change)}
       />
       {#if choices.rows}
         {@const count = choices.rows.find((r) => r.results.length)?.results.length}

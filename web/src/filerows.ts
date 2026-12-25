@@ -10,12 +10,14 @@ import {
   andList,
   formatDisplay,
   formatTick,
+  lengthText,
   nodeVoltageName,
   placeWords,
   sheetFile,
   shortList,
   shownUnit,
   type CheckStatus,
+  type LengthBetween,
   type Mistake,
   type TypedOutside,
 } from '@gmid/mostab-core';
@@ -23,6 +25,7 @@ import { outsideText } from './correct';
 import { fieldText, unitText } from './eng';
 import type { CheckMarks, ErrorMark } from './errorHost.svelte';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
+import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import { mistakeWords } from './typingwords';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, unitsIn } =
@@ -453,6 +456,8 @@ export interface FileRows {
   readonly messages: ReadonlyMap<string, Message>;
   /** Units that don't fit in the expression of a field or a row, by its id. The value stays. */
   readonly unitNotes: ReadonlyMap<string, string>;
+  /** The note at a length that a table doesn't store, by the id of its field or its row. */
+  readonly lengthNotes: ReadonlyMap<string, Message>;
   /** The name of a place that the count names, as the line under the title has it. */
   readonly nameOf: (place: Place) => string;
   /** The item for a value or a voltage by its name, such as V(tail). */
@@ -534,6 +539,8 @@ export interface Known {
   readonly columnsOf?: sheetFile.ColumnsOf;
   /** The typed values that the calculation found outside a table. */
   readonly outside?: readonly TypedOutside[];
+  /** The lengths that a table doesn't store. */
+  readonly lengths?: LengthsRead;
 }
 
 const TERMINALS = { d: 'drain', g: 'gate', s: 'source', b: 'body' } as const;
@@ -587,7 +594,7 @@ function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
 export function fileRows(
   { file, lines, findings, count }: CountedFile,
   { quantities, places, turns }: Opened = {},
-  { columnsOf, outside: outsideTable = [] }: Known = {},
+  { columnsOf, outside: outsideTable = [], lengths }: Known = {},
 ): FileRows {
   const left = withTurns(file, count.left, turns);
   const missing = left.map((l) => l.at);
@@ -708,6 +715,10 @@ export function fileRows(
         const clash = reader.unitClashAt(path);
         return clash === undefined ? [] : [[id, `${clash}.`]];
       }),
+    ),
+    // What is wrong at a field comes first.
+    lengthNotes: new Map(
+      [...lengthNotes(file, fields, lengths)].filter(([id]) => !messages.has(id)),
     ),
     choices: {
       count: count.choices,
@@ -1080,13 +1091,14 @@ const kindOf = (file: FileSheet, path: Path): RequirementRow['kind'] => ({
 // ---------------------------------------------------------------------------------------------
 
 /** Where the file has a value of the top sheet, by the name that the calculation has for it: `L_in`, or
- *  `M1.L` for one that stands in a transistor. */
+ *  `M1.L` for one that stands in a transistor or that is set for a block. */
 function pathOfValue(file: FileSheet, name: string): Path | undefined {
   const [of, key] = name.split('.');
+  const list = entryOf(file, 'part', of)?.[0];
   return pathOf(
     file,
-    QUANTITIES.includes(key)
-      ? { sheet: '', list: 'transistors', name: of, key }
+    key !== undefined && (list === 'transistors' || list === 'blocks')
+      ? { sheet: '', list, name: of, key }
       : { sheet: '', list: 'params', name, key: 'value' },
   );
 }
@@ -1220,6 +1232,48 @@ function corrections(
     });
   }
   return { toCorrect, messages };
+}
+
+/** The note at each length that a table doesn't store, with the nearest stored ones as buttons where the
+ *  length is typed. A length that a block holds itself has no field here, so its note stands at the
+ *  block. */
+function lengthNotes(
+  file: FileSheet,
+  fields: Fields,
+  read: LengthsRead | undefined,
+): Map<string, Message> {
+  const notes = new Map<string, Message>();
+  if (!read) return notes;
+  const rowOf = (part: string): Path | undefined => entryOf(file, 'part', part);
+  const lengthField = (device: string): FieldView | undefined => {
+    const row = rowOf(device);
+    return row && fields.at([...row, 'L']);
+  };
+  const inBlocks = new Map<string, LengthBetween[]>();
+  for (const l of read.lengths) {
+    if (l.path.length) {
+      inBlocks.set(l.path[0], [...(inBlocks.get(l.path[0]) ?? []), l]);
+      continue;
+    }
+    // A length that an equation gives stands at the first transistor that reads it.
+    const view =
+      fields.at(pathOfValue(file, l.param)) ??
+      l.reads.map(({ device }) => lengthField(device)).find((field) => field);
+    if (!view) continue;
+    const says = lengthNote(l, read) + (l.isTyped ? '' : storedNote(l));
+    notes.set(view.id, {
+      html: escapeHtml(says),
+      fixes: (l.isTyped ? storedLengths(l) : []).map((stored) => ({
+        html: `use ${escapeHtml(lengthText(stored))}`,
+        change: () => sheetFile.typeValue(file, view.path, String(stored)),
+      })),
+    });
+  }
+  for (const [block, lengths] of inBlocks) {
+    const row = rowOf(block);
+    if (row) notes.set(idOf(row), { html: escapeHtml(blockNote(lengths, read)), fixes: [] });
+  }
+  return notes;
 }
 
 /** Why a statement is one too many. The current balance of a node gives the value, or the other

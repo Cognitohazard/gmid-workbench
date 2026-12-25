@@ -663,6 +663,24 @@ transistor keeps a quantity that the sheet gives already, with the same reason.
 A range is also to correct when it can't be right. The message is `The lowest value is above the
 highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
 
+**A length that the table doesn't store gives a note and no mistake.** The numbers there are estimates
+between two stored lengths, so the designer should know it. The note stands under the row in the warning
+colour, for example `300 nm is not in the table, so its values are estimated.` (`lengthnote.ts`). It
+doesn't count as `to correct`, and it changes no verdict. These rules hold:
+
+- The note needs only the typed length and the tables, so it is there before the first number.
+- Two buttons type the nearest stored lengths, such as `use 180 nm` and `use 500 nm`. Where transistors
+  with different tables have the length, each of these tables stores the lengths on the buttons.
+- The note stands once, at the field where the length is typed. The Sensitivity tab has it too, under the
+  row of the choice.
+- It names the transistors or the conditions where the table of only some of them lacks the length. An
+  example is `300 nm is not in the table at ss · −40 °C, so its values are estimated there.` Only the
+  conditions that `Check at` selects count.
+- A length from an equation has its note as soon as its number is known. No button can change it, so the
+  note names the stored lengths instead.
+- A length that a block holds itself has its note under the row of the block, without a button.
+- A length outside the table has only its red message. A length that the tool finds has no note.
+
 **Each row shows the numbers of the result beside its fields** (`filevalues.ts`). `Transistors` has W, I_D,
 V_GS and V_DS, `Nodes` has the voltages, and a requirement has its value and its margin. These rules
 hold:
@@ -1126,8 +1144,10 @@ such as `e.g. 100 µ`.
 
 **L takes any length inside the table.** A length outside it is refused, and the reason names the range
 of the table. The typed length stays when you select a device whose table does not reach it. The
-transistor is then read at the shortest length of that table, and a line under L says so. A bias
-outside the table is read at the end of the table, and a line under its field says so.
+transistor is then read at the shortest length of that table, and a line under L says so. A length
+between two stored ones has a note, with a button for each of the two. The copied result has the same
+sentence as a warning. A bias outside the table is read at the end of the table, and a line under its
+field says so.
 
 **Each mark and each note stands at the value that it is about** (`notesAt`). A mark in the label of W
 says whether the size can be built from the table. A ✓ is a size inside the table, a ! is a width below

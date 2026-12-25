@@ -3,7 +3,7 @@
   // them, and its noise and matching. The numbers come from sizing.svelte.ts. A transistor of a sheet has
   // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
   // what sets it.
-  import { feasibleText, formatQuantity, paramLabelOf } from '@gmid/mostab-core';
+  import { feasibleText, formatQuantity, lengthText, paramLabelOf } from '@gmid/mostab-core';
   import { tick } from 'svelte';
   import { limitsOf, spokenRange } from './choicerange';
   import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
@@ -385,6 +385,17 @@
           <span class="u">m</span>
         </div>
         {#if sizing.lNote}{@render note(sizing.lNote, 'L')}{/if}
+        {#if sizing.between}
+          {@const { text, stored } = sizing.between}
+          <p class="said with-buttons" role="status" data-note="L">
+            <span>{text}</span>
+            {#each stored as l (l)}
+              <button type="button" class="btn" onclick={() => sizing.useL(l)}
+                >use {lengthText(l)}</button
+              >
+            {/each}
+          </p>
+        {/if}
       {/if}
       {#each Object.entries(sizing.fixed) as [axis, v] (axis)}
         {@const beyond = sizing.biasNote(axis)}
@@ -774,6 +785,12 @@
   }
   .said.out {
     color: var(--near);
+  }
+  .said.with-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
   }
   .said b {
     color: var(--ink);

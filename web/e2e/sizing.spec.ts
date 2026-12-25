@@ -293,7 +293,9 @@ test('size: a wide transistor is given as copies in parallel near the width of t
 
 test('length: any length inside the table, and one outside is refused with the reason', async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemo(page);
   const L = lengthField(page);
@@ -309,6 +311,17 @@ test('length: any length inside the table, and one outside is refused with the r
     '2\u00a0µm',
   ]);
   await expect(page.locator('[data-lengths] .own')).toHaveText('300\u00a0nm');
+  // The numbers are then estimates. The field says so, and the copied report too.
+  const estimated = '300 nm is not in the table, so its values are estimated.';
+  await expect(said(page, 'L')).toContainText(estimated);
+  await typeSizing(page, { gm_id: '15', id: '100u' });
+  await sizingFields(page).getByRole('button', { name: 'Copy sizing' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.split('\n')).toContain(`# warning: ${estimated}`);
+  await said(page, 'L').getByRole('button', { name: 'use 500 nm' }).click();
+  await expect(L).toHaveValue('500 n');
+  await expect(said(page, 'L')).toHaveCount(0);
+  await typeLength(page, '300n');
   // Outside: the field keeps its text, marks it and says what the table holds and what is read.
   await typeLength(page, '100n');
   await expect(L).toHaveAttribute('aria-invalid', 'true');
@@ -337,7 +350,7 @@ test('length: a table that does not reach the typed length is read at its shorte
   // The typed length comes back with a table that reaches it.
   await selectTable(page, 'nmos_demo');
   await expect(lengthField(page)).toHaveValue('300 n');
-  await expect(said(page, 'L')).toHaveCount(0);
+  await expect(said(page, 'L')).not.toContainText('is read at');
 });
 
 for (const [name, length] of [

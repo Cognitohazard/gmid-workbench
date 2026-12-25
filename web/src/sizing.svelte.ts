@@ -27,6 +27,7 @@ import {
   sizeDevice,
   SIZER_READOUT,
   sizingTableErrors,
+  storedAround,
   tableErrorMarked,
   tableFallbacks,
   tableTempC,
@@ -45,6 +46,7 @@ import { commitEng, fieldText, markInvalid } from './eng';
 import type { ErrorMark } from './errorHost.svelte';
 import { errorText, estimateLine, gapText, reasonHtml } from './errortext';
 import { axisUnit, qLabel } from './labels';
+import { lengthNote, storedLengths } from './lengthnote';
 import { loadJSON, saveJSON, SIZER_KEY } from './storage';
 
 // The quantities that can be typed: any two of {gm/ID, fT, gm/gds} × {ID, gm, W}. The first three are
@@ -214,6 +216,11 @@ export function createSizing(o: {
       ? `${outsideL(typedL)} The transistor is read at ${formatQuantity(L, 'm')}.`
       : undefined,
   );
+  /** A length between two stored ones: what is said about it, and those two. */
+  const between = $derived.by(() => {
+    const around = o.of?.() ? undefined : storedAround([head], L);
+    return around && { text: lengthNote({ length: L }), stored: storedLengths(around) };
+  });
   function commitL(el: HTMLInputElement): void {
     commitEng(
       el,
@@ -783,7 +790,7 @@ export function createSizing(o: {
         line('sigma_Vos', sigma('sigmaVos', mism.sigmaVos, ['avth', 'abeta'])),
       );
     // What the view says about these numbers goes with them.
-    const said = [...r.warnings, lNote, ...Object.keys(fixed).map(biasNote)];
+    const said = [...r.warnings, lNote, between?.text, ...Object.keys(fixed).map(biasNote)];
     for (const w of said) if (w) rows.push(`# warning: ${w.replaceAll(UNIT_SPACE, ' ')}`);
     return rows.join('\n');
   }
@@ -832,7 +839,14 @@ export function createSizing(o: {
     get lNote() {
       return lNote;
     },
+    get between() {
+      return between;
+    },
     commitL,
+    /** Takes a stored length in the place of the typed one. */
+    useL(stored: number) {
+      typedL = stored;
+    },
     get fixed() {
       return fixed;
     },
