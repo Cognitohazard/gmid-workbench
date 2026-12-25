@@ -1465,8 +1465,8 @@ interface ToMeet {
   readonly values: readonly string[];
   readonly said: Map<string, Equality>;
   readonly relations: readonly { readonly id: string; readonly reads: readonly string[] }[];
-  /** The voltages that no statement reads. */
-  readonly unread: readonly string[];
+  /** Whether no statement is left out, because it reads a value that nothing gives. */
+  readonly isWhole: boolean;
 }
 
 /** What the searches of a choice have to meet, where `more` adds to what the choice leaves over. `readsOf`
@@ -1511,11 +1511,7 @@ function toMeet(
     id,
     reads: [...behind(Object.values(binds))],
   }));
-  const isRead = openIn(every.flatMap(({ binds }) => Object.values(binds)));
-  const unread = values.filter(
-    (id) => nodeOfName(partsOf(id).name) !== undefined && !isRead.has(id),
-  );
-  return { values, said, relations, unread };
+  return { values, said, relations, isWhole: all.length === every.length };
 }
 
 /** How many values have to be searched for together in the largest group of a choice. It compares choices
@@ -1557,7 +1553,7 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
-  const { values, said, relations, unread } = toMeet(netlist, chosen, b.unmet, (id) =>
+  const { values, said, relations, isWhole } = toMeet(netlist, chosen, b.unmet, (id) =>
     reads.get(id),
   );
   const movesOf = movedBy(netlist, plan, reads);
@@ -1571,15 +1567,16 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   });
   // This only gives each value the statement that its search meets. Which values are found together follows
   // from the statements that are written here (CircuitGraph.searched).
-  const { matching, left, over } = decomposeGraph(
+  const { matching, left, over, under } = decomposeGraph(
     { unknowns: values, relations },
     strongestPairs(pairs),
   );
   // No current of a simplified circuit depends on some voltages, such as that of the output of an amplifier
   // without feedback. Each leaves one statement over, and the values that are found have to meet it as well.
-  if (b.opts.isSimplified) b.unread.push(...unread);
+  if (b.opts.isSimplified && isWhole) b.unread.push(...under);
+  const free = b.unread.filter((id) => !matching.has(id));
   const met = new Map(matching);
-  if (left.length <= b.unread.length) left.forEach((id, i) => met.set(b.unread[i], id));
+  if (left.length <= free.length) left.forEach((id, i) => met.set(free[i], id));
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
   else for (const id of over) said.delete(id);

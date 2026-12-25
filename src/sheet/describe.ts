@@ -4826,16 +4826,19 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     if (ownGate && readsDrainOutside(i.cause))
       lines.push(t`Type the drain voltage in the simplification.`);
   }
-  // A balance that reads the currents of several nodes is about the only one whose voltage nothing sets.
-  const [alone, other] = r.undetermined ?? [];
-  const only = other === undefined ? nodeOfName(alone?.split(PATH_SEP).pop() ?? '') : undefined;
+  // Only the voltage that nothing sets could bring the balance. So where there is one, the balance is at its node.
+  const free = (r.undetermined ?? []).flatMap(
+    (n) => nodeOfName(n.split(PATH_SEP).pop() ?? '') ?? [],
+  );
   for (const { path, law } of r.unmet ?? []) {
     const at = path.length ? t` in block ${blockSegment(path)}` : t``;
-    const node = law.kind === 'currents' ? (law.node ?? only) : undefined;
+    const node = free.length === 1 ? free[0] : law.kind === 'currents' ? law.node : undefined;
     const what =
-      law.kind !== 'currents'
-        ? t`${lawLine(law)}${at} can't hold`
-        : t`${node === undefined ? currentsOf(law) : t`the currents at ${nm(node)}`}${at} can't balance`;
+      node !== undefined
+        ? t`the currents at ${nm(node)}${at} can't balance`
+        : law.kind === 'currents'
+          ? t`${currentsOf(law)}${at} can't balance`
+          : t`${lawLine(law)}${at} can't hold`;
     lines.push(t`${WITH_IGNORED}, ${what}.`);
   }
   if (!r.unmet && !r.items.some((i) => i.status === 'failed'))

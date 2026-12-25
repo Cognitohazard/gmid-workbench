@@ -12,7 +12,7 @@ import type { DeviceResolver } from '../circuit';
 import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
 import { converted, ota } from './circuits.fixtures';
 import type { FileSheet } from './form';
-import { linesOfFile } from './file.fixtures';
+import { linesOfFile, sought } from './file.fixtures';
 
 const NAME = 'no-channel-length-modulation';
 const IGNORED = { simplifications: [NAME] };
@@ -157,6 +157,43 @@ describe.each<[string, () => DeviceTable]>([
   it('reads zero for the current error of an ideal mirror, which follows without a search', () => {
     const s = both(libraryFile('five-transistor-ota'), tableOf()).r.simplified!;
     expect(s.values.mir_err).toBe(0);
+  });
+
+  it('has no value for an output voltage with a typed range either, and finds the rest', () => {
+    const { r } = both(
+      ota({
+        imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, vb: 'find' },
+        params: [...ota().params!, sought('V_o', 0.5, 1.3, 'V')],
+        required: { 'V(out)': 'V_o' },
+      }),
+      tableOf(),
+    );
+    expect(r.simplified).toMatchObject({ outcome: 'found', undetermined: ['V(out)', 'V_o'] });
+    expect(Object.keys(r.simplified!.values)).toEqual(['V(tail)']);
+  });
+
+  it('names the output where a current leaves it that nothing gives', () => {
+    const { r } = both(
+      ota({
+        imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, vb: 'find' },
+        elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 1e-6 }],
+      }),
+      tableOf(),
+    );
+    expect(said(r.simplified!)).toContain(
+      "With drain effects ignored, the currents at out can't balance.",
+    );
+  });
+
+  it('names the transistor of a width that the full circuit misses', () => {
+    const { r } = both(
+      ota({
+        imposed: { vdd: 1.8, inp: 0.905, inn: 0.895, vb: 'find' },
+        elements: [{ name: 'RL', kind: 'R', between: ['out', 'gnd'], value: 1e6 }],
+      }),
+      tableOf(),
+    );
+    expect(said(r.simplified!).at(-1)).toMatch(/^M4\.W is [\d.]+ times M3\.W\.$/);
   });
 
   it('says that the currents at the output cannot balance where the inputs differ', () => {
