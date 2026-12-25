@@ -75,13 +75,6 @@ const onDiagonal = (terms: readonly Term[], node: string): number =>
     return sum + c * leaves * follows;
   }, 0);
 
-/** The sheets that have no result at the slow corner, where several voltages depend on one another. */
-const NONE_AT_CORNER = [
-  'otas/folded-cascode-ota',
-  'otas/gain-boosted-cascode-ota',
-  'otas/telescopic-cascode-ota',
-];
-
 describe('the capacitance of each node of the library', () => {
   it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
     'is the entry of the node in the small-signal circuit: %s',
@@ -91,9 +84,7 @@ describe('the capacitance of each node of the library', () => {
       const sized = cornerCheckDoc(lines, designed).doc;
       const atCorner = evaluateLines(sized, slow, undefined, { ...alone, cornerCheck: true });
       const corner = passOf(sized, slow, atCorner);
-      const hasNone = NONE_AT_CORNER.includes(path);
-      if (hasNone) expect(circuitOfSheet(corner)).toMatchObject({ kind: 'no-result' });
-      for (const pass of [passOf(lines, allCharged, designed), ...(hasNone ? [] : [corner])]) {
+      for (const pass of [passOf(lines, allCharged, designed), corner]) {
         const circuit = circuitOfSheet(pass);
         if ('kind' in circuit) throw new Error(JSON.stringify(circuit));
         const { cell, sums } = pass.of.order;

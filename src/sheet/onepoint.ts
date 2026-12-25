@@ -21,7 +21,7 @@ import {
   type Slope,
   type SlopeName,
 } from './balances';
-import type { FlatDevice } from './flat';
+import type { FlatDevice, FlatElement } from './flat';
 import { axesOf, signsOf } from './forms';
 import { add, constPoly, factorsOf, mul, type Poly } from './linear';
 import { unionFind } from './nodes';
@@ -35,8 +35,15 @@ type Range = readonly [number, number];
  *  and each source its value. Only the length is read. A width scales the current of its transistor, so
  *  it changes no sign. */
 export interface SizedCircuit extends DrivenCircuit {
-  /** The table that a transistor is read from, and its length. */
-  readonly sizedOn: (device: FlatDevice) => { readonly table: DeviceTable; readonly L: number };
+  /** The table that a transistor is read from, with its length and its width. A sheet can name a table that is
+   *  not loaded. */
+  readonly sizedOn: (device: FlatDevice) => {
+    readonly table?: DeviceTable;
+    readonly L: number;
+    readonly W?: number;
+  };
+  /** The value of a resistor or of a voltage source. */
+  readonly ohmsOrVolts: (component: FlatElement) => number | undefined;
   /** The voltages that a node can have here, ground included: equal ends where its voltage is known, and
    *  undefined where nothing bounds it. The answer holds inside these voltages. */
   readonly reach: (node: string) => Range | undefined;
@@ -93,7 +100,9 @@ export function atMostOnePoint(circuit: SizedCircuit): OnePoint {
   if (flat.unwired.length || !flat.devices.length)
     return not({ kind: 'no-netlist', devices: flat.unwired });
 
-  const { unknowns, rows, slopes } = balanceChanges(circuit, (dev) => slopesIn(sizedOn(dev).table));
+  const { unknowns, rows, slopes } = balanceChanges(circuit, (dev) =>
+    slopesIn(sizedOn(dev).table!),
+  );
   // The other unknowns are the currents of voltage sources, spelt i(name).
   const nodes = (of: readonly string[]): string[] => of.filter((u) => !u.includes('('));
 
@@ -250,7 +259,7 @@ function currentMoves(
   device: FlatDevice,
   on: DeviceNodes,
 ): Moves {
-  const { table, L } = sizedOn(device);
+  const { table, L } = sizedOn(device) as { table: DeviceTable; L: number };
   const { polarity } = device.line;
   const signs = signsOf(polarity, axesOf(table));
   if (typeof signs === 'string')
