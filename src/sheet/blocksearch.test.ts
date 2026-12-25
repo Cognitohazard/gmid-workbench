@@ -1,148 +1,150 @@
-// The one list of searches of a sheet and its blocks. The sheet at the top searches for every solved
-// param, also for those inside its blocks, in the order given by which one reads which. A block's
-// report carries what was found for its own params.
+// The one list of searches of a sheet and its blocks. The sheet at the top searches for every value to
+// find, also for those inside its blocks, in the order given by which one reads which. A block's report
+// carries what was found for its own values.
+//
+// Each relation has a cube in it. A linear relation is solved without a search.
 
 import { describe, expect, it } from 'vitest';
+import type { FileBlock, FileEquation, FileParam, FileSheet } from './file';
+import { linesOfFile, sought } from './file/file.fixtures';
 import { evaluateSheet } from './index';
-import { linesOf } from './lines';
-import { circuitGraph, searchOrder, searchPlan } from './structure';
-import type { SheetBlock, SheetDoc, SheetResult, SheetVar } from './types';
+import type { LinedSheet } from './lines';
+import { searchOrder } from './structure';
+import type { SheetResult } from './types';
 
-/** A param solved from `lhs = rhs`, searched from `min` to `max`. */
-const solved = (name: string, rhs: string, min = 0, max = 2, lhs = name): SheetVar => ({
-  name,
-  value: (min + max) / 2,
-  min,
-  max,
-  designConstraint: { lhs, rhs },
+/** A value to find from `min` to `max`, and the expression that is zero at it. */
+interface Sought {
+  name: string;
+  zero: string;
+  min: number;
+  max: number;
+}
+const zeroOf = (name: string, zero: string, min = 0, max = 2): Sought => ({ name, zero, min, max });
+
+/** A block with its sheet. */
+interface Placed {
+  block: FileBlock;
+  copy: NonNullable<FileSheet['sheets']>[number];
+}
+const sheetOf = (
+  values: Sought[],
+  placed: Placed[] = [],
+  given: Record<string, number> = {},
+): FileSheet => ({
+  formatVersion: 3,
+  title: 'sheet',
+  params: [
+    ...Object.entries(given).map(([name, value]): FileParam => ({ name, owner: 'spec', value })),
+    ...values.map(({ name, min, max }) => sought(name, min, max)),
+  ],
+  equations: values.map(({ name, zero }): FileEquation => ({ name: `r_${name}`, expr: zero })),
+  required: Object.fromEntries(values.map(({ name }) => [`r_${name}`, 0])),
+  provides: values.map(({ name }) => name),
+  ...(placed.length
+    ? { blocks: placed.map((p) => p.block), sheets: placed.map((p) => p.copy) }
+    : {}),
 });
+const lines = (...of: Parameters<typeof sheetOf>): LinedSheet => linesOfFile(sheetOf(...of));
 
-const sheetOf = (params: SheetVar[], blocks: SheetBlock[] = [], provides: string[] = []) =>
-  ({
-    title: 'sheet',
-    polarity: 'n',
-    params,
-    equations: [],
-    checks: [],
-    provides,
-    ...(blocks.length ? { blocks } : {}),
-  }) satisfies SheetDoc;
-
-/** A block of one input `A` and one solved param `X`, from `lhs = rhs`. */
-const stage = (name: string, input: string, rhs: string, lhs = 'X'): SheetBlock => ({
-  name,
-  params: { A: input },
-  doc: sheetOf([{ name: 'A', value: 1 }, solved('X', rhs, 0, 2, lhs)], [], ['X']),
+/** A block with a sheet of its own, whose inputs the sheet around it sets. */
+const placed = (name: string, sheet: FileSheet, params: Record<string, string> = {}): Placed => ({
+  block: { name, ref: `sheets/${name}`, params },
+  copy: { name: `sheets/${name}`, sheet },
 });
+/** A block of one input `A` and one value `X` to find. */
+const stage = (name: string, input: string, zero: string): Placed =>
+  placed(name, sheetOf([zeroOf('X', zero)], [], { A: 1 }), { A: input });
 
 const errors = (res: SheetResult): string[] =>
   res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
 
 describe('one list of searches for a sheet and its blocks', () => {
-  it('finds a block’s param that nothing else reads as the block’s sheet does alone', () => {
-    const block = sheetOf([solved('X', 'exp(-X)', 0, 1)], [], ['X']);
-    const alone = evaluateSheet(block);
-    const res = evaluateSheet(sheetOf([], [{ name: 'b', doc: block }]));
-    const report = res.blocks![0];
+  it('finds a block’s value that nothing else reads as the block’s sheet does alone', () => {
+    const child = sheetOf([zeroOf('X', 'X - exp(-X)', 0, 1)]);
+    const alone = evaluateSheet(linesOfFile(child));
+    const res = evaluateSheet(lines([], [placed('b', child)]));
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(report.solve).toEqual({ kind: 'settled' });
-    expect(report.solved).toEqual({ X: alone.values.X });
+    expect(alone.values.X).toBeCloseTo(0.567143, 6);
     expect(res.values.b__X).toBe(alone.values.X);
-    expect(report.items?.find((i) => i.kind === 'search')?.status).toBe('ok');
-    // The sheet has nothing of its own to solve.
-    expect(res.solve).toBeUndefined();
   });
 
-  it('finds a block’s param after the one of the sheet that it reads', () => {
-    const doc = sheetOf([solved('P', '0.5 + 0.2*P')], [stage('b', 'P', '2*A - X')]);
+  it('finds a block’s value after the one of the sheet that it reads', () => {
+    // P = 0.5 and X = 0.5.
+    const doc = lines([zeroOf('P', 'P + P^3 - 0.625')], [stage('b', 'P', 'X + X^3 - A - 0.125')]);
     expect(searchOrder(doc)).toEqual([['P'], ['b.X']]);
     const res = evaluateSheet(doc);
     expect(errors(res)).toEqual([]);
-    expect(res.values.P).toBeCloseTo(0.625, 5);
-    expect(res.values.b__X).toBeCloseTo(0.625, 5);
+    expect(res.values.P).toBeCloseTo(0.5, 5);
+    expect(res.values.b__X).toBeCloseTo(0.5, 5);
   });
 
-  it('finds a block’s param before the one of the sheet that reads it', () => {
-    const doc = sheetOf(
-      [solved('P', 'b__X - 0.5*P'), { name: 'K', value: 0.6 }],
-      [stage('b', 'K', 'A + 0.5*X')],
+  it('finds a block’s value before the one of the sheet that reads it', () => {
+    // X = 0.5, from K = 0.6, and P + P^3 = 0.5 + 0.125 gives P = 0.5.
+    const doc = lines(
+      [zeroOf('P', 'P + P^3 - b.X - 0.125')],
+      [stage('b', 'K', 'X + X^3 - A - 0.025')],
+      { K: 0.6 },
     );
     expect(searchOrder(doc)).toEqual([['b.X'], ['P']]);
     const res = evaluateSheet(doc);
     expect(errors(res)).toEqual([]);
-    expect(res.values.b__X).toBeCloseTo(1.2, 5);
-    expect(res.values.P).toBeCloseTo(0.8, 5);
+    expect(res.values.b__X).toBeCloseTo(0.5, 5);
+    expect(res.values.P).toBeCloseTo(0.5, 5);
   });
 
-  // P is what block b gives, b reads what block a gives, and a reads P: one loop with the gain g*h,
-  // which three searches in turn close only where that gain is small. The root of each is 0.3. No
-  // relation has a param alone on one side, so each param is searched.
-  const loop = (g: number, h: number): SheetDoc =>
-    sheetOf(
-      [solved('P', '2*b__X', 0, 2, '2*P')],
+  // P follows from what block b gives, b reads what block a gives, and a reads P: one loop, which three
+  // searches in turn close only where its gain is small. Each value is 0.3 at the root.
+  const loop = (g: number, h: number): LinedSheet =>
+    lines(
+      [zeroOf('P', 'P + P^3 - b.X - 0.027')],
       [
-        stage('a', 'P', `${2 * g}*A + ${0.6 * (1 - g)}`, '2*X'),
-        stage('b', 'a__X', `${2 * h}*A + ${0.6 * (1 - h)}`, '2*X'),
+        stage('a', 'P', `X + X^3 - (${g})*(A - 0.3) - 0.327`),
+        stage('b', 'a.X', `X + X^3 - (${h})*(A - 0.3) - 0.327`),
       ],
     );
 
   it.each([
     [0.1, 0.1],
-    [0.3, 0.3],
     [0.5, 0.5],
-    [0.7, 0.7],
     [0.9, 0.9],
+    [1.2, 1.2],
     [-0.3, 0.3],
     [-0.7, 0.7],
-    [-1.2, 1.2],
+    [-1.5, 1.5],
   ])('closes a loop through two blocks with the gains %f and %f', (g, h) => {
     const res = evaluateSheet(loop(g, h));
     expect(errors(res)).toEqual([]);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.solve).toEqual({ kind: 'settled' });
-    expect(res.blocks!.map((b) => b.solve)).toEqual([{ kind: 'settled' }, { kind: 'settled' }]);
     for (const n of ['P', 'a__X', 'b__X']) expect(res.values[n]).toBeCloseTo(0.3, 4);
   });
 
-  it('searches a loop through two blocks at the sheet, and each block’s param again at each trial', () => {
-    const doc = loop(0.5, 0.5);
-    expect(searchOrder(doc)).toEqual([['P', 'a.X', 'b.X']]);
-    expect(searchPlan(circuitGraph(linesOf(doc)), ['P', 'a.X', 'b.X'])).toEqual([
-      {
-        names: ['P'],
-        inside: { steps: [{ names: ['a.X'] }, { names: ['b.X'] }], reads: ['P'] },
-      },
+  it('searches a loop through two blocks as one set', () => {
+    expect(searchOrder(loop(0.5, 0.5)).map((set) => [...set].sort())).toEqual([
+      ['P', 'a.X', 'b.X'],
     ]);
   });
 
   it('settles a loop of three inside one block as the block’s sheet does alone', () => {
-    const block = sheetOf(
-      [
-        solved('X', '0.4 + 0.6*Z', 0, 2, '2*X'),
-        solved('Y', '0.2 + 0.6*X', 0, 2, '2*Y'),
-        solved('Z', '0.6 + 0.6*Y', 0, 2, '2*Z'),
-      ],
-      [],
-      ['X', 'Y', 'Z'],
-    );
-    const alone = evaluateSheet(block);
-    const res = evaluateSheet(sheetOf([], [{ name: 'b', doc: block }]));
+    const child = sheetOf([
+      zeroOf('X', 'X + X^3 - 0.6*Z - 1.4'),
+      zeroOf('Y', 'Y + Y^3 - 0.6*X - 1.4'),
+      zeroOf('Z', 'Z + Z^3 - 0.6*Y - 1.4'),
+    ]);
+    const alone = evaluateSheet(linesOfFile(child));
+    const res = evaluateSheet(lines([], [placed('b', child)]));
     expect(alone.solve).toEqual({ kind: 'settled' });
-    expect(res.blocks![0].solve).toEqual({ kind: 'settled' });
-    expect(res.blocks![0].solved).toEqual(
-      Object.fromEntries(['X', 'Y', 'Z'].map((n) => [n, alone.values[n]])),
-    );
+    for (const n of ['X', 'Y', 'Z']) {
+      expect(alone.values[n]).toBeCloseTo(1, 4);
+      expect(res.values[`b__${n}`]).toBe(alone.values[n]);
+    }
   });
 
-  it('searches the param of each block in the range that block states', () => {
+  it('searches the value of each block in the range that block states', () => {
     // X^2 = A has a root on each side of zero, and the range picks one.
-    const root = (name: string, min: number, max: number): SheetBlock => ({
-      name,
-      params: { A: 'K' },
-      doc: sheetOf([{ name: 'A', value: 1 }, solved('X', 'A', min, max, 'X^2')], [], ['X']),
-    });
-    const res = evaluateSheet(
-      sheetOf([{ name: 'K', value: 0.64 }], [root('up', 0, 2), root('down', -1, 0)]),
-    );
+    const root = (name: string, min: number, max: number): Placed =>
+      placed(name, sheetOf([zeroOf('X', 'X^2 - A', min, max)], [], { A: 1 }), { A: 'K' });
+    const res = evaluateSheet(lines([], [root('up', 0, 2), root('down', -1, 0)], { K: 0.64 }));
     expect(errors(res)).toEqual([]);
     expect(res.values.up__X).toBeCloseTo(0.8, 5);
     expect(res.values.down__X).toBeCloseTo(-0.8, 5);
@@ -150,52 +152,40 @@ describe('one list of searches for a sheet and its blocks', () => {
 });
 
 describe('a search inside a block that finds nothing', () => {
-  const none = (name: string): SheetBlock => ({
-    name,
-    doc: sheetOf([solved('X', '5', 0, 1, '2*X')], [], ['X']),
-  });
+  /** No X from 0 to 1 gives 5. */
+  const none = zeroOf('X', 'X + X^3 - 5', 0, 1);
 
-  it('withholds what reads the block, and the search for every other param goes on', () => {
+  it('withholds what reads the block, and the search for every other value goes on', () => {
     const res = evaluateSheet(
-      sheetOf([solved('P', 'b__X - P'), solved('R', '0.7 - R')], [none('b'), stage('c', 'R', 'A')]),
+      lines(
+        [zeroOf('P', 'P + P^3 - b.X'), zeroOf('R', 'R + R^3 - 0.625')],
+        [placed('b', sheetOf([none])), stage('c', 'R', 'X + X^3 - A - 0.125')],
+      ),
     );
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.blocks![0].solve).toMatchObject({ kind: 'no-solution', unknown: 'X' });
     expect(res.values.P).toBeUndefined();
     expect(res.items?.find((i) => i.name === 'P')).toMatchObject({
       status: 'withheld',
       on: [{ kind: 'search', path: ['b'], name: 'X' }],
     });
-    expect(res.values.R).toBeCloseTo(0.35, 5);
-    expect(res.values.c__X).toBeCloseTo(0.35, 5);
+    expect(res.values.R).toBeCloseTo(0.5, 5);
+    expect(res.values.c__X).toBeCloseTo(0.5, 5);
     // One cause is reported, once: the search that found nothing.
     expect(errors(res)).toHaveLength(1);
-    expect(errors(res)[0]).toMatch(/^block "b": No value of X from 0 to 1 makes /);
+    expect(errors(res)[0]).toContain('found no X that meets');
   });
 
-  it('leaves a loop of the sheet with another param of the same block to be found', () => {
-    // P and c.Y read each other, and each is searched. X is in the same block, neither of them reads it, and no value of it
-    // from 0 to 1 satisfies its relation.
-    const doc = (x: string): SheetDoc =>
-      sheetOf(
-        [solved('P', '2 - 2*c__Y', 0, 2, '2*P')],
-        [
-          {
-            name: 'c',
-            params: { A: 'P' },
-            doc: sheetOf(
-              [{ name: 'A', value: 1 }, solved('Y', 'A', 0, 2, '2*Y'), solved('X', x, 0, 1, '2*X')],
-              [],
-              ['Y', 'X'],
-            ),
-          },
-        ],
-      );
-    const res = evaluateSheet(doc('5'));
+  it('leaves a loop of the sheet with another value of the same block to be found', () => {
+    // P and c.Y read each other. X is in the same block, neither of them reads it, and no value of it
+    // from 0 to 1 satisfies its relation. P = 0.5 and Y = 0.5 satisfy the other two.
+    const child = sheetOf([zeroOf('Y', 'Y + Y^3 - A - 0.125'), none], [], { A: 1 });
+    const res = evaluateSheet(
+      lines([zeroOf('P', 'P + P^3 + c.Y - 1.125')], [placed('c', child, { A: 'P' })]),
+    );
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(errors(res).join(' ')).toMatch(/of X from 0 to 1 makes /);
-    expect(res.values.P).toBeCloseTo(2 / 3, 5);
-    expect(res.values.c__Y).toBeCloseTo(1 / 3, 5);
-    expect(res.withheld).toEqual({ c__X: 'c' });
+    expect(errors(res).join(' ')).toContain('found no X that meets');
+    expect(res.values.P).toBeCloseTo(0.5, 5);
+    expect(res.values.c__Y).toBeCloseTo(0.5, 5);
+    expect(res.values).not.toHaveProperty('c__X');
   });
 });

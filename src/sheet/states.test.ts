@@ -52,6 +52,8 @@ import {
 } from './describe';
 import type { AxisGap, LevelRefusal } from '../types';
 import type { NoNumber } from './nonumber';
+import { linesOfFile, sought } from './file/file.fixtures';
+import { olderForm } from './lines.fixtures';
 import type { SheetDoc, SolveRange } from './types';
 import type { NetlistAbout, OutsideTable } from '../types';
 
@@ -429,57 +431,40 @@ group('whether a failed search is proved, decided in one place', () => {
 });
 
 group('the text module builds today’s messages from the data', () => {
-  const doc = (params: SheetDoc['params'], equations: SheetDoc['equations'] = []): SheetDoc => ({
-    title: 't',
-    polarity: 'n',
-    params,
-    equations,
-    checks: [],
-  });
+  const doc = (params: SheetDoc['params']): SheetDoc =>
+    olderForm({ title: 't', polarity: 'n', params, equations: [], checks: [] });
 
   it('a search with no crossing in the author’s range', () => {
     const res = evaluateSheet(
-      doc(
-        [
-          { name: 'goal', value: 50 },
-          {
-            name: 'x',
-            value: 0,
-            min: 0,
-            max: 10,
-            unit: 'V',
-            designConstraint: { lhs: 'y', rhs: 'goal' },
-          },
-        ],
-        [{ name: 'y', expr: '2*x + 1' }],
-      ),
+      linesOfFile({
+        formatVersion: 3,
+        title: 't',
+        params: [sought('x', 0, 10, 'V'), { name: 'goal', owner: 'spec', value: 5000 }],
+        equations: [{ name: 'y', expr: 'x^3 + x' }],
+        required: { y: 'goal' },
+      }),
       dev,
     );
-    const inVolts = search({ unit: 'V', relation: { ...search().relation, unit: 'V' } });
-    const c = noSolutionCause({ ...inVolts, ...read([0, 1, 50], [10, 21, 50]) }, true);
+    const law = { kind: 'line', left: 'y', right: 'goal', path: '' } as const;
+    const inVolts = search({ unit: 'V', relation: { ...search().relation, law } });
+    const c = noSolutionCause({ ...inVolts, ...read([0, 0, 5000], [10, 1010, 5000]) }, true);
     expect(c.kind).toBe('none-in-range');
     expect(causeMessage(c)).toBe(res.solve?.kind === 'no-solution' ? res.solve.message : '');
   });
 
   it('a ratio of two voltages, which has no unit', () => {
     const res = evaluateSheet(
-      doc(
-        [
-          {
-            name: 'x',
-            value: 0,
-            min: 0,
-            max: 10,
-            unit: 'V',
-            designConstraint: { lhs: '(y)/(x + 1)', rhs: '50' },
-          },
-        ],
-        [{ name: 'y', expr: '2*x + 1', unit: 'V' }],
-      ),
+      linesOfFile({
+        formatVersion: 3,
+        title: 't',
+        params: [sought('x', 0, 10, 'V')],
+        equations: [{ name: 'y', expr: '2*x + 1', unit: 'V' }],
+        required: { '(y)/(x + 1)': 50 },
+      }),
       dev,
     );
     expect(res.solve?.kind === 'no-solution' && res.solve.message).toMatch(
-      /The left side is 1 at the low end and 1\.91 at the high end\. The right side is 50\./,
+      /It is closest at x = 10\sV, where \(y\)\/\(x \+ 1\) is 1\.91\./,
     );
   });
 
@@ -552,17 +537,25 @@ group('the text module builds today’s messages from the data', () => {
 
   it('a relation that evaluates nowhere in its range', () => {
     const res = evaluateSheet(
-      doc([
-        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'sqrt(-1-x)', rhs: '2' } },
-      ]),
+      linesOfFile({
+        formatVersion: 3,
+        title: 't',
+        params: [sought('x', 0, 1)],
+        required: { 'sqrt(-1-x)': 2 },
+      }),
       dev,
     );
+    const reason = 'sqrt(-1-x) - (2) does not resolve to a finite number';
     const c: Cause = {
-      kind: 'did-not-settle',
+      kind: 'cannot-evaluate',
       data: {
-        members: [
-          search({
+        why: 'not-finite',
+        name: 'x',
+        reason,
+        unevaluable: {
+          member: search({
             relation: {
+              law: { kind: 'line', left: 'sqrt(-1-x)', right: '2', path: '' },
               lhs: 'sqrt(-1-x)',
               rhs: '2',
               field: 'designConstraint',
@@ -571,16 +564,7 @@ group('the text module builds today’s messages from the data', () => {
             range: authorRange('x', 0, 1),
             searched: [0, 1],
           }),
-        ],
-        simplifications: [],
-        why: {
-          kind: 'unevaluable',
-          at: {
-            where: 'nowhere',
-            points: [
-              { x: 0, reason: 'sqrt(-1-x) - (2) does not resolve to a finite number', failed: [] },
-            ],
-          },
+          at: { where: 'nowhere', points: [{ x: 0, reason, failed: [] }] },
         },
       },
     };

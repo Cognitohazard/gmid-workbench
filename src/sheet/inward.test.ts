@@ -6,8 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
+import { linesOfFile, sought } from './file/file.fixtures';
 import { runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
@@ -16,36 +18,28 @@ const NONE = 'sqrt(-1)';
 
 /** A run that may spend at most `n` evaluations on its searches. A count is the same on every
  *  machine, so it stands for the time that a search takes. */
-const within = (n: number, doc: SheetDoc, t: DeviceTable = table): SheetResult =>
+const within = (n: number, doc: SheetDoc | LinedSheet, t: DeviceTable = table): SheetResult =>
   runSheet(doc, t, undefined, REFS, { settings: { ...DEFAULT_SETTINGS, solveEvaluations: n } });
 
-/** Ten unknowns, each searched alone from 0 to 10 for `expr` = 0 with x as that unknown. The limit
- *  on evaluations is 100 or more, so ten searches show what one takes. */
-const ten = (expr: string): SheetDoc => {
-  const names = Array.from({ length: 10 }, (_, k) => `x${k}`);
-  return {
-    title: 'ten',
-    polarity: 'n',
-    params: names.map((name) => ({
-      name,
-      value: 1,
-      min: 0,
-      max: 10,
-      designConstraint: { lhs: `y${name}`, rhs: '0' },
-    })),
+/** Values to find with these names, each searched alone from 0 to 10 for `expr` = 0 with x as that
+ *  value. */
+const valuesToFind = (names: string[], expr: string): LinedSheet =>
+  linesOfFile({
+    formatVersion: 3,
+    title: 'values to find',
+    params: names.map((name) => sought(name, 0, 10)),
+    required: Object.fromEntries(names.map((name) => [`y${name}`, 0])),
     equations: names.map((name) => ({ name: `y${name}`, expr: expr.replace(/\bx\b/g, name) })),
-    checks: [],
-  };
-};
+  });
 
-/** One unknown x, searched from 0 to 10 for `expr` = 0. */
-const one = (expr: string): SheetDoc => ({
-  title: 'one',
-  polarity: 'n',
-  params: [{ name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: '0' } }],
-  equations: [{ name: 'y', expr }],
-  checks: [],
-});
+/** The limit on evaluations is 100 or more, so ten searches show what one takes. */
+const ten = (expr: string): LinedSheet =>
+  valuesToFind(
+    Array.from({ length: 10 }, (_, k) => `x${k}`),
+    expr,
+  );
+
+const one = (expr: string): LinedSheet => valuesToFind(['x'], expr);
 
 const searchOf = (r: SheetResult): Item =>
   r.items!.find((i) => i.kind === 'search' && i.name === 'x')!;
@@ -80,7 +74,7 @@ describe('an end of a search where the relation gives no number', () => {
     // 10/2^22 is the finest halving, and 1.0000038 is its first point above 1.
     expect(s.cause.data.ends.map((e) => e.x)).toEqual([1.0000038146972656, 10]);
     expect(s.cause.data.ended.kind).toBe('step');
-    expect(describeItem(s).lines).toContain('Below 1, the constraint of x gives no number.');
+    expect(describeItem(s).lines).toContain('Below 1, yx gives no number.');
   });
 
   it('is placed exactly where the first sign change is a gap, which is named as the reason', () => {

@@ -43,11 +43,14 @@ import {
   withParams,
 } from '../sheet';
 import { EXAMPLES } from '../sheet/examples';
-import { ota } from '../sheet/file/circuits.fixtures';
+import { ota, wired } from '../sheet/file/circuits.fixtures';
+import { linesOfFile, m1Of, oneTransistor, sought } from '../sheet/file/file.fixtures';
+import { olderForm } from '../sheet/lines.fixtures';
 import type {
   BindingNamer,
   CheckResult,
   SizedVerdict,
+  LinedSheet,
   SheetBlockReport,
   SheetDoc,
   RangeEndReport,
@@ -587,29 +590,42 @@ describe('validateFamilies', () => {
 // --- named bindings ----------------------------------------------------------
 
 describe('namedBindings', () => {
-  const leaf = (title: string): SheetDoc => ({
-    title,
-    polarity: 'n',
-    params: [],
-    equations: [],
-    checks: [],
-  });
+  const leaf = (title: string): SheetDoc =>
+    olderForm({
+      title,
+      polarity: 'n',
+      params: [],
+      equations: [],
+      checks: [],
+    });
 
-  it('collects only the children that name a device, with their block paths', () => {
-    const doc: SheetDoc = {
-      ...leaf('top'),
-      blocks: [
-        { name: 'inherits', doc: leaf('a') },
+  it('collects only the blocks and transistors that name a device, with their paths', () => {
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'top',
+      sheets: [
         {
-          name: 'tail',
-          doc: { ...leaf('b'), blocks: [{ name: 'inner', doc: leaf('c'), device: 'deep' }] },
-          device: 'mid',
+          name: 'part',
+          sheet: {
+            ...oneTransistor({}),
+            transistors: [
+              { ...wired('M1', 'n', 'd g gnd gnd'), L: 5e-7, W: 1e-6 },
+              { ...wired('M2', 'n', 'd g gnd gnd'), L: 5e-7, W: 1e-6, device: 'deep' },
+            ],
+            ports: ['d', 'g'],
+          },
         },
       ],
-    };
+      ports: ['d', 'g'],
+      blocks: [
+        { name: 'inherits', ref: 'part', ports: { d: 'd', g: 'g' } },
+        { name: 'tail', ref: 'part', ports: { d: 'd', g: 'g' }, device: 'mid' },
+      ],
+    });
     expect(namedBindings(doc).bindings).toEqual([
+      { path: 'inherits.M2', binding: 'deep' },
       { path: 'tail', binding: 'mid' },
-      { path: 'tail.inner', binding: 'deep' },
+      { path: 'tail.M2', binding: 'deep' },
     ]);
   });
 
@@ -620,14 +636,20 @@ describe('namedBindings', () => {
         doc: { ...leaf('mirror'), blocks: [{ name: 'out', doc: leaf('o'), device: 'ref-dev' }] },
       },
     ]);
-    const doc: SheetDoc = { ...leaf('top'), blocks: [{ name: 'cm', ref: 'lib/mirror' }] };
+    const doc: SheetDoc = olderForm({
+      ...leaf('top'),
+      blocks: [{ name: 'cm', ref: 'lib/mirror' }],
+    });
     const got = namedBindings(doc, refs);
     expect(got.warnings).toEqual([]);
     expect(got.bindings).toEqual([{ path: 'cm.out', binding: 'ref-dev' }]);
   });
 
   it('returns the resolution failure that makes the binding list incomplete', () => {
-    const doc: SheetDoc = { ...leaf('top'), blocks: [{ name: 'cm', ref: 'lib/absent' }] };
+    const doc: SheetDoc = olderForm({
+      ...leaf('top'),
+      blocks: [{ name: 'cm', ref: 'lib/absent' }],
+    });
     const got = namedBindings(doc, buildSheetRefIndex([]));
     expect(got.bindings).toEqual([]);
     expect(got.warnings.map((w) => w.severity)).toEqual(['error']);
@@ -639,57 +661,70 @@ describe('namedBindings', () => {
 /** The constrained-node idiom the library writes: y = 2x + 1 solved to the typed spec T, with the
  *  claimed range [T_lo, T_hi] checked as range ends. Base T = 5 lands x = 2; the lo
  *  range end (T = 3) lands x = 1 and the hi range end (T = 7) lands x = 3. */
-const constrainedDoc = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'constrained',
-  polarity: 'n',
-  params: [
-    { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-    { name: 'T', value: 5 },
-    { name: 'T_lo', value: 3 },
-    { name: 'T_hi', value: 7 },
-    { name: 'x_floor', value: 0.5 },
-  ],
-  equations: [{ name: 'y', expr: '2*x + 1' }],
-  checks: [{ id: 'floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-  ...over,
-});
+const constrainedDoc = (over: Partial<SheetDoc> = {}): SheetDoc =>
+  olderForm({
+    title: 'constrained',
+    polarity: 'n',
+    params: [
+      { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
+      { name: 'T', value: 5 },
+      { name: 'T_lo', value: 3 },
+      { name: 'T_hi', value: 7 },
+      { name: 'x_floor', value: 0.5 },
+    ],
+    equations: [{ name: 'y', expr: '2*x + 1' }],
+    checks: [{ id: 'floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
+    ...over,
+  });
 
 describe('runCondition', () => {
   const primary = soleDevice([retag(dev, 'tt', 27), retag(dev, 'tt', 85)]);
   const noDevices = (): undefined => undefined;
 
-  const gainDoc = (aMin: number): SheetDoc =>
+  const states = { L: 'L', gm_id: 12, id: 2e-5, vds: 0.5 };
+  /** One transistor whose intrinsic gain has the floor `aMin`. */
+  const gainFile = (aMin: number, over: Partial<sheetFile.FileSheet> = {}): sheetFile.FileSheet =>
+    oneTransistor(states, {
+      title: 'gain',
+      params: [
+        { name: 'L', owner: 'choice', value: 0.5e-6, unit: 'm' },
+        { name: 'A_min', owner: 'spec', value: aMin },
+      ],
+      equations: [{ name: 'A', expr: 'M1.gm_gds' }],
+      checks: [{ id: 'gain', kind: 'critical', lhs: 'A', op: '>=', rhs: 'A_min' }],
+      ...over,
+    });
+  const gainDoc = (aMin: number): LinedSheet => linesOfFile(gainFile(aMin));
+  /** The sheet of `gainFile` whose transistor states `other` too. */
+  const gainWith = (other: object, over: Partial<sheetFile.FileSheet> = {}): LinedSheet =>
+    linesOfFile(
+      gainFile(0, { transistors: [{ name: 'M1', type: 'n', ...states, ...other }], ...over }),
+    );
+
+  /** The transistor of `gainFile` as a sheet of the older form. */
+  const olderGain: SheetDoc = olderForm(
     notACircuit({
       title: 'gain',
       polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'A_min', value: aMin },
-      ],
-      givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
-      equations: [{ name: 'A', expr: 'gm_gds' }],
-      checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: 'A_min' }],
-    });
+      params: [],
+      givens: { L: '5e-7', gm_id: '12', id: '2e-5', vds: '0.5' },
+      equations: [],
+      checks: [],
+    }),
+  );
 
-  /** gainDoc plus one composed child bound by name — the shape the child-projection tests
-   *  share. */
-  const withTail = (binding: string): SheetDoc => ({
-    ...gainDoc(20),
-    blocks: [
-      {
-        name: 'tailblk',
-        device: binding,
-        doc: {
-          title: 'tail',
-          polarity: 'n',
-          params: [],
-          givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
-          equations: [],
-          checks: [],
-        },
-      },
-    ],
+  /** A second transistor, sized on the device that `binding` names. */
+  const tailOn = (binding?: string, name = 'M2'): sheetFile.FileSized => ({
+    name,
+    type: 'n',
+    ...(binding === undefined ? {} : { device: binding }),
+    ...{ L: 5e-7, gm_id: 10, id: 2e-5, vds: 0.5 },
   });
+  /** `gainFile` with more transistors beside its own. */
+  const withParts = (...parts: sheetFile.FileSized[]): LinedSheet =>
+    linesOfFile(gainFile(20, { transistors: [...gainFile(20).transistors!, ...parts] }));
+  /** `gainFile` with one transistor that names its device. */
+  const withTail = (binding: string): LinedSheet => withParts(tailOn(binding));
 
   /** The given tables presented as one child device named `nch_tail`. */
   const tailDevice = (...tables: DeviceTable[]): CharacterizedDevice =>
@@ -808,7 +843,7 @@ describe('runCondition', () => {
     expect(run.result?.items).toEqual(script.items);
     expect(run.points[0].verdict).toEqual(script.designPoint);
     expect(verdictText(script.verdict!).map(lineText)).toEqual([
-      `The verdict is undetermined, because more than one table of the device ${ambiguous.device} claims this condition, and this sheet is sized on it. Remove all but one of them.`,
+      `The verdict is undetermined, because more than one table of the device ${ambiguous.device} claims this condition, and transistor M1 is sized on it. Remove all but one of them.`,
     ]);
     expect(script.warnings.map((w) => w.message)).toContain(
       `More than one table of the device ${ambiguous.device} claims this condition. Remove all but one of them.`,
@@ -818,31 +853,22 @@ describe('runCondition', () => {
 
     // A block on the sheet's own table, and one bound to the sheet's device by a binding the
     // lookup names: one device, one clause, naming both with the sheet.
-    const tail = withTail('tail-binding').blocks![0];
-    const shared: SheetDoc = {
-      ...gainDoc(20),
-      blocks: [
-        { ...tail, name: 'inherits', device: undefined },
-        { ...tail, name: 'bound', device: 'own-binding' },
-      ],
-    };
+    const shared = withParts(tailOn(undefined, 'M2'), tailOn('own-binding', 'M3'));
     const lookup = Object.assign((b: string) => (b === 'own-binding' ? ambiguous : undefined), {
       nameOf: (b: string) => (b === 'own-binding' ? 'nmos_demo · pdkA' : b),
     });
     const sharedRun = runCondition(shared, ambiguous, key('tt'), lookup);
     expect(verdictText(sharedRun.result!.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because more than one table of the device nmos_demo · pdkA claims this condition, and this sheet and blocks inherits and bound are sized on it. Remove all but one of them.',
+      'The verdict is undetermined, because more than one table of the device nmos_demo · pdkA claims this condition, and transistors M1, M2 and M3 are sized on it. Remove all but one of them.',
     ]);
 
     // A sheet with no device of its own, sized through a block on a device that is loaded, does
     // not read its own device: the run is complete, and reads the design's own verdict.
     const child = tailDevice(retag(dev, 'tt'));
-    const noOwn: SheetDoc = {
-      ...withTail('tail-binding'),
-      givens: undefined,
-      equations: [],
-      checks: [],
-    };
+    const noOwn = linesOfFile({
+      ...oneTransistor({}),
+      transistors: [tailOn('tail-binding')],
+    });
     const through = runCondition(noOwn, ambiguous, key('tt'), (b) =>
       b === 'tail-binding' ? child : undefined,
     );
@@ -880,12 +906,12 @@ describe('runCondition', () => {
       kind: 'absent-condition',
       device: 'nch_tail',
       missing: 'condition',
-      block: 'tailblk',
+      block: 'M2',
     });
 
     // Loaded, but with no table here: the verdict says so, and names that condition's fix.
     expect(verdictText(mixed.result!.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because the device nch_tail has no table at this condition, and block tailblk is sized on it. Load a table of nch_tail at this condition.',
+      'The verdict is undetermined, because the device nch_tail has no table at this condition, and transistor M2 is sized on it. Load a table of nch_tail at this condition.',
     ]);
     // A lookup that names its bindings names the device so, here as in the preflight.
     const named = Object.assign(deviceOf, { nameOf: () => 'nch_tail · pdkA' });
@@ -926,7 +952,7 @@ describe('runCondition', () => {
       kind: 'absent-condition',
       device: 'tail-binding',
       missing: 'device',
-      block: 'tailblk',
+      block: 'M2',
     });
     const agg = aggregateConditionRuns(runs);
     // The design complies nowhere that is known: its own point is undetermined, and the engine did
@@ -941,17 +967,11 @@ describe('runCondition', () => {
     expect(held.points[0].verdict).toBeUndefined();
 
     // Two blocks naming the one missing device: one issue, naming both blocks.
-    const twice: SheetDoc = {
-      ...doc,
-      blocks: [...doc.blocks!, { ...doc.blocks![0], name: 'tailblk2' }],
-    };
+    const twice = withParts(tailOn('tail-binding'), tailOn('tail-binding', 'M3'));
     // A missing device beside a child that two tables claim: both are blocks the engine sizes
     // around, so the design is still sized, and the verdict names the fix of each.
     const ambiguous = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'));
-    const mixedDoc: SheetDoc = {
-      ...twice,
-      blocks: [twice.blocks![0], { ...twice.blocks![1], device: 'two-tables' }],
-    };
+    const mixedDoc = withParts(tailOn('tail-binding'), tailOn('two-tables', 'M3'));
     const mixedLookup = (b: string) => (b === 'two-tables' ? ambiguous : undefined);
     const mixed = runCondition(mixedDoc, primary, sizedAt, mixedLookup);
     expect(mixed.state === 'not-evaluated' && mixed.issues.slice(0, 2).map((i) => i.kind)).toEqual([
@@ -965,42 +985,35 @@ describe('runCondition', () => {
     );
     expect(mixed.state === 'not-evaluated' && mixed.result?.verdict).toEqual(mixedScript.verdict);
     expect(verdictText(mixedScript.verdict!, [], { lead: false }).map(lineText)).toEqual([
-      'No table of tail-binding is loaded, and block tailblk is sized on it. Load a table of tail-binding.',
-      'More than one table of the device nch_tail claims this condition, and block tailblk2 is sized on it. Remove all but one of them.',
+      'No table of tail-binding is loaded, and transistor M2 is sized on it. Load a table of tail-binding.',
+      'More than one table of the device nch_tail claims this condition, and transistor M3 is sized on it. Remove all but one of them.',
     ]);
 
     const both = runCondition(twice, primary, sizedAt, noDevices);
     expect(
       both.state === 'not-evaluated' && both.issues.filter((i) => i.kind === 'absent-condition'),
-    ).toMatchObject([{ block: 'tailblk', blocks: ['tailblk', 'tailblk2'] }]);
+    ).toMatchObject([{ block: 'M2', blocks: ['M2', 'M3'] }]);
   });
 
   it('names the table to load once, and withholds what follows from the blocks sized on it', () => {
     // The parent reads an output of the block. With the block's device missing, that output is
     // withheld on the block, so no finding downstream names a fix of its own ("Define …"): the
     // verdict says once which table to load and which blocks it sizes.
-    const doc = withTail('tail-binding');
-    const tail = doc.blocks![0];
-    const reading: SheetDoc = {
-      ...doc,
-      equations: [...doc.equations, { name: 'g_tail', expr: 'tailblk__gm + tailblk2__gm' }],
-      blocks: [
-        {
-          ...tail,
-          doc: { ...tail.doc!, equations: [{ name: 'gm', expr: '2' }], provides: ['gm'] },
-        },
-        {
-          ...tail,
-          name: 'tailblk2',
-          doc: { ...tail.doc!, equations: [{ name: 'gm', expr: '2' }], provides: ['gm'] },
-        },
-      ],
-    };
+    const reading = linesOfFile(
+      gainFile(20, {
+        transistors: [
+          ...gainFile(20).transistors!,
+          tailOn('tail-binding'),
+          tailOn('tail-binding', 'M3'),
+        ],
+        equations: [...gainFile(20).equations!, { name: 'g_tail', expr: 'M2.gm + M3.gm' }],
+      }),
+    );
     const res = runSheet(reading, valuesOf(tableAt(primary, key('tt', 27), undefined)), noDevices);
     expect(res.verdict?.verdict).toBe('undetermined');
     const text = verdictText(res.verdict!).map(lineText);
     expect(text).toEqual([
-      'The verdict is undetermined, because no table of tail-binding is loaded, and blocks tailblk and tailblk2 are sized on it. Load a table of tail-binding.',
+      'The verdict is undetermined, because no table of tail-binding is loaded, and transistors M2 and M3 are sized on it. Load a table of tail-binding.',
     ]);
     // A resolver that names the binding names it so here too.
     const said = verdictText(
@@ -1013,7 +1026,7 @@ describe('runCondition', () => {
       { lead: false },
     ).map(lineText);
     expect(said).toEqual([
-      'No table of pmos_demo · demo_c is loaded, and blocks tailblk and tailblk2 are sized on it. Load a table of pmos_demo · demo_c.',
+      'No table of pmos_demo · demo_c is loaded, and transistors M2 and M3 are sized on it. Load a table of pmos_demo · demo_c.',
     ]);
     // The equation that reads the block is withheld on it, not a name the sheet does not define.
     const g = res.items?.find((i) => i.name === 'g_tail');
@@ -1028,7 +1041,7 @@ describe('runCondition', () => {
     // The design is sized around the block, as runSheet sizes it on the same resolver; the issue
     // stays on the run, naming the block.
     expect(run.issues.map((i) => i.kind)).toEqual(['ambiguous-condition', 'runtime-evaluation']);
-    expect(run.issues[0]).toMatchObject({ device: 'nch_tail', block: 'tailblk' });
+    expect(run.issues[0]).toMatchObject({ device: 'nch_tail', block: 'M2' });
     const script = runSheet(
       withTail('tail-binding'),
       valuesOf(tableAt(primary, key('tt'), undefined)),
@@ -1038,7 +1051,7 @@ describe('runCondition', () => {
     expect(run.result?.items).toEqual(script.items);
     expect(run.points[0].verdict).toEqual(script.designPoint);
     expect(verdictText(script.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
+      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and transistor M2 is sized on it. Remove all but one of them.',
     ]);
     // A checked condition where the child is ambiguous too is still refused, with no result.
     const both = tailDevice(
@@ -1069,10 +1082,10 @@ describe('runCondition', () => {
       projectingResolver(() => three, key('tt')),
     );
     expect(verdictText(res.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
+      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and transistor M2 is sized on it. Remove all but one of them.',
     ]);
     expect(res.warnings.map((w) => w.message)).toContain(
-      'Block tailblk is not calculated, because more than one table of the device nch_tail claims this condition. Remove all but one of them.',
+      'Transistor M2 is not calculated, because more than one table of the device nch_tail claims this condition. Remove all but one of them.',
     );
     const run = runCondition(withTail('tail-binding'), primary, key('tt'), () => three);
     expect(run.result?.verdict).toEqual(res.verdict);
@@ -1100,7 +1113,7 @@ describe('runCondition', () => {
     expect(run.result?.items).toEqual(script.items);
     expect(run.points[0].verdict).toEqual(script.designPoint);
     expect(verdictText(script.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because the tables of the device nch_tail do not sweep the same axes, and block tailblk is sized on it. Load tables of nch_tail that sweep the same axes.',
+      'The verdict is undetermined, because the tables of the device nch_tail do not sweep the same axes, and transistor M2 is sized on it. Load tables of nch_tail that sweep the same axes.',
     ]);
     // A checked condition is still refused while the child cannot project there.
     const [, held] = runConditions(
@@ -1145,7 +1158,7 @@ describe('runCondition', () => {
     expect(run.result?.verdict).toEqual(script.verdict);
     expect(run.result?.items).toEqual(script.items);
     expect(verdictText(script.verdict!).map(lineText)).toEqual([
-      `The verdict is undetermined, because the tables of the device ${device.device} do not sweep the same axes, and this sheet is sized on it. Load tables of ${device.device} that sweep the same axes.`,
+      `The verdict is undetermined, because the tables of the device ${device.device} do not sweep the same axes, and transistor M1 is sized on it. Load tables of ${device.device} that sweep the same axes.`,
     ]);
   });
 
@@ -1169,7 +1182,7 @@ describe('runCondition', () => {
     const text = (nameOf?: BindingNamer): string =>
       lineText(conditionIssueText(notLoaded, key('tt'), primary, undefined, nameOf).lines[0]);
     expect(text()).toBe(
-      'Block tailblk names the device tail-binding, and no table of tail-binding is loaded.',
+      'Transistor M2 names the device tail-binding, and no table of tail-binding is loaded.',
     );
     // In a sheet file, a transistor names it.
     const M2 = { name: 'M2', type: 'n', device: 'tail', L: 1e-6, id: 2e-5, gm_id: 12, vds: 0.8 };
@@ -1184,7 +1197,7 @@ describe('runCondition', () => {
       nameOf: (b: string) => `the ${b} device`,
     });
     expect(text(namedLookup.nameOf)).toBe(
-      'Block tailblk names the device the tail-binding device, and no table of the tail-binding device is loaded.',
+      'Transistor M2 names the device the tail-binding device, and no table of the tail-binding device is loaded.',
     );
     const named = preflightCondition(withTail('tail-binding'), primary, key('tt'), namedLookup);
     expect(named.issues).toEqual(missing.issues);
@@ -1256,7 +1269,9 @@ describe('runCondition', () => {
     // condition it must pull twice the density out of the weak table, which takes a higher gate
     // voltage and so a lower gm/ID. Same transistor, different operating point.
     const device = twoCorners();
-    const doc: SheetDoc = { ...gainDoc(0), equations: [{ name: 'eff', expr: 'gm_id' }] };
+    const doc = sheetFile.readSheet(
+      gainFile(0, { equations: [{ name: 'eff', expr: 'M1.gm_id' }] }),
+    ).lines!;
     const [tt, ss] = runConditions(
       doc,
       device,
@@ -1269,13 +1284,13 @@ describe('runCondition', () => {
     expect([tt.state, ss.state, resized.state]).toEqual(['evaluated', 'evaluated', 'evaluated']);
     if (tt.state !== 'evaluated' || ss.state !== 'evaluated' || resized.state !== 'evaluated')
       return;
-    const [wTt, wHeld, wResized] = [tt, ss, resized].map((r) => r.result.sizing!.W);
+    const [wTt, wHeld, wResized] = [tt, ss, resized].map((r) => m1Of(r.result).sizing!.W);
     expect(wResized / wTt).toBeCloseTo(2, 6); // what a per-condition re-size would have built
-    expect(resized.result.sizing!.vgs).toBeCloseTo(tt.result.sizing!.vgs, 9);
+    expect(m1Of(resized.result).sizing!.vgs).toBeCloseTo(m1Of(tt.result).sizing!.vgs, 9);
     expect(ss.design).toBe('checked');
     expect(wHeld).toBe(wTt); // to the last bit: this is the tt transistor
-    expect(ss.result.sizing!.id).toBe(tt.result.sizing!.id); // the authored current, unchanged
-    expect(ss.result.sizing!.vgs).toBeGreaterThan(tt.result.sizing!.vgs);
+    expect(m1Of(ss.result).sizing!.id).toBe(m1Of(tt.result).sizing!.id); // the authored current, unchanged
+    expect(m1Of(ss.result).sizing!.vgs).toBeGreaterThan(m1Of(tt.result).sizing!.vgs);
     expect(tt.result.values.eff).toBeCloseTo(12, 9);
     expect(ss.result.values.eff).toBeLessThan(12);
     // The sheet's gain check reads A, which no equation here defines: every number is there, so
@@ -1316,43 +1331,46 @@ describe('runCondition', () => {
     };
     const nDevice = soleDevice([retag(dev, 'tt'), slower(dev, 0.04)]);
     const pDevice = soleDevice([retag(pmos, 'tt'), slower(pmos, -0.02)]);
-    const half = (title: string, givens: SheetDoc['givens']): SheetDoc => ({
-      title,
-      polarity: title === 'p' ? 'p' : 'n',
-      params: [
-        { name: 'I_d', value: 2e-5, unit: 'A' },
-        { name: 'vgs_d', value: 0.5, unit: 'V' },
-        { name: 'vds_d', value: 0.5, unit: 'V' },
-      ],
-      givens,
-      equations: [],
-      checks: [],
-      provides: ['vgs', 'id'],
-    });
-    const doc = notACircuit({
-      title: 'inverter',
-      polarity: 'n',
-      params: [
-        { name: 'VDD', value: VDD, unit: 'V', class: 'independent' },
-        { name: 'V_out', value: V0, unit: 'V', class: 'independent' },
-        { name: 'I_bias', value: 2e-5, min: 2e-6, max: 2e-4, unit: 'A', hold: 'I_bias - p__id' },
-      ],
-      blocks: [
-        {
-          name: 'n',
-          doc: half('n', { L: '5e-7', id: 'I_d', gm_id: '12', vds: 'vds_d' }),
-          params: { I_d: 'I_bias', vds_d: 'V_out' },
-        },
-        {
-          name: 'p',
-          device: 'pmos',
-          doc: half('p', { L: '5e-7', id: 'I_d', vgs: 'vgs_d', vds: 'vds_d' }),
-          params: { I_d: 'n__id', vgs_d: 'VDD - n__vgs', vds_d: 'VDD - V_out' },
-        },
-      ],
-      equations: [{ name: 'V_in', expr: 'n__vgs', unit: 'V' }],
-      checks: [],
-    });
+    const half = (title: string, givens: SheetDoc['givens']): SheetDoc =>
+      olderForm({
+        title,
+        polarity: title === 'p' ? 'p' : 'n',
+        params: [
+          { name: 'I_d', value: 2e-5, unit: 'A' },
+          { name: 'vgs_d', value: 0.5, unit: 'V' },
+          { name: 'vds_d', value: 0.5, unit: 'V' },
+        ],
+        givens,
+        equations: [],
+        checks: [],
+        provides: ['vgs', 'id'],
+      });
+    const doc = olderForm(
+      notACircuit({
+        title: 'inverter',
+        polarity: 'n',
+        params: [
+          { name: 'VDD', value: VDD, unit: 'V', class: 'independent' },
+          { name: 'V_out', value: V0, unit: 'V', class: 'independent' },
+          { name: 'I_bias', value: 2e-5, min: 2e-6, max: 2e-4, unit: 'A', hold: 'I_bias - p__id' },
+        ],
+        blocks: [
+          {
+            name: 'n',
+            doc: half('n', { L: '5e-7', id: 'I_d', gm_id: '12', vds: 'vds_d' }),
+            params: { I_d: 'I_bias', vds_d: 'V_out' },
+          },
+          {
+            name: 'p',
+            device: 'pmos',
+            doc: half('p', { L: '5e-7', id: 'I_d', vgs: 'vgs_d', vds: 'vds_d' }),
+            params: { I_d: 'n__id', vgs_d: 'VDD - n__vgs', vds_d: 'VDD - V_out' },
+          },
+        ],
+        equations: [{ name: 'V_in', expr: 'n__vgs', unit: 'V' }],
+        checks: [],
+      }),
+    );
     const [tt, ss] = runConditions(
       doc,
       nDevice,
@@ -1385,7 +1403,7 @@ describe('runCondition', () => {
     ]);
     const tt = runCondition(doc, device, key('tt'), noDevices);
     expect(runs[0]).toEqual(tt);
-    expect(runs[1].result?.sizing?.W).toBe(tt.result?.sizing?.W);
+    expect(m1Of(runs[1].result!).sizing!.W).toBe(m1Of(tt.result!).sizing!.W);
   });
 
   it('takes a single condition as its own base', () => {
@@ -1446,19 +1464,22 @@ describe('runCondition', () => {
     ]);
   });
 
-  it('names the blocks whose current is held as an ideal source', () => {
+  it('names the transistors whose current is held as an ideal source', () => {
     // Bound by gm and gm/ID, the sheet never says where the current comes from, so holding the
     // design holds the current the base run arrived at. Bound by an authored current, it does.
     const device = twoCorners();
-    const derived: SheetDoc = {
-      ...gainDoc(0),
-      givens: { L: 'L', gm_id: '12', gm: '2.4e-4', vds: '0.5' },
-    };
-    const run = (doc: SheetDoc): ConditionRun =>
+    const derived = linesOfFile(
+      gainFile(0, {
+        ports: ['in', 'out'],
+        imposed: { in: 'find', out: 0.5 },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 'L', gm_id: 12, gm: 2.4e-4 }],
+      }),
+    );
+    const run = (doc: LinedSheet): ConditionRun =>
       runConditions(doc, device, [key('ss', -40)], noDevices, undefined, key('tt'))[1];
     const a = run(derived);
     const b = run(gainDoc(0));
-    expect(a.state === 'evaluated' && a.assumedSource).toEqual(['givens']);
+    expect(a.state === 'evaluated' && a.assumedSource).toEqual(['M1']);
     expect(b.state === 'evaluated' && b.assumedSource).toBeUndefined();
   });
 
@@ -1503,11 +1524,12 @@ describe('runCondition', () => {
     // the question is declined by name. Classed independent, the same sheet is held and answered.
     const withDrain = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
     const device = soleDevice([retag(withDrain, 'tt', 27), retag(withDrain, 'tt', 85)]);
-    const drained = (cls: 'assumed' | 'independent'): SheetDoc => ({
-      ...gainDoc(20),
-      params: [...gainDoc(20).params, { name: 'V_d', value: 0.6, unit: 'V', class: cls }],
-      givens: { L: 'L', gm_id: '12', id: '2e-5', vds: 'V_d' },
-    });
+    const drained = (cls: 'assumed' | 'independent'): SheetDoc =>
+      olderForm({
+        ...olderGain,
+        params: [{ name: 'V_d', value: 0.6, unit: 'V', class: cls }],
+        givens: { ...olderGain.givens!, vds: 'V_d' },
+      });
     const ask = (cls: 'assumed' | 'independent'): ConditionRun[] =>
       runConditions(
         drained(cls),
@@ -1561,10 +1583,7 @@ describe('runCondition', () => {
     // point is a read beyond the table: no answer, with the record of what was asked. Biased that
     // hard, the device is in triode at 0.5 V, which this design allows.
     const quarter = retag(scaleQuantities(dev, { id: 0.25, gm: 0.25 }), 'ss', -40);
-    const doc: SheetDoc = {
-      ...gainDoc(0),
-      givens: { L: 'L', gm_id: '4', id: '2e-5', vds: '0.5', region: 'none' },
-    };
+    const doc = gainWith({ gm_id: 4, region: 'none' });
     const [tt, ss] = runConditions(
       doc,
       soleDevice([retag(dev, 'tt', 27), quarter]),
@@ -1580,9 +1599,9 @@ describe('runCondition', () => {
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toMatch(
-      /^The device of this sheet asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
+      /^Transistor M1 is outside its table\. Transistor M1 asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
     );
-    expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['givens', 'id']]);
+    expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['M1', 'id']]);
     expect(aggregateConditionRuns([tt, ss]).checkedPoints).toEqual(
       checked({ compliant: 1, undetermined: 1 }),
     );
@@ -1596,10 +1615,7 @@ describe('runCondition', () => {
     const takenAt = (vds: number): DeviceTable =>
       generateDemoDevice({ vds: { min: vds, max: vds, step: 0.1 } });
     expect(takenAt(0.6).grid.axes.map((a) => a.values.length)).toEqual([4, 1, 121]);
-    const doc: SheetDoc = {
-      ...gainDoc(0),
-      givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.9' },
-    };
+    const doc = gainWith({ vds: 0.9 });
     const runs = runConditions(
       doc,
       soleDevice([retag(takenAt(0.9), 'tt', 27), retag(takenAt(0.6), 'ss', -40)]),
@@ -1618,14 +1634,14 @@ describe('runCondition', () => {
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toBe(
-      'The device of this sheet cannot be sized. The table holds only one drain-source voltage, ' +
+      'Transistor M1 cannot be sized. The table holds only one drain-source voltage, ' +
         '0.6\u00a0V. The sheet asks for a drain-source voltage of 0.9\u00a0V. Load a table that ' +
         'holds a drain-source voltage of 0.9\u00a0V.',
     );
     expect(ss.state === 'not-evaluated' && ss.issues.map((i) => i.kind)).toEqual([
       'runtime-evaluation',
     ]);
-    expect(ss.result?.sizing?.ok).toBe(false);
+    expect(m1Of(ss.result!).sizing?.ok).toBe(false);
     expect(aggregateConditionRuns(runs).checkedPoints).toEqual(
       checked({ compliant: 1, undetermined: 1 }),
     );
@@ -1645,26 +1661,20 @@ describe('runCondition', () => {
         vds: { min: 0, max: 1.2, step: 0.3 },
         vsb: { min: vsb, max: vsb, step: 0.1 },
       });
-    const doc = notACircuit({
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 'composed',
-      polarity: 'n',
-      params: [],
-      equations: [],
-      checks: [{ id: 'headroom', kind: 'physical', lhs: 'pair__vstar', op: '>=', rhs: '0.1' }],
-      blocks: [
+      sheets: [
         {
-          name: 'pair',
-          doc: {
-            title: 'pair',
-            polarity: 'n',
-            params: [],
-            givens: { L: '5e-7', gm_id: '12', id: '2e-5', vds: '0.6', vsb: '0' },
-            equations: [],
-            checks: [],
-            provides: ['vstar'],
+          name: 'part',
+          sheet: {
+            ...oneTransistor({ L: 5e-7, gm_id: 12, id: 2e-5, vds: 0.6, vsb: 0 }),
+            provides: ['M1.vstar'],
           },
         },
       ],
+      blocks: [{ name: 'pair', ref: 'part' }],
+      checks: [{ id: 'headroom', kind: 'critical', lhs: 'pair.M1.vstar', op: '>=', rhs: 0.1 }],
     });
     const runs = runConditions(
       doc,
@@ -1681,7 +1691,7 @@ describe('runCondition', () => {
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toBe(
-      'Transistor pair cannot be sized. The table holds only one source-body voltage, ' +
+      'Transistor pair.M1 cannot be sized. The table holds only one source-body voltage, ' +
         '0.3\u00a0V. The sheet asks for a source-body voltage of 0\u00a0V. Load a table that holds ' +
         'a source-body voltage of 0\u00a0V.',
     );
@@ -1697,10 +1707,7 @@ describe('runCondition', () => {
     // there, and the point is neither a pass nor a failure.
     const wide = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
     const narrow = generateDemoDevice({ vds: { min: 0, max: 0.8, step: 0.05 } });
-    const doc: SheetDoc = {
-      ...gainDoc(0),
-      givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '1.0' },
-    };
+    const doc = gainWith({ vds: 1 });
     const runs = runConditions(
       doc,
       soleDevice([retag(wide, 'tt', 27), retag(narrow, 'ss', -40)]),
@@ -1713,10 +1720,10 @@ describe('runCondition', () => {
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(ss.points[0].outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 1, held: [0, expect.closeTo(0.8, 12)] },
+      { device: 'M1', quantity: 'vds', asked: 1, held: [0, expect.closeTo(0.8, 12)] },
     ]);
     expect(why(ss).join(' ')).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 1\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.8\u00a0V\./,
+      /^Transistor M1 is outside its table\. Transistor M1 asks for a drain-source voltage of 1\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.8\u00a0V\./,
     );
     const agg = aggregateConditionRuns(runs);
     expect(agg.checkedPoints).toEqual(checked({ compliant: 1, undetermined: 1 }));
@@ -1724,22 +1731,26 @@ describe('runCondition', () => {
     expect(agg.worst?.key).toEqual(key('tt'));
   });
 
+  /** The gain has a floor of 17 with an operating range, and `Target` is the gain at the base. */
+  const withFloor = (operatingRange: { min?: string; max?: string }): LinedSheet =>
+    linesOfFile(
+      gainFile(0, {
+        params: [
+          { name: 'L', owner: 'choice', value: 0.5e-6, unit: 'm' },
+          { name: 'Floor', owner: 'spec', value: 17, operatingRange },
+          { name: 'Target', owner: 'spec', value: (VA_PER_L * 0.5e-6 + 0.5) * 12 },
+        ],
+        checks: [{ id: 'gain', kind: 'critical', lhs: 'A', op: '>=', rhs: 'Floor' }],
+      }),
+    );
+
   it('asks every condition about the same range, resolved once at the base', () => {
     // The range end is written against a typed param: "a floor 10 below Target", with Target = 36,
     // so that end is Floor = 26. The second condition halves the gain to 18 — and the end it is
     // asked about is still Floor = 26, the number worked out at the base. There the sized design
     // has A = 18 against a floor of 26 and does not comply.
     const slow = retag(scaleQuantities(dev, { gds: 2 }), 'ss', -40);
-    const doc: SheetDoc = {
-      ...gainDoc(0),
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'Floor', value: 0 },
-        { name: 'Target', value: (VA_PER_L * 0.5e-6 + 0.5) * 12 },
-      ],
-      checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: 'Floor' }],
-      operatingRange: [{ name: 'tight', set: { Floor: 'Target - 10' } }],
-    };
+    const doc = withFloor({ max: 'Target - 10' });
     const [tt, ss] = runConditions(
       doc,
       soleDevice([retag(dev, 'tt', 27), slow]),
@@ -1748,12 +1759,21 @@ describe('runCondition', () => {
       undefined,
       key('tt'),
     );
-    const at = (r: ConditionRun): number | undefined => r.result?.rangeEnds?.[0].set.Floor;
+    const at = (r: ConditionRun): number | undefined =>
+      r.result?.rangeEnds?.find((e) => e.name === 'Floor=hi')?.set.Floor;
     expect(at(tt)).toBeCloseTo((VA_PER_L * 0.5e-6 + 0.5) * 12 - 10, 1); // 36 - 10
     expect(at(ss)).toBe(at(tt));
     expect(ss.result?.values.A).toBeCloseTo(18, 1);
-    expect(tt.points.map((p) => p.verdict?.verdict)).toEqual(['compliant', 'compliant']);
-    expect(ss.points.map((p) => p.verdict?.verdict)).toEqual(['compliant', 'non-compliant']);
+    expect(tt.points.map((p) => p.verdict?.verdict)).toEqual([
+      'compliant',
+      'compliant',
+      'compliant',
+    ]);
+    expect(ss.points.map((p) => p.verdict?.verdict)).toEqual([
+      'compliant',
+      'compliant',
+      'non-compliant',
+    ]);
   });
 
   it('answers the same at a condition identical to the one the design was sized at', () => {
@@ -1853,19 +1873,7 @@ describe('runCondition', () => {
     // at the slow condition). Each must be asked at the base's number at both conditions: 31
     // and 16.
     const slow = retag(scaleQuantities(dev, { gds: 2 }), 'ss', -40);
-    const doc: SheetDoc = {
-      ...gainDoc(0),
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'Floor', value: 0 },
-        { name: 'Target', value: (VA_PER_L * 0.5e-6 + 0.5) * 12 },
-      ],
-      checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: 'Floor' }],
-      operatingRange: [
-        { name: 'near', set: { Floor: 'Target - 5' } },
-        { name: 'far', set: { Floor: 'Target - 20' } },
-      ],
-    };
+    const doc = withFloor({ min: 'Target - 20', max: 'Target - 5' });
     const runs = runConditions(
       doc,
       soleDevice([retag(dev, 'tt', 27), slow]),
@@ -1876,18 +1884,18 @@ describe('runCondition', () => {
     );
     const asked = (r: ConditionRun): (number | undefined)[] =>
       (r.result?.rangeEnds ?? []).map((e) => e.set.Floor);
-    expect(asked(runs[0])[0]).toBeCloseTo(31, 1);
-    expect(asked(runs[0])[1]).toBeCloseTo(16, 1);
+    expect(asked(runs[0])[0]).toBeCloseTo(16, 1);
+    expect(asked(runs[0])[1]).toBeCloseTo(31, 1);
     expect(asked(runs[1])).toEqual(asked(runs[0]));
     // Held at the slow condition the gain is 18: short of the near end's 31, clear of the far
     // end's 16 — and the aggregate names the end that owns the tightest margin.
     expect(runs[1].points.map((p) => [p.rangeEnd, p.verdict?.verdict])).toEqual([
       [undefined, 'compliant'],
-      ['near', 'non-compliant'],
-      ['far', 'compliant'],
+      ['Floor=lo', 'compliant'],
+      ['Floor=hi', 'non-compliant'],
     ]);
     const worst = aggregateConditionRuns(runs).worst;
-    expect(worst).toMatchObject({ id: 'gain', key: key('ss', -40), rangeEnd: 'near' });
+    expect(worst).toMatchObject({ id: 'gain', key: key('ss', -40), rangeEnd: 'Floor=hi' });
     expect(worst?.marginPct).toBeCloseTo((18 - 31) / 31, 2);
   });
 
@@ -1898,23 +1906,23 @@ describe('runCondition', () => {
     // the held centre is undetermined. The hardware comes from the design point, which has a
     // design, so the range end is still asked, and it is undetermined for its own reason.
     const slow = retag(scaleQuantities(dev, { gds: 2 }), 'ss', -40);
-    const doc = notACircuit({
-      title: 'unsettled-held',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: '41' } },
-        { name: 'Spec', value: 1 },
-        { name: 'Spec_hi', value: 2 },
-      ],
-      givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
-      equations: [
-        { name: 'A', expr: 'gm_gds' },
-        { name: 'y', expr: 'A + x' },
-      ],
-      checks: [],
-      operatingRange: [{ name: 'hi', set: { Spec: 'Spec_hi' } }],
-    });
+    const doc = linesOfFile(
+      oneTransistor(
+        { ...wired('M1', 'n', 'd g gnd gnd'), L: 0.5e-6, gm_id: 12, id: 2e-5 },
+        {
+          params: [
+            sought('x', 0, 10),
+            { name: 'Spec', owner: 'spec', value: 1, operatingRange: { max: 2 } },
+          ],
+          imposed: { d: 0.5, g: 'find' },
+          equations: [
+            { name: 'A', expr: 'M1.gm_gds' },
+            { name: 'y', expr: 'A + x' },
+          ],
+          required: { y: 41 },
+        },
+      ),
+    );
     const [tt, ss] = runConditions(
       doc,
       soleDevice([retag(dev, 'tt', 27), slow]),
@@ -1923,16 +1931,19 @@ describe('runCondition', () => {
       undefined,
       key('tt'),
     );
-    expect(tt.points.map((p) => p.verdict?.verdict)).toEqual(['compliant', 'compliant']);
+    expect(tt.points.map((p) => p.verdict?.verdict)).toEqual([
+      'compliant',
+      'compliant',
+      'compliant',
+    ]);
     expect(tt.result?.values.x).toBeCloseTo(5, 1);
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points.map((p) => [p.rangeEnd, p.verdict?.verdict])).toEqual([
       [undefined, 'undetermined'],
-      ['hi', 'undetermined'],
+      ['Spec=lo', 'undetermined'],
+      ['Spec=hi', 'undetermined'],
     ]);
-    expect(why(ss).join(' ')).toMatch(
-      /^No value of x from 0 to 10 makes the left side equal to the right side\./,
-    );
+    expect(why(ss).join(' ')).toMatch(/^The tool found no x that meets y = 41\sV\/V\./);
   });
 
   it('says what is wrong with a condition even when no condition is the base', () => {
@@ -1974,31 +1985,22 @@ describe('runCondition', () => {
   it('preflights a device named two levels down, and a device named through a reference', () => {
     // Both are blocks the top sheet never mentions: one nested inside an embedded child, one
     // materialized from the library. Neither may reach the engine unpreflighted.
-    const sizing = { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' };
-    const inner: SheetDoc = {
-      title: 'inner',
-      polarity: 'n',
-      params: [],
-      givens: sizing,
-      equations: [],
-      checks: [],
-    };
-    const nested: SheetDoc = {
-      ...gainDoc(20),
-      blocks: [
-        {
-          name: 'mid',
-          doc: {
-            title: 'mid',
-            polarity: 'n',
-            params: [],
-            equations: [],
-            checks: [],
-            blocks: [{ name: 'deep', doc: inner, device: 'deep-binding' }],
+    const nested = linesOfFile(
+      gainFile(20, {
+        sheets: [
+          {
+            name: 'mid',
+            sheet: {
+              formatVersion: 3,
+              title: 'mid',
+              sheets: [{ name: 'inner', sheet: { ...oneTransistor({}), transistors: [tailOn()] } }],
+              blocks: [{ name: 'deep', ref: 'inner', device: 'deep-binding' }],
+            },
           },
-        },
-      ],
-    };
+        ],
+        blocks: [{ name: 'mid', ref: 'mid' }],
+      }),
+    );
     const deep = runCondition(nested, primary, key('tt'), noDevices);
     expect(deep.state).toBe('not-evaluated');
     if (deep.state !== 'not-evaluated') return;
@@ -2007,10 +2009,13 @@ describe('runCondition', () => {
     const refs = buildSheetRefIndex([
       {
         path: 'lib/blk',
-        doc: { ...inner, blocks: [{ name: 'ref-child', doc: inner, device: 'deep-binding' }] },
+        doc: olderForm({
+          ...olderGain,
+          blocks: [{ name: 'ref-child', doc: olderGain, device: 'deep-binding' }],
+        }),
       },
     ]);
-    const byRef: SheetDoc = { ...gainDoc(20), blocks: [{ name: 'cm', ref: 'lib/blk' }] };
+    const byRef = olderForm({ ...olderGain, blocks: [{ name: 'cm', ref: 'lib/blk' }] });
     const viaRef = runCondition(byRef, primary, key('tt'), noDevices, refs);
     expect(viaRef.state).toBe('not-evaluated');
     if (viaRef.state !== 'not-evaluated') return;
@@ -2018,7 +2023,7 @@ describe('runCondition', () => {
   });
 
   it('refuses a sheet whose reference does not resolve, before any device is projected', () => {
-    const doc: SheetDoc = { ...gainDoc(20), blocks: [{ name: 'cm', ref: 'lib/absent' }] };
+    const doc = olderForm({ ...olderGain, blocks: [{ name: 'cm', ref: 'lib/absent' }] });
     const run = runCondition(doc, primary, key('tt'), noDevices, buildSheetRefIndex([]));
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
@@ -2027,16 +2032,7 @@ describe('runCondition', () => {
   });
 
   it('names a binding that no loaded device answers to', () => {
-    const doc: SheetDoc = {
-      ...gainDoc(20),
-      blocks: [
-        {
-          name: 'blk',
-          device: 'nothing-loaded',
-          doc: { title: 'x', polarity: 'n', params: [], equations: [], checks: [] },
-        },
-      ],
-    };
+    const doc = withParts(tailOn('nothing-loaded'));
     const run = runCondition(doc, primary, key('tt'), noDevices);
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
@@ -2044,28 +2040,13 @@ describe('runCondition', () => {
   });
 
   it('never consults the resolver for a child that inherits its parent’s device', () => {
-    const doc: SheetDoc = {
-      ...gainDoc(20),
-      blocks: [
-        {
-          name: 'inherits',
-          doc: {
-            title: 'x',
-            polarity: 'n',
-            params: [],
-            givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
-            equations: [],
-            checks: [],
-          },
-        },
-      ],
-    };
+    const doc = withParts(tailOn());
     expect(runCondition(doc, primary, key('tt'), noDevices).state).toBe('evaluated');
   });
 
   it('refuses a structurally broken sheet before any device is projected', () => {
     const run = runCondition(
-      { ...gainDoc(20), givens: { L: 'L', gm_id: '12', ft: '2e9', vds: '0.5' } },
+      olderForm({ ...olderGain, givens: { L: '5e-7', gm_id: '12', ft: '2e9', vds: '0.5' } }),
       primary,
       key('tt'),
       noDevices,
@@ -2105,39 +2086,24 @@ describe('runCondition', () => {
     expect(elsewhere).not.toHaveProperty('result');
   });
 
-  it('still runs a sheet whose device states no drain voltage, and returns the failed sizing', () => {
-    // Validation reports the omission as a warning, so it is not a structural break: the sheet
-    // is prepared and run, and the sizing is what refuses the device. The run did not complete,
-    // but its result is kept — and the sizing report in it names the axis to state, which is
-    // what a caller needs to offer the fix in place.
-    const NO_DRAIN =
-      /^The device of this sheet cannot be sized\. The sheet states no drain-source voltage\./;
+  it('still runs a sheet with a transistor that states no drain voltage, and says what is missing', () => {
+    const { vds: _, ...noDrain } = tailOn();
     const run = runCondition(
-      { ...gainDoc(20), givens: { L: 'L', gm_id: '12', id: '2e-5' } },
+      withParts(noDrain as sheetFile.FileSized),
       primary,
       key('tt'),
-      noDevices,
+      () => primary,
     );
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
     expect(run.issues.map((i) => i.kind)).toEqual(['runtime-evaluation']);
-    expect(why(run).join(' ')).toMatch(NO_DRAIN);
-    expect(run.result?.sizing?.ok).toBe(false);
-    expect(run.result?.sizing?.error).toMatch(NO_DRAIN);
-    expect(run.result?.sizing?.needs).toEqual(['vds']);
+    expect(why(run).join(' ')).toBe(
+      'The statements of the sheet do not determine one design. The drain-source voltage of M2 is left to set. Give it a value.',
+    );
     // Neither a design that fails nor one that was not calculated.
     expect(verdicts(run.points)).toEqual(['undetermined']);
-
-    // The same for a block: its own report carries the axis, under the block's name.
-    const tail = withTail('tail-binding');
-    tail.blocks![0].doc!.givens = { L: '5e-7', gm_id: '10', id: '2e-5' };
-    const inBlock = runCondition(tail, primary, key('tt'), () => primary);
-    expect(inBlock.state).toBe('not-evaluated');
-    expect(inBlock.result?.sizing?.ok).toBe(true);
-    expect(inBlock.result?.blocks?.[0].sizing?.needs).toEqual(['vds']);
-    expect(why(inBlock).join(' ')).toMatch(
-      /^Transistor tailblk cannot be sized\. The sheet states no drain-source voltage\./,
-    );
+    // The other transistor of the sheet has its sizes.
+    expect(m1Of(run.result!).sizing!.ok).toBe(true);
   });
 
   it('refuses a run that did not complete, even though a hard check also failed', () => {
@@ -3086,7 +3052,7 @@ describe('the verdict of a point beside its completeness', () => {
     // the device still sizes at -0.5 V; the DC walk then holds the selector to the table, an error
     // raised after the operating point was read. One hard check fails outright as well.
     const p = at(twoWayVgs(signedMirrorDemo(libTable)));
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'p cascode',
       polarity: 'n',
       formatVersion: 2,
@@ -3120,7 +3086,7 @@ describe('the verdict of a point beside its completeness', () => {
       ports: ['g'],
       equations: [],
       checks: [{ id: 'never', kind: 'physical', lhs: '0', op: '>=', rhs: '1' }],
-    };
+    });
     const [run] = runConditions(
       doc,
       at(libTable),
@@ -3292,17 +3258,19 @@ describe('what a set of condition runs says as data', () => {
   it('names the assumed levels a sized design is declined for, as item references', () => {
     const withDrain = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
     const device = soleDevice([retag(withDrain, 'tt', 27), retag(withDrain, 'tt', 85)]);
-    const doc = notACircuit({
-      title: 'assumed drain',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'V_d', value: 0.6, unit: 'V', class: 'assumed' },
-      ],
-      givens: { L: 'L', gm_id: '12', id: '2e-5', vds: 'V_d' },
-      equations: [],
-      checks: [],
-    });
+    const doc = olderForm(
+      notACircuit({
+        title: 'assumed drain',
+        polarity: 'n',
+        params: [
+          { name: 'L', value: 0.5e-6 },
+          { name: 'V_d', value: 0.6, unit: 'V', class: 'assumed' },
+        ],
+        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: 'V_d' },
+        equations: [],
+        checks: [],
+      }),
+    );
     const [, held] = runConditions(
       doc,
       device,

@@ -6,7 +6,8 @@ import { Calculation, valuesAt, type Pass } from '../sheet/calculate';
 import { openCircuit } from '../sheet/circuit';
 import { cornerCheckDoc } from '../sheet/coverage';
 import { evaluateLines } from '../sheet/eval';
-import { readSheet } from '../sheet/file';
+import { readSheet, type FileElement, type FileSheet } from '../sheet/file';
+import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import {
   BODY_FACTOR,
   REFS,
@@ -58,13 +59,14 @@ function libraryPass(file: string, on: DeviceTable = table): Pass {
   byFile.set(file, pass);
   return pass;
 }
-const circuitIn = (doc: SheetDoc, on?: DeviceTable): SheetCircuit | NoCircuit =>
-  circuitOfSheet(passOf(linesIn(doc), on));
+const circuitIn = (doc: LinedSheet, on?: DeviceTable): SheetCircuit | NoCircuit =>
+  circuitOfSheet(passOf(doc, on));
 const given = (circuit: SheetCircuit | NoCircuit): SheetCircuit => {
   if ('kind' in circuit) throw new Error(`no circuit: ${JSON.stringify(circuit)}`);
   return circuit;
 };
-const circuitOf = (doc: SheetDoc, on?: DeviceTable): SheetCircuit => given(circuitIn(doc, on));
+const circuitOf = (file: FileSheet, on?: DeviceTable): SheetCircuit =>
+  given(circuitIn(linesOfFile(file), on));
 const libraryCircuit = (file: string, on?: DeviceTable): SheetCircuit =>
   given(circuitOfSheet(libraryPass(file, on)));
 
@@ -136,25 +138,28 @@ describe('the amplifiers of the library', () => {
   });
 });
 
+const M1 = {
+  ...{ name: 'M1', type: 'n' as const, d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+  ...{ L: 1e-6, id: 'I', gm_id: 12 },
+};
+const RL = (value: number | string, from = 'vdd'): FileElement => ({
+  ...{ name: 'RL', kind: 'R' },
+  ...{ between: [from, 'out'], value },
+});
 /** A common-source stage with a resistor from its output to the supply. */
-const stage = (more: Partial<SheetDoc> = {}): SheetDoc =>
-  ({
-    formatVersion: 2,
-    title: 'stage',
-    polarity: 'n',
-    params: [
-      { name: 'I', role: 'choice', class: 'independent', value: 2e-5, unit: 'A' },
-      { name: 'V_out', role: 'choice', class: 'independent', value: 0.8, unit: 'V' },
-    ],
-    ports: ['in', 'out', 'vdd'],
-    levels: { vdd: '1.8', out: 'V_out' },
-    givens: { L: '1e-6', id: 'I', gm_id: '12', vds: 'V_out' },
-    nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-    elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: '(1.8 - V_out)/I' }],
-    equations: [],
-    checks: [],
-    ...more,
-  }) as unknown as SheetDoc;
+const stage = (more: Partial<FileSheet> = {}): FileSheet => ({
+  formatVersion: 3,
+  title: 'stage',
+  params: [
+    { name: 'I', owner: 'choice', value: 2e-5, unit: 'A' },
+    { name: 'V_out', owner: 'choice', value: 0.8, unit: 'V' },
+  ],
+  ports: ['in', 'out', 'vdd'],
+  imposed: { vdd: 1.8 },
+  transistors: [M1],
+  elements: [RL('(1.8 - V_out)/I')],
+  ...more,
+});
 
 describe('the circuit of a sheet', () => {
   it('has the values of the transistor at its size, and of the resistor', () => {
@@ -162,26 +167,30 @@ describe('the circuit of a sheet', () => {
     const gds = gdsOf(2e-5, 1e-6, 0.8);
     const [gain] = voltageAt(circuit, 0, moving({ in: 1 }), 'out');
     expect(relErr(gain, (-12 * 2e-5) / (gds + 2e-5 / 1))).toBeLessThan(1e-3);
-    expect([...new Set(circuit.terms.map((t) => t.part))]).toEqual(['givens', 'RL']);
+    expect([...new Set(circuit.terms.map((t) => t.part))]).toEqual(['M1', 'RL']);
   });
 
   it('holds a stated node that no current leaves on the sheet', () => {
     // The load is somewhere else, so the sheet states what holds the drain.
-    const open = stage({ elements: [] });
+    const open = stage({ imposed: { vdd: 1.8, out: 'V_out' }, elements: [] });
     expect(circuitOf(open).held.has('out')).toBe(true);
     expect(circuitOf(stage()).held.has('out')).toBe(false);
     // A feedback loop around the sheet drives the gate, so it holds the drain through the transistor.
-    expect(circuitOf({ ...open, feedback: { out: 'in' } }).held.has('out')).toBe(false);
+    expect(
+      circuitOf({
+        ...open,
+        imposed: { vdd: 1.8 },
+        required: { 'V(out)': 'V_out' },
+        feedback: { out: 'in' },
+      }).held.has('out'),
+    ).toBe(false);
   });
 
   it('holds what a voltage source ties to a held node', () => {
     const tied = stage({
       ports: ['in', 'out', 'vdd', 'top'],
-      elements: [
-        { name: 'VS', kind: 'V', between: ['vdd', 'top'], value: 0 },
-        { name: 'RL', kind: 'R', between: ['top', 'out'], value: 5e4 },
-      ],
-    } as unknown as Partial<SheetDoc>);
+      elements: [{ name: 'VS', kind: 'V', between: ['vdd', 'top'], value: 0 }, RL(5e4, 'top')],
+    });
     const circuit = circuitOf(tied);
     expect(circuit.follows.get('top')).toBe('vdd');
     expect(circuit.held.has('top')).toBe(true);
@@ -200,28 +209,30 @@ describe('the circuit of a sheet', () => {
   });
 
   it('reads a transistor of a block inside a block', () => {
-    const inner = stage();
-    const middle = {
-      ...stage({ givens: undefined, nodes: undefined, elements: [], levels: undefined }),
-      params: [],
+    const { imposed: _, ...inner } = stage();
+    const middle: FileSheet = {
+      formatVersion: 3,
+      title: 'middle',
       ports: ['a', 'y', 'top'],
-      blocks: [{ name: 'cs', doc: inner, ports: { in: 'a', out: 'y', vdd: 'top' } }],
+      blocks: [{ name: 'cs', ref: 'stage', ports: { in: 'a', out: 'y', vdd: 'top' } }],
+      sheets: [{ name: 'stage', sheet: inner }],
     };
-    const outer = {
-      ...middle,
+    const circuit = circuitOf({
+      formatVersion: 3,
+      title: 'outer',
       ports: ['vi', 'vo', 'vdd'],
-      levels: { vdd: '1.8' },
-      blocks: [{ name: 'amp', doc: middle, ports: { a: 'vi', y: 'vo', top: 'vdd' } }],
-    };
-    const circuit = circuitOf(outer as unknown as SheetDoc);
-    expect([...new Set(circuit.terms.map((t) => t.part))]).toEqual(['amp.cs', 'amp.cs.RL']);
+      imposed: { vdd: 1.8 },
+      blocks: [{ name: 'amp', ref: 'middle', ports: { a: 'vi', y: 'vo', top: 'vdd' } }],
+      sheets: [{ name: 'middle', sheet: middle }],
+    });
+    expect([...new Set(circuit.terms.map((t) => t.part))]).toEqual(['amp.cs.M1', 'amp.cs.RL']);
     const [nested] = voltageAt(circuit, 0, moving({ vi: 1 }), 'vo');
-    const [flat] = voltageAt(circuitOf(inner), 0, moving({ in: 1 }), 'out');
+    const [flat] = voltageAt(circuitOf(stage()), 0, moving({ in: 1 }), 'out');
     expect(nested).toBeCloseTo(flat, 10);
   });
 
   it('follows the fixed sizes to another operating point', () => {
-    const doc = linesIn(stage());
+    const doc = linesOfFile(stage());
     const designed = evaluateLines(doc, table);
     const { doc: held } = cornerCheckDoc(doc, designed);
     const gainAt = (I: number): number => {
@@ -237,7 +248,7 @@ describe('the circuit of a sheet', () => {
 
   it('says which capacitances another one stands for', () => {
     expect([...circuitOf(stage(), charged).assumed]).toEqual([
-      ['givens', ['cdg', 'csg', 'cds', 'csd']],
+      ['M1', ['cdg', 'csg', 'cds', 'csd']],
     ]);
     expect(circuitOf(stage(), allCharged).assumed.size).toBe(0);
   });
@@ -245,16 +256,16 @@ describe('the circuit of a sheet', () => {
   it('solves direct current on a table with no capacitances, and names the first above it', () => {
     const circuit = circuitOf(stage());
     answer(solveAt(circuit, 0));
-    expect(solveAt(circuit, 1e6)).toEqual({ kind: 'no-value', part: 'givens', quantity: 'cdd' });
+    expect(solveAt(circuit, 1e6)).toEqual({ kind: 'no-value', part: 'M1', quantity: 'cdd' });
   });
 
   it('takes the body effect from gmb', () => {
     const follower = stage({
-      levels: { vdd: '1.8' },
-      givens: { L: '1e-6', id: 'I', gm_id: '12', vds: '1', vsb: '0.4' },
-      nodes: { d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
+      imposed: { vdd: 1.4 },
+      required: { 'V(out)': 0.4 },
+      transistors: [{ ...M1, d: 'vdd', s: 'out' }],
       elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 'I' }],
-    } as unknown as Partial<SheetDoc>);
+    });
     const [gain] = voltageAt(circuitOf(follower), 0, moving({ in: 1 }), 'out');
     const gm = 12 * 2e-5;
     const paper = gm / (gm * (1 + BODY_FACTOR) + gdsOf(2e-5, 1e-6, 1));
@@ -263,36 +274,36 @@ describe('the circuit of a sheet', () => {
 });
 
 describe('a sheet without a small-signal circuit', () => {
-  const five = resolvedSheet(sheet(AMPLIFIERS[0]), REFS).doc;
-  const { nodes: _, levels: __, elements: ___, ...unwired } = stage();
-  const cases: [string, SheetDoc, NoCircuit][] = [
-    ['states no wiring', unwired, { kind: 'no-wiring' }],
+  const cases: [string, FileSheet, NoCircuit][] = [
+    [
+      'states no wiring',
+      oneTransistor({ L: 1e-6, id: 2e-5, gm_id: 12, vds: 0.8 }),
+      { kind: 'no-wiring' },
+    ],
     [
       'has a transistor without nodes',
-      {
-        ...five,
-        blocks: five.blocks!.map((b) => (b.name === 'in' ? { ...b, nodes: undefined } : b)),
-      },
-      { kind: 'no-nodes', part: 'in' },
+      stage({ transistors: [M1, { name: 'M2', type: 'n', L: 1e-6, id: 'I', gm_id: 12, vds: 1 }] }),
+      { kind: 'no-nodes', part: 'M2' },
     ],
     [
       'uses a block that is not there',
-      { ...five, blocks: [...five.blocks!, { name: 'next', ref: 'none/none' }] },
+      stage({ blocks: [{ name: 'next', ref: 'none' }] }),
       { kind: 'no-result', part: 'next' },
     ],
     [
       'has a drain voltage beyond the table',
-      withParams(stage(), { V_out: 9 }),
-      { kind: 'no-result', part: 'givens' },
+      stage({ imposed: { vdd: 10, out: 9 }, elements: [] }),
+      { kind: 'no-result', part: 'M1' },
     ],
     [
       'has a resistor of zero ohms',
-      stage({ elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: '0*V_out' }] }),
+      stage({ imposed: { vdd: 1.8, out: 'V_out' }, elements: [RL('0*V_out')] }),
       { kind: 'no-value', part: 'RL', quantity: 'R' },
     ],
   ];
-  it.each(cases)('names the part when it %s', (_, doc, why) => {
-    expect(circuitIn(doc)).toEqual(why);
+  it.each(cases)('names the part when it %s', (_, file, why) => {
+    // The reader says what is wrong with some of them, and what it reads still has no circuit.
+    expect(circuitIn(readSheet(file).lines!)).toEqual(why);
   });
 
   it('says that a sheet file without nodes states no wiring', () => {

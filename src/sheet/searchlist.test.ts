@@ -7,6 +7,7 @@ import { openCircuit, withSearches } from './circuit';
 import { evaluateLines } from './eval';
 import { nodesOf, readSheet, rename, type FileSheet } from './file';
 import { converted } from './file/circuits.fixtures';
+import { olderForm } from './lines.fixtures';
 import { libraryEntries, table } from './library.fixtures';
 import { runSheet } from './index';
 import { searchOrder, searchPlan, solvedReadBy, treeOf } from './structure';
@@ -104,7 +105,7 @@ describe('the list of what is searched together', () => {
     expect(moved).toBeGreaterThan(80);
   });
 
-  // Each value is searched with its own statement, so a statement that another value moves waits for it.
+  // In a sheet of the older form each value is searched with its own statement, so a statement that another value moves waits for it.
   it.each([
     ['each reads only the other', ['Y^2', '4'], ['X^3', '8'], [['X', 'Y']]],
     ['one reads only the other', ['Y^2', '4'], ['X*Y', '8'], [['X', 'Y']]],
@@ -123,13 +124,13 @@ describe('the list of what is searched together', () => {
         max: 10,
         designConstraint: { lhs, rhs },
       });
-      const doc: SheetDoc = {
+      const doc = olderForm({
         formatVersion: 2,
         title: 'two values',
         params: [{ name: 'A', role: 'spec', value: 1 }, found('X', x), found('Y', y)],
         equations: [{ name: 'e', expr: 'X * Y' }],
         checks: [],
-      };
+      });
       expect(searchOrder(doc)).toEqual(groups);
       const res = runSheet(doc, table);
       expect(res.verdict?.verdict).toBe('undetermined');

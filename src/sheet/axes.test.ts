@@ -10,6 +10,10 @@ import { aggregateConditionRuns, groupDevices, runConditions, type ConditionKey 
 import { choiceMap } from '../find';
 import type { DeviceTable } from '../types';
 import { REFS, namedEnds, sheet, table } from './library.fixtures';
+import { readSheet, type FileParam, type FileSheet } from './file';
+import { linesOfFile, sought } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
+import { olderForm } from './lines.fixtures';
 import { evaluateSheet, runSheet, sheetSensitivities, sweepSheet, validateSheet } from './index';
 import {
   AXES_LOCATION,
@@ -57,39 +61,74 @@ const facts = (r: SheetResult): unknown => ({
   ends: r.rangeEnds?.map((e) => [RENAME[e.name] ?? e.name, endFacts(e)]),
 });
 
-/** A small sheet in the library's idiom: x is the internal node the design constraint solves,
- *  y = 2x + 1 the produced output, V the typed spec the axis moves, S a second axis the sheet
- *  reads only in a side result. */
-const mk = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'axes',
-  polarity: 'n',
-  params: [
-    { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'V' } },
-    { name: 'V', value: 5 },
-    { name: 'V_lo', value: 3 },
-    { name: 'V_hi', value: 7 },
-    { name: 'S', value: 0.5 },
-    { name: 'x_floor', value: 0.5, min: 0, max: 1.6 },
-    { name: 'slack', value: 0, min: 0, max: 1 },
-  ],
-  equations: [
-    { name: 'y', expr: '2*x + 1' },
-    { name: 'side', expr: 'S + slack' },
-  ],
-  checks: [{ id: 'node-floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-  operatingAxes: [
-    { param: 'V', lo: 'V_lo', hi: 'V_hi' },
-    { param: 'S', lo: '0', hi: '1' },
-  ],
-  ...over,
-});
+type Ends = { min?: string | number; max?: string | number };
+/** A small sheet: x is a value to find, y = 2x + 1 gives V, and S is read only in a side result. Each
+ *  name in `ends` is a specification with that operating range, in the order given. `values` replaces
+ *  values of the design point. */
+const file = (
+  ends: Record<string, Ends> = { V: { min: 'V_lo', max: 'V_hi' }, S: { min: 0, max: 1 } },
+  values: Record<string, number> = {},
+): FileSheet => {
+  const at = { V: 5, V_lo: 3, V_hi: 7, S: 0.5, x_floor: 0.5, slack: 0, ...values };
+  const ranges: Record<string, { min: number; max: number }> = {
+    x_floor: { min: 0, max: 1.6 },
+    slack: { min: 0, max: 1 },
+  };
+  const names = [...Object.keys(ends), ...Object.keys(at).filter((n) => !(n in ends))];
+  return {
+    formatVersion: 3,
+    title: 'axes',
+    params: [
+      sought('x', 0, 10),
+      ...names.map((name): FileParam => {
+        const value = at[name as keyof typeof at];
+        const [operatingRange, range] = [ends[name], ranges[name]];
+        if (operatingRange) return { name, owner: 'spec', value, operatingRange };
+        return range ? { name, owner: 'choice', value, range } : { name, owner: 'spec', value };
+      }),
+    ],
+    required: { y: 'V' },
+    equations: [
+      { name: 'y', expr: '2*x + 1' },
+      { name: 'side', expr: 'S + slack' },
+    ],
+    checks: [{ id: 'node-floor', kind: 'critical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
+  };
+};
+const mk = (...of: Parameters<typeof file>): LinedSheet => linesOfFile(file(...of));
+
+/** The same sheet in the older form, which can name a range end. */
+const older = (over: Partial<SheetDoc> = {}): SheetDoc =>
+  olderForm({
+    title: 'axes',
+    polarity: 'n',
+    params: [
+      { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'V' } },
+      { name: 'V', value: 5 },
+      { name: 'V_lo', value: 3 },
+      { name: 'V_hi', value: 7 },
+      { name: 'S', value: 0.5 },
+      { name: 'x_floor', value: 0.5, min: 0, max: 1.6 },
+      { name: 'slack', value: 0, min: 0, max: 1 },
+    ],
+    equations: [
+      { name: 'y', expr: '2*x + 1' },
+      { name: 'side', expr: 'S + slack' },
+    ],
+    checks: [{ id: 'node-floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
+    operatingAxes: [
+      { param: 'V', lo: 'V_lo', hi: 'V_hi' },
+      { param: 'S', lo: '0', hi: '1' },
+    ],
+    ...over,
+  });
 const ekv = ekvTable();
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
 const notRun = (r: SheetResult): boolean =>
   (r.rangeEnds ?? []).length > 0 && r.rangeEnds!.every((e) => !e.verdict && e.checks.length === 0);
 
-const axisErrors = (doc: SheetDoc): string[] =>
+const axisErrors = (doc: SheetDoc | LinedSheet): string[] =>
   validateSheet(doc)
     .filter((w) => w.severity === 'error' && w.location === AXES_LOCATION)
     .map((w) => w.message);
@@ -155,25 +194,22 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('two axes that read each other are a cycle, named by both', () => {
-    const doc = mk({
-      operatingAxes: [
-        { param: 'V', lo: 'S + 2', hi: 'V_hi' },
-        { param: 'S', lo: '0', hi: 'V - 4' },
-      ],
-    });
+    const doc = readSheet(
+      file({ V: { min: 'S + 2', max: 'V_hi' }, S: { min: 0, max: 'V - 4' } }),
+    ).lines!;
     const errs = axisErrors(doc);
     expect(errs.some((m) => m.includes('"V"') && m.includes('"S"'))).toBe(true);
     expect(notRun(runSheet(doc, dev))).toBe(true);
   });
 
   it('a cycle through three axes names all three', () => {
-    const doc = mk({
-      operatingAxes: [
-        { param: 'V', lo: 'S + 2', hi: 'V_hi' },
-        { param: 'S', lo: 'x_floor - 0.5', hi: '1' },
-        { param: 'x_floor', lo: 'V - 5', hi: '1.6' },
-      ],
-    });
+    const doc = readSheet(
+      file({
+        V: { min: 'S + 2', max: 'V_hi' },
+        S: { min: 'x_floor - 0.5', max: 1 },
+        x_floor: { min: 'V - 5', max: 1.6 },
+      }),
+    ).lines!;
     const errs = axisErrors(doc);
     expect(errs.some((m) => ['"V"', '"S"', '"x_floor"'].every((p) => m.includes(p)))).toBe(true);
     expect(notRun(runSheet(doc, dev))).toBe(true);
@@ -188,12 +224,7 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
 
   it('a corner whose low end lies above its high end is undetermined; the others run', () => {
     // V's high end follows S: at S = 0 it is 2, below the low end 3.
-    const doc = mk({
-      operatingAxes: [
-        { param: 'S', lo: '0', hi: '1' },
-        { param: 'V', lo: 'V_lo', hi: '2 + 6*S' },
-      ],
-    });
+    const doc = mk({ S: { min: 0, max: 1 }, V: { min: 'V_lo', max: '2 + 6*S' } });
     expect(axisErrors(doc)).toEqual([]);
     const res = runSheet(doc, dev);
     expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
@@ -220,8 +251,8 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
 
   it('axes and a named end: the corners first, then the end, which answers as it did alone', () => {
     const named = { name: 'mid', set: { V: '4' } };
-    const both = runSheet(mk({ operatingRange: [named] }), dev);
-    const alone = runSheet(mk({ operatingAxes: undefined, operatingRange: [named] }), dev);
+    const both = runSheet(older({ operatingRange: [named] }), dev);
+    const alone = runSheet(older({ operatingAxes: undefined, operatingRange: [named] }), dev);
     expect(both.rangeEnds?.map((e) => e.name)).toEqual([
       'V=lo,S=lo',
       'V=lo,S=hi',
@@ -251,15 +282,11 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('three conditions and three axes give 27 points, each named by condition and corner', () => {
-    const doc = mk({
-      operatingAxes: [
-        { param: 'V', lo: 'V_lo', hi: 'V_hi' },
-        { param: 'S', lo: '0', hi: '1' },
-        { param: 'slack', lo: '0', hi: '0.5' },
-      ],
-    });
     // x_floor 1.5 fails at every corner with V at its low end (x = 1), and nowhere else.
-    doc.params.find((p) => p.name === 'x_floor')!.value = 1.5;
+    const doc = mk(
+      { V: { min: 'V_lo', max: 'V_hi' }, S: { min: 0, max: 1 }, slack: { min: 0, max: 0.5 } },
+      { x_floor: 1.5 },
+    );
     const retag = (t: DeviceTable, corner: string, temp: number): DeviceTable => ({
       ...t,
       id: { device: t.id.device, condition: { corner, temp } },
@@ -301,10 +328,9 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
 
   it('a design point with no design runs no corner', () => {
     // A floor no x reaches: the design point fails, so there is no hardware to hold.
-    const doc = mk();
-    doc.params.find((p) => p.name === 'V')!.value = 50; // y = 50 is beyond x's range
+    const doc = mk(undefined, { V: 50 }); // y = 50 is beyond x's range
     const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('infeasible');
     expect(notRun(res)).toBe(true);
   });
 
@@ -339,27 +365,6 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       expect(curve?.id).toBe(`${c}@`);
       expect(curve?.marginPct).toHaveLength(5);
     }
-    // The window reads the corners as it reads named ends: the same four points written as named
-    // ends give the same window.
-    const written = sweepSheet(
-      {
-        ...withoutRange(doc),
-        operatingRange: rangePoints(doc).map((p, k) => ({
-          name: `c${k}`,
-          set: p.set,
-        })),
-      },
-      'x_floor',
-      dev,
-      5,
-      undefined,
-      undefined,
-      { range: 'checked', windows: true },
-    );
-    expect(on.windows?.map((w) => [w.lo, w.hi])).toEqual(written.windows?.map((w) => [w.lo, w.hi]));
-    expect(on.checks.filter((k) => k.rangeEnd).map((k) => k.marginPct)).toEqual(
-      written.checks.filter((k) => k.rangeEnd).map((k) => k.marginPct),
-    );
     expect(off.range).toBe('not-checked');
     // The same samples, in the words of one point where the sheet has more points than were asked.
     expect(bare.verdicts).toContain('feasible');
@@ -369,6 +374,21 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       range: undefined,
       verdicts: [],
     });
+  });
+
+  it('a sweep reads the corners of the axes as it reads the same points with names', () => {
+    const doc = older();
+    const named: SheetDoc = {
+      ...withoutRange(doc),
+      operatingRange: rangePoints(doc).map((p, k) => ({ name: `c${k}`, set: p.set })),
+    };
+    const [on, written] = [doc, named].map((d) =>
+      sweepSheet(d, 'x_floor', dev, 5, undefined, undefined, { range: 'checked', windows: true }),
+    );
+    expect(on.windows?.map((w) => [w.lo, w.hi])).toEqual(written.windows?.map((w) => [w.lo, w.hi]));
+    expect(on.checks.filter((k) => k.rangeEnd).map((k) => k.marginPct)).toEqual(
+      written.checks.filter((k) => k.rangeEnd).map((k) => k.marginPct),
+    );
   });
 
   it('a map of two choices asks every corner, and names the one where a requirement fails', () => {
@@ -390,8 +410,7 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('a ranking probe on a corner check asks the design point and that one corner only', () => {
-    const doc = mk();
-    doc.params.find((p) => p.name === 'x_floor')!.value = 0.8;
+    const doc = mk(undefined, { x_floor: 0.8 });
     const only = evaluateSheet(doc, dev, undefined, { rangePoint: 'V=lo,S=hi' });
     expect(only.rangeEnds?.map((e) => e.name)).toEqual(['V=lo,S=hi']);
     const [row] = sheetSensitivities(doc, dev, undefined, {
@@ -418,7 +437,7 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('a named end may not contain "="', () => {
-    const doc = mk({
+    const doc = older({
       operatingAxes: undefined,
       operatingRange: [{ name: 'V=lo', set: { V: '3' } }],
     });
