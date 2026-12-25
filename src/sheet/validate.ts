@@ -1705,8 +1705,8 @@ function simplificationProblems(doc: LinedSheet): QAWarning[] {
           continue;
         }
         // One signed number over devices of both channel types is right for one of them only, on
-        // tables that keep a p-channel device's voltages negative.
-        const kinds = new Set(coveredDevices(covers).map((d) => d.polarity));
+        // tables that keep a p-channel device's voltages negative. A sheet file types a size.
+        const kinds = new Set(doc.fromFile ? [] : coveredDevices(covers).map((d) => d.polarity));
         if (kinds.size > 1)
           out.push({
             rule: 'sheet-simplification',

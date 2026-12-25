@@ -319,6 +319,8 @@ export interface LineStructureOptions extends Omit<StructureOptions, 'refs' | 'g
    *  simplification covers is read as that declaration says, so the graph of a simplified circuit
    *  follows each level's own coverage. `path` is the level path (`''`, `in.`). */
   lineAt?: (path: string, line: TransistorLine) => TransistorLine;
+  /** Whether the lines are those of a simplified circuit. */
+  isSimplified?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -584,6 +586,8 @@ class Builder {
   readonly searches = new Map<string, LinedVar[]>();
   /** What each value that the choice finds has to meet, by its unknown. */
   readonly laws = new Map<string, Law>();
+  /** The voltages that no statement of a simplified circuit reads, by their unknowns. */
+  readonly unread: string[] = [];
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -1461,6 +1465,8 @@ interface ToMeet {
   readonly values: readonly string[];
   readonly said: Map<string, Equality>;
   readonly relations: readonly { readonly id: string; readonly reads: readonly string[] }[];
+  /** Whether no statement is left out, because it reads a value that nothing gives. */
+  readonly isWhole: boolean;
 }
 
 /** What the searches of a choice have to meet, where `more` adds to what the choice leaves over. `readsOf`
@@ -1485,7 +1491,8 @@ function toMeet(
   // A statement can read a value that nothing gives: one that waits for the designer, or a current that only
   // an unsupported part would give. No search can meet it, and the count of the statements names what is
   // missing.
-  const all = [...plan.unmet, ...more].filter(({ binds }) =>
+  const every = [...plan.unmet, ...more];
+  const all = every.filter(({ binds }) =>
     [...behind(Object.values(binds))].every((id) => known.has(id)),
   );
   const others = all.filter((x) => !x.ratio);
@@ -1504,7 +1511,7 @@ function toMeet(
     id,
     reads: [...behind(Object.values(binds))],
   }));
-  return { values, said, relations };
+  return { values, said, relations, isWhole: all.length === every.length };
 }
 
 /** How many values have to be searched for together in the largest group of a choice. It compares choices
@@ -1546,7 +1553,9 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
-  const { values, said, relations } = toMeet(netlist, chosen, b.unmet, (id) => reads.get(id));
+  const { values, said, relations, isWhole } = toMeet(netlist, chosen, b.unmet, (id) =>
+    reads.get(id),
+  );
   const movesOf = movedBy(netlist, plan, reads);
   const pairs = relations.flatMap(({ id, reads }) => {
     const by = Object.values(said.get(id)!.binds).map(movesOf);
@@ -1558,10 +1567,19 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   });
   // This only gives each value the statement that its search meets. Which values are found together follows
   // from the statements that are written here (CircuitGraph.searched).
-  const { matching, over } = decomposeGraph({ unknowns: values, relations }, strongestPairs(pairs));
+  const { matching, left, over, under } = decomposeGraph(
+    { unknowns: values, relations },
+    strongestPairs(pairs),
+  );
+  // No current of a simplified circuit depends on some voltages, such as that of the output of an amplifier
+  // without feedback. Each leaves one statement over, and the values that are found have to meet it as well.
+  if (b.opts.isSimplified && isWhole) b.unread.push(...under);
+  const free = b.unread.filter((id) => !matching.has(id));
+  const met = new Map(matching);
+  if (left.length <= free.length) left.forEach((id, i) => met.set(free[i], id));
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
-  for (const id of over) said.delete(id);
+  else for (const id of over) said.delete(id);
   // A balance is met with the values that move it most found before. So the search for the voltage at the
   // sources of a pair comes before the one for the voltage of its load.
   const before = new Map(
@@ -1572,7 +1590,7 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   );
   for (const id of tarjan(values, before).flat()) {
     const { path, name } = partsOf(id);
-    const how = said.get(matching.get(id) ?? '');
+    const how = said.get(met.get(id) ?? '');
     const isNode = nodeOfName(name) !== undefined;
     b.unknown(id, 'param', path, `${path}${name}`, how !== undefined);
     const own: LinedVar = b.levelAt(path)?.params.find((p) => p.name === name) ?? {
@@ -2159,6 +2177,7 @@ interface Read {
   readonly ends: ReadonlyMap<string, readonly [string, string]>;
   readonly searches: ReadonlyMap<string, readonly LinedVar[]>;
   readonly laws: ReadonlyMap<string, Law>;
+  readonly unread: readonly string[];
 }
 
 /**
@@ -2207,6 +2226,11 @@ export class SheetTree {
     return this.read().searches;
   }
 
+  /** The voltages that no statement of a simplified circuit reads, by path. Nothing gives one a number. */
+  get unread(): readonly string[] {
+    return this.read().unread.map((id) => id.slice('p:'.length));
+  }
+
   /** What a value of a sheet file that the tool finds has to meet, by the unknown of the value. */
   lawOf(id: string): Law | undefined {
     return this.read().laws.get(id);
@@ -2226,8 +2250,8 @@ export class SheetTree {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    const { nodes, fromNodes: ends, searches, laws } = b;
-    return (this.known = { graph: analysed(b).graph, nodes, ends, searches, laws });
+    const { nodes, fromNodes: ends, searches, laws, unread } = b;
+    return (this.known = { graph: analysed(b).graph, nodes, ends, searches, laws, unread });
   }
 
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's

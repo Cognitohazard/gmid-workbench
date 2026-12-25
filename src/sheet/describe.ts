@@ -37,6 +37,7 @@ import {
   splitProvide,
   type CheckOp,
   type SimplificationName,
+  type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
   type TreeSizings,
@@ -905,13 +906,21 @@ const currentsOf = ({ parts }: CurrentLaw): Line =>
 const factorText = (ratio: number): string => (ratio >= 1000 ? 'over 1000' : quantityText(ratio));
 const percentText = (ratio: number): string => `${quantityText((ratio - 1) * 100, undefined, 2)} %`;
 
-/** What a law needs at one value of the unknown and what the circuit gives there, as a clause. */
-function offText(law: Law, lhs: number, rhs: number): Line {
+/** What a law needs at one value of the unknown and what the circuit gives there, as a clause. Where no
+ *  other words name the law, `isAlone` names its transistors or its two sides. */
+function offText(law: Law, lhs: number, rhs: number, isAlone = false): Line {
   if (law.kind === 'line') {
     const [left, right] = lineSides(law);
     const [a, b] = [lhs, rhs].map((x) => quantityText(x, law.unit));
     if (law.isRatio) return t`${left} is ${quantityText(lhs / rhs)} times ${right}`;
-    if (a === b) return t`the two sides differ by ${quantityText(Math.abs(lhs - rhs), law.unit)}`;
+    if (a === b) {
+      const ratio = lhs / rhs;
+      const by =
+        (law.unit ?? '1') === '1' && ratio > 0
+          ? percentText(Math.max(ratio, 1 / ratio))
+          : quantityText(Math.abs(lhs - rhs), law.unit);
+      return t`${isAlone ? t`${left} and ${right}` : t`the two sides`} differ by ${by}`;
+    }
     if (Number.isFinite(Number(law.right))) return t`${left} is ${a}`;
     return Number.isFinite(Number(law.left))
       ? t`${right} is ${b}`
@@ -930,9 +939,11 @@ function offText(law: Law, lhs: number, rhs: number): Line {
   const what =
     node !== undefined
       ? t`the currents at node ${nm(node)}`
-      : parts.length > 1
-        ? t`the currents`
-        : t`its current`;
+      : isAlone
+        ? currentsOf(law)
+        : parts.length > 1
+          ? t`the currents`
+          : t`its current`;
   const are = parts.length > 1 ? 'are' : 'is';
   if (rhs === 0) return t`${what} ${are} ${quantityText(Math.abs(lhs), 'A')} from balance`;
   const ratio = lhs / rhs;
@@ -4592,6 +4603,9 @@ export const SIMPLIFICATION_LABEL = {
   typed: 'a typed value',
 } as const;
 
+/** How a sentence says that it is about the simplified circuit. */
+const WITH_IGNORED = `With ${SIMPLIFICATION_LABEL.name.toLowerCase()}`;
+
 /** A declaration by its label: "Drain effects ignored (V_DS held at V_GS)", or for the typed form
  *  the drain voltage it holds ("… (V_DS held at 0.9 V)"), "a typed value" where none is known yet.
  *  `lower` starts it lower case, for use inside a sentence. */
@@ -4656,6 +4670,14 @@ const imposedName = (key: string): Line => {
   const name = parts.pop() as string;
   return inBlock(name, parts, { kind: 'search', path: parts, name });
 };
+
+/** Whether the full circuit misses a law by so little that a larger miss beside it says all that matters: by
+ *  less than 1 mV for a voltage, and by less than 0.1 % for anything else. */
+function isSmallMiss({ relation: { law }, lhs, rhs }: SimplificationCost): boolean {
+  if (!law) return false;
+  const isVoltage = law.kind === 'gate' || law.kind === 'drop';
+  return Math.abs(lhs - rhs) < 1e-3 * (isVoltage ? 1 : Math.max(Math.abs(lhs), Math.abs(rhs)));
+}
 
 /**
  * Every statement about a sheet's simplified circuit (SimplifiedReport). Each says which circuit it
@@ -4748,6 +4770,8 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
           ? t`The simplified circuit has ${andLines(values.slice(k, k + 3))}.`
           : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
       );
+    for (const n of r.undetermined ?? [])
+      lines.push(t`${WITH_IGNORED}, no current depends on ${imposedName(n)}.`);
     lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
     lines.push(t`A diode-connected transistor is the same on both circuits.`);
     lines.push(t`These values are not the design, which is solved on the full circuit.`);
@@ -4774,13 +4798,16 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
       lines.push(
         t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
       );
-    for (const c of opts.tables ? [] : cost) {
-      const off = c.lhs - c.rhs;
-      if (!(Math.abs(off) > c.tolerance)) continue;
+    const missed = opts.tables ? [] : cost.filter((c) => Math.abs(c.lhs - c.rhs) > c.tolerance);
+    if (missed.some((c) => c.relation.law))
+      lines.push(t`The full circuit does not meet its equations at these values.`);
+    const large = missed.filter((c) => !isSmallMiss(c));
+    for (const { name, field, relation, lhs, rhs, unit } of large.length ? large : missed)
       lines.push(
-        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name)} on this sheet is off by ${quantityText(off, c.unit)}.`,
+        relation.law
+          ? t`${offText(relation.law, lhs, rhs, true)}.`
+          : t`At these values on the full circuit, ${relationOf(field)} of ${nm(name)} on this sheet is off by ${quantityText(lhs - rhs, unit)}.`,
       );
-    }
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   const ownGate = r.declared.some((d) => d.vds === 'own-gate');
@@ -4799,7 +4826,22 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     if (ownGate && readsDrainOutside(i.cause))
       lines.push(t`Type the drain voltage in the simplification.`);
   }
-  if (!r.items.some((i) => i.status === 'failed'))
+  // Only the voltage that nothing sets could bring the balance. So where there is one, the balance is at its node.
+  const free = (r.undetermined ?? []).flatMap(
+    (n) => nodeOfName(n.split(PATH_SEP).pop() ?? '') ?? [],
+  );
+  for (const { path, law } of r.unmet ?? []) {
+    const at = path.length ? t` in block ${blockSegment(path)}` : t``;
+    const node = free.length === 1 ? free[0] : law.kind === 'currents' ? law.node : undefined;
+    const what =
+      node !== undefined
+        ? t`the currents at ${nm(node)}${at} can't balance`
+        : law.kind === 'currents'
+          ? t`${currentsOf(law)}${at} can't balance`
+          : t`${lawLine(law)}${at} can't hold`;
+    lines.push(t`${WITH_IGNORED}, ${what}.`);
+  }
+  if (!r.unmet && !r.items.some((i) => i.status === 'failed'))
     lines.push(t`The engine found no design on the simplified circuit.`);
   lines.push(...fromMiddle, close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));

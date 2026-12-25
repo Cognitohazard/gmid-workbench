@@ -22,10 +22,13 @@ export function lineLaw(left: string, right: string, path: string): LineLaw {
   return { kind: 'line', left: x, right: y, path };
 }
 
-/** That a quantity of a transistor is what a line of the sheet at `path` says, by its unknown. */
+/** That a quantity of a transistor is what a line of the sheet at `path` says, by its unknown. A line of the
+ *  transistor itself reads the names of the sheet that has the transistor. */
 export function quantityLaw(id: string, right: string, path: string): LineLaw {
   const name = id.slice('d:'.length);
-  return lineLaw(name.startsWith(path) ? name.slice(path.length) : name, right, path);
+  const isOwn = name.startsWith(path) && !name.slice(path.length).includes(PATH_SEP);
+  const from = isOwn ? path.slice(0, path.slice(0, -1).lastIndexOf(PATH_SEP) + 1) : path;
+  return lineLaw(name.startsWith(from) ? name.slice(from.length) : name, right, from);
 }
 
 const QUANTITY_OF = { gs: 'vgs', ds: 'vds', bs: 'vsb' } as const;
