@@ -71,7 +71,7 @@
     effects,
     reach,
     searched,
-    hintOf,
+    hintHtmlOf,
     isWaiting = false,
   }: {
     host: FileHost;
@@ -110,7 +110,7 @@
     searched?: Snippet<[string]>;
     /** What the designer has to know of a value that was found, by its name: a length that is worth a
      *  simulation beside it, or another value that would do too. */
-    hintOf?: (param: string) => string | undefined;
+    hintHtmlOf?: (param: string) => string | undefined;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
      *  then, with no mark of pass or fail. */
     isWaiting?: boolean;
@@ -598,6 +598,16 @@
       <ErrorReason {mark} />
     </div>{/if}{/snippet}
 
+<!-- What the designer has to know of a value that was found, under its row. -->
+{#snippet foundHint(param: string, isUnderField = false)}{@const hintHtml =
+    hintHtmlOf?.(param)}{#if hintHtml}<p
+      class="below hint"
+      class:underfield={isUnderField}
+      data-found-hint
+    >
+      {@html hintHtml}
+    </p>{/if}{/snippet}
+
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
 {#snippet under(view: FieldView, isUnderField = false)}
   {@const { id, range, unit, param } = view}
@@ -606,10 +616,7 @@
       {@render field(range.max, { hasUnit: false })}
       <span class="unit">{unit}</span>
     </div>{/if}
-  {@const hint = param === undefined ? undefined : hintOf?.(param)}
-  {#if hint}<p class="below hint" class:underfield={isUnderField} data-found-hint>
-      {hint}
-    </p>{/if}
+  {#if param !== undefined}{@render foundHint(param, isUnderField)}{/if}
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
   {@render reason(values.foundFor(view)?.mark)}
@@ -920,6 +927,7 @@
             {/if}
             <span class="gives">{row.outside?.word ?? ''}</span>
             {#if row.field}{@render under(row.field)}{/if}
+            {@render foundHint(nodeVoltageName(row.name))}
             {#if editing === id}
               <div class="below">
                 <PartForm

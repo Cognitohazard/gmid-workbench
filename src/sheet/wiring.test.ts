@@ -38,7 +38,6 @@ import {
   resolvedSheet,
   outsideIn,
   validateSheet,
-  withParams,
 } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { whyUnmeasured } from './eval';
@@ -769,33 +768,17 @@ describe('a transistor with its drain and its source on one node', () => {
   });
 
   it('is the same capacitor where a simplification reads each other transistor at its V_GS', () => {
-    const { blocks, ...sheet } = withParams(librarySheet('otas/five-transistor-ota.json'), {
-      vos_target: 0.03,
-    });
-    const doc = olderForm({
-      ...sheet,
-      simplifications: ['no-channel-length-modulation'],
-      blocks: [
-        ...blocks!,
-        {
-          name: 'mc',
-          doc: {
-            title: 'Capacitor',
-            polarity: 'n',
-            params: [vparam('V_c', 0)],
-            givens: { L: '1e-6', W: '10e-6', vgs: 'V_c', vds: '0', region: 'none' },
-            equations: [],
-            checks: [],
-          },
-          params: { V_c: 'V_out_dc - V_tail' },
-          nodes: { d: 'tail', g: 'out', s: 'tail', b: 'gnd' },
-        },
-      ],
-    } satisfies SheetDoc);
-    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    // The gate is on an input. With drain effects ignored, no current sets the voltage of the output.
+    const r = run(
+      withCapacitor(
+        { g: 'inn', region: 'none' },
+        { simplifications: ['no-channel-length-modulation'] },
+      ),
+    );
+    expect(r.simplified!.outcome).toBe('found');
     const read = (name: string) => r.blocks!.find((b) => b.name === name)!.simplification!.read;
-    expect(read('tail')).toMatchObject({ vds: 'own-gate' });
-    expect(read('mc')).toBeNull();
+    expect(read('M5')).toMatchObject({ vds: 'own-gate' });
+    expect(read('Mc')).toBeNull();
   });
 
   it('is refused where it requires a region, or states no width', () => {
@@ -2028,6 +2011,31 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
     expect(held.rangeEnds?.[0].ranges?.[0].outside).toBe(held.rangeEnds?.[0].solved.V_x);
   });
 
+  it('says where a value landed also where its range holds two others', () => {
+    const doc = follower([0.5, 0.9]);
+    const r = runSheet(
+      {
+        ...doc,
+        levels: { vdd: 'VDD' },
+        ports: ['b', 'g'],
+        params: doc.params.map((p) =>
+          p.name === 'V_x'
+            ? { ...p, designConstraint: { lhs: '(V_x - 0.3)*(V_x - 0.6)*(V_x - 0.8)', rhs: '0' } }
+            : p,
+        ),
+        checks: [{ id: 'most', kind: 'spec', lhs: 'V_x', op: '<=', rhs: '0.2' }],
+      },
+      tw,
+    );
+    expect(r.verdict?.verdict).toBe('non-compliant');
+    expect(r.ranges?.[0].outside).toBeCloseTo(0.3, 6);
+    expect(r.ranges?.[0].others?.map((o) => o.value)).toEqual([
+      expect.closeTo(0.6, 6),
+      expect.closeTo(0.8, 6),
+    ]);
+    expect(notes(r)[0]).toMatch(/— it landed at 0\.3\u00a0V, outside the author's range/);
+  });
+
   it('searches an author’s range wider than the wiring’s as written, and drops a root the circuit rules out', () => {
     const r = runSheet(follower([-0.5, 2.5]), tw);
     expect(r.verdict?.verdict).toBe('feasible');
@@ -2182,18 +2190,24 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
     }
   });
 
-  it('is undetermined where an end of that search reads a device beyond its table', () => {
+  it('is a proof where the body voltage passes its table at an end of that search', () => {
     // On `t` the body bias stops at 0.9 V, so at the top of the wiring's range `m` is asked
-    // beyond the table: it is not sized there, the search steps in, and finding no crossing in
-    // what is left says nothing about the stretch it could not read.
+    // beyond the table: it is not sized there, and the search steps in. With a stated gm/ID its
+    // gate-source voltage is larger above 0.9 V than there, so the rest holds no solution either.
     const r = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), t);
-    expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: false });
+    expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: true });
     expect(errors(r)[0]).toContain(
       'The range node x can take is from 0\u00a0V to 1.8\u00a0V. Above 0.9\u00a0V, transistor m is outside ' +
         'its table.',
     );
-    expect(r.verdict?.verdict).toBe('undetermined');
-    // The other end too: a table whose drain sweep stops at 1.2 V has no `m` at V_x = 0.
+    expect(errors(r)[0]).toContain(
+      'Above V_SB = 0.9\u00a0V, the body effect only adds to the V_GS that transistor m needs for its gm/ID.',
+    );
+    expect(r.verdict?.verdict).toBe('infeasible');
+  });
+
+  it('is undetermined where the drain voltage passes its table at an end of that search', () => {
+    // A table whose drain sweep stops at 1.2 V has no `m` at V_x = 0, and nothing is known beyond it.
     const short = generateDemoDevice({
       vds: { min: 0, max: 1.2, step: 0.05 },
       vsb: { min: 0, max: 1.8, step: 0.05 },

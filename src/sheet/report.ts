@@ -65,6 +65,7 @@ import {
   type Member,
   type TransistorLine,
   isBeforeSizing,
+  type LinedVar,
 } from './lines';
 import { capacitanceId, nodeId } from './voltages';
 import type { ProofMargin } from './proofmargin';
@@ -170,7 +171,7 @@ export interface PairNames {
 
 /** A solved param as a report names it. */
 export interface Solved {
-  readonly p: SheetVar;
+  readonly p: LinedVar;
   /** What a message calls it. */
   readonly what: string;
   /** Where it may be searched, and where that came from. */
@@ -1390,7 +1391,7 @@ export class Report {
     ];
     if (items.length) out = { ...out, items };
     if (solving) {
-      out = withRanges(out, path, solving, this.on.others);
+      out = withRanges(out, path, solving, (u) => this.othersOf(path, u));
       out = this.withOtherValues(out, level, solving);
     }
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
@@ -1400,20 +1401,27 @@ export class Report {
     return typed.length ? { ...out, warnings: [...out.warnings, ...typed] } : out;
   }
 
-  /** The result with a note for each param of the sheet that has other values at which its relation holds
-   *  (SolveRange.others). */
+  /** The other values of a param at which its relation holds, with what they meet (SolveRange.others). */
+  private othersOf(path: string, { p, lhs, rhs }: Solved): OtherValues {
+    const others = this.on.others.get(path + p.name);
+    if (!others?.length) return {};
+    const target = lawBehind(this.pass.of.circuit.tree, path, p.name) ?? ([lhs, rhs] as const);
+    return { others: [...others], target };
+  }
+
+  /** The result with a note for each param of the sheet that has other values (SolveRange.others). */
   private withOtherValues(
     res: SheetResult,
     { path }: CircuitLevel,
     { unknowns }: Solving,
   ): SheetResult {
-    const notes = unknowns.flatMap(({ p, range, lhs, rhs }): QAWarning[] => {
-      const others = this.on.others.get(path + p.name);
-      if (!others || own(res.values, p.name) === undefined) return [];
-      const target = lawBehind(this.pass.of.circuit.tree, path, p.name) ?? ([lhs, rhs] as const);
+    const notes = unknowns.flatMap((u): QAWarning[] => {
+      const { p, range } = u;
+      if (own(res.values, p.name) === undefined) return [];
       // Only a value at the top of a sheet file has a row to say it in.
       const isApart = !!path || !this.pass.of.circuit.tree.isFromFile;
-      const lines = otherValueLines({ ...range, others: [...others] }, p.unit, target, isApart);
+      const lines = otherValueLines({ ...range, ...this.othersOf(path, u) }, p.unit, isApart);
+      if (!lines.length) return [];
       const message = lines.map(lineText).join(' ');
       return [{ rule: 'sheet-other-value', severity: 'info', message, location: p.name }];
     });
@@ -2049,6 +2057,8 @@ const BALANCE_TOL_REL = 1e-6;
  *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
 const CURRENT_ROUNDING = 1e-9;
 
+type OtherValues = Pick<SolveRange, 'others' | 'target'>;
+
 /** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
  *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and
  *  where it landed if that is outside its author's range. None for one that is refused, whose range
@@ -2060,7 +2070,7 @@ function withRanges(
   res: SheetResult,
   path: string,
   solving: Solving,
-  others: Standing['others'],
+  othersOf: (u: Solved) => OtherValues,
 ): SheetResult {
   const { unknowns, outside: refused, calculated } = solving;
   const top = path === '';
@@ -2079,13 +2089,13 @@ function withRanges(
   };
   const settled = res.solve?.kind === 'settled';
   const ranges = unknowns.map((u): SolveRange => {
-    const more = own(res.values, u.p.name) === undefined ? undefined : others.get(path + u.p.name);
-    if (more?.length) return { ...u.range, others: [...more] };
+    const isFound = own(res.values, u.p.name) !== undefined;
+    const range = isFound ? { ...u.range, ...othersOf(u) } : u.range;
     const landed = top && settled && u.range.from === 'wiring' ? beyond(u) : undefined;
     return landed === undefined
-      ? u.range
+      ? range
       : {
-          ...u.range,
+          ...range,
           outside: res.values[u.p.name],
           // The choice of a sheet file has a range that it must keep, and a warning says so.
           note: u.p.range

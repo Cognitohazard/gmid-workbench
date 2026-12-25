@@ -45,12 +45,13 @@ export const pointSpan = (x: number): Span => ({ value: [x, x], slope: ZERO });
 export const isPoint = ({ value, slope }: Span): boolean =>
   value[0] === value[1] && slope[0] === 0 && slope[1] === 0;
 
-/** How much a result is widened for the rounding of one operation, relative to its largest term. */
+/** How much an end of a result is widened for the rounding of one operation, relative to the largest term
+ *  that gives this end. */
 const ROUNDING = 4 * Number.EPSILON;
 
-const widened = (lo: number, hi: number, size: number): Range => [
-  lo - ROUNDING * size,
-  hi + ROUNDING * size,
+const widened = (lo: number, hi: number, ofLo = Math.abs(lo), ofHi = Math.abs(hi)): Range => [
+  lo - ROUNDING * ofLo,
+  hi + ROUNDING * ofHi,
 ];
 
 const sizeOf = (r: Range): number => Math.max(Math.abs(r[0]), Math.abs(r[1]));
@@ -73,20 +74,25 @@ export function rangeOf(values: ArrayLike<number>): Range {
 }
 
 export const plus = (a: Range, b: Range): Range =>
-  widened(a[0] + b[0], a[1] + b[1], sizeOf(a) + sizeOf(b));
+  widened(
+    a[0] + b[0],
+    a[1] + b[1],
+    Math.abs(a[0]) + Math.abs(b[0]),
+    Math.abs(a[1]) + Math.abs(b[1]),
+  );
 
 export const times = (a: Range, b: Range): Range => {
   if (a[0] === 0 && a[1] === 0) return ZERO;
   if (b[0] === 0 && b[1] === 0) return ZERO;
-  const [lo, hi] = rangeOf([a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]]);
-  return widened(lo, hi, Math.max(Math.abs(lo), Math.abs(hi)));
+  // A slope that nothing bounds is infinite, and zero times it is zero.
+  const of = (x: number, y: number): number => (x === 0 || y === 0 ? 0 : x * y);
+  return widened(...rangeOf([of(a[0], b[0]), of(a[0], b[1]), of(a[1], b[0]), of(a[1], b[1])]));
 };
 
 const opposite = ([lo, hi]: Range): Range => [-hi, -lo];
 
 /** The reciprocal of a range with one sign. */
-export const reciprocal = ([lo, hi]: Range): Range =>
-  widened(1 / hi, 1 / lo, sizeOf([1 / hi, 1 / lo]));
+export const reciprocal = ([lo, hi]: Range): Range => widened(1 / hi, 1 / lo);
 
 /** Whether a range has one sign, and is not zero anywhere. */
 export const hasOneSign = ([lo, hi]: Range): boolean => lo > 0 || hi < 0;
@@ -121,7 +127,7 @@ export const quotient = (a: Span, b: Span): Span | undefined =>
 function through(a: Span, f: (x: number) => number, slope: (x: number) => number): Span {
   const [lo, hi] = rangeOf(a.value.map(f));
   return {
-    value: widened(lo, hi, sizeOf([lo, hi])),
+    value: widened(lo, hi),
     slope: times(a.slope, rangeOf(a.value.map(slope))),
   };
 }

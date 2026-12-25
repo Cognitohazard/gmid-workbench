@@ -42,6 +42,7 @@ import {
 import { resolvedSheet } from './resolve';
 import { runVerdict } from './items';
 import { linesOf } from './lines';
+import { linesOfFile, oneTransistor, sought } from './file/file.fixtures';
 import { noSolutionCause } from './states';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
@@ -998,28 +999,21 @@ describe('the full circuit held at the simplified values, where its wiring allow
 describe('a solved value near zero on the simplified circuit', () => {
   /** One device, its current solved so that its transconductance is `gm`, over a current range
    *  wide enough that 1e-6 of its span (1 nA) is larger than the root. */
-  const current = (gm: string): SheetDoc => ({
-    title: 'a small current',
-    polarity: 'n',
-    simplifications: BARE,
-    params: [
-      {
-        name: 'I',
-        value: 1e-6,
-        min: 1e-12,
-        max: 1e-3,
-        unit: 'A',
-        role: 'choice',
-        designConstraint: { lhs: 'gm', rhs: gm },
-      },
-    ],
-    equations: [{ name: 'inv', expr: '1/I' }],
-    checks: [],
-    givens: { L: '1e-6', gm_id: '12', id: 'I', vds: '0.9' },
-  });
+  const current = (gm: number) =>
+    linesOfFile(
+      oneTransistor(
+        { L: 1e-6, gm_id: 12, id: 'I', vds: 0.9 },
+        {
+          simplifications: BARE,
+          params: [sought('I', 1e-12, 1e-3, 'A')],
+          required: { 'M1.gm': gm },
+          equations: [{ name: 'inv', expr: '1/I' }],
+        },
+      ),
+    );
 
   it('is shown as found where zero lies outside the range searched, and the full circuit starts there', () => {
-    const r = runSheet(current('6e-9'), table, undefined, REFS);
+    const r = runSheet(current(6e-9), table, undefined, REFS);
     const s = r.simplified!;
     expect(s.outcome).toBe('found');
     const item = s.items.find((i) => i.kind === 'search' && i.name === 'I')!;

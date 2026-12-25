@@ -67,6 +67,7 @@ import { fingerChoices, withFingers } from './fingers';
 import { flatCircuit } from './flat';
 import { lawIn } from './laws';
 import { withItems } from './report';
+import { chosenSolution } from './chosen';
 import {
   readingSolved,
   structureGates,
@@ -723,7 +724,27 @@ function evaluateNode(
       ? simplifiedReport(run, stated)
       : undefined;
   const start = simple ? simplifiedStart(doc, simple) : undefined;
-  const solution = solveTree(start ? { ...run, start } : run);
+  const from: Run = start ? { ...run, start } : run;
+  const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
+  const first = solveTree(from);
+  // A run that holds hardware or values, or that is told where to search, keeps the solution it finds.
+  if (opts.cornerCheck || opts.imposed || opts.perturb || opts.near || opts.parts)
+    return resultOf(first);
+  return chosenSolution(first, resultOf, ({ param, at }) =>
+    solveTree({ ...from, options: { ...opts, parts: new Map([[param, at]]) } }),
+  );
+}
+
+/** The result of a circuit that is solved, with the wiring of each of its nodes read where the design is
+ *  sized. `simple` is the simplified circuit that its searches started from. */
+function resultOfSolution(
+  run: Run,
+  simple: Simplified | undefined,
+  solution: Solution,
+): SheetResult {
+  const { asked, circuit, settings } = run;
+  const opts: EvaluateOptions = run.options;
+  const { doc } = asked;
   const simplified = simple ? withFullCircuit(run, simple, solution) : undefined;
   const solved = solution.report.at('').res;
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
@@ -767,7 +788,7 @@ function evaluateNode(
   return top(
     listed && !opts.assumed?.length
       ? out
-      : withItems(doc, out, { tree: opened.circuit.tree, path: '' }, opts.assumed),
+      : withItems(doc, out, { tree: circuit.tree, path: '' }, opts.assumed),
   );
 }
 
