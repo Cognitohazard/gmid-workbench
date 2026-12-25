@@ -6,10 +6,14 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
 import { describe as textOf, lineText, noPointLine } from './describe';
 import { evaluateLines } from './eval';
+import { runSheet } from './index';
+import { blockLists, runVerdict } from './items';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import type { FileSheet } from './file';
 import type { LinedSheet } from './lines';
+import type { Item } from './states';
+import type { SheetBlockReport } from './types';
 import { onlyPoint, sizedVoltages, type SizedVoltages } from './sizedvoltages';
 
 const n = ekvTable();
@@ -444,5 +448,50 @@ describe('a circuit without an operating point', () => {
     expect(names).toEqual(['V(x)', 'pair.V(tail)']);
     expect(texts[1]).toBe(texts[0]);
     expect(line).toBe('no V(inn) found for V(out) = 0.2 V');
+  });
+
+  it('gives a block the verdict of its sheet, at the design point and at an end of the range', () => {
+    // At 1 µA the block has an operating point, with both transistors out of saturation. At the upper end
+    // it has to carry 1 mA, and it has none.
+    const inside = {
+      ...stack(['gnd', 'x']),
+      ...{ formatVersion: 3, title: 'Stack', ports: [] },
+      params: [{ name: 'I', owner: 'choice', value: 1e-6, unit: 'A' }],
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 'I' }],
+    };
+    const sheet = linesOf({
+      params: [
+        {
+          ...{ name: 'I', owner: 'spec', value: 1e-6, unit: 'A' },
+          operatingRange: { min: '1e-6', max: '1e-3' },
+        },
+      ],
+      blocks: [{ name: 'part', ref: 'part', params: { I: 'I' } }],
+      sheets: [{ name: 'part', sheet: inside }],
+    } as unknown as Partial<FileSheet>);
+    const res = runSheet(sheet, n, byName);
+    const end = res.rangeEnds!.find((e) => e.name === 'I=hi')!;
+    const wordsOf = (
+      block: SheetBlockReport | undefined,
+      whole: { verdict: string } | undefined,
+    ) => [block?.verdict?.verdict, whole?.verdict];
+    expect(wordsOf(res.blocks?.[0], res.designPoint)).toEqual(['non-compliant', 'non-compliant']);
+    expect(wordsOf(end.blocks?.[0], end.verdict)).toEqual(['undetermined', 'undetermined']);
+    expect(end.blocks![0].verdict!.failed.map(({ cause }) => cause.kind)).toEqual([
+      'no-point',
+      'no-point',
+    ]);
+
+    // A proof on a simplified circuit is about a design, so it says nothing about sizes that are held.
+    const [failed] = end.items!.filter((i) => i.status === 'failed');
+    const simplified = [
+      { ...failed, cause: { kind: 'no-solution', data: { unknown: 'V(x)', path: ['part'] } } },
+    ] as unknown as Item[];
+    for (const held of [false, true]) {
+      const [block] = blockLists(sheet, end.items, end.blocks, { held, simplified })!;
+      const { designPoint } = runVerdict(sheet, end.items!, { held, simplified });
+      const word = held ? 'undetermined' : 'no-operating-point';
+      expect(wordsOf(block, designPoint)).toEqual([word, word]);
+    }
   });
 });

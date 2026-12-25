@@ -753,7 +753,8 @@ function resultOfSolution(
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (r: SheetResult): SheetResult => {
     const { items: other } = simplified ?? {};
-    const lists = blockLists(doc, r.items, r.blocks, other);
+    const asked = { held: opts.cornerCheck === true, simplified: other };
+    const lists = blockLists(doc, r.items, r.blocks, asked);
     const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,

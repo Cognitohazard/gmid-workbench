@@ -2326,6 +2326,22 @@ export function endVerdict(
   return sizedVerdictOf(items, unreadIn(sheet, items));
 }
 
+/** How one point was asked. */
+interface PointAsked {
+  /** The sizes were set elsewhere, so the point checks one design (a range end, a corner check). */
+  readonly held?: boolean;
+  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport). */
+  readonly simplified?: readonly Item[] | undefined;
+}
+
+/** The verdict of one point of a sheet or of a block, from its own list, in the words of one point. */
+const pointVerdict = (
+  items: readonly Item[],
+  sheet: At | undefined,
+  { held = false, simplified }: PointAsked,
+): Verdict<SizedVerdict> | undefined =>
+  held ? endVerdict(items, sheet) : atPoint(verdictOf(items, unreadIn(sheet, items), simplified));
+
 /** The items of the block at `path` in a list, named within the block: the list's items under that
  *  path, the path taken off them and off what each withheld one waits on. The block's own sheet item
  *  waits on its parent, named as the parent names it, so its pointers are kept as they are. */
@@ -2345,15 +2361,14 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
 /**
  * Each block report of a run with its own list taken from the run's list (one list: a block's
  * card, its verdict and the sheet's list say the same), and its verdict at this point formed from
- * that list and the block's own sheet. No verdict where the block was not calculated: its own sheet
- * item is withheld. Nested blocks the same. `simplified` are the items of the simplified circuit, where
- * the run calculated one.
+ * that list and the block's own sheet, as the verdict of the sheet is there (pointVerdict). No verdict
+ * where the block was not calculated: its own sheet item is withheld. Nested blocks the same.
  */
 export function blockLists(
   sheet: At | undefined,
   items: readonly Item[] | undefined,
   blocks: readonly SheetBlockReport[] | undefined,
-  simplified: readonly Item[] = [],
+  asked: PointAsked = {},
   path: readonly string[] = [],
 ): SheetBlockReport[] | undefined {
   if (!blocks || !items) return blocks ? [...blocks] : undefined;
@@ -2374,29 +2389,30 @@ export function blockLists(
     const inside = member && belowOf(member);
     const { verdict: _v, ...rest } = b;
     const self = own.find(ownSheet);
+    const simplified = asked.simplified && itemsWithin(asked.simplified, at);
     const verdict =
-      !self || self.status === 'withheld'
-        ? {}
-        : { verdict: atPoint(verdictOf(own, unreadIn(inside, own), itemsWithin(simplified, at))) };
-    const below = blockLists(inside, items, b.blocks, simplified, at);
+      self && self.status !== 'withheld' && pointVerdict(own, inside, { ...asked, simplified });
+    const below = blockLists(inside, items, b.blocks, asked, at);
     // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
     // row of a transistor names the transistor, as its sheet does.
     const checks =
       inside && isLine(inside) && inNamesOfSheet(inside)
         ? withReasons(b.checks, itemsWithin(items, path), [b.name])
         : withReasons(b.checks, own);
-    return { ...rest, checks, items: own, ...verdict, ...(below ? { blocks: below } : {}) };
+    return {
+      ...rest,
+      checks,
+      items: own,
+      ...(verdict ? { verdict } : {}),
+      ...(below ? { blocks: below } : {}),
+    };
   });
 }
 
 /** What runVerdict reads besides the sheet and the design point's list. */
-interface RunVerdictOptions {
+interface RunVerdictOptions extends PointAsked {
   /** The range ends that the run was asked at. */
   readonly ends?: readonly RangeEndReport[];
-  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport). */
-  readonly simplified?: readonly Item[] | undefined;
-  /** The run holds a design that was sized elsewhere. */
-  readonly held?: boolean;
 }
 
 /** Each item once: at the design point where its list has it, else at the first range end. The sheet
@@ -2419,9 +2435,7 @@ export function runVerdict(
   design: readonly Item[],
   { ends = [], simplified, held = false }: RunVerdictOptions = {},
 ): Pick<SheetResult, 'verdict' | 'designPoint'> {
-  const designPoint = held
-    ? endVerdict(design, sheet)
-    : atPoint(verdictOf(design, unreadIn(sheet, design), simplified));
+  const designPoint = pointVerdict(design, sheet, { held, simplified });
   const at = <R extends ItemRef>(end: string, items: readonly R[] = []): AtEnd<R>[] =>
     items.map((i) => ({ ...i, end }));
   // An end that waits for a borderline design point leaves the word to it.

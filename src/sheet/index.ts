@@ -267,7 +267,7 @@ export function withCheck(
 ): SheetResult {
   const { items, ...verdicts } = judged(sheet, res, pre, held);
   // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(sheet, items, res.blocks, res.simplified?.items);
+  const blocks = blockLists(sheet, items, res.blocks, { held, simplified: res.simplified?.items });
   return {
     ...withValidation([...pre, ...bound], res, sheet, items),
     ...verdicts,
@@ -325,7 +325,7 @@ function judged(
       sheet,
       'validation',
     );
-    const blocks = blockLists(sheet, list, e.blocks);
+    const blocks = blockLists(sheet, list, e.blocks, { held: true });
     // An end refused on its own entry is not run: it carries nothing its run evaluated, no set
     // values, no checks, no landing and no verdict.
     if (own.length)
