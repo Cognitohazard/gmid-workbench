@@ -6,18 +6,19 @@ import { groupDevices, runConditions } from '../corners';
 import { scaleQuantities } from '../demo';
 import { runSheet } from './index';
 import { REFS, block, relErr, sheet, table } from './library.fixtures';
+import { olderForm } from './lines.fixtures';
 import { resolvedSheet } from './resolve';
 import type { SheetDoc } from './types';
 
 /** A library sheet with other expressions for the params of its block `name`. */
 const withPassed = (file: string, name: string, params: Record<string, string>): SheetDoc => {
   const doc = resolvedSheet(sheet(file), REFS).doc;
-  return {
+  return olderForm({
     ...doc,
     blocks: doc.blocks?.map((b) =>
       b.name === name ? { ...b, params: { ...b.params, ...params } } : b,
     ),
-  };
+  });
 };
 
 describe('the voltages of a transistor are differences of node voltages', () => {
@@ -97,7 +98,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   it('sizes a transistor at the body voltage of its nodes where the sheet types none, with nothing to compare', () => {
     const doc = resolvedSheet(sheet('stages/source-degenerated-cs-amp.json'), REFS).doc;
     const { vsb: _, ...givens } = doc.givens!;
-    const [typed, left] = [doc, { ...doc, givens }].map((d) => runSheet(d, table));
+    const [typed, left] = [doc, { ...doc, givens }].map((d) => runSheet(olderForm(d), table));
     expect(typed.sizing!.bias!.vsb).toBeGreaterThan(0.01);
     expect(left.sizing).toEqual(typed.sizing);
     expect(left.nodes!.state).toBe('checked-clean');
@@ -137,7 +138,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   it('asks for the drain voltage where the sheet types none, before anything that waits on the transistor', () => {
     const doc = resolvedSheet(sheet('mirrors-bias/widlar-current-source.json'), REFS).doc;
     const { vds: _, ...givens } = doc.givens!;
-    const errors = runSheet({ ...doc, givens }, table).warnings.filter(
+    const errors = runSheet(olderForm({ ...doc, givens }), table).warnings.filter(
       (w) => w.severity === 'error',
     );
     expect(errors.map((w) => [w.rule, w.location])).toEqual([['sheet-solve', 'I_out']]);

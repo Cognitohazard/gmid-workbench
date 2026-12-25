@@ -17,7 +17,8 @@ import {
 import { withColumns } from '../demo';
 import { parseEng } from '../units';
 import { widthCopies } from '../device';
-import { notACircuit, REFS, sheet, table } from './library.fixtures';
+import { REFS, sheet, table } from './library.fixtures';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { SheetDoc, SheetResult } from './types';
 import type { NetlistDevice } from './spice';
 
@@ -26,14 +27,21 @@ const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
   return { doc, res: runSheet(doc, table) };
 };
 
-/** A sized device whose sheet says that it is not a circuit, with one figure. */
-const NOT_A_CIRCUIT: SheetDoc = notACircuit({
-  title: 'one device in no circuit',
-  polarity: 'n',
-  params: [],
-  givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: '0.6' },
-  equations: [{ name: 'A0', expr: 'gm/gds' }],
-  checks: [],
+/** A sized device whose sheet has no nodes, with one figure. */
+const NOT_A_CIRCUIT = linesOfFile(
+  oneTransistor(
+    { L: 5e-7, id: 1e-5, gm_id: 12, vds: 0.6 },
+    { equations: [{ name: 'A0', expr: 'M1.gm/M1.gds' }] },
+  ),
+);
+/** A diode-connected transistor at a gm/ID that its table does not reach, so it has no size. */
+const UNSIZED = linesOfFile({
+  formatVersion: 3,
+  title: 'one transistor with no size',
+  params: [{ name: 'VDD', owner: 'spec', value: 1.8 }],
+  imposed: { vdd: 'VDD' },
+  transistors: [{ name: 'M1', type: 'n', d: 'x', g: 'x', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 999 }],
+  elements: [{ name: 'ib', kind: 'I', between: ['vdd', 'x'], value: 1e-5 }],
 });
 
 describe('sizedNetlist', () => {
@@ -134,26 +142,15 @@ describe('sizedNetlist', () => {
         'write a netlist.',
     );
     expect(net.devices).toEqual([]);
-    expect(net.figures).toEqual([{ name: 'A0', value: res.values.A0, expr: 'gm/gds' }]);
+    const [{ expr }] = NOT_A_CIRCUIT.equations;
+    expect(net.figures).toEqual([{ name: 'A0', value: res.values.A0, expr }]);
     expect(res.values.A0).toBeGreaterThan(0);
   });
 
   it('marks a device that did not size, with no geometry to give a simulator', () => {
-    const doc: SheetDoc = {
-      title: 'one device',
-      formatVersion: 2,
-      polarity: 'n',
-      params: [{ name: 'VDD', value: 1.8, class: 'independent' }],
-      givens: { L: '0.5e-6', id: '10e-6', gm_id: '999', diode: true },
-      nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
-      levels: { vdd: 'VDD' },
-      elements: [{ name: 'ib', kind: 'I', between: ['vdd', 'x'], value: 10e-6 }],
-      equations: [],
-      checks: [],
-    };
-    const net = sizedNetlist(doc, runSheet(doc, table));
+    const net = sizedNetlist(UNSIZED, runSheet(UNSIZED, table));
     expect(net.devices).toHaveLength(1);
-    expect(net.devices[0]).toMatchObject({ path: '', sized: false, point: {} });
+    expect(net.devices[0]).toMatchObject({ path: 'M1', sized: false, point: {} });
     expect(net.devices[0]).not.toHaveProperty('W');
     expect(net.devices[0].error).toBeTruthy();
   });
@@ -609,20 +606,8 @@ describe('spiceText', () => {
   });
 
   it('writes a device that did not size as a comment, and a sheet that is not a circuit with no cards', () => {
-    const doc: SheetDoc = {
-      title: 'one device',
-      formatVersion: 2,
-      polarity: 'n',
-      params: [{ name: 'VDD', value: 1.8, class: 'independent' }],
-      givens: { L: '0.5e-6', id: '10e-6', gm_id: '999', diode: true },
-      nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
-      levels: { vdd: 'VDD' },
-      elements: [{ name: 'ib', kind: 'I', between: ['vdd', 'x'], value: 10e-6 }],
-      equations: [],
-      checks: [],
-    };
-    const text = spiceText(sizedNetlist(doc, runSheet(doc, table)));
-    expect(text).toMatch(/^\* Mself is not sized: /m);
+    const text = spiceText(sizedNetlist(UNSIZED, runSheet(UNSIZED, table)));
+    expect(text).toMatch(/^\* MM1 is not sized: /m);
     expect(cards(text).map((c) => c[0])).toEqual(['Iib', 'Vvdd']);
 
     const flat = spiceText(sizedNetlist(NOT_A_CIRCUIT, runSheet(NOT_A_CIRCUIT, table)));

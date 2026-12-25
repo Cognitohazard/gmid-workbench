@@ -6,10 +6,12 @@ import {
   type ConditionKey,
   type ConditionSweep,
   type DeviceTable,
-  type SheetDoc,
   VERDICT_WORDS,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
+import { linesOfFile, oneTransistor } from '../../src/sheet/file/file.fixtures';
+import type { FileSheet } from '../../src/sheet/file';
+import type { LinedSheet } from '../../src/sheet/lines';
 import {
   gapSentences,
   hatchedSentences,
@@ -33,21 +35,26 @@ const tt: ConditionKey = { corner: 'tt', temp: 27 };
 const ss: ConditionKey = { corner: 'ss', temp: 27 };
 
 /** One device whose drain voltage runs from 0.4 V past the end of the table. */
-const sheet = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'edge',
-  nodes: 'none',
-  description: '',
-  polarity: 'n',
-  formatVersion: 2,
-  params: [
-    { name: 'VD', value: 0.6, unit: 'V', min: 0.4, max: 1.6, class: 'independent' },
-    { name: 'g', value: 12, unit: '1/V', min: 8, max: 16 },
-  ],
-  givens: { L: '0.5u', gm_id: 'g', id: '20u', vds: 'VD', vsb: '0' },
-  equations: [{ name: 'gain', expr: 'gm/gds' }],
-  checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'gain', op: '>=', rhs: '10' }],
-  ...over,
-});
+const VD = {
+  name: 'VD',
+  owner: 'choice',
+  value: 0.6,
+  unit: 'V',
+  range: { min: 0.4, max: 1.6 },
+} as const;
+const G = { name: 'g', owner: 'spec', value: 12, unit: '1/V' } as const;
+const sheet = (over: Partial<FileSheet> = {}): LinedSheet =>
+  linesOfFile(
+    oneTransistor(
+      { L: 0.5e-6, gm_id: 'g', id: 20e-6, vds: 'VD', vsb: 0 },
+      {
+        params: [VD, G],
+        equations: [{ name: 'gain', expr: 'M1.gm/M1.gds' }],
+        checks: [{ id: 'gain-spec', kind: 'critical', lhs: 'gain', op: '>=', rhs: 10 }],
+        ...over,
+      },
+    ),
+  );
 const names: SweepNames = {
   param: 'VD',
   value: (v) => `${Number(v.toPrecision(3))} V`,
@@ -59,7 +66,7 @@ const names: SweepNames = {
 const whyText = (s: Sentence): string[] =>
   whyLines(s).map((l) => lineText(l).replaceAll('\u00a0', ' '));
 /** 13 samples, 0.1 V apart. */
-const sweep = (doc: SheetDoc, key = tt, base = tt, range?: 'checked'): ConditionSweep =>
+const sweep = (doc: LinedSheet, key = tt, base = tt, range?: 'checked'): ConditionSweep =>
   sweepAtCondition(doc, 'VD', device, key, () => undefined, undefined, {
     base,
     points: 13,
@@ -81,16 +88,16 @@ describe('the sentences under a sweep', () => {
     const said = windowSentences(s, s.windows!, hatch, names);
     expect(said.map(sentenceText)).toEqual([
       `The sheet is ${VERDICT_WORDS.feasible} for VD from 0.4 V to 1.2 V.`,
-      'Above 1.2 V, the device of this sheet is outside its table.',
+      'Above 1.2 V, transistor M1 is outside its table.',
     ]);
     // An edge is one point, which the sentence names, so the text behind it does not.
-    expect(whyText(said[1])[0]).toMatch(/^The device of this sheet asks for/);
+    expect(whyText(said[1])[0]).toMatch(/^Transistor M1 asks for/);
     expect(hatchedSentences(s, s.windows!, hatch, names)).toEqual([]);
   });
 
   it('name the check that fails at the most values where none passes, and the reason of the hatch', () => {
     const s = sweep(
-      sheet({ checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'gain', op: '>=', rhs: '1e6' }] }),
+      sheet({ checks: [{ id: 'gain-spec', kind: 'critical', lhs: 'gain', op: '>=', rhs: 1e6 }] }),
     );
     expect(s.windows).toEqual([]);
     const hatch = [pastTable(s, 1.2)];
@@ -101,17 +108,17 @@ describe('the sentences under a sweep', () => {
     const [why, ...more] = hatchedSentences(s, [], hatch, names);
     expect(more).toEqual([]);
     expect(sentenceText(why)).toBe(
-      'The chart is hatched from 1.2 V to 1.6 V, because the device of this sheet is outside its table.',
+      'The chart is hatched from 1.2 V to 1.6 V, because transistor M1 is outside its table.',
     );
     // The hatch covers several values, so the text says which of them it describes.
     expect(whyText(why).slice(0, 2)).toEqual([
       'This is the reason at VD = 1.3 V.',
-      'The device of this sheet asks for a drain-source voltage of 1.3 V.',
+      'Transistor M1 asks for a drain-source voltage of 1.3 V.',
     ]);
     // Where the chart has no hatch, the reason joins the count.
     const counted = windowSentences(s, [], [], names)[2];
     expect(sentenceText(counted)).toBe(
-      'At 4 of the 13 swept values, the device of this sheet is outside its table.',
+      'At 4 of the 13 swept values, transistor M1 is outside its table.',
     );
     expect(whyText(counted)[0]).toBe('This is the reason at VD = 1.3 V.');
   });
@@ -123,7 +130,7 @@ describe('the sentences under a sweep', () => {
         '\u00a0',
         ' ',
       );
-    const ranged = sheet({ operatingRange: [{ name: 'g-lo', set: { g: '10' } }] });
+    const ranged = sheet({ params: [VD, { ...G, operatingRange: { min: 10 } }] });
     const own = sweep(ranged);
     const values = 'for VD from 0.4 V to 1.2 V.';
     expect(first(own)).toBe(
@@ -180,7 +187,7 @@ describe('the sentences under a sweep', () => {
       `With the design sized at tt, the design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
     );
     expect(above).toBe(
-      'Above 1.2 V, there is no design to check, because at tt the device of this sheet is outside its table.',
+      'Above 1.2 V, there is no design to check, because at tt transistor M1 is outside its table.',
     );
   });
 
@@ -188,7 +195,7 @@ describe('the sentences under a sweep', () => {
     const s = sweep(
       sheet({
         equations: [
-          { name: 'gain', expr: 'gm/gds' },
+          { name: 'gain', expr: 'M1.gm/M1.gds' },
           { name: 'r', expr: 'sqrt(VD - 0.65)' },
         ],
       }),
@@ -211,7 +218,7 @@ describe('the sentences under a sweep', () => {
     expect(gapSentences(s, curve('r'), s.windows!, hatch, names)[0].stop).toBeUndefined();
     // Without the hatch, the device beyond its table is the reason of the other gap.
     expect(gapSentences(s, curve('gain'), [], [], names).map(sentenceText)).toEqual([
-      'The curve has a gap from 1.3 V to 1.6 V, because the device of this sheet is outside its table.',
+      'The curve has a gap from 1.3 V to 1.6 V, because transistor M1 is outside its table.',
     ]);
   });
 });

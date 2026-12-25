@@ -1,7 +1,7 @@
 // A block that embeds a sheet of one transistor is read as one line of the sheet that holds it: the
 // nodes the transistor sits on and what the designer states about it, in the names of that sheet.
 // The file keeps its form. These tests hold what becomes a line, what stays a block, and that both
-// give the same transistor.
+// give the same transistor. In a sheet file, each transistor is already a line.
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
@@ -10,7 +10,8 @@ import { inputRanges } from '../corners/inputrange';
 import { foundFor } from '../find';
 import { conditionKeyOf } from '../condition';
 import { devicePropertySensitivities, evaluateSheet, runSheet, sweepSheet } from './index';
-import { inSheetNames, writtenOf } from './lines.fixtures';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { inSheetNames, olderForm, writtenOf } from './lines.fixtures';
 import { linesOf, membersOf, isLine, ownLine, replaceTyped, type LinedSheet } from './lines';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
@@ -18,35 +19,37 @@ import { sameStructure } from './types';
 import type { SheetBlock, SheetDoc, SheetGivens, SheetVar } from './types';
 
 /** A sheet of one transistor: its current, its gm/ID and its drain voltage are its values. */
-const small = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'one transistor',
-  polarity: 'n',
-  params: [
-    { name: 'Ix', value: 1e-6 },
-    { name: 'gx', value: 10 },
-    { name: 'vx', value: 0.6 },
-  ],
-  givens: { L: '0.5e-6', id: 'Ix', gm_id: 'gx', vds: 'vx' },
-  equations: [],
-  checks: [],
-  provides: ['gm', 'id', 'vgs'],
-  ...over,
-});
+const small = (over: Partial<SheetDoc> = {}): SheetDoc =>
+  olderForm({
+    title: 'one transistor',
+    polarity: 'n',
+    params: [
+      { name: 'Ix', value: 1e-6 },
+      { name: 'gx', value: 10 },
+      { name: 'vx', value: 0.6 },
+    ],
+    givens: { L: '0.5e-6', id: 'Ix', gm_id: 'gx', vds: 'vx' },
+    equations: [],
+    checks: [],
+    provides: ['gm', 'id', 'vgs'],
+    ...over,
+  } satisfies SheetDoc as SheetDoc);
 
 /** A sheet that holds one block `m`. */
-const holding = (doc: SheetDoc, block: Partial<SheetBlock> = {}): SheetDoc => ({
-  title: 'top',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [
-    { name: 'I_bias', value: 20e-6 },
-    { name: 'V_dd', value: 1.2 },
-  ],
-  equations: [],
-  checks: [],
-  blocks: [{ name: 'm', doc, ...block }],
-});
+const holding = (doc: SheetDoc, block: Partial<SheetBlock> = {}): SheetDoc =>
+  olderForm({
+    title: 'top',
+    polarity: 'n',
+    formatVersion: 2,
+    nodes: 'none',
+    params: [
+      { name: 'I_bias', value: 20e-6 },
+      { name: 'V_dd', value: 1.2 },
+    ],
+    equations: [],
+    checks: [],
+    blocks: [{ name: 'm', doc, ...block }],
+  } satisfies SheetDoc as SheetDoc);
 
 const line = (form: LinedSheet, name: string) => {
   const found = form.transistors.find((t) => t.name === name);
@@ -141,6 +144,36 @@ describe('a block of one transistor as a line of its sheet', () => {
     expect(linesOf(doc).blocks).toEqual([]);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.blocks?.[0]).toMatchObject({ name: 'm', verdict: { verdict: 'undetermined' } });
+  });
+});
+
+describe('a transistor of a sheet file', () => {
+  it('is diode-connected where its nodes put the gate on the drain', () => {
+    const lines = linesOfFile({
+      formatVersion: 3,
+      title: 'diode',
+      transistors: [
+        {
+          ...{ name: 'M1', type: 'n', d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
+          ...{ L: 0.5e-6, id: 1e-6, gm_id: 10 },
+        },
+      ],
+    });
+    expect(line(lines, 'M1').diode).toBe(true);
+    const { vds, vgs } = m1Of(
+      evaluateSheet(lines, table, undefined, { operatingPoint: true }),
+    ).point!;
+    expect(vgs).toBeGreaterThan(0.3);
+    expect(vds).toBeCloseTo(vgs, 9);
+  });
+
+  it('is not sized above the largest gm/ID of its table, and the sheet says so', () => {
+    const res = runSheet(
+      linesOfFile(oneTransistor({ L: 0.5e-6, id: 1e-6, gm_id: 60, vds: 0.6 })),
+      table,
+    );
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(m1Of(res)).toMatchObject({ verdict: { verdict: 'undetermined' } });
   });
 });
 

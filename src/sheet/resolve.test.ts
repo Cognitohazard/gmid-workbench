@@ -11,28 +11,30 @@ import {
   resolveSheetRefs,
   MAX_REF_EXPANSION,
 } from './resolve';
+import { olderForm } from './lines.fixtures';
 import { runSheet, sweepSheet } from './index';
 import { validateSheet } from './validate';
 import { MAX_BLOCK_DEPTH, type SheetDoc, type SheetBlock } from './types';
 
 /** A leaf with no givens: y = 2·x, provided upward, with one hard check on y. */
-const LEAF: SheetDoc = {
+const LEAF: SheetDoc = olderForm({
   title: 'Leaf',
   polarity: 'n',
   params: [{ name: 'x', value: 2 }],
   equations: [{ name: 'y', expr: '2*x' }],
   checks: [{ id: 'r1', kind: 'spec', lhs: 'y', op: '>=', rhs: '1' }],
   provides: ['y'],
-};
-
-const parent = (block: Partial<SheetBlock>): SheetDoc => ({
-  title: 'Parent',
-  polarity: 'n',
-  params: [{ name: 'x_top', value: 3, min: 1, max: 5 }],
-  equations: [{ name: 'z', expr: 'c__y + 1' }],
-  checks: [],
-  blocks: [{ name: 'c', params: { x: 'x_top' }, ...block }],
 });
+
+const parent = (block: Partial<SheetBlock>): SheetDoc =>
+  olderForm({
+    title: 'Parent',
+    polarity: 'n',
+    params: [{ name: 'x_top', value: 3, min: 1, max: 5 }],
+    equations: [{ name: 'z', expr: 'c__y + 1' }],
+    checks: [],
+    blocks: [{ name: 'c', params: { x: 'x_top' }, ...block }],
+  });
 
 const INDEX = buildSheetRefIndex([{ path: 'blocks/leaf', doc: LEAF }]);
 

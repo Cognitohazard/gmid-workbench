@@ -25,6 +25,7 @@ import {
   vgsAtBody,
   vgsForCurrentRatio,
 } from '../sheet/library.fixtures';
+import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
 
 const TT: ConditionKey = { corner: 'tt', temp: 27 };
@@ -69,37 +70,39 @@ const PAIR = [
 ];
 const TAIL = { d: 'tail', g: 'vb', s: 'gnd', b: 'gnd' };
 
-/** An NMOS pair on a tail transistor, with its outputs held at `V_out`. */
-const pair = (typed: Partial<typeof TYPED> = {}, more: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'Pair',
-  formatVersion: 2,
-  params: [
-    ...Object.entries({ ...TYPED, ...typed }).map(([name, value]) => ({
-      name,
-      value,
-      unit: 'V',
-      class: 'independent' as const,
-    })),
-    {
-      name: 'V_tail',
-      value: 0.4,
-      min: 0.05,
-      max: 0.85,
-      unit: 'V',
-      designConstraint: { lhs: 'V_tail + in__vgs', rhs: 'CM' },
-    },
-  ],
-  blocks: [
-    transistor('tail', { id: '2e-5', gm_id: 10, vds: 'V_tail' }, TAIL),
-    transistor('in', { id: '1e-5', gm_id: 12, vds: 'V_out - V_tail', vsb: 'V_tail' }, PAIR),
-  ],
-  equations: [],
-  checks: [],
-  operatingAxes: [{ param: 'CM', lo: 'CM_lo', hi: 'CM_hi' }],
-  levels: { inp: 'CM', inn: 'CM', outn: 'V_out', outp: 'V_out', vdd: 'VDD' },
-  ports: ['vb', 'vdd'],
-  ...more,
-});
+/** An NMOS pair on a tail transistor, with its outputs held at `V_out`. `inputRanges` reads only a sheet
+ *  of the older form. */
+const pair = (typed: Partial<typeof TYPED> = {}, more: Partial<SheetDoc> = {}): SheetDoc =>
+  olderForm({
+    title: 'Pair',
+    formatVersion: 2,
+    params: [
+      ...Object.entries({ ...TYPED, ...typed }).map(([name, value]) => ({
+        name,
+        value,
+        unit: 'V',
+        class: 'independent' as const,
+      })),
+      {
+        name: 'V_tail',
+        value: 0.4,
+        min: 0.05,
+        max: 0.85,
+        unit: 'V',
+        designConstraint: { lhs: 'V_tail + in__vgs', rhs: 'CM' },
+      },
+    ],
+    blocks: [
+      transistor('tail', { id: '2e-5', gm_id: 10, vds: 'V_tail' }, TAIL),
+      transistor('in', { id: '1e-5', gm_id: 12, vds: 'V_out - V_tail', vsb: 'V_tail' }, PAIR),
+    ],
+    equations: [],
+    checks: [],
+    operatingAxes: [{ param: 'CM', lo: 'CM_lo', hi: 'CM_hi' }],
+    levels: { inp: 'CM', inn: 'CM', outn: 'V_out', outp: 'V_out', vdd: 'VDD' },
+    ports: ['vb', 'vdd'],
+    ...more,
+  } satisfies SheetDoc as SheetDoc);
 
 const rangesOf = (doc: SheetDoc, device = demo, deviceOf = none): InputRange[] =>
   inputRanges(doc, device, TT, deviceOf, REFS);

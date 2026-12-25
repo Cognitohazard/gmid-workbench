@@ -47,6 +47,9 @@ function writtenBlock(member: Member): SheetBlock {
   return { ...rest, ...(doc ? { doc: writtenOf(doc) } : {}) };
 }
 
+/** A sheet that a test writes in the older form, because it tests a key that a sheet file does not have. */
+export const olderForm = <Doc extends SheetDoc>(doc: Doc): Doc => doc;
+
 /** A document as the engine reads it: each diode connection that its nodes make is stated. */
 export const asRead = (doc: SheetDoc): SheetDoc => writtenOf(linesOf(doc));
 

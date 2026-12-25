@@ -7,8 +7,10 @@ import { signedMirrorDemo } from '../demo';
 import { Calculation, orderOf } from './calculate';
 import { openCircuit } from './circuit';
 import { evaluateSheet, runSheet } from './index';
-import { linesOf } from './lines';
-import { loadLibrary, notACircuit, REFS, sheet, table } from './library.fixtures';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { linesOf, type LinedSheet } from './lines';
+import { olderForm } from './lines.fixtures';
+import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { operatingPoint, sizeTransistor, tableNames } from './transistor';
 import { withParams, type SheetDoc, type SheetResult } from './types';
@@ -60,38 +62,39 @@ describe('the order of the calculation', () => {
     });
 
   /** A driver whose drain follows from its own current, which the sheet states. */
-  const loaded = (givens: Partial<NonNullable<SheetDoc['givens']>>): SheetDoc =>
-    notACircuit({
-      title: 'a resistor as load',
-      polarity: 'n',
-      params: [
-        { name: 'VDD', value: 1.2, unit: 'V', class: 'independent' },
-        { name: 'R', value: 30e3 },
-        { name: 'I', value: 20e-6, unit: 'A' },
-      ],
-      givens: { L: '0.5e-6', id: 'I', gm_id: '12', vds: 'V_out', ...givens },
-      equations: [{ name: 'V_out', expr: 'VDD - R*id' }],
-      checks: [],
-    });
+  const loaded = (states: object): LinedSheet =>
+    linesOfFile(
+      oneTransistor(
+        { L: 5e-7, vds: 'V_out', ...states },
+        {
+          params: [
+            { name: 'VDD', owner: 'spec', value: 1.2, unit: 'V' },
+            { name: 'R', owner: 'spec', value: 30e3 },
+            { name: 'I', owner: 'spec', value: 20e-6, unit: 'A' },
+          ],
+          equations: [{ name: 'V_out', expr: 'VDD - R*M1.id' }],
+        },
+      ),
+    );
 
   it('takes a drain voltage from the current that the line of the transistor states', () => {
-    const res = runSheet(loaded({}), table);
+    const res = runSheet(loaded({ id: 'I', gm_id: 12 }), table);
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.V_out).toBeCloseTo(0.6, 12);
-    expect(res.sizing?.bias?.vds).toBeCloseTo(0.6, 12);
+    expect(m1Of(res).sizing?.bias?.vds).toBeCloseTo(0.6, 12);
   });
 
   it('finds a loop where the current follows from the drain voltage', () => {
     // A stated width and gm/ID leave the current to the table, which reads the drain voltage.
-    const res = runSheet(loaded({ id: undefined, W: '10e-6' }), table);
+    const res = runSheet(loaded({ W: 1e-5, gm_id: 12 }), table);
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(itemOf(res, 'givens')).toMatchObject({
+    expect(itemOf(res, 'givens', ['M1'])).toMatchObject({
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'loop' } },
     });
     expect(itemOf(res, 'V_out')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'device', name: 'givens' }],
+      on: [{ kind: 'device', path: ['M1'], name: 'givens' }],
     });
   });
 
@@ -111,15 +114,15 @@ describe('the order of the calculation', () => {
 
   it('reads a param by the name of a constant wherever the sheet names it', () => {
     const res = evaluateSheet(
-      {
+      linesOfFile({
+        formatVersion: 3,
         title: 'k',
-        params: [{ name: 'k', value: 3 }],
+        params: [{ name: 'k', owner: 'spec', value: 3 }],
         equations: [
           { name: 'twice', expr: '2*k' },
           { name: 'angle', expr: '2*pi' },
         ],
-        checks: [],
-      },
+      }),
       table,
     );
     expect(res.values.twice).toBe(6);
@@ -241,23 +244,8 @@ describe('what a new trial calculates again', () => {
 });
 
 describe('the operating point of a transistor', () => {
-  const line = (states: Record<string, string>) => {
-    const { place } = openCircuit({
-      doc: linesOf(
-        notACircuit({
-          title: 'one',
-          polarity: 'n',
-          params: [],
-          givens: { L: '0.5e-6', vds: '0.6', ...states },
-          equations: [],
-          checks: [],
-        }),
-      ),
-      table,
-      resolveDevice: undefined,
-    }).top;
-    return place.line!;
-  };
+  const line = (states: Record<string, number>) =>
+    linesOfFile(oneTransistor({ L: 5e-7, vds: 0.6, ...states })).transistors[0];
   const inputOf = ({ states }: ReturnType<typeof line>) => ({
     table,
     states: new Set(Object.keys(states)),
@@ -266,7 +254,7 @@ describe('the operating point of a transistor', () => {
   });
 
   it('follows from the current density alone, with no width and no current', () => {
-    const by = line({ id: '20e-6', gm_id: '12' });
+    const by = line({ id: 20e-6, gm_id: 12 });
     const sized = sizeTransistor(by, inputOf(by));
     const { id_w, vgs, gm_id } = sized.quantities as Record<string, number>;
     const point = operatingPoint(by, { id_w }, inputOf(by));
@@ -279,11 +267,11 @@ describe('the operating point of a transistor', () => {
   });
 
   it('gives the names that the table is said to give', () => {
-    const lines: Record<string, string>[] = [
-      { id: '20e-6', gm_id: '12' },
-      { W: '10e-6', vgs: '0.6' },
-      { id: '20e-6', W: '10e-6' },
-      { gm: '200e-6', ft: '1e9' },
+    const lines: Record<string, number>[] = [
+      { id: 20e-6, gm_id: 12 },
+      { W: 10e-6, vgs: 0.6 },
+      { id: 20e-6, W: 10e-6 },
+      { gm: 200e-6, ft: 1e9 },
     ];
     for (const states of lines) {
       const by = line(states);
@@ -300,7 +288,7 @@ describe('a name that a transistor with no size gives', () => {
   /** A transistor longer than its table holds, with an equation and a check that read `name`. */
   const tooLong = (name: string, gm: string): SheetResult =>
     evaluateSheet(
-      notACircuit({
+      olderForm({
         title: 'too long',
         polarity: 'n',
         params: [{ name: 'gm', value: 0.2e-3 }],

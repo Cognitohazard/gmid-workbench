@@ -13,10 +13,10 @@ import {
   type DeviceTable,
   type Limit,
   type SearchedRange,
-  type SheetCheck,
-  type SheetDoc,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
+import { linesOfFile, oneTransistor } from '../../src/sheet/file/file.fixtures';
+import type { FileCheck, FileSheet } from '../../src/sheet/file';
 import {
   alsoText,
   areaText,
@@ -46,29 +46,37 @@ const at = (corner: string): DeviceTable => ({
 const device = groupDevices([at('tt'), at('ss')])[0];
 const [tt, ss] = ['tt', 'ss'].map((corner) => ({ corner, temp: 27 }));
 
-const check = (id: string, lhs: string, op: SheetCheck['op'], rhs: string, more = {}) =>
-  ({ id, kind: 'spec', lhs, op, rhs, ...more }) as SheetCheck;
-const doc: SheetDoc = {
-  formatVersion: 2,
-  nodes: 'none',
-  title: 'amp',
-  description: '',
-  params: [
-    { name: 'Av_target', value: 40, unit: 'V/V', displayUnit: 'dB', role: 'spec' },
-    { name: 'L_x', value: 1e-6, unit: 'm', role: 'choice', label: 'length' },
-    { name: 'gmid', value: 12, unit: '1/V', role: 'choice', range: { min: 8, max: 20 } },
-  ],
-  givens: { gm_id: 'gmid', id: '20u', L: 'L_x', vds: '0.5', region: 'saturation' },
-  equations: [
-    { name: 'Av', expr: 'gm/gds' },
-    { name: 'span', expr: 'L_x*2', unit: 'm' },
-  ],
-  checks: [
-    check('gain', 'Av', '>=', 'Av_target', { label: 'gain' }),
-    check('size', 'span', '<=', '3u', { label: 'size' }),
-    check('ratio', 'gmid*L_x', '<=', 'gmid*1.9u', { label: 'gm/ID against L' }),
-  ],
-};
+const check = (
+  id: string,
+  lhs: string,
+  op: FileCheck['op'],
+  rhs: FileCheck['rhs'],
+  more: Partial<FileCheck> = {},
+): FileCheck => ({ id, kind: 'critical', lhs, op, rhs, ...more });
+const params: NonNullable<FileSheet['params']> = [
+  { name: 'Av_target', owner: 'spec', value: 40, unit: 'V/V', displayUnit: 'dB' },
+  { name: 'L_x', owner: 'choice', value: 1e-6, unit: 'm', label: 'length' },
+  { name: 'gmid', owner: 'choice', value: 12, unit: '1/V', range: { min: 8, max: 20 } },
+];
+const STATES = { gm_id: 'gmid', id: 20e-6, L: 'L_x', vds: 0.5, region: 'saturation' };
+const amp = (over: Partial<FileSheet> = {}, states: object = STATES) =>
+  linesOfFile(
+    oneTransistor(states, {
+      title: 'amp',
+      params,
+      equations: [
+        { name: 'Av', expr: 'M1.gm/M1.gds' },
+        { name: 'span', expr: 'L_x*2', unit: 'm' },
+      ],
+      checks: [
+        check('gain', 'Av', '>=', 'Av_target', { label: 'gain' }),
+        check('size', 'span', '<=', 3e-6, { label: 'size' }),
+        check('ratio', 'gmid*L_x', '<=', 'gmid*1.9e-6', { label: 'gm/ID against L' }),
+      ],
+      ...over,
+    }),
+  );
+const doc = amp();
 const none = (): undefined => undefined;
 const runsOf = (values: Record<string, number>) =>
   runConditions(withParams(doc, values), device, [tt, ss], none, undefined, tt);
@@ -92,7 +100,7 @@ describe('the label of an edge', () => {
   });
   it('says which region the transistor leaves', () => {
     const id = [...words.checks.keys()].find((k) => words.checks.get(k)?.region)!;
-    expect(failWords(limit(id), words)).toEqual({ text: 'Leaves saturation' });
+    expect(failWords(limit(id), words)).toEqual({ device: 'M1', text: 'leaves saturation' });
   });
   it('names the condition only where several are checked', () => {
     expect(cornerText(limit('gain', ss), words)).toBeUndefined();
@@ -157,26 +165,26 @@ describe('a calculated place', () => {
 });
 
 describe('the whole map', () => {
-  const mapOf = (over: Partial<SheetDoc> = {}): ChoiceMap =>
-    choiceMap(['L_x', 'gmid'], { ...doc, ...over }, device, [tt], none, undefined, tt);
-  const params = [doc.params[1], doc.params[2]] as const;
+  const mapOf = (sheet = doc): ChoiceMap =>
+    choiceMap(['L_x', 'gmid'], sheet, device, [tt], none, undefined, tt);
+  const choices = [doc.params[1], doc.params[2]] as const;
 
   it('is spoken as the values of both choices and what limits them', () => {
     const map = mapOf();
     const by = map.rows.flatMap((r) =>
       r.pieces.flatMap((p) => p.ends.flatMap((e) => (e.by ? [e.by] : []))),
     );
-    const said = spokenMap(map, by, params, words);
+    const said = spokenMap(map, by, choices, words);
     expect(said).toMatch(/^length \d.* to 1\.5\u00a0µm, gmid [\d.]+ to 20, limited by .*gain/);
     expect(noneText(map, words)).toBeUndefined();
   });
 
   it('names the requirement that fails everywhere where no pair passes', () => {
-    const never = { checks: [check('gain', 'Av', '>=', '1e6', { label: 'gain' })] };
+    const never = amp({ checks: [check('gain', 'Av', '>=', 1e6, { label: 'gain' })] });
     const map = mapOf(never);
-    const w = { ...words, doc: { ...doc, ...never } };
+    const w = { ...words, doc: never };
     expect(noneText(map, w)).toBe('none found · gain fails everywhere');
-    expect(spokenMap(map, [], params, w)).toBe(
+    expect(spokenMap(map, [], choices, w)).toBe(
       'Map of length and gmid: none found · gain fails everywhere',
     );
     // A map that still runs says nothing of that.
@@ -184,11 +192,13 @@ describe('the whole map', () => {
   });
 
   it('says which choice has no values to search', () => {
-    const { range: _range, ...bare } = doc.params[2];
-    const map = mapOf({
-      params: [doc.params[0], doc.params[1], bare],
-      givens: { ...doc.givens, L: 'L_x', gm_id: '12', id: 'gmid*1u' },
-    });
+    const [target, length, gmid] = params;
+    const map = mapOf(
+      amp(
+        { params: [target, length, { ...gmid, range: undefined } as typeof gmid] },
+        { ...STATES, gm_id: 12, id: 'gmid*1e-6' },
+      ),
+    );
     expect(noneText(map, words)).toBe('none found · no range is given for gmid');
   });
 });

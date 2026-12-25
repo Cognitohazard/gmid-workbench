@@ -13,9 +13,11 @@ import {
   type SheetBlockReport,
   type SheetDoc,
 } from './index';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { headroomOver } from './headroom';
+import type { LinedSheet } from './lines';
 
-const run = (doc: SheetDoc): ReturnType<typeof runSheet> =>
+const run = (doc: SheetDoc | LinedSheet): ReturnType<typeof runSheet> =>
   runSheet(doc, table, undefined, REFS, { operatingPoint: true });
 
 type Sized = Pick<SheetBlockReport, 'sizing' | 'point'>;
@@ -112,10 +114,8 @@ describe('the headroom of each transistor', () => {
   });
 
   it('gives none to a diode-connected transistor', () => {
-    const doc = sheet('otas/five-transistor-ota.json').blocks!.find((b) => b.name === 'ldr')!.doc!;
-    expect(doc.givens?.diode).toBe(true);
-    const res = run(withParams(doc, { L_l: 0.5e-6, I_side: 1e-5, gm_id_l: 10 }));
-    expect(res.sizing?.ok).toBe(true);
+    const res = run(linesOfFile(oneTransistor({ L: 0.5e-6, id: 1e-5, gm_id: 10, diode: true })));
+    expect(m1Of(res).sizing?.ok).toBe(true);
     expect(headroomOf(res)).toEqual([]);
   });
 
