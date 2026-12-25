@@ -12,7 +12,6 @@ import {
   OWN_DEVICE,
   rangeEndFinished,
   type CheckResult,
-  type Item,
   type LinedSheet,
   type SheetDoc,
   type SheetRefIndex,
@@ -25,6 +24,7 @@ import {
   errorsAt,
   noErrors,
   type CheckTableError,
+  type PointRun,
   type PointTableErrors,
   type TableErrorOf,
 } from '../sheet/tableerror';
@@ -88,20 +88,15 @@ export function tableErrors(
     const at = rangeEnd === undefined ? {} : { rangeEnd };
     if (!design || !(isWhole || verdict?.notCompared)) return { ...at, ...noErrors('no-design') };
     const point = pointOf(run, rangeEnd);
-    return { ...at, ...(point ? errorsAt(design, point.set, point.items) : noErrors('no-answer')) };
+    return { ...at, ...(point ? errorsAt(design, point) : noErrors('no-answer')) };
   });
 }
 
-/** What a point of a run is evaluated with: no value at the centre, those of the range end at one. Its list
- *  says what fails there. Undefined where the engine did not calculate the end. One that it calculated only
- *  in part counts where its verdict waits for the errors. */
-function pointOf(
-  { result }: ConditionRun,
-  rangeEnd: string | undefined,
-):
-  { readonly set: Readonly<Record<string, number>>; readonly items?: readonly Item[] } | undefined {
+/** What a run gave at a point. Undefined where the engine did not calculate the end. One that it calculated
+ *  only in part counts where its verdict waits for the errors. */
+function pointOf({ result }: ConditionRun, rangeEnd: string | undefined): PointRun | undefined {
   if (!result) return undefined;
-  if (rangeEnd === undefined) return { set: {}, items: result.items };
+  if (rangeEnd === undefined) return { ...result, set: {} };
   const end = result.rangeEnds?.find((e) => e.name === rangeEnd);
   return end && (rangeEndFinished(end) || end.verdict?.notCompared) ? end : undefined;
 }
@@ -135,7 +130,7 @@ export function tableErrorDevice(
   });
   const point = pointOf(run, errors.rangeEnd);
   if (!design || !point) return undefined;
-  const change = changeWith(design, point.set, of, most);
+  const change = changeWith(design, point, of, most);
   return causeOf(change(most.devices), reads, ({ device }) => change([device]));
 }
 

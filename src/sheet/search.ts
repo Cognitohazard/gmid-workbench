@@ -109,6 +109,7 @@ import {
   withOwnLength,
   type ProofMargin,
 } from './proofmargin';
+import { slopesAt, stepped } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
@@ -123,9 +124,10 @@ export interface SolveOptions {
    *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
   imposed?: Readonly<Record<string, number>>;
-  /** Where the same design has its node voltages on almost the same tables, by the paths of `imposed`. A
-   *  search looks there first (NEAR), so it finds the same root and takes a third of the evaluations. */
-  near?: ReadonlyMap<string, number>;
+  /** The solved values of the same design on almost the same tables, keyed as `imposed`. The params are found
+   *  beside them without a search (nearby). Where that does not succeed, the search of a node voltage looks
+   *  there first (NEAR), so it finds the same root and takes a third of the evaluations. */
+  near?: Readonly<Record<string, number>>;
   /** One small-signal property of one device taken `factor` times larger, everything else about
    *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
    *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
@@ -946,7 +948,7 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
   if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
-  const near = ctx.run.options.near?.get(u.id);
+  const near = ctx.run.options.near?.[u.id];
   if (near !== undefined) {
     const [lo, hi] = u.range.range;
     const at = { lo: Math.max(lo, near - NEAR), hi: Math.min(hi, near + NEAR) };
@@ -2631,6 +2633,43 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
   return last ?? evaluate(ctx);
 }
 
+/** The slope of the relation of each solved param at the values of a design, for all tables that are read a
+ *  little differently. */
+const SLOPES = new WeakMap<Readonly<Record<string, number>>, readonly number[]>();
+
+/** Finds the solved params beside the values that they have on almost the same tables (SolveOptions.near), in
+ *  steps along the slope of the relation of each (step.ts). Undefined where the steps don't reach a solution
+ *  there, and the params are then searched for. */
+function nearby(ctx: SolveContext): Pass | undefined {
+  const { options, settings } = ctx.run;
+  const { near } = options;
+  const all = [...ctx.unknowns.values()];
+  if (!near || !all.length || !all.every((u) => u.id in near)) return undefined;
+  const known = all.map((u) => near[u.id]);
+  const placed = (values: readonly number[]): Record<string, number> =>
+    Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
+  let pass: Pass | undefined;
+  const misses = (values: readonly number[]): readonly number[] | undefined => {
+    const now = (pass = evaluate(ctx, placed(values)));
+    const at = all.map((u) => relationAt(now, u) ?? NaN);
+    return at.every(Number.isFinite) ? at : undefined;
+  };
+  const tolerance = (x: number, i: number): number => tolAt(all[i], x, settings.solveTolRel);
+  const slopes = SLOPES.get(near) ?? slopesAt(known, misses, tolerance);
+  if (!slopes) return undefined;
+  SLOPES.set(near, slopes);
+  const found = stepped(known, misses, slopes, tolerance);
+  const isInside = (x: number, i: number): boolean => {
+    const [lo, hi] = all[i].range.range;
+    return x >= lo && x <= hi;
+  };
+  if (!found?.every(isInside)) return undefined;
+  Object.assign(ctx.at, placed(found));
+  Object.assign(ctx.slope, placed(slopes.map(Math.abs)));
+  ctx.seeded.clear();
+  return pass;
+}
+
 /** What is found again at one trial of a search (SearchStep.inside), and the circuit as it leaves it. It
  *  works on a copy of where the solve stands: only the trial the search lands on is kept (land). */
 function runInside(given: SolveContext, inside: SearchInside): { ctx: SolveContext; pass: Pass } {
@@ -2837,7 +2876,7 @@ export function solveTree(run: Run): Solution {
   const { ctx, steps, levels, start } = openSolve(run);
   const { unknowns } = ctx;
 
-  let pass = runSteps(ctx, steps);
+  let pass = nearby(ctx) ?? runSteps(ctx, steps);
   // Every param that landed is read again: one whose relation reads a value a later search moved is
   // off its tolerance, and is not found. Where a search failed, one that reads a param not found
   // gives no number here, and withholdReaders withholds it.

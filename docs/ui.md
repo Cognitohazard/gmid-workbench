@@ -482,7 +482,8 @@ These rules hold for the row:
 - A check that compares the input voltage with an end of the range asked for has no row while it
   holds, because the bar shows the same. When it fails, its row shows.
 - A name with no room outside its bracket goes on a line above the bar.
-- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`).
+- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`). It
+  also comes after the verdict, where the verdict waits for the table error.
   After an edit the old range stays in grey, with no mark, until the new one is known.
 
 ### The table error

@@ -71,12 +71,12 @@ export function evaluateHeld(
 }
 
 /** The same also where a value that it holds was not recorded. What rests on that value has no number then.
- *  `near` has the values of the design on almost the same tables (SolveOptions.near). */
+ *  `near` has the solved values of the design on almost the same tables (SolveOptions.near). */
 export function evaluatePartly(
   design: HeldDesign,
   set: Readonly<Record<string, number>>,
   tables: Tables = AS_STORED,
-  near?: ReadonlyMap<string, number>,
+  near?: Readonly<Record<string, number>>,
 ): SheetResult {
   const give = (device: string): DeviceTable | undefined => {
     const t = design.tables.get(device);

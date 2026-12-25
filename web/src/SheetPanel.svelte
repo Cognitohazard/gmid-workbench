@@ -921,7 +921,7 @@
       calculatedRuns,
       ({ key }) =>
         (_, end) =>
-          errors.forVerdict({ key, ...(end ? { rangeEnd: end.name } : {}) }),
+          errors.forVerdict({ key, ...(end ? { rangeEnd: end } : {}) }),
     ),
   );
   /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
@@ -975,6 +975,9 @@
   const inputV = $derived(inputVoltage(cfg, refs));
   const inputRange = inputRangeHost({
     ...after,
+    // A verdict that waits for its table errors comes first.
+    paused: () =>
+      after.paused() || runs.some((r) => r.points.some((p) => p.verdict?.notCompared === true)),
     has: () => inputV !== undefined,
     sheet: () => sheetSlot,
     keys: () => runs.filter((r) => r.result).map((r) => r.key),

@@ -12,19 +12,16 @@ import type { HeldDesign } from './held';
 import { blockLists, endVerdict, runVerdict } from './items';
 import type { LinedSheet } from './lines';
 import type { Item, MarginError } from './states';
-import { checkKey, errorsAt, failsOf, type PointTableErrors } from './tableerror';
-import type { RangeEndReport, SheetResult } from './types';
+import { checkKey, errorsAt, failsOf, type PointRun, type PointTableErrors } from './tableerror';
+import type { SheetResult } from './types';
 
-/** The table errors at one point of a result: its design point, or a range end. */
-export type ErrorsOfPoint = (
-  items: readonly Item[],
-  end?: RangeEndReport,
-) => PointTableErrors | undefined;
+/** The table errors at one point of a result: its design point, or the range end `end`. */
+export type ErrorsOfPoint = (point: PointRun, end?: string) => PointTableErrors | undefined;
 
 /** The errors of a point of a design, which is held only where a point asks for them. */
 export function errorsOfDesign(hold: () => HeldDesign): ErrorsOfPoint {
   let design: HeldDesign | undefined;
-  return (items, end) => errorsAt((design ??= hold()), end?.set ?? {}, items);
+  return (point) => errorsAt((design ??= hold()), point);
 }
 
 /**
@@ -39,13 +36,13 @@ export function comparedWithTable(
   held: boolean,
   errorsOf: ErrorsOfPoint,
 ): SheetResult {
-  const compared = (items: readonly Item[], end?: RangeEndReport): Item[] | undefined => {
-    const errors = errorsOf(items, end);
-    return errors && withMargins(items, errors);
+  const compared = (point: PointRun, end?: string): Item[] | undefined => {
+    const errors = point.items && errorsOf(point, end);
+    return errors && withMargins(point.items!, errors);
   };
-  const own = res.items && res.designPoint?.notCompared ? compared(res.items) : undefined;
+  const own = res.designPoint?.notCompared ? compared({ ...res, set: {} }) : undefined;
   const rangeEnds = res.rangeEnds?.map((e) => {
-    const items = e.items && e.verdict?.notCompared ? compared(e.items, e) : undefined;
+    const items = e.verdict?.notCompared ? compared(e, e.name) : undefined;
     if (!items) return e;
     const blocks = blockLists(sheet, items, e.blocks, true);
     return { ...e, items, ...(blocks ? { blocks } : {}), verdict: endVerdict(items, sheet) };
