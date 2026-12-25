@@ -234,7 +234,9 @@ describe('that netlist read back', () => {
     expect(read().notes).toEqual([]);
     const other = read(stating());
     expect(other.transistors[0].copies.value).toBe(3);
-    expect(other.notes[0].reason).toContain('has the parameter multi, and the app does not use it');
+    expect(other.notes[0].reason).toContain(
+      'has the parameter multi, and the tool does not use it',
+    );
   });
 
   it.each([

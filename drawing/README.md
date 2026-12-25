@@ -30,7 +30,8 @@ const picture = svgOf(drawing);
 - The ports are the nodes that something outside connects to.
 - The reference node has the name `gnd`.
 - Any part but a box can have a `label`, such as `load current`. It stands in place of the name. A label of some words stands on two lines.
-- To write values into the drawing, give the most letters that they have: `room` for the value under the name of a part, and `rooms` for the value after the name of a port, such as `rooms: { out: 7 }`. The drawing keeps this room free.
+- A part can also have a `value`, such as `5/0.5` or `100k`, which stands under its name.
+- To write values into the drawing later, give the most letters that they have: `room` for the value under the name of a part, and `rooms` for the value after the name of a port, such as `rooms: { out: 7 }`. The drawing keeps this room free.
 
 Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
 

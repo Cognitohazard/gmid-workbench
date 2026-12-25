@@ -72,11 +72,11 @@ interface Lying {
   readonly turned: 1 | -1;
 }
 
-/** How far apart the parts of a run stand: end to end, or as far as their names need. */
+/** How far apart the parts of a run stand: end to end, or as far as their names need with a step between. */
 const pitchOf = (run: readonly DrawnPart[]): number => {
   const half = (p: DrawnPart): number => {
     const shape = shapeBetween(p, 1);
-    return shape ? shape.w + 1 : Math.ceil(longOf(p.label ?? p.name, p.room) / 2);
+    return shape ? shape.w + 1 : Math.ceil((longOf(p.label ?? p.name, p.room) + 1) / 2);
   };
   return 2 * Math.max(REACH, ...run.map(half));
 };
