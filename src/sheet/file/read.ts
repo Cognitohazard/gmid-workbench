@@ -443,8 +443,14 @@ export function inParent(file: FileSheet): FileSheet {
 
 type PartList = (typeof LISTS_OF.part)[number];
 
-/** A part whose entry has a mistake, on the nodes that the entry names. */
-function partLeftOut(name: string, list: PartList, entry: unknown): UnsupportedPart {
+/** A part whose entry has a mistake, on the nodes that the entry names. `where` stands in for the name of
+ *  one that has none. */
+function partLeftOut(
+  list: PartList,
+  where: string,
+  entry: unknown,
+  name?: string,
+): UnsupportedPart {
   const written = isObject(entry) ? entry : {};
   const on =
     list === 'transistors'
@@ -460,9 +466,11 @@ function partLeftOut(name: string, list: PartList, entry: unknown): UnsupportedP
     isObject(entry) &&
     ends.every((at) => isNode(at) || (list === 'blocks' && at[1] === null)) &&
     (list !== 'elements' || ends.length > 1);
-  const component = written.kind === 'C' ? 'capacitor' : 'other';
+  const component = written.kind === 'C' ? 'capacitor' : 'component';
+  const kinds = { transistors: 'transistor', elements: component, blocks: 'block' } as const;
   return {
-    ...{ name, nodes, leftOut: list === 'transistors' ? 'transistor' : component },
+    ...{ name: name ?? where, nodes, leftOut: kinds[list] },
+    ...(name === undefined ? { unnamed: true } : {}),
     ...(isWhole ? {} : { anywhere: true }),
   };
 }
@@ -637,7 +645,7 @@ function linesOfFile(
         const { name, testbench } = isObject(entry) ? entry : {};
         if (isHeld.has(i) || (isBlock && testbench === true)) return [];
         const isOwn = typeof name === 'string' && name.trim() !== '' && !names.has(name);
-        return [partLeftOut(isOwn ? name : `entry ${i + 1} of ${list}`, list, entry)];
+        return [partLeftOut(list, `entry ${i + 1} of ${list}`, entry, isOwn ? name : undefined)];
       });
     });
 

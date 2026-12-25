@@ -38,7 +38,7 @@ const fits = (table: DeviceTable, finger: number | undefined): boolean => {
 };
 
 /** Why no table is that of a finger width, with the widths that there are. `hasKey` says whether the
- *  format of the sheet has a key for a finger width. */
+ *  sheet states a finger width, with or without a value. The app has no field to add one. */
 export const fingerProblem = (
   finger: number | undefined,
   loaded: readonly number[],
@@ -114,7 +114,7 @@ export function deviceFor(
   // they are without a table.
   const line = transistorOf(member);
   if (!line) return { device };
-  const problem = fingerProblem(finger, loaded, inNamesOfSheet(line));
+  const problem = fingerProblem(finger, loaded, finger !== undefined);
   return { device, without: { binding: device ?? '', name, ...problem } };
 }
 

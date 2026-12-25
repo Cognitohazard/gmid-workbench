@@ -5,6 +5,7 @@ import type { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
+import { inWords } from './filerows';
 import { ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
 import { htmlPlain } from './labels';
 
@@ -392,6 +393,30 @@ describe('a sheet file with something missing', () => {
     `);
   });
 
+  it('names the part whose entry has a mistake', () => {
+    const wrong = (name: string) =>
+      ota().transistors!.map((t) => (t.name === name ? { ...t, type: 'q' } : t));
+    expect(cells(shown(ota({ transistors: wrong('M1') })), 'gain', 'V(tail)', 'M3.W', 'V(vdd)'))
+      .toMatchInlineSnapshot(`
+      [
+        "gain: waits for M1",
+        "V(tail): waits for M1",
+        "M3.W: waits for M1",
+        "V(vdd): 1.8 V",
+      ]
+    `);
+    const noValue = [{ name: 'R1', kind: 'R', between: ['out', 'gnd'], value: '' }];
+    const now = shown(ota({ elements: noValue }));
+    expect(cells(now, 'V(out)', 'mixed', 'M1.W')).toMatchInlineSnapshot(`
+      [
+        "V(out): waits for R1",
+        "mixed: waits for R1",
+        "M1.W: waits for R1",
+      ]
+    `);
+    expect(requirement(now, 'gain')).toMatchInlineSnapshot(`"waits for R1"`);
+  });
+
   it('names what nothing defines, and says which currents have no way out of a node', () => {
     const undefinedSupply = shown(ota({ imposed: { ...ota().imposed, vdd: 'nope' } }));
     expect(cells(undefinedSupply, 'V(vdd)', 'V(x)', 'M3.vds')).toMatchInlineSnapshot(`
@@ -431,5 +456,39 @@ describe('a sheet file with something missing', () => {
       'L is 0.5 m. The table has 180 nm to 2 µm.',
       'use 0.5 µm',
     ]);
+  });
+
+  it('names a number typed in a transistor that its table does not reach', () => {
+    const typed = (sizes: object) => {
+      const M1 = { ...wired('M1', 'n', 'x inp tail gnd'), ...sizes };
+      const { rows } = shown(ota({ transistors: [M1, ...ota().transistors!.slice(1)] }));
+      return rows.toCorrect.map((item) => {
+        const { html, fixes } = rows.messages.get(item.to)!;
+        const said = [inWords(item), html, ...fixes.map((f) => f.html)];
+        return said.map((x) => withSpaces(htmlPlain(x)));
+      });
+    };
+    const outside = [
+      { L: 5e-7, gm_id: 45 },
+      { L: 5e-7, vstar: 0.02 },
+      { L: 0.5, gm_id: 45 },
+    ];
+    expect(outside.flatMap(typed)).toMatchInlineSnapshot(`
+      [
+        [
+          "gm/ID of M1",
+          "gm/ID is 45 1/V. At this L the table has 2.586 to 29.74 1/V.",
+        ],
+        [
+          "V* of M1",
+          "V* is 20 mV. At this L the table has 67.25 to 773.4 mV.",
+        ],
+        [
+          "L of M1",
+          "L is 0.5 m. The table has 180 nm to 2 µm.",
+          "use 0.5 µm",
+        ],
+      ]
+    `);
   });
 });

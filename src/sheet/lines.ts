@@ -142,7 +142,9 @@ export interface UnsupportedPart {
   readonly nodes: Readonly<Record<string, string>>;
   readonly model?: string;
   /** What the part is, where the reader leaves it out because its entry has a mistake. */
-  readonly leftOut?: 'transistor' | 'capacitor' | 'other';
+  readonly leftOut?: 'transistor' | 'capacitor' | 'component' | 'block';
+  /** Whether such an entry has no name of its own, so that `name` says where it stands in the file. */
+  readonly unnamed?: true;
   /** Whether such an entry does not name each of its nodes, so that the part can be on any node of the
    *  sheet. */
   readonly anywhere?: true;
@@ -153,6 +155,11 @@ export const unsupportedPart = (
   sheet: LinedSheet,
   name: string | undefined,
 ): UnsupportedPart | undefined => sheet.unsupported?.find((p) => p.name === name);
+
+/** The entry of a part that is left out for a mistake. Its name is empty where it has none of its own. */
+export interface PartEntry extends LineEntry {
+  readonly list: 'transistors' | 'elements' | 'blocks';
+}
 
 /** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`
  *  for that of the block `bias`. */
@@ -275,6 +282,10 @@ export interface LineEntry {
    *  sets. */
   readonly key?: string;
 }
+
+/** Whether two places are the same entry, or the same key of it. */
+export const isSameEntry = (a: LineEntry, b: LineEntry): boolean =>
+  a.sheet === b.sheet && a.list === b.list && a.name === b.name && a.key === b.key;
 
 /** A member of a sheet: one of its named transistors, or one of its blocks. */
 export type Member = TransistorLine | LinedBlock;

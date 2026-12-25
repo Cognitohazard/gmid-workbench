@@ -11,6 +11,7 @@ import { openCircuit, withSearches } from '../circuit';
 import { cornerCheckDoc } from '../coverage';
 import { evaluateLines } from '../eval';
 import { libraryEntries, table } from '../library.fixtures';
+import { noValueText } from '../items';
 import type { LinedSheet } from '../lines';
 import { rootParts, type Part } from '../stretches';
 import { outsideSpans } from '../stretches.fixtures';
@@ -446,6 +447,10 @@ describe('a node without a number', () => {
     const res = at('mir', { value: '' });
     expect(itemIn(res, 'c')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });
     expect(res.values.c).toBeUndefined();
+    expect(noValueText(res.items!, 'c')).toBe(
+      'Not calculated, because the entry of component C1 has a mistake.',
+    );
+    expect(Object.keys(res.waitsFor!)).toEqual(['c', 'twice', 'C(mir)']);
     expect(quantity(at('vdd', { value: '' }), 'c')).toBe(0);
     // Without its nodes, the capacitor can be on the supply too.
     expect(itemIn(at('vdd', { between: 'mir' }), 'c').status).toBe('withheld');

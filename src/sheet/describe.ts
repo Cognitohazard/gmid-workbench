@@ -2236,9 +2236,9 @@ export const shortList = <T>(all: readonly T[]): { shown: readonly T[]; more: nu
 };
 
 /** Statements in a sentence, as many as a list shows. */
-const someOf = (places: readonly StatementPlace[]): Line => {
+const someOf = (places: readonly StatementPlace[], lineOf = placeLine): Line => {
   const { shown, more } = shortList(places);
-  return andLines([...shown.map(placeLine), ...(more ? [t`${String(more)} more`] : [])]);
+  return andLines([...shown.map(lineOf), ...(more ? [t`${String(more)} more`] : [])]);
 };
 
 /** The two parts of the name of a statement, such as `gm_id` of `M1`. A value of the top sheet and the
@@ -2264,6 +2264,13 @@ export function placeLine(place: StatementPlace): Line {
   const { what, of } = placeWords(place);
   if (of === undefined) return [nm(what)];
   return t`${what === 'gm_id' ? 'gm/ID' : deviceQuantity(what)} of ${nm(of)}`;
+}
+
+/** The entry of a part, as a sentence names it. */
+function partEntryLine({ sheet, list, name }: StatementPlace): Line {
+  if (!name) return t`an entry of ${list}`;
+  const noun = list === 'transistors' ? 'transistor' : list === 'blocks' ? 'block' : 'component';
+  return t`the entry of ${noun} ${nm(sheet + name)}`;
 }
 
 /** What another name of the slope of gm stands for, where `names` holds one that is read of a
@@ -3615,18 +3622,24 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
 };
 
 /** What a value of a sheet file waits for, as the findings of the count that say it. */
-const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] => [
-  ...blockers.flatMap(({ why, at, names = [], netlist }): StructureFinding[] =>
-    why === 'unresolved' || why === 'one-way'
-      ? [{ why, names, relations: [lineText(placeLine(at))], statements: [at], netlist }]
-      : [],
-  ),
-  ...(['left', 'many', 'pick'] as const).flatMap((why) => {
+const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] => {
+  const together = (why: 'mistake' | 'left' | 'many' | 'pick'): StructureFinding[] => {
     const statements = blockers.flatMap((b) => (b.why === why ? [b.at] : []));
     const names = statements.map((at) => lineText(placeLine(at)));
-    return statements.length ? [{ why, names, relations: [], statements }] : [];
-  }),
-];
+    return statements.length
+      ? [{ why: why === 'mistake' ? 'file' : why, names, relations: [], statements }]
+      : [];
+  };
+  return [
+    ...together('mistake'),
+    ...blockers.flatMap(({ why, at, names = [], netlist }): StructureFinding[] =>
+      why === 'unresolved' || why === 'one-way'
+        ? [{ why, names, relations: [lineText(placeLine(at))], statements: [at], netlist }]
+        : [],
+    ),
+    ...(['left', 'many', 'pick'] as const).flatMap(together),
+  ];
+};
 
 /** The clause of an item that a sheet file does not determine: what is left to set, to correct or to take
  *  away before it has a value. */
@@ -3635,8 +3648,11 @@ const blockersClause = (blockers: readonly Blocker[]): Line =>
     findingsOn(blockers).map(({ why, names, statements, netlist }) => {
       if (why === 'unresolved') return t`nothing defines ${andLines(names.map((n) => [nm(n)]))}`;
       if (why === 'one-way') return oneWayClause(netlist!);
+      const isOne = statements?.length === 1;
+      if (why === 'file')
+        return t`${someOf(statements ?? [], partEntryLine)} ${isOne ? 'has a mistake' : 'have mistakes'}`;
       const places = someOf(statements ?? []);
-      const [is, it] = statements?.length === 1 ? ['is', 'a value'] : ['are', 'values'];
+      const [is, it] = isOne ? ['is', 'a value'] : ['are', 'values'];
       if (why === 'left') return t`${places} ${is} left to set`;
       return why === 'many'
         ? t`${places} ${is} one too many`
@@ -4261,7 +4277,7 @@ interface UnresolvedOf extends Pick<Unresolved, 'candidates' | 'finger'> {
 }
 
 /** Why no table is that of the finger width of some transistors, and the fix. `hasKey` says whether the
- *  format of the sheet has a key for a finger width. */
+ *  sheet states a finger width, with or without a value. The app has no field to add one. */
 export function fingerProblemText(
   device: Segment,
   { candidates = [], finger, has = t`it has` }: UnresolvedOf,

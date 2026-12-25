@@ -17,7 +17,7 @@ describe('the message at a typed value outside its table', () => {
       'L is 0.5\u00a0m. The table has 150\u00a0nm to 2\u00a0µm.',
     );
     expect(outsideText({ ...L, value: 5e-9 }, { unit: 'm', displayUnit: 'nm' })).toBe(
-      'L is 5\u00a0nm. The table has 150\u00a0nm to 2000\u00a0nm.',
+      'L is 5\u00a0nm. The table has 150 to 2000\u00a0nm.',
     );
   });
 
@@ -25,7 +25,7 @@ describe('the message at a typed value outside its table', () => {
     const vds = { ...L, param: 'V_x', quantity: 'vds', value: 2.4, held: [0, 1.8] as const };
     const reads = [{ device: 'in', held: vds.held }];
     expect(outsideText({ ...vds, reads }, { unit: 'V' })).toBe(
-      'V<sub>DS</sub> is 2.4\u00a0V. The table has 0\u00a0V to 1.8\u00a0V.',
+      'V<sub>DS</sub> is 2.4\u00a0V. The table has 0 to 1.8\u00a0V.',
     );
   });
 
@@ -46,10 +46,15 @@ describe('the message at a typed value outside its table', () => {
     );
   });
 
-  it('says that the range of a gm/ID is the one at this bias', () => {
-    const gmId = { ...L, param: 'gm_id_in', quantity: 'gm_id', value: 900, held: [1.4, 29.7] };
-    expect(outsideText(gmId as unknown as TypedOutside, { unit: '1/V' })).toMatch(
+  it('says that the range of a gm/ID is the one at this length or at this bias', () => {
+    const held = [1.4, 29.7] as const;
+    const gmId = { ...L, param: 'gm_id_in', quantity: 'gm_id', value: 900, held };
+    expect(outsideText(gmId, { unit: '1/V' })).toMatch(
       / is 900.*\. At this bias the table has 1\.4.* to 29\.7.*\.$/,
     );
+    const at = (...lengths: number[]) =>
+      outsideText({ ...gmId, reads: lengths.map((L) => ({ device: 'in', held, L })) }, {});
+    expect(at(5e-7)).toContain('At this L the table has 1.4 to 29.7.');
+    expect(at(5e-7, 1e-6)).toContain('At these lengths the table has 1.4 to 29.7.');
   });
 });

@@ -679,10 +679,12 @@ function placed(
   }
   // A length or a gate voltage beyond the ones the table holds is a read beyond the table, like a
   // stated bias beyond its sweep: refused before anything is sized on the table's edge.
+  const pastLength = pastTable(table, 'l', L);
   const outside = [
-    ...pastTable(table, 'l', L),
+    ...pastLength,
     ...pastTable(table, 'vgs', input.states.has('vgs') ? input.stated('vgs') : undefined),
-    ...(inNamesOfSheet(line) ? pastInversion(table, L, input) : []),
+    // At a length that the table doesn't hold, it has no range of gm/ID either.
+    ...(inNamesOfSheet(line) && !pastLength.length ? pastInversion(table, L, input) : []),
   ];
   const at = biased(line, table, input, lacking, outside);
   return 'error' in at ? at : { ...at, L };

@@ -245,13 +245,20 @@ describe('which table a transistor reads', () => {
     }
   });
 
-  it('asks for the finger width of the sheet once', () => {
-    const [r] = run(ota(), SEVERAL);
-    const fix =
-      'Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.';
-    expect(said(r).filter((line) => line === fix)).toHaveLength(1);
-    const [verdict] = verdictText(r.result!.verdict!).map((l) => plain(lineText(l)));
-    expect(verdict).toMatch(/because transistors? .* no finger width/);
+  it('asks once for one fix, which the sheet can state where it names a finger width', () => {
+    const params = [...ota().params!, { name: 'Wf_n', owner: 'choice', unit: 'm' }];
+    for (const [file, fix] of [
+      [ota(), 'Remove the tables of the other widths.'],
+      [
+        with_({}, { Wf: 'Wf_n', params }),
+        'Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.',
+      ],
+    ] as const) {
+      const [r] = run(file, SEVERAL);
+      expect(said(r).filter((line) => line.includes('the other widths'))).toEqual([fix]);
+      const [verdict] = verdictText(r.result!.verdict!).map((l) => plain(lineText(l)));
+      expect(verdict).toMatch(/because transistors? .* no finger width/);
+    }
   });
 
   it('gives no size where the finger width reads a name that is declared twice', () => {

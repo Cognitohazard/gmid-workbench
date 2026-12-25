@@ -119,6 +119,26 @@ test('a value that the tool finds shows its number in its field', async ({ page 
   await expect(row('node.net1')).toContainText('1.1 V');
 });
 
+test('a number typed in a transistor that its table does not reach is to correct', async ({
+  page,
+}) => {
+  const [M1, ...others] = whole().transistors;
+  const sheet = whole({ transistors: [{ ...M1, gm_id: 45, L: 0.5 }, ...others] });
+  const { panel, design, line, field, type } = await open(page, sheet);
+  // At a length without a table, gm/ID has no range either.
+  await expect(line).toContainText('Undetermined at tt · 1 to correct: L of M1');
+  await design.getByRole('button', { name: 'use 0.5\u00a0µm' }).click();
+
+  await expect(line).toContainText('Undetermined at tt · 1 to correct: gm/ID of M1');
+  await expect(design).toContainText(/ is 45.*\. At this L the table has 2\.\d+.* to 29\.\d+/);
+  await expect(field('gm/ID of M1')).toHaveClass(/wrong/);
+  // The field gives the reason, so nothing else repeats it.
+  await expect(panel.locator('.banner')).toHaveCount(0);
+  await expect(panel.locator('[data-check-sub]', { hasText: 'outside its table' })).toHaveCount(0);
+  await type('gm/ID of M1', '12');
+  await expect(line).toContainText('Feasible at tt');
+});
+
 test('a text that is being typed stays when the numbers come', async ({ page }) => {
   const params = whole().params.map((p) =>
     p.name === 'gm_id_M3' ? { ...p, value: 'find', range: { min: 4, max: 25 } } : p,

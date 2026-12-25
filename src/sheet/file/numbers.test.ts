@@ -609,27 +609,29 @@ describe('a part whose entry has a mistake', () => {
   };
   const broken = (data: object): SheetResult =>
     evaluateLines(read(data).lines, undefined, (name) => TABLES[name]);
-  const reason = 'the statements of the sheet do not determine one design.';
-  const withheld = (path: string): Record<string, string> => ({
-    [`${path}.M1.givens`]: `Transistor ${path}.M1 is not calculated, because ${reason}`,
-    [`${path}.M1.region`]: `region in block ${path}.M1 is not calculated, because ${reason}`,
-  });
-  const noVoltage = (node: string) => ({
-    [`V(${node})`]: `V(${node}) is not calculated, because ${reason}`,
-  });
+  /** What the stage `path` and the node of its drain say, where the entry of `part` has the mistake. */
+  const withheld = (path: string, node: string, part: string): Record<string, string> => {
+    const why = `is not calculated, because the entry of component ${part} has a mistake.`;
+    return {
+      [`V(${node})`]: `V(${node}) ${why}`,
+      [`${path}.M1.givens`]: `Transistor ${path}.M1 ${why}`,
+      [`${path}.M1.region`]: `region in block ${path}.M1 ${why}`,
+    };
+  };
 
   it('withholds only the copy of a block that it is connected to', () => {
     const [r, whole] = [broken(twice({ value: '' })), calculated(twice())];
-    expect(withoutNumber(r)).toEqual({ ...noVoltage('o2'), ...withheld('b') });
+    expect(withoutNumber(r)).toEqual(withheld('b', 'o2', 'R2'));
     expect(r.values['V(o1)']).toBeCloseTo(whole.values['V(o1)'], 9);
     expectSame([r, 'a.M1'], [whole, 'a.M1']);
   });
 
   it('withholds what depends on it in each copy of its block', () => {
     const r = broken(twice({}, [RL]));
+    // The second copy takes the value from the entry in the first one.
     expect(withoutNumber(r)).toEqual({
-      ...{ ...noVoltage('o1'), ...withheld('a') },
-      ...{ ...noVoltage('o2'), ...withheld('b') },
+      ...withheld('a', 'o1', 'a.RL'),
+      ...withheld('b', 'o2', 'a.RL'),
     });
   });
 

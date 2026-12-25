@@ -74,6 +74,7 @@ import {
   type LinedVar,
   type Place,
   type Member,
+  type PartEntry,
   type TransistorLine,
   FINGER,
   isBeforeSizing,
@@ -84,6 +85,7 @@ import { openedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
 import {
   REF,
+  entryLeftOut,
   firstPlacementsFirst,
   flatCircuit,
   hasParts,
@@ -2245,12 +2247,14 @@ export class SheetTree {
     });
   }
 
-  /** Whether a name with its path, such as `ota.M4__gds`, is of a part that is left out for a mistake. */
-  leftOutAt(full: string): boolean {
+  /** The entry of the part that a name with its path, such as `ota.M4__gds`, is of, where the part is left
+   *  out for a mistake. */
+  leftOutAt(full: string): PartEntry | undefined {
     const start = full.lastIndexOf(PATH_SEP) + 1;
-    const { at } = this.at(full.slice(0, start));
+    const lv = this.at(full.slice(0, start));
     const of = splitProvide(full.slice(start))?.[0];
-    return !isLine(at) && unsupportedPart(at, of)?.leftOut !== undefined;
+    const part = isLine(lv.at) ? undefined : unsupportedPart(lv.at, of);
+    return part && entryLeftOut(lv, part);
   }
 
   /** What the expression that a parent sets for a param reads, or undefined for an unknown that no

@@ -91,11 +91,13 @@ export interface StructureProblem extends StructureFinding {
   readonly fix: string;
 }
 
-/** What a value waits for in a sheet file: a statement that is missing (`left`), one that is too many
- *  (`many`), one that reads a name which nothing defines (`unresolved`), a value to find that nothing
- *  picks (`pick`), or the voltage of a node whose currents all flow one way (`one-way`). */
+/** What a value waits for in a sheet file: a part whose entry has a mistake (`mistake`), a statement that is
+ *  missing (`left`), one that is too many (`many`), one that reads a name which nothing defines
+ *  (`unresolved`), a value to find that nothing picks (`pick`), or the voltage of a node whose currents all
+ *  flow one way (`one-way`). */
 export interface Blocker {
-  readonly why: 'left' | 'many' | 'unresolved' | 'pick' | 'one-way';
+  readonly why: 'mistake' | 'left' | 'many' | 'unresolved' | 'pick' | 'one-way';
+  /** The place of the statement, or the entry of the part (PartEntry). */
   readonly at: StatementPlace;
   /** The names that nothing defines. */
   readonly names?: readonly string[];

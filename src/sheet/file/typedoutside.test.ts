@@ -49,6 +49,11 @@ describe('a gm/ID that no voltage reaches', () => {
     expect(lineText(wordsOf(failed[0]).fix!)).toMatch(`Change ${name}.gm_id to a value from `);
   });
 
+  it('is not named where the table does not hold the length, because it has no range there', () => {
+    const { typed } = run('M1', { gm_id: 40, L: 5e-5 });
+    expect(typed.map((t) => t.param)).toEqual(['M1.L']);
+  });
+
   it('is named as a V* too', () => {
     const { typed } = run('M1', { gm_id: undefined, vstar: 0.02 });
     expect(typed).toMatchObject([{ param: 'M1.vstar', value: 0.02 }]);
