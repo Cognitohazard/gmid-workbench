@@ -1146,10 +1146,9 @@ class Conversion {
         this.file.imposed = { ...this.file.imposed, [at.name]: FIND };
       else this.toSet({ what: inFile(at), why: 'not set' });
     for (const at of noRange) this.toSet({ what: inFile(at), why: 'no range' });
-    // A supply that the old sheet has only in its expressions. A gate can stand alone.
+    // A gate that nothing drives, or a supply that the old sheet has only in its expressions.
     for (const node of oneTerminal.flatMap(({ wires = [] }) => wires))
-      if (currentCount(this.tree, node))
-        this.toSet({ what: nodeVoltage(withDots(node)), why: 'not set' });
+      this.toSet({ what: nodeVoltage(withDots(node)), why: 'not set' });
   }
 }
 

@@ -383,7 +383,8 @@ describe('the node voltages that a sheet types', () => {
     const second = on('m2', 'out x vdd', 'p', { W: '1e-5', id: 'I_d' });
     const { file, toSet } = circuit([...first, second, on('i2', 'out bias gnd')]);
     expect(file.feedback).toBeUndefined();
-    expect(toSet).toEqual([{ what: 'feedback.out', why: 'not set' }]);
+    // Nothing drives the last gate, and it is not a port.
+    expect(toSet).toEqual(['feedback.out', 'V(bias)'].map((what) => ({ what, why: 'not set' })));
   });
 
   it('keep the input that the sheet names', () => {
