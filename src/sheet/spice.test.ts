@@ -138,12 +138,12 @@ describe('sizedNetlist', () => {
     const net = sizedNetlist(NOT_A_CIRCUIT, res);
     expect(net.circuit).toBe(false);
     expect(net.noCircuit).toBe(
-      'The sheet is declared as not a circuit (nodes: none). Give its nodes to ' +
-        'write a netlist.',
+      'No part of the sheet has nodes, so there is no circuit to write. ' +
+        'Give each transistor and each component its nodes.',
     );
     expect(net.devices).toEqual([]);
-    const [{ expr }] = NOT_A_CIRCUIT.equations;
-    expect(net.figures).toEqual([{ name: 'A0', value: res.values.A0, expr }]);
+    // The expression reads as the sheet file writes it.
+    expect(net.figures).toEqual([{ name: 'A0', value: res.values.A0, expr: 'M1.gm/M1.gds' }]);
     expect(res.values.A0).toBeGreaterThan(0);
   });
 
@@ -612,6 +612,6 @@ describe('spiceText', () => {
 
     const flat = spiceText(sizedNetlist(NOT_A_CIRCUIT, runSheet(NOT_A_CIRCUIT, table)));
     expect(cards(flat)).toEqual([]);
-    expect(flat).toContain('not a circuit');
+    expect(flat).toContain('No part of the sheet has nodes');
   });
 });
