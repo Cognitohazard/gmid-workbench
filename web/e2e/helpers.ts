@@ -314,7 +314,10 @@ export async function closeChartMenu(panel: Locator) {
 }
 
 /** The switches for the lengths that the charts draw. */
-export const lengthSwitches = (page: Page) => page.locator('[data-lengths] button');
+export const lengthSwitches = (page: Page) => page.locator('[data-lengths] .schip');
+
+/** The button that opens and closes a row of switches that folds. */
+export const foldButton = (within: Page | Locator) => within.locator('[data-fold]');
 
 /** The overlay menu's entries that can be ticked: every one but the bench's own table. */
 export const overlayChoices = (page: Page) =>

@@ -131,6 +131,19 @@ describe('a layout stored by an earlier version', () => {
     expect(stored({ view: 'picker' }).view).toBe('picker');
   });
 
+  it('keeps the colour scale of a stored chart, and opens any other stored view on picked curves', () => {
+    const legends = ['colorbar', 'sample', 'pick'].map((mode) => ({ mode, count: 5, include: [] }));
+    const read = stored(
+      {},
+      legends.map((legend) => ({ ...chart(), legend })),
+    );
+    expect(read.tabs[0].panels.map((p) => p.legend)).toEqual([
+      { mode: 'colorbar' },
+      undefined,
+      undefined,
+    ]);
+  });
+
   it('gives a tab the lengths that its first chart had, and no choice where it had none', () => {
     const lengths = (...panels: object[]) => stored({}, panels).tabs[0].lengths;
     expect(lengths(chart([null, 5e-7, 1e-6, null]), chart([2e-6]))).toEqual([5e-7, 1e-6]);

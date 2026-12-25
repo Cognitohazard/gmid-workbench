@@ -56,6 +56,8 @@ web/e2e/fixtures/twice-ss.mostab.csv
 web/e2e/fixtures/legacy-family-name.mostab.csv
 web/e2e/fixtures/demo-six-l.mostab.csv
 web/e2e/fixtures/demo-many-l*.mostab.csv
+web/e2e/fixtures/demo-dense-l*.mostab.csv
+web/e2e/fixtures/demo-off-at-0.mostab.csv
 web/e2e/fixtures/proc-*.mostab.csv
 web/e2e/fixtures/demo-clean.mostab.csv
 web/e2e/fixtures/demo-channel-cgg.mostab.csv

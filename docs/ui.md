@@ -1339,7 +1339,14 @@ charts.
 a tab, and it stays with the tab. The switch of the transistor's own length is on, and it stays on. The
 other lengths are thin and grey, because their order and their names tell them apart. A chart holds four
 of them at most, and a fifth opens a second chart, which draws the transistor too. When eight are on, one line
-says why you cannot turn on another. The row shows for a table with up to 16 lengths (`PICK_MAX`).
+says why you cannot turn on another.
+
+**With more than 16 lengths (`PICK_MAX`), the row folds** (`foldrow.svelte.ts`). Closed, it shows only the
+lengths that are drawn, the transistor's own among them, and then `+ length`. This opens a switch for each
+length, and the row stays open while you choose several. `close` closes it. For example, 39 lengths take
+three lines on a wide screen and eight on a phone, and one line when the row is closed. A length that you
+hide in the closed row keeps its place until you open the row or change the tab. A second click then brings
+it back, and the other switches don't move under the pointer.
 
 A tab opens on four lengths, spread evenly from the shortest to the longest (`openingValues` in
 `familyscale.ts`). They are always values that the table stores. They spread by their logarithm,
@@ -1360,13 +1367,20 @@ length. A family that is not the length has its own buttons on its chart. Its cu
 and each place has its own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`), so you can
 tell the curves apart without colour. A fifth curve opens a second chart. A value keeps its place, and
 so its look, while it stays on the screen. With two charts, the buttons are grouped by chart, then come
-the values that are off. When eight curves are on, one line says why you cannot turn on another.
+the values that are off. When eight curves are on, one line says why you cannot turn on another. With more than 16
+values the row folds as the row of lengths does, for example with `+ V_DS`. The values that are off then
+show only while the row is open.
 
-A family with 9 to 16 values also has a button in the menu that says what a click shows. `all curves`
-draws every value in one chart on a colour scale, and `pick curves` goes back to the switches. A family
-with more than 16 values opens on the colour scale, and you can change to a sample of its curves. Only
-the table that the bench reads sets the view, so an overlay never changes it. The transistor's own
-length is drawn over the colour scale too.
+A value at which X or Y has no number gets no curve, and the others are drawn. For example, a transistor
+carries no current at V_DS = 0 V, so it has no gm/ID there. The switch of that value can't be used, and
+its reason is `At VDS = 0 V, gm/ID has no value.` A chart never opens on such a value. Where a chart has
+no such switches, a note above the curves says it.
+
+A family with more than 8 values also has a button in the menu that says what a click shows. `all curves`
+draws every value in one chart on a colour scale, and `pick curves` goes back to the switches. A chart
+opens on picked curves, because the colour scale shows a trend and no single value. Only the table that
+the bench reads sets the view, so an overlay never changes it. The transistor's own length is drawn over
+the colour scale too.
 
 The colour scale is the viridis colormap (`colourOf` in `Panel.svelte`). For lengths it is
 logarithmic, so the short lengths do not all take one colour. Its title is then `L, log`, and the bar
@@ -1392,8 +1406,7 @@ device, and a device with several conditions also has a box for all of them. Eac
 tick is drawn dashed on every chart, and the table that the bench reads stays solid. The key and
 the labels then name the condition or the device of each line. The overlay is drawn for the values
 whose switches are on. If a table that you tick has no curve at those values, a note names it. The
-colour scale and the sample draw only the table that the bench reads, and a note then says that the
-overlay is hidden.
+colour scale draws only the table that the bench reads, and a note then says that the overlay is hidden.
 
 A chart against gm/ID or V\* draws one value for each X. Where a table gives one gm/ID at several
 gate voltages, the curve shows the one nearest strong inversion, and the cursor reads the same point.
