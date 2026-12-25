@@ -24,6 +24,7 @@ import {
   lineText,
   nm,
   noDesignClause,
+  noPointLine,
   deviceProblemText,
   fingerProblemText,
   upperFirst,
@@ -316,7 +317,7 @@ function verdictLines(subject: string, v: Verdict<SizedVerdict>, where: Line): L
     case 'compliant':
       return [t`${head}.`];
     case 'non-compliant':
-      return [t`${head}, because ${failsClause(v.failed)}.`];
+      return [t`${head}, because ${noPointLine(v) ?? failsClause(v.failed)}.`];
     case 'no-operating-point': {
       const first = v.failed[0];
       const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;

@@ -66,6 +66,7 @@ import type {
   DidNotSettleData,
   NoPointData,
   FailsData,
+  HeldVoltage,
   SizedVerdict,
   Item,
   ItemRef,
@@ -89,19 +90,26 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { holdWaitsOn, isFingerProblem, isWithinTableError, pointerTo, rootsFirst } from './states';
+import {
+  heldIn,
+  holdWaitsOn,
+  isFingerProblem,
+  isWithinTableError,
+  pointerTo,
+  rootsFirst,
+} from './states';
 import { endEntryNotWellFormed, isProof } from './verdict';
 import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { OnePointReason } from './onepoint';
-import type { ProofDirection, ProofReason, TableErrorReason } from './proof';
+import type { ProofDirection, ProofGap, ProofReason, TableErrorReason } from './proof';
 import type { StatementPlace } from './relations';
 import type { NoMeanings } from './structure';
 import type { CurrentReason, TableCheckRecord } from './tablecheck';
 import { isRatio } from './laws';
-import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
+import type { ErrorSource, ReadBetween } from './tableshift';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -1317,23 +1325,27 @@ const checkLine = (c: TableCheckRecord): Line =>
 /** That the tables do not decide a miss, because their own error can be as large, and which transistors
  *  are read between two stored lengths. */
 function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] {
-  const { miss, error, gap, lengths } = r;
+  const { miss = 0, error, gap, lengths } = r;
   const by = offByText(relation, miss);
   return [
     gap?.why === 'no-result'
       ? t`It misses by ${by}, but the tool found no value for the error of the tables there.`
       : missLine(by, error === undefined ? undefined : offByText(relation, error)),
     ...noErrorLines(gap),
-    ...groupsOf(lengths).map(([[{ at, points }], devices]) => {
-      const [l, a, b] = [at, ...points].map((x) => quantityText(x, 'm'));
-      const parts =
-        devices.length > 1
-          ? andLines(devices.map((device) => t`${nm(device)}`))
-          : upperFirst(partName(devices[0]));
-      return t`${parts} ${devices.length > 1 ? 'have' : 'has'} an L of ${l}, between the stored ${a} and ${b}.`;
-    }),
+    ...betweenLengthsLines(lengths),
   ];
 }
+
+/** Which transistors are read between two stored lengths. */
+const betweenLengthsLines = (lengths: TableErrorReason['lengths']): Line[] =>
+  groupsOf(lengths).map(([[{ at, points }], devices]) => {
+    const [l, a, b] = [at, ...points].map((x) => quantityText(x, 'm'));
+    const parts =
+      devices.length > 1
+        ? andLines(devices.map((device) => t`${nm(device)}`))
+        : upperFirst(partName(devices[0]));
+    return t`${parts} ${devices.length > 1 ? 'have' : 'has'} an L of ${l}, between the stored ${a} and ${b}.`;
+  });
 
 /** How far something misses, beside the error of the tables there. */
 const missLine = (by: string, error: string | undefined): Line =>
@@ -1350,16 +1362,31 @@ function offByText(relation: SearchData['relation'], by: number): string {
   return factor < 2 ? percentText(factor) : `a factor of ${factorText(factor)}`;
 }
 
-/** Why nothing shows the error of a read. */
-function noErrorLines(gap: TableErrorGap | undefined): Line[] {
-  if (gap?.why === 'two-points')
-    return [t`A table with only two ${quantityWords(gap.axis).many} does not show its error.`];
-  if (gap?.why !== 'first-step') return [];
-  const at = t`${quantityWords(gap.axis).one} of ${quantityText(gap.step, 'V')}`;
-  return [
-    t`${upperFirst(partName(gap.devices[0]))} is read below the first stored ${at}.`,
-    t`The table does not show its error there.`,
-  ];
+/** Why a proof is not compared with the error of the tables. */
+function noErrorLines(gap: ProofGap | undefined): Line[] {
+  switch (gap?.why) {
+    case 'two-points':
+      return [t`A table with only two ${quantityWords(gap.axis).many} does not show its error.`];
+    case 'first-step': {
+      const at = t`${quantityWords(gap.axis).one} of ${quantityText(gap.step, 'V')}`;
+      return [
+        t`${upperFirst(partName(gap.devices[0]))} is read below the first stored ${at}.`,
+        t`The table does not show its error there.`,
+      ];
+    }
+    case 'no-axis':
+      return [
+        t`The table of ${partName(gap.device)} has only one ${quantityWords(gap.axis).one}, so it does not show its error.`,
+      ];
+    case 'size':
+      return [t`The width of ${partName(gap.device)} comes from a table, so it can be off too.`];
+    case 'supply':
+      return [t`The sheet does not give the voltage of a supply.`];
+    case 'limit':
+      return [t`The tool reached its calculation limit before it could check this.`];
+    default:
+      return [];
+  }
 }
 
 /** The reads at each length, with their transistors. */
@@ -1683,37 +1710,83 @@ const declareWords = (name: string): string =>
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** That no operating point was found, for the line that starts with the word of the verdict. Undefined where the
- *  verdict rests on something else too. */
+/** That no operating point was found, or that no input gives the voltage that a circuit has to hold, for the line
+ *  that starts with the word of the verdict. Undefined where the verdict rests on something else too, and where
+ *  its word says all of it (VERDICT_WORDS). */
 export function noPointLine(v: Verdict<string>): Line | undefined {
   const causes = v.failed.map(({ cause }) => cause);
-  const point = causes.find((c) => c.kind === 'no-point');
+  const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
   if (!point || !v.failed.every((f) => f.kind === 'search' && f.cause.kind !== 'outside-range'))
     return undefined;
-  const { held = [] } = point.data;
+  // A part of the circuit that has no solution by itself says more than one that has to hold a voltage.
+  const held = causes.every((c) => heldIn(c).length) ? heldIn(point) : [];
+  const isShown = isProof(point);
   const [one] = held;
-  if (held.length !== 1 || !one.by) return t`no operating point found`;
-  const [by, name] = [one.by, one.name].map((unknown) => unknownName({ path: one.path, unknown }));
-  return t`no ${by} found for ${name} = ${quantityText(one.value, 'V')}`;
+  const but = isWithinTableError(point) ? t`, but the table error allows one` : [];
+  if (!one) return isShown ? undefined : t`no operating point found${but}`;
+  if (held.length > 1 || !one.by)
+    return t`no operating point ${isShown ? '' : 'found '}with ${heldText(held, '=')}${but}`;
+  const by = unknownName({ path: one.path, unknown: one.by });
+  return t`no ${by} ${isShown ? 'gives' : 'found for'} ${heldText([one], '=')}${but}`;
 }
+
+/** Some node voltages with their values, for example "V(out) at 0.4 V". */
+const heldText = (
+  of: readonly Pick<HeldVoltage, 'path' | 'name' | 'value'>[],
+  is: 'at' | '=' = 'at',
+): Line =>
+  andLines(
+    of.map(
+      ({ path, name, value }) =>
+        t`${unknownName({ path, unknown: name })} ${is} ${quantityText(value, 'V')}`,
+    ),
+  );
 
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
-function noPointText({ members, range, held = [], othersFound }: NoPointData): Line[] {
+function noPointText(d: NoPointData): Line[] {
+  const { members, direction, range, held = [], past, othersFound } = d;
   const names = members.slice(0, 3).map(unknownName);
   if (members.length > 3) names.push(t`${String(members.length - 3)} more`);
-  const values = held.map(
-    ({ path, name, value }) =>
-      t`${unknownName({ path, unknown: name })} at ${quantityText(value, 'V')}`,
-  );
   const [low, high] = range.map((v) => quantityText(v, 'V'));
-  return [
+  const tried = [
     held.length
-      ? t`KCL has no solution with ${andLines(values)}.`
+      ? t`KCL has no solution with ${heldText(held)}.`
       : t`KCL has no solution for ${andLines(names)} together.`,
     t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
     ...(othersFound ? [t`The other nodes have their voltages.`] : []),
-    t`The error of the tables may still allow a solution. The tool does not check this yet.`,
+  ];
+  const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
+  return [
+    ...(reached ? [reached] : tried),
+    ...(past
+      ? [
+          t`With ${heldText(past.values)} there is a solution, but the source ${unknownName({ path: past.source.path, unknown: past.source.name })} would then need less than 0 V across it.`,
+        ]
+      : []),
+    ...(direction?.shown ? [] : allowedLines(direction?.reason)),
+  ];
+}
+
+/** How far the input of a feedback loop can move the voltage that the loop has to hold. */
+function atEndsLine({ path, name, by, atEnds }: NonNullable<NoPointData['held']>[number]) {
+  if (!by || !atEnds) return undefined;
+  const [output, input] = [name, by].map((unknown) => unknownName({ path, unknown }));
+  const [low, high] = atEnds.map(
+    (of) => t`${quantityText(of.output, 'V')} with ${input} at ${quantityText(of.input, 'V')}`,
+  );
+  return t`${output} is ${high}, and ${low}.`;
+}
+
+/** That the error of the tables allows a solution, or why it was not compared. */
+function allowedLines(reason: TableErrorReason | undefined): Line[] {
+  const { gap, lengths = [] } = reason ?? {};
+  if (reason && !gap)
+    return [t`The error of the tables allows a solution.`, ...betweenLengthsLines(lengths)];
+  const why = noErrorLines(gap);
+  return [
+    t`The error of the tables may still allow a solution.`,
+    ...(why.length ? why : [t`The tool did not compare it here.`]),
   ];
 }
 
@@ -3739,7 +3812,10 @@ function gateOf(part: string, nodes: readonly VoltageFrom[], ref?: ItemRef): Lin
  *  about where the caller has it. */
 export function textOf(f: Finding, ref?: ItemRef): FindingText {
   const fix = fixOf(f, ref);
-  const name = isWithinTableError(f) ? VERDICT_WORDS.borderline : CAUSE_NAMES[f.kind];
+  const isProved = f.kind === 'no-point' && f.data.direction?.shown;
+  const name = isWithinTableError(f)
+    ? VERDICT_WORDS.borderline
+    : CAUSE_NAMES[isProved ? 'no-solution' : f.kind];
   return finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix), triedLines(f));
 }
 
@@ -3808,9 +3884,12 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
         return t`Raise the calculation limit in the solver settings.`;
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
+    case 'no-point': {
+      const { direction } = c.data;
+      return direction?.shown === false ? hintOf(direction.reason.source) : undefined;
+    }
     case 'statement-false':
     case 'not-supported':
-    case 'no-point':
       return undefined;
     // The designer chooses between the range and the statement that gives the value.
     case 'outside-range': {

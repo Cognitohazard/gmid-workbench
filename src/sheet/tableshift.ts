@@ -146,8 +146,7 @@ export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): Erro
   const marks = new GapList();
   const verdict = new GapList();
   for (const { device, table, closest, other } of devices) {
-    const step = stepFromZero(table.grid);
-    const fromZero = step !== undefined && (!isProof || step <= PROOF_STEP);
+    const fromZero = isProof ? readsBelowFirstStep(table) : stepFromZero(table.grid) !== undefined;
     for (const axis of table.grid.axes) {
       const { name, values } = axis;
       const at = closest(name);
@@ -188,6 +187,33 @@ export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): Erro
     reads,
     gaps: { marks: marks.all(), verdict: verdict.all() },
   };
+}
+
+/** The shifts behind a proof about devices of known length that can be at any voltage of their tables. */
+export const shiftsOfSized = (
+  devices: readonly { readonly device: string; readonly table: DeviceTable; readonly L: number }[],
+): ErrorShifts =>
+  shiftsOf(
+    devices.map(({ L, ...of }) => {
+      const at = (axis: string): number | undefined => (axis === 'l' ? L : undefined);
+      return { ...of, closest: at, other: at };
+    }),
+    true,
+  );
+
+/** The shifts that a verdict takes, for each axis, where a device of length `L` can be at any voltage of its table.
+ *  Undefined where nothing shows how far its reads can be off along one of the axes. */
+export function shiftsAnywhere(table: DeviceTable, L: number): readonly Shift[][] | undefined {
+  const { axes, gaps } = shiftsOfSized([{ device: '', table, L }]);
+  if (gaps.verdict.length) return undefined;
+  return axes.map(({ axis, verdict }) => [...verdict].map((by) => ({ axis, by })));
+}
+
+/** Whether a shift estimates the error of a read between vds = 0 and the first stored vds well enough for a
+ *  proof. */
+export function readsBelowFirstStep({ grid }: DeviceTable): boolean {
+  const step = stepFromZero(grid);
+  return step !== undefined && step <= PROOF_STEP;
 }
 
 interface MutableShifts {
@@ -269,7 +295,7 @@ export function errorOver<N>(
 
 /** Where most of an error comes from: the devices that the shift behind it moves, and the axis along which
  *  they are read between two stored points. */
-export interface ErrorSource {
+interface MostlyFrom {
   readonly axis: string;
   readonly reads: readonly ReadBetween[];
   /** What a designer can simulate to settle a miss that the tables leave open: the transistor to simulate at its
@@ -277,6 +303,12 @@ export interface ErrorSource {
    *  design has no sizes yet, so that only a larger table helps. */
   readonly simulate?: ReadBetween | 'design';
 }
+
+/** Where most of an error comes from. Only a simulation of the whole design settles one that is not split among
+ *  the shifts. */
+export type ErrorSource =
+  | MostlyFrom
+  | { readonly axis?: undefined; readonly reads?: undefined; readonly simulate: 'design' };
 
 /** Where most of an error comes from. `alone` gives the change of the number where that shift moves the table
  *  of some devices alone, and `typed` picks the one of several transistors with one length whose length the
@@ -287,7 +319,7 @@ export function sourceOf(
   change: () => number,
   alone: (devices: readonly string[]) => number,
   typed: (devices: readonly string[]) => string,
-): ErrorSource {
+): MostlyFrom {
   const moved = reads.filter((r) => r.axis === most.axis && most.devices.includes(r.device));
   const source = { axis: most.axis, reads: moved };
   if (most.axis !== 'l') return source;

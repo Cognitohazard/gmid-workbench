@@ -6,17 +6,25 @@
 // Pure; zero DOM.
 
 import { currentTermOf, nodeRules, type NodeCurrent } from './balances';
-import { currentLimits, type CurrentLimits, type Range } from './currentspan';
 import {
+  currentLimits,
+  type CurrentLimits,
+  type LimitsBy,
+  type Range,
+  type SizedTransistor,
+} from './currentspan';
+import {
+  isSomeLeft,
   solutionsOf,
   type CutOptions,
   type Limits,
+  type Problem,
   type Solution,
   type Sum,
   type Term,
 } from './cut';
 import type { FlatDevice, FlatElement } from './flat';
-import { add, atomPoly, constPoly, scale, type Poly } from './linear';
+import { add, atomPoly, constPoly, replaced, scale, type Poly } from './linear';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './structure';
@@ -39,6 +47,10 @@ export interface OperatingPoints {
  *  finest one is far below what a voltage needs, because a node between two current sources moves by the
  *  gain of a stage more than the others. */
 const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 2000 };
+
+/** The same where it is only asked whether some point is left. An answer came within 700 ranges in every circuit
+ *  that was tried. */
+const LEFT = { narrow: CUT.narrow, most: 1000 };
 
 /** The most connected parts of a circuit whose currents are added up. Fewer parts cut less, and they never cut
  *  too much. */
@@ -69,7 +81,11 @@ const NO_CURRENT: CurrentSum = { devices: new Map(), line: new Map() };
 export interface CircuitPart {
   /** The values to find in it. */
   readonly values: ReadonlySet<string>;
-  /** The nodes at its transistors. */
+  /** Its transistors, each with what its limits are read from (SizedTransistor). */
+  readonly devices: readonly (Pick<SizedTransistor, 'table' | 'L' | 'bodyOnSource'> & {
+    readonly device: string;
+  })[];
+  /** The nodes at them. */
   readonly nodes: ReadonlySet<string>;
 }
 
@@ -79,17 +95,26 @@ export interface OpenVoltages {
   readonly given: ReadonlySet<string>;
   /** The lowest and the highest voltage of the sources. */
   readonly range: Range;
+  /** The sheet leaves the voltage of a supply open. It can lie above this range too. */
+  readonly isOpen: boolean;
   /** The part of the circuit that sets the voltage of a given node. */
   readonly partOf: (node: string) => CircuitPart;
   /** Every operating point, as far as the voltages of the nodes `asked` need it. Each has to be given. */
   readonly pointsFor: (asked: readonly string[]) => OperatingPoints;
+  /** Whether an operating point can be left with these limits of the currents. Undefined where the limits of a
+   *  current are not known, or where not every range could be tried. */
+  readonly canHaveOne: (asked: readonly string[]) => boolean | undefined;
 }
 
 /** The voltages of a circuit, or undefined where a value of a voltage source or a voltage that the circuit is
- *  told to have is not known. With `isBeyond`, a node can also lie beyond the sources, and only the operating
- *  points count at which each transistor is inside its table. That there is no such point proves nothing. */
-export function openVoltages(circuit: SizedCircuit, isBeyond = false): OpenVoltages | undefined {
-  const volts = voltagesOf(circuit, isBeyond);
+ *  told to have is not known. With the limits `in-table`, a node can also lie beyond the sources, and only the
+ *  operating points count at which each transistor is inside its table. That there is no such point proves
+ *  nothing. */
+export function openVoltages(
+  circuit: SizedCircuit,
+  limitsBy: LimitsBy = 'table',
+): OpenVoltages | undefined {
+  const volts = voltagesOf(circuit, limitsBy === 'in-table');
   if (!volts) return undefined;
   const { formOf, reach } = volts;
   const valuesIn = (w: string): string[] => [...formOf(w).keys()].filter((x) => x !== '');
@@ -105,28 +130,38 @@ export function openVoltages(circuit: SizedCircuit, isBeyond = false): OpenVolta
   /** What the asked voltages wait for, through the sum that sets each one. */
   const neededFor = (asked: readonly string[]): Set<string> => {
     const needed = new Set(asked.flatMap(valuesIn));
-    for (const x of needed) for (const other of by(x).reads) needed.add(other);
+    for (const x of needed) if (matching.has(x)) for (const other of by(x).reads) needed.add(other);
     return needed;
   };
-  const pointsFor = (asked: readonly string[]): OperatingPoints => {
+  /** What has to be zero for the asked voltages, or undefined where the limits of a current are not known. */
+  const problemFor = (asked: readonly string[]) => {
     const needed = neededFor(asked);
     // The two halves of a matched circuit give the same sums, so some of them can be left over.
     const { components } = decomposeGraph({
       unknowns: [...needed],
-      relations: [...needed].map(by),
+      relations: [...needed].filter((x) => matching.has(x)).map(by),
     });
-    const names = components.flat();
-    const values = components.flatMap((of, group) => of.map((x) => ({ ...reach(x), group })));
+    // What no sum sets can have any voltage.
+    const free = [...needed].filter((x) => !components.some((of) => of.includes(x)));
+    const groups = [...components, free];
+    const names = groups.flat();
+    const values = groups.flatMap((of, group) => of.map((x) => ({ ...reach(x), group })));
 
-    const terms = new TermList(circuit, volts, names, isBeyond);
+    const terms = new TermList(circuit, volts, names, limitsBy);
     const known = sums.filter((_, i) => relations[i].reads.every((x) => needed.has(x)));
-    const problem = {
+    const problem: Problem = {
       values,
       sums: partsOf(known)
         .map((sum) => terms.sumOf(sum))
         .filter(({ terms: of }) => of.length),
       terms: terms.all,
     };
+    return terms.isKnown ? { problem, needed, names } : undefined;
+  };
+  const pointsFor = (asked: readonly string[]): OperatingPoints => {
+    const of = problemFor(asked);
+    if (!of) return { points: [], isAll: false };
+    const { problem, needed, names } = of;
     const { found, isAll } = solutionsOf(problem, CUT);
     const nodes = [...volts.nodes].filter((w) => valuesIn(w).every((x) => needed.has(x)));
     const placeOf = placeIn(names);
@@ -143,12 +178,25 @@ export function openVoltages(circuit: SizedCircuit, isBeyond = false): OpenVolta
   return {
     given: new Set([...volts.nodes].filter((w) => valuesIn(w).every(isGiven))),
     range: volts.range,
+    isOpen: volts.isOpen,
     partOf: (node) => {
       const values = neededFor([node]);
-      const nodes = [...values].flatMap((x) => nodesOf(sums[sumOf(x)]));
-      return { values, nodes: new Set(nodes) };
+      const of = [...values].map((x) => sums[sumOf(x)]);
+      const nameOf = currentNames(circuit, volts);
+      const isIn = (device: FlatDevice): boolean =>
+        device.wires.some((on) => of.some(({ devices }) => devices.has(nameOf(device, on))));
+      const devices = circuit.flat.devices.filter(isIn).map((device) => {
+        const { table, L } = circuit.sizedOn(device);
+        const bodyOnSource = device.wires.every(({ b, s }) => b === s);
+        return { device: device.name, table: table!, L, bodyOnSource };
+      });
+      return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
     pointsFor,
+    canHaveOne: (asked) => {
+      const of = problemFor(asked);
+      return of && isSomeLeft(of.problem, LEFT);
+    },
   };
 }
 
@@ -160,6 +208,8 @@ interface Voltages {
   readonly formOf: (node: string) => Poly;
   /** The lowest and the highest voltage that a node can have. */
   readonly range: Range;
+  /** The sheet leaves the voltage of a supply open. It can lie above this range too. */
+  readonly isOpen: boolean;
   /** The full range of a value to find. */
   readonly reach: (value: string) => { readonly low: number; readonly high: number };
 }
@@ -185,7 +235,8 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
   // with as much more as a table holds.
   const most = Math.max(0, ...flat.devices.map((dev) => largestIn(sizedOn(dev).table)));
   const rules = nodeRules(flat, currentOf);
-  if ([...held].some((w) => rules.get(w)?.rule === 'fed' && !reach(w))) highest += most;
+  const isOpen = [...held].some((w) => rules.get(w)?.rule === 'fed' && !reach(w));
+  if (isOpen) highest += most;
   if (isBeyond) [lowest, highest] = [lowest - most, highest + most];
 
   const stated = lines.filter((line) => [...line.keys()].every((x) => x === '' || nodes.has(x)));
@@ -202,20 +253,26 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
     }
   }
   for (const line of stated) {
-    const row = replacedBy(line, forms);
+    const row = replaced(line, (x) => forms.get(x));
     const [pivot] = [...row.keys()]
       .filter((x) => x !== '')
       .sort((a, b) => Math.abs(row.get(b)!) - Math.abs(row.get(a)!));
     if (pivot === undefined) continue;
     const k = row.get(pivot)!;
     const by = new Map([[pivot, scale(add(row, atomPoly(pivot), -k), -1 / k)]]);
-    for (const [w, form] of forms) if (form.has(pivot)) forms.set(w, replacedBy(form, by));
+    for (const [w, form] of forms)
+      if (form.has(pivot))
+        forms.set(
+          w,
+          replaced(form, (x) => by.get(x)),
+        );
   }
   if ([...forms.values()].some((f) => Number.isNaN(f.get('') ?? 0))) return undefined;
   return {
     nodes,
     formOf: (w) => forms.get(w)!,
     range: { low: lowest, high: highest },
+    isOpen,
     // Each node that follows from this value alone has to stay between the sources too. No current keeps a node
     // there that only gates connect to, so it can lie as far past them as a table goes.
     reach: (x) => {
@@ -241,13 +298,6 @@ const largestIn = (table: DeviceTable | undefined): number =>
       name === 'l' ? [] : Array.from(values, Math.abs),
     ),
   );
-
-/** A form with each name in `by` replaced by its own form. */
-function replacedBy(form: Poly, by: ReadonlyMap<string, Poly>): Poly {
-  let out: Poly = new Map();
-  for (const [x, c] of form) out = add(out, by.get(x) ?? atomPoly(x), c);
-  return out;
-}
 
 /** Gives a form as the places of its values in a list of them. */
 const placeIn =
@@ -439,7 +489,8 @@ class TermList {
   readonly #circuit: SizedCircuit;
   readonly #volts: Voltages;
   readonly #place: (form: Poly) => Place;
-  readonly #onlyInTable: boolean;
+  readonly #limitsBy: LimitsBy;
+  #isKnown = true;
   /** The place of each transistor in the list, by its key. */
   readonly #at = new Map<string, number>();
 
@@ -447,12 +498,17 @@ class TermList {
     circuit: SizedCircuit,
     volts: Voltages,
     names: readonly string[],
-    onlyInTable: boolean,
+    limitsBy: LimitsBy,
   ) {
-    this.#onlyInTable = onlyInTable;
+    this.#limitsBy = limitsBy;
     this.#circuit = circuit;
     this.#volts = volts;
     this.#place = placeIn(names);
+  }
+
+  /** Whether the limits of each current are known. */
+  get isKnown(): boolean {
+    return this.#isKnown;
   }
 
   sumOf({ devices, line }: CurrentSum): Sum {
@@ -479,14 +535,14 @@ class TermList {
       reads: [...new Set(places.flatMap(({ at }) => at))],
       limits: (low, high, out) => {
         [d, g, s, b].forEach((range, i) => rangeOf(places[i], low, high, range));
-        limits(d, g, s, b, out);
+        limits?.(d, g, s, b, out);
       },
     });
     this.#at.set(key, this.all.length - 1);
     return this.all.length - 1;
   }
 
-  #limitsOf(index: number, [d, g, s, b]: readonly string[]): CurrentLimits {
+  #limitsOf(index: number, [d, g, s, b]: readonly string[]): CurrentLimits | undefined {
     const device = this.#circuit.flat.devices[index];
     const { table, W, L } = this.#circuit.sizedOn(device);
     const limits = currentLimits({
@@ -498,8 +554,9 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
-      onlyInTable: this.#onlyInTable,
+      limitsBy: this.#limitsBy,
     });
-    return limits!;
+    this.#isKnown &&= limits !== undefined;
+    return limits;
   }
 }

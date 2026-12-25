@@ -12,6 +12,18 @@ import type { PastEnd } from './tablespan';
 /** That the error of the table leaves a proof open. */
 export type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
 
+/** Why a proof was not compared with the error of the tables. */
+export type ProofGap =
+  | TableErrorGap
+  /** The width of this transistor comes from a table. */
+  | { readonly why: 'size'; readonly device: string }
+  /** The table of this transistor does not have this axis. */
+  | { readonly why: 'no-axis'; readonly axis: string; readonly device: string }
+  /** The sheet leaves the voltage of a supply open. */
+  | { readonly why: 'supply' }
+  /** The calculation limit came first. */
+  | { readonly why: 'limit' };
+
 /** Why a search is not a proof. Each carries what a sentence about it needs. */
 export type ProofReason =
   | StretchReason
@@ -34,13 +46,13 @@ export type ProofReason =
   /** The relation has no root on the table as it is, but the error of the table can give it one. It misses
    *  zero by `miss` where it is closest, and `error` is how far that can be off. For a relation that is a ratio,
    *  both are on the logarithm of the ratio. Without `error`, it is not proved on a table that is shifted
-   *  within its error, or `gap` says why nothing shows the error. `lengths` has the transistors that are read
-   *  between two stored lengths. */
+   *  within its error, or `gap` says why nothing shows the error. Several relations that have no root together
+   *  have no `miss`. `lengths` has the transistors that are read between two stored lengths. */
   | {
       readonly kind: 'table-error';
-      readonly miss: number;
+      readonly miss?: number;
       readonly error?: number;
-      readonly gap?: TableErrorGap;
+      readonly gap?: ProofGap;
       readonly lengths: readonly ReadBetween[];
       /** Where most of the error comes from. */
       readonly source?: ErrorSource;

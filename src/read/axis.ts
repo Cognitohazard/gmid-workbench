@@ -39,16 +39,33 @@ function endSlope(h0: number, h1: number, d0: number, d1: number): number {
   return d0 * d1 < 0 && Math.abs(m) > 3 * Math.abs(d0) ? 3 * d0 : m;
 }
 
-/** The slope at the stored point `i` of the curve through the points `y` of a whole axis (curveAt). */
-export function slopeAt(values: ArrayLike<number>, y: ArrayLike<number>, i: number): number {
-  const gap = (k: number): number => values[k + 1] - values[k];
-  const mean = (k: number): number => (y[k + 1] - y[k]) / gap(k);
+/** The slope at the stored point `i` of the curve (curveAt) through the points of a whole axis, for many curves
+ *  at once. `rows` has one row for each stored point. The slope of the curve through the numbers `k` of the rows
+ *  goes to `out[k]`. */
+export function curveSlopes(
+  values: ArrayLike<number>,
+  rows: readonly Float64Array[],
+  i: number,
+  out: Float64Array,
+): void {
   const last = values.length - 1;
-  if (last === 0) return 0;
-  if (last === 1) return mean(0);
-  if (i === 0) return endSlope(gap(0), gap(1), mean(0), mean(1));
-  if (i === last) return endSlope(gap(last - 1), gap(last - 2), mean(last - 1), mean(last - 2));
-  return innerSlope(gap(i - 1), gap(i), mean(i - 1), mean(i));
+  if (last === 0) return void out.fill(0);
+  if (i > 0 && i < last) {
+    const [ha, hb] = [values[i] - values[i - 1], values[i + 1] - values[i]];
+    const [a, b, c] = [rows[i - 1], rows[i], rows[i + 1]];
+    for (let k = 0; k < out.length; k++)
+      out[k] = innerSlope(ha, hb, (b[k] - a[k]) / ha, (c[k] - b[k]) / hb);
+    return;
+  }
+  const inward = i === 0 ? 1 : -1;
+  const h0 = (values[i + inward] - values[i]) * inward;
+  const [a, b] = [rows[i], rows[i + inward]];
+  for (let k = 0; k < out.length; k++) out[k] = ((b[k] - a[k]) * inward) / h0;
+  if (last === 1) return;
+  const h1 = (values[i + 2 * inward] - values[i + inward]) * inward;
+  const c = rows[i + 2 * inward];
+  for (let k = 0; k < out.length; k++)
+    out[k] = endSlope(h0, h1, out[k], ((c[k] - b[k]) * inward) / h1);
 }
 
 /**

@@ -14,7 +14,7 @@ import type {
   SourceRead,
   VoltageFrom,
 } from './types';
-import type { ProofDirection } from './proof';
+import type { ProofDirection, TableErrorReason } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './structure';
@@ -385,6 +385,8 @@ export interface SearchData {
    *  engine searched for at each trial value of this one, and whether the engine also searched the
    *  pair with the roles swapped (`swapped`), which found nothing either. */
   readonly nested?: { readonly inner: string; readonly swapped?: true };
+  /** For a node voltage of a circuit with fixed sizes: the required voltages that it has to agree with. */
+  readonly held?: readonly HeldVoltage[];
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it
@@ -453,23 +455,58 @@ export type UnevaluableAt =
       readonly points: readonly UnevaluablePoint[];
     };
 
+/** The output of a feedback loop while its input stays at one voltage. */
+export interface OpenLoop {
+  readonly input: number;
+  readonly output: number;
+}
+
+/** A voltage that a sheet requires of a node of its circuit. */
+export interface HeldVoltage {
+  readonly path: readonly string[];
+  readonly name: string;
+  readonly value: number;
+  /** The input that a feedback loop moves to hold it. */
+  readonly by?: string;
+  /** The voltage with that input at the lowest and at the highest voltage of the sources. */
+  readonly atEnds?: readonly [OpenLoop, OpenLoop];
+}
+
+/** The required voltages that a part of a circuit without a solution has to agree with. The circuit can have an
+ *  operating point where it does not have to hold them. */
+export const heldIn = (c: Cause): readonly HeldVoltage[] =>
+  (c.kind === 'no-point' || c.kind === 'no-solution' || c.kind === 'no-crossing') && c.data.held
+    ? c.data.held
+    : [];
+
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
- *  Kirchhoff's current law. Every value in `range` was tried, but the error of the tables was not compared, so
- *  this is no proof. */
+ *  Kirchhoff's current law. Every value in `range` was tried. */
 export interface NoPointData {
   readonly members: readonly SearchData[];
+  /** Whether this holds with the error of the tables too. Absent where it was not compared with it. */
+  readonly direction?: NoPointDirection;
   readonly range: readonly [number, number];
-  /** The required voltages that these node voltages have to agree with, and the input that a feedback loop moves
-   *  to hold each one. */
-  readonly held?: readonly {
-    readonly path: readonly string[];
-    readonly name: string;
-    readonly value: number;
-    readonly by?: string;
-  }[];
+  /** The required voltages that these node voltages have to agree with. */
+  readonly held?: readonly HeldVoltage[];
+  /** The voltages of the only operating point that lie past the range, and the ideal current source that would have
+   *  less than 0 V there. */
+  readonly past?: {
+    readonly values: readonly {
+      readonly path: readonly string[];
+      readonly name: string;
+      readonly value: number;
+    }[];
+    readonly source: { readonly path: readonly string[]; readonly name: string };
+  };
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
 }
+
+/** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give
+ *  it one. With a `gap`, the error was not compared. */
+export type NoPointDirection =
+  | Extract<ProofDirection, { shown: true }>
+  | { readonly shown: false; readonly reason: TableErrorReason };
 
 /**
  * Searches that did not settle, and why. A search records only the last two: its set still moved
@@ -1088,10 +1125,17 @@ export function stopOf(v: Verdict<DesignVerdict | SizedVerdict> | undefined): Sa
 export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return Math.abs(c.data.margin) < (c.data.tableError?.error ?? 0);
   if (c.kind === 'outside-range') return !!c.data.tableError;
-  if (c.kind !== 'no-crossing' || setOf(c) || c.data.direction?.shown !== false) return false;
-  const { reason } = c.data.direction;
-  return reason.kind === 'table-error' && !reason.gap;
+  const reason = openBy(c);
+  return !!reason && !reason.gap && !setOf(c);
 }
+
+/** The error of the tables that leaves open whether a circuit has no solution. */
+const openBy = (c: Cause): TableErrorReason | undefined =>
+  (c.kind === 'no-crossing' || c.kind === 'no-point') &&
+  c.data.direction?.shown === false &&
+  c.data.direction.reason.kind === 'table-error'
+    ? c.data.direction.reason
+    : undefined;
 
 /** Where most of the error comes from that leaves a borderline verdict open, for the first miss that names it. */
 export function sourceOfMiss({ failed }: Pick<Verdict<string>, 'failed'>): ErrorSource | undefined {
@@ -1099,9 +1143,8 @@ export function sourceOfMiss({ failed }: Pick<Verdict<string>, 'failed'>): Error
     if (!isWithinTableError(c)) continue;
     if ((c.kind === 'fails' || c.kind === 'outside-range') && c.data.tableError?.source)
       return c.data.tableError.source;
-    const why = c.kind === 'no-crossing' && c.data.direction;
-    if (why && !why.shown && why.reason.kind === 'table-error' && why.reason.source)
-      return why.reason.source;
+    const source = openBy(c)?.source;
+    if (source) return source;
   }
   return undefined;
 }

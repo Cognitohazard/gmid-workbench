@@ -6,6 +6,9 @@
 // two reads there give them exactly. The few places where the current of a table moves the other way are
 // found once for each table and length, and a limit there takes in by how much it does.
 //
+// The table itself can be off between its stored points. A caller that needs a proof asks for limits that take
+// in the estimate of this error too (currenterror.ts).
+//
 // Outside its table, a transistor has no exact current. A limit there is the nearest edge of the table on
 // the side where the edge is the larger or the smaller one, and 0 or no limit on the other side. Below the
 // lowest V_GS, the error of the table widens the limit of the edge (tablespan.ts).
@@ -13,11 +16,13 @@
 // A MOS transistor is symmetric. Where the drain is below the source, the two change places, and the
 // current flows backward. Pure; zero DOM.
 
-import { fineLines, type FineLines, type PointAxis } from '../read';
+import { fineLines, type FineLines, type PointAxis, type Shift } from '../read';
 import type { DeviceTable } from '../types';
+import { errorOf, type CurrentError } from './currenterror';
 import { turnsOf, type Turns } from './currentturns';
 import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
+import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
 import { diodeFolded } from './transistor';
 
@@ -88,37 +93,49 @@ const lastOf = (values: Float64Array): number => values[values.length - 1];
 
 // --- the current of a table at one length ----------------------------------------------------------
 
+/** How a table holds the voltages of its transistor: the sign of V_GS and V_DS, and that of V_SB. */
+interface Signs {
+  readonly m: 1 | -1;
+  readonly k: 1 | -1;
+}
+
+/** A table as one transistor reads it. */
+interface TableAtLength {
+  readonly table: DeviceTable;
+  readonly L: number;
+  readonly signs: Signs;
+  /** It is read along V_DS = V_GS. */
+  readonly isDiode: boolean;
+  /** It is checked for a current that turns. */
+  readonly isChecked: boolean;
+}
+
 /** The current of a table at one length, over ranges of V_DS, V_SB and V_GS. Each voltage is a size, so a
  *  p-channel transistor has the same signs as an n-channel one. A table that is read along V_DS = V_GS has no
  *  axis V_DS. */
 class CurrentTable {
+  readonly #of: TableAtLength;
   readonly #vds: Volts;
   readonly #vsb: Volts;
   readonly #vgs: Volts;
   readonly #lines: FineLines;
   /** The points that were read, in blocks of BLOCK along V_GS. The others are NaN. */
   readonly #read = new Map<number, number[]>();
-  readonly #isChecked: boolean;
   /** Where the current turns. It is found at the first use. */
   #turns?: Turns;
+  /** How far the current can be off. It is found at the first use too. */
+  #error?: CurrentError;
   /** The number of blocks along V_GS. */
   readonly #blocks: number;
   readonly #hasVds: boolean;
   readonly #hasVsb: boolean;
-  /** The largest current below the lowest V_GS, as a multiple of the one there. */
-  readonly #mostBelow: () => number;
   /** For a table that is read along V_DS = V_GS, the same table with its axis V_DS. */
   whole?: CurrentTable;
 
-  constructor(
-    table: DeviceTable,
-    L: number,
-    { m, k }: Signs,
-    mostBelow: () => number,
-    isChecked: boolean,
-  ) {
-    this.#mostBelow = mostBelow;
-    this.#lines = fineLines(table.grid, { l: L }, 'id');
+  constructor(of: TableAtLength) {
+    this.#of = of;
+    const { m, k } = of.signs;
+    this.#lines = this.#linesOf(of.table);
     const axis = (name: string): PointAxis | undefined =>
       this.#lines.axes.find((a) => a.name === name);
     this.#hasVds = axis('vds') !== undefined;
@@ -127,28 +144,74 @@ class CurrentTable {
     this.#vsb = voltsOf(axis('vsb'), k);
     this.#vgs = voltsOf(axis('vgs'), m);
     this.#blocks = Math.ceil(this.#vgs.values.length / BLOCK);
-    this.#isChecked = isChecked;
+  }
+
+  /** The current of a table at this length, along V_DS = V_GS for a transistor that is connected as a diode. */
+  #linesOf(table: DeviceTable): FineLines {
+    const { grid } = this.#of.isDiode ? diodeFolded(table).table : table;
+    return fineLines(grid, { l: this.#of.L }, 'id');
+  }
+
+  /** The logarithms of the current at the stored points of V_GS, at the places `i` and `j`. */
+  #logs(lines: FineLines, i: number, j: number): readonly Float64Array[] {
+    const rows = lines.logs(this.#places(i, j));
+    // The rows of a table that runs downward are turned round.
+    return this.#vgs.inTable(0) === 0 ? rows : rows.map((row) => row.slice().reverse());
   }
 
   /** Undefined where the table is not checked for a current that turns. Along V_DS = V_GS, the current moves as it
    *  does along V_GS and then along V_DS, so the check of the whole table holds there too. */
   #turning(): Turns | undefined {
     if (this.whole) return this.whole.#turning();
-    if (this.#turns || !this.#isChecked) return this.#turns;
+    if (this.#turns || !this.#of.isChecked) return this.#turns;
     const storedOf = ({ values, stored }: Volts): number[] =>
       Array.from(stored, (at) => values[at]);
-    // The rows of a table that runs downward are turned round.
-    const isTurned = this.#vgs.inTable(0) !== 0;
     this.#turns = turnsOf({
       vds: this.#vds.stored,
       vsb: storedOf(this.#vsb),
       vgs: storedOf(this.#vgs),
-      logs: (f, j) => {
-        const rows = this.#lines.logs(this.#places(f, this.#vsb.stored[j]));
-        return isTurned ? rows.map((row) => row.slice().reverse()) : rows;
-      },
+      logs: (f, j) => this.#logs(this.#lines, f, this.#vsb.stored[j]),
     });
     return this.#turns;
+  }
+
+  /** By how much the logarithm of the current can be off over a range. */
+  #errorOver(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
+    if (this.whole) return this.whole.#errorOver(g0, g1, b0, b1, g0, g1);
+    this.#error ??= this.#errorInCells();
+    const cells = (axis: Volts, lo: number, hi: number) =>
+      [cellBelow(axis, lo), Math.max(cellAbove(axis, hi) - 1, cellBelow(axis, lo))] as const;
+    const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
+    return this.#error.over(cells(D, d0, d1), cells(B, b0, b1), [
+      cellBelow(G, g0),
+      cellAbove(G, g1),
+    ]);
+  }
+
+  /** The V_DS from which on the error of the current is known. */
+  #firstVds(): number {
+    const { table } = this.#of;
+    const { values = [] } = table.grid.axes.find((a) => a.name === 'vds') ?? {};
+    const sizes = Array.from(values, Math.abs).sort((a, b) => a - b);
+    return sizes.length > 1 && sizes[0] === 0 && !readsBelowFirstStep(table) ? sizes[1] : 0;
+  }
+
+  #errorInCells(): CurrentError {
+    const { table, L } = this.#of;
+    const lines = new Map<Shift, FineLines>();
+    const linesBy = (by?: Shift): FineLines => {
+      if (!by) return this.#lines;
+      if (!lines.has(by)) lines.set(by, this.#linesOf(shifted(table, by)));
+      return lines.get(by)!;
+    };
+    return errorOf({
+      vds: this.#vds,
+      vsb: this.#vsb,
+      vgs: this.#vgs,
+      shifts: shiftsAnywhere(table, L) ?? [],
+      logs: (f, g, by) => this.#logs(linesBy(by), f, g),
+      value: (f, g, k, by) => linesBy(by).value(this.#places(f, g), this.#vgs.inTable(k)),
+    });
   }
 
   #places(i: number, j: number): number[] {
@@ -178,13 +241,14 @@ class CurrentTable {
 
   /** How many numbers it keeps. */
   get numbers(): number {
-    return this.#read.size * BLOCK + (this.#turns?.numbers ?? 0);
+    return this.#read.size * BLOCK + (this.#turns?.numbers ?? 0) + (this.#error?.numbers ?? 0);
   }
 
   /** Lets go of all of them. A later read calculates what it needs again. */
   drop(): void {
     this.#read.clear();
     this.#turns = undefined;
+    this.#error = undefined;
   }
 
   /** The current at one point inside the table. */
@@ -201,17 +265,39 @@ class CurrentTable {
     return x === 0 ? across(i) : x === 1 ? across(i + 1) : across(i) * (1 - x) + across(i + 1) * x;
   }
 
-  /** The largest current over a range. */
-  high(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
+  /** The largest current over a range, `withError` with the error of the table. */
+  high(
+    d0: number,
+    d1: number,
+    b0: number,
+    b1: number,
+    g0: number,
+    g1: number,
+    withError: boolean,
+  ): number {
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
     if (isAbove(D, d1) || isAbove(G, g1) || isBelow(B, b0)) return Infinity;
+    if (!withError) return this.#highIn(d0, d1, b0, b1, g0, g1);
+    // Below the first V_DS with a known error, the current is at most the one there.
+    const first = this.#firstVds();
+    if (this.#hasVds) [d0, d1] = [Math.max(d0, first), Math.max(d1, first)];
+    else [g0, g1] = [Math.max(g0, first), Math.max(g1, first)];
+    const error = this.#errorOver(d0, d1, b0, b1, g0, g1);
+    return this.#highIn(d0, d1, b0, b1, g0, g1) * Math.exp(error);
+  }
+
+  /** The largest current over a range that no voltage leaves on the side of the larger currents. */
+  #highIn(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
+    const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
     const vds = inside(D, isWide(D, d0, d1) ? toStored(D, d1, true) : d1);
     const vsb = inside(B, b0);
     const vgs = inside(G, isWide(G, g0, g1) ? toStored(G, g1, true) : g1);
     const out = this.#highest(d0, vds, vsb, g0, vgs);
     if (!isBelow(G, g0)) return out;
     const first = G.values[0];
-    return Math.max(out, this.#mostBelow() * this.#highest(d0, vds, vsb, first, first));
+    // A transistor with its gate on its drain carries less at the same V_GS, because its V_DS is smaller too.
+    const most = mostPastWeakEnd(this.#of.table);
+    return Math.max(out, most * this.#highest(d0, vds, vsb, first, first));
   }
 
   /** The largest current inside the table up to `vds` and `vgs` and from `vsb` on. */
@@ -234,10 +320,39 @@ class CurrentTable {
       : out;
   }
 
-  /** The smallest current over a range. */
-  low(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
+  /** The smallest current over a range, `withError` with the error of the table. */
+  low(
+    d0: number,
+    d1: number,
+    b0: number,
+    b1: number,
+    g0: number,
+    g1: number,
+    withError: boolean,
+  ): number {
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
     if (isBelow(D, d0) || isBelow(G, g0) || isAbove(B, b1)) return 0;
+    if (!withError) return this.#lowIn(d0, d1, b0, b1, g0, g1);
+    if ((this.#hasVds ? d0 : g0) < this.#firstVds()) return 0;
+    const error = this.#errorOver(d0, d1, b0, b1, g0, g1) + this.#bendAt(d0, b1, g0);
+    return this.#lowIn(d0, d1, b0, b1, g0, g1) * Math.exp(-error);
+  }
+
+  /** By how much the straight line between two points of V_GS can be above a current that is exponential there: a
+   *  mean of e^x over two points a distance `rise` apart is at most e^(rise²/8) times e to the mean of x. */
+  #bendAt(vds: number, vsb: number, vgs: number): number {
+    const G = this.#vgs.values;
+    const k = below(G, vgs);
+    const [low, high] = [k, k + 1].map((i) =>
+      this.at(inside(this.#vds, vds), inside(this.#vsb, vsb), G[i]),
+    );
+    const rise = low > 0 ? Math.log(high / low) : 0;
+    return (rise * rise) / 8;
+  }
+
+  /** The smallest current over a range that no voltage leaves on the side of the smaller currents. */
+  #lowIn(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
+    const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
     const vds = inside(D, isWide(D, d0, d1) ? toStored(D, d0, false) : d0);
     const vsb = inside(B, b1);
     const vgs = inside(G, isWide(G, g0, g1) ? toStored(G, g0, false) : g0);
@@ -284,8 +399,8 @@ class CurrentTable {
       inside(G, g0),
       inside(G, g1),
     ] as const;
-    out.low = this.low(...of);
-    out.high = this.high(...of);
+    out.low = this.#lowIn(...of);
+    out.high = this.#highIn(...of);
   }
 
   /** By how much the current at a point can be on the wrong side of that at a lower or a higher V_DS. */
@@ -346,12 +461,6 @@ function isWide(axis: Volts, lo: number, hi: number): boolean {
 
 // --- the current of a transistor -------------------------------------------------------------------
 
-/** How a table holds the voltages of its transistor: the sign of V_GS and V_DS, and that of V_SB. */
-interface Signs {
-  readonly m: 1 | -1;
-  readonly k: 1 | -1;
-}
-
 /** The currents of a table at one length that are kept for the next transistor of this length. */
 interface KeptLength {
   readonly current: CurrentTable;
@@ -390,20 +499,15 @@ export function dropLengths(most: number): number {
   return numbers;
 }
 
-function currentTable(
-  table: DeviceTable,
-  L: number,
-  signs: Signs,
-  mostBelow: () => number,
-  isChecked: boolean,
-): CurrentTable {
+function currentTable(asked: TableAtLength): CurrentTable {
+  const { table, L, isDiode, isChecked } = asked;
   let beside = LENGTHS.get(table);
   if (!beside) LENGTHS.set(table, (beside = new Map()));
-  const key = `${L} ${isChecked}`;
+  const key = `${L} ${isDiode} ${isChecked}`;
   let of = beside.get(key);
   if (!of) {
     dropLengths(MOST_NUMBERS);
-    const current = new CurrentTable(table, L, signs, mostBelow, isChecked);
+    const current = new CurrentTable(asked);
     of = { current, beside, key, lastUse: 0 };
     beside.set(key, of);
     KEPT.add(new WeakRef(of));
@@ -418,16 +522,24 @@ export interface Range {
   high: number;
 }
 
+/**
+ * What the limits of a current take in:
+ *  - `table`: what the table gives, and what follows from it past its ends.
+ *  - `in-table`: only a transistor inside its table with its drain on the right side, and every other one has no
+ *    current at all. The table is not checked for a current that turns, so the limits are right where the
+ *    current rises with V_GS and falls with V_SB, and rises or falls with V_DS.
+ *  - `with-error`: what `table` takes in, and the estimated error of the table.
+ */
+export type LimitsBy = 'table' | 'in-table' | 'with-error';
+
 /** A transistor of known size. Two of its terminals can be on one node. */
 export interface SizedTransistor {
   readonly polarity: 'n' | 'p';
   readonly table: DeviceTable;
   readonly W: number;
   readonly L: number;
-  /** Only a transistor inside its table with its drain on the right side counts, and every other one has no
-   *  current at all. The table is not checked for a current that turns, so the limits are right where the current
-   *  rises with V_GS and falls with V_SB, and rises or falls with V_DS. */
-  readonly onlyInTable?: boolean;
+  /** What the limits take in. The default is `table`. */
+  readonly limitsBy?: LimitsBy;
   /** Which pairs of terminals are on one node. */
   readonly isDiode: boolean;
   readonly gateOnSource: boolean;
@@ -440,25 +552,33 @@ export interface SizedTransistor {
  *  from the source of a p-channel one to its drain. */
 export type CurrentLimits = (d: Range, g: Range, s: Range, b: Range, out: Limits) => void;
 
+/** The axis that a table needs to show how far the current of a transistor can be off. Without it, the table gives
+ *  one current for each voltage along the axis. */
+export const lackingAxis = ({
+  table,
+  bodyOnSource,
+}: Pick<SizedTransistor, 'table' | 'bodyOnSource'>): string | undefined =>
+  (bodyOnSource ? ['vds'] : ['vds', 'vsb']).find(
+    (name) => !table.grid.axes.some((a) => a.name === name && a.values.length > 1),
+  );
+
 /** The limits of the current of one transistor, or undefined where its table does not say which way its
- *  voltages count. */
+ *  voltages count, or how far it can be off. */
 export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
-  const { table, L, polarity, onlyInTable = false } = of;
+  const { table, L, polarity, limitsBy = 'table' } = of;
+  const withError = limitsBy === 'with-error';
   const W0 = table.meta.W;
   const signs = signsOf(polarity, axesOf(table));
   if (!W0 || typeof signs === 'string') return undefined;
+  if (withError && (lackingAxis(of) || !shiftsAnywhere(table, L))) return undefined;
   // The voltages of a p-channel transistor are turned round, so that it conducts as an n-channel one does.
   const channel = polarity === 'p' ? -1 : 1;
-  const by: Signs = {
-    m: (signs.m * channel) as 1 | -1,
-    k: (-signs.k * channel) as 1 | -1,
+  const asked = {
+    ...{ table, L, isDiode: false, isChecked: limitsBy !== 'in-table' },
+    signs: { m: (signs.m * channel) as 1 | -1, k: (-signs.k * channel) as 1 | -1 },
   };
-  // A transistor with its gate on its drain carries less at the same V_GS, because its V_DS is smaller too.
-  const mostBelow = (): number => mostPastWeakEnd(table);
-  const whole = currentTable(table, L, by, mostBelow, !onlyInTable);
-  const forward = of.isDiode
-    ? currentTable(diodeFolded(table).table, L, by, mostBelow, !onlyInTable)
-    : whole;
+  const whole = currentTable(asked);
+  const forward = of.isDiode ? currentTable({ ...asked, isDiode: true }) : whole;
   if (of.isDiode) forward.whole = whole;
   const scale = of.W / W0;
   /** The largest current from `d` to `s`, where `isTurned` says that the two have changed places. */
@@ -472,12 +592,12 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
       const [b0, b1] = body ? [0, 0] : [sl - b.high, sh - b.low];
       const [g0, g1] = onSource ? [0, 0] : [g.low - sh, g.high - sl];
       const from = onDrain && !isTurned ? forward : whole;
-      return from.high(Math.max(0, dl - sh), dh - sl, b0, b1, g0, g1);
+      return from.high(Math.max(0, dl - sh), dh - sl, b0, b1, g0, g1, withError);
     }
     const [b0, b1] = bodyD ? [0, 0] : [dl - b.high, dh - b.low];
     const [g0, g1] = onDrain ? [0, 0] : [g.low - dh, g.high - dl];
     const from = onSource && isTurned ? forward : whole;
-    return -from.low(sl - dh, sh - dl, b0, b1, g0, g1);
+    return -from.low(sl - dh, sh - dl, b0, b1, g0, g1, withError);
   };
   const [d1, g1, s1, b1] = [0, 1, 2, 3].map((): Range => ({ low: 0, high: 0 }));
   const turned = (from: Range, to: Range): Range => {
@@ -487,7 +607,7 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
   };
   return (d, g, s, b, out) => {
     if (channel === -1) [d, g, s, b] = [turned(d, d1), turned(g, g1), turned(s, s1), turned(b, b1)];
-    if (onlyInTable) {
+    if (limitsBy === 'in-table') {
       const [sb0, sb1] = of.bodyOnSource ? [0, 0] : [s.low - b.high, s.high - b.low];
       const [gs0, gs1] = of.gateOnSource ? [0, 0] : [g.low - s.high, g.high - s.low];
       forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, out);

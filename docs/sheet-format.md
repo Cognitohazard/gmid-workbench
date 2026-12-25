@@ -58,7 +58,7 @@ words:
 | verdict of a point | meaning |
 |-|-|
 | `compliant` | Each critical requirement is satisfied there. |
-| `non-compliant` | A critical requirement fails there by more than the [error of the table](#table-error). |
+| `non-compliant` | A critical requirement fails there by more than the [error of the table](#table-error), or the engine proved that the circuit cannot hold a [required voltage](#node-voltages-that-follow-from-known-sizes) there. |
 | `borderline` | Everything that fails there misses by less than the error of the table, so the table cannot tell a miss from a pass. The result names what to simulate (see [A verdict within the table error](#a-verdict-within-the-table-error)). |
 | `no-operating-point` | The engine proved that the design has no operating point there. |
 | `undetermined` | The engine did not find the answer and proved nothing. For example, a search found no crossing or did not settle (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)), a device was asked for a point that its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or an expression gives no number. |
@@ -1234,7 +1234,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `no-solution` | no solution (proved) | search | The search covered the whole physical range of a node voltage, and the engine showed that no part of it holds a solution. |
 | `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
 | `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
-| `no-point` | no solution found | search | In a circuit with fixed sizes, no values of several node voltages together satisfy Kirchhoff's current law. The error of the tables was not compared, so this is no proof. See [Node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes). |
+| `no-point` | no solution found | search | In a circuit with fixed sizes, no values of several node voltages together satisfy Kirchhoff's current law. `direction.shown` in its data says whether this is proved with the error of the tables. See [Node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes). |
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
@@ -3084,8 +3084,22 @@ lies beyond its range, and gives its value there.
 If the engine removes every part of the ranges, the circuit has no operating point on these tables. The engine
 then takes each group of voltages that depend on one another by itself. A group that has an operating point keeps
 it. Where several voltages have none together, all of them fail with the cause `no-point`, and the engine does
-not search for them. A single voltage without a solution keeps its search, which can prove that there is none.
-The verdict is undetermined, because the error of the tables is not compared here.
+not search for them. A single voltage without a solution keeps its search, because that one says how close it
+came.
+
+The verdict follows from the same steps with the [error of the tables](#a-circuit-without-an-operating-point):
+
+- If this error does not allow an operating point either, the circuit has none. The sheet is infeasible at the
+  design point. At any other point, the sized design has no operating point, so the sheet is non-compliant.
+  Where the part without a solution has to hold a required voltage, the engine looks at this part again without
+  that voltage. If the part can have an operating point then, the verdict of that point is `non-compliant` and not
+  `no-operating-point`.
+- If this error allows one, the verdict is borderline.
+- If the engine could not compare the two, the verdict is undetermined, and the reason says why.
+
+Where a feedback loop has to hold a voltage, the reason also gives the two voltages that the loop can reach. For
+example, no V(inn) gives a V(out) of 400 mV, and V(out) is 453 mV with V(inn) at 1.8 V and 1.8 V with V(inn) at
+0 V. The proof covers each V(inn), also one above the supply.
 
 In all other cases, the engine searches for the voltages one after another, as the sections before this one
 describe. It does this too for a voltage that waits for a different searched value, for example for a current.
@@ -3371,7 +3385,8 @@ them.
 `verdict.verdict` of the end is one of five words:
 
 - `compliant` — the sized design was calculated there and every critical check holds.
-- `non-compliant` — a critical check fails there. The end's own `checks` hold the failing ones.
+- `non-compliant` — a critical check fails there, or the circuit cannot hold a required voltage. The end's own
+  `checks` hold the failing ones.
 - `borderline` — what fails there misses by less than the error of the table (see
   [A verdict within the table error](#a-verdict-within-the-table-error)).
 - `no-operating-point` — the engine proved that the sized design has no operating point there (see
@@ -3651,6 +3666,31 @@ Where the relation misses by less than its error, the outcome is "no solution fo
 verdict is borderline. The result says by how much the relation misses. It also names the length to simulate, for example:
 "It misses by 50 mV, and the error of the tables there is up to 63 mV. Transistor M1 has an L of 700 nm, between
 the stored 500 nm and 1 µm. Simulate M1 at L = 700 nm to find out."
+
+#### A circuit without an operating point
+
+The [node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes) have no single
+relation whose miss can be compared. So the engine makes the limits of each current wider by the error of its
+table, and it removes parts of the ranges once more. Nothing is left where the circuit has no operating point
+whatever the error is within these limits.
+
+The error of the current in one cell of the table is the largest change over the shifts of each axis, and the
+axes add. A cell lies between two stored points of each axis. Some places need more than that. Leaving out
+stored points of twelve real tables showed where:
+
+- The error over a range takes in one cell more on each side.
+- A shift along `vds` counts 1.5 times, and twice between 0 V and the first stored `vds`.
+- A shift along `vsb` counts with its largest change within 100 mV of `vgs` on each side.
+- Between two points of the finer table along `vgs`, the current is read along a straight line. The smallest
+  current is lower by what this line can be above an exponential.
+
+The engine does not compare the circuit with this error, and proves nothing, in these cases:
+
+- The table of a transistor has only one `vds`, or only one `vsb` while its body is not on its source.
+- A table does not show its error along an axis, as in the section before this one.
+- The width of a transistor comes from a table, for example from a typed gm/ID.
+- The sheet leaves the voltage of a supply open.
+- More than 1,000 parts of the ranges would have to be tried.
 
 ### What a script gets (`tableErrors`)
 

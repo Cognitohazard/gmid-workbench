@@ -15,6 +15,7 @@ import {
   type Verdict,
   type VerdictOver,
   decidesNothing,
+  heldIn,
   isFoundOutside,
   isImposed,
   isWithinTableError,
@@ -147,7 +148,9 @@ const isProofOfKnown = (c: Cause): boolean =>
 /** Whether a cause proves that a circuit has no design. A search with the others of its set held where they
  *  stood says nothing about the set, even proved. */
 export const isProof = (c: Cause): boolean =>
-  isProofOfKnown(c) || (c.kind === 'no-solution' && !setOf(c));
+  isProofOfKnown(c) ||
+  (c.kind === 'no-solution' && !setOf(c)) ||
+  (c.kind === 'no-point' && !!c.data.direction?.shown);
 
 /** A proof about the simplified circuit, marked as one. A search says it already (SearchData.circuit). */
 export const ofSimplified = (c: Cause): Cause => {
@@ -279,11 +282,17 @@ export function atPoint(v: Verdict): Verdict<SizedVerdict> {
   return { ...v, verdict: word[v.verdict] };
 }
 
-/** The verdict of a checked point: verdictOf, in the words of one point. */
-export const sizedVerdictOf = (
+/** The verdict of a checked point: verdictOf, in the words of one point. A circuit that cannot hold a required
+ *  voltage can have an operating point without it, so it is non-compliant. */
+export function sizedVerdictOf(
   items: readonly Item[],
   unread: ReadonlySet<string> = NONE,
-): Verdict<SizedVerdict> => atPoint(verdictOf(items, unread));
+): Verdict<SizedVerdict> {
+  const v = atPoint(verdictOf(items, unread));
+  const isNotHeld =
+    v.verdict === 'no-operating-point' && v.failed.every((f) => heldIn(f.cause).length);
+  return isNotHeld ? { ...v, verdict: 'non-compliant' } : v;
+}
 
 /** A point where one design is checked. */
 export interface PointChecked<P> {

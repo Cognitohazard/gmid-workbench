@@ -1,6 +1,8 @@
 // What the tests of the engine read through the transistor lines (lines.ts), as a document again.
 
+import type { Circuit } from './circuit';
 import { cornerCheckDoc, cornerCheckShape, type SizedHardware } from './coverage';
+import { circuitOfVoltages } from './driven';
 import {
   givensOf,
   isLine,
@@ -13,6 +15,7 @@ import {
   type Statement,
   type TransistorLine,
 } from './lines';
+import { atMostOnePoint, type OnePoint } from './onepoint';
 import type { SheetBlock, SheetDoc } from './types';
 
 /** The document that says what the lines say, as a file writes it: each line as the sheet's givens or as
@@ -106,3 +109,7 @@ export function inSheetNames(lines: LinedSheet): LinedSheet {
     return { ...line, entries: [], states };
   });
 }
+
+/** Whether a sheet with fixed sizes has at most one operating point, from the circuit of its searched voltages. */
+export const onePointOf = (circuit: Circuit): OnePoint =>
+  atMostOnePoint(circuitOfVoltages(circuit, circuit.graph.searched.flat(), false));

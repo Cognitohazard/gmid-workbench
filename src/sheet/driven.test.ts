@@ -4,11 +4,11 @@
 import { describe, expect, it } from 'vitest';
 import { runSheet } from './index';
 import { openCircuit, type Circuit } from './circuit';
-import { onePointOf, oneWayOf } from './driven';
+import { oneWayOf } from './driven';
 import { evaluateSheet } from './eval';
 import { REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
-import { heldDocument, olderForm } from './lines.fixtures';
+import { heldDocument, olderForm, onePointOf } from './lines.fixtures';
 import { linesOf } from './lines';
 import { resolveSheetRefs } from './resolve';
 import type { SheetDoc, SheetVar } from './types';
