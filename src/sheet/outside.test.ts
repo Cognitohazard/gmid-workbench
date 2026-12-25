@@ -12,7 +12,10 @@ import { gapGroups, lineText, outsideMessage, stopClause, stopLines } from './de
 import { whyUnmeasured } from './eval';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
 import { sheet, REFS, shortTable } from './library.fixtures';
-import { outsideIn, type SheetDoc } from './types';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import type { FileSheet } from './file';
+import type { LinedSheet } from './lines';
+import { outsideIn } from './types';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -21,94 +24,85 @@ const dev = generateDemoDevice({
 
 /** One device at a stated drain voltage `VD`, with an equation and a check that read the device
  *  and an equation and a check that read only a param. */
-const device = (VD = 0.6, over: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'one device',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [
+const deviceFile = (VD: number): FileSheet =>
+  oneTransistor(
+    { L: 0.5e-6, gm_id: 'gm_id', id: 20e-6, vds: 'VD', vsb: 0 },
     {
-      name: 'VD',
-      value: VD,
-      unit: 'V',
-      min: 0.2,
-      max: 1.5,
-      role: 'choice',
-      class: 'independent',
+      params: [
+        { name: 'VD', owner: 'choice', value: VD, unit: 'V', range: { min: 0.2, max: 1.5 } },
+        { name: 'gm_id', owner: 'choice', value: 12, range: { min: 6, max: 18 } },
+        { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' },
+      ],
+      equations: [
+        { name: 'gain', expr: 'M1.gm/M1.gds' },
+        { name: 'room', expr: 'VDD - VD' },
+      ],
+      checks: [
+        { id: 'gain-spec', kind: 'critical', lhs: 'gain', op: '>=', rhs: 10 },
+        { id: 'room-spec', kind: 'critical', lhs: 'room', op: '>=', rhs: 0.2 },
+      ],
     },
-    { name: 'gm_id', value: 12, min: 6, max: 18, role: 'choice' },
-    { name: 'VDD', value: 1.8, unit: 'V' },
-  ],
-  givens: { L: '0.5u', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: '0' },
-  equations: [
-    { name: 'gain', expr: 'gm/gds' },
-    { name: 'room', expr: 'VDD - VD' },
-  ],
-  checks: [
-    { id: 'gain-spec', kind: 'spec', lhs: 'gain', op: '>=', rhs: '10' },
-    { id: 'room-spec', kind: 'spec', lhs: 'room', op: '>=', rhs: '0.2' },
-  ],
-  ...over,
-});
+  );
+const device = (VD = 0.6): LinedSheet => linesOfFile(deviceFile(VD));
 
 describe('a read beyond the table at the design point', () => {
   const res = runSheet(device(1.3), dev);
+  const m1 = m1Of(res);
 
   it('does not size the device, and holds one record generated into one error', () => {
-    expect(res.sizing?.ok).toBe(false);
-    const record = { device: 'givens', quantity: 'vds', asked: 1.3, held: [0, 1.2] as const };
-    expect(res.sizing?.outside).toEqual([{ ...record, held: [0, expect.closeTo(1.2, 12)] }]);
-    expect(res.sizing?.error).toBe(outsideMessage(res.sizing!.outside![0]));
+    expect(m1.sizing?.ok).toBe(false);
+    const record = { quantity: 'vds', asked: 1.3, held: [0, expect.closeTo(1.2, 12)] };
+    expect(outsideIn(res)).toEqual([{ ...record, device: 'M1' }]);
     // The finding adds the value on the sheet that sets the drain voltage.
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-      res.sizing?.error?.replace('Load a table', 'Change VD, or load a table'),
+      outsideMessage(outsideIn(res)[0]).replace('Load a table', 'Change VD, or load a table'),
     ]);
-    expect(outsideIn(res)).toEqual(res.sizing?.outside);
   });
 
   it('withholds what reads the device, with the device as the cause, and evaluates the rest', () => {
     expect(res.values.gain).toBeUndefined();
-    expect(res.withheld?.gain).toBe('givens');
-    expect(res.withheld?.gm).toBe('givens');
+    expect(res.withheld?.gain).toBe('M1');
+    expect(res.withheld?.M1__gm).toBe('M1');
     // What reads no device is still evaluated and shown.
     expect(res.values.room).toBeCloseTo(0.5, 12);
     expect(res.checks.find((c) => c.id === 'room-spec')?.status).toBe('pass');
-    for (const id of ['gain-spec', 'region'])
-      expect(res.checks.find((c) => c.id === id)).toMatchObject({
-        status: 'na',
-        detail: 'Not calculated, because the device of this sheet is outside its table.',
-      });
+    expect(res.checks.find((c) => c.id === 'gain-spec')).toMatchObject({
+      status: 'na',
+      detail: 'Not calculated, because transistor M1 is outside its table.',
+    });
+    expect(m1.checks.find((c) => c.id === 'region')?.status).toBe('na');
     // What waits on the device is one line, not a finding for each: the gain, its requirement and
     // the saturation that the engine requires.
     expect(res.warnings.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message)).toEqual([
-      '1 value and 2 requirements are not calculated, because the device of this sheet is outside ' +
-        'its table.',
+      '1 value and 2 requirements are not calculated, because transistor M1 is outside its ' +
+        'table.',
     ]);
   });
 
   it('is undetermined, with the reason that the sizing of its device gives', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(whyUnmeasured(res)).toBe(res.sizing?.error);
+    expect(whyUnmeasured(res)).toBe(outsideMessage(outsideIn(res)[0]));
   });
 
   it('names a block whose device was read beyond its table by its path, and withholds its outputs', () => {
-    const parent: SheetDoc = {
+    const parent = linesOfFile({
+      formatVersion: 3,
       title: 'parent',
-      polarity: 'n',
-      params: [],
-      blocks: [{ name: 'amp', doc: { ...device(1.3), provides: ['gain', 'room'] } }],
-      equations: [{ name: 'twice', expr: '2*amp__gain' }],
-      checks: [],
-    };
+      blocks: [{ name: 'amp', ref: 'one' }],
+      equations: [{ name: 'twice', expr: '2*amp.gain' }],
+      sheets: [{ name: 'one', sheet: { ...deviceFile(1.3), provides: ['gain', 'room'] } }],
+    });
     const r = runSheet(parent, dev);
-    expect(outsideIn(r).map((o) => [o.device, o.quantity, o.asked])).toEqual([['amp', 'vds', 1.3]]);
+    expect(outsideIn(r).map((o) => [o.device, o.quantity, o.asked])).toEqual([
+      ['amp.M1', 'vds', 1.3],
+    ]);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(whyUnmeasured(r)).toBe(
-      'Transistor amp asks for a drain-source voltage of 1.3\u00a0V. The table holds drain-source ' +
-        'voltages from 0\u00a0V to 1.2\u00a0V. Load a table of transistor amp that holds a ' +
+      'Transistor amp.M1 asks for a drain-source voltage of 1.3\u00a0V. The table holds drain-source ' +
+        'voltages from 0\u00a0V to 1.2\u00a0V. Load a table of transistor amp.M1 that holds a ' +
         'drain-source voltage of 1.3\u00a0V.',
     );
-    expect(r.withheld?.twice).toBe('amp');
+    expect(r.withheld?.twice).toBe('amp.M1');
     expect(r.values.amp__room).toBeCloseTo(0.5, 12);
   });
 });
@@ -145,9 +139,7 @@ describe('a sweep across the edge of the table', () => {
     expect(last.above).toEqual([]);
     expect(last.aboveOutside?.map((r) => r.quantity)).toEqual(['vds']);
     expect(last.aboveOutside![0].asked).toBeGreaterThan(1.2);
-    expect(lineText(stopClause(last.aboveStop!)!)).toBe(
-      'the device of this sheet is outside its table',
-    );
+    expect(lineText(stopClause(last.aboveStop!)!)).toBe('transistor M1 is outside its table');
     // The fix names the drain voltage just past the edge.
     expect(stopLines(last.aboveStop!).map(lineText)).toContainEqual(
       expect.stringMatching(

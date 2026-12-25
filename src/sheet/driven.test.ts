@@ -8,14 +8,14 @@ import { onePointOf, oneWayOf } from './driven';
 import { evaluateSheet } from './eval';
 import { REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
-import { heldDocument } from './lines.fixtures';
+import { heldDocument, olderForm } from './lines.fixtures';
 import { linesOf } from './lines';
 import { resolveSheetRefs } from './resolve';
 import type { SheetDoc, SheetVar } from './types';
 
 /** A transistor with its current and width, or its current and gate voltage. */
 const part = (from: 'W' | 'vgs'): SheetDoc =>
-  ({
+  olderForm({
     title: 'Transistor',
     formatVersion: 2,
     polarity: 'n',
@@ -34,7 +34,7 @@ const part = (from: 'W' | 'vgs'): SheetDoc =>
 /** Two followers: the output of the first, `a`, drives the gate of the second, whose output is `b`. A
  *  transistor under each one sinks its current. Searches find both outputs. */
 const followers = (VG: number, more: Partial<SheetDoc> = {}): SheetDoc =>
-  ({
+  olderForm({
     title: 'Two followers',
     formatVersion: 2,
     polarity: 'n',

@@ -4,22 +4,25 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { runSheet } from './index';
+import { linesOfFile, m1Of } from './file/file.fixtures';
 import { REFS, sheet, table } from './library.fixtures';
+import { olderForm } from './lines.fixtures';
 import { noNumberIn } from './nonumber';
 import type { DeviceTable } from '../types';
+import type { FileSheet } from './file';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
-const doc = (over: Partial<SheetDoc>): SheetDoc => ({
-  title: 'no number',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [],
-  equations: [],
-  checks: [],
-  ...over,
+const doc = (over: Partial<FileSheet>) =>
+  linesOfFile({ formatVersion: 3, title: 'no number', ...over });
+
+/** A transistor M1 of a sheet without nodes, with the length `L`. */
+const m1 = (over: Readonly<Record<string, unknown>> = {}): Pick<FileSheet, 'transistors'> => ({
+  transistors: [{ name: 'M1', type: 'n', L: 0.5e-6, id: 1e-5, gm_id: 12, vds: 0.6, ...over }],
+});
+const zero = (name: string): Pick<FileSheet, 'params'> => ({
+  params: [{ name, owner: 'choice', value: 0 }],
 });
 
 /** The findings of a run that are errors. */
@@ -54,10 +57,7 @@ describe('noNumberIn', () => {
 
 describe('a value, a device and a block input that give no number', () => {
   it('names the operation in the expression of a value', () => {
-    const r = runSheet(
-      doc({ params: [{ name: 'I', value: 0 }], equations: [{ name: 'R', expr: '1/I' }] }),
-      dev,
-    );
+    const r = runSheet(doc({ ...zero('I'), equations: [{ name: 'R', expr: '1/I' }] }), dev);
     expect(errors(r)).toEqual(['R gives no number. R divides by I, which is zero. Change I or R.']);
   });
 
@@ -67,28 +67,34 @@ describe('a value, a device and a block input that give no number', () => {
     const bare = { ...dev, grid: { ...dev.grid, quantities } };
     const r = runSheet(
       doc({
-        givens: { L: '0.5e-6', id: '1e-5', gm_id: '12', vds: '0.6' },
-        equations: [{ name: 'Cm', expr: '2*cgg' }],
+        ...m1(),
+        equations: [{ name: 'Cm', expr: '2*M1.cgg' }],
       }),
       bare,
     );
-    expect(r.sizing?.ok).toBe(true);
+    expect(m1Of(r).sizing?.ok).toBe(true);
     // A warning, because a sheet can carry an equation for a column that only some tables have.
     expect(r.warnings.map((w) => [w.severity, w.message])).toEqual([
       [
         'warning',
-        'Cm gives no number. The table holds no column for cgg. Load a table that holds a column ' +
-          'for cgg.',
+        'Cm gives no number. The table of transistor M1 holds no column for cgg. Load a table ' +
+          'that holds a column for cgg.',
       ],
     ]);
   });
 
   it('names the given of a device that gives no number', () => {
     const r = runSheet(
-      doc({
+      {
+        title: 'no number',
+        polarity: 'n',
+        formatVersion: 2,
+        nodes: 'none',
         params: [{ name: 'z', value: 0 }],
         givens: { L: '0.5e-6', id: '1e-5', gm_id: '12/z', vds: '0.6' },
-      }),
+        equations: [],
+        checks: [],
+      },
       dev,
     );
     expect(errors(r)).toEqual([
@@ -109,22 +115,14 @@ describe('a hold that reads a transistor whose parent gives it no number', () =>
 });
 
 describe('an equation and a check that read one quantity of a transistor with no number', () => {
-  /** A sheet whose block `m1` has a transistor of the length `L`, with an equation and a check that
-   *  read `q` of it, and the two items of its run on `table`. */
-  const readBy = (q: string, L: string, table: DeviceTable) => {
+  /** A sheet with a transistor of the length `L`, and an equation and a check that read `q` of it: the
+   *  two items of its run on `table`. */
+  const readBy = (q: string, L: number, table: DeviceTable) => {
     const r = runSheet(
       doc({
-        blocks: [
-          {
-            name: 'm1',
-            doc: doc({
-              givens: { L, id: '1e-5', gm_id: '12', vds: '0.6' },
-              provides: [q],
-            }),
-          },
-        ],
-        equations: [{ name: 'twice', expr: `2*m1__${q}` }],
-        checks: [{ id: 'enough', kind: 'spec', lhs: `m1__${q}`, op: '>=', rhs: '0' }],
+        ...m1({ L }),
+        equations: [{ name: 'twice', expr: `2*M1.${q}` }],
+        checks: [{ id: 'enough', kind: 'critical', lhs: `M1.${q}`, op: '>=', rhs: 0 }],
       }),
       table,
     );
@@ -137,10 +135,10 @@ describe('an equation and a check that read one quantity of a transistor with no
   };
 
   it('both name the column that the table lacks', () => {
-    // The name of this column is also the name of a constant, which the block does not provide.
+    // The name of this column is also the name of a constant, which M1 does not read.
     const bare = withQuantities((q) => ['gamma', 'sth'].forEach((k) => q.delete(k)));
-    const by = { kind: 'device', path: ['m1'] };
-    for (const item of readBy('gamma', '0.5e-6', bare))
+    const by = { kind: 'device', path: ['M1'] };
+    for (const item of readBy('gamma', 0.5e-6, bare))
       expect(item).toMatchObject({
         status: 'failed',
         cause: { kind: 'cannot-evaluate', data: { why: 'no-column', name: 'gamma', by } },
@@ -150,10 +148,10 @@ describe('an equation and a check that read one quantity of a transistor with no
   it('both wait on the transistor, also for a column that only its table has', () => {
     const more = withQuantities((q) => q.set('foo', q.get('gm') as Float64Array));
     for (const q of ['cgg', 'foo'])
-      for (const item of readBy(q, '5e-3', more))
+      for (const item of readBy(q, 5e-3, more))
         expect(item, q).toMatchObject({
           status: 'withheld',
-          on: [{ kind: 'device', path: ['m1'], cause: 'outside-table' }],
+          on: [{ kind: 'device', path: ['M1'], cause: 'outside-table' }],
         });
   });
 });
@@ -162,53 +160,88 @@ describe('a name of the sheet that the engine also gives a number', () => {
   // A physical constant (`q`, `gamma`), a number of the table (`T`, `UT`, `w`), and a quantity that
   // the sizing writes (`gm`).
   const names = ['q', 'gamma', 'T', 'UT', 'w', 'gm'];
-  const givens = { L: '0.5e-6', id: '1e-5', gm_id: '12', vds: '0.6' };
-  const reads = (n: string): Pick<SheetDoc, 'checks'> => ({
-    checks: [{ id: 'small', kind: 'spec', lhs: n, op: '<=', rhs: '1e6' }],
-  });
 
-  const solving = (n: string, sized: Partial<SheetDoc>, given: Partial<SheetVar>) =>
-    runSheet(
+  it.each(names)('is the open choice %s wherever the sheet reads it, also with no value', (n) => {
+    // The search of `n` has no solution. What reads it waits on the search, a second search too.
+    const r = runSheet(
       doc({
-        ...sized,
-        ...reads(n),
-        params: [
-          { name: n, value: 1, ...given },
+        imposed: { d: 0.6, g: 'find' },
+        transistors: [
           {
-            name: 'z',
-            value: 0,
-            min: -1e3,
-            max: 1e3,
-            designConstraint: { lhs: `z + ${n}`, rhs: '2' },
+            name: 'M1',
+            type: 'n',
+            ...{ d: 'd', g: 'g', s: 'gnd', b: 'gnd' },
+            L: 5e-7,
+            id: 1e-5,
+            gm_id: 12,
           },
         ],
+        params: [
+          { name: n, owner: 'choice', value: 'find', range: { min: 0, max: 1 } },
+          { name: 'z', owner: 'choice', value: 'find', range: { min: -1e3, max: 1e3 } },
+        ],
+        required: { [`exp(${n})`]: -1, [`z + ${n}`]: 2 },
         equations: [{ name: 'twice', expr: `2*${n}` }],
+        checks: [{ id: 'small', kind: 'critical', lhs: n, op: '<=', rhs: 1e6 }],
       }),
       dev,
     );
-  const unsolvable = (n: string): Partial<SheetVar> => ({
-    min: 0,
-    max: 1,
-    designConstraint: { lhs: `${n} + 1`, rhs: '5' },
+    expect([r.values[n], r.values.z, r.values.twice]).toEqual([undefined, undefined, undefined]);
+    expect(r.checks[0].status).toBe('na');
+    expect(r.verdict?.verdict).toBe('undetermined');
   });
 
-  it.each(names)('is the solved param %s wherever the sheet reads it, also with no value', (n) => {
-    // The search of `n` has no solution. What reads it waits on the search, a second search too.
-    for (const sized of n === 'q' ? [{}, { givens }] : [{}]) {
-      const r = solving(n, sized, unsolvable(n));
-      expect([r.values[n], r.values.z, r.values.twice]).toEqual([undefined, undefined, undefined]);
+  it.each(names)('is the equation %s for what reads it later, also with no value', (n) => {
+    for (const sized of [{}, m1()]) {
+      const r = runSheet(
+        doc({
+          ...sized,
+          ...zero('k'),
+          equations: [
+            { name: n, expr: '1/k' },
+            { name: 'twice', expr: `2*${n}` },
+          ],
+          checks: [{ id: 'small', kind: 'critical', lhs: n, op: '<=', rhs: 1e6 }],
+        }),
+        dev,
+      );
+      expect([r.values[n], r.values.twice]).toEqual([undefined, undefined]);
       expect(r.checks[0].status).toBe('na');
       expect(r.verdict?.verdict).toBe('undetermined');
     }
   });
 
+  // Only a sheet with a transistor of its own reads the quantities of the transistor without a dot.
   it.each(names.filter((n) => n !== 'q'))(
-    'is the %s that the sizing gives, for what a sheet with a transistor reads after it',
+    'is the %s that the sizing gives, for what a sheet with a transistor of its own reads after it',
     (n) => {
+      const solving = (given: Partial<SheetVar>) =>
+        runSheet(
+          olderForm({
+            title: 'no number',
+            polarity: 'n',
+            formatVersion: 2,
+            nodes: 'none',
+            givens: { L: '0.5e-6', id: '1e-5', gm_id: '12', vds: '0.6' },
+            params: [
+              { name: n, value: 1, ...given },
+              {
+                name: 'z',
+                value: 0,
+                min: -1e3,
+                max: 1e3,
+                designConstraint: { lhs: `z + ${n}`, rhs: '2' },
+              },
+            ],
+            equations: [{ name: 'twice', expr: `2*${n}` }],
+            checks: [{ id: 'small', kind: 'spec', lhs: n, op: '<=', rhs: '1e6' }],
+          } satisfies SheetDoc),
+          dev,
+        );
       // The relation of a solved param of that name reads the transistor's number too. So nothing
       // determines the param, and what reads the name has the transistor's number all the same.
-      const typed = solving(n, { givens }, {});
-      const r = solving(n, { givens }, unsolvable(n));
+      const typed = solving({});
+      const r = solving({ min: 0, max: 1, designConstraint: { lhs: `${n} + 1`, rhs: '5' } });
       expect(typed.verdict?.verdict).toBe('feasible');
       expect([r.values[n], r.values.z, r.values.twice]).toEqual([
         typed.values[n],
@@ -222,32 +255,14 @@ describe('a name of the sheet that the engine also gives a number', () => {
       expect(r.verdict?.verdict).toBe('undetermined');
     },
   );
-
-  it.each(names)('is the equation %s for what reads it later, also with no value', (n) => {
-    for (const sized of [{}, { givens }]) {
-      const r = runSheet(
-        doc({
-          ...sized,
-          ...reads(n),
-          params: [{ name: 'k', value: 0 }],
-          equations: [
-            { name: n, expr: '1/k' },
-            { name: 'twice', expr: `2*${n}` },
-          ],
-        }),
-        dev,
-      );
-      expect([r.values[n], r.values.twice]).toEqual([undefined, undefined]);
-      expect(r.checks[0].status).toBe('na');
-      expect(r.verdict?.verdict).toBe('undetermined');
-    }
-  });
 });
 
 describe('a check with an operator the engine does not know', () => {
   it('has no outcome, though its two sides are equal, and the sheet is not feasible', () => {
+    // The reader of a file refuses such a check. A program can still give it to the calculation.
+    const known = doc({ checks: [{ id: 'c', kind: 'critical', lhs: 1, op: '<=', rhs: 1 }] });
     const r = runSheet(
-      doc({ checks: [{ id: 'c', kind: 'spec', lhs: '1', op: '=<' as never, rhs: '1' }] }),
+      { ...known, checks: known.checks.map((c) => ({ ...c, op: '=<' as never })) },
       dev,
     );
     expect(r.checks[0].status).toBe('na');

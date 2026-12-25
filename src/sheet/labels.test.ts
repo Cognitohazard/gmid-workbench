@@ -11,22 +11,38 @@ import {
 import { validateSheet } from './validate';
 import { loadLibrary } from './library.fixtures';
 import { EXAMPLES } from './examples';
+import type { FileSheet } from './file';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
+import { olderForm } from './lines.fixtures';
 import { sanitizeSheet } from './load';
 import type { SheetDoc } from './types';
 
-const doc: SheetDoc = {
+const file: FileSheet = {
+  formatVersion: 3,
   title: 'labels',
-  polarity: 'n',
   params: [
-    { name: 'Av_target', label: 'gain', value: 15, unit: 'V/V', displayUnit: 'dB' },
-    { name: 'CL', value: 2e-12, unit: 'F' },
+    { name: 'Av_target', label: 'gain', owner: 'spec', value: 15, unit: 'V/V', displayUnit: 'dB' },
+    { name: 'CL', owner: 'spec', value: 2e-12, unit: 'F' },
   ],
-  equations: [{ name: 'Av', expr: '20', unit: 'V/V' }],
+  equations: [
+    { name: 'Av', expr: '20', unit: 'V/V' },
+    { name: 'V_left', expr: '0.2', unit: 'V' },
+  ],
   checks: [
-    { id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' },
-    { id: 'margin', kind: 'advisory', lhs: 'Av - 1', op: '>=', rhs: '0.1', unit: 'V' },
+    { id: 'gain-spec', label: 'gain', kind: 'critical', lhs: 'Av', op: '>=', rhs: 'Av_target' },
+    { id: 'margin', kind: 'advisory', lhs: 'V_left', op: '>=', rhs: 0.1 },
   ],
 };
+const doc = linesOfFile(file);
+/** A sheet that holds another one as its block `name`. */
+const holding = (name: string, inner: FileSheet): LinedSheet =>
+  linesOfFile({
+    formatVersion: 3,
+    title: 'outer',
+    sheets: [{ name: 'inner', sheet: inner }],
+    blocks: [{ name, ref: 'inner' }],
+  });
 
 describe('labels and units of a sheet', () => {
   it('names a parameter and a check in words, else by their scripting names', () => {
@@ -36,7 +52,7 @@ describe('labels and units of a sheet', () => {
     expect(checkLabel(doc.checks[1])).toBe('margin');
   });
 
-  it('takes a check unit from what it reads, else from the check', () => {
+  it('takes a check unit from what it reads', () => {
     expect(checkUnit(doc, doc.checks[0])).toBe('V/V');
     expect(checkUnit(doc, doc.checks[1])).toBe('V');
   });
@@ -54,89 +70,93 @@ describe('labels and units of a sheet', () => {
     expect(checkSideText(doc, 'margin', 0.1)).toBe('100\u00a0mV');
     expect(checkSideText(doc, 'region', 0.1)).toBe('0.1');
     // A check inside a block is named by its path, and reads in the units of the block's sheet.
-    const parent: SheetDoc = {
-      title: 'parent',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [{ name: 'amp', doc }],
-    };
+    const parent = holding('amp', file);
     expect(checkSideText(parent, 'amp.gain-spec', 15)).toBe('23.52\u00a0dB');
     expect(checkSideText(parent, 'gain-spec', 15)).toBe('15');
   });
 
   it('warns of a display unit its quantity does not convert to', () => {
-    const bad: SheetDoc = {
-      ...doc,
-      params: [...doc.params, { name: 'VDD', value: 1.8, unit: 'V', displayUnit: 'dB' }],
+    const bad: FileSheet = {
+      ...file,
+      params: [
+        ...file.params!,
+        { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V', displayUnit: 'dB' },
+      ],
     };
-    const ws = validateSheet(bad).filter((w) => w.rule === 'sheet-display-unit');
+    const ws = validateSheet(linesOfFile(bad)).filter((w) => w.rule === 'sheet-display-unit');
     expect(ws).toHaveLength(1);
     expect(ws[0].message).toContain('param "VDD"');
     expect(validateSheet(doc).filter((w) => w.rule === 'sheet-display-unit')).toEqual([]);
   });
 
-  it('keeps labels and display units through the loader', () => {
-    const lost: string[] = [];
-    const out = sanitizeSheet(JSON.parse(JSON.stringify(doc)), 0, lost);
-    expect(lost).toEqual([]);
-    expect(out?.params[0]).toMatchObject({ label: 'gain', displayUnit: 'dB' });
-    expect(out?.checks[0]).toMatchObject({ label: 'gain' });
-    expect(out?.checks[1]).toMatchObject({ unit: 'V' });
-  });
-
-  it('names a check inside a block by its path: its label after the block, a region as the region of the block', () => {
-    const inner = {
-      title: 'inner',
-      params: [],
-      equations: [],
-      checks: [{ id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'a', op: '>=', rhs: 'b' }],
-    };
-    const doc = {
-      title: 'outer',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [
-        { name: 'amp', doc: inner },
-        { name: 'lib', ref: 'x/y' },
-      ],
-    } as unknown as SheetDoc;
-    expect(checkLabelOf(doc, 'amp.gain-spec')).toBe('gain of amp');
-    expect(checkLabelOf(doc, 'amp.region')).toBe('region of amp');
-    // A block's own check of that name keeps the label its sheet gives it.
-    const own = { ...inner, checks: [{ ...inner.checks[0], id: 'region', label: 'overdrive' }] };
-    expect(
-      checkLabelOf({ ...doc, blocks: [{ name: 'amp', doc: own }] } as never, 'amp.region'),
-    ).toBe('overdrive of amp');
-    expect(checkLabelOf(doc, 'lib.gain-spec')).toBe('lib.gain-spec');
-    expect(checkLabelOf(doc, 'lib.gain-spec', () => inner as unknown as SheetDoc)).toBe(
-      'gain of lib',
+  it('names a check inside a block by its path: its label after the block', () => {
+    const checks: FileSheet['checks'] = [
+      { id: 'gain-spec', label: 'gain', kind: 'critical', lhs: 1, op: '>=', rhs: 2 },
+      { id: 'region', label: 'overdrive', kind: 'critical', lhs: 1, op: '>=', rhs: 2 },
+    ];
+    const amp = holding(
+      'amp',
+      oneTransistor({ L: 1e-6, id: 1e-5, gm_id: 10, vds: 0.6 }, { checks }),
     );
+    expect(checkLabelOf(amp, 'amp.gain-spec')).toBe('gain of amp');
+    // A check with the name of one that the engine adds keeps the label that its sheet gives it.
+    expect(checkLabelOf(amp, 'amp.region')).toBe('overdrive of amp');
+    expect(checkLabelOf(amp, 'amp.M1.region')).toBe('saturation of amp.M1');
+    expect(checkLabelOf(amp, 'other.gain-spec')).toBe('other.gain-spec');
   });
 
   it('names the check of a region requirement by the region, with its two voltages in volts', () => {
-    const device = (region: string): SheetDoc =>
-      ({
-        title: 'device',
+    const states = { L: 1e-6, id: 1e-5, gm_id: 10, vds: 0.6 };
+    const tail = (region: string) => linesOfFile(oneTransistor({ ...states, region }));
+    const outer = holding('tail', oneTransistor({ ...states, region: 'saturation' }));
+    expect(checkLabelOf(tail('saturation'), 'M1.region')).toBe('saturation of M1');
+    expect(checkLabelOf(tail('saturation'), 'CM_dc=lo@M1.region')).toBe('saturation of M1');
+    expect(checkLabelOf(tail('triode'), 'M1.region')).toBe('triode region of M1');
+    expect(checkLabelOf(outer, 'tail.M1.region')).toBe('saturation of tail.M1');
+    expect(checkSideText(tail('saturation'), 'M1.region', 0.1589)).toBe('158.9\u00a0mV');
+    expect(checkSideText(outer, 'tail.M1.region', 0.2695)).toBe('269.5\u00a0mV');
+  });
+
+  describe('a sheet of the older form', () => {
+    const inner = olderForm({
+      title: 'inner',
+      params: [{ name: 'Av_target', label: 'gain', value: 15, unit: 'V/V', displayUnit: 'dB' }],
+      equations: [{ name: 'Av', expr: '20', unit: 'V/V' }],
+      checks: [
+        { id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' },
+        { id: 'margin', kind: 'advisory', lhs: 'Av - 1', op: '>=', rhs: '0.1', unit: 'V' },
+      ],
+    } satisfies SheetDoc as SheetDoc);
+
+    it('can state the unit of a check', () => {
+      expect(checkUnit(inner, inner.checks[1])).toBe('V');
+      expect(checkSideText(inner, 'margin', 0.1)).toBe('100\u00a0mV');
+    });
+
+    it('keeps labels and display units through the loader', () => {
+      const lost: string[] = [];
+      const out = sanitizeSheet(JSON.parse(JSON.stringify(inner)), 0, lost);
+      expect(lost).toEqual([]);
+      expect(out?.params[0]).toMatchObject({ label: 'gain', displayUnit: 'dB' });
+      expect(out?.checks[0]).toMatchObject({ label: 'gain' });
+      expect(out?.checks[1]).toMatchObject({ unit: 'V' });
+    });
+
+    it('names the region of a block, and reads a block that only refers to a sheet', () => {
+      const outer = olderForm({
+        title: 'outer',
         params: [],
-        givens: { L: '1e-6', id: '1e-5', gm_id: '10', region },
         equations: [],
         checks: [],
-      }) as unknown as SheetDoc;
-    const outer = {
-      title: 'outer',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [{ name: 'tail', doc: device('saturation') }],
-    } as unknown as SheetDoc;
-    expect(checkLabelOf(device('saturation'), 'region')).toBe('saturation');
-    expect(checkLabelOf(device('saturation'), 'CM_dc=lo@region')).toBe('saturation');
-    expect(checkLabelOf(device('triode'), 'region')).toBe('triode region');
-    expect(checkLabelOf(outer, 'tail.region')).toBe('saturation of tail');
-    expect(checkSideText(device('saturation'), 'region', 0.1589)).toBe('158.9\u00a0mV');
-    expect(checkSideText(outer, 'tail.region', 0.2695)).toBe('269.5\u00a0mV');
+        blocks: [
+          { name: 'amp', doc: inner },
+          { name: 'lib', ref: 'x/y' },
+        ],
+      } satisfies SheetDoc as SheetDoc);
+      expect(checkLabelOf(outer, 'amp.region')).toBe('region of amp');
+      expect(checkLabelOf(outer, 'lib.gain-spec')).toBe('lib.gain-spec');
+      expect(checkLabelOf(outer, 'lib.gain-spec', () => inner)).toBe('gain of lib');
+    });
   });
 
   /** Every shipped sheet — the library's files and the built-in examples — and each sheet a

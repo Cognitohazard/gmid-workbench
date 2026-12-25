@@ -1,58 +1,58 @@
 // The expressions that read a part at a node, by what each terminal of a part belongs to.
 
 import { describe, expect, it } from 'vitest';
-import type { SheetDoc } from '../sheet';
+import { linesOfFile } from '../sheet/file/file.fixtures';
 import { load, twoStage } from './compare.fixtures';
 import type { Terminal } from './compare';
 import { equationsAt } from './readers';
 
-const doc = {
+const doc = linesOfFile({
+  formatVersion: 3,
   title: 'readers',
-  polarity: 'n',
-  params: [
-    { name: 'I', value: 1e-6, unit: 'A', role: 'spec' },
-    { name: 'C_load', value: 1e-12, unit: 'F', role: 'spec' },
-  ],
-  givens: {},
-  blocks: [
+  params: [{ name: 'C_load', owner: 'spec', value: 1e-12, unit: 'F' }],
+  ports: ['vdd', 'in'],
+  sheets: [
     {
-      name: 'other',
-      doc: {
-        title: 'other',
-        polarity: 'n',
-        params: [],
-        givens: {},
-        provides: ['gds'],
-        equations: [],
-        checks: [],
-      },
-    },
-    {
-      name: 'm',
-      params: { g: '2*other__gds' },
-      doc: {
-        title: 'm',
-        polarity: 'n',
-        params: [{ name: 'g', value: 1e-6, unit: 'S', role: 'spec' }],
-        givens: {},
-        provides: ['gm', 'vgs', 'cdb', 'Rout'],
-        equations: [
-          { name: 'Rout', expr: '1/gds' },
-          { name: 'half', expr: 'Rout/2' },
-          { name: 'cin', expr: 'cgg' },
+      name: 'stage',
+      sheet: {
+        formatVersion: 3,
+        title: 'stage',
+        params: [{ name: 'g', owner: 'spec', value: 1e-6, unit: 'S' }],
+        ports: ['d', 'g'],
+        transistors: [
+          {
+            name: 'M1',
+            type: 'n',
+            d: 'd',
+            g: 'g',
+            s: 'gnd',
+            b: 'gnd',
+            L: 5e-7,
+            id: 1e-5,
+            gm_id: 12,
+          },
         ],
-        checks: [{ id: 'enough', lhs: 'gm_gds', op: '>=', rhs: '10' }],
+        equations: [
+          { name: 'Rout', expr: '1/M1.gds' },
+          { name: 'half', expr: 'Rout/2' },
+          { name: 'cin', expr: 'M1.cgg' },
+        ],
+        checks: [{ id: 'enough', kind: 'critical', lhs: 'M1.gm_gds', op: '>=', rhs: 10 }],
+        provides: ['M1.gm', 'M1.vgs', 'M1.cdb', 'Rout'],
       },
     },
   ],
+  transistors: [
+    { name: 'other', type: 'p', d: 'out', g: 'out', s: 'vdd', b: 'vdd', L: 5e-7, gm_id: 10 },
+  ],
+  blocks: [{ name: 'm', ref: 'stage', ports: { d: 'out', g: 'in' }, params: { g: '2*other.gds' } }],
   elements: [{ name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 'C_load' }],
   equations: [
-    { name: 'gain', expr: 'm__gm*m__Rout' },
-    { name: 'pole', expr: '1/(C_load + m__cdb)' },
-    { name: 'text', expr: 'm__vgs' },
+    { name: 'gain', expr: 'm.M1.gm*m.Rout' },
+    { name: 'pole', expr: '1/(C_load + m.M1.cdb)' },
+    { name: 'text', expr: 'm.M1.vgs' },
   ],
-  checks: [],
-} as unknown as SheetDoc;
+});
 
 const at = (part: string, terminal: Terminal | 'end'): string[] =>
   equationsAt(doc, [{ part, terminal }]).direct.map(
@@ -61,10 +61,10 @@ const at = (part: string, terminal: Terminal | 'end'): string[] =>
 
 describe('the expressions that read a part at a node', () => {
   it('take the output conductance, the current and the junction at a drain', () => {
-    expect(at('m', 'd')).toEqual(['value m.Rout', 'check m.enough', 'value pole']);
+    expect(at('m.M1', 'd')).toEqual(['value m.Rout', 'check m.enough', 'value pole']);
   });
   it('take the gate capacitances at a gate', () => {
-    expect(at('m', 'g')).toEqual(['value m.cin']);
+    expect(at('m.M1', 'g')).toEqual(['value m.cin']);
   });
   it('take the value of a component', () => {
     expect(at('CL', 'end')).toEqual(['value pole']);
@@ -73,11 +73,11 @@ describe('the expressions that read a part at a node', () => {
     expect(at('other', 'd')).toEqual(['input m.g']);
   });
   it('take nothing at a body, or for a part that no expression reads', () => {
-    expect([at('m', 'b'), at('unread', 'd')]).toEqual([[], []]);
+    expect([at('m.M1', 'b'), at('unread', 'd')]).toEqual([[], []]);
   });
   it('count the expressions that read those results in turn', () => {
     // half reads Rout, and gain reads it too.
-    expect(equationsAt(doc, [{ part: 'm', terminal: 'd' }]).later).toBe(2);
+    expect(equationsAt(doc, [{ part: 'm.M1', terminal: 'd' }]).later).toBe(2);
   });
 });
 

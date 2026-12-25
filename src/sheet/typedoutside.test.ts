@@ -9,22 +9,21 @@ import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
 import { resolveSheetRefs, runSheet, typedOutside, withParams, type TypedOutside } from './index';
 import { sheet, REFS } from './library.fixtures';
-import type { SheetBlock, SheetDoc, SheetResult } from './types';
+import type { FileBlock, FileSheet } from './file';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import type { SheetDoc, SheetResult } from './types';
 
-/** One device at a typed drain voltage `VD` and a typed length `L_dev`. */
-const device = (VD = 0.6): SheetDoc => ({
-  title: 'one device',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [
-    { name: 'VD', value: VD, unit: 'V', class: 'independent' },
-    { name: 'L_dev', value: 5e-7, unit: 'm' },
-  ],
-  givens: { L: 'L_dev', gm_id: '12', id: '20u', vds: 'VD', vsb: '0' },
-  equations: [],
-  checks: [],
-});
+/** One transistor at a typed drain voltage `VD` and a typed length `L_dev`. */
+const device = (VD = 0.6): FileSheet =>
+  oneTransistor(
+    { L: 'L_dev', gm_id: 12, id: '20u', vds: 'VD', vsb: 0 },
+    {
+      params: [
+        { name: 'VD', owner: 'spec', value: VD, unit: 'V' },
+        { name: 'L_dev', owner: 'choice', value: 5e-7, unit: 'm' },
+      ],
+    },
+  );
 
 describe('a typed value outside the table, on a sheet with a search', () => {
   const ekv = ekvTable();
@@ -99,17 +98,21 @@ describe('a typed value outside the table, on a sheet with a search', () => {
   });
 
   it('names a value that a block holds itself, and says so in the block’s own list', () => {
-    const { res, typed } = run({
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 'parent',
-      polarity: 'n',
-      params: [{ name: 'L_top', value: 0.5, unit: 'm' }],
-      equations: [],
-      checks: [],
+      params: [{ name: 'L_top', owner: 'choice', value: 0.5, unit: 'm' }],
       blocks: [
-        { name: 'own', doc: device(1.9) },
-        { name: 'set', doc: device(), params: { L_dev: 'L_top' } },
+        { name: 'own', ref: 'own' },
+        { name: 'set', ref: 'set', params: { L_dev: 'L_top' } },
+      ],
+      sheets: [
+        { name: 'own', sheet: device(1.9) },
+        { name: 'set', sheet: device() },
       ],
     });
+    const res = runSheet(doc, ekv);
+    const typed = typedOutside(doc, res);
     expect(typed.map((t) => [t.path, t.param, t.quantity, t.value])).toEqual([
       [['own'], 'VD', 'vds', 1.9],
       [[], 'L_top', 'l', 0.5],
@@ -152,20 +155,17 @@ describe('a typed value outside the table, on a sheet with a search', () => {
       });
     /** One typed length that a transistor on each of two tables reads. */
     const read = (L: number, a: DeviceTable, b: DeviceTable): TypedOutside => {
-      const block = (name: string): SheetBlock => ({
-        name,
-        device: name,
-        doc: device(),
+      const block = (name: string): FileBlock => ({
+        ...{ name, ref: 'one', device: name },
         params: { L_dev: 'L_both' },
       });
-      const doc: SheetDoc = {
+      const doc = linesOfFile({
+        formatVersion: 3,
         title: 'two tables',
-        polarity: 'n',
-        params: [{ name: 'L_both', value: L, unit: 'm' }],
-        equations: [],
-        checks: [],
+        params: [{ name: 'L_both', owner: 'choice', value: L, unit: 'm' }],
         blocks: [block('a'), block('b')],
-      };
+        sheets: [{ name: 'one', sheet: device() }],
+      });
       return typedOutside(
         doc,
         runSheet(doc, a, (name) => (name === 'a' ? a : b)),

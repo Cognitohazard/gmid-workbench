@@ -3,6 +3,7 @@
 // each place that declares it and the fix, in the same words.
 
 import { describe, expect, it } from 'vitest';
+import { linesOfFile } from './file/file.fixtures';
 import { sheet, table, REFS } from './library.fixtures';
 import { runSheet, validateSheet, verdictText, lineText, textOf } from './index';
 import { duplicateNames } from './validate';
@@ -97,17 +98,16 @@ describe('an equation declared twice', () => {
   });
 
   it('reads undetermined where nothing else fails', () => {
-    const plain: SheetDoc = {
+    const plain = linesOfFile({
+      formatVersion: 3,
       title: 'divider',
-      polarity: 'n',
-      params: [{ name: 'V', value: 1 }],
+      params: [{ name: 'V', owner: 'spec', value: 1 }],
       equations: [
         { name: 'half', expr: 'V/2' },
         { name: 'half', expr: 'V/3' },
       ],
-      checks: [],
-    };
-    const res = runSheet(plain, table, undefined, REFS);
+    });
+    const res = runSheet(plain, table);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.values.half).toBeUndefined();
   });

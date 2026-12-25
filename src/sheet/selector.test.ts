@@ -1,7 +1,8 @@
 // A declared axis-sign selector is a fact about a table, not a decision: it takes the vgs axis
 // direction of the tables its devices are sized on, and the result says so. Where a table records
 // no direction the typed value stands and the check holds it; tables of opposite sign are a
-// conflict; and a selector its table contradicts is the first thing the verdict names.
+// conflict; and a selector its table contradicts is the first thing the verdict names. A sheet file has
+// no selector, because the voltages of a transistor follow from its nodes.
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
@@ -9,6 +10,7 @@ import { atHalfMicron, REFS, loadLibrary, table, twoWayVgs } from './library.fix
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem, lineText, verdictText } from './describe';
 import type { DeviceTable } from '../types';
+import { olderForm } from './lines.fixtures';
 import type { SheetDoc } from './types';
 
 const pmos = signedMirrorDemo(table);
@@ -16,13 +18,13 @@ const ota = atHalfMicron('otas/five-transistor-ota.json');
 
 /** The 5T OTA with its load mirror on `load`, and ld_sign typed as `typed`. */
 function otaOn(load: DeviceTable, typed: number) {
-  const doc: SheetDoc = {
+  const doc = olderForm<SheetDoc>({
     ...ota,
     params: ota.params.map((q) => (q.name === 'ld_sign' ? { ...q, value: typed } : q)),
     blocks: ota.blocks?.map((b) =>
       b.name === 'ldr' || b.name === 'ld' ? { ...b, device: 'p' } : b,
     ),
-  };
+  });
   return runSheet(doc, table, (id) => (id === 'p' ? load : undefined), REFS);
 }
 
@@ -120,11 +122,11 @@ describe('every library sheet with a selector, its p devices on a signed table',
     expect(withSelectors.length).toBeGreaterThan(5);
     for (const { file, doc } of withSelectors) {
       const at = (v: number) => {
-        const typed: SheetDoc = {
+        const typed = olderForm<SheetDoc>({
           ...doc,
           params: doc.params.map((p) => (p.convention === 'axis-sign' ? { ...p, value: v } : p)),
           blocks: doc.blocks?.map((b) => (b.doc?.polarity === 'p' ? { ...b, device: 'p' } : b)),
-        };
+        });
         const res = runSheet(typed, table, (id) => (id === 'p' ? pmos : undefined), REFS);
         return { verdict: res.verdict?.verdict, values: res.values, ranges: res.ranges };
       };
@@ -145,7 +147,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
       checks: [],
       provides: ['gm'],
     });
-    const doc: SheetDoc = {
+    const doc = olderForm<SheetDoc>({
       title: 'one selector, two conventions',
       polarity: 'n',
       formatVersion: 2,
@@ -156,7 +158,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
       ],
       equations: [],
       checks: [],
-    };
+    });
     const resolve = (id: string) => (id === 'a' ? a : id === 'b' ? b : undefined);
     return { run: runSheet(doc, table, resolve), bare: evaluateSheet(doc, table, resolve) };
   };
@@ -216,7 +218,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
       checks: [],
       provides: ['gm'],
     };
-    const doc: SheetDoc = {
+    const doc = olderForm<SheetDoc>({
       title: 'missing in between',
       polarity: 'n',
       formatVersion: 2,
@@ -242,7 +244,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
       ],
       equations: [],
       checks: [],
-    };
+    });
     const res = evaluateSheet(doc, table, (id) => (id === 'b' ? pmos : undefined));
     expect(res.selectors?.[0]).toMatchObject({ name: 's', from: 'table', value: 1 });
   });
