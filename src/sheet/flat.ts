@@ -18,6 +18,7 @@ import {
   membersOf,
   placementsOf,
   type LinedSheet,
+  type PartEntry,
   type TransistorLine,
   type UnsupportedPart,
 } from './lines';
@@ -237,6 +238,8 @@ export interface FlatUnknown {
    *  supported. */
   readonly voltageAt: readonly string[];
   readonly leftOut: UnsupportedPart['leftOut'];
+  /** Its entry, where it is left out. */
+  readonly entry?: PartEntry;
 }
 
 /** Why the currents of a part are not known, as a clause. */
@@ -305,6 +308,16 @@ export const nodesOfPart = (
   anywhere
     ? [...nodesIn(doc)].map((node) => ({ node }))
     : Object.entries(nodes).map(([terminal, node]) => ({ terminal, node }));
+
+/** The entry of a part of the sheet at `lv` that is left out for a mistake. A second copy of a block has
+ *  the entry of the first one. */
+export function entryLeftOut(lv: Level, part: UnsupportedPart): PartEntry | undefined {
+  const { name, leftOut, unnamed } = part;
+  if (!leftOut) return undefined;
+  const list =
+    leftOut === 'transistor' ? 'transistors' : leftOut === 'block' ? 'blocks' : 'elements';
+  return { sheet: statedAt(lv).path, list, name: unnamed ? '' : name };
+}
 
 /** A node of the sheet at a level, as the flat circuit names it. A port is the node that the block
  *  joins it to in the sheet above, and every other node has the name of the block before its own. */
@@ -415,6 +428,7 @@ function read(all: readonly Level[]): FlatCircuit {
         currentAt,
         voltageAt: leftOut && leftOut !== 'capacitor' ? on : [],
         leftOut,
+        entry: entryLeftOut(sheet.at, part),
       });
     }
   }

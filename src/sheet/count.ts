@@ -9,6 +9,7 @@
 import { nodeVoltageName, type ExprNode } from '../expr';
 import type { NetlistAbout } from '../types';
 import { lineText, placeLine } from './describe';
+import { paramLabelOf } from './labels';
 import {
   originOfPart,
   type Counted,
@@ -17,8 +18,9 @@ import {
   type StructureFinding,
 } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
-import { type LinedSheet } from './lines';
+import { isSameEntry, type LinedSheet, type PartEntry } from './lines';
 import { repeatsOf } from './repeats';
+import { setBy } from './setters';
 import {
   Relations,
   graphOf,
@@ -84,6 +86,8 @@ export interface StatementCount {
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
+  /** The names of the lengths of the sheet itself among them. */
+  readonly lengths: readonly string[];
   /** The values to find that only a search can give, and that have no range to search. A range has both of
    *  its ends. */
   readonly noRange: readonly StatementPlace[];
@@ -136,7 +140,13 @@ function countOf(
 
   // The tool finds each of these values, so one counts as set where no statement gives it.
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
-  const finds = all.finds();
+  const isTop = marked.some(({ lv }) => !lv.parent);
+  const lengths = new Set(isTop ? [...setBy(sheet, 'L').keys()].map((name) => `p:${name}`) : []);
+  // Where a statement gives one of two values, the length is the one to pick, because the search from the
+  // requirements finds a length.
+  const lengthsFirst = (a: Relation, b: Relation): number =>
+    Number(lengths.has(b.reads[0])) - Number(lengths.has(a.reads[0]));
+  const finds = all.finds().sort(lengthsFirst);
   const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds, ...unread];
   const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
@@ -162,7 +172,7 @@ function countOf(
   const openWith = (known: readonly Relation[]): readonly string[] =>
     decomposeGraph({ unknowns, relations: known }).under;
   const left = leftToSet(all, stated, places, settled);
-  const { found, choices, unpicked } = foundIn(all, finds, settled);
+  const { found, choices, unpicked, byPart } = foundIn(all, finds, settled);
   const tooMany = conflicts.flatMap((conflict) => {
     const one = tooManyOf(conflict, all, last);
     return one ? [{ one, conflict }] : [];
@@ -180,18 +190,20 @@ function countOf(
       oneWay: [...all.oneWay.values()],
       found,
       choices,
+      lengths: choices ? unpicked.flatMap(({ id, at }) => (lengths.has(id) ? at.name : [])) : [],
       noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
       open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
     },
     blockers: () => {
       // The sheet with every statement that is missing, and without each one that is too many. A missing
-      // statement can be what gives a value to find, so it goes before the values that the tool finds.
+      // statement can be what gives a value to find, so it goes before the values that the tool finds. It
+      // also goes before what only a part can give.
       const filled = left.map(({ at }): Relation => {
-        const place = places.find((r) => isSame(r.at!, at));
+        const place = places.find((r) => isSameEntry(r.at!, at));
         const absent = [...all.absent].find(([, other]) => other === at)?.[0];
-        const open = all.open.find(({ p, lv }) => isSame(placeOfValue(lv, p), at));
-        const node = [...all.empty].find(([, other]) => isSame(other, at))?.[0];
+        const open = all.open.find(({ p, lv }) => isSameEntry(placeOfValue(lv, p), at));
+        const node = [...all.empty].find(([, other]) => isSameEntry(other, at))?.[0];
         return (
           place ??
           relations.find((r) => r.id === absent) ?? {
@@ -201,17 +213,41 @@ function countOf(
           }
         );
       });
-      const others = given.filter((r) => !finds.includes(r) && !filled.includes(r));
-      const inOrder = [...others, ...filled, ...finds];
+      const others = stated.filter((r) => !finds.includes(r) && !filled.includes(r));
+      const known = [...others, ...filled, ...finds];
+      const behindParts = [...withheldFor(all, known)];
+      const inOrder = [...others, ...filled, ...givenByParts(all, known), ...finds];
       const { isOver } = settledIn(inOrder);
       const complete = inOrder.filter((r) => !isOver(r));
-      const lacking = (isGone: (r: Relation) => boolean): Pick<OpenBlocker, 'open' | 'settled'> => {
-        const open = new Set(openWith(complete.filter((r) => !isGone(r))));
+      const lacking = (
+        isGone: (r: Relation) => boolean,
+        more: readonly string[] = [],
+      ): Pick<OpenBlocker, 'open' | 'settled'> => {
+        const open = new Set([...openWith(complete.filter((r) => !isGone(r))), ...more]);
         return { open, settled: new Set(unknowns.filter((u) => !open.has(u))) };
       };
+      const mistakes = new Map(complete.map((r) => [r, all.mistakesIn(r)]));
+      const entries = all.unsupported.flatMap(({ entry }) => entry ?? []);
+      const wrong = [...entries, ...[...mistakes.values()].flat()].filter(
+        (at, i, every) => every.findIndex((x) => isSameEntry(x, at)) === i,
+      );
       return [
+        ...wrong.flatMap((at) => {
+          const isIt = (x?: PartEntry): boolean => !!x && isSameEntry(x, at);
+          const canGive = byPart.some(({ entry }) => isIt(entry));
+          const reads = (r: Relation): boolean =>
+            mistakes.get(r)!.some(isIt) ||
+            (canGive && unpicked.some(({ id }) => r.id === `f:${id}`));
+          const behind = behindParts.flatMap(([id, parts]) =>
+            parts.some(({ entry }) => isIt(entry)) ? [id] : [],
+          );
+          // Nothing waits for a capacitor on a node whose capacitance no expression reads.
+          return behind.length || complete.some(reads)
+            ? [{ why: 'mistake' as const, at, ...lacking(reads, behind) }]
+            : [];
+        }),
         ...unread.flatMap((r) => {
-          // One that reads only a part with a mistake waits for that part, which is a finding of its own.
+          // One that reads only a part with a mistake waits for the entry of that part.
           const { at, names } = all.unread.get(r.id)!;
           return names.length
             ? [{ why: 'unresolved' as const, at, names, ...lacking((x) => x === r) }]
@@ -233,7 +269,7 @@ function countOf(
           at: one.statements[0],
           ...lacking((r) => unsure.has(r) && conflict.includes(r)),
         })),
-        ...unpicked
+        ...(byPart.length ? [] : unpicked)
           .filter(({ id }) => complete.some((r) => r.id === `f:${id}`))
           .map(({ id, at }) => ({
             why: 'pick' as const,
@@ -251,9 +287,13 @@ type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted }
 /** What the count of a sheet finds, for the gate of its calculation. */
 export function countedIn(sheet: LinedSheet): CountedSheet {
   const { count, blockers } = countOf(sheet);
-  const { unread, tooMany, left, oneWay, found, choices, open, withheld } = count;
+  const { unread, tooMany, left, oneWay, found, choices, lengths, open, withheld } = count;
   // A value that is still to set can be what gives one of these, so they come after it.
-  const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
+  const picked = choices && !left.length ? found.filter((x) => !x.setBy).map((x) => x.at) : [];
+  const isLength = (at: StatementPlace): boolean =>
+    !at.sheet && at.list === 'params' && lengths.includes(at.name);
+  const others = picked.filter((at) => !isLength(at));
+  const openLengths = picked.filter(isLength);
   const findings = [
     ...unread.map(({ at, names }) => ({
       why: 'unresolved' as const,
@@ -270,7 +310,16 @@ export function countedIn(sheet: LinedSheet): CountedSheet {
     })),
     ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
     ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
-    ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
+    ...(others.length ? [{ why: 'pick' as const, ...saidIn(others) }] : []),
+    // The search for a length finds one, so only several of them are a problem.
+    ...(openLengths.length > 1
+      ? [
+          {
+            ...{ why: 'pick' as const, areLengths: true as const, ...saidIn(openLengths) },
+            names: openLengths.map(({ name }) => paramLabelOf(sheet, name)),
+          },
+        ]
+      : []),
   ];
   // What follows from several parts waits on the first of them.
   const without = new Map([...withheld].map(([id, [part]]) => [id, originOfPart(part)]));
@@ -405,7 +454,7 @@ function tooManyOf(
   };
   // The sheet of a block comes after the one around it.
   const rank = (at: StatementPlace): number =>
-    last && isSame(at, last)
+    last && isSameEntry(at, last)
       ? -1
       : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at), isHeld(at, all));
   return {
@@ -441,9 +490,6 @@ const isHeld = ({ sheet, name }: StatementPlace, { regulated }: Relations): bool
 /** Whether a statement takes its value from a transistor, as in `W = M1.W`. */
 const isTie = ({ reads, gives = [] }: Relation): boolean =>
   reads.some((id) => partsOf(id).kind === 'device' && !gives.includes(id));
-
-const isSame = (a: StatementPlace, b: StatementPlace): boolean =>
-  a.sheet === b.sheet && a.list === b.list && a.name === b.name && a.key === b.key;
 
 /** Which statement to clear first: a typed current, one of a transistor that states more than two
  *  quantities, and then what the design must reach. A length comes late, and so does a voltage that a
@@ -503,7 +549,7 @@ function leftToSet(
       p.open === 'empty' ? [{ id, at: placeOfValue(lv, p) }] : [],
     ),
     ...[...all.empty].map(([w, at]) => ({ id: nodeId(w), at })),
-  ].filter(({ at }) => !missing.some((r) => isSame(r.at!, at)));
+  ].filter(({ at }) => !missing.some((r) => isSameEntry(r.at!, at)));
   return [
     ...[...all.absent].flatMap(([id, at]) => (all.oneWay.has(id) ? [] : [{ at, instead: [] }])),
     ...missing.map((r) => {
@@ -511,7 +557,7 @@ function leftToSet(
       return { at: r.at!, instead: others.map((other) => other.at!) };
     }),
     ...empty.map(({ id, at }): LeftToSet => {
-      const i = spare.findIndex((r) => isSame(r.at!, at));
+      const i = spare.findIndex((r) => isSameEntry(r.at!, at));
       if (i >= 0)
         return {
           at,
@@ -604,6 +650,8 @@ function foundIn(
 ): Pick<StatementCount, 'found' | 'choices'> & {
   /** The values that no statement sets, by their ids. */
   readonly unpicked: readonly { readonly id: string; readonly at: StatementPlace }[];
+  /** The parts that are left out for a mistake and that can give one of these. */
+  readonly byPart: readonly FlatUnknown[];
 } {
   const picked = finds.filter((r) => !settled.isOver(r));
   const marks = [
@@ -624,11 +672,12 @@ function foundIn(
       setBy.set(id, isOpen(r) ? undefined : r);
   // A part that is left out for a mistake can be what gives one of these, so nothing is to pick before that
   // part is corrected. No value follows from a capacitor.
-  const isLeft = all.unsupported.some(({ leftOut }) => !!leftOut && leftOut !== 'capacitor');
+  const byPart = all.unsupported.filter(({ leftOut }) => leftOut && leftOut !== 'capacitor');
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
-    choices: isLeft ? 0 : picked.length,
-    unpicked: isLeft ? [] : marks.filter(({ id }) => !setBy.get(id)),
+    choices: byPart.length ? 0 : picked.length,
+    unpicked: marks.filter(({ id }) => !setBy.get(id)),
+    byPart,
   };
 }
 

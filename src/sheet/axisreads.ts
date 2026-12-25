@@ -9,7 +9,8 @@
 // typed values a run found outside their tables (typedOutside).
 
 import type { OutsideTable, AnyTable } from '../types';
-import { chainOf, setterOf, statedBy } from './depends';
+import { chainOf } from './depends';
+import { setterOf, statedBy } from './setters';
 import { devicesOf } from './devices';
 import { fingerOf, withFingers } from './fingers';
 import { asLines, type LinedSheet } from './lines';
@@ -90,7 +91,12 @@ export interface TypedOutside {
   readonly quantity: string;
   readonly value: number;
   /** The transistors that read it outside their tables, each with the range that its table holds. */
-  readonly reads: readonly { readonly device: string; readonly held: readonly [number, number] }[];
+  readonly reads: readonly {
+    readonly device: string;
+    readonly held: readonly [number, number];
+    /** The length that `held` is for, over every voltage of the table (OutsideTable.L). */
+    readonly L?: number;
+  }[];
   /** The range that all those tables hold; absent where they share no value. */
   readonly held?: readonly [number, number];
   /** For a length typed without its prefix: the length that was meant, which all of them hold. */
@@ -113,7 +119,11 @@ export function typedOutside(
     const by = lv && setterOf(tree, lv, o.quantity).typed;
     if (!by) return;
     const id = `${by.at.path}${by.param} ${o.quantity}`;
-    const reads = [...(found.get(id)?.reads ?? []), { device: path.join('.'), held: o.held }];
+    const { held: ofTable, L } = o;
+    const reads = [
+      ...(found.get(id)?.reads ?? []),
+      { device: path.join('.'), held: ofTable, ...(L === undefined ? {} : { L }) },
+    ];
     const lo = Math.max(...reads.map((r) => r.held[0]));
     const hi = Math.min(...reads.map((r) => r.held[1]));
     const held = lo <= hi ? ([lo, hi] as const) : undefined;

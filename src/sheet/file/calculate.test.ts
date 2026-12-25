@@ -22,7 +22,7 @@ import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';
 import { isImposed, verdictOf } from '../states';
-import { searchSets, treeOf } from '../structure';
+import { treeOf } from '../structure';
 import type { SheetResult } from '../types';
 import {
   apart,
@@ -71,7 +71,7 @@ describe('the searches of a circuit', () => {
     'find each voltage by itself in %s',
     (path, doc) => {
       const { graph } = treeOf(readSheet(converted(path, doc)).lines!);
-      expect(searchSets(graph).filter((set) => set.length > 1)).toEqual([]);
+      expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
     },
   );
 });
@@ -371,7 +371,7 @@ describe('an amplifier with a fixed width for each transistor', () => {
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
       expect(apart(was[n], is[n]), n).toBeLessThan(1e-3);
     const { graph } = treeOf(readSheet(file).lines!);
-    expect(searchSets(graph).map((set) => [...set].sort())).toEqual(sets);
+    expect(graph.searched.map((set) => [...set].sort())).toEqual(sets);
   });
 
   it('searches the voltage of a node with the balance of the currents there', () => {
@@ -1533,6 +1533,18 @@ describe('a sheet with a statement too few or too many', () => {
     }
   });
 
+  it.each(circuits)('names the part with a mistake that each value waits for: %s', (_, file) => {
+    for (const [i, { name }] of file.transistors!.entries()) {
+      const wrong = { ...file, transistors: file.transistors!.map((t) => ({ ...t })) };
+      Object.assign(wrong.transistors[i], { type: 'q' });
+      const { withheld = {}, waitsFor = {} } = calculated(wrong);
+      const names = Object.keys(withheld).filter((n) => withheld[n] === '');
+      const parts = names.map((n) => waitsFor[n]?.map(({ why, at }) => `${why} ${at.name}`));
+      expect([name, names.length > 0]).toEqual([name, true]);
+      expect(parts.filter((all) => !all?.includes(`mistake ${name}`))).toEqual([]);
+    }
+  });
+
   /** The OTA with two equations that wait on different things. */
   const waiting = (over: Parameters<typeof ota>[0]): FileSheet =>
     ota({
@@ -1577,6 +1589,26 @@ describe('a sheet with a statement too few or too many', () => {
     const typed = waiting({ transistors: changed('M5', 'gm_id').transistors });
     expect(calculated(typed).values['M1__gm']).toBeGreaterThan(0);
     expect(waitsFor['V(x)']).toBeUndefined();
+  });
+
+  it('tells of a value that waits on a part with a mistake, and of what is missing too', () => {
+    const wrong = (name: string) =>
+      ota().transistors!.map((t) => (t.name === name ? { ...t, type: 'q' } : t));
+    const why = 'the entry of transistor M5 has a mistake';
+    const checks = [{ id: 'gate', kind: 'critical', lhs: 'V(tail)-M5.vdsat', op: '>=', rhs: '0' }];
+    expect(rowsOf(waiting({ checks, transistors: wrong('M5') }))).toEqual({
+      y: `Not calculated, because ${why}.`,
+      gate: `Not calculated, because ${why}.`,
+    });
+    const params = [{ name: 'I_tail', owner: 'choice', unit: 'A' }];
+    const both = [{ name: 'x', expr: 'M4.gm + M5.gm' }];
+    expect(rowsOf(waiting({ params, equations: both, transistors: wrong('M4') })).x).toBe(
+      'Not calculated, because the entry of transistor M4 has a mistake and I_tail is left to set.',
+    );
+    // An entry without a name is named by its list.
+    const elements = [{ kind: 'R', between: ['out', 'gnd'], value: 1e6 }];
+    const file = waiting({ elements, equations: [{ name: 'x', expr: 'V(out)' }] });
+    expect(rowsOf(file).x).toBe('Not calculated, because an entry of elements has a mistake.');
   });
 
   it('tells of a value that waits on a name that nothing defines', () => {

@@ -1,5 +1,5 @@
-// Flat ESLint config for the three packages: the pure-TS core (src/), the circuit drawing
-// (drawing/src) and the Svelte 5 web app (web/src, web/e2e). Style/formatting is prettier's job — this lints for
+// Flat ESLint config for the three packages: the pure-TS core (src/) with the command beside it (cli/), the
+// circuit drawing (drawing/src) and the Svelte 5 web app (web/src, web/e2e). Style/formatting is prettier's job — this lints for
 // correctness smells only, so the rule set stays close to the recommended presets.
 import tseslint from 'typescript-eslint';
 import svelte from 'eslint-plugin-svelte';
@@ -97,6 +97,7 @@ export default tseslint.config(
     // source: write it as UNIT_SPACE, the escape \u00a0 or &nbsp;, never as the character.
     files: [
       'src/**/*.ts',
+      'cli/**/*.ts',
       'drawing/src/**/*.ts',
       'web/src/**/*.ts',
       'web/src/**/*.svelte',

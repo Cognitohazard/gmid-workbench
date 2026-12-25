@@ -44,7 +44,7 @@ export const LAYERS = [
     parts: ['src/corners', 'src/find', 'src/picker'],
   },
   { name: 'the public API', parts: ['src/index.ts'] },
-  { name: 'the app', parts: ['web/src'] },
+  { name: 'the app and the command', parts: ['web/src', 'cli'] },
 ];
 
 /** The imports from a higher layer that stay allowed. */

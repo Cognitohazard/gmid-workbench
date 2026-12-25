@@ -13,6 +13,8 @@ import { fingerFaults, type FingerFault } from '../fingers';
 import { andList } from '../../units';
 import { FINGERS } from '../../namespace';
 import type { QAWarning } from '../../types';
+import { countStatements } from '../count';
+import { setBy } from '../setters';
 import { wireOk } from '../flat';
 import {
   isDrainOnSource,
@@ -365,7 +367,7 @@ const IN_LINES: {
     Wf: fingerWidth,
     headroom,
     sigmas: LATER,
-    goal: LATER,
+    goal: APART,
     found: APART,
     provides: (names) => ({ provides: names.map(withJoinedNames) }),
     simplifications,
@@ -443,8 +445,14 @@ export function inParent(file: FileSheet): FileSheet {
 
 type PartList = (typeof LISTS_OF.part)[number];
 
-/** A part whose entry has a mistake, on the nodes that the entry names. */
-function partLeftOut(name: string, list: PartList, entry: unknown): UnsupportedPart {
+/** A part whose entry has a mistake, on the nodes that the entry names. `where` stands in for the name of
+ *  one that has none. */
+function partLeftOut(
+  list: PartList,
+  where: string,
+  entry: unknown,
+  name?: string,
+): UnsupportedPart {
   const written = isObject(entry) ? entry : {};
   const on =
     list === 'transistors'
@@ -460,9 +468,11 @@ function partLeftOut(name: string, list: PartList, entry: unknown): UnsupportedP
     isObject(entry) &&
     ends.every((at) => isNode(at) || (list === 'blocks' && at[1] === null)) &&
     (list !== 'elements' || ends.length > 1);
-  const component = written.kind === 'C' ? 'capacitor' : 'other';
+  const component = written.kind === 'C' ? 'capacitor' : 'component';
+  const kinds = { transistors: 'transistor', elements: component, blocks: 'block' } as const;
   return {
-    ...{ name, nodes, leftOut: list === 'transistors' ? 'transistor' : component },
+    ...{ name: name ?? where, nodes, leftOut: kinds[list] },
+    ...(name === undefined ? { unnamed: true } : {}),
     ...(isWhole ? {} : { anywhere: true }),
   };
 }
@@ -637,7 +647,7 @@ function linesOfFile(
         const { name, testbench } = isObject(entry) ? entry : {};
         if (isHeld.has(i) || (isBlock && testbench === true)) return [];
         const isOwn = typeof name === 'string' && name.trim() !== '' && !names.has(name);
-        return [partLeftOut(isOwn ? name : `entry ${i + 1} of ${list}`, list, entry)];
+        return [partLeftOut(list, `entry ${i + 1} of ${list}`, entry, isOwn ? name : undefined)];
       });
     });
 
@@ -754,7 +764,37 @@ function linesOfFile(
     if (fault.why === 'find') notYet.push({ ...place, message });
     else report(place, message);
   }
-  return { lines: whole, notYet, notInFile };
+  const goal = file.goal as { min?: Expression; max?: Expression } | undefined;
+  const searched = searchedLength(whole);
+  if (goal && !isFollowed(whole, goal.min ?? goal.max, searched)) later(file, 'goal');
+  if (searched === undefined) return { lines: whole, notYet, notInFile };
+  const { for: inputs = '', values = {} } = file.found ?? {};
+  const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
+  const params = whole.params.map((p): LinedVar => {
+    if (p.name !== searched) return p;
+    const { open: _, ...rest } = p;
+    const prefer = goal?.max === searched ? 'max' : 'min';
+    return { ...rest, prefer, ...(found ? { found } : {}) };
+  });
+  return { lines: { ...whole, params }, notYet, notInFile };
+}
+
+/** Whether a goal on `expr` is one that the calculation follows. It is where it names the length that the
+ *  search finds. On another length it is where nothing can move that length: it is typed, or no length is
+ *  searched for. */
+const isFollowed = (sheet: LinedSheet, expr: Expression | undefined, searched?: string): boolean =>
+  setBy(sheet, 'L').has(String(expr)) &&
+  sheet.params.some(
+    ({ name, value }) =>
+      name === expr && (searched === undefined || name === searched || Number.isFinite(value)),
+  );
+
+/** The length that the search from the requirements finds: the only value that is marked with `find` and
+ *  that no statement gives, while nothing is missing or one too many. */
+function searchedLength(sheet: LinedSheet): string | undefined {
+  if (!sheet.params.some((p) => p.open === 'find')) return undefined;
+  const { lengths, choices, left, tooMany } = countStatements(sheet);
+  return choices === 1 && !left.length && !tooMany.length ? lengths[0] : undefined;
 }
 
 /** What is wrong with a finger width that has no number. `said` is what the file says for it. */

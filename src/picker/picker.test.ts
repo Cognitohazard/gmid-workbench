@@ -494,7 +494,7 @@ describe('the search', () => {
 
   // The margin at a cut is an artifact OF the cut. Two budgets on one sheet and one spec give
   // two different "fails by X%" numbers, because the search stopped in two different places: at the
-  // sheet's own choices, the offset is 127% over its target, and after one knob it is 98% over.
+  // sheet's own choices, the offset is 129% over its target, and after one knob it is 100% over.
   // Neither may be read as the design's property — which is why both causes lead with the stop
   // rather than the number.
   it('never lets a margin quoted at a search cut stand as the design property', () => {
@@ -507,8 +507,8 @@ describe('the search', () => {
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.2714, 3);
-    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.9757, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.2927, 3);
+    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.9955, 3);
     for (const [c, at] of [
       [tight, "With the sheet's own choices"],
       [looser, 'There'],
@@ -861,9 +861,9 @@ describe('the search', () => {
     );
     // A requirement of a block has the block's own label, and both of its sides.
     const stack = at('multistage/fd-telescopic-ota.json');
-    expect(stack.bindingCheck?.id).toBe('cbp.stack-fits');
+    expect(stack.bindingCheck?.id).toBe('cbn.stack-fits');
     expect(stack.cause).toMatch(
-      / stack above ground of cbp fails: it is \u2212633\.3\u00a0mV, and at least 0\u00a0V is required\. /,
+      / stack under the supply of cbn fails: it is 500\u00a0mV, and at least 1\.16\d*\u00a0V is required\. /,
     );
     for (const c of [outside, stack, at('otas/folded-cascode-ota.json')]) {
       expect(c.cause!.length).toBeLessThan(280);

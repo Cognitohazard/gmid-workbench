@@ -24,10 +24,12 @@
     findableLengths,
     finds,
     lengthText,
+    foundLines,
     noLengthClause,
     ordinal,
     setByText,
     withFindPlace,
+    withFindResult,
     withFound,
     withParams,
     withPreferred,
@@ -212,7 +214,7 @@
   import MapControls from './MapControls.svelte';
   import { mapHost } from './mapHost.svelte';
   import { comparedText } from './mapwords';
-  import type { LimitWords } from './LimitName.svelte';
+  import LimitName, { type LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import { exportTable, type ExportTable } from './netlistrows';
@@ -246,7 +248,7 @@
   import Equation from './Equation.svelte';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { inWords, openEntries, type Known } from './filerows';
+  import { inWords, isTypedStill, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -446,20 +448,38 @@
 
   // ── The lengths the sheet gives to the search. A search reads the sheet as it is written, and every
   // other evaluation on this panel reads it with the lengths that belong to it now (lengths.doc).
+  /** The sheet as the search reads it. A length that the designer has just left to the tool has no number
+   *  in a sheet file, so it keeps the one from before that change until the search has ended. */
+  const askedSheet = $derived.by((): SheetDoc | LinedSheet => {
+    const before = host.before?.params;
+    if (!host.counted || !before || !cfg.params.some((p) => finds(p) && !p.found)) return cfg;
+    const params = cfg.params.map((p) => {
+      const was = before.find((q) => q.name === p.name)?.value;
+      return finds(p) && typeof was === 'number' ? { ...p, value: was } : p;
+    });
+    return { ...cfg, params } as typeof cfg;
+  });
   const lengths = lengthSearch({
     evaluator,
-    sheet: () => storedDoc,
+    sheet: () => askedSheet,
     question: () => {
-      if (!primary || refusal || file) return undefined;
-      const run = selectionRun(primary, storedDoc, selection);
+      if (!primary || refusal || (file && !host.counted)) return undefined;
+      const run = selectionRun<SheetDoc | LinedSheet>(primary, askedSheet, selection);
       return run.keys.length
         ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary, refs }
         : undefined;
     },
     paused: () => dragging,
-    // A sheet that was not restored whole is not written over by a search.
-    store: (doc) => {
-      if (!restoreNote) onChange(doc);
+    explains: () => !file,
+    store: (result) => {
+      if (file) {
+        const values = result.lengths.flatMap((l) =>
+          l.value === undefined ? [] : [[l.name, l.value]],
+        );
+        host.keepFound({ for: result.for, values: Object.fromEntries(values) });
+      }
+      // A sheet that was not restored whole is not written over by a search.
+      else if (!restoreNote) onChange(withFindResult(storedDoc, result));
     },
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
@@ -669,14 +689,16 @@
   // cards all read the resolved tree, while every edit keeps targeting the raw cfg (so
   // a ref stays a ref in the persisted doc — that is what makes it live). Each length given to the
   // search is at the value the panel shows for it.
-  const resolved = $derived(resolveSheetRefs(withFound(lengths.doc), refs));
+  const resolved = $derived(
+    resolveSheetRefs(withFound('transistors' in lengths.doc ? storedDoc : lengths.doc), refs),
+  );
   /** The sheet as every text on the panel reads it. A sheet file has no reference to resolve here. */
   const rr = $derived<{ doc: SheetDoc | LinedSheet; warnings: QAWarning[] }>(
-    host.counted ? { doc: host.counted.lines, warnings: [] } : resolved,
+    'transistors' in lengths.doc ? { doc: withFound(lengths.doc), warnings: [] } : resolved,
   );
   /** The sheet that every question is asked of: with the lengths that belong to it now, and with its
    *  whole operating range. */
-  const sheet = $derived(host.counted?.lines ?? lengths.doc);
+  const sheet = $derived(lengths.doc);
   /** A param as every evaluation reads it: a length given to the search is at the value the panel
    *  shows for it, and at no number where none was found. */
   const shownParam = (name: string): SheetVar | undefined =>
@@ -1227,7 +1249,11 @@
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(
     (homeRun?.result ? typedOutside(rr.doc, homeRun.result) : []).filter(
-      (o) => o.path.length || cfg.params.some((p) => p.name === o.param && p.value === o.value),
+      (o) =>
+        o.path.length ||
+        (file
+          ? isTypedStill(file, o)
+          : cfg.params.some((p) => p.name === o.param && p.value === o.value)),
     ),
   );
   /** The table of a transistor of a sheet file at the condition on the screen. One that names no device
@@ -1517,11 +1543,17 @@
     return dragging ? 'waits for the slider' : `finding · ${lengths.progress?.count ?? 0} tried`;
   };
   const reasonLines = $derived.by((): readonly Line[] => {
-    if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined')
-      return [
-        [{ kind: 'text', text: `${unfoundText}.` }],
-        ...(unfound.none.why === 'no-answer' ? (unfound.none.by.reason ?? []) : []),
-      ];
+    if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined') {
+      const { none } = unfound;
+      // A sheet without a circuit has all of its reasons at the length itself.
+      const why = file
+        ? foundLines(unfound, findWords)
+        : none.why === 'no-answer'
+          ? (none.by.reason ?? [])
+          : [];
+      if (file) for (const l of why) DETAIL.add(l);
+      return [[{ kind: 'text', text: `${unfoundText}.` }], ...why];
+    }
     const { items, rangeEnds } = homeRun?.result ?? {};
     return reasonOf(
       untoldAtField(promptedVerdict(shownVerdict)),
@@ -3150,9 +3182,11 @@
     if (outdatedText)
       return refused(
         `${outdatedText} ${
-          givenLengths.length > 1
-            ? 'Find the lengths again, or choose “typed” to keep these.'
-            : 'Find the length again, or choose “typed” to keep this one.'
+          file
+            ? 'Find the length again, or type a number in its field.'
+            : givenLengths.length > 1
+              ? 'Find the lengths again, or choose “typed” to keep these.'
+              : 'Find the length again, or choose “typed” to keep this one.'
         }`,
       );
     if (evaluator.busy('run'))
@@ -4071,45 +4105,14 @@
       {@const place =
         lengths.order.length > 1 ? `${ordinal(lengths.order.indexOf(p.name) + 1)} · ` : ''}
       {@const was = lengths.before(p.name)}
-      {@const searching =
-        lengths.state === 'finding' &&
-        !dragging &&
-        p.name === (lengths.progress?.name ?? lengths.order[0])}
       {@const earlierHere =
         found?.value !== undefined && was !== undefined && was !== found.value
           ? ` · was${UNIT_SPACE}${lengthText(was)}`
           : ''}
       {@const text =
         finding ?? `${found ? lineText(setByText(found, findWords)) : 'found'}${earlierHere}`}
-      <!-- One button whose word changes, so that it keeps the keyboard focus. -->
-      {@const act =
-        lengths.state === 'stopped'
-          ? ('again' as const)
-          : searching
-            ? ('stop' as const)
-            : finding === undefined
-              ? ('why' as const)
-              : undefined}
       <span class="rng sfound" class:busy={lengths.state === 'finding'} data-found={p.name}
-        >{`${place}${text}${act ? ' · ' : ''}`}{#if act}<button
-            type="button"
-            class="lact"
-            data-find-stop={act === 'stop' ? '' : undefined}
-            data-find-again={act === 'again' ? '' : undefined}
-            data-length-toggle={act === 'why' ? p.name : undefined}
-            aria-expanded={act === 'why' ? opened.has(`length:${p.name}`) : undefined}
-            onclick={() => {
-              if (act === 'stop') return lengths.stop();
-              if (act === 'again') return lengths.again();
-              toggleOpen(`length:${p.name}`);
-              if (!found) lengths.explain();
-            }}
-            >{act === 'stop'
-              ? 'stop'
-              : act === 'again'
-                ? 'find again'
-                : `${opened.has(`length:${p.name}`) ? '▾' : '▸'} why`}</button
-          >{/if}</span
+        >{place}{text}{@render searchButton(p.name, true)}</span
       >
     {:else if isSweepable(p) && !out}
       {#if p.value < p.min || p.value > p.max}
@@ -4148,6 +4151,68 @@
       onStart={setParam}
     />
   {/if}
+{/snippet}
+
+<!-- What can be done about a length that the search finds: one button whose word changes, so that it keeps
+     the keyboard focus. -->
+{#snippet searchButton(name: string, hasReasons: boolean)}
+  {@const isSearched =
+    lengths.state === 'finding' &&
+    !dragging &&
+    name === (lengths.progress?.name ?? lengths.order[0])}
+  {@const act =
+    lengths.state === 'stopped'
+      ? ('again' as const)
+      : isSearched
+        ? ('stop' as const)
+        : hasReasons && findingText(name) === undefined
+          ? ('why' as const)
+          : undefined}
+  {#if act}&nbsp;· <button
+      type="button"
+      class="lact"
+      data-find-stop={act === 'stop' ? '' : undefined}
+      data-find-again={act === 'again' ? '' : undefined}
+      data-length-toggle={act === 'why' ? name : undefined}
+      aria-expanded={act === 'why' ? opened.has(`length:${name}`) : undefined}
+      onclick={() => {
+        if (act === 'stop') return lengths.stop();
+        if (act === 'again') return lengths.again();
+        toggleOpen(`length:${name}`);
+        if (!lengths.of(name)) lengths.explain();
+      }}
+      >{act === 'stop'
+        ? 'stop'
+        : act === 'again'
+          ? 'find again'
+          : `${opened.has(`length:${name}`) ? '▾' : '▸'} why`}</button
+    >{/if}
+{/snippet}
+
+<!-- What stands under a length that a sheet file leaves to the tool: how far the search is, or what sets
+     the length. For one that was found before the file was opened, that is not known. -->
+{#snippet searchedNote(name: string)}
+  {@const found = lengths.of(name)}
+  {@const finding =
+    lengths.state === 'finding'
+      ? `${lengths.progress?.count ?? 0} tried`
+      : lengths.state === 'stopped'
+        ? findingText(name)
+        : lengths.order.includes(name) && !found
+          ? 'found'
+          : undefined}
+  {#if finding ?? found}<span
+      class="rng sfound"
+      class:busy={lengths.state === 'finding'}
+      data-found={name}
+      >{#if finding}{finding}{:else if found?.by}<LimitName
+          words={limitWords(found.by)}
+          side="low"
+        /> sets it{:else if found}{lineText(setByText(found, findWords))}{/if}{@render searchButton(
+        name,
+        false,
+      )}</span
+    >{/if}
 {/snippet}
 
 <!-- A long text shown on one line until it is opened: the sheet's description, a parameter's
@@ -5700,6 +5765,8 @@
           before={cornerControl}
           after={openItems ? undefined : belowEquations}
           tools={onKept && keepAndCompare}
+          searched={searchedNote}
+          isWaiting={waiting}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button

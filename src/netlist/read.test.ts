@@ -229,7 +229,16 @@ R3 a b 1
       'SPICE takes the first line as the title. If it is a component, put a line above it.';
     for (const first of ['M1 d g s b nch w=1u l=1u', 'R1 a b 10k', 'V1 vdd 0 1.8'])
       expect(checked(readSpice(`${first}\nR2 a 0 1k`)), first).toEqual([[1, reason]]);
-    for (const first of ['Two stage amplifier', 'Miller OTA version 2', '* R1 a b 10k'])
+    // Without a size or a value, a node that the other parts use too tells a component.
+    for (const first of ['M1 out in 0 0 nx', 'M1 vdd in a a nx', 'R1 a vdd', 'X1 in A buffer'])
+      expect(checked(readSpice(`${first}\nR2 a b 1k`)), first).toEqual([[1, reason]]);
+    for (const first of [
+      'Two stage amplifier',
+      'Miller OTA version 2',
+      'C2 ladder cell',
+      'M1 and M2 form the pair',
+      '* R1 a b 10k',
+    ])
       expect(checked(readSpice(`${first}\nR2 a 0 1k`)), first).toEqual([]);
     // A file made to be included has no title: its first line is a statement.
     expect(readSpice('.subckt a p\nR1 p 0 1k\n.ends').circuits).toHaveLength(1);

@@ -56,6 +56,9 @@ export interface FileHost {
   make(change: sheetFile.Change): string | undefined;
   /** Puts a typed text into the field at `path`, or gives the reason why it can't be there. */
   type(path: Path, text: string): string | undefined;
+  /** Keeps what the tool found for the open values with the file. The designer changed nothing, so `undo`
+   *  passes over it. */
+  keepFound(found: sheetFile.FileFound): void;
   /** Puts numbers in SI units in the place of values, by the names that the file has for them. */
   setValues(values: Readonly<Record<string, number>>): void;
   /** Shows the field of `to` in the row of a transistor. What `from` states goes. */
@@ -73,6 +76,10 @@ export interface FileHost {
   undo(): void;
 }
 
+/** What the designer has in a file, as one text. What the tool found for it is left out. */
+const textOf = (file: FileSheet | undefined): string =>
+  JSON.stringify({ ...file, found: undefined });
+
 export function fileHost({ file: opened, store, known, made }: FileHostOpts): FileHost {
   // The bench keeps its state in proxies, and the functions of the core read a file many times.
   const file = $derived.by(() => {
@@ -81,7 +88,7 @@ export function fileHost({ file: opened, store, known, made }: FileHostOpts): Fi
   }) as FileSheet | undefined;
 
   let changes = $state.raw<readonly { before: FileSheet; after: string; path: Path }[]>([]);
-  const text = $derived(JSON.stringify(file));
+  const text = $derived(textOf(file));
   /** The change that `undo` takes back. After a change from outside this host there is none, because
    *  `undo` would take that one back too. */
   const lastChange = $derived.by(() => {
@@ -91,7 +98,7 @@ export function fileHost({ file: opened, store, known, made }: FileHostOpts): Fi
   /** What takes the whole sheet back, while it is as it was made. */
   const unmake = $derived.by(() => {
     const start = lastChange ? undefined : made?.();
-    return start && JSON.stringify(start.file) === text ? start.undo : undefined;
+    return start && textOf(start.file) === text ? start.undo : undefined;
   });
   /** The place that the designer changed last. Of two statements that disagree, it is the one to
    *  correct. */
@@ -109,7 +116,7 @@ export function fileHost({ file: opened, store, known, made }: FileHostOpts): Fi
 
   function make(change: sheetFile.Change): string | undefined {
     if ('refused' in change) return change.refused;
-    const after = JSON.stringify(change.file);
+    const after = textOf(change.file);
     if (!file || after === text) return undefined;
     changes = [...(lastChange ? changes : []), { before: file, after, path: change.path }].slice(
       -MOST_CHANGES,
@@ -153,6 +160,11 @@ export function fileHost({ file: opened, store, known, made }: FileHostOpts): Fi
       if ('file' in change && sheetFile.at(change.file, range) === undefined)
         places.delete(idOf(range));
       return refused;
+    },
+    keepFound(found) {
+      if (!file) return;
+      const { found: _, ...rest } = file;
+      store(Object.keys(found.values).length ? { ...rest, found } : rest);
     },
     setValues(values) {
       if (!file) return;

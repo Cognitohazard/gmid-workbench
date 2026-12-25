@@ -625,6 +625,20 @@ A field has one of three states, and one function decides it for every group (`s
   the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
   says so.
 
+One length can be left to the requirements. [The search](#a-length-found-from-the-requirements) finds the
+shortest length at which they pass, or the longest where the sheet has the goal `{ "max": "L_in" }`. It
+starts by itself, as for a sheet without a circuit, and these rules hold:
+
+- Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
+  its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
+  again`. After a reload it reads `found`, because the file holds the length and not its reason.
+- If no length passes, the line under the title names the requirements that conflict. Its `why` gives the
+  lengths that each of them needs, and what to change.
+- The numbers are grey until the length is found, with no mark of pass or fail.
+- `Undo` takes back what you typed, and passes over what the search found.
+- Two open lengths stay open. The line under the title counts them, and `why` says that the tool can find
+  only one of them.
+
 Blue means only what is left to set. A field that you opened yourself and that the design can do without
 is plain. An empty supply that no result needs says `no result needs it`.
 
@@ -657,7 +671,8 @@ hold:
 - A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
   it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
   and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
-  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Without a
+  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Where the entry
+  of a part has a mistake, it names the part, as in `waits for M1`. Without a
   table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
   it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
   there`.
@@ -1354,13 +1369,15 @@ in force. The reason stays under the field until your next entry (`markInvalid` 
 
 A typed value that lies outside the table of a transistor has the same red field, and it stays as
 typed. The message under it gives the value and the range of the table, for example `L is 0.5 m. The
-table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). It takes the width of the column of its
+table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). A unit that both ends have is written once,
+as in `1 to 4 µm`. The message takes the width of the column of its
 field, and at 400 px the full width of the row. A length that only lacks its prefix also has a button
 with the correction, `use 0.5 µm`. The tool never applies a correction by itself. The message at the
 field is the one place that gives this reason. The banner, `why` and the corner of the design point
 leave it out, and a check that waits only on such a value reads `not calculated` with no sentence. The lengths and the voltages of a table are fixed. The range of
-gm/ID follows from the length and the voltages of the transistor, so its message says `At this bias
-the table has`.
+gm/ID or V\* follows from the length, and the voltages can narrow it. So its message says `At this L the
+table has`, or `At this bias the table has` where the voltages are known. Where the length itself is
+outside the table, only the length has a message.
 
 A control that you cannot use stays in its place, with its label, and stays in the tab order
 (`disabled.ts`). Its reason shows in one line under it (`.why-disabled`). In a dense row, the reason

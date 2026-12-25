@@ -23,8 +23,9 @@ import {
   type SheetVar,
 } from '../sheet';
 import { asLines, belowOf, placeOf, type LinedSheet, type TransistorLine } from '../sheet/lines';
-import { setBy } from '../sheet/depends';
+import { sheetFormat } from '../sheet/nodes';
 import { openedSheet } from '../sheet/resolve';
+import { setBy } from '../sheet/setters';
 import type { FindResult } from './lengths';
 
 /** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
@@ -115,7 +116,8 @@ function statedBy({ entries: _e, block: _b, params: _p, states, ...rest }: Trans
  * The inputs that the found lengths of a sheet depend on, as one string: the sheet with its blocks,
  * the content of every table it reads at each checked condition, and the settings. What was found is
  * left out, and so is what moves no number: a label, a note, and the ends of a slider. A stored
- * length with another string was found for other inputs (foundIsCurrent).
+ * length with another string was found for other inputs (foundIsCurrent). For a document in a format that
+ * is not read here, such as a sheet file without its lines, it throws the reason that a run gives.
  */
 export function foundFor(
   doc: SheetDoc | LinedSheet,
@@ -126,6 +128,8 @@ export function foundFor(
   base?: ConditionKey,
   opts: Pick<RunOptions, 'settings'> = {},
 ): string {
+  const { reason } = sheetFormat(doc);
+  if (reason !== undefined) throw new Error(reason);
   const whole = openedSheet(doc, refs).doc;
   const [first] = findOrderOf(whole);
   const inputs = (d: LinedSheet, top: boolean): unknown => ({

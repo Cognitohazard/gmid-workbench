@@ -21,6 +21,7 @@ import {
   type FindProgress,
   type FindResult,
   type LengthFound,
+  type LinedSheet,
   type Settings,
   type SheetDoc,
   type SheetRefIndex,
@@ -29,9 +30,12 @@ import { untrack } from 'svelte';
 import type { Bench } from './families';
 import type { SheetEvaluator } from './sheetEvaluator.svelte';
 
+/** A sheet as it is written: a stored one, or the lines of a sheet file. */
+type Sheet = SheetDoc | LinedSheet;
+
 /** What a search reads: the sheet as it is checked, the conditions, and the tables. */
 export interface FindQuestion {
-  readonly doc: SheetDoc;
+  readonly doc: Sheet;
   readonly keys: readonly ConditionKey[];
   readonly base: ConditionKey | undefined;
   readonly settings: Settings;
@@ -43,13 +47,15 @@ export interface FindQuestion {
 export interface LengthSearchOpts {
   readonly evaluator: SheetEvaluator;
   /** The sheet as the designer wrote it. */
-  readonly sheet: () => SheetDoc;
+  readonly sheet: () => Sheet;
   /** Undefined while nothing can be evaluated. */
   readonly question: () => FindQuestion | undefined;
   /** While true no search starts, for example while a slider is dragged. */
   readonly paused: () => boolean;
-  /** Keep the sheet with the lengths that were found. */
-  readonly store: (doc: SheetDoc) => void;
+  /** Whether the reasons of what it found have a place on the screen. */
+  readonly explains: () => boolean;
+  /** Keep the lengths that were found with the sheet. */
+  readonly store: (result: FindResult) => void;
   readonly failed: (kind: 'find' | 'findwhy', error: string) => void;
   readonly answered: (kind: 'find' | 'findwhy') => void;
 }
@@ -64,7 +70,7 @@ export interface LengthSearchHost {
   readonly state: FindState;
   /** The sheet as the panel evaluates and shows it: with the found lengths, or with the lengths
    *  before the edit while they are not known. */
-  readonly doc: SheetDoc;
+  readonly doc: Sheet;
   /** The lengths given to the search, in their order. */
   readonly order: readonly string[];
   readonly progress: FindProgress | undefined;
@@ -122,9 +128,9 @@ export function lengthSearch(o: LengthSearchOpts): LengthSearchHost {
           : 'finding',
   );
   /** Each length as it was last known: found, or typed where none was. */
-  const lengthsOf = (doc: SheetDoc): Record<string, number> =>
+  const lengthsOf = (doc: Sheet): Record<string, number> =>
     Object.fromEntries(doc.params.filter(finds).map((p) => [p.name, p.found?.value ?? p.value]));
-  const doc = $derived.by((): SheetDoc => {
+  const doc = $derived.by((): Sheet => {
     const sheet = o.sheet();
     if (!order.length) return sheet;
     if (done) return withFindResult(sheet, done.result);
@@ -158,9 +164,8 @@ export function lengthSearch(o: LengthSearchOpts): LengthSearchHost {
         untrack(() => {
           // An answer for the inputs before a newer edit is not kept.
           if (result.for !== inputs) return;
-          const sheet = o.sheet();
-          last = { result, was: lengthsOf(sheet), explained: false };
-          o.store(withFindResult(sheet, result));
+          last = { result, was: lengthsOf(o.sheet()), explained: false };
+          o.store(result);
         });
       },
       (e) => {
@@ -171,7 +176,9 @@ export function lengthSearch(o: LengthSearchOpts): LengthSearchHost {
     );
   });
   const wanted = $derived(
-    state === 'found' && (done ? !done.explained : explainAt !== undefined && explainAt === inputs),
+    state === 'found' &&
+      o.explains() &&
+      (done ? !done.explained : explainAt !== undefined && explainAt === inputs),
   );
   $effect(() => {
     const q = question;

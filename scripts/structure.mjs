@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { ALLOWED_CIRCLES, ALLOWED_IMPORTS, LAYERS } from './layers.mjs';
 
-/** The folders with the sources of the three packages. */
-const SOURCES = ['src', 'drawing/src', 'web/src'];
+/** The folders with the sources of the three packages and of the command that draws a netlist. */
+const SOURCES = ['src', 'drawing/src', 'cli', 'web/src'];
 /** The packages that others import by name. Each one lists its entry files in its package.json. */
 const PACKAGES = ['.', 'drawing'];
 

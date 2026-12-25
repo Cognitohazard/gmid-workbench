@@ -44,13 +44,15 @@ import {
   type Origin,
   type StructureFinding,
 } from './gate';
-import { chainOf, setterOf } from './depends';
+import { chainOf } from './depends';
+import { setterOf } from './setters';
 import {
   asLines,
   assignments,
   belowOf,
   inNamesOfSheet,
   isLine,
+  isSameEntry,
   leastHeadroomsOf,
   membersOf,
   openedOf,
@@ -672,9 +674,16 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         : check
           ? [check.lhs, check.rhs].flatMap(namesOf)
           : [name];
-    return [...new Set(read.flatMap((n) => res.waitsFor?.[n] ?? []))];
+    // A quantity of a part that is left out is no name of the result.
+    const blockers = read.flatMap((n): readonly Blocker[] => {
+      const wrong = place.tree.leftOutAt(place.path + n);
+      return wrong ? [{ why: 'mistake', at: wrong }] : (res.waitsFor?.[n] ?? []);
+    });
+    return blockers.filter(
+      ({ why, at }, i) => blockers.findIndex((b) => b.why === why && isSameEntry(b.at, at)) === i,
+    );
   };
-  const counted = res.waitsFor
+  const counted = place.tree.isFromFile
     ? out.map((i) =>
         i.status === 'withheld' ? { ...i, on: withBlockers(i.on, blockersOf(i)) } : i,
       )

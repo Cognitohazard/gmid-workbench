@@ -4,7 +4,8 @@
 import type { PointProbe } from '../corners';
 import type { AnyTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
-import { chainOf, setBy } from '../sheet/depends';
+import { chainOf } from '../sheet/depends';
+import { setBy } from '../sheet/setters';
 import { fingerChoices } from '../sheet/fingers';
 import type { Values } from './readings';
 import type { NoValue } from './result';

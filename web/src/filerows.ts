@@ -87,6 +87,8 @@ export interface FieldView {
   readonly isLeft: boolean;
   /** The name that an expression reads the value by, where the tool finds it. */
   readonly found?: string;
+  /** The name of the value of the sheet that it is then, such as "L_in" for the L of M1. */
+  readonly param?: string;
   /** Between which values the tool looks for one that it finds. */
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
 }
@@ -194,6 +196,7 @@ class Fields {
       number: typeof held === 'number' ? numberText(held, units, readText) : undefined,
       isLeft: isMissing && state === 'empty',
       found: state === 'find' ? this.nameAt(path, definition) : undefined,
+      param: param && state === 'find' ? String(at(file, [...param, 'name'])) : undefined,
       range: undefined as FieldView['range'],
     };
     this.shown.set(view.id, view);
@@ -1076,8 +1079,30 @@ const kindOf = (file: FileSheet, path: Path): RequirementRow['kind'] => ({
 // What is left to set and to correct
 // ---------------------------------------------------------------------------------------------
 
+/** Where the file has a value of the top sheet, by the name that the calculation has for it: `L_in`, or
+ *  `M1.L` for one that stands in a transistor. */
+function pathOfValue(file: FileSheet, name: string): Path | undefined {
+  const [of, key] = name.split('.');
+  return pathOf(
+    file,
+    QUANTITIES.includes(key)
+      ? { sheet: '', list: 'transistors', name: of, key }
+      : { sheet: '', list: 'params', name, key: 'value' },
+  );
+}
+
+/** Whether the file still has the value of the top sheet that the calculation found outside a table. One
+ *  that is typed again waits for the next calculation. */
+export const isTypedStill = (file: FileSheet, { param, value }: TypedOutside): boolean => {
+  const path = pathOfValue(file, param);
+  return path !== undefined && at(file, path) === value;
+};
+
 /** The item that leads to `to`, with the name that the core has for the place. */
 function itemNamed(place: Place, to: string): Item {
+  const { sheet, list, name, key } = place;
+  if (key === undefined && ['transistors', 'elements', 'blocks'].includes(list))
+    return { nameHtml: escapeHtml(name ? sheet + name : `an entry of ${list}`), to };
   const { what, of } = placeWords(place);
   if (of !== undefined) return { quantityHtml: qLabel(what), nameHtml: escapeHtml(of), to };
   const node = sheetFile.nodeOfVoltage(what);
@@ -1177,14 +1202,13 @@ function corrections(
     });
   }
   for (const o of outside) {
-    const definition = o.path.length ? undefined : entryOf(file, 'value', o.param);
-    const path = definition && [...definition, 'value'];
+    const path = o.path.length ? undefined : pathOfValue(file, o.param);
     const view = fields.at(path);
-    // A value that is typed again since the calculation waits for the next one.
-    if (!path || !view || at(file, path) !== o.value) continue;
+    if (!path || !view || !isTypedStill(file, o)) continue;
     const { meant } = o;
+    const isOwn = path[0] === 'transistors';
     add(itemFor(file, view), {
-      html: outsideText(o, fields.unitsAt(path, at(file, definition))),
+      html: outsideText(o, fields.unitsAt(path, isOwn ? undefined : at(file, path.slice(0, -1)))),
       fixes: meant
         ? [
             {

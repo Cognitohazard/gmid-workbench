@@ -66,7 +66,7 @@
     {
       "name": "L_c",
       "label": "L of c",
-      "value": 1e-6,
+      "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -76,7 +76,7 @@
     {
       "name": "gm_id_m",
       "label": "gm/ID of m",
-      "value": 8,
+      "value": 12,
       "min": 4,
       "max": 14,
       "unit": "1/V",
@@ -86,7 +86,7 @@
     {
       "name": "gm_id_c",
       "label": "gm/ID of c",
-      "value": 8,
+      "value": 14,
       "min": 4,
       "max": 14,
       "unit": "1/V",
@@ -115,7 +115,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta of a matched pair, from the PDK"
+      "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "err_target",

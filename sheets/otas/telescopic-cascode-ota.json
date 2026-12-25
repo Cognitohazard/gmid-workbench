@@ -189,7 +189,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta of a matched pair, from the PDK"
+      "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "sign_p",
@@ -224,7 +224,7 @@
     {
       "name": "gm_id_casc",
       "label": "gm/ID of casc",
-      "value": 10,
+      "value": 14,
       "min": 4,
       "max": 16,
       "unit": "1/V",

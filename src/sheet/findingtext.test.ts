@@ -100,6 +100,7 @@ describe('numbers in finding text', () => {
     expect(marginText(-0.123)).toBe('−12\u00a0%');
     expect(marginText(0)).toBe('+0\u00a0%');
     expect(marginText(-2e-16)).toBe('−<0.0001\u00a0%');
+    expect(marginText(-338.16258)).toBe('−33820\u00a0%');
     expect(marginText(2e4)).toBe('—');
   });
 
