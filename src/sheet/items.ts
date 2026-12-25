@@ -70,7 +70,13 @@ import {
 } from './lines';
 import { expressionSites } from './sites';
 import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
-import { expressionProblem, problemAt, unitsNotChecked, type ExpressionProblem } from './units';
+import {
+  expressionProblem,
+  problemAt,
+  unitOfRelation,
+  unitsNotChecked,
+  type ExpressionProblem,
+} from './units';
 import { widthsNotChecked } from './widths';
 import { fallbacksBehind } from './calculated';
 import { sidesOf } from './checks';
@@ -647,12 +653,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
                   ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
                   ...(r.currentSource !== undefined ? { currentSource: r.currentSource } : {}),
                   ...(r.tableError !== undefined ? { tableError: r.tableError } : {}),
-                  unit: checkUnit(placeOf(at), {
-                    lhs,
-                    rhs,
-                    unit:
-                      r.transistor !== undefined ? 'V' : checks.find((c) => c.id === r.id)?.unit,
-                  }),
+                  unit:
+                    checkUnit(placeOf(at), {
+                      lhs,
+                      rhs,
+                      unit:
+                        r.transistor !== undefined ? 'V' : checks.find((c) => c.id === r.id)?.unit,
+                    }) ?? (isLine(at) ? undefined : unitOfRelation(at, lhs, rhs)),
                 }),
         }),
       });

@@ -2397,7 +2397,8 @@ searched in the same way over the lengths of its table.
 
 The answer is the lowest root at which two things hold. Each transistor is in the region that its line
 states, and each other solved value that follows is in its own typed range. If there is no such root, the
-answer is the lowest one. A `sheet-other-value` note with the severity info names the others, for
+answer is the lowest one. [Which root is the design](#which-root-is-the-design) says what else counts. A
+`sheet-other-value` note with the severity info names the others, for
 example "27.2 µA meets P1 too. Narrow the range to take it."
 
 Where no part has a sign change, the result is undetermined. The points show nothing about the values between
@@ -2409,6 +2410,32 @@ These searches read only the two ends of a typed range, because each point would
 - a search that runs at each trial value of another one, and a search that has another one inside it
 - a member of a set that is settled by sweeps
 - every search of a corner check
+
+#### Which root is the design
+
+Only the finished calculation shows whether a critical requirement holds, or whether a value that is found
+later keeps to its typed range. So there is one more check after the design point is calculated. It runs where
+a critical requirement fails, a found value misses its typed range, or a transistor is outside its region.
+
+1. Each search is read at the ends of the 16 parts of its range, with every other value where it was found. This
+   includes the search of a node voltage, whose range comes from the circuit. A search inside another one, a pair
+   and a set that is settled by sweeps are left out.
+2. For each other part with a sign change, the whole sheet is calculated once more with that search in that part.
+   One search is changed at a time. With more than eight such parts, the first solution stays.
+3. The design is the first solution at which everything holds, and the one found first comes before the others. If
+   there is none, it is the first one with each transistor in its region, each value in its typed range and at
+   least 0 V across each current source. If there is none either, the first solution stays.
+
+A solution at which something more has no number is not taken. An advisory requirement does not count. The
+requirements are read without the error of the table, so a sweep takes the same root as the sheet.
+
+The `sheet-other-value` note says why a root was passed over, for example "20 µA meets Rin too, but noise is
+5.2 nV there, and its limit is 5 nV." This check moves no value to make a requirement hold, because each of these
+values meets the relation of its search. A corner check keeps the sizes, so it never makes this choice. Nor does a
+step of a sensitivity, which stays at the root of the design.
+
+A corner check finds some values again, such as the error of a mirror. It first searches one part of the range on
+each side of the value that the design has, so it finds the same root there.
 
 ### Holding a width, solving the length
 

@@ -499,7 +499,9 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       return value === undefined ? e : { ...e, value };
     });
     const params = s.params.map((p): LinedVar => {
-      if (!plan.fixed.has(`p:${path}${p.name}`) || !Number.isFinite(values[p.name])) return p;
+      if (!Number.isFinite(values[p.name])) return p;
+      if (!plan.fixed.has(`p:${path}${p.name}`))
+        return p.open ? { ...p, inDesign: values[p.name] } : p;
       const { open: _open, expr: _expr, ...rest } = p;
       return { ...rest, value: values[p.name] };
     });

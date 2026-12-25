@@ -131,6 +131,8 @@ export interface LinedVar extends SheetVar {
   readonly expr?: string;
   /** What a sheet file says in place of a value: nothing yet, or that the tool finds it. */
   readonly open?: 'empty' | 'find';
+  /** In a sized design at another condition, the value that the design has. Its search starts there. */
+  readonly inDesign?: number;
 }
 
 /** A part of the circuit whose nodes are known, and its currents are not: one that no table and no law here

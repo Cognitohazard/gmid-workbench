@@ -23,6 +23,7 @@ import {
   treeCheckResults,
   withoutRange,
   rangePoints,
+  solvedValuesIn,
   withParams,
 } from './types';
 import type {
@@ -200,9 +201,10 @@ export function sheetSensitivities(
     : undefined;
   const onPoint = end !== undefined && rangePoints(r.doc).some((pt) => pt.name === end);
   const probeDoc = onPoint ? r.doc : withoutRange(r.doc);
-  const at = (over: Record<string, number>): SheetResult =>
+  const at = (over: Record<string, number>, near?: Readonly<Record<string, number>>): SheetResult =>
     evaluateLines(withParams(probeDoc, over), table, resolveDevice, {
       settings: opts.settings,
+      ...(near ? { near } : {}),
       ...(onPoint ? { rangePoint: end } : {}),
     });
 
@@ -212,6 +214,8 @@ export function sheetSensitivities(
     (res.rangeEnds ?? []).some((e) => e.name === end && !isComplete(e));
   const whole = (res: SheetResult): boolean => isComplete(res) && !endBroke(res);
   const base = at({});
+  // A search can have several solutions, and a small step must not go from one to another.
+  const near = solvedValuesIn(base);
   const baseOutside = outsideIn(base);
   if (baseOutside.length) {
     return dead(
@@ -276,7 +280,7 @@ export function sheetSensitivities(
       why?: string;
       beyond: boolean;
     } => {
-      const res = at({ [p.name]: p.value + dx });
+      const res = at({ [p.name]: p.value + dx }, near);
       const outside = outsideIn(res);
       beyond.push(...outside);
       if (outside.length)

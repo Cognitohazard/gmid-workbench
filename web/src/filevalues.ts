@@ -186,8 +186,11 @@ export const NO_VALUES: FileValues = {
  *  value it is what the value waits for. */
 export type ResultFor = (row: RequirementRow) => RequirementResult | ShownValue | undefined;
 
-/** How far a search can end from the value that the design must reach, relative to the value. */
+/** How far a value can be from the one that the design must reach, relative to the larger of the two. */
 const REACHED = 1e-3;
+const isClose = (value: number | undefined, asked: number): boolean =>
+  value !== undefined &&
+  Math.abs(value - asked) <= REACHED * Math.max(Math.abs(value), Math.abs(asked));
 
 const engine = createEngine();
 
@@ -247,6 +250,12 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const { values } = result;
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
+  /** The value that each left side was solved for. A search reaches it also where it is zero, and what the
+   *  tolerance of the search leaves is no share of zero. */
+  const isSolved = !result.structure && (result.solve?.kind ?? 'settled') === 'settled';
+  const solved = new Map(
+    (isSolved ? (result.required ?? []) : []).map((r) => [r.name, r.required] as const),
+  );
 
   /** The report of a block or of a transistor, by its path. */
   const reportAt = (path: readonly string[]) =>
@@ -522,7 +531,8 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (v === undefined) return waitsOf(of);
     const html = valueText(row, v);
     if (asked === undefined) return { html };
-    const isReached = Math.abs(v - asked) <= REACHED * Math.max(Math.abs(v), Math.abs(asked));
+    const isReached =
+      isClose(v, asked) || isClose(solved.get(sheetFile.withJoinedNames(of)), asked);
     return {
       atDesign: { value: v, valueHtml: html, marginHtml: '', status: isReached ? 'pass' : 'fail' },
     };

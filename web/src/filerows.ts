@@ -273,6 +273,9 @@ export interface FileRows {
   readonly nameOf: (place: Place) => string;
   /** The item for a value or a voltage by its name, such as V(tail). */
   readonly itemFor: (name: string) => Item;
+  /** The words that a sentence has for a value that the tool finds, as HTML, where its row doesn't show the
+   *  name in the file: V(in) for `V_b`. A value of a transistor always has them: gm/ID of M1 for `gm_id_M1`. */
+  readonly wordsFor: (name: string) => string | undefined;
   /** The field that holds a value, by the name of the value. */
   readonly fieldFor: (name: string) => FieldView | undefined;
   /** What stands in grey under a field, by its id. */
@@ -481,6 +484,18 @@ export function fileRows(
       : [fields.add(['params', i, 'value'], qLabel(String(name)))],
   );
   const simplified = statedPlaces(file).map((place) => simplifiedRow(file, fields, place));
+  const fieldFor = (name: string): FieldView | undefined =>
+    fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' }));
+  const itemOfName = (name: string): Item => {
+    const node = sheetFile.nodeOfVoltage(name);
+    // What is typed in the row of a transistor, such as `M1.id`.
+    const [part, key] = name.split('.');
+    const typed = fields.at(pathOf(file, { sheet: '', list: 'transistors', name: part, key }));
+    if (typed) return itemFor(file, typed);
+    return node === undefined
+      ? itemOf(file, fields, { sheet: '', list: 'params', name, key: 'value' })
+      : { nameHtml: voltageHtml(node), to: idOf(['node', node]) };
+  };
   const lineItem = ({ id, name }: EquationRow): Item => ({ nameHtml: qLabel(name), to: id });
   // The line of a requirement has the message for its limit.
   const limits = requirements.flatMap((row) => (row.line === undefined ? [] : [row.field.id]));
@@ -547,16 +562,14 @@ export function fileRows(
       ),
     },
     nameOf: (place) => inWords(itemOf(file, fields, place)),
-    fieldFor: (name) => fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' })),
-    itemFor(name) {
-      const node = sheetFile.nodeOfVoltage(name);
-      // What is typed in the row of a transistor, such as `M1.id`.
-      const [part, key] = name.split('.');
-      const typed = fields.at(pathOf(file, { sheet: '', list: 'transistors', name: part, key }));
-      if (typed) return itemFor(file, typed);
-      return node === undefined
-        ? itemOf(file, fields, { sheet: '', list: 'params', name, key: 'value' })
-        : { nameHtml: voltageHtml(node), to: idOf(['node', node]) };
+    fieldFor,
+    itemFor: itemOfName,
+    wordsFor(name) {
+      const item = itemOfName(name);
+      if (item.quantityHtml) return inWords(item);
+      const own = qLabel(name);
+      const isShown = item.nameHtml === own || item.nameHtml.endsWith(` ${own}`);
+      return isShown || fieldFor(name)?.state !== 'find' ? undefined : item.nameHtml;
     },
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);

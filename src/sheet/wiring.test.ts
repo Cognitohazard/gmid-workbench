@@ -2028,6 +2028,31 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
     expect(held.rangeEnds?.[0].ranges?.[0].outside).toBe(held.rangeEnds?.[0].solved.V_x);
   });
 
+  it('says where a value landed also where its range holds two others', () => {
+    const doc = follower([0.5, 0.9]);
+    const r = runSheet(
+      {
+        ...doc,
+        levels: { vdd: 'VDD' },
+        ports: ['b', 'g'],
+        params: doc.params.map((p) =>
+          p.name === 'V_x'
+            ? { ...p, designConstraint: { lhs: '(V_x - 0.3)*(V_x - 0.6)*(V_x - 0.8)', rhs: '0' } }
+            : p,
+        ),
+        checks: [{ id: 'most', kind: 'spec', lhs: 'V_x', op: '<=', rhs: '0.2' }],
+      },
+      tw,
+    );
+    expect(r.verdict?.verdict).toBe('non-compliant');
+    expect(r.ranges?.[0].outside).toBeCloseTo(0.3, 6);
+    expect(r.ranges?.[0].others?.map((o) => o.value)).toEqual([
+      expect.closeTo(0.6, 6),
+      expect.closeTo(0.8, 6),
+    ]);
+    expect(notes(r)[0]).toMatch(/— it landed at 0\.3\u00a0V, outside the author's range/);
+  });
+
   it('searches an author’s range wider than the wiring’s as written, and drops a root the circuit rules out', () => {
     const r = runSheet(follower([-0.5, 2.5]), tw);
     expect(r.verdict?.verdict).toBe('feasible');

@@ -163,6 +163,9 @@ export function lawBehind(tree: SheetTree, path: string, name: string): Law | un
   const by = relationsOf(tree.graph).get(value);
   const behind = by ? restsOn(tree.graph, by) : new Set();
   behind.delete(value);
+  const own = lawIn(tree, path, name);
+  if (own?.kind === 'line' && isRequired(tree, own) && own.left !== name && own.right !== name)
+    return own;
   const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }) => {
     const current = isLine(at) ? at.states.id?.written : undefined;
     const stated: [string, string][] = isLine(at)
@@ -177,8 +180,21 @@ export function lawBehind(tree: SheetTree, path: string, name: string): Law | un
       return isBehind ? [withUnit(tree, lineLaw(...sides, from))] : [];
     });
   });
-  return lines.length === 1 ? lines[0] : lawIn(tree, path, name);
+  return lines.length === 1 ? lines[0] : own;
 }
+
+/** Whether a line is one that its sheet requires, and no equation. */
+const isRequired = (tree: SheetTree, { left, right, path }: LineLaw): boolean => {
+  const at = tree.levels.get(path)?.at;
+  return (
+    !!at &&
+    !isLine(at) &&
+    Object.entries(at.required ?? {}).some((sides) => {
+      const law = lineLaw(...sides, path);
+      return law.left === left && law.right === right;
+    })
+  );
+};
 
 function withUnit(tree: SheetTree, law: LineLaw): LineLaw {
   const doc = tree.levels.get(law.path)?.at;

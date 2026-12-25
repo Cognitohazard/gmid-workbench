@@ -5,7 +5,7 @@ import type { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
-import { inWords } from './filerows';
+import { inWords, type RequirementResult } from './filerows';
 import { ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
 import { nameHtml } from './filevalues';
 import { htmlPlain } from './labels';
@@ -97,6 +97,21 @@ describe('the numbers of a calculated sheet file', () => {
         "pass 294 mV +244 mV M5",
       ]
     `);
+  });
+
+  it('mark what the design must reach as reached where the search ended, also where that is zero', () => {
+    const { rows, values } = shown(
+      ota({
+        imposed: { vdd: 'VDD', inp: 'V_in', inn: 'V_in', vb: 'find' },
+        params: [...ota().params!, { name: 'V_in', owner: 'choice', value: 'find', unit: 'V' }],
+        required: { 'V(tail)*V(tail) - 0.16': 0 },
+      }),
+    );
+    const row = rows.requirements.find(({ path }) => path[0] === 'required')!;
+    const { value, status } = (values.resultFor(row) as RequirementResult).atDesign;
+    expect(value).not.toBe(0);
+    expect(Math.abs(value)).toBeLessThan(1e-6);
+    expect(status).toBe('pass');
   });
 
   it('name the point where a requirement is worst, also where it fails only there', () => {

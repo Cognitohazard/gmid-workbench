@@ -20,6 +20,7 @@ import {
   blockPath,
   deviceName,
   holdAsConstraint,
+  constrained,
   holds,
   MAX_BLOCK_DEPTH,
   PATH_SEP,
@@ -307,7 +308,8 @@ function holdNode(
   // held expression becomes a design constraint against that value and the node is re-solved
   // (SheetVar.hold). A current balance becomes one the same way, against the zero it read.
   const params = doc.params.map((p) => {
-    if (!holds(p)) return p;
+    const inDesign = base.values?.[p.name];
+    if (!holds(p)) return constrained(p) && Number.isFinite(inDesign) ? { ...p, inDesign } : p;
     const v = base.holdValues?.[p.name];
     if (v === undefined || !Number.isFinite(v)) {
       out.unrecorded.push(`${path}${p.name}`);

@@ -501,7 +501,7 @@ test('a value found outside its range keeps its number, and the line gives both'
   const sheet = whole({ params, required: { 'V(tail)': 0.44 } });
   const { line, design } = await open(page, sheet);
   await expect(line).toHaveText(
-    /^\s*Undetermined at tt: V\(tail\) = 0\.44\sV needs .* = 1\.\d+\sV, but its range starts at 1\.2\sV\./,
+    /^\s*Undetermined at tt: V\(tail\) = 0\.44\sV needs V\(vinp\) = 1\.\d+\sV, but its range starts at 1\.2\sV\./,
   );
   await expect(design.locator('[data-field="imposed.vinp"]')).toHaveValue(/^1\.\d+$/);
 });
