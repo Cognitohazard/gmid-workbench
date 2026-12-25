@@ -169,7 +169,7 @@ describe('numbers in finding text', () => {
         if (RAW.test(s)) hits.push(`${what} ${path}: ${s}`);
       for (const { where, items } of lists(res))
         for (const item of items) {
-          const f = describeItem(item, [], { list: items, design: res.items });
+          const f = describeItem(item, [], { list: items, design: res });
           for (const s of [f.name, ...f.lines, f.fixText ?? ''])
             if (RAW.test(s)) hits.push(`${what} ${where} ${item.name}: ${s}`);
           // A fix is one sentence a reader acts on: it meets the text standard.
@@ -200,7 +200,7 @@ describe('the fix a finding names', () => {
             continue;
           const kind = item.status === 'failed' ? item.cause.kind : 'withheld';
           seen.add(kind);
-          const f = describeItem(item, [], { list: items, design: res.items });
+          const f = describeItem(item, [], { list: items, design: res });
           if (!f.fixText && !(kind in NO_FIX))
             missing.set(
               `${kind} ${item.kind} ${item.name}`,
@@ -216,7 +216,7 @@ describe('the fix a finding names', () => {
     for (const { what, res } of RUNS)
       for (const { where, items } of lists(res))
         for (const item of items) {
-          const f = describeItem(item, [], { list: items, design: res.items });
+          const f = describeItem(item, [], { list: items, design: res });
           if (!f.fixText) {
             expect(f.bodyLines, `${what}, ${where}: ${item.name}`).toEqual(f.lines);
             continue;
@@ -263,7 +263,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
   /** The fix of that item. */
   const fixOfItem = (res: SheetResult, match: (i: Item) => boolean): string | undefined => {
     const { item, items } = find(res, match);
-    return describeItem(item, [], { list: items, design: res.items }).fixText;
+    return describeItem(item, [], { list: items, design: res }).fixText;
   };
   const failed = (kind: string, name: string) => (i: Item) =>
     i.status === 'failed' && i.cause.kind === kind && i.name === name;
@@ -311,7 +311,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     const fixes = lists(declared).flatMap(({ items }) =>
       items
         .filter((i) => i.status !== 'ok')
-        .map((i) => describeItem(i, [], { list: items, design: declared.items }).fixText ?? ''),
+        .map((i) => describeItem(i, [], { list: items, design: declared }).fixText ?? ''),
     );
     expect(fixes.length).toBeGreaterThan(0);
     expect(fixes.filter((f) => f.startsWith('Declare drain effects ignored'))).toEqual([]);
@@ -343,7 +343,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
       const texts = lists(res).flatMap(({ items }) =>
         items
           .filter((i) => i.status !== 'ok')
-          .map((i) => describeItem(i, [], { list: items, design: res.items })),
+          .map((i) => describeItem(i, [], { list: items, design: res })),
       );
       expect(texts.length).toBeGreaterThan(0);
       expect(texts.filter((f) => f.fixText?.startsWith('Declare'))).toEqual([]);

@@ -132,7 +132,8 @@ lines apart, and they never mark a state.
 **Show a simplified circuit as a step toward the design, never as the design.** The engine solves
 the simplified circuit first, and then it starts the full circuit from that result. The values of
 the simplified circuit have their own colour (`--sim`, `--sim-tint`) and no status colour. They
-never enter a field, a check, a verdict or an export.
+never enter a field, a check, a verdict or an export. Only a proof on the simplified circuit can decide a
+verdict, and the line then names that circuit (see [the simplified circuit](#the-simplified-circuit)).
 
 **Say why a value is missing.** If a value depends on a structural problem in the sheet, the engine
 does not calculate it. The screen then shows "not calculated" and the reason. It never shows a
@@ -354,7 +355,7 @@ applies decides:
 
 | What the engine found | Badge | Line |
 | ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
-| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine |
+| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit) |
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
@@ -1905,6 +1906,12 @@ These rules hold:
   node src as leaves it.` No sentence repeats what the rows say.
 - Where the tool finds no value, the reason stands in place of the table. Where the sheet has nothing to
   search for, a grey sentence says so.
+- Sometimes the tool finds no design and no proof, but it proves that the circuit without drain effects has
+  no design. The badge then says `⊘ infeasible`, and the line starts with `With drain effects ignored`. A
+  grey sentence stands below the line, because the proof is about a circuit that the designer simplified:
+  `Drain effects are ignored here. With them, the tool found no design and no proof.` Its `ignored here` is a
+  link to this section. In a sheet of an earlier format it is plain text. The section then says nothing of the
+  full circuit, because the line gives what the tool found for it.
 
 In a sheet of an earlier format, the control that declares a simplification sits in the design column,
 after the spec. The simplified report (`SimplifiedReport.svelte`) is its own panel in the result column,

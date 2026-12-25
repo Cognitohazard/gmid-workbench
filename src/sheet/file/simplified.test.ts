@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../../demo';
 import { ekvTable } from '../../demo/ekv.fixtures';
 import type { DeviceTable } from '../../types';
-import { lineText, simplifiedText, standardProblems } from '../describe';
+import { lineText, simplifiedText, standardProblems, verdictReason } from '../describe';
 import { solvedValuesIn } from '../index';
 import { libraryEntries, table } from '../library.fixtures';
 import { runTrial as runSheet } from '../trial.fixtures';
@@ -226,6 +226,42 @@ describe('drain effects ignored in some transistors', () => {
         some.includes(t.name) ? { ...t, simplifications: [as] } : t,
       ),
     });
+
+  it('is infeasible where the full circuit stops at a transistor outside its table', () => {
+    const bias = libraryFile('beta-multiplier-bias');
+    const params = bias.params!.map((p) => (p.name === 'VDD' ? { ...p, value: 0.1 } : p));
+    const { r, plain } = both({ ...bias, params });
+    expect(plain.verdict).toMatchObject({
+      verdict: 'undetermined',
+      failed: [{ path: ['mpm'], cause: { kind: 'outside-table' } }],
+    });
+    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(lineText(verdictReason(r.verdict!, r.items)[0])).toBe(
+      'With drain effects ignored, no V(src) meets V(src) = V(ngate) − V_GS of transistor m2.',
+    );
+  });
+
+  it('is infeasible where only this circuit is proved to have no operating point', () => {
+    // The pair needs more than its input voltage. Its table ends at a V_DS of 0 V, and no region limits it.
+    const file = ota({
+      imposed: { vdd: 0.9, inp: 0.3, inn: 0.3, vb: 'find' },
+      transistors: ota().transistors!.map((m) => ({ ...m, region: 'none' })),
+    });
+    const { r, plain } = both(file);
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    const lines = verdictReason(r.verdict!, r.items);
+    expect(lineText(lines[0])).toBe(
+      'With drain effects ignored, no V(tail) meets V(tail) = V(inp) − V_GS of transistor M1.',
+    );
+    for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
+    // The verdict says what the tool found for the full circuit, so its section doesn't.
+    const full = /full circuit/;
+    expect(simplifiedText(r.simplified!).lines.filter((l) => full.test(l))).toHaveLength(2);
+    expect(simplifiedText(r.simplified!, { decides: true }).lines.join(' ')).not.toMatch(full);
+    const equations = [{ name: 'extra', expr: 'M9.id' }];
+    expect(both({ ...file, equations } as FileSheet).r.verdict?.verdict).toBe('undetermined');
+  });
 
   it('finds the voltage of a node wherever one current still depends on it', () => {
     for (let k = 1; k < 2 ** NAMES.length; k++) {

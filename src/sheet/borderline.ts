@@ -52,7 +52,7 @@ export function comparedWithTable(
   });
   if (!own && !rangeEnds?.some((e, i) => e !== res.rangeEnds![i])) return res;
   const items = own ?? res.items!;
-  const blocks = own ? blockLists(sheet, own, res.blocks, held) : res.blocks;
+  const blocks = own ? blockLists(sheet, own, res.blocks, held, res.simplified?.items) : res.blocks;
   return {
     ...res,
     items,

@@ -30,7 +30,7 @@ const run = (doc: SheetDoc) =>
 /** The first sentence each range end gives for why it is not calculated. */
 const endReasons = (res: ReturnType<typeof run>): string[] =>
   (res.rangeEnds ?? []).map(
-    (e) => incompleteMessage(e.items ?? [], { end: e.name, design: res.items }).split('\n')[1],
+    (e) => incompleteMessage(e.items ?? [], { end: e.name, design: res }).split('\n')[1],
   );
 
 describe('a range end that waits on a design point with a block that has no table', () => {

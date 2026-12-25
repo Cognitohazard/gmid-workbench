@@ -49,7 +49,9 @@ import {
   verdictText,
   textOf,
   type Line,
+  type DesignRun,
 } from './describe';
+import { runVerdict } from './items';
 import type { AxisGap, LevelRefusal } from '../types';
 import type { NoNumber } from './nonumber';
 import { linesOfFile, sought } from './file/file.fixtures';
@@ -94,6 +96,8 @@ const read = (lo: [number, number, number], hi: [number, number, number]): NoSol
   ended: { kind: 'sign' },
 });
 
+/** The run of a design point with these items. */
+const runOf = (items: Item[]): DesignRun => ({ items, ...runVerdict(undefined, items) });
 const ok = (kind: Item['kind'], name: string): Item => ({ kind, path: [], name, status: 'ok' });
 const failed = (kind: Item['kind'], name: string, cause: Cause, advisory?: true): Item => ({
   kind,
@@ -2051,7 +2055,7 @@ group('a range end that is not calculated', () => {
     design: Item[] | undefined,
     want: string[],
   ) => {
-    const said = describe(item, [], { end: name, design });
+    const said = describe(item, [], { end: name, design: design && runOf(design) });
     expect(said.lines).toEqual(want);
     for (const l of said.segments) expect(standardProblems(l)).toEqual([]);
   };
@@ -2154,7 +2158,7 @@ group('a range end that is not calculated', () => {
         { kind: 'search', path: [], name: 'V_tail', frame: 'design', cause: 'cannot-evaluate' },
       ]),
       [],
-      { end: 'cm-lo', design: [searchFailed] },
+      { end: 'cm-lo', design: runOf([searchFailed]) },
     ).lines;
     expect(said).toEqual([
       'Range end cm-lo is not calculated, because the design point is undetermined.',
@@ -2259,7 +2263,11 @@ group('why a range end that is not calculated is not complete', () => {
         ],
       },
     ];
-    expect(incompleteMessage(items, { end: 'cm-lo', design }).split('\n').slice(1)).toEqual([
+    expect(
+      incompleteMessage(items, { end: 'cm-lo', design: runOf(design) })
+        .split('\n')
+        .slice(1),
+    ).toEqual([
       'Range end cm-lo is not calculated, because the design point is undetermined.',
       'At the design point, the engine could not calculate V_tail.',
     ]);

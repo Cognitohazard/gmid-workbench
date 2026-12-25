@@ -45,6 +45,7 @@ import {
   type SimplificationName,
   type SimplificationCost,
   type SimplificationRead,
+  type SheetResult,
   type SimplifiedReport,
   type SolveRange,
   type TreeSizings,
@@ -87,7 +88,6 @@ import {
   isWithinTableError,
   pointerTo,
   rootsFirst,
-  verdictOf,
 } from './states';
 import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
@@ -4033,8 +4033,11 @@ export function withheldClause(r: WithheldOn): Line {
   }
 }
 
+/** What a text about another point reads of the run of the design point: its items and its verdict. */
+export type DesignRun = Readonly<Pick<SheetResult, 'items' | 'designPoint'>>;
+
 /** The item of the design point's list a pointer names. */
-export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined =>
+export const pointedAt = (r: ItemRef, design: readonly Item[] = []): Item | undefined =>
   design.find(
     (i) =>
       i.kind === r.kind &&
@@ -4045,11 +4048,11 @@ export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined
 
 /** The clause every text that says the design point gives no design to run on is written with:
  *  a range end not calculated or not run, a checked condition not run, and the condition issue. Given
- *  the design point's items, it says what they show: that it has no design only where that is
- *  proved (its verdict is infeasible), else that it is undetermined. */
-export const noDesignClause = (design?: readonly Item[]): Line => {
-  const v = design && verdictOf(design).verdict;
-  if (v === undefined || v === 'infeasible') return t`the design point has no design`;
+ *  the run of the design point, it says what its verdict shows: that it has no design only where that
+ *  is proved, else that it is undetermined. */
+export const noDesignClause = (design?: DesignRun): Line => {
+  const v = design ? (design.designPoint?.verdict ?? 'undetermined') : 'infeasible';
+  if (v === 'infeasible' || v === 'no-operating-point') return t`the design point has no design`;
   if (v === 'undetermined' || v === 'borderline') return t`the design point is ${VERDICT_WORDS[v]}`;
   // A verdict decided without every value (a requirement that fails decides it): name none.
   return t`the design point has values the engine could not calculate`;
@@ -4059,9 +4062,9 @@ export const noDesignClause = (design?: readonly Item[]): Line => {
  *  point has no design (noDesignClause) where one of them failed for a cause other than
  *  not-determined; else its statements do not determine one design; else it rests on an assumed
  *  level. Undefined where none of these is what the items say. */
-export function designReason(on: readonly WithheldOn[], design: readonly Item[]): Line | undefined {
+export function designReason(on: readonly WithheldOn[], design: DesignRun): Line | undefined {
   const items = on.flatMap((r) => {
-    const i = r.frame === 'design' ? pointedAt(r, design) : undefined;
+    const i = r.frame === 'design' ? pointedAt(r, design.items) : undefined;
     return i ? [i] : [];
   });
   const determined = (i: Item): boolean =>
@@ -4120,7 +4123,7 @@ export function designLine(i: Item): Line {
 function notCalculatedText(
   on: readonly WithheldOn[],
   end: string | undefined,
-  design: readonly Item[] | undefined,
+  design: DesignRun | undefined,
 ): Line[] {
   const who = end === undefined ? t`This range end` : t`Range end ${nm(end)}`;
   const reason = design ? designReason(on, design) : undefined;
@@ -4129,7 +4132,7 @@ function notCalculatedText(
     : t`${who} is not calculated.`;
   if (!design) return [head];
   const clauses = on.flatMap((r): Line[] => {
-    const own = pointedAt(r, design);
+    const own = pointedAt(r, design.items);
     return own?.status === 'failed' ? [designLine(own)] : [];
   });
   return distinctLines([head, ...clauses]);
@@ -4182,11 +4185,11 @@ export function waitingLines(items: readonly Item[]): Line[] {
   });
 }
 
-/** What describe is told of a range end that is not calculated: the end's name, and the design
- *  point's list its pointers name items of. */
+/** What describe is told of a range end that is not calculated: the end's name, and the run of the
+ *  design point, whose items its pointers name. */
 export interface DescribeOptions {
   readonly end?: string;
-  readonly design?: readonly Item[];
+  readonly design?: DesignRun;
   /** The list the item is read in, whose items its pointers name: a withheld item's fix is the
    *  fix of the failed item it waits on, found here. Without it a withheld item names no fix. */
   readonly list?: readonly Item[];
@@ -4240,7 +4243,7 @@ export function describe(
     return finding(
       WITHHELD_NAME,
       notCalculatedText(item.on, end, design),
-      rootFix(item.on, list, design),
+      rootFix(item.on, list, design?.items),
     );
   // An item read in a block's own list is named by its path from the top, as the parent's list
   // names it: the block's own sheet item as the block, its device as the part.
@@ -4263,10 +4266,28 @@ export function describe(
               ),
         )
         .filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k),
-      rootFix(item.on, list, design, rooted),
+      rootFix(item.on, list, design?.items, rooted),
     );
-  return textOf(item.cause, rooted(item));
+  const text = textOf(item.cause, rooted(item));
+  return isOfSimplified(item.cause) ? ofSimplified(text) : text;
 }
+
+/** Whether a cause is about a search on the simplified circuit. */
+const isOfSimplified = (c: Cause): boolean =>
+  c.kind === 'no-solution' && c.data.circuit === 'simplified';
+
+/** A finding about the simplified circuit, for a reader that shows the full circuit too: its first line says
+ *  which circuit it is about. */
+function ofSimplified({ name, segments, fix }: FindingText): FindingText {
+  const [first, ...rest] = segments;
+  return finding(name, first ? [t`${WITH_IGNORED}, ${lowerFirst(first)}`, ...rest] : [], fix);
+}
+
+/** What a reader has to know of a verdict that rests on the simplified circuit alone. */
+export const simplifiedHint = (v: Verdict<string>): readonly Line[] =>
+  v.circuit
+    ? [t`Drain effects are ignored here.`, t`With them, the tool found no design and no proof.`]
+    : [];
 
 /** What an item the run imposed at a given value instead of solving reads. */
 export const IMPOSED_NAME = 'imposed';
@@ -4353,7 +4374,9 @@ const ownClause = (f: FailedAt): Line =>
     ? withinErrorClause(f)
     : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
       ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-      : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
+      : isOfSimplified(f.cause)
+        ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${withheldClause(pointerTo(f))}`
+        : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** What misses by less than the error of the table: a requirement, or a value that no search found. */
 export const withinErrorClause = (f: FailedAt): Line =>
@@ -4513,6 +4536,7 @@ export const verdictReason = (
     ...v.failed
       .filter((f) => !saidTogether(f) && !holdWaitsOn(f, v.failed))
       .flatMap((f) => findingLines(describe(failedItem(f), [], { end: f.end, list: items }))),
+    ...simplifiedHint(v),
   ]);
 
 /** Why a verdict is what it is, for a place with room for a few lines: the whole reason where it
@@ -4535,7 +4559,7 @@ export function verdictBrief(
     return { text: line ? lineText(line) : '', fix: unloaded, cut: rest.length > 0 };
   }
   const said = describe(failedItem(first), [], { end: first.end, list: items });
-  const whole = findingLines(said).map(lineText).join(' ');
+  const whole = [...findingLines(said), ...simplifiedHint(v)].map(lineText).join(' ');
   if (roots.length === 1 && whole.length <= chars)
     return { text: whole, fix: said.fix !== undefined, cut: false };
   const causes = said.body.filter((l) => !SETTING.has(l));
@@ -4666,7 +4690,7 @@ export function deviceProblemText(
 export const notAskedText = (
   what: 'range end' | 'checked point',
   name: string,
-  design?: readonly Item[],
+  design?: DesignRun,
 ): FindingText =>
   finding(NOT_ASKED_NAME, [
     what === 'range end'
@@ -4842,14 +4866,16 @@ export const undeterminedText = (name: string): Line =>
  * there, with its own text and its fix. The verdict never reads any of this. With `tables`, the
  * values found and each relation's miss are left to a view that shows them as tables. With `rows`,
  * the view has a row for each declaration and for each value, found or not, so no sentence repeats them.
+ * With `decides`, the verdict rests on a proof of this circuit (Verdict.circuit) and says what the tool
+ * found for the full circuit, so no sentence here says anything of it.
  */
 export function simplifiedText(
   r: SimplifiedReport,
-  opts: { tables?: boolean; rows?: boolean } = {},
+  opts: { tables?: boolean; rows?: boolean; decides?: boolean } = {},
 ): FindingText {
   // The report opens by naming each declaration it reads under, by its label.
   const lines: Line[] = r.declared.length && !opts.rows ? [t`${underText(r.declared)}.`] : [];
-  const close = t`The full circuit is solved apart from this.`;
+  const close = opts.decides ? [] : [t`The full circuit is solved apart from this.`];
   // Where the full circuit's own searches started: from the values found here, or, where this
   // circuit found none to start from, from the middle of each range.
   const st = r.start;
@@ -4899,7 +4925,7 @@ export function simplifiedText(
       // Each engine-evaluated simplification is the bare form here: the one the sheet can declare.
       lines.push(t`Declaring ${simplificationPhrase('own-gate')} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
-    lines.push(...fromMiddle, close);
+    lines.push(...fromMiddle, ...close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));
   }
   // The sheet's own solved params, searched one at a time in the analysis's order.
@@ -4917,7 +4943,7 @@ export function simplifiedText(
       );
     }
     lines.push(t`The simplified solution is not used.`);
-    lines.push(...fromMiddle, close);
+    lines.push(...fromMiddle, ...close);
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
@@ -4978,7 +5004,7 @@ export function simplifiedText(
     const cause = opts.rows ? withDrainSizes(i.cause) : i.cause;
     lines.push(...textOf(cause, ref).segments.filter((l) => lineText(l) !== again));
     // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
-    if (i.cause.kind === 'no-solution')
+    if (i.cause.kind === 'no-solution' && !opts.decides)
       lines.push(
         t`This proves nothing about the full circuit, which has the couplings this one drops.`,
       );
@@ -5003,7 +5029,7 @@ export function simplifiedText(
   }
   if (!r.unmet && !r.items.some((i) => i.status === 'failed'))
     lines.push(t`The engine found no design on the simplified circuit.`);
-  lines.push(...fromMiddle, close);
+  lines.push(...fromMiddle, ...close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
 }
 

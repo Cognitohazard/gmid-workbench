@@ -6,9 +6,13 @@ import { open } from './helpers';
 // it holds, and the values of the simplified circuit beside those of the design.
 
 /** The section, with its controls. */
-const openCircuit = async (page: Parameters<typeof open>[0], sheet = whole()) => {
+const openCircuit = async (
+  page: Parameters<typeof open>[0],
+  sheet = whole(),
+  verdict = 'Feasible at tt',
+) => {
   const opened = await open(page, sheet);
-  await expect(opened.line).toContainText('Feasible at tt');
+  await expect(opened.line).toContainText(verdict);
   const section = opened.design.getByRole('region', { name: 'Simplified circuit' });
   return {
     ...opened,
@@ -94,6 +98,42 @@ test('where the currents cannot balance, the reason stands in place of the table
     "With drain effects ignored, the currents at out can't balance.",
   );
   await expect(section.locator('table')).toHaveCount(0);
+});
+
+test('where only this circuit is proved impossible, the verdict says so and links here', async ({
+  page,
+}) => {
+  // The pair needs more than its input voltage. Its table ends at a V_DS that no region asks for.
+  const sheet = whole();
+  const { section, line, panel } = await openCircuit(
+    page,
+    {
+      ...sheet,
+      imposed: { vdd: 0.9, vinp: 0.3, vinn: 0.3 },
+      transistors: sheet.transistors.map((t) => ({ ...t, region: 'none' })),
+      simplifications: [IGNORED],
+    } as never,
+    'Infeasible at tt',
+  );
+  await expect(line).toContainText('With drain effects ignored, no V(tail) meets');
+  const hint = line.locator('[data-simplified-hint]');
+  await expect(hint).toHaveText(
+    'Drain effects are ignored here. With them, the tool found no design and no proof.',
+  );
+  await expect(section.locator('[data-not-found]')).toContainText('No V(tail) meets');
+  await expect(section).not.toContainText('full circuit');
+  await panel.screenshot({ path: 'e2e/__screens__/simplified-infeasible.png' });
+  await panel.getByRole('tab', { name: 'Sweep' }).click();
+  await expect(section).toBeHidden();
+  await hint.getByRole('button', { name: 'ignored here' }).click();
+  await expect(section).toBeInViewport();
+
+  await page.setViewportSize({ width: 400, height: 900 });
+  const lines = await hint.evaluate(
+    (p) => p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight),
+  );
+  expect(lines).toBeGreaterThan(1.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
 });
 
 test('a block has its voltages beside those of the design', async ({ page }) => {

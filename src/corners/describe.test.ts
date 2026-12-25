@@ -513,7 +513,7 @@ group('why a point has no verdict that passes', () => {
   /** The reason of each point of a run, by its range end. */
   const reasons = (run: ConditionRun, doc: SheetDoc, base?: ConditionRun): string[][] =>
     run.points.map((_, index) =>
-      lines(pointReason({ run, index, device: libraryDevice, doc, base: base?.result?.items })),
+      lines(pointReason({ run, index, device: libraryDevice, doc, base: base?.result })),
     );
   const file = 'otas/five-transistor-ota.json';
 
@@ -767,13 +767,35 @@ group('the aggregate from real runs', () => {
       expect(issues).toHaveLength(1);
       return {
         issue: issues[0],
-        text: lines(conditionIssueText(issues[0], ff, libraryDevice, base.result?.items)),
+        text: lines(conditionIssueText(issues[0], ff, libraryDevice, base.result)),
         ends: base.result?.rangeEnds ?? [],
       };
     };
     // None of these is proved to have no design: an undetermined design point says so.
     const clause =
       'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point is undetermined.';
+
+    it('is said to have none where only the circuit without drain effects is proved', () => {
+      const low = withValue('otas/telescopic-cascode-ota.json', 'CM_dc', () => 0.3);
+      const said = (doc: SheetDoc): string[] => {
+        const runs = runConditions(doc, libraryDevice, [tt, ff], noDevices, REFS, tt);
+        return runs.flatMap((run) =>
+          run.points.flatMap((_, index) => {
+            if (index === 0 && run.key === tt) return [];
+            const place = { run, index, device: libraryDevice, doc, base: runs[0].result };
+            return [pointText(place), pointReason(place)].map((s) => lines(s)[0]);
+          }),
+        );
+      };
+      const [open, proved] = [
+        said(low),
+        said({ ...low, simplifications: ['no-channel-length-modulation'] }),
+      ];
+      expect(open.length).toBeGreaterThan(6);
+      for (const l of open) expect(l).toMatch(/[Tt]he design point is undetermined\.$/);
+      for (const l of proved) expect(l).toMatch(/[Tt]he design point has no design\.$/);
+      expect(proved).toHaveLength(open.length);
+    });
 
     it('points each range end and the checked condition at the search that did not close', () => {
       // An input pair biased so weakly that the tail search reads it beyond its table everywhere.
