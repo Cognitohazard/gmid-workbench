@@ -122,6 +122,18 @@ describe('the named results a sweep follows', () => {
     expect(names.indexOf('V_tail')).toBeLessThan(names.indexOf('in__gm'));
   });
 
+  it('hold every value of each block, each with its unit', () => {
+    const { doc: resolved } = resolveSheetRefs(doc, REFS);
+    const { values } = runSheet(doc, table, undefined, REFS);
+    const ofBlocks = resolved.blocks!.flatMap((b) =>
+      Object.keys(values).filter((name) => name.startsWith(`${b.name}__`)),
+    );
+    const results = namedResults(resolved, { values });
+    expect(results.slice(-ofBlocks.length).map((r) => r.name)).toEqual(ofBlocks);
+    expect(at('in__gm').unit).toBe('S');
+    expect(at('Av').unit).toBe('V/V');
+  });
+
   it('reads a solved value at each sample, with a gap where the solve did not find it', () => {
     const tail = at('V_tail');
     let gaps = 0;

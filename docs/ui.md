@@ -747,6 +747,18 @@ heading of `Nodes` says `table error not calculated`, because the estimate does 
 A choice of this sheet has no range for a chart. So the Sweep tab takes the range that the Sensitivity tab
 looks in.
 
+**The lists of results are short, because a transistor has about 45 quantities.** The curve of a sweep, the
+colour of the map and the two closed lists of the Sensitivity tab hold the same results (`namedResults` in
+the core). These rules hold:
+
+- The equations stand first. Each value that the tool finds follows, and then the voltage of each node.
+- A transistor has the values of its row, which are gm/ID, W, I_D, V_GS and V_DS. It also has each quantity
+  that an equation or a requirement reads. An equation such as `x = M1.cgg` brings one more into the lists.
+- A block has the equations that it gives to the sheet, and what the sheet reads of the parts inside it.
+- A quantity of a transistor reads `gds of M3`, and the axis of its curve reads `gds of M3 (S)`.
+- The lists of the sweep and of the map have one group for the nodes, and one for each transistor and each
+  block (`ResultOptions.svelte`).
+
 Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
 then the equations. In a narrow group, the numbers of a transistor stand under its fields.
 

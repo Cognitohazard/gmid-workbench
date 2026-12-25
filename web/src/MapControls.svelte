@@ -5,6 +5,7 @@
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
   import type { MapHost } from './mapHost.svelte';
+  import ResultOptions from './ResultOptions.svelte';
 
   let {
     host,
@@ -17,7 +18,7 @@
     host: MapHost;
     /** The result that colours the map, the gate area, or '' for nothing. */
     colour: string;
-    /** The results of the sheet, by name, before a map gives its own. */
+    /** The results of the sheet, by name. */
     results: readonly string[];
     /** The conditions of the sheet in words. */
     at: string;
@@ -27,7 +28,6 @@
     notReady: string;
   } = $props();
 
-  const names = $derived(host.map?.results.map((r) => r.name) ?? results);
   const left = $derived(host.map?.rowsLeft);
   const done = $derived(host.map?.rows.length ?? 0);
 </script>
@@ -37,7 +37,7 @@
   <select data-map-colour bind:value={colour}>
     <option value="">none</option>
     <option value={GOAL}>{GOAL}</option>
-    {#each names as name (name)}<option value={name}>{name}</option>{/each}
+    <ResultOptions names={results} />
   </select>
 </label>
 <button type="button" class="at" data-map-at title={CONTROL_HELP.mapAt} onclick={onAt}

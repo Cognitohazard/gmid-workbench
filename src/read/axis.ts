@@ -43,7 +43,9 @@ function endSlope(h0: number, h1: number, d0: number, d1: number): number {
  * The curve at `r`, through `y0` and `y1` at the two ends of the interval and `yBelow` and `yAbove`
  * at the stored points beyond them. NaN stands for a point there is none of: beyond the interval
  * the curve does without it, as at an end of the axis, and at an end of the interval it leaves the
- * curve with no value.
+ * curve with no value. `slope0` and `slope1` are the slopes at the two ends where they are known, and
+ * NaN where the curve estimates them. The curve takes the size of a known slope and up to three times the
+ * mean slope of the interval, so it still runs between the two values.
  */
 export function curveAt(
   r: AxisRead,
@@ -51,6 +53,8 @@ export function curveAt(
   y0: number,
   y1: number,
   yAbove: number,
+  slope0 = NaN,
+  slope1 = NaN,
 ): number {
   const { t, width: w, below: ha, above: hb } = r;
   const d = (y1 - y0) / w;
@@ -58,8 +62,23 @@ export function curveAt(
   const db = (yAbove - y1) / hb;
   const hasBelow = da === da;
   const hasAbove = db === db;
-  const m0 = hasBelow ? innerSlope(ha, w, da, d) : hasAbove ? endSlope(w, hb, d, db) : d;
-  const m1 = hasAbove ? innerSlope(w, hb, d, db) : hasBelow ? endSlope(w, ha, d, da) : d;
+  const known = (m: number): number => Math.sign(d) * Math.min(Math.abs(m), 3 * Math.abs(d));
+  const m0 =
+    slope0 === slope0
+      ? known(slope0)
+      : hasBelow
+        ? innerSlope(ha, w, da, d)
+        : hasAbove
+          ? endSlope(w, hb, d, db)
+          : d;
+  const m1 =
+    slope1 === slope1
+      ? known(slope1)
+      : hasAbove
+        ? innerSlope(w, hb, d, db)
+        : hasBelow
+          ? endSlope(w, ha, d, da)
+          : d;
   const s = 1 - t;
   // The Hermite form about the lower point: the straight line, then the bend at each end. Rounding
   // must not carry it past the two values it runs between.

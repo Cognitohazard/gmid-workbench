@@ -1,4 +1,6 @@
 import { conditionOf } from '../condition';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
 import { mostabHeaderKeys, parseMostabCsv } from './index';
 import type { Dataset } from '../types';
@@ -459,5 +461,41 @@ describe('mostabHeaderKeys', () => {
     expect(mostabHeaderKeys('# meta: 1\rVGS,ID,GM\r1,2,3\r')).toEqual(['vgs', 'id', 'gm']);
     expect(mostabHeaderKeys('')).toEqual([]);
     expect(mostabHeaderKeys('# only comments\n')).toEqual([]);
+  });
+});
+
+describe('the memory of a parsed table', () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  /** The memory that strings and objects take, without the values of the tables. */
+  const held = async (): Promise<number> => {
+    /a/.test('a'); // the last match of a regular expression keeps the string that it searched
+    // Node frees the text of a dead string in a task after the collection.
+    for (let i = 0; i < 3; i++) {
+      gc();
+      await new Promise((done) => setImmediate(done));
+    }
+    const { heapUsed, external, arrayBuffers } = process.memoryUsage();
+    return heapUsed + external - arrayBuffers;
+  };
+
+  // A short piece is copied when it is cut from a string, so each of these is long. The name of the
+  // column is no literal, because the look-up of a name swaps the piece for a literal that equals it.
+  const column = 'q'.repeat(60);
+  it.each([
+    ['a line of metadata', '# source: a process with a long name', 'x0'],
+    ['the name of a column', '# W: 1e-6', column],
+  ])('does not hold the text of the file for %s', async (_, line, first) => {
+    const names = [first, ...Array.from({ length: 19 }, (_, k) => `y${k}`)];
+    const rows = Array.from(
+      { length: 40_000 },
+      (_, i) => `${i / 1000},1e-6${`,${i + 1}e-9`.repeat(20)}`,
+    );
+    const bytes = new TextEncoder().encode(`${line}\nvgs,id,${names.join()}\n${rows.join('\n')}\n`);
+    const before = await held();
+    const { tables } = expectOk(parseMostabCsv(bytes));
+    const more = (await held()) - before;
+    expect(tables[0].grid.quantities.has(first)).toBe(true);
+    expect(more).toBeLessThan(bytes.length / 10);
   });
 });

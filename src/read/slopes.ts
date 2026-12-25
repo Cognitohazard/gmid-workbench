@@ -81,6 +81,21 @@ export function slopeEnd(grid: Grid, vgs: number): SlopeEnd | undefined {
   return vgs - low < high - vgs ? { end: 'low', at: low } : { end: 'high', at: high };
 }
 
+/** The parabola through three points that are `ha` and `hb` apart: its slope at the middle one, and its second
+ *  slope, which is the same everywhere. */
+export function parabolaThrough(
+  [a, b, c]: readonly [number, number, number],
+  ha: number,
+  hb: number,
+): { readonly slope: number; readonly second: number } {
+  const [da, db] = [(b - a) / ha, (c - b) / hb];
+  return { slope: (hb * da + ha * db) / (ha + hb), second: (2 * (db - da)) / (ha + hb) };
+}
+
+/** The direction in which the magnitude of vgs grows along a sweep of it, from the current at its first and at
+ *  its last point. A table of a PMOS with signs has its strong inversion at the lowest vgs. */
+export const towardsInversion = (first: number, last: number): 1 | -1 => (first > last ? -1 : 1);
+
 /** A slope of gm, `key`, at the stored point `at` of a grid, for each siemens of gm. NaN where the
  *  table gives none. */
 export type SlopeAt = (key: string, at: number) => number;
@@ -97,13 +112,14 @@ export function slopesAt(grid: Grid): SlopeAt {
     const s = sides[k];
     if (!s) return NaN;
     const q = (i: number): number => gm[at + (i - k) * step] / id[at + (i - k) * step];
-    const [ha, hb] = [vgs[k] - vgs[s.below], vgs[s.above] - vgs[k]];
-    const da = (q(k) - q(s.below)) / ha;
-    const db = (q(s.above) - q(k)) / hb;
-    // A table of a PMOS with signs has its strong inversion at the lowest vgs. gm is a magnitude
-    // there, so its slope is along the magnitude of vgs.
-    const way = id[at - k * step] > id[at + (vgs.length - 1 - k) * step] ? -1 : 1;
-    const q1 = (way * (hb * da + ha * db)) / (ha + hb);
-    return SLOPES_OF_GM.get(key)!(q(k), q1, (2 * (db - da)) / (ha + hb));
+    const { slope, second } = parabolaThrough(
+      [q(s.below), q(k), q(s.above)],
+      vgs[k] - vgs[s.below],
+      vgs[s.above] - vgs[k],
+    );
+    // gm is a magnitude, so its slope is along the magnitude of vgs.
+    const first = at - k * step;
+    const way = towardsInversion(id[first], id[first + (vgs.length - 1) * step]);
+    return SLOPES_OF_GM.get(key)!(q(k), way * slope, second);
   };
 }

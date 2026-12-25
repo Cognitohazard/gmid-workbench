@@ -178,24 +178,24 @@ describe('a shifted read', () => {
 describe('betweenPoints', () => {
   it('names the shifts that move a read, and the two stored points around it', () => {
     const vsb = ax('vsb', [0, 0.3, 0.6, 0.9]);
-    const at = (x: number) => betweenPoints(vsb, x);
+    const at = (x: number) => betweenPoints(vsb, x, true);
     expect(at(0.4)).toEqual({ points: [0.3, 0.6], shifts: ['near', 'far'], forProof: [] });
     expect(at(0.1)).toEqual({ points: [0, 0.3], shifts: ['far'], forProof: [] });
     expect(at(0.8)).toEqual({ points: [0.6, 0.9], shifts: ['near'], forProof: [] });
     const l = ax('l', [1e-7, 2e-7, 5e-7, 1e-6]);
-    expect(betweenPoints(l, 3e-7)).toEqual({
+    expect(betweenPoints(l, 3e-7, true)).toEqual({
       points: [2e-7, 5e-7],
       shifts: ['near', 'far', 'straight'],
       forProof: ['below', 'above', 'lower', 'upper'],
     });
     // The first length has no curve below it, and the last one has none above it.
-    expect(betweenPoints(l, 1.5e-7)?.forProof).toEqual(['above', 'lower', 'upper']);
-    expect(betweenPoints(l, 8e-7)?.forProof).toEqual(['below', 'lower', 'upper']);
+    expect(betweenPoints(l, 1.5e-7, true)?.forProof).toEqual(['above', 'lower', 'upper']);
+    expect(betweenPoints(l, 8e-7, true)?.forProof).toEqual(['below', 'lower', 'upper']);
   });
 
   it('names each interval that a range goes through', () => {
     const vds = ax('vds', [0, 0.1, 0.2, 0.3, 0.4]);
-    const points = (a: number, b: number) => betweenAlong(vds, a, b).map((x) => x.points);
+    const points = (a: number, b: number) => betweenAlong(vds, a, b, true).map((x) => x.points);
     expect(points(0.15, 0.32)).toEqual([
       [0.1, 0.2],
       [0.2, 0.3],
@@ -209,29 +209,32 @@ describe('betweenPoints', () => {
 
   it('counts near and far from zero on an axis stored with signs', () => {
     const vds = ax('vds', [-1.8, -1.2, -0.6, 0]);
-    expect(betweenPoints(vds, -1)?.shifts).toEqual(['near', 'far']);
-    expect(betweenPoints(vds, -1.5)?.shifts).toEqual(['near']);
+    expect(betweenPoints(vds, -1, true)?.shifts).toEqual(['near', 'far']);
+    expect(betweenPoints(vds, -1.5, true)?.shifts).toEqual(['near']);
   });
 
   it('gives nothing at a stored point and past the ends', () => {
     const vsb = ax('vsb', [0, 0.3, 0.6]);
-    for (const x of [-1, 0, 0.3, 0.6, 2]) expect(betweenPoints(vsb, x)).toBeUndefined();
-    expect(betweenPoints(ax('l', [1e-7, 5e-7, 1e-6]), 5.000000000001e-7)).toBeUndefined();
+    for (const x of [-1, 0, 0.3, 0.6, 2]) expect(betweenPoints(vsb, x, true)).toBeUndefined();
+    expect(betweenPoints(ax('l', [1e-7, 5e-7, 1e-6]), 5.000000000001e-7, true)).toBeUndefined();
   });
 
   it('says why no shift moves a read between two stored points', () => {
-    const two = betweenPoints(ax('vsb', [0, 0.5]), 0.1);
+    const two = betweenPoints(ax('vsb', [0, 0.5]), 0.1, true);
     expect(two).toEqual({ points: [0, 0.5], shifts: [], forProof: [], without: 'two-points' });
     const first = { points: [0, 0.025], shifts: [], forProof: [], without: 'first-step' };
-    expect(betweenPoints(ax('vds', [0, 0.025, 0.05]), 0.01)).toEqual(first);
-    expect(betweenPoints(ax('vds', [-0.05, -0.025, 0]), -0.01)?.without).toBe('first-step');
+    expect(betweenPoints(ax('vds', [0, 0.025, 0.05]), 0.01, false)).toEqual(first);
+    expect(betweenPoints(ax('vds', [-0.05, -0.025, 0]), -0.01, false)?.without).toBe('first-step');
     // With three points, each interval has the one point that both its sides reach.
-    expect(betweenPoints(ax('vsb', [0, 0.5, 1]), 0.1)?.shifts).toEqual(['far']);
-    expect(betweenPoints(ax('vsb', [0, 0.5, 1]), 0.8)?.shifts).toEqual(['near']);
+    expect(betweenPoints(ax('vsb', [0, 0.5, 1]), 0.1, true)?.shifts).toEqual(['far']);
+    expect(betweenPoints(ax('vsb', [0, 0.5, 1]), 0.8, true)?.shifts).toEqual(['near']);
   });
 
   it('needs an estimate along vgs only where its steps are wide', () => {
-    expect(betweenPoints(ax('vgs', [0, 0.04, 0.08, 0.12]), 0.05)).toBeUndefined();
-    expect(betweenPoints(ax('vgs', [0, 0.05, 0.1, 0.15]), 0.06)?.shifts).toEqual(['near', 'far']);
+    expect(betweenPoints(ax('vgs', [0, 0.04, 0.08, 0.12]), 0.05, true)).toBeUndefined();
+    expect(betweenPoints(ax('vgs', [0, 0.05, 0.1, 0.15]), 0.06, true)?.shifts).toEqual([
+      'near',
+      'far',
+    ]);
   });
 });

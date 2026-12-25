@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { rowLabels, signedRatio } from './labels';
+import { resultText, rowLabels, signedRatio } from './labels';
 
 describe('signedRatio', () => {
   it('reads float noise around zero as 0.00, with no sign', () => {
@@ -23,6 +23,17 @@ describe('signedRatio', () => {
 
   it('leaves a value that is not a number as it is', () => {
     expect(signedRatio(NaN)).toBe('NaN');
+  });
+});
+
+describe('resultText', () => {
+  it('names the part of a quantity, and leaves a result of the sheet as it is written', () => {
+    expect(['M3__gds', 'b1__M1__vgs', 'cgg_in', 'V(tail)'].map(resultText)).toEqual([
+      'gds of M3',
+      'VGS of b1.M1',
+      'cgg_in',
+      'V(tail)',
+    ]);
   });
 });
 

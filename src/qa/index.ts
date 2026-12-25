@@ -20,6 +20,7 @@ import {
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { flatIndex, interp1, strides } from '../grid';
+import { gdsAtZero } from '../read';
 import { UNIT_SPACE, andList, formatQuantity, withMinus } from '../units';
 import { tableLines } from '../netlist/tablelines';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
@@ -466,6 +467,9 @@ export function validate(table: DeviceTable): QAWarning[] {
       });
   }
 
+  // --- gds at vds = 0 against the current: the read below the first vds starts from it ---
+  out.push(...gdsAtZeroFindings(table));
+
   // --- non-finite islands: any NaN/Inf poisons interpolation downstream ---
   for (const [key, col] of q) {
     let bad = 0;
@@ -883,6 +887,41 @@ function lengthRuns(values: Float64Array, indices: readonly number[]): string {
   }
   const text = (i: number): string => formatQuantity(values[i], 'm');
   return andList(runs.map(([a, b]) => (a === b ? text(a) : `${text(a)} to ${text(b)}`)));
+}
+
+/** How large a stored current at vds = 0 can be, relative to the one at the next vds, and still count as none. */
+const NO_CURRENT = 0.01;
+
+/**
+ * A gds at vds = 0 that does not fit the current at the next vds. The table is then read between the two
+ * without it (stepFromZero in read/zerovds.ts), at every point, so one wrong value changes the read of the
+ * whole table. A simple model that has a current at vds = 0 is read through that current, and is no finding.
+ */
+function gdsAtZeroFindings({ grid }: DeviceTable): QAWarning[] {
+  const fit = gdsAtZero(grid);
+  if (!fit) return [];
+  const id = grid.quantities.get('id')!;
+  const step = strides(grid.shape);
+  const wrong = fit.misfits.filter(
+    (at) => Math.abs(id[at]) <= NO_CURRENT * Math.abs(id[at + fit.toNext]),
+  );
+  if (!wrong.length) return [];
+  const first = grid.axes.flatMap(({ name, values }, d) => {
+    const v = values[Math.floor(wrong[0] / step[d]) % values.length];
+    return name === 'vds' ? [] : [`${name} = ${formatQuantity(v, name === 'l' ? 'm' : 'V')}`];
+  });
+  const next = formatQuantity(fit.next, 'V');
+  return [
+    {
+      rule: 'gds-at-zero',
+      severity: 'warning',
+      message:
+        `gds at vds = 0 does not fit the current at vds = ${next} at ${wrong.length} of ${fit.points} ` +
+        `points, the first at ${andList(first)}. So the tool reads the whole table between 0${UNIT_SPACE}V and ` +
+        `${next} without gds, and a current there is less exact. Check the gds column.`,
+      location: 'gds',
+    },
+  ];
 }
 
 /**

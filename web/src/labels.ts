@@ -253,6 +253,11 @@ export const titleUnit = (name: string): string => (name === 'gm_id' ? 'S/A' : q
  *  custom expression, a passed-through column). */
 export const isPlainQuantity = (name: string): boolean => isPureNumberUnit(quantityUnit(name));
 
+/** Whether a number in `unit` is written without an SI prefix: a pure number, or a reciprocal such as
+ *  1/V. */
+export const takesNoPrefix = (unit: string | undefined): boolean =>
+  isPureNumberUnit(unit) || unit?.startsWith('1/') === true;
+
 /** A quantity label as plain text, for a sink that cannot take markup (a canvas label). */
 export const qPlain = (expr: string): string =>
   qLabel(expr)
@@ -271,13 +276,28 @@ export const htmlPlain = (html: string): string =>
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"');
 
+/** A result that a transistor or a block gives, as the quantity of that part: `M3__gds` → g_ds of M3.
+ *  Undefined for a result of the sheet itself. */
+function ofPartHtml(name: string): string | undefined {
+  const sep = name.lastIndexOf(PROVIDE_SEP);
+  if (sep <= 0) return undefined;
+  const part = name.slice(0, sep).split(PROVIDE_SEP).join('.');
+  return `${qLabel(name.slice(sep + PROVIDE_SEP.length))} of ${escapeHtml(part)}`;
+}
+
+/** A result in a list, on a chart or on a map: "gds of M3", or the name that the sheet gives it. */
+export const resultText = (name: string): string => {
+  const html = ofPartHtml(name);
+  return html === undefined ? name : htmlPlain(html);
+};
+
 /**
  * Readable names for the rows of a table of a sheet's results, one per name, no two alike. A
  * sheet's own result reads as its symbol (`cgg_in` → C_gg,in); a value a block provides reads as
  * the block's quantity of that block, as the sheet's own labels say it (`in__cgg` → C_gg of in), so
  * it is never taken for a result of the sheet. A name `words` gives words for (a requirement, by
  * the label the panel shows) reads as those words. Where two names would still read alike, each
- * says what it is in words (`roleOf`, else result or value of a block), and any still alike are
+ * says what it is in words (`roleOf`, else result or value of a part), and any still alike are
  * numbered; a readable name never carries a scripting name. `html` is markup for {@html}; `plain` the same words
  * for a title or an accessible name.
  */
@@ -288,19 +308,11 @@ export function rowLabels(
 ): Map<string, { html: string; plain: string }> {
   const out = new Map<string, { html: string; plain: string }>();
   for (const name of names) {
-    const sep = name.lastIndexOf(PROVIDE_SEP);
     const said = words?.(name);
-    const html =
-      said !== undefined
-        ? escapeHtml(said)
-        : sep > 0
-          ? `${qLabel(name.slice(sep + PROVIDE_SEP.length))} of ${escapeHtml(
-              name.slice(0, sep).split(PROVIDE_SEP).join('.'),
-            )}`
-          : qLabel(name);
+    const html = said !== undefined ? escapeHtml(said) : (ofPartHtml(name) ?? qLabel(name));
     out.set(name, { html, plain: htmlPlain(html) });
   }
-  // Names that still read alike say what each row is, in words: a result, a value of a block, or
+  // Names that still read alike say what each row is, in words: a result, a value of a part, or
   // the role `roleOf` gives; never a scripting name. Rows of one role that still clash are numbered.
   const clashes = (): Set<string> => {
     const n = new Map<string, number>();
@@ -308,7 +320,7 @@ export function rowLabels(
     return new Set([...n].filter(([, c]) => c > 1).map(([p]) => p));
   };
   const role = (name: string): string =>
-    roleOf?.(name) ?? (name.includes(PROVIDE_SEP) ? 'value of a block' : 'result');
+    roleOf?.(name) ?? (name.includes(PROVIDE_SEP) ? 'value of a part' : 'result');
   let alike = clashes();
   for (const [name, l] of out)
     if (alike.has(l.plain))

@@ -2750,9 +2750,9 @@ export interface SheetSweep {
   /** The hard checks that fail at each sample, by tree path, parallel to `x`. One that fails only at
    *  a range end is named `end@check` (RANGE_END_SEP). */
   failing: string[][];
-  /** Each named result of the sheet across the sweep (namedResults: its equations, its solved
-   *  values, then the values its blocks provide), parallel to `x` (see SweepCurve). A value a block
-   *  provides joins from the first sample that holds it, a gap at every sample before. */
+  /** Each named result of the sheet across the sweep (namedResults), parallel to `x` (see SweepCurve).
+   *  In a sheet of the earlier form, a value a block provides joins from the first sample that holds it,
+   *  a gap at every sample before. */
   values: SweepCurve[];
 }
 

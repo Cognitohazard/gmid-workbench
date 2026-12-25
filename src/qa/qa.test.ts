@@ -3,6 +3,7 @@ import { validate, canonicalizeTable } from './index';
 import { generateDemoDevice, scaleQuantities, signedMirrorDemo } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { makeGrid } from '../grid';
+import { UNIT_SPACE } from '../units';
 import type { Axis, DeviceTable, Grid, TableMeta } from '../types';
 
 // --- builders ----------------------------------------------------------------
@@ -523,6 +524,42 @@ describe('validate: gds along vds', () => {
     const t = makeTable([axis('l', l), axis('vds', vds), axis('vgs', vgs)], { gds: gdsCol });
     expect(validate(t).some((x) => x.rule === 'gds-never-falls')).toBe(false);
     expect(validate(t).some((x) => x.rule === 'not-checked')).toBe(false);
+  });
+
+  describe('gds at vds = 0', () => {
+    const table = generateEkvDevice({
+      lengths: [5e-7],
+      vds: { min: 0, max: 0.6, step: 0.05 },
+      vsb: { min: 0, max: 0.6, step: 0.3 },
+      vgs: { min: 0, max: 1, step: 0.1 },
+    });
+    const [vsb, vgs] = table.grid.shape.slice(2);
+    const found = (t: DeviceTable) => validate(t).filter((x) => x.rule === 'gds-at-zero');
+    const withGds = (gds: (g: number, at: number) => number): DeviceTable => ({
+      ...table,
+      grid: makeGrid(
+        [...table.grid.axes],
+        new Map(table.grid.quantities).set('gds', table.grid.quantities.get('gds')!.map(gds)),
+      ),
+    });
+
+    it('is a finding where one point does not fit the current, on a signed table too', () => {
+      expect(found(table)).toEqual([]);
+      const one = withGds((g, at) => (at === vgs + 6 ? 5 * g : g));
+      const said =
+        'at 1 of 33 points, the first at l = 500 nm, vsb = 300 mV and vgs = 600 mV. So the tool reads ' +
+        'the whole table between 0 V and 50 mV without gds, and a current there is less exact.';
+      expect(found(one)).toMatchObject([{ severity: 'warning', location: 'gds' }]);
+      expect(found(one)[0].message).toContain(said.replace(/ (?=[nm]?[mV]\b)/g, UNIT_SPACE));
+      expect(found(signedMirrorDemo(one))).toHaveLength(1);
+      // Away from 0 V, gds is not what the current starts from.
+      expect(found(withGds((g, at) => (at >= vsb * vgs ? 5 * g : g)))).toEqual([]);
+    });
+
+    it('is no finding for a model with a current at vds = 0', () => {
+      const saturated = generateDemoDevice({ vds: { min: 0, max: 0.9, step: 0.3 } });
+      expect(found(saturated)).toEqual([]);
+    });
   });
 
   it('records the check as not run, naming the column, where the table has no gds', () => {
