@@ -20,11 +20,12 @@ import {
   type Quantities,
   type Term,
 } from './terms';
+import { columnOf } from '../read';
 
 /** The demo device with columns for its other capacitances, as shares of its gate capacitance. */
 export const withShares = (shares: Readonly<Record<string, number>>): DeviceTable => {
   const { grid } = table;
-  const cgg = grid.quantities.get('cgg')!;
+  const cgg = columnOf(grid, 'cgg')!;
   const more = Object.entries(shares).map(([k, x]) => [k, cgg.map((c) => c * x)] as const);
   return { ...table, grid: { ...grid, quantities: new Map([...grid.quantities, ...more]) } };
 };

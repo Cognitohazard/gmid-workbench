@@ -22,6 +22,7 @@ import { REFS, sheet, table } from './library.fixtures';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { SheetDoc, SheetResult } from './types';
 import type { NetlistDevice } from './spice';
+import { columnOf } from '../read';
 
 const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
   const doc = resolveSheetRefs(sheet(path), REFS).doc;
@@ -238,7 +239,7 @@ describe('the value of a capacitor', () => {
     const pair = doc.blocks!.find((b) => b.name === 'in')!;
     pair.doc = { ...pair.doc!, provides: [...pair.doc!.provides!, 'cpar'] };
     expect(errors(doc)).toEqual([]);
-    const own = withColumns(table, { cpar: table.grid.quantities.get('cgg')! });
+    const own = withColumns(table, { cpar: columnOf(table.grid, 'cgg')! });
     const { res, value } = drawn(doc, 'CL', own);
     expect(res.values.in__cpar).toBeGreaterThan(0);
     expect(value).toBe(res.values.CL + res.values.in__cpar);

@@ -1,4 +1,4 @@
-// Full mostab import: parse → canonicalize → validate (QA). parseMostabCsv
+// Full mostab import: parse → canonicalize → validate (QA) → pack the columns. parseMostabCsv
 // deliberately stops at parsing, so this is the single seam every consumer should
 // use — canonicalization and QA can't be forgotten. A signed PMOS dump is FLAGGED
 // by QA warnings, never sniffed-and-repaired: magnitude-canonicalization only runs
@@ -11,6 +11,7 @@
 import type { DeviceTable, ImportError, ImportHints, ImportResult, QAWarning } from '../types';
 import { mostabHeaderKeys, parseMostabCsv } from '../parse';
 import { REQUIRED_KEYS } from '../namespace';
+import { packGrid } from '../grid';
 import { withGateCapacitance } from '../derive';
 import { canonicalizeTable, validate } from '../qa';
 import { andList } from '../units';
@@ -67,7 +68,9 @@ export function importMostab(input: string | Uint8Array, hints?: ImportHints): I
     ...parsed.dataset.warnings,
     ...tables.flatMap((t) => validateFile(t, hints?.filename)),
   ];
-  return { ok: true, dataset: { tables, warnings } };
+  // The checks read every value, so the columns are packed after them.
+  const packed = tables.map((t) => ({ ...t, grid: packGrid(t.grid) }));
+  return { ok: true, dataset: { tables: packed, warnings } };
 }
 
 /**

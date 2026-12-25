@@ -2,6 +2,7 @@
 // the exported netlist make of them.
 
 import { describe, expect, it } from 'vitest';
+import { columnOf } from '../../read';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { describe as describeItem } from '../describe';
@@ -178,7 +179,7 @@ it('calculates a block with a circuit that has no ports', () => {
 
 describe('a requirement on a column that only the table has', () => {
   const { quantities } = table.grid;
-  const bump = quantities.get('id')!.map(() => 0.2);
+  const bump = columnOf(table.grid, 'id')!.map(() => 0.2);
   const wide = {
     ...table,
     grid: { ...table.grid, quantities: new Map([...quantities, ['bump', bump] as const]) },

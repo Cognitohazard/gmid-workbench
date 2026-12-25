@@ -25,7 +25,7 @@
 // An extra point is computed when a read first needs it, and kept while its table is in use.
 
 import type { Axis, Grid, GridHeader, StoredRead } from '../types';
-import { makeGrid, strides } from '../grid';
+import { arrayOf, axisColumn, numbersOf, strides, valueAt, type Column } from '../grid';
 import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
 import { leftOut, type LeftOut, type Shift } from './shift';
@@ -84,22 +84,28 @@ export const READ_PER: ReadonlyMap<string, string> = new Map([
   ['d2gm', 'gm'],
 ]);
 
-/** The quantities that a read of `grid` gives: its columns, and the slopes of gm that it calculates. */
+/** The quantities that a read of `grid` gives: its columns, its axes, and the slopes of gm that it
+ *  calculates. */
 export const quantitiesOf = (grid: GridHeader): string[] => [
   ...grid.quantities.keys(),
+  ...grid.axes.map((a) => a.name),
   ...(ORIGINS.has(grid) ? [] : slopesGiven(grid)),
 ];
 
 /** The column `key` of `grid` as a read gives it, and undefined where it gives none (quantitiesOf). */
-export const columnOf = (grid: Grid, key: string): Float64Array | undefined =>
-  grid.quantities.get(key) ??
-  (ORIGINS.has(grid) || !isSlopeOf(grid, key)
-    ? undefined
-    : storedSlice(originOf(grid)).quantities.get(key));
+export function columnOf(grid: Grid, key: string): Float64Array | undefined {
+  const column = grid.quantities.get(key);
+  if (column) return numbersOf(column);
+  const along = axisColumn(grid, key);
+  if (along || ORIGINS.has(grid) || !isSlopeOf(grid, key)) return along;
+  return columnOf(storedSlice(originOf(grid)), key);
+}
 
 /** Whether a read of `grid` gives `key` (quantitiesOf). */
 export const givesQuantity = (grid: GridHeader, key: string): boolean =>
-  grid.quantities.has(key) || (!ORIGINS.has(grid) && isSlopeOf(grid, key));
+  grid.quantities.has(key) ||
+  grid.axes.some((a) => a.name === key) ||
+  (!ORIGINS.has(grid) && isSlopeOf(grid, key));
 
 /** The widest step of vgs [V] of the table behind `grid`, where the slopes of gm are calculated and it
  *  is too wide for them. */
@@ -370,7 +376,7 @@ class FineTable {
       const stored = this.#storedLine(name, outer);
       for (let f = from; f < to; f++) {
         if (stored && reads[f].t === 0) {
-          out[f] = stored[reads[f].i * this.#storedStep[this.#last]];
+          out[f] = valueAt(stored.column, stored.at + reads[f].i * this.#storedStep[this.#last]);
           continue;
         }
         const per = this.#perAt(name, outer, f);
@@ -391,16 +397,17 @@ class FineTable {
     return per && this.#stored.quantities.has(per) && !this.#own.has(name) ? per : undefined;
   }
 
-  /** The stored values of `key` at `outer`, where every axis but the last is on a stored point.
-   *  Undefined for a slope of gm that the table has no column of. */
-  #storedLine(key: string, outer: number): Float64Array | undefined {
+  /** The stored column `key` and where `outer` starts in it, where every axis but the last is on a
+   *  stored point. Undefined for a slope of gm that the table has no column of. */
+  #storedLine(key: string, outer: number): { column: Column; at: number } | undefined {
     let at = 0;
     for (let d = 0; d < this.#last; d++) {
       const { i, t } = this.axes[d].reads[this.#indexOf(outer, d)];
       if (t !== 0) return undefined;
       at += i * this.#storedStep[d];
     }
-    return this.#stored.quantities.get(key)?.subarray(at);
+    const column = this.#stored.quantities.get(key);
+    return column && { column, at };
   }
 
   /** The value of `key` where vds = vgs, on the straight line along vds between the two points
@@ -621,13 +628,15 @@ class FineTable {
     const vdsAt = (at: number): number | undefined => vds?.[Math.floor(at / step) % vds.length];
     const column = quantities.get(key);
     if (per === undefined) {
-      if (column) return (at) => column[at];
+      if (column) return (at) => valueAt(column, at);
       // At vds = 0 no vgs gives a current, so gm and its slopes are zero there.
       const [slope, gm] = [this.#slope(key), quantities.get('gm')!];
-      return (at) => (vdsAt(at) === 0 ? 0 : slope(at) * gm[at]);
+      return (at) => (vdsAt(at) === 0 ? 0 : slope(at) * valueAt(gm, at));
     }
     const unit = quantities.get(per)!;
-    const ratio = column ? (at: number) => column[at] / unit[at] : this.#slope(key);
+    const ratio = column
+      ? (at: number) => valueAt(column, at) / valueAt(unit, at)
+      : this.#slope(key);
     return (at) => {
       if (vdsAt(at) !== 0) return ratio(at);
       const r = this.#atZero && PER_BESIDE_ZERO.get(key) === per ? this.#atZero(key, at) : NaN;
@@ -700,9 +709,10 @@ export function storedReads(grid: Grid): readonly StoredRead[] {
     for (const [quantity, per] of READ_PER) {
       // A slope of gm can have either sign.
       if (SLOPES_OF_GM.has(quantity)) continue;
-      const x = stored.quantities.get(quantity);
-      const y = stored.quantities.get(per);
-      if (!x || !y) continue;
+      const [over, under] = [stored.quantities.get(quantity), stored.quantities.get(per)];
+      if (!over || !under) continue;
+      // Only the signs and the zeros count here, and a value has them in each form that it is stored in.
+      const [x, y] = [arrayOf(over), arrayOf(under)];
       let points = 0;
       for (let k = 0; k < x.length; k++) {
         const r = x[k] / y[k];
@@ -793,17 +803,10 @@ function sliceOf(o: Origin, cut: (axis: FineAxis) => Cut): Grid {
           : o.stored.axes[d].values,
     }))
     .filter((_, d) => live[d]);
-  const gone = new Set(o.stored.axes.filter((_, d) => !live[d]).map((a) => a.name));
-  if (o.diode) gone.delete('vds');
-  const keys = quantitiesOf(o.stored).filter((k) => !gone.has(k));
+  const keys = [...o.stored.quantities.keys(), ...slopesGiven(o.stored)];
   if (o.diode) keys.push('vds');
   const shape = axes.map((a) => a.values.length);
-  let coords: Grid | undefined;
-  const quantities = new SliceColumns(new Set([...keys, ...axes.map((a) => a.name)]), (key) =>
-    axes.some((a) => a.name === key)
-      ? (coords ??= makeGrid(axes, new Map())).quantities.get(key)!
-      : column(o, cuts, key),
-  );
+  const quantities = new SliceColumns(keys, (key) => column(o, cuts, key));
   const grid: Grid = Object.freeze({
     axes: Object.freeze(axes.map((a) => Object.freeze(a))),
     shape: Object.freeze(shape),

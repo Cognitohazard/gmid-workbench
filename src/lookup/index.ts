@@ -15,7 +15,15 @@ import {
 } from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
 import { orient, orientFrom, interp1, offHull, strides, type Fold, type Oriented } from '../grid';
-import { dropBesideGaps, fineGrid, interpolate, quantitiesOf, sliceGrid } from '../read';
+import {
+  columnOf,
+  dropBesideGaps,
+  fineGrid,
+  givesQuantity,
+  interpolate,
+  quantitiesOf,
+  sliceGrid,
+} from '../read';
 import { formatQuantity, andList } from '../units';
 import {
   DERIVED_FORMS,
@@ -215,8 +223,7 @@ export function lookup(
     if (!Object.prototype.hasOwnProperty.call(baseScalars, k)) baseScalars[k] = metaVals[k];
   }
 
-  // Always expose the axis coordinates at the point, even when a grid does not
-  // materialize axis columns (e.g. the demo grid): the coordinate read, which settlePoint
+  // Always expose the axis coordinates at the point: the coordinate read, which settlePoint
   // clamped to the axis range and reported if it had to.
   const axisKeys: string[] = [];
   for (const axis of grid.axes) {
@@ -336,7 +343,7 @@ function sliceColumn(table: DeviceTable, slice: Grid, key: string): Float64Array
   const forms = DERIVED_FORMS.get(key);
   // A base quantity the namespace also derives (a `gamma` column beside `sth`) is read as stored,
   // the way derive() and the forward lookup read it, so the curve inverted is the one reported.
-  const stored = slice.quantities.get(key);
+  const stored = columnOf(slice, key);
   if (stored && (!forms || BASE_KEYS.has(key))) return stored;
   if (!forms) {
     throw new Error(
@@ -345,7 +352,7 @@ function sliceColumn(table: DeviceTable, slice: Grid, key: string): Float64Array
   }
   const scalars = metaScalars(table.meta);
   const has = (n: string): boolean =>
-    slice.quantities.has(n) || Object.prototype.hasOwnProperty.call(scalars, n);
+    givesQuantity(slice, n) || Object.prototype.hasOwnProperty.call(scalars, n);
   const form = derivedForm(key, has);
   // A form that reads no column (γ's stand-in) is not a curve of this table: there is nothing to
   // invert, as the forward lookup and the chart picker leave it out too.
@@ -505,7 +512,7 @@ export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
 /** Whether the first point of a vgs sweep carries more current than the last: the end of the sweep
  *  in strong inversion, on a table of either sign. */
 export function strongFirst(grid: Grid): boolean {
-  const id = grid.quantities.get('id')!;
+  const id = columnOf(grid, 'id')!;
   return Math.abs(id[0]) > Math.abs(id[id.length - 1]);
 }
 
@@ -589,7 +596,7 @@ export function foldNote(
 /** Each vgs at which `column`, straight between the vgs points of `grid`, passes `x`, from the end
  *  that carries the most current. */
 function crossings(grid: Grid, column: Float64Array, x: number): number[] {
-  const vgs = grid.quantities.get('vgs')!;
+  const vgs = columnOf(grid, 'vgs')!;
   const out: number[] = [];
   let b = -1; // the point before, among those with a value
   for (let i = 0; i < column.length; i++) {
@@ -613,7 +620,7 @@ function sliceCurve(table: DeviceTable, slice: LengthSlice, key: string): BiasCu
   let o = slice.curves.get(key);
   if (!o) {
     const column = vgsColumn(table, slice.grid, key);
-    o = orientBias(slice.grid, key, column, slice.grid.quantities.get('vgs')!);
+    o = orientBias(slice.grid, key, column, columnOf(slice.grid, 'vgs')!);
     slice.curves.set(key, o);
   }
   return o;

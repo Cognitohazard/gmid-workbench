@@ -28,9 +28,10 @@ import {
 } from '../demo';
 import { makeGrid } from '../grid';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
+import { columnOf } from '../read';
 
 function col(grid: Grid, key: string): Float64Array {
-  const c = grid.quantities.get(key);
+  const c = columnOf(grid, key);
   if (!c) throw new Error(`missing column ${key}`);
   return c;
 }
@@ -48,8 +49,7 @@ describe('tableScope', () => {
     }
   });
 
-  it('resolves materialized axis columns from a real makeGrid grid', () => {
-    // makeGrid materializes each axis as a same-named full-length column.
+  it('resolves the coordinate along an axis like a column', () => {
     const axes: Axis[] = [
       { name: 'l', values: Float64Array.from([1e-6, 2e-6]) },
       { name: 'vgs', values: Float64Array.from([0, 0.5, 1.0]) },
@@ -360,7 +360,7 @@ describe('γ from the table where it carries thermal noise, the default where it
   it('keeps a stored gamma column ahead of every form', () => {
     const own = scaleQuantities(dev, { gamma: 1.5 });
     expect(derive(own, 'gamma')[60]).toBe(1.5 * GAMMA_DEFAULT);
-    expect(tableScope(own.grid).resolve('gamma')).toBe(own.grid.quantities.get('gamma'));
+    expect(tableScope(own.grid).resolve('gamma')).toBe(columnOf(own.grid, 'gamma'));
   });
 
   it('says per table which of the three the noise figures are', () => {

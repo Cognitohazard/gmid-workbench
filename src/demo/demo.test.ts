@@ -3,9 +3,10 @@ import { generateDemoDevice, BODY_FACTOR } from './index';
 import type { Grid } from '../types';
 import { flatIndex } from '../grid';
 import { UT, PHYS, GAMMA_DEFAULT } from '../constants';
+import { columnOf } from '../read';
 
 function col(grid: Grid, key: string): Float64Array {
-  const c = grid.quantities.get(key);
+  const c = columnOf(grid, key);
   if (!c) throw new Error(`missing column ${key}`);
   return c;
 }

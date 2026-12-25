@@ -1,5 +1,7 @@
 // The shared spine: canonical types every module builds against. Zero DOM imports.
 
+import type { Column } from './grid/column';
+
 /** A scalar or a flat numeric column (one value per grid sample). */
 export type Value = number | Float64Array;
 
@@ -12,12 +14,13 @@ export interface Axis {
 /**
  * Dense N-D grid on typed arrays. Quantities are stored flat in row-major order
  * over `axes` (first axis varies slowest, last axis fastest). Every column length
- * equals the product of axis lengths (= prod(shape)).
+ * equals the product of axis lengths (= prod(shape)). An axis has no column here:
+ * `columnOf` gives any of the grid's columns by name, and makes that of an axis.
  */
 export interface Grid {
   readonly axes: readonly Axis[];
   readonly shape: readonly number[]; // axes.map(a => a.values.length)
-  readonly quantities: ReadonlyMap<string, Float64Array>; // canonical key -> flat column
+  readonly quantities: ReadonlyMap<string, Column>; // canonical key -> flat column
 }
 
 /** Polarity record kept after canonicalizing PMOS sign conventions. */

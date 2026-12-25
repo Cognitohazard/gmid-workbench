@@ -48,7 +48,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `constants.ts` — physical constants, and the constants that the expression engine knows
 - `namespace.ts` — the canonical base quantities, the standard definitions of derived quantities, and the header aliases
 - `parse/` → `import/` — parses mostab CSV. Each import goes through one function, `importMostab`.
-- `grid/` — dense N-dimensional grid on `Float64Array`
+- `grid/` — dense N-dimensional grid on typed arrays, and the two forms of a stored column
 - `read/` — reads a table between its stored points along a smooth curve, takes slices of it, and shifts a read by its estimated error
 - `expr/` — a small expression engine on top of jsep. `derive/` — derived quantities, calculated with `expr/`
 - `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
@@ -127,7 +127,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
   Do not add a mechanism that a designer does not recognize.
 
-- **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns, because Svelte then does no work when the chart draws or the cursor moves, which happens up to 60 times a second.
+- **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses typed arrays. A column whose numbers have at most six digits is stored in 32 bits, and a read gives each number of the file exactly. So read a column through `columnOf`, and not from its array. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns, because Svelte then does no work when the chart draws or the cursor moves, which happens up to 60 times a second.
 - **A file imports only from its own layer and from the layers below it.** `scripts/layers.mjs` lists the layers and the cases that stay allowed.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
 - **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result says so. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.

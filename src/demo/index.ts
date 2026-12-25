@@ -5,7 +5,8 @@
 import type { Axis, DeviceTable } from '../types';
 import { conditionOf } from '../condition';
 import { UT, PHYS, GAMMA_DEFAULT } from '../constants';
-import { makeGrid, strides } from '../grid';
+import { makeGrid, numbersOf, strides, valueAt } from '../grid';
+import { columnOf } from '../read';
 
 /** Options for the synthetic generator; every field has a physical default. */
 export interface DemoOptions {
@@ -267,13 +268,10 @@ export function signedMirrorDemo(dev: DeviceTable): DeviceTable {
     }
     srcOf[flat] = src;
   }
-  // Only the VALUE columns need remapping — makeGrid re-materializes the axis
-  // columns from the flipped axes itself, and validates every column length.
   const quantities = new Map<string, Float64Array>();
   for (const [k, col] of dev.grid.quantities) {
-    if (dev.grid.axes.some((a) => a.name === k)) continue;
-    const out = new Float64Array(col.length);
-    for (let flat = 0; flat < col.length; flat++) out[flat] = col[srcOf[flat]];
+    const out = new Float64Array(size);
+    for (let flat = 0; flat < size; flat++) out[flat] = valueAt(col, srcOf[flat]);
     quantities.set(k, out);
   }
   return {
@@ -314,16 +312,12 @@ export function withColumns(
 
 /**
  * `table` as mostab CSV text: the identity and metadata headers the importer reads, then one row
- * per grid point. makeGrid stores every axis as a full-length column too, so each row is just
- * the i-th value of every column, and String(double) is the shortest form that reads back
- * exactly.
+ * per grid point. String(double) is the shortest form that reads back exactly.
  */
 export function toMostabCsv(table: DeviceTable): string {
   const { grid, id, meta } = table;
-  const axisNames = grid.axes.map((a) => a.name);
-  const dataNames = [...grid.quantities.keys()].filter((n) => !axisNames.includes(n));
-  const names = [...axisNames, ...dataNames];
-  const cols = names.map((n) => grid.quantities.get(n) as Float64Array);
+  const names = [...grid.axes.map((a) => a.name), ...grid.quantities.keys()];
+  const cols = names.map((n) => columnOf(grid, n)!);
   const size = grid.shape.reduce((a, b) => a * b, 1);
   const lines = [
     '# mostab: 0.1',
@@ -357,7 +351,7 @@ export function scaleQuantities(
     if (col)
       quantities.set(
         name,
-        Float64Array.from(col, (v) => v * factor),
+        numbersOf(col).map((v) => v * factor),
       );
   }
   return { ...table, grid: { ...table.grid, quantities } };

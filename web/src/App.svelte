@@ -442,12 +442,10 @@
         }
         // A table stored before the importer recorded what it filled in, or what its gate
         // capacitance columns hold, says what it can.
-        const dt = withGateCapacitance(withRecordedFill(raw!.table));
-        stored.push({
-          key,
-          entry: entryOf(dt, validate(dt), CHECKS_BUILD, raw!.importedAt),
-          made: true,
-        });
+        const { table, importedAt, axisBytes } = raw!;
+        const dt = withGateCapacitance(withRecordedFill(table));
+        const made = entryOf(dt, validate(dt), CHECKS_BUILD, importedAt);
+        stored.push({ key, entry: { ...made, bytes: made.bytes + axisBytes }, made: true });
       } catch {
         skip(key, raw?.table, 'it no longer validates', raw?.importedAt);
       }

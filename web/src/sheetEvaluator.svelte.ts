@@ -29,6 +29,7 @@ import {
   type SheetRefHit,
   type SheetRefIndex,
   type TableHeader,
+  arrayOf,
   headerOf,
 } from '@gmid/mostab-core';
 import SheetWorker from './sheet.worker.ts?worker&inline';
@@ -138,7 +139,7 @@ async function sendTable(
   message: (t: DeviceTable) => ToWorker,
 ): Promise<void> {
   const { table, kept } = await readValues(t);
-  const buffers = [...table.grid.quantities.values()].map((c) => c.buffer as ArrayBuffer);
+  const buffers = [...table.grid.quantities.values()].map((c) => arrayOf(c).buffer as ArrayBuffer);
   port.postMessage(message(table), kept ? [] : [...new Set(buffers)]);
 }
 

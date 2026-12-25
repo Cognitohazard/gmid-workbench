@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  columnOf,
   betweenAlong,
   betweenPoints,
   interpolate,
@@ -137,7 +138,7 @@ describe('a shifted read', () => {
       interpolate(s, { vds: 0.45, vsb }).f / interpolate(t, { vds: 0.45, vsb }).f;
     expect(Math.abs(factor(0.1) - 1)).toBeGreaterThan(1e-4);
     expect(factor(0.2)).toBeCloseTo(factor(0.1), 12);
-    expect(sliceGrid(s, { vds: 0.45 }).quantities.get('f')![1]).toBeCloseTo(
+    expect(columnOf(sliceGrid(s, { vds: 0.45 }), 'f')![1]).toBeCloseTo(
       interpolate(s, { vds: 0.45, vsb: 0.1 }).f,
       15,
     );

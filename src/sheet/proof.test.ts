@@ -21,6 +21,7 @@ import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
 import type { SheetDoc, SheetVar } from './types';
+import { columnOf } from '../read';
 
 const DEVICES: [string, () => DeviceTable][] = [
   ['the simple device', () => table],
@@ -217,7 +218,7 @@ describe('a relation with a peak', () => {
    *  node, and the relation crosses its target on either side of the peak. */
   const wide = wideTable();
   const bumped = (name: string): DeviceTable => {
-    const vsb = wide.grid.quantities.get('vsb') as Float64Array;
+    const vsb = columnOf(wide.grid, 'vsb')!;
     const col = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
     const out = withColumns(wide, { [name]: col });
     return name === 'bump' ? { ...out, passthrough: new Set([name]) } : out;

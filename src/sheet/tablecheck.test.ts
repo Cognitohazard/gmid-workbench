@@ -4,6 +4,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { table as simpleTable } from './library.fixtures';
 import { idAcrossBox, type IdBox } from './tablecheck';
+import { columnOf } from '../read';
 
 const DEVICES: [string, () => DeviceTable][] = [
   ['the simple device', () => simpleTable],
@@ -35,7 +36,7 @@ describe.each(DEVICES)('the way of the current across a box of voltages, on %s',
   it('refuses a planted fault, naming the place in the table and the two values', () => {
     // Three times the current at the points where V_SB is 0.5 V, so it rises into them.
     const t = make();
-    const [id, vsb] = ['id', 'vsb'].map((q) => t.grid.quantities.get(q)!);
+    const [id, vsb] = ['id', 'vsb'].map((q) => columnOf(t.grid, q)!);
     const faulty = withColumns(t, { id: id.map((v, i) => (vsb[i] === 0.5 ? 3 * v : v)) });
     const r = idAcrossBox(box(faulty, { bias: { vds: [0.6, 0.6], vsb: [0, 0.9] } }));
     if (r.shown || r.reason.kind !== 'table-mixed') throw new Error('expected a mixed table');
@@ -49,7 +50,7 @@ describe.each(DEVICES)('the way of the current across a box of voltages, on %s',
 
   it('takes a current of zero only at zero drain voltage', () => {
     const t = make();
-    const [id, vds] = ['id', 'vds'].map((q) => t.grid.quantities.get(q)!);
+    const [id, vds] = ['id', 'vds'].map((q) => columnOf(t.grid, q)!);
     const offAt = (at: number) => withColumns(t, { id: id.map((v, i) => (vds[i] === at ? 0 : v)) });
     const across = { bias: { vds: [0, 0.3], vsb: [0, 0] } } as const;
     expect(idAcrossBox(box(offAt(0), across))).toMatchObject({

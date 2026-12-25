@@ -19,6 +19,7 @@ import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
 import type { DeviceTable } from '../types';
 import { engineSolved, PATH_SEP, type SheetDoc, type SheetElement } from './types';
+import { columnOf } from '../read';
 
 /** How the engine found each of the sheet's own solved params that it found: by one search of its
  *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
@@ -190,7 +191,7 @@ describe('the full circuit searches in the structural analysis order', () => {
   it('finds a param before a relation that reads a column of the table that the param sets', () => {
     // The relation of z reads `rate`, a column that the table passes through. It is a quantity of the
     // transistor of the sheet, whose length is x, so x is found first although z is declared first.
-    const l = table.grid.quantities.get('l') as Float64Array;
+    const l = columnOf(table.grid, 'l')!;
     const passed: DeviceTable = {
       ...table,
       grid: {
