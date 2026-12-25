@@ -146,6 +146,14 @@ export function familyCurves(
   return { xName, x: xAxis.values, famName, famValues: famAxis.values, lines };
 }
 
+/** A family value that has no curve: X or Y gives no number there, or X does not vary along the sweep.
+ *  At V_DS = 0 V, for example, a transistor carries no current, so it has no gm/ID. */
+export interface UndrawnValue {
+  readonly famValue: number;
+  /** The expression that gives no number, or null where X has one and does not vary. */
+  readonly missing: string | null;
+}
+
 export interface FamilyCurvesXY {
   readonly xExpr: string;
   readonly xLabel: string; // display label for the X axis (currently the expression)
@@ -156,7 +164,16 @@ export interface FamilyCurvesXY {
   readonly lines: Float64Array[]; // lines[k] = yExpr resampled onto x; NaN outside curve k's native X range
   readonly degenerate: boolean; // true when X barely varies (or is non-monotonic) along the sweep
   readonly reason: string; // human-readable cause when degenerate, else ''
+  readonly undrawn: readonly UndrawnValue[]; // the family values with no curve, where others have one
   readonly warning: string; // non-fatal note (X nearly constant ⇒ curves pile up), else ''
+}
+
+/** One curve with its points counted: how many the sweep has, and how many give no number. */
+interface CountedCurve extends BiasCurve {
+  readonly total: number;
+  readonly dropped: number;
+  readonly missingSide: string | undefined;
+  readonly zeroAt: string | undefined;
 }
 
 // X must vary by more than this (relative) over the sweep to be a usable axis.
@@ -196,6 +213,8 @@ function evenlySpaced(lo: number, hi: number, n: number, log: boolean): Float64A
  * collapse and a shared X lattice is meaningless. Rather than draw a smear, the
  * result is flagged `degenerate` with a `reason`; the caller shows the message and
  * keeps its last good chart. Genuine compile/axis errors still throw, as before.
+ * Where X varies at some family values only, the others get no curve: their line holds no
+ * number, and `undrawn` names them.
  *
  * `extra` is one more value of the family axis to draw, such as the length of a transistor between
  * two characterized ones. The table is read there as at any other point between its own. A value the
@@ -234,12 +253,7 @@ export function familyCurvesXY(
   // Evaluate (xExpr, yExpr) along the sweep for one fixed bias point. A point either side gives no
   // number at is not drawn, and is counted, with a column read there that is zero, which is what
   // makes a ratio such as gm/gds give none.
-  let total = 0;
-  let dropped = 0;
   let points = 0;
-  // The side that gave no number first, and a column it reads that is zero there.
-  let missingSide: string | undefined;
-  let zeroAt: string | undefined;
   const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
   const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
   const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
@@ -250,12 +264,17 @@ export function familyCurvesXY(
   const [slopeX, slopeY] = [slopeOf(cx), slopeOf(cy)];
   // Table points along vgs are close enough together for straight lines. Along any other axis the
   // read bends visibly between them, so a curve there takes every point of the read.
-  const curveAt = (at: Record<string, number>): BiasCurve => {
+  const curveAt = (at: Record<string, number>): CountedCurve => {
     const slice = sliceGrid(grid, at);
     const g = sweepName === 'vgs' ? slice : fineGrid(slice);
     const xs = evalColumn(g, cx, scalars);
     const ys = evalColumn(g, cy, scalars);
     points = Math.max(points, xs.length);
+    let total = 0;
+    let dropped = 0;
+    // The side that gave no number first, and a column it reads that is zero there.
+    let missingSide: string | undefined;
+    let zeroAt: string | undefined;
     for (let i = 0; i < xs.length; i++) {
       const xOk = Number.isFinite(xs[i]);
       const yOk = Number.isFinite(ys[i]);
@@ -273,12 +292,12 @@ export function familyCurvesXY(
           : (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
       }
     }
-    if (sweepName !== 'vgs') return orient(xs, ys);
-    return orientBias(g, xExpr, xs, ys);
+    const curve: BiasCurve = sweepName === 'vgs' ? orientBias(g, xExpr, xs, ys) : orient(xs, ys);
+    return { ...curve, total, dropped, missingSide, zeroAt };
   };
 
   let famValues: Float64Array;
-  const curves: BiasCurve[] = [];
+  const curves: CountedCurve[] = [];
   if (famName === null) {
     const at: Record<string, number> = {};
     fixOthers(at, sweepName); // every non-sweep axis fixed (no family held out)
@@ -299,27 +318,28 @@ export function familyCurvesXY(
     }
   }
 
-  // Degeneracy: any curve whose X is non-monotonic or spans ~nothing (relative).
-  let degenerate = false;
-  let reason = '';
-  for (const c of curves) {
-    const span = c.xmax - c.xmin;
-    if (!(span > DEGEN_TOL * (Math.abs(c.xmax) + Math.abs(c.xmin) + Number.EPSILON))) {
-      degenerate = true;
-      reason = constantXText(xExpr, sweepName);
-      break;
-    }
-    if (!c.mono) {
-      degenerate = true;
-      reason = `X (${xExpr}) is not monotonic along the ${sweepName} sweep`;
-      break;
-    }
-  }
+  // A curve whose X spans ~nothing (relative) is not drawn, and it does not stop the others.
+  const varies = (c: BiasCurve): boolean =>
+    c.xmax - c.xmin > DEGEN_TOL * (Math.abs(c.xmax) + Math.abs(c.xmin) + Number.EPSILON);
+  const varying = curves.filter(varies);
+  // Degeneracy: X varies on no curve, or is non-monotonic on one.
+  const reason = !varying.length
+    ? constantXText(xExpr, sweepName)
+    : varying.some((c) => !c.mono)
+      ? `X (${xExpr}) is not monotonic along the ${sweepName} sweep`
+      : '';
+  const degenerate = reason !== '';
+  const drawn = varying.length ? varying : curves;
+  const undrawn = Array.from(famValues).flatMap((famValue, k): UndrawnValue[] =>
+    degenerate || varies(curves[k])
+      ? []
+      : [{ famValue, missing: curves[k].nx.length ? null : (curves[k].missingSide ?? yExpr) }],
+  );
 
-  // Common ascending lattice spanning the union of every curve's native X range.
+  // Common ascending lattice spanning the union of every drawn curve's native X range.
   let lo = Infinity;
   let hi = -Infinity;
-  for (const c of curves) {
+  for (const c of drawn) {
     if (c.xmin < lo) lo = c.xmin;
     if (c.xmax > hi) hi = c.xmax;
   }
@@ -330,12 +350,22 @@ export function familyCurvesXY(
   // Non-fatal hint: X varies, but so little that the curves squash into a sliver (e.g.
   // gm/ID against an L sweep — gm/ID barely depends on length at a fixed bias).
   const relSpan = span / (Math.abs(hi) + Math.abs(lo) + Number.EPSILON);
-  const folded = curves.map((c) => c.folds?.some(isFold) ?? false);
+  const folded = curves.map((c) => varies(c) && (c.folds?.some(isFold) ?? false));
+  // The points of a curve that is not drawn are not counted, because `undrawn` names the whole curve.
+  const sum = (of: (c: CountedCurve) => number): number => drawn.reduce((n, c) => n + of(c), 0);
+  const first = drawn.find((c) => c.dropped);
   const warning = [
     !degenerate && relSpan < NEAR_TOL
       ? `X (${xExpr}) varies only ${percentOf(relSpan * 100)} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
       : '',
-    dropped ? notDrawnText(dropped, total, missingSide ?? yExpr, zeroAt) : '',
+    first
+      ? notDrawnText(
+          sum((c) => c.dropped),
+          sum((c) => c.total),
+          first.missingSide ?? yExpr,
+          first.zeroAt,
+        )
+      : '',
     folded.includes(true)
       ? foldedText(
           famName ?? '',
@@ -347,8 +377,8 @@ export function familyCurvesXY(
     .join(' · ');
 
   const lines = curves.map((c) => {
-    const line = new Float64Array(M);
-    for (let j = 0; j < M; j++) line[j] = interp1(c.nx, c.ny, x[j]);
+    const line = new Float64Array(M).fill(NaN);
+    if (degenerate || varies(c)) for (let j = 0; j < M; j++) line[j] = interp1(c.nx, c.ny, x[j]);
     return line;
   });
 
@@ -362,6 +392,7 @@ export function familyCurvesXY(
     lines,
     degenerate,
     reason,
+    undrawn,
     warning,
   };
 }
@@ -386,6 +417,7 @@ export interface OverlayCurvesXY {
   readonly x: Float64Array; // union lattice, monotonic-ascending, spanning every table's range
   readonly famName: string; // '' when no surviving table fans a family
   readonly famValues: Float64Array; // sorted-unique UNION of all tables' family values (shared colour scale)
+  readonly undrawn: readonly UndrawnValue[]; // the family values that have a curve on no table
   readonly lines: Float64Array[]; // table-major; each resampled onto x, NaN outside its native range
   readonly meta: OverlayLine[]; // parallel to lines
   readonly warning: string; // first surviving table's near-constant hint, mirrored pins, tables read off their pins; else ''
@@ -525,10 +557,7 @@ export function overlayCurvesXY(
     if (fc.degenerate) {
       return empty(xExpr, fc.xLabel, sweepName, fc.famName, [fc.reason], elsewhereNote());
     }
-    const meta: OverlayLine[] =
-      fc.famName === ''
-        ? [{ tableIndex: 0, famValue: NaN }]
-        : Array.from(fc.famValues, (v) => ({ tableIndex: 0, famValue: v }));
+    const { lines, meta } = drawnLines(fc, 0);
     return {
       xExpr,
       xLabel: fc.xLabel,
@@ -536,7 +565,8 @@ export function overlayCurvesXY(
       x: fc.x,
       famName: fc.famName,
       famValues: fc.famValues,
-      lines: fc.lines,
+      undrawn: fc.undrawn,
+      lines,
       meta,
       warning: [fc.warning, elsewhereNote()].filter(Boolean).join(' · '),
       notes: [null],
@@ -627,18 +657,44 @@ export function overlayCurvesXY(
   const meta: OverlayLine[] = [];
   const famSet = new Set<number>();
   for (const { idx, fc } of survivors) {
-    for (let i = 0; i < fc.lines.length; i++) {
-      const o = orient(fc.x, fc.lines[i]); // drop the NaN gaps, ascending — same prep interp1 expects
+    const own = drawnLines(fc, idx);
+    for (const native of own.lines) {
+      const o = orient(fc.x, native); // drop the NaN gaps, ascending — same prep interp1 expects
       const line = new Float64Array(M);
       for (let j = 0; j < M; j++) line[j] = interp1(o.nx, o.ny, x[j]);
       lines.push(line);
-      const fv = fc.famName === '' ? NaN : fc.famValues[i];
-      meta.push({ tableIndex: idx, famValue: fv });
-      if (Number.isFinite(fv)) famSet.add(fv);
     }
+    meta.push(...own.meta);
+    for (const v of fc.famValues) famSet.add(v);
   }
+  const undrawn = survivors
+    .flatMap(({ fc }) => fc.undrawn)
+    .filter(
+      (u, i, all) =>
+        !meta.some((m) => m.famValue === u.famValue) &&
+        all.findIndex((o) => o.famValue === u.famValue) === i,
+    );
   const famValues = Float64Array.from([...famSet].sort((a, b) => a - b));
-  return { xExpr, xLabel, sweepName, x, famName, famValues, lines, meta, warning, notes };
+  return { xExpr, xLabel, sweepName, x, famName, famValues, undrawn, lines, meta, warning, notes };
+}
+
+/** The curves of one table that are drawn, each with its table and its family value. */
+function drawnLines(
+  fc: FamilyCurvesXY,
+  tableIndex: number,
+): Pick<OverlayCurvesXY, 'lines' | 'meta'> {
+  if (fc.famName === '') return { lines: fc.lines, meta: [{ tableIndex, famValue: NaN }] };
+  if (!fc.undrawn.length)
+    return {
+      lines: fc.lines,
+      meta: Array.from(fc.famValues, (famValue) => ({ tableIndex, famValue })),
+    };
+  const none = new Set(fc.undrawn.map((u) => u.famValue));
+  const at = Array.from(fc.famValues, (_, k) => k).filter((k) => !none.has(fc.famValues[k]));
+  return {
+    lines: at.map((k) => fc.lines[k]),
+    meta: at.map((k) => ({ tableIndex, famValue: fc.famValues[k] })),
+  };
 }
 
 // An overlay with nothing drawable: empty curves, but the per-table notes and the warning still
@@ -658,6 +714,7 @@ function empty(
     x: new Float64Array(0),
     famName,
     famValues: new Float64Array(0),
+    undrawn: [],
     lines: [],
     meta: [],
     warning,
@@ -708,45 +765,6 @@ export function invertX(
   const o = sweepName === 'vgs' ? orientBias(slice, xExpr, xs, sweepVals) : orient(xs, sweepVals);
   const v = interp1(o.nx, o.ny, xValue);
   return Number.isFinite(v) ? v : null;
-}
-
-/**
- * Choose which indices of a sorted-ascending family axis to keep when it has too many
- * values to draw legibly. Always keeps the value nearest each `include` entry, then fills
- * the remainder evenly across the range (endpoints first) up to `count` total. Deduped,
- * returned ascending. `count >= length` keeps all; explicit includes are honored even if
- * they exceed `count`. Pure index math — the caller slices the curves/labels/colors.
- */
-export function subsample(
-  famValues: Float64Array,
-  count: number,
-  include: number[] = [],
-): number[] {
-  const len = famValues.length;
-  if (len === 0) return [];
-  const n = Math.max(1, Math.min(Math.floor(count), len));
-  if (n >= len) return Array.from({ length: len }, (_, i) => i);
-
-  // Nearest index to a target value (famValues ascending), clamped to the range.
-  const nearest = (t: number): number => {
-    let lo = 0;
-    let hi = len - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (famValues[mid] < t) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo > 0 && t - famValues[lo - 1] <= famValues[lo] - t ? lo - 1 : lo;
-  };
-
-  const forced = new Set<number>();
-  for (const t of include) if (Number.isFinite(t)) forced.add(nearest(t));
-  const out = new Set<number>(forced);
-  const denom = Math.max(1, n - 1); // n === 1 ⇒ a single point at index 0, not a div-by-zero NaN
-  for (let k = 0; k < n && out.size < n; k++) out.add(Math.round((k * (len - 1)) / denom));
-  return Array.from(out)
-    .sort((a, b) => a - b)
-    .slice(0, Math.max(n, forced.size));
 }
 
 /**

@@ -85,12 +85,6 @@ export function defaultScale(expr: string): Scale {
   return LOG_QUANTITIES.has(expr) ? 'log' : 'lin';
 }
 
-/** Clamp a sampled-legend curve count to the UI's [2, 32] range; non-finite ⇒ default 8.
- *  Single source of truth for the bound, shared by the panel input and the save sanitizer. */
-export function clampLegendCount(n: number): number {
-  return Number.isFinite(n) ? Math.min(32, Math.max(2, Math.floor(n))) : 8;
-}
-
 /**
  * The non-(l, vgs) axes pinned for sizing, each fixed at the dashboard's shared-bias value being
  * viewed (so you size at the operating point on screen) else a mid node. sizeDevice/lookupByGmId
@@ -216,18 +210,6 @@ export function tableUid(t: AnyTable): string {
   return `${[t.id.device, ...parts].join(' · ')}#${tableContentHash(t)}`;
 }
 
-/**
- * How a panel renders a MANY-valued family (small families always have a button for each value).
- * Up to PICK_MAX values: picked curves with buttons, unless the mode is 'colorbar'. Above that: the
- * colour scale, unless the mode is 'sample'. `include` is a list of family VALUES
- * to always keep when sampling (snapped to the nearest node, so it survives device swaps).
- */
-export interface LegendConfig {
-  mode: 'pick' | 'colorbar' | 'sample';
-  count: number; // sample: how many curves to draw
-  include: number[]; // sample: family values to always include
-}
-
 /** Coerce an untrusted persisted list of conditions (the bench's chosen set). Keys are stored
  *  structured, never as a joined string, and re-canonicalized on the way in so a hand-edited
  *  `TT` still selects the condition `tt` names. */
@@ -254,6 +236,12 @@ export interface KeptDesign {
   readonly file: sheetFile.FileSheet;
 }
 
+/** Every curve of a family in one chart, on the colour scale. A family of up to LARGE_FAMILY values is
+ *  always picked. */
+export interface Legend {
+  mode: 'colorbar';
+}
+
 export interface Panel {
   id: string;
   xExpr: string; // X axis as an expression (the gm/ID view uses 'gm_id'); '' on a sheet panel
@@ -262,7 +250,7 @@ export interface Panel {
   render: 'chart' | 'table' | 'sheet';
   xScale?: Scale; // axis scale; absent ⇒ defaultScale(xExpr)
   yScale?: Scale; // axis scale; absent ⇒ defaultScale(yExpr)
-  legend?: LegendConfig; // many-valued family display; absent ⇒ picked curves, or the colour scale above PICK_MAX
+  legend?: Legend; // absent ⇒ the curves are picked one by one
   // The family values drawn, by series slot: slot k takes hue, dash and marker k mod 4 and sits
   // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
   // four values spread over the family (openingFamily). Lengths are chosen for the whole tab (Tab.lengths).
@@ -550,18 +538,11 @@ function sanitizeLengths(v: unknown, panels: readonly Panel[]): number[] | undef
   return slots?.filter((x) => x !== null);
 }
 
-/** Coerce an untrusted saved legend config, or undefined (⇒ the default for its family's size). */
-function sanitizeLegend(v: unknown): LegendConfig | undefined {
-  if (!v || typeof v !== 'object') return undefined;
-  const o = v as Record<string, unknown>;
-  // clamp to the UI's [2, 32], never 1 (a count of 1 would make subsample divide by zero)
-  const count = clampLegendCount(typeof o.count === 'number' ? o.count : NaN);
-  const include = Array.isArray(o.include)
-    ? o.include.filter((x): x is number => Number.isFinite(x)).slice(0, 32)
-    : [];
-  const mode = o.mode === 'sample' || o.mode === 'pick' ? o.mode : 'colorbar';
-  return { mode, count, include };
-}
+/** The colour scale, where a saved panel chose it. Any other saved legend gives picked curves. */
+const sanitizeLegend = (v: unknown): Legend | undefined =>
+  (v as { mode?: unknown } | null | undefined)?.mode === 'colorbar'
+    ? { mode: 'colorbar' }
+    : undefined;
 
 /**
  * The core's sheet loader (see sanitizeSheet in the core), naming a check written without an id

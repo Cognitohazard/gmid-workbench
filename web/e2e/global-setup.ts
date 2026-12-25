@@ -4,6 +4,7 @@ import path from 'node:path';
 // by deep path. importMostab comes from the public surface.
 import {
   generateDemoDevice,
+  offAtZeroVds,
   scaleQuantities,
   signedMirrorDemo,
   toMostabCsv,
@@ -102,6 +103,22 @@ export default function globalSetup(): void {
   const manyL = (t: DeviceTable): DeviceTable => ({ ...t, id: { ...t.id, device: 'nmos_many' } });
   writeFixture(manyL(many), 'demo-many-l.mostab.csv');
   writeFixture(manyL(cornerCondition(many, 'ss', -40, { gds: 2 })), 'demo-many-l-ss.mostab.csv');
+  // The same device at 39 lengths, each at most 1.1 times the one before, at tt and at ss: the row of
+  // length switches folds.
+  const dense = demoDevice({
+    lengths: [
+      0.15, 0.165, 0.18, 0.19, 0.2, 0.22, 0.24, 0.25, 0.27, 0.28, 0.3, 0.32, 0.35, 0.38, 0.4, 0.44,
+      0.48, 0.5, 0.55, 0.56, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.1, 1.2, 1.3, 1.4, 1.5,
+      1.6, 1.7, 1.8, 1.9, 2,
+    ].map((l) => l * 1e-6),
+    vds: { min: 0.3, max: 1.2, step: 0.3 },
+  });
+  const denseL = (t: DeviceTable): DeviceTable => ({ ...t, id: { ...t.id, device: 'nmos_dense' } });
+  writeFixture(denseL(dense), 'demo-dense-l.mostab.csv');
+  writeFixture(denseL(cornerCondition(dense, 'ss', -40, { gds: 2 })), 'demo-dense-l-ss.mostab.csv');
+  // The same device with 25 drain voltages from 0 V, where it carries no current and has no gm/ID.
+  const off = offAtZeroVds(demoDevice({ vds: VDS }));
+  writeFixture({ ...off, id: { ...off.id, device: 'nmos_off' } }, 'demo-off-at-0.mostab.csv');
   // The same oracle recast as a signed-convention PMOS table (negative vgs/vds axes),
   // for the cross-polarity overlay test.
   writeFixture(signedMirrorDemo(demo), 'pmos-demo.mostab.csv');

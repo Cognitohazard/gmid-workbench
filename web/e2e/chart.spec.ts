@@ -288,7 +288,7 @@ test('export: csv copies the plotted curves, png downloads the chart image', asy
   expect(dl.suggestedFilename()).toMatch(/\.png$/);
 });
 
-test('dense family: colorbar by default, switchable to a sampled subset, persisted', async ({
+test('dense family: four picked curves at first, every curve on a color scale from the menu, persisted', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -298,36 +298,36 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   await page.goto('/');
   await loadDemo(page);
 
-  // Fan gm/gds over vds (25 values > 8) → a colormap + colorbar, NOT a 25-swatch legend
-  // that would bury the chart.
+  // gm/gds with one curve for each of 25 drain voltages opens on four of them.
   const pg = page.locator('.grid .panel').nth(2);
   await chartMenu(pg);
   await pg.locator('select.fam').selectOption('vds');
-  await expect(pg.locator('.cbar')).toBeVisible();
-  await expect(pg.locator('.cbar')).toContainText('1.2'); // colorbar max label
-  await expect(pg.locator('.plegend')).toContainText('colorbar');
-  // The control of the legend is in the menu of the chart, not in a row of its own above it.
-  await expect(pg.locator('[data-chart-menu] .plegend')).toBeVisible();
-  expect(await pg.locator('.pfoot .sw').count()).toBeLessThanOrEqual(1); // no swatch dump
-
-  // Switch to a sampled subset: N=5 → 5 discrete legend swatches, no colorbar; the sampled
-  // labels span the family (endpoints kept — confirms the drawn subset's identity).
-  await pg.locator('.plegend button', { hasText: 'colorbar' }).click();
-  await expect(pg.locator('.plegend')).toContainText('sample');
-  await pg.locator('.num').fill('5');
-  await pg.locator('.num').blur();
+  await expect(pg.locator('[data-slots] .on')).toHaveCount(4);
   await expect(pg.locator('.cbar')).toHaveCount(0);
-  await expect(pg.locator('.pfoot .sw')).toHaveCount(5);
-  await expect(pg.locator('.pfoot')).toContainText('VDS = 0\u00a0V');
-  await expect(pg.locator('.pfoot')).toContainText('VDS = 1.2\u00a0V');
 
-  // The legend config persists across a reload: the device restores from local storage
-  // and the saved layout — sampled legend, N=5 — restores against it.
+  // The control of the view is in the menu of the chart, not in a row of its own above it.
+  const view = pg.locator('[data-chart-menu] .plegend button');
+  await expect(view).toHaveText('all curves');
+  await view.click();
+  await expect(pg.locator('.cbar')).toContainText('1.2'); // the largest value on the scale
+  await expect(pg.locator('[data-slots]')).toHaveCount(0);
+  expect(await pg.locator('.pfoot .sw').count()).toBeLessThanOrEqual(1); // no key of 25 names
+
+  // The color scale is kept with the layout.
   await page.reload();
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
-  const pg2 = page.locator('.grid .panel').nth(2);
-  await expect(pg2.locator('.plegend')).toContainText('sample');
-  await expect(pg2.locator('.pfoot .sw')).toHaveCount(5);
+  await expect(pg.locator('.cbar')).toBeVisible();
+
+  // A stored layout that thinned the family to a few curves opens on picked curves.
+  await page.evaluate(() => {
+    const key = 'gmid.dash.v4';
+    const dash = JSON.parse(localStorage.getItem(key)!);
+    dash.tabs[0].panels[2].legend = { mode: 'sample', count: 5, include: [] };
+    localStorage.setItem(key, JSON.stringify(dash));
+  });
+  await page.reload();
+  await expect(pg.locator('[data-slots] .on')).toHaveCount(4);
+  await expect(pg.locator('.cbar')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });

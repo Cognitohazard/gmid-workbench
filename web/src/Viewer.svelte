@@ -12,6 +12,7 @@
   import type { ComponentProps } from 'svelte';
   import type { Bench } from './families';
   import type { PointMove } from './ChartBox.svelte';
+  import FoldButton from './FoldButton.svelte';
   import Panel from './Panel.svelte';
   import SizingFields from './SizingFields.svelte';
   import { viewedPoint, type Viewed } from './sheetviewer.svelte';
@@ -27,7 +28,8 @@
   } from './dashboard';
   import { disabledWhy } from './disabled';
   import { fieldMark, fieldText } from './eng';
-  import { chosenLengths, PICK_MAX } from './familyscale';
+  import { chosenLengths } from './familyscale';
+  import { createFold } from './foldrow.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, qLabel } from './labels';
   import { unread } from './tablevalues.svelte';
@@ -165,16 +167,25 @@
       (a, b) => a - b,
     ),
   );
-  /** The switches stand where a chart draws one curve for each length, and the lengths are few enough to
-   *  choose one by one. */
+  /** The switches stand where a chart draws one curve for each length. */
   const choosable = $derived(
-    ownLengths.length > 1 &&
-      ownLengths.length <= PICK_MAX &&
-      tab.panels.some((p) => p.family === LENGTH_AXIS),
+    ownLengths.length > 1 && tab.panels.some((p) => p.family === LENGTH_AXIS),
+  );
+  const fold = createFold(
+    () => tab.id,
+    () => heldLengths.length,
+  );
+  const shown = $derived(
+    fold.closed
+      ? switches.filter(
+          (l) => l === sizing.L || others.includes(l) || fold.placeOf(l) !== undefined,
+        )
+      : switches,
   );
   function toggleLength(l: number): void {
     // A length that no table holds now stays chosen for a table that does.
     const kept = [...new Set([...(tab.lengths ?? []), ...chosen])];
+    if (others.includes(l)) fold.keep(l);
     onLengths(others.includes(l) ? kept.filter((v) => v !== l) : [...new Set([...kept, l])]);
   }
   const fullNote = $props.id();
@@ -203,7 +214,7 @@
     {#if choosable}
       <div class="lengths" role="group" aria-label="lengths drawn on the charts" data-lengths>
         <span class="lab">L</span>
-        {#each switches as l (l)}
+        {#each shown as l (l)}
           {@const own = l === sizing.L}
           {@const on = own || others.includes(l)}
           <button
@@ -221,6 +232,7 @@
             onclick={() => toggleLength(l)}>{formatQuantity(l, 'm')}</button
           >
         {/each}
+        <FoldButton {fold}>length</FoldButton>
         {#if full}<span class="note" id={fullNote}
             >{MAX_SLOTS} other lengths are drawn: hide one to show another</span
           >{/if}
