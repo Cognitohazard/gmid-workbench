@@ -193,7 +193,7 @@ test('where no length passes, the design is undetermined and the reasons say wha
 
   await sp.locator('[data-length-toggle="L_ld"]').click();
   await expect(sp.locator('[data-found-lines]')).toContainText(
-    'Its best margin is −36\u00a0%, at 2\u00a0µm.',
+    'Its best margin is −37\u00a0%, at 2\u00a0µm.',
   );
 });
 

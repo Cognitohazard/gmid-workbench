@@ -178,7 +178,7 @@
     {
       "name": "gm_id_ld",
       "label": "gm/ID of ld",
-      "value": 13,
+      "value": 13.5,
       "min": 4,
       "max": 14,
       "unit": "1/V",
