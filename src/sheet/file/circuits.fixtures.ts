@@ -15,21 +15,8 @@ export const settings = {
   solveSweeps: 40,
 };
 
-/** What the author of a converted sheet still has to write. The earlier format does not say which voltage
- *  a supply has that only one current reads. */
-const BY_HAND: Readonly<Record<string, (file: FileSheet) => FileSheet>> = {
-  ...Object.fromEntries(
-    ['pmos-bias-diode', 'pmos-bias-reference', 'pmos-cascode-bias'].map((name) => [
-      `mirrors-bias/${name}`,
-      (file: FileSheet): FileSheet => ({ ...file, imposed: { vdd: 'VDD', ...file.imposed } }),
-    ]),
-  ),
-};
-
-export const converted = (path: string, doc: SheetDoc): FileSheet => {
-  const file = convertSheet(doc, { library: REFS, path }).file!;
-  return BY_HAND[path]?.(file) ?? file;
-};
+export const converted = (path: string, doc: SheetDoc): FileSheet =>
+  convertSheet(doc, { library: REFS, path }).file!;
 
 /** The size and the bias of each transistor by its path. The transistor of a small sheet has no name in
  *  the earlier format. */

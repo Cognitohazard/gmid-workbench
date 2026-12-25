@@ -59,5 +59,6 @@
   "provides": ["V_b", "W", "vgs", "id"],
   "formatVersion": 2,
   "nodes": { "d": "vb", "g": "vb", "s": "vdd", "b": "vdd" },
+  "levels": { "vdd": "VDD" },
   "ports": ["vdd", "vb"]
 }

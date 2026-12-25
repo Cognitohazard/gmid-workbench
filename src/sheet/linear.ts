@@ -362,6 +362,18 @@ export function rankOf(rows: readonly Poly[]): Rank {
   };
 }
 
+/** What is left of a form where each row of `basis` (rankOf) is zero. Two forms that the rows make equal
+ *  leave the same. */
+export function reducedBy(form: Poly, { basis }: Pick<Rank, 'basis'>): Poly {
+  const left = tallyOf(form);
+  // A row has no pivot of the rows before it, so each pivot that goes stays out.
+  for (const { pivot, row } of basis) {
+    const c = left.get(pivot)?.c;
+    if (c !== undefined) addTo(left, tallyOf(row), -c / row.get(pivot)!);
+  }
+  return new Map([...left].map(([m, { c }]) => [m, c]));
+}
+
 /** Sums by key, each with the size of its largest summand. */
 type Tally<K> = Map<K, { readonly c: number; readonly size: number }>;
 

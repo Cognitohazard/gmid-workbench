@@ -171,11 +171,6 @@ function countOf(
   const missing = places.filter((r) => !settled.isOver(r));
   const { settledBy } = settled;
   const without = new Set<Relation | undefined>([undefined, ...finds, ...unread, ...places]);
-  const noRange = marked.filter(({ id }) => {
-    if (without.has(settledBy(id)) || all.points.has(id)) return false;
-    const loop = reach([id], (u) => settledBy(u)?.reads);
-    return !followsIn(loop, id, relations, all.points);
-  });
   // Any statement of a conflict can be the one to go, so nothing that rests on one of them is certain.
   const unsure = new Set(conflicts.flat().filter((r) => r.at && !all.algebra.includes(r)));
   const certain = given.filter(
@@ -185,6 +180,18 @@ function countOf(
   const openWith = (known: readonly Relation[]): readonly string[] =>
     decomposeGraph({ unknowns, relations: known }).under;
   const toSet = leftToSet(all, stated, places, settled);
+  // The calculation searches for some of the values to find. A sheet that is not complete has no list of them
+  // yet, so the statements that are there tell which ones need a search.
+  const isComplete = !(toSet.length || conflicts.length || unread.length || all.unsupported.length);
+  const isSearched = (id: string): boolean => {
+    if (isComplete)
+      return all.tree.graph.searched.flat().includes(partsOf(id).path + partsOf(id).name);
+    if (without.has(settledBy(id))) return false;
+    const loop = reach([id], (u) => settledBy(u)?.reads);
+    return !followsIn(loop, id, relations, all.points);
+  };
+  // The list of the searches takes the graph of the whole circuit, so it is made at the first read.
+  let noRange: readonly StatementPlace[] | undefined;
   const isVoltage = ({ at }: LeftToSet): boolean => at.list === 'imposed' || at.list === 'required';
   const oneTerminal = toSet.some(isVoltage) ? oneTerminalNodes(all.tree.levels.values()) : [];
   const isHidden = (x: LeftToSet): boolean => oneTerminal.length > 0 && isVoltage(x);
@@ -208,7 +215,11 @@ function countOf(
       found,
       choices,
       lengths: choices ? unpicked.flatMap(({ id, at }) => (lengths.has(id) ? at.name : [])) : [],
-      noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
+      get noRange() {
+        return (noRange ??= marked
+          .filter(({ id, p }) => !hasRange(p) && !all.points.has(id) && isSearched(id))
+          .map(({ p, lv }) => placeOfValue(lv, p)));
+      },
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
       open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
     },
