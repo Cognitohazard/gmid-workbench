@@ -1,7 +1,9 @@
 // What sets a quantity of a transistor: the typed value that its line reads, such as the one that is its
 // length, or the two nodes that give a voltage. Structural: no table is read. Pure; zero DOM.
 
+import { scalarScope } from '../expr';
 import { inNamesOfSheet, passedTo, type LinedSheet } from './lines';
+import { NO_WARN, evalScalar } from './scalar';
 import { relationsOf, restsOn, treeOf, type Level, type SheetTree } from './structure';
 import { IDENTIFIER, engineSolved, finds, holds } from './types';
 
@@ -61,6 +63,49 @@ export function setterOf(tree: SheetTree, lv: Level, quantity: string): SetterOf
   if (nodes && !(typed && rests(typed))) return { nodes };
   const set = typed ?? (by ? undefined : typedIn(tree, lv, stated));
   return set ? { typed: set } : {};
+}
+
+/** The place where the length of a transistor is written: a param, an equation, or by its name on the sheet
+ *  (`M1.L`) the length that the sheet writes in a transistor or sets for a block. */
+export interface LengthSource extends StatedBy {
+  /** The length that is typed there. Absent where an expression gives it. */
+  readonly typed?: number;
+}
+
+/** Where the length of the transistor of `lv` is written, also for one that takes the length of another
+ *  transistor. Undefined for a length that the tool finds, and where the place has no value. */
+export function lengthSource(
+  tree: SheetTree,
+  lv: Level,
+  passed: readonly Level[] = [],
+): LengthSource | undefined {
+  const { line, parent } = lv;
+  const written = line?.states.L?.written;
+  if (!line || typeof written !== 'string' || passed.includes(lv)) return undefined;
+  return parent && inNamesOfSheet(line)
+    ? sourceOf(written, lv, { at: parent, param: `${line.name}.L` })
+    : sourceOf(written, lv, { at: lv, param: 'L' });
+
+  /** `expr` is read at `from`, and it is written at `place`. */
+  function sourceOf(expr: string, from: Level, place: StatedBy): LengthSource | undefined {
+    if (!tree.meanings(expr, from.path, false).size) {
+      const typed = evalScalar(expr, {}, scalarScope({}), NO_WARN, place.param);
+      return typed === undefined ? undefined : { ...place, typed };
+    }
+    if (!IDENTIFIER.test(expr.trim())) return place;
+    const { kind, at, name } = tree.meaning(expr.trim(), from.path, false);
+    if (kind === 'device' && name === 'L') return lengthSource(tree, at, [...passed, lv]);
+    if (kind === 'equation') return { at, param: name };
+    if (kind !== 'param') return place;
+    const { member, parent: above } = at;
+    const set = member && passedTo(member, name);
+    if (set !== undefined && above)
+      return sourceOf(set, above, { at: above, param: `${member!.name}.${name}` });
+    const p = at.params.find((q) => q.name === name);
+    return p && !engineSolved(p) && !holds(p) && !finds(p) && Number.isFinite(p.value)
+      ? { at, param: name, typed: p.value }
+      : undefined;
+  }
 }
 
 /** The transistors that each param of a tree states the `quantity` of (statedBy), by the path of the

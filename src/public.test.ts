@@ -43,6 +43,8 @@ const questionsOf = (asked: SheetDoc | LinedSheet): Record<string, () => unknown
   foundFor: () => core.foundFor(asked, device, [key], none, REFS, key),
   inputRanges: () => core.inputRanges(asked, device, key, none, REFS),
   inputVoltage: () => core.inputVoltage(asked, REFS),
+  lengthsBetween: () =>
+    core.lengthsBetween(asked, device, [key], none, { refs: REFS, result: res }),
   namedBindings: () => core.namedBindings(asked, REFS),
   namedResults: () => core.namedResults(asked, res),
   pointProbe: () => core.pointProbe(asked, device, [key], none, REFS, key).doc,
