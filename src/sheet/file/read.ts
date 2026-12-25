@@ -757,8 +757,8 @@ function linesOfFile(
     else report(place, message);
   }
   const goal = file.goal as { min?: Expression; max?: Expression } | undefined;
-  if (goal && !isLength(whole, goal.min ?? goal.max)) later(file, 'goal');
   const searched = searchedLength(whole);
+  if (goal && !isFollowed(whole, goal.min ?? goal.max, searched)) later(file, 'goal');
   if (searched === undefined) return { lines: whole, notYet, notInFile };
   const { for: inputs = '', values = {} } = file.found ?? {};
   const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
@@ -771,9 +771,15 @@ function linesOfFile(
   return { lines: { ...whole, params }, notYet, notInFile };
 }
 
-/** Whether an expression is the name of a value of the sheet that is the length of a transistor. */
-const isLength = (sheet: LinedSheet, expr: Expression | undefined): boolean =>
-  sheet.params.some((p) => p.name === expr) && setBy(sheet, 'L').has(String(expr));
+/** Whether a goal on `expr` is one that the calculation follows. It is where it names the length that the
+ *  search finds. On another length it is where nothing can move that length: it is typed, or no length is
+ *  searched for. */
+const isFollowed = (sheet: LinedSheet, expr: Expression | undefined, searched?: string): boolean =>
+  setBy(sheet, 'L').has(String(expr)) &&
+  sheet.params.some(
+    ({ name, value }) =>
+      name === expr && (searched === undefined || name === searched || Number.isFinite(value)),
+  );
 
 /** The length that the search from the requirements finds: the only value that is marked with `find` and
  *  that no statement gives, while nothing is missing or one too many. */
