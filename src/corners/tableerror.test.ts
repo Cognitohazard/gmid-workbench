@@ -18,8 +18,8 @@ import {
   tableErrors,
   type CheckTableError,
   type PointTableErrors,
-  type TableErrorGap,
 } from './tableerror';
+import type { TableErrorGap } from '../sheet';
 import { withCondition } from '../condition';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { sizeDevice } from '../device';

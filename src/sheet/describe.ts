@@ -87,6 +87,7 @@ import type { ProofDirection, ProofReason } from './proof';
 import type { StatementPlace } from './relations';
 import type { NoNodes } from './structure';
 import type { CurrentReason, TableCheckRecord } from './tablecheck';
+import type { TableErrorGap } from './tableshift';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -966,6 +967,8 @@ function fileFix(d: SearchData & NoSolutionRead, law: Law): Line | undefined {
   if (out && tableCanHelp(d, law))
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
   if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
+  const why = d.direction?.shown === false ? d.direction.reason : undefined;
+  if (why?.kind === 'table-error') return lengthsFix(why);
   return law.kind === 'currents' && law.node !== undefined
     ? t`Change a size or a current at node ${nm(law.node)}.`
     : undefined;
@@ -1043,8 +1046,11 @@ function notFoundText(
     );
   if (c.kind === 'no-solution')
     lines.push(...noRootLines(d, d.direction?.shown ? d.direction : undefined));
-  // What the circuit leaves open is for the designer to know. Any other gap in a proof is not.
-  else if (d.direction?.shown === false && d.direction.reason.kind === 'free-node')
+  // What the circuit or the table leaves open is for the designer to know. Any other gap in a proof is not.
+  else if (
+    d.direction?.shown === false &&
+    ['free-node', 'table-error'].includes(d.direction.reason.kind)
+  )
     lines.push(...proofReasonLines(d, d.direction.reason));
   if (c.kind === 'none-in-range') lines.push(advice(fileFix(d, law) ?? t``));
   return [...lines, ...setLines(d), ...givenLines(d), ...nestedLines(d)];
@@ -1074,6 +1080,63 @@ const proofQuantity = (q: string): string =>
 /** One table check a proof rests on, in one line. */
 const checkLine = (c: TableCheckRecord): Line =>
   t`${upperFirst(partName(c.device))} was checked at every table point in its drain-current range, and between them.`;
+
+type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
+
+/** That the tables do not decide a miss, because their own error can be as large, and which transistors
+ *  are read between two stored lengths. */
+function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] {
+  const { miss, error, gap, lengths } = r;
+  const by = offByText(relation, miss);
+  const off = error === undefined ? t`can be as large` : t`is up to ${offByText(relation, error)}`;
+  return [
+    t`It misses by ${by}, and the error of the tables there ${off}.`,
+    ...noErrorLines(gap),
+    ...groupsOf(lengths).map(([[{ at, points }], devices]) => {
+      const [l, a, b] = [at, ...points].map((x) => quantityText(x, 'm'));
+      const parts =
+        devices.length > 1
+          ? andLines(devices.map((device) => t`${nm(device)}`))
+          : upperFirst(partName(devices[0]));
+      return t`${parts} ${devices.length > 1 ? 'have' : 'has'} an L of ${l}, between the stored ${a} and ${b}.`;
+    }),
+  ];
+}
+
+/** A difference between the two sides of a relation. A relation that is a ratio has it in percent. */
+function offByText({ law, unit }: SearchData['relation'], by: number): string {
+  if (law?.kind === 'gate' || law?.kind === 'drop') return quantityText(by, 'V', 2);
+  const isRatio = law?.kind === 'line' ? law.isRatio : law?.kind === 'currents' && !unit;
+  return isRatio
+    ? `${quantityText(by * 100, undefined, 2)} %`
+    : quantityText(by, law?.kind === 'line' ? law.unit : unit, 2);
+}
+
+/** Why nothing shows the error of a read. */
+function noErrorLines(gap: TableErrorGap | undefined): Line[] {
+  if (gap?.why === 'two-points')
+    return [t`A table with only two ${quantityWords(gap.axis).many} does not show its error.`];
+  if (gap?.why !== 'first-step') return [];
+  const at = t`${quantityWords(gap.axis).one} of ${quantityText(gap.step, 'V')}`;
+  return [
+    t`${upperFirst(partName(gap.devices[0]))} is read below the first stored ${at}.`,
+    t`The table does not show its error there.`,
+  ];
+}
+
+/** The reads at each length, with their transistors. */
+function groupsOf(lengths: TableErrorReason['lengths']) {
+  const by = new Map<number, TableErrorReason['lengths'][number][]>();
+  for (const read of lengths) by.set(read.at, [...(by.get(read.at) ?? []), read]);
+  return [...by.values()].map((reads) => [reads, reads.map((r) => r.device)] as const);
+}
+
+/** The lengths that a table has to hold, so that it decides what it leaves open now. */
+const lengthsFix = ({ lengths }: TableErrorReason): Line | undefined => {
+  const at = [...new Set(lengths.map((r) => r.at))].map((x) => t`${quantityText(x, 'm')}`);
+  if (!at.length) return undefined;
+  return t`Load a table that holds ${at.length > 1 ? 'lengths' : 'a length'} of ${andLines(at)}.`;
+};
 
 /** That nothing shows which way a relation moves with its unknown. */
 const notOneWay = (d: SearchData): Line =>
@@ -1188,6 +1251,8 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
         t`A solution can then have ${U} outside the range that was searched.`,
       ];
     }
+    case 'table-error':
+      return tableErrorLines(d, r);
     case 'inner-range':
       return [
         t`${nameText(r.name)} is not the voltage of a node, so the engine has no physical range for it.`,
@@ -3331,6 +3396,7 @@ function searchFix(
     const [below, above] = [why.held[0] - why.asked[0], why.asked[1] - why.held[1]];
     return widerTable(why.device, why.axis, why.held, below > above);
   }
+  if (why?.kind === 'table-error') return lengthsFix(why);
   const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
   if (out)
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);

@@ -125,6 +125,7 @@ export { configEligibility, levelEligibility, validateSheet } from './validate';
 export { inWordsOfCause, noValueText, tellsFinding } from './items';
 export { docExpressions, expressionSites, type ExpressionSite, type SiteUnit } from './sites';
 export { unitsNotCheckedText } from './units';
+export type { ReadBetween, TableError, TableErrorGap } from './tableshift';
 export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
 // constants the wiring check reports against. The check itself runs inside every

@@ -2713,6 +2713,8 @@ The proof has these conditions. Where one fails, the result names the first reas
   next node must be kept inside the range in the same way, up to a node with a known voltage. An example that
   fails is a pair with an ideal current source from its tail to ground. Such a source can take the tail below
   ground, where the engine does not search. This condition holds in a corner check too.
+- The proof holds with the error of the tables. This condition holds in a corner check too. See
+  [The margin of a proof](#the-margin-of-a-proof).
 
 In a corner check every width is fixed, so the engine shows this from the whole circuit instead.
 Suppose that the relation is off by the same amount at two values of the unknown. The circuit then has
@@ -3320,7 +3322,8 @@ exactly — an author reading a green chip should know what it is and is not a s
 A device is usually read between the stored points of its table, along a smooth curve through them.
 The curve is not exact there, so each result of a sheet can be off by a small amount. The table error
 is an estimate of that amount, made from the table alone. The real error can be smaller or larger.
-The table error only adds to a result. It never changes a number, the status of a check or a verdict.
+The table error of a result only adds to it. It never changes a number or the status of a check. A proof
+that no design exists needs a margin for this error, so the error can leave a verdict undetermined.
 
 ### How it is estimated
 
@@ -3346,6 +3349,37 @@ For a read between two stored points that are `h` apart, at the fraction `t` of 
 
 The table error of a result along one axis is its largest change over the shifts of that axis. The
 axes then add. The axis `vgs` counts only where its steps are wider than 40 mV.
+
+### The margin of a proof
+
+A search that finds no root can prove that no design exists (see
+[A search that finds no root](#a-search-that-finds-no-root)). The proof reads the same tables, so their
+error can hide a design that just fits. The engine therefore repeats the proof on shifted tables. The proof
+counts where both of these are true:
+
+- The proof holds on each shifted table.
+- The relation misses zero by more than the error of that miss, at the end of the range where it is closest to
+  zero. The error is the largest change of the miss along each axis, and the axes add.
+
+The engine shifts one table at a time, because the errors of an NMOS table and of a PMOS table need not be
+alike. It takes the shifts of each interval that a transistor goes through between the two ends of the range.
+
+Between two stored lengths, a device model can have a kink that no stored point shows. So a proof takes four
+more shifts along the length:
+
+- The straight line through the two stored lengths below the interval goes on into it.
+- The straight line through the two stored lengths above the interval goes on into it.
+- The curve keeps the value of the lower one of the two stored lengths around the read.
+- The curve keeps the value of the upper one.
+
+Some reads have no estimate, so a proof that rests on them does not count. One is a read between the two points
+of an axis that has no others. The other is a read between 0 V and the first stored `vds` after it, at the end of
+the range where the relation is closest to zero.
+
+Where the error leaves a proof open, the outcome is "no solution found (not proved)" and the verdict is
+undetermined. The result says by how much the relation misses. It also names the length to simulate, for example:
+"It misses by 50 mV, and the error of the tables there can be as large. Transistor M1 has an L of 700 nm, between
+the stored 500 nm and 1 µm."
 
 ### What a script gets (`tableErrors`)
 
