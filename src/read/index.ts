@@ -154,21 +154,31 @@ function fineAxis(axis: Axis): FineAxis {
 /** Values a curve is drawn through. A value whose logarithm exists has it in `ln` and its sign in
  *  `v`; any other has NaN in `ln` and itself in `v`, which is NaN where the table has none. */
 interface Points {
+  /** The first stored point of the last axis that it holds. Its places count from the start of the axis. */
+  readonly from: number;
   readonly ln: Float64Array;
   readonly v: Float64Array;
 }
 
-const points = (n: number): Points => ({ ln: new Float64Array(n), v: new Float64Array(n) });
+const points = (n: number, from = 0): Points => ({
+  from,
+  ln: new Float64Array(n),
+  v: new Float64Array(n),
+});
+const endOf = (p: Points): number => p.from + p.v.length;
 
 function put(p: Points, k: number, x: number): void {
   const ln = Math.log(Math.abs(x));
   const held = Number.isFinite(ln);
-  p.ln[k] = held ? ln : NaN;
-  p.v[k] = held ? Math.sign(x) : x;
+  p.ln[k - p.from] = held ? ln : NaN;
+  p.v[k - p.from] = held ? Math.sign(x) : x;
 }
 
-const valueOf = (p: Points, k: number): number =>
-  p.ln[k] === p.ln[k] ? p.v[k] * Math.exp(p.ln[k]) : p.v[k];
+const lnOf = (p: Points, k: number): number => p.ln[k - p.from];
+const valueOf = (p: Points, k: number): number => {
+  const ln = p.ln[k - p.from];
+  return ln === ln ? p.v[k - p.from] * Math.exp(ln) : p.v[k - p.from];
+};
 
 /**
  * Draws one point of a curve at `r` into `out[k]`, and says whether it ran on the logarithms of the
@@ -193,26 +203,38 @@ function drawPoint(
   out: Points,
   k: number,
 ): boolean {
-  const sign = b.v[ib];
+  const sign = b.v[ib - b.from];
   // Past the ends of the axis, and where the table holds no value, there is no point.
-  const hasA = a !== undefined && r.below > 0 && a.v[ia] === a.v[ia];
-  const hasE = e !== undefined && r.above > 0 && e.v[ie] === e.v[ie];
+  const hasA = a !== undefined && r.below > 0 && a.v[ia - a.from] === a.v[ia - a.from];
+  const hasE = e !== undefined && r.above > 0 && e.v[ie - e.from] === e.v[ie - e.from];
+  const lnA = hasA ? lnOf(a, ia) : NaN;
+  const lnB = lnOf(b, ib);
+  const lnC = lnOf(c, ic);
+  const lnE = hasE ? lnOf(e, ie) : NaN;
   const logs =
     !onValues &&
-    b.ln[ib] === b.ln[ib] &&
-    c.ln[ic] === c.ln[ic] &&
-    c.v[ic] === sign &&
-    (!hasA || (a.ln[ia] === a.ln[ia] && a.v[ia] === sign)) &&
-    (!hasE || (e.ln[ie] === e.ln[ie] && e.v[ie] === sign));
+    lnB === lnB &&
+    lnC === lnC &&
+    c.v[ic - c.from] === sign &&
+    (!hasA || (lnA === lnA && a.v[ia - a.from] === sign)) &&
+    (!hasE || (lnE === lnE && e.v[ie - e.from] === sign));
   if (logs) {
-    out.ln[k] = curveAt(r, hasA ? a.ln[ia] : NaN, b.ln[ib], c.ln[ic], hasE ? e.ln[ie] : NaN);
-    out.v[k] = sign;
+    out.ln[k - out.from] = curveAt(r, lnA, lnB, lnC, lnE);
+    out.v[k - out.from] = sign;
   } else {
     const [yb, yc] = [valueOf(b, ib), valueOf(c, ic)];
     const [ya, ye] = [hasA ? valueOf(a, ia) : NaN, hasE ? valueOf(e, ie) : NaN];
     put(out, k, curveAt(r, ya, yb, yc, ye, slopeB, slopeC));
   }
   return logs;
+}
+
+/** A curve along the last axis, through the stored points `near` around each of its points. `start` holds
+ *  gds at vds = 0 for a curve that takes it as its slope there. */
+interface Curve {
+  readonly name: string;
+  readonly near: readonly Points[];
+  readonly start: Points | undefined;
 }
 
 /** One quantity along the last axis, at one point of every other axis, over every point of it. */
@@ -224,20 +246,30 @@ interface Line {
 }
 
 /** What a table keeps of its curves or its lines, by name and by the point of every axis but the
- *  last. Past `CAP` all are dropped, and those still in use are computed again. */
+ *  last. Past the numbers of `CAP` whole ones all are dropped, and those still in use are computed again. */
 const CAP = 4096;
+/** What one entry takes besides the numbers in it. */
+const ENTRY = 32;
 class Kept<T> {
   readonly #by = new Map<string, Map<number, T>>();
+  readonly #numbersIn: (value: T) => number;
+  readonly #most: number;
   #size = 0;
+  /** `whole` is the most numbers that one value can have. */
+  constructor(numbersIn: (value: T) => number, whole: number) {
+    this.#numbersIn = numbersIn;
+    this.#most = CAP * (ENTRY + whole);
+  }
   get(name: string, outer: number): T | undefined {
     return this.#by.get(name)?.get(outer);
   }
   set(name: string, outer: number, value: T): T {
-    if (this.#size >= CAP) this.clear();
+    if (this.#size >= this.#most) this.clear();
     let m = this.#by.get(name);
     if (!m) this.#by.set(name, (m = new Map()));
+    const old = m.get(outer);
     m.set(outer, value);
-    this.#size++;
+    this.#size += ENTRY + this.#numbersIn(value) - (old ? ENTRY + this.#numbersIn(old) : 0);
     return value;
   }
   clear(): void {
@@ -245,6 +277,9 @@ class Kept<T> {
     this.#size = 0;
   }
 }
+/** Both take the number of points along the last axis. */
+const keptPoints = (n: number): Kept<Points> => new Kept((p) => 2 * p.v.length, 2 * n);
+const keptLines = (n: number): Kept<Line> => new Kept((l) => l.out.length, n);
 
 /** Before a column's name, that column where vds = vgs. */
 const DIAGONAL = 'vds=vgs:';
@@ -260,10 +295,12 @@ class FineTable {
   readonly #vds: number;
   readonly #vgs: number;
   /** The stored points the curves are drawn through, by the index of the first one of a row. */
-  readonly #storedPoints = new Kept<Points>();
+  readonly #storedPoints: Kept<Points>;
   /** The curves already drawn along each axis but the last, at the stored points of the axes after. */
   readonly #drawn: readonly Kept<Points>[];
-  readonly #lines = new Kept<Line>();
+  readonly #lines: Kept<Line>;
+  /** The lines on the diode diagonal. One takes far longer than any other, so those do not push it out. */
+  readonly #diagonals: Kept<Line>;
   readonly #one = points(1);
   readonly #without = points(1);
   /** For each point along vds, the place of vds = 0 among the stored points that its curve uses. */
@@ -304,7 +341,12 @@ class FineTable {
     this.step = [...strides(this.axes.slice(0, -1).map((a) => a.values.length)), 0];
     this.#vds = this.axes.findIndex((a) => a.name === 'vds');
     this.#vgs = this.axes.findIndex((a) => a.name === 'vgs');
-    this.#drawn = this.axes.slice(0, -1).map(() => new Kept<Points>());
+    const n = stored.shape[this.#last];
+    this.#storedPoints = keptPoints(n);
+    this.#drawn = this.axes.slice(0, -1).map(() => keptPoints(n));
+    [this.#lines, this.#diagonals] = [0, 1].map(() =>
+      keptLines(this.axes[this.#last].values.length),
+    );
     const vds = stored.axes[this.#vds]?.values;
     this.#zeroIs = vds
       ? this.axes[this.#vds].reads.map(({ i, t }) =>
@@ -325,6 +367,7 @@ class FineTable {
     this.#storedPoints.clear();
     for (const kept of this.#drawn) kept.clear();
     this.#lines.clear();
+    this.#diagonals.clear();
   }
 
   /** The value of the line `name` (a column, or a column on the diode diagonal) at point `f` of the
@@ -338,20 +381,25 @@ class FineTable {
 
   /** The values of the line `name` at every point of the last axis. */
   whole(name: string, outer: number): Float64Array {
+    return this.#points(name, outer, 0, this.axes[this.#last].values.length);
+  }
+
+  /** The points [from, to) of the line `name`. */
+  #points(name: string, outer: number, from: number, to: number): Float64Array {
     const line = this.#line(name, outer);
-    if (!line.full) {
-      this.#fill(line, name, outer, 0, line.out.length);
-      line.full = true;
-    }
-    return line.out;
+    if (!line.full && line.done.subarray(from, to).includes(0))
+      this.#fill(line, name, outer, from, to);
+    if (to - from === line.out.length) line.full = true;
+    return line.out.subarray(from, to);
   }
 
   #line(name: string, outer: number): Line {
-    const kept = this.#lines.get(name, outer);
+    const lines = name.startsWith(DIAGONAL) ? this.#diagonals : this.#lines;
+    const kept = lines.get(name, outer);
     if (kept) return kept;
     const n = this.axes[this.#last].values.length;
     const line = { out: new Float64Array(n), done: new Uint8Array(n), full: false };
-    return this.#lines.set(name, outer, line);
+    return lines.set(name, outer, line);
   }
 
   #indexOf(outer: number, d: number): number {
@@ -360,25 +408,51 @@ class FineTable {
 
   /** Computes the points [from, to) of a line. */
   #fill(line: Line, name: string, outer: number, from: number, to: number): void {
-    const { out, done } = line;
-    if (name.startsWith(DIAGONAL)) {
-      const key = name.slice(DIAGONAL.length);
-      for (let f = from; f < to; f++) out[f] = this.#onDiagonal(key, outer, f);
-    } else {
+    const out = line.out.subarray(from, to);
+    if (name.startsWith(DIAGONAL))
+      this.#onDiagonal(name.slice(DIAGONAL.length), outer, from, to, out);
+    else this.#read(name, outer, from, to, out, (per) => this.#points(per, outer, from, to));
+    line.done.fill(1, from, to);
+  }
+
+  /** Reads the points [from, to) of a column into `out`. `unitsOf` gives the same points of the column
+   *  that it is drawn per unit of. */
+  #read(
+    name: string,
+    outer: number,
+    from: number,
+    to: number,
+    out: Float64Array,
+    unitsOf: (per: string) => Float64Array,
+  ): void {
+    const { reads } = this.axes[this.#last];
+    const stored = this.#storedLine(name, outer);
+    let [ratio, own]: (Curve | undefined)[] = [];
+    let units: Float64Array | undefined;
+    for (let f = from; f < to; f++) {
       // A stored point is what the table holds.
-      const { reads } = this.axes[this.#last];
-      const stored = this.#storedLine(name, outer);
-      for (let f = from; f < to; f++) {
-        if (stored && reads[f].t === 0) {
-          out[f] = stored[reads[f].i * this.#storedStep[this.#last]];
-          continue;
-        }
-        const per = this.#perAt(name, outer, f);
-        const r = per ? this.#curve(`${name}/${per}`, outer, f) : NaN;
-        out[f] = r === r ? r * this.value(per!, outer, f) : this.#curve(name, outer, f);
+      if (stored && reads[f].t === 0) {
+        out[f - from] = stored[reads[f].i * this.#storedStep[this.#last]];
+        continue;
       }
+      const per = this.#perAt(name, outer, f);
+      const r = per
+        ? this.#onCurve((ratio ??= this.#curve(`${name}/${per}`, outer, from, to)), f)
+        : NaN;
+      out[f - from] =
+        r === r
+          ? r * (units ??= unitsOf(per!))[f - from]
+          : this.#onCurve((own ??= this.#curve(name, outer, from, to)), f);
     }
-    done.fill(1, from, to);
+  }
+
+  /** The points [from, to) of a column, without a line that keeps them. */
+  #part(name: string, outer: number, from: number, to: number): Float64Array {
+    const line = this.#lines.get(name, outer);
+    if (line?.full) return line.out.subarray(from, to);
+    const out = new Float64Array(to - from);
+    this.#read(name, outer, from, to, out, (per) => this.#part(per, outer, from, to));
+    return out;
   }
 
   /** The quantity that `name` is drawn per unit of at one point, or undefined where it is drawn through
@@ -403,40 +477,69 @@ class FineTable {
     return this.#stored.quantities.get(key)?.subarray(at);
   }
 
-  /** The value of `key` where vds = vgs, on the straight line along vds between the two points
-   *  around it, or at the nearest end of vds. */
-  #onDiagonal(key: string, outer: number, f: number): number {
-    const onLast = this.#vgs === this.#last;
-    const vgs = this.axes[this.#vgs].values[onLast ? f : this.#indexOf(outer, this.#vgs)];
+  /** Reads `key` where vds = vgs into `out`, at the points [from, to) of the last axis. Each value is on
+   *  the straight line along vds between the two points around it, or at the nearest end of vds. */
+  #onDiagonal(key: string, outer: number, from: number, to: number, out: Float64Array): void {
     const vds = this.axes[this.#vds].values;
-    if (key === 'vds') return Math.min(Math.max(vgs, vds[0]), vds[vds.length - 1]);
-    const { i, w } = locate(vds, vgs);
-    const at = (up: number): number =>
-      this.#vds === this.#last
-        ? this.value(key, outer, i + up)
-        : this.value(key, outer + (i + up) * this.step[this.#vds], f);
-    return (w < 1 ? (1 - w) * at(0) : 0) + (w > 0 ? w * at(1) : 0);
+    const vgs = this.axes[this.#vgs].values;
+    const gates =
+      this.#vgs === this.#last
+        ? vgs.subarray(from, to)
+        : new Float64Array(to - from).fill(vgs[this.#indexOf(outer, this.#vgs)]);
+    if (key === 'vds')
+      return void gates.forEach((v, k) => {
+        out[k] = Math.min(Math.max(v, vds[0]), vds[vds.length - 1]);
+      });
+    // Each point of vds serves the gate voltages up to the next point on both sides of it.
+    const places = Array.from(gates, (v) => locate(vds, v));
+    const weight = (v: number, k: number): number => {
+      const { i, w } = places[k];
+      return i === v ? 1 - w : i + 1 === v ? w : 0;
+    };
+    const served = new Map<number, { first: number; end: number }>();
+    places.forEach(({ i }, k) => {
+      for (const v of [i, i + 1])
+        if (weight(v, k) > 0) served.set(v, { first: served.get(v)?.first ?? k, end: k + 1 });
+    });
+    out.fill(0);
+    for (const [v, { first, end }] of served) {
+      const y =
+        this.#vds === this.#last
+          ? new Float64Array(end - first).fill(this.#part(key, outer, v, v + 1)[0])
+          : this.#part(key, outer + v * this.step[this.#vds], from + first, from + end);
+      for (let k = first; k < end; k++) if (weight(v, k) > 0) out[k] += weight(v, k) * y[k - first];
+    }
   }
 
-  /** The curve called `name` (a column, or one column per another) at one point. */
-  #curve(name: string, outer: number, f: number): number {
-    const p = this.#along(name, outer, this.#last - 1);
+  /** The curve called `name` (a column, or one column per another) along the last axis, for a read of its
+   *  points [from, to). */
+  #curve(name: string, outer: number, from: number, to: number): Curve {
+    const { reads } = this.axes[this.#last];
+    // A point uses the stored points from two below it to three above.
+    const lo = Math.max(reads[from].i - 2, 0);
+    const hi = Math.min(reads[to - 1].i + 4, this.#stored.shape[this.#last]);
+    const along = (key: string): Points => this.#along(key, outer, this.#last - 1, lo, hi);
+    const p = along(name);
+    const starts = this.#hasStart(name, this.#last);
+    return { name, near: [p, p, p, p, p, p], start: starts ? along('gds') : undefined };
+  }
+
+  /** One point of a curve along the last axis. */
+  #onCurve({ name, near, start }: Curve, f: number): number {
     const { i, t } = this.axes[this.#last].reads[f];
-    if (t === 0) return valueOf(p, i);
-    const start = this.#hasStart(name, this.#last, f)
-      ? this.#along('gds', outer, this.#last - 1)
-      : undefined;
-    this.#draw(name, this.#last, f, [p, p, p, p, p, p], i, 1, start, this.#one, 0);
+    if (t === 0) return valueOf(near[0], i);
+    this.#draw(name, this.#last, f, near, i, 1, start, this.#one, 0);
     return valueOf(this.#one, 0);
   }
 
   /**
-   * The curve `name` drawn along every axis up to `d`, at the stored points of the last axis. The
-   * axes from `d` + 1 to the last but one are on the stored points that `outer` names.
+   * The curve `name` drawn along every axis up to `d`, at the stored points of the last axis from `lo` up
+   * to `hi` at least. The axes from `d` + 1 to the last but one are on the stored points that `outer`
+   * names.
    */
-  #along(name: string, outer: number, d: number): Points {
+  #along(name: string, outer: number, d: number, lo: number, hi: number): Points {
     // Up to the shifted axis, the curves are the unshifted table's.
-    if (this.unshifted && d < this.#shifted) return this.unshifted.#along(name, outer, d);
+    if (this.unshifted && d < this.#shifted) return this.unshifted.#along(name, outer, d, lo, hi);
     if (d < 0) {
       let at = 0;
       for (let e = 0; e < this.#last; e++)
@@ -447,35 +550,36 @@ class FineTable {
     }
     const f = this.#indexOf(outer, d);
     const { i, t } = this.axes[d].reads[f];
-    if (t === 0) return this.#along(name, outer, d - 1);
+    if (t === 0) return this.#along(name, outer, d - 1, lo, hi);
     const { storedAt } = this.axes[d];
     const first = outer - f * this.step[d];
     const kept = this.#drawn[d].get(name, outer);
-    if (kept) return kept;
-    const n = this.#stored.shape[this.#last];
+    if (kept && kept.from <= lo && hi <= endOf(kept)) return kept;
+    const [from, to] = kept ? [Math.min(lo, kept.from), Math.max(hi, endOf(kept))] : [lo, hi];
     const last = this.#stored.shape[d] - 1;
     const near = [i - 2, i - 1, i, i + 1, i + 2, i + 3].map((k, n) =>
       k < 0 || k > last || ((n === 0 || n === 5) && d !== this.#shifted)
         ? undefined
-        : this.#along(name, first + storedAt[k] * this.step[d], d - 1),
+        : this.#along(name, first + storedAt[k] * this.step[d], d - 1, from, to),
     );
-    const start = this.#hasStart(name, d, f)
-      ? this.#along('gds', first + storedAt[this.#zero] * this.step[d], d - 1)
-      : undefined;
-    const out = points(n);
-    for (let k = 0; k < n; k++) this.#draw(name, d, f, near, k, 0, start, out, k);
+    const start =
+      this.#hasStart(name, d) && this.#zeroIs[f] !== undefined
+        ? this.#along('gds', first + storedAt[this.#zero] * this.step[d], d - 1, from, to)
+        : undefined;
+    const out = points(to - from, from);
+    for (let k = from; k < to; k++) {
+      if (kept && k >= kept.from && k < endOf(kept)) {
+        out.ln[k - from] = lnOf(kept, k);
+        out.v[k - from] = kept.v[k - kept.from];
+      } else this.#draw(name, d, f, near, k, 0, start, out, k);
+    }
     return this.#drawn[d].set(name, outer, out);
   }
 
-  /** Whether the slope of the curve `name` along axis `d` is known at a stored point that its point `f`
-   *  uses: the slope of the current at vds = 0 is gds. */
-  #hasStart(name: string, d: number, f: number): boolean {
-    return (
-      name === 'id' &&
-      d === this.#vds &&
-      this.#zeroIs[f] !== undefined &&
-      this.#atZero !== undefined
-    );
+  /** Whether the slope of the curve `name` along axis `d` is known at vds = 0: the current has the slope
+   *  gds there. */
+  #hasStart(name: string, d: number): boolean {
+    return name === 'id' && d === this.#vds && this.#atZero !== undefined;
   }
 
   /**
@@ -531,7 +635,7 @@ class FineTable {
     k: number,
   ): void {
     const { i, t } = r;
-    const y = (p: Points, q: number): number => (logs ? p.ln[q] : valueOf(p, q));
+    const y = (p: Points, q: number): number => (logs ? lnOf(p, q) : valueOf(p, q));
     const [y0, y1] = [y(near[2]!, at), y(near[3]!, at + apart)];
     const now = y(out, k);
     const shift = this.#shift!.by;
@@ -571,7 +675,7 @@ class FineTable {
     }
     // Where the table lacks a value the miss needs, there is nothing to move by.
     if (by !== by) return;
-    if (logs) out.ln[k] = now + by;
+    if (logs) out.ln[k - out.from] = now + by;
     else put(out, k, now + by);
   }
 
@@ -600,7 +704,7 @@ class FineTable {
     const [a, b, , c, e] = near;
     drawPoint(read, a, ia, b!, ib, c!, ic, e, ie, onValues, slopeB, slopeC, one, 0);
     const p = near[2]!;
-    return logs ? one.ln[0] - p.ln[at] : valueOf(one, 0) - valueOf(p, at);
+    return logs ? one.ln[0] - lnOf(p, at) : valueOf(one, 0) - valueOf(p, at);
   }
 
   /** The stored points of a column, or of one column per another, along the last axis from the
