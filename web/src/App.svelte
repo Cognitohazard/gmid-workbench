@@ -67,7 +67,7 @@
   import Panel from './Panel.svelte';
   import Viewer from './Viewer.svelte';
   import { SheetViewer } from './sheetviewer.svelte';
-  import { idOf } from './filerows';
+  import { idOf } from './filefields';
   import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
   import Picker from './Picker.svelte';

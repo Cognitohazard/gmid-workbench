@@ -118,13 +118,13 @@ describe('the parts of a netlist', () => {
   it('are bipolar transistors, diodes, elements, and a box for each of the others', () => {
     const plain = circuitFromNetlist(NETLISTS['parts of every kind']);
     expect(listed(plain)).toEqual([
-      'M1 n out in vss vss',
-      'RL R vdd out',
-      'LS L vdd x',
-      'E1 box - 1:x 2:vss 3:out 4:vss',
-      'Q1 pnp vss out vdd',
-      'J1 box jn d:vdd g:in s:x',
       'D1 D vss in',
+      'E1 box - 1:x 2:vss 3:out 4:vss',
+      'J1 box jn d:vdd g:in s:x',
+      'LS L vdd x',
+      'M1 n out in vss vss',
+      'Q1 pnp vss out vdd',
+      'RL R vdd out',
     ]);
   });
 
@@ -154,8 +154,8 @@ XS n${calls} out en 0 switch
     expect(small.parts).toHaveLength(26);
     expect(small.parts.every((p) => p.kind !== 'box')).toBe(true);
     expect(large.circuit).toBe('top');
-    expect(large.parts.map((p) => p.name)).toEqual(['XS.M1', 'X0', 'X1', 'X2', 'X3', 'X4', 'X5']);
-    expect(large.parts[1]).toEqual({
+    expect(large.parts.map((p) => p.name)).toEqual(['X0', 'X1', 'X2', 'X3', 'X4', 'X5', 'XS.M1']);
+    expect(large.parts[0]).toEqual({
       name: 'X0',
       kind: 'box',
       text: 'ota',
@@ -286,7 +286,7 @@ describe('what the designer has to know', () => {
   it('is which sources set a voltage, because their nodes are ports', () => {
     const plain = circuitFromNetlist(NETLISTS['a file of LTspice']);
     expect(plain.ports).toEqual(['VDD', 'in', 'bias']);
-    expect(listed(plain)).toEqual(['M1 n out in gnd gnd', 'M2 p out bias VDD VDD', 'C1 C out gnd']);
+    expect(listed(plain)).toEqual(['C1 C out gnd', 'M1 n out in gnd gnd', 'M2 p out bias VDD VDD']);
     expect(reasons(plain)).toEqual(
       [
         ['V1', 'VDD'],

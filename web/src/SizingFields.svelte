@@ -3,7 +3,7 @@
   // them, and its noise and matching. The numbers come from sizing.svelte.ts. A transistor of a sheet has
   // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
   // what sets it.
-  import { feasibleText, formatQuantity, paramLabelOf } from '@gmid/mostab-core';
+  import { feasibleText, formatQuantity, lengthText, paramLabelOf } from '@gmid/mostab-core';
   import { tick } from 'svelte';
   import { limitsOf, spokenRange } from './choicerange';
   import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
@@ -268,10 +268,25 @@
   {#if field}
     {@const message = host.rows!.messages.get(field.id)}
     {#if message?.html}<FileMessage {message} onMake={(change) => void host.make(change)} />{/if}
+    {@render lengthNote(q)}
     {#if choice && number !== undefined}
       {@render reach(choice, (q === GM_ID ? point.tried : undefined) ?? number)}
     {/if}
-  {:else if !point.isPending}<ErrorReason mark={markOf(value)} />{/if}
+  {:else}
+    {@render lengthNote(q)}
+    {#if !point.isPending}<ErrorReason mark={markOf(value)} />{/if}
+  {/if}
+{/snippet}
+
+<!-- The note of the sheet at a length that its table doesn't store. -->
+{#snippet lengthNote(q: string)}
+  {@const { host } = sheet!}
+  {@const { length } = entry!.row}
+  {@const note =
+    q === LENGTH_AXIS && typeof length !== 'string'
+      ? host.rows!.lengthNotes.get(length.id)
+      : undefined}
+  {#if note}<FileMessage message={note} isNote onMake={(change) => void host.make(change)} />{/if}
 {/snippet}
 
 <!-- The feasible range of a choice, as the Sensitivity tab of the sheet has it. -->
@@ -385,6 +400,17 @@
           <span class="u">m</span>
         </div>
         {#if sizing.lNote}{@render note(sizing.lNote, 'L')}{/if}
+        {#if sizing.between}
+          {@const { text, stored } = sizing.between}
+          <p class="said with-buttons" role="status" data-note="L">
+            <span>{text}</span>
+            {#each stored as l (l)}
+              <button type="button" class="btn" onclick={() => sizing.useL(l)}
+                >use {lengthText(l)}</button
+              >
+            {/each}
+          </p>
+        {/if}
       {/if}
       {#each Object.entries(sizing.fixed) as [axis, v] (axis)}
         {@const beyond = sizing.biasNote(axis)}
@@ -774,6 +800,12 @@
   }
   .said.out {
     color: var(--near);
+  }
+  .said.with-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
   }
   .said b {
     color: var(--ink);

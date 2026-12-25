@@ -17,6 +17,9 @@ export interface Place {
   readonly side: 1 | -1;
   /** Set for a part that lies down: 1 where its upper terminal is on the left, -1 on the right. */
   readonly turned?: 1 | -1;
+  /** Set for a transistor where the line of its gate runs through the symbol. Its name then stands over that
+   *  line, and any other text under it. */
+  readonly through?: true;
 }
 /** A part at its place. A box has a shape: its size and the places of its terminals. */
 export type PlacedPart = Place &
@@ -128,6 +131,10 @@ export function terminalsOf({ part, x, y, side, turned, shape }: PlacedPart): Pi
   return pins;
 }
 
+/** The point right after a terminal, straight on from its part. */
+export const after = (p: PlacedPart, t: Pin): readonly [number, number] =>
+  t.out ? [t.x + t.out, t.y] : [t.x, t.y + Math.sign(t.y - p.y)];
+
 /** The points that no line may use: the body of a part, and both sides of each terminal that points up or
  *  down, so that a line reaches it from straight above or below. A part that lies down has its name over
  *  it, where a line from its terminals would pass, so the name is closed too. */
@@ -201,7 +208,7 @@ export interface Area {
 }
 /** Where the lines of text of a part stand: away from the gate of a transistor, over a part that lies down, inside
  *  a box, and on the right of any other. There is always room for a second line under the name. */
-export function nameBox({ part, x, y, side, turned, shape }: PlacedPart): Area {
+export function nameBox({ part, x, y, side, turned, through, shape }: PlacedPart): Area {
   if (shape) {
     const half = (part.name.length * LETTER) / 2;
     return { x1: x - half, x2: x + half, y1: y - 1, y2: y + 1 };
@@ -213,7 +220,7 @@ export function nameBox({ part, x, y, side, turned, shape }: PlacedPart): Area {
   const lines = textsOf(part);
   const long = Math.max(...lines.map((line) => line.long));
   const high = Math.max(1, lines.length - 1);
-  const [y1, y2] = [y - high, y + high];
+  const [y1, y2] = [y - (through ? 1 : high), y + high];
   if (part.gate === undefined) return { x1: x + 2, x2: x + 2 + long, y1, y2 };
   return side === 1
     ? { x1: x - 1 - long, x2: x - 1, y1, y2 }

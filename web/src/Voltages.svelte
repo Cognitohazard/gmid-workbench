@@ -16,7 +16,8 @@
   import type { ChoiceHost } from './choiceHost.svelte';
   import { GM_ID } from './dashboard';
   import { drawAside, type Drawings } from './drawaside';
-  import type { CountedFile, FieldView, FileRows } from './filerows';
+  import type { FieldView } from './filefields';
+  import type { CountedFile, FileRows } from './filerows';
   import type { FileValues } from './filevalues';
   import { CONTROL_HELP } from './help';
   import { escapeHtml, htmlPlain, qLabel } from './labels';

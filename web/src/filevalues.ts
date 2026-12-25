@@ -40,13 +40,11 @@ import {
 import { APPROX } from './approx';
 import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
+import { idOf, numberText, type FieldView } from './filefields';
 import {
-  idOf,
   markOf,
   noValueWords,
-  numberText,
   type CountedFile,
-  type FieldView,
   type FileRows,
   type RequirementPoint,
   type RequirementResult,

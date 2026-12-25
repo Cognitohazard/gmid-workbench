@@ -3,13 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { example } from '../../src/sheet/file/file.fixtures';
 import { ldoSheet, otaNetlist } from '../../src/sheet/file/fromnetlist.fixtures';
 import { htmlPlain } from './labels';
+import { idOf, type FieldView } from './filefields';
 import {
   fileRows,
-  idOf,
   itemLine,
   setByOptions,
   lineValue,
-  type FieldView,
   type FileRows,
   type Item,
   type Opened,
@@ -250,11 +249,14 @@ describe('a five-transistor OTA with its bias block', () => {
   });
 
   it('names a value and a voltage as their rows do', () => {
-    const named = ['gm_id_in', 'V(tail)'].map((name) => rows.itemFor(name));
+    const named = ['gm_id_in', 'in.gm_id', 'V(tail)'].map((name) => rows.itemFor(name));
     expect(named.map((item) => [inWords(item), item.to])).toEqual([
+      ['gm/ID of in', 'transistors.1.gm_id'],
       ['gm/ID of in', 'transistors.1.gm_id'],
       ['V(tail)', 'node.tail'],
     ]);
+    // Nothing is typed for its gm.
+    expect(rows.itemFor('in.gm').quantityHtml).toBeUndefined();
   });
 
   it('lists a value that only equations read', () => {

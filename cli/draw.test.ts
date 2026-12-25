@@ -28,7 +28,9 @@ describe('the command that draws a netlist', () => {
     spawnSync(process.execPath, ['draw.mjs', ...args], { cwd: dir, encoding: 'utf8' });
 
   it('writes the picture and prints the report', () => {
-    const { status, stdout, stderr } = draw('amp.sp', 'amp.svg', '--nmos', 'modn');
+    const { status, stdout, stderr } = draw(
+      ...['amp.sp', 'amp.svg', '--nmos', 'modn', '--no-symmetry', '--no-gate-lines'],
+    );
     expect([status, stderr]).toEqual([0, '']);
     expect(JSON.parse(stdout)).toMatchObject({ circuit: 'amp', untyped: [], faults: [] });
     expect(readFileSync(join(dir, 'amp.svg'), 'utf8')).toMatch(/^<svg .*data-part="M1".*<\/svg>$/);

@@ -510,6 +510,9 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
               cause: deviceCause(s, given, problemOf, reading, place),
             }),
     );
+    // The typed values give the transistor a negative current. It is not sized, whatever else it waits for.
+    const contradicted = itemIn(written, ref);
+    if (contradicted) calculated.set(OWN_DEVICE, () => contradicted);
   }
 
   // The equations.

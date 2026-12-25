@@ -1187,7 +1187,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
-| `outside-range` | outside its range | value, search | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. A sheet in format version 2 never has it. |
+| `outside-range` | outside its range | value, search, device | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. On a device, the typed values in `typed` contradict each other, because with them its current would be `proved`, which is negative. A sheet in format version 2 never has this cause. |
 | `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. |
 
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the

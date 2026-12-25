@@ -328,8 +328,9 @@ describe('the search', () => {
     expect(c.evals).toBe(1 + 8 * 3);
     expect(c.bindingCheck).toBeUndefined();
     // The bandwidth stops the back-off, at the low end of the common-mode range, where the tail
-    // delivers the least. GBW is proportional to the tail current here, so the current is within
-    // 2 % of the smallest one that gives 5 MHz there.
+    // delivers the least. GBW is proportional to the tail current here, and six halvings of the
+    // range between the least current of the slider and the current of the sheet find it. So one
+    // step of 1/64 of that range less would be below 5 MHz there.
     expect(Object.keys(c.knobs)).toEqual(['I_tail']);
     expect(c.worstMargin?.id).toBe('gbw-spec');
     const low = runSheet(
@@ -340,7 +341,10 @@ describe('the search', () => {
     ).rangeEnds?.find((e) => e.name === 'CM_dc=lo');
     const gbw = low?.checks.find((k) => k.id === 'gbw-spec')?.lhsValue;
     expect(gbw).toBeGreaterThanOrEqual(5e6);
-    expect(gbw).toBeLessThan(5.1e6);
+    const { value, min } = sheet('otas/five-transistor-ota.json').params.find(
+      (p) => p.name === 'I_tail',
+    )!;
+    expect(gbw! * (1 - (value! - min!) / 64 / c.knobs.I_tail)).toBeLessThan(5e6);
   });
 
   // The same sheet at the tight spec — which is its shipped default — is the repair case. The

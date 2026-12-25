@@ -5,12 +5,11 @@
 
 import { GROUND, andList, nodeVoltageName, sheetFile } from '@gmid/mostab-core';
 import { GM_ID, LENGTH_AXIS } from './dashboard';
+import { idOf, type FieldView } from './filefields';
 import {
   balancesOfCurrent,
-  idOf,
   nodeName,
   type CountedFile,
-  type FieldView,
   type FileRows,
   type TransistorRow,
 } from './filerows';

@@ -32,11 +32,7 @@ export function outward(circuit: CircuitToDraw, a: DrawnPart, b: DrawnPart): boo
   return isPair(x, y, (w) => isRail(circuit, w)) && !isRail(circuit, x.nodes.s);
 }
 
-/**
- * The columns that match in the fully differential parts of a circuit, one group for each axis. A
- * circuit with one output is left out: its mirror hangs on one side, so its two sides are no mirror
- * image.
- */
+/** The columns that match around each differential pair, one group for each axis. */
 function matchedColumns(
   circuit: CircuitToDraw,
   parts: readonly DrawnPart[],
@@ -47,27 +43,27 @@ function matchedColumns(
   const placed = on.map((i) => read[i]!);
   const alike = (a: number, b: number): number | undefined =>
     parts[on[a]].kind === parts[on[b]].kind ? 1 : undefined;
-  const held = (w: string): boolean => isRail(circuit, w);
-  const sides = (m: Match): [string, string][] =>
-    (['d', 'g', 's'] as const)
-      .map((t): [string, string] => [placed[m.a].nodes[t], placed[m.b].nodes[t]])
-      .filter(([x]) => !held(x));
+  const pairs = matchesOf(placed, (w) => isRail(circuit, w), alike).filter(
+    (m) => m.kind === 'pair',
+  );
+  /** The nodes that a match has on one side of its axis. A node on both sides, such as the gates of a
+   *  current source, can come from an amplifier with an axis of its own. */
+  const sides = ({ a, b }: Match): string[] =>
+    (['d', 'g', 's'] as const).flatMap((t) => {
+      const [x, y] = [placed[a].nodes[t], placed[b].nodes[t]];
+      return x === y ? [] : [x, y];
+    });
+  const split = new Set(pairs.flatMap(sides));
   let groups: Match[][] = [];
-  for (const m of matchesOf(placed, held, alike)) {
-    if (m.kind !== 'pair') continue;
-    const nodes = new Set(sides(m).flat());
-    const joined = groups.filter((g) =>
-      g.flatMap(sides).some((ws) => ws.some((w) => nodes.has(w))),
-    );
+  for (const m of pairs) {
+    // A pair whose tail is one side of another pair stands over that side, as in a mixer.
+    const { s } = placed[m.a].nodes;
+    if (s === placed[m.b].nodes.s && split.has(s)) continue;
+    const nodes = new Set(sides(m));
+    const joined = groups.filter((g) => g.flatMap(sides).some((w) => nodes.has(w)));
     groups = [...groups.filter((g) => !joined.includes(g)), [...joined.flat(), m]];
   }
-  const image = (group: readonly Match[]): boolean => {
-    const all = group.flatMap(sides);
-    const split = new Set(all.filter(([x, y]) => x !== y).flat());
-    return all.every(([x, y]) => x !== y || !split.has(x));
-  };
   return groups
-    .filter(image)
     .map((g) =>
       g.map((m): [number, number] => [home[on[m.a]], home[on[m.b]]]).filter(([x, y]) => x !== y),
     )
@@ -146,7 +142,7 @@ interface BesideColumn {
   readonly first: number;
 }
 
-export function prepare(circuit: CircuitToDraw): Prepared {
+export function prepare(circuit: CircuitToDraw, symmetry: boolean): Prepared {
   const { supplies, grounds, ports } = circuit;
   const free = circuit.columns.filter((c) => !c.between.length);
   // A column in the middle of others follows those of them that are in the middle of others too.
@@ -278,7 +274,7 @@ export function prepare(circuit: CircuitToDraw): Prepared {
     faces: [...faces, ...met],
     twin,
     set,
-    matched: matchedColumns(circuit, parts, home),
+    matched: symmetry ? matchedColumns(circuit, parts, home) : [],
     stacks,
     clashes,
     wires: [...wires.values()],
@@ -409,7 +405,9 @@ export function unusual({ stacks, matched }: Prepared, x: Float64Array, end: num
 const BIAS_INSIDE = 24;
 const BACKWARDS = 80;
 const LOAD_INSIDE = 20;
-const ASKEW = 12;
+/** What it costs for each column that a matched pair stands off its axis. Longer lines and more crossings
+ *  rarely cost as much, so an amplifier keeps its symmetry whatever the names of its parts. */
+const ASKEW = 100;
 
 /** What two parts at one place cost. */
 const OVERLAP = 1e6;
@@ -475,6 +473,8 @@ export function estimate(p: Prepared, order: Order): number {
  *  fewer, so that its search calculates about `EFFORT` estimates. */
 const KEPT = 30;
 const EFFORT = 15000;
+/** From how many whole orders the search goes on to their neighbours. */
+const STARTS = 4;
 
 /** An order and its estimate. */
 interface Priced {
@@ -510,8 +510,8 @@ export interface Orders {
 /**
  * Finds the orders from left to right. Each step puts one more column on the right of each order that it
  * keeps, in every way. Two orders of the same columns have the same work left, so only the cheaper one
- * stays, and of those the ones with the lowest estimates. From the best whole order, the search then takes
- * the neighbour with the lowest estimate, again and again, until none is lower.
+ * stays, and of those the ones with the lowest estimates. From each of the best whole orders, the search
+ * then takes the neighbour with the lowest estimate, again and again, until none is lower.
  */
 export function ordersOf(p: Prepared): Orders {
   let kept: Priced[] = [{ order: [], cost: 0 }];
@@ -536,11 +536,12 @@ export function ordersOf(p: Prepared): Orders {
     if (!o) known.set(key, (o = { order, cost: estimate(p, order) }));
     return o;
   };
-  for (let [at] = kept, better = true; better && known.size < EFFORT;) {
-    const [next] = cheapest(neighbours(at.order).map(priced));
-    better = next !== undefined && next.cost < at.cost;
-    if (better) at = next;
-  }
+  for (let at of kept.slice(0, STARTS))
+    for (let better = true; better && known.size < EFFORT;) {
+      const [next] = cheapest(neighbours(at.order).map(priced));
+      better = next !== undefined && next.cost < at.cost;
+      if (better) at = next;
+    }
 
   const [first] = cheapest(known.values());
   const given = new Set<Priced>();

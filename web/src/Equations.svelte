@@ -7,14 +7,8 @@
   import Equation from './Equation.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import FileValue from './FileValue.svelte';
-  import {
-    idOf,
-    lineValue,
-    markOf,
-    type EquationRow,
-    type FieldView,
-    type FileRows,
-  } from './filerows';
+  import { idOf, type FieldView } from './filefields';
+  import { lineValue, markOf, type EquationRow, type FileRows } from './filerows';
   import type { ListOf } from './filevalues';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';

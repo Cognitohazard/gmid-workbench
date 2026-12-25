@@ -57,7 +57,7 @@ const area = ({ x1, x2, y1, y2 }: Area): string =>
 
 /** A part with its name, in a group that names it, so that a page can find it. */
 function partOf(p: PlacedPart): string {
-  const { part, x, y, side, turned, shape } = p;
+  const { part, x, y, side, turned, through, shape } = p;
   const name = ('label' in part && part.label) || part.name;
   const group = (inside: string): string =>
     `<g data-part="${escaped(part.name)}">${area(areaOf(p))}${inside}</g>`;
@@ -97,12 +97,15 @@ function partOf(p: PlacedPart): string {
       ? ([x + 1.7, 'start'] as const)
       : ([x - side * 0.6, side === 1 ? 'end' : 'start'] as const);
   const lines = textsOf(part);
+  const heights = (through ? AROUND_LINE : HEIGHTS)[lines.length - 1];
   for (const [i, { as, text: s = '' }] of lines.entries())
-    out += text(at, y + HEIGHTS[lines.length - 1][i], s, anchor, as);
+    out += text(at, y + heights[i], s, anchor, as);
   return group(out);
 }
 /** The heights of one, two and three lines of text at a part. */
 const HEIGHTS = [[0], [-0.7, 0.8], [-1.4, 0, 1.4]] as const;
+/** The same at a transistor whose gate line runs between them. */
+const AROUND_LINE = [[-0.95], [-0.95, 0.95], [-0.95, 0.9, 2]] as const;
 
 export interface PictureOptions {
   /** How many pixels one step of the grid is, 10 where it is not given. */

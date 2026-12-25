@@ -57,6 +57,7 @@ import type {
   NotDeterminedData,
   NotReadData,
   OutsideRangeData,
+  TypedValue,
   OutsideTableData,
   NoSolutionRead,
   SampleStop,
@@ -858,6 +859,7 @@ function taskOf(law: Law, d: Pick<SearchData, 'unknown'>): { verb: string; what:
  *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
  *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
+  if (d.typed) return [contradictionText(d.typed, d, ref)];
   const { value, unit, end, limit, law, proved = NaN } = d;
   const name = ref?.name ?? '';
   const isLow = end === 'min';
@@ -879,6 +881,20 @@ function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
   const range = t`its range ${isLow ? 'starts' : 'ends'} at ${quantityText(limit, unit)}`;
   return [t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`];
 }
+
+/** That the typed values give a transistor a negative current: "M1.id = 20 µA and I_tail = 10 µA contradict
+ *  each other, because M2 would need −10 µA." They have four digits, because two of them can differ by little. */
+function contradictionText(
+  typed: readonly TypedValue[],
+  { proved = NaN, unit }: OutsideRangeData,
+  ref?: ItemRef,
+): Line {
+  const values = typed.map((x) => t`${nm(x.name)} = ${quantityText(x.value, x.unit, 4)}`);
+  return t`${andLines(values)} contradict each other, because ${transistorOf(ref)} would need ${quantityText(proved, unit)}.`;
+}
+
+/** The transistor that an item is about, by its path from the top sheet. */
+const transistorOf = (ref?: ItemRef): Segment => nm(ref?.path.join(PATH_SEP) ?? '', ref);
 
 const currentsOf = ({ parts }: CurrentLaw): Line =>
   t`the ${parts.length > 1 ? 'currents' : 'current'} of ${andLines(parts.map((p) => [nm(p)]))}`;
@@ -3276,9 +3292,15 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     }
     case 'statement-false':
     case 'not-supported':
-    // The designer chooses between the range and the statement that gives the value.
-    case 'outside-range':
       return undefined;
+    // The designer chooses between the range and the statement that gives the value.
+    case 'outside-range': {
+      const { typed } = c.data;
+      return (
+        typed &&
+        t`Change one of ${typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`
+      );
+    }
     // The designer chooses which requirement or decision to change. A region requirement that the
     // sheet does not state is the engine's default, so its fix says where the sheet states one.
     case 'fails':
@@ -3708,7 +3730,9 @@ export function withheldClause(r: WithheldOn): Line {
     case 'statement-false':
       return t`the statement on ${n} is false`;
     case 'outside-range':
-      return t`${n} is outside its range`;
+      return r.kind === 'device'
+        ? t`the typed values give ${n} a negative current`
+        : t`${n} is outside its range`;
     case 'fails':
       return t`${n} fails`;
   }
@@ -3973,16 +3997,19 @@ function imposedText(r: ItemRef, a: Extract<Attributes, { kind: 'imposed' }>): F
   ]);
 }
 
-/** Whether a failed item of the sheet at `within` is a block with an input that the sheet gives no
- *  number. The reason is an expression of that sheet, so its own text says it in full there. */
+/** Whether the sheet at `within` says in full why an item in it failed. A block has an input that the sheet
+ *  gives no number, and the reason is an expression of that sheet. Or typed values contradict each other,
+ *  and they can be anywhere from the top sheet down. */
 export const parentSaysWhy = (
   f: ItemRef & { readonly cause: Cause },
   within: readonly string[] = [],
 ): boolean =>
-  f.kind === 'sheet' &&
-  f.path.length === within.length + 1 &&
-  f.cause.kind === 'cannot-evaluate' &&
-  !!f.cause.data.inputs?.length;
+  f.cause.kind === 'outside-range'
+    ? !within.length && !!f.cause.data.typed
+    : f.kind === 'sheet' &&
+      f.path.length === within.length + 1 &&
+      f.cause.kind === 'cannot-evaluate' &&
+      !!f.cause.data.inputs?.length;
 
 /** Why a check is not calculated, for a row that names the check already: the lines of its item
  *  without the check's name, from "Not calculated, because". */

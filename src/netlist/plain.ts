@@ -123,6 +123,9 @@ function drawnOf(
         : otherPart(o.name, terminals, o.model, o.type);
     }),
   ];
+  // The order of the lines says nothing about the circuit, and the drawing can depend on the order of the
+  // parts. So the parts have the order of their names.
+  parts.sort((p, q) => (p.name < q.name ? -1 : p.name > q.name ? 1 : 0));
   const ports = [...new Set([...outer, ...held.keys()])].filter((k) => k !== '0').map(node);
   return { parts, ports, notes: notes.sort((a, b) => a.line - b.line) };
 }

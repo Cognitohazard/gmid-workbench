@@ -295,12 +295,15 @@ export interface Layouts {
   /** One for each transistor, and for each terminal of a box that can stand on either side: the layout with
    *  its gate, or with that terminal, on the other side. */
   readonly mirrored: ReadonlyArray<(layout: Layout) => Layout>;
+  /** One for each differential pair: the layout with both of its gates on the other side, so that the two
+   *  stay mirror images. */
+  readonly turned: ReadonlyArray<(layout: Layout) => Layout | undefined>;
   /** The layout with more room in the gaps where names have too little. */
   readonly wider: (layout: Layout, tight: readonly Tight[]) => Layout;
 }
 
-export function layoutsOf(circuit: CircuitToDraw): Layouts {
-  const p = prepare(circuit);
+export function layoutsOf(circuit: CircuitToDraw, symmetry: boolean): Layouts {
+  const p = prepare(circuit, symmetry);
   const orders = ordersOf(p);
   const layOutAll = (all: readonly Order[]): Layout[] => all.map((order) => layOut(p, { order }));
   return {
@@ -310,6 +313,14 @@ export function layoutsOf(circuit: CircuitToDraw): Layouts {
       const turn = (s: 1 | -1, j: number): 1 | -1 => (j === i ? (-s as 1 | -1) : s);
       const can = i < p.parts.length ? isTransistor(p.parts[i]) : !p.set[i];
       return can ? [(l) => layOut(p, { ...l, side: l.side.map(turn) })] : [];
+    }),
+    turned: p.twin.flatMap((twin, i) => {
+      if (twin === undefined || twin < i) return [];
+      const turn = (s: 1 | -1, j: number): 1 | -1 => (j === i || j === twin ? (-s as 1 | -1) : s);
+      return [
+        (l) =>
+          l.side[i] === l.side[twin] ? undefined : layOut(p, { ...l, side: l.side.map(turn) }),
+      ];
     }),
     wider: (l, tight) => {
       const room = Array.from({ length: l.order.length + 1 }, (_, gap) => {

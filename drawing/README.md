@@ -42,18 +42,24 @@ All places are whole steps of the grid, and `y` grows downwards.
 
 | Field | Content |
 |---|---|
-| `parts` | Each part with the middle of its symbol, and the side of its gate. A part with `turned` lies down. A box has a `shape`, with its size and the places of its terminals. |
+| `parts` | Each part with the middle of its symbol, and the side of its gate. A part with `turned` lies down. The line of its gate runs through a transistor with `through`, so its name stands above that line. A box has a `shape`, with its size and the places of its terminals. |
 | `lines` | The straight pieces of each node |
 | `dots` | The points where lines of one node join |
 | `crossings` | The points where two nodes cross without a connection. You can draw a jump there. |
 | `rails` | The lines of the supplies and of ground |
 | `ports` | The end of each port at the left or the right edge |
 | `names` | The names that stand in place of a long line |
+| `style` | The style, where you gave one |
 | `left`, `top`, `width`, `height` | The edges of the drawing |
 | `cost` | How hard the lines are to read: their length, corners and crossings, and each name in place of a line |
 | `tight` | The points where a name still has too little room |
 
 `svgOf` gives the drawing as SVG text. It takes the colour of the text around it, so it fits a light or a dark page. For a file of its own, `svgOf(drawing, { page: true })` draws dark lines on a white page. Each part is a group with the name of the part in `data-part`. The lines of a node are a group with its name in `data-line`, and each place of its name is one with `data-node`. The group of a part or of a name also has a rectangle with `data-area` that shows nothing, so that you can point at it or fill it. Where a part or a port has room for a value, its group has an empty text with `data-value`, for you to fill. To draw the symbols yourself, use `SHAPES`, which has each of them as SVG path data, and `transformOf`, which brings one to its place.
+
+Two habits of designers differ, so each of them has a switch in the third argument, `drawCircuit(circuit, {}, { symmetry: false, gateLines: false })`. Both are on unless you turn them off:
+
+- `symmetry` puts the matched transistors of an amplifier on both sides of the axis of its input pair, even where a line gets longer. Without it, they stand where the lines are short.
+- `gateLines` joins the gates of one node in a row by one straight line, which runs through the transistors between them. Without it, a line goes around each transistor. A transistor whose body is tied to its source shows that connection in the same place, so no line runs through it. A gate on a supply or a ground keeps its own line, so a transistor connected as a diode still shows its loop.
 
 You can keep parts and ports at places of your own. Give them as the second argument, and the other parts keep their usual places:
 
@@ -66,8 +72,8 @@ drawCircuit(circuit, { parts: new Map([['M1', { x: 12, y: 8, side: 1 }]]) });
 ## Method
 
 1. Parts that one current passes from the supply down to ground form a column.
-2. The columns get the order from left to right in which the lines are short and cross rarely. The search builds the order one column at a time and keeps up to 30 of the best beginnings. A circuit with more than about 50 transistors gets a shorter search, so its drawing can have longer lines than it needs.
-3. A search on the grid finds the lines of the best orders. The order with the lowest cost is the drawing.
+2. The columns get the order from left to right in which the lines are short and cross rarely, and matched columns stand around one axis. The search builds the order one column at a time and keeps up to 30 of the best beginnings. A circuit with more than about 50 transistors gets a shorter search, so its drawing can have longer lines than it needs.
+3. Terminals that stand in one line are joined straight, and so are gates in one row. A search on the grid finds the other lines, for each of the best orders. The order with the lowest cost is the drawing. Then the two gates of each differential pair turn together, where that lowers the cost of the finished drawing.
 4. Where a line would be too long, the name of the node stands at both ends.
 
 `@gmid/circuit-drawing/readback` reads a drawing back into its connections, as a person reads it. The tests use it to compare each drawing with its circuit.

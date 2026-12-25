@@ -8,7 +8,8 @@
 import { formatDisplay, sheetFile } from '@gmid/mostab-core';
 import { differenceText } from './eng';
 import { describeBinding } from './families';
-import { SIGNS, nodeName, numberText, requirementHtml, voltageHtml, type Item } from './filerows';
+import { numberText } from './filefields';
+import { SIGNS, nodeName, requirementHtml, voltageHtml, type Item } from './filerows';
 import { escapeHtml, qLabel } from './labels';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, unitsIn } = sheetFile;

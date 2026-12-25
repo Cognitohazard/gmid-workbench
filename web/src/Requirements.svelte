@@ -5,11 +5,10 @@
   import { tick, type Snippet } from 'svelte';
   import FileValue from './FileValue.svelte';
   import ErrorReason from './ErrorReason.svelte';
+  import { idOf, type FieldView } from './filefields';
   import {
     MARKS,
-    idOf,
     lineValue,
-    type FieldView,
     type FileRows,
     type RequirementResult,
     type RequirementRow,

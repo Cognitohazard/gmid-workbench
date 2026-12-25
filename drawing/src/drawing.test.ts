@@ -10,6 +10,7 @@ import {
   type KeptPlace,
   type KeptPort,
   type Part,
+  type Style,
 } from '.';
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
 import { terminalsIn, type Transistor } from './parts';
@@ -41,6 +42,13 @@ describe.each(circuits)('$name', ({ circuit }) => {
 
   it('is the same drawing each time', () => {
     expect(drawCircuit(circuit)).toEqual(drawing);
+  });
+
+  it('keeps each part at its place where one of them gets another name', () => {
+    const [first, ...others] = circuit.parts;
+    const parts = [{ ...first, name: 'z'.repeat(first.name.length) }, ...others];
+    const places = (d: Drawing): unknown[] => d.parts.map(({ x, y, side }) => [x, y, side]);
+    expect(places(drawCircuit({ ...circuit, parts }))).toEqual(places(drawing));
   });
 });
 
@@ -108,6 +116,16 @@ describe('the places', () => {
     expect([side('M3', 'M5'), side('M5', 'M3')]).toEqual([1, 1]);
   });
 
+  it.each([
+    ['a current-mirror amplifier', 'in', 'in_f', 'outwards'],
+    ['a fully differential folded cascode with common-mode feedback', 'M1', 'M2', 'outwards'],
+    ['a cross-coupled pair on a tail', 'MX1', 'MX2', 'inwards'],
+  ])('turn both gates of a pair to the cleaner side, in %s', (name, a, b, way) => {
+    const at = placesOf(name);
+    const [left, right] = [at.get(a)!, at.get(b)!].sort((p, q) => p.x - q.x);
+    expect([left.side, right.side]).toEqual(way === 'outwards' ? [-1, 1] : [1, -1]);
+  });
+
   it('put a source at the supply above and one at ground below', () => {
     const at = placesOf('an LDO with its bias');
     const rowOf = (name: string): number => at.get(name)!.y;
@@ -124,6 +142,126 @@ describe('the places', () => {
     const first = d.parts.reduce((a, b) => (b.x < a.x ? b : a));
     expect(first.part.name).toBe('MB');
     expect(d.ports.find((p) => p.node === 'ib')!.side).toBe('left');
+  });
+});
+
+describe('the style', () => {
+  const drawn = (name: string, style?: Style): Drawing => {
+    const { parts, ports } = CIRCUITS[name];
+    return drawCircuit(circuitOf(parts, ports), {}, style);
+  };
+  /** How far each pair stands from the axis of the first one. */
+  const askew = (
+    d: Drawing,
+    [first, ...others]: readonly (readonly [string, string])[],
+  ): number[] => {
+    const x = new Map(d.parts.map((p) => [p.part.name, p.x]));
+    const middle = ([a, b]: readonly [string, string]): number => (x.get(a)! + x.get(b)!) / 2;
+    return others.map((pair) => Math.abs(middle(pair) - middle(first)));
+  };
+  const folded = 'a folded cascode with one output';
+  const pairs = [
+    ['in', 'inr'],
+    ['pcs', 'pcs_r'],
+    ['pcasc', 'pcasc_r'],
+    ['ncasc', 'ncasc_r'],
+    ['nmir', 'nmir_r'],
+  ] as const;
+
+  it('puts the branches of an amplifier with one output around its input pair', () => {
+    expect(Math.max(...askew(drawn(folded), pairs))).toBeLessThanOrEqual(2);
+    expect(Math.min(...askew(drawn(folded, { symmetry: false }), pairs))).toBeGreaterThan(8);
+    const ldo = [
+      ['M1', 'M2'],
+      ['M3', 'M4'],
+      ['M5', 'M6'],
+      ['M7', 'M8'],
+    ] as const;
+    expect(Math.max(...askew(drawn('an LDO with its bias'), ldo))).toBeLessThanOrEqual(2);
+  });
+
+  it('does so whatever the names and the order of the parts', () => {
+    const parts = Object.entries(CIRCUITS[folded].parts);
+    const short = new Map(parts.map(([name], i) => [name, `M${i}`]));
+    const circuit = circuitOf(
+      Object.fromEntries(parts.map(([name, p]) => [short.get(name)!, p]).reverse()),
+      CIRCUITS[folded].ports,
+    );
+    const renamed = pairs.map(([a, b]) => [short.get(a)!, short.get(b)!] as const);
+    expect(Math.max(...askew(drawCircuit(circuit), renamed))).toBeLessThanOrEqual(2);
+  });
+
+  it('puts each pair of a mixer over the transistor that is its tail', () => {
+    const x = new Map(drawn('a double-balanced mixer').parts.map((p) => [p.part.name, p.x]));
+    for (const [a, b, tail] of [
+      ['M3', 'M4', 'M1'],
+      ['M5', 'M6', 'M2'],
+    ])
+      expect(Math.abs((x.get(a)! + x.get(b)!) / 2 - x.get(tail)!)).toBeLessThanOrEqual(2);
+  });
+
+  it.each([
+    [folded, 4],
+    ['a fully differential folded cascode with common-mode feedback', 14],
+  ])('draws %s with at most %i crossings, and no line through a name', (name, most) => {
+    const d = drawn(name);
+    expect(d.crossings.length).toBeLessThanOrEqual(most);
+    expect(d.tight).toEqual([]);
+  });
+
+  const row = {
+    parts: { ...{ M0: 'n b b gnd gnd', M1: 'n x b gnd gnd', M2: 'n y b gnd gnd' }, R1: 'R x y' },
+    ports: ['b', 'x', 'y'],
+  };
+  const crossed = (d: Drawing): string[] =>
+    d.parts.flatMap((p) => (p.through ? [p.part.name] : []));
+
+  it('joins the gates of a row by one line through the symbols, without a dot at a gate', () => {
+    const circuit = circuitOf(row.parts, row.ports);
+    const d = drawCircuit(circuit);
+    const [middle] = d.parts.filter((p) => p.through);
+    expect(crossed(d)).toHaveLength(1);
+    const line = d.lines.find((l) => l.node === 'b' && l.y1 === middle.y && l.y2 === middle.y)!;
+    expect(Math.min(line.x1, line.x2)).toBeLessThan(middle.x - 2);
+    expect(Math.max(line.x1, line.x2)).toBeGreaterThan(middle.x + 2);
+    expect(d.dots.filter((o) => o.y === middle.y && Math.abs(o.x - middle.x) <= 2)).toEqual([]);
+    expectShows(d, circuit);
+    expect(touching(d)).toEqual([]);
+    expect(crossed(drawCircuit(circuit, {}, { gateLines: false }))).toEqual([]);
+  });
+
+  it('leads no line over a transistor whose body is tied to its source', () => {
+    const tied = { ...row.parts, M1: 'n x b s s', M2: 'n y b s s', M0: 'n b b s s', RS: 'R s gnd' };
+    const circuit = circuitOf(tied, row.ports);
+    const d = drawCircuit(circuit);
+    expect(crossed(d)).toEqual([]);
+    expectShows(d, circuit);
+  });
+
+  it('leaves each gate on a rail apart, so that a transistor still looks connected as a diode', () => {
+    const d = drawn(
+      'a bandgap with an amplifier that is not known, and a switch of an unknown type',
+    );
+    expect(crossed(d)).toEqual(['M2']);
+    for (const { part, x, y, side } of d.parts)
+      if ('gate' in part && part.gate === 'gnd')
+        expect(d.lines).toContainEqual({
+          node: 'gnd',
+          x1: x + 2 * side,
+          y1: y,
+          ...{ x2: x + 2 * side, y2: y + 3 },
+        });
+  });
+
+  it('stays when the circuit is drawn again', () => {
+    const circuit = circuitOf(row.parts, row.ports);
+    const plain = drawCircuit(circuit, {}, { gateLines: false });
+    const again = drawAgain(circuit, plain);
+    expect([again.style, again.parts, again.lines]).toEqual([
+      plain.style,
+      plain.parts,
+      plain.lines,
+    ]);
   });
 });
 
@@ -297,16 +435,59 @@ describe('the check that reads a drawing', () => {
     expect(faultsOf(drawCircuit(right), wrong)).not.toEqual([]);
   });
 
+  it('takes a line through a symbol at the height of its gate for the line of that gate', () => {
+    const parts = { M1: 'n x b gnd gnd', M2: 'n y b gnd gnd', M3: 'n b b gnd gnd' };
+    const circuit = circuitOf(parts, ['x', 'y', 'b']);
+    const d = drawCircuit(circuit);
+    const { x, y } = d.parts.find((p) => p.through)!;
+    const over = (node: string, at: number): Drawing => ({
+      ...d,
+      lines: [...d.lines, { node, x1: x - 3, y1: at, x2: x + 3, y2: at }],
+    });
+    expect(faultsOf(d, circuit)).toEqual([]);
+    expect(faultsOf(over('x', y), circuit)).not.toEqual([]);
+    expect(faultsOf(over('b', y + 1), circuit)).not.toEqual([]);
+  });
+
+  const resistor = (name: string, x: number): Drawing['parts'][number] => {
+    const part = { name, kind: 'R', upper: `${name}a`, lower: `${name}b`, either: true } as const;
+    return { part, x, y: 5, side: -1 };
+  };
+  const empty = {
+    ...{ lines: [], dots: [], ports: [], names: [], rails: [] },
+    ...{ left: 0, top: 0, width: 21, height: 11, cost: 0, crossings: [], tight: [] },
+  };
+
+  it('finds a loose end right before the line of another node', () => {
+    const line = (y: number, x1 = 0): Drawing['lines'][number] => ({
+      node: 'a',
+      x1,
+      y1: y,
+      x2: 20,
+      y2: y,
+    });
+    const d = (...lines: Drawing['lines']): Drawing => ({
+      ...empty,
+      parts: [resistor('R1', 5)],
+      lines,
+    });
+    expect(touching(d(line(8)))).toEqual(['R1b ends at a line of a']);
+    expect(touching(d(line(9)))).toEqual([]);
+    const own = { node: 'R1b', x1: 5, y1: 7, x2: 5, y2: 10 };
+    expect(touching(d(line(8, 7), own))).toEqual([]);
+    // The inner end of a short line at an edge is loose too.
+    const short = { node: 'b', x1: 0, y1: 9, x2: 3, y2: 9 };
+    const ports = [{ node: 'b', x: 0, y: 9, side: 'left' as const }];
+    const beside = { node: 'a', x1: 4, y1: 8, x2: 4, y2: 10 };
+    expect(touching({ ...d(short, beside), ports })).toEqual(['b ends at a line of a']);
+  });
+
   it('takes a line over the terminal of another node as a connection', () => {
-    const resistor = (name: string, x: number): Drawing['parts'][number] => {
-      const part = { name, kind: 'R', upper: `${name}a`, lower: `${name}b`, either: true } as const;
-      return { part, x, y: 5, side: -1 };
-    };
     const line = { node: 'a', x1: 0, y1: 3, x2: 20, y2: 3 };
     const d = {
+      ...empty,
       parts: [resistor('R1', 5), resistor('R2', 15)],
-      ...{ lines: [line], dots: [], ports: [], names: [], rails: [] },
-      ...{ left: 0, top: 0, width: 21, height: 11, cost: 0, crossings: [], tight: [] },
+      lines: [line],
     };
     expect(terminals(d)).toEqual([['R1'], ['R1', 'R2'], ['R2']]);
     expect(terminals({ ...d, lines: [] })).toEqual([['R1'], ['R1'], ['R2'], ['R2']]);

@@ -1,7 +1,7 @@
 // The schematic of a netlist as SVG text, with a report on what the netlist left open. The reader of
 // netlists and the circuit drawing do the work. Pure; zero DOM.
 
-import { drawCircuit, svgOf } from '@gmid/circuit-drawing';
+import { drawCircuit, svgOf, type Style } from '@gmid/circuit-drawing';
 import { faultsOf } from '@gmid/circuit-drawing/readback';
 import {
   circuitFromNetlist,
@@ -15,6 +15,7 @@ export interface SchematicOptions {
   readonly circuit?: string;
   /** The channel type of models, by their names. */
   readonly types?: Readonly<Record<string, 'n' | 'p'>>;
+  readonly style?: Style;
 }
 
 /** What the reader says of the netlist, and what the drawing shows in another way than the netlist has
@@ -35,7 +36,7 @@ export interface Schematic {
 /** Draw one circuit of a SPICE or CDL netlist. */
 export function schematicOf(
   text: string,
-  { circuit: name, types = {} }: SchematicOptions = {},
+  { circuit: name, types = {}, style }: SchematicOptions = {},
 ): Schematic {
   // SPICE compares names without letter case.
   const given = new Map(Object.entries(types).map(([model, type]) => [model.toLowerCase(), type]));
@@ -68,7 +69,7 @@ export function schematicOf(
           : undefined;
   if (missing !== undefined) return { report: { ...report, faults: [] }, problem: missing };
 
-  const drawing = drawCircuit(plain);
+  const drawing = drawCircuit(plain, {}, style);
   const faults = faultsOf(drawing, plain);
   return {
     svg: svgOf(drawing, { page: true }),

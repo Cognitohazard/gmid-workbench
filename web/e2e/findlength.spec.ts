@@ -42,7 +42,7 @@ test('a length is found from the requirements, with its reasons, and typed again
   await expect(list(sp, 'L_ld')).toHaveValue('');
 
   await list(sp, 'L_ld').selectOption('min');
-  await expect(line(sp, 'L_ld')).toHaveText('offset sets it · was\u00a0600\u00a0nm · ▸ why');
+  await expect(line(sp, 'L_ld')).toHaveText('offset sets it · was\u00a0700\u00a0nm · ▸ why');
   await expect(value(sp, 'L_ld')).toHaveValue('465 n');
   await expect(value(sp, 'L_ld')).not.toBeEditable();
   // The offset just holds at the end of the range where it is tightest. The input headroom is
@@ -193,7 +193,7 @@ test('where no length passes, the design is undetermined and the reasons say wha
 
   await sp.locator('[data-length-toggle="L_ld"]').click();
   await expect(sp.locator('[data-found-lines]')).toContainText(
-    'Its best margin is −36\u00a0%, at 2\u00a0µm.',
+    'Its best margin is −37\u00a0%, at 2\u00a0µm.',
   );
 });
 

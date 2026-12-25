@@ -12,11 +12,10 @@ import {
   type Part,
   type SheetElement,
 } from '@gmid/mostab-core';
+import { idOf, type FieldView } from './filefields';
 import {
-  idOf,
   nodeRowId,
   noValueWords,
-  type FieldView,
   type FileRows,
   type Item,
   type OutsideRow,
