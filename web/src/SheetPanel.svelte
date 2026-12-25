@@ -52,6 +52,7 @@
     worstPointByCheck,
     headroomOfRuns,
     missedChecks,
+    namedResults,
     namesOnTable,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
@@ -203,6 +204,8 @@
     simplificationLabel,
     simplificationPhrase,
     valueWithUnit,
+    resultText,
+    takesNoPrefix,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -212,6 +215,7 @@
   import DecisionsView from './DecisionsView.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
   import MapControls from './MapControls.svelte';
+  import ResultOptions from './ResultOptions.svelte';
   import { mapHost } from './mapHost.svelte';
   import { comparedText } from './mapwords';
   import LimitName, { type LimitWords } from './LimitName.svelte';
@@ -2597,24 +2601,20 @@
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
-  // What the sweep draws: every check's margin (''), or one named result of the sheet, by name —
-  // the names the sweep carries a curve for (its equations, solved values and what its blocks
-  // provide), or the sheet's equations before a sweep has answered.
+  /** The results that can colour the map, and that the sweep offers before it has an answer. */
+  const resultNames = $derived(namedResults(cfg, result ?? { values: {} }).map((r) => r.name));
+  // What the sweep draws: every check's margin (''), or one named result of the sheet, by name.
   let plotPick = $state('');
-  const plotNames = $derived(
-    swept ? swept.values.map((c) => c.name) : cfg.equations.map((e) => e.name),
-  );
+  const plotNames = $derived(swept?.values.map((c) => c.name) ?? resultNames);
   // A pick holds while a new sweep is on its way, and after it where the sweep has that result.
   const plotted = $derived(!swept || plotNames.includes(plotPick) ? plotPick : '');
   /** The plotted result's curve on the sweep shown. */
   const curve = $derived(plotted ? swept?.values.find((c) => c.name === plotted) : undefined);
+  const curveUnit = $derived(spellUnit(curve?.unit ?? ''));
   /** The unit a value of this sheet is calculated in, by its name. */
   const unitOf = (name: string): string | undefined =>
     (cfg.equations.find((q) => q.name === name) ?? cfg.params.find((q) => q.name === name))?.unit ??
     rows?.reader.unitOf(name);
-  /** A result as the sheet writes it, such as `M1.vgs` in a sheet file. */
-  const resultName = (name: string): string => (rows ? sheetFile.withDots(name) : name);
-  const curveUnit = $derived(curve && (curve.unit ?? unitOf(curve.name)));
 
   // ── The map of two choices: a second (×) param maps where every requirement passes when the two move
   // together. It checks exactly what the verdict checks, and it is calculated when the designer asks.
@@ -2808,10 +2808,10 @@
         ? {
             x,
             lines: [curve.y],
-            lineLabels: [resultName(curve.name)],
+            lineLabels: [resultText(curve.name)],
             ...common,
             ...styled(lineStyles),
-            yPlain: isPureNumberUnit(curveUnit),
+            yPlain: takesNoPrefix(curve.unit),
           }
         : null;
     const checks = swept.checks;
@@ -6280,8 +6280,7 @@
                 onchange={(e) => (plotPick = (e.currentTarget as HTMLSelectElement).value)}
               >
                 <option value="">margins</option>
-                {#each plotNames as name (name)}<option value={name}>{resultName(name)}</option
-                  >{/each}
+                <ResultOptions names={plotNames} />
               </select>
             </label>
           {/if}
@@ -6289,7 +6288,7 @@
             <MapControls
               host={map}
               bind:colour={mapColour}
-              results={cfg.equations.map((e) => e.name)}
+              results={resultNames}
               at={multi
                 ? `${keys.length} conditions`
                 : single
@@ -6329,7 +6328,7 @@
               data-sweep-design={swept.design}
               data-plot-curve={curve.name}
             >
-              The curve is <b>{resultName(curve.name)}</b>{#if curveUnit}&nbsp;in {curveUnit}{/if} against
+              The curve is <b>{resultText(curve.name)}</b>{#if curveUnit}&nbsp;in {curveUnit}{/if} against
               <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at
               <b>{at}</b>, {swept.design === 'checked'
                 ? `with ${hardware} checked there unchanged`
@@ -6367,7 +6366,7 @@
           {/if}
           <div class="schart">
             <div class="scy" data-axis-title="y">
-              {curve ? axisTitle(resultName(curve.name), curveUnit ?? '') : 'margin (%)'}
+              {curve ? axisTitle(resultText(curve.name), curveUnit) : 'margin (%)'}
             </div>
             <div
               class="pchart"
@@ -6387,7 +6386,7 @@
              one. A line that stays level across the sweep is marked so. -->
           <div class="skey">
             {#if curve}<span class="kitem" data-line-kind="curve"
-                ><i style={swatchStyle(lineStyles[0])}></i>{resultName(curve.name)}</span
+                ><i style={swatchStyle(lineStyles[0])}></i>{resultText(curve.name)}</span
               >{:else}
               <span class="kzero" data-key-zero
                 ><i class="zsw"></i>&nbsp;the pass line at 0&nbsp;%: a check on its limit; above it,

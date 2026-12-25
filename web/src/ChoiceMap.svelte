@@ -12,6 +12,7 @@
     type SheetVar,
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
+  import { resultText } from './labels';
   import MapMark from './MapMark.svelte';
   import MapPlot, {
     isLog,
@@ -207,7 +208,7 @@
                 <i style:background={gradient}></i>
                 <span class="m">{colourText(coloured.span[1], coloured, words)}</span>
               {/if}
-              <span>{coloured.name}{isLog(coloured.span) ? ', log' : ''}</span>
+              <span>{resultText(coloured.name)}{isLog(coloured.span) ? ', log' : ''}</span>
             </div>
           {/if}
         </div>
