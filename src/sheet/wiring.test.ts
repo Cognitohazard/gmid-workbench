@@ -38,7 +38,6 @@ import {
   resolvedSheet,
   outsideIn,
   validateSheet,
-  withParams,
 } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { whyUnmeasured } from './eval';
@@ -769,33 +768,17 @@ describe('a transistor with its drain and its source on one node', () => {
   });
 
   it('is the same capacitor where a simplification reads each other transistor at its V_GS', () => {
-    const { blocks, ...sheet } = withParams(librarySheet('otas/five-transistor-ota.json'), {
-      vos_target: 0.03,
-    });
-    const doc = olderForm({
-      ...sheet,
-      simplifications: ['no-channel-length-modulation'],
-      blocks: [
-        ...blocks!,
-        {
-          name: 'mc',
-          doc: {
-            title: 'Capacitor',
-            polarity: 'n',
-            params: [vparam('V_c', 0)],
-            givens: { L: '1e-6', W: '10e-6', vgs: 'V_c', vds: '0', region: 'none' },
-            equations: [],
-            checks: [],
-          },
-          params: { V_c: 'V_out_dc - V_tail' },
-          nodes: { d: 'tail', g: 'out', s: 'tail', b: 'gnd' },
-        },
-      ],
-    } satisfies SheetDoc);
-    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    // The gate is on an input. With drain effects ignored, no current sets the voltage of the output.
+    const r = run(
+      withCapacitor(
+        { g: 'inn', region: 'none' },
+        { simplifications: ['no-channel-length-modulation'] },
+      ),
+    );
+    expect(r.simplified!.outcome).toBe('found');
     const read = (name: string) => r.blocks!.find((b) => b.name === name)!.simplification!.read;
-    expect(read('tail')).toMatchObject({ vds: 'own-gate' });
-    expect(read('mc')).toBeNull();
+    expect(read('M5')).toMatchObject({ vds: 'own-gate' });
+    expect(read('Mc')).toBeNull();
   });
 
   it('is refused where it requires a region, or states no width', () => {
