@@ -10,8 +10,8 @@ import {
   type StatementPlace,
 } from '../count';
 import { structureMessage } from '../describe';
-import { REFS } from '../library.fixtures';
-import { ota as circuitOta, wired } from './circuits.fixtures';
+import { libraryEntries, REFS } from '../library.fixtures';
+import { converted, ota as circuitOta, wired } from './circuits.fixtures';
 import { convertSheet } from './convert';
 import { example } from './file.fixtures';
 import { FIND, type FileSheet } from './form';
@@ -269,8 +269,8 @@ describe('a choice that the tool finds', () => {
     expect(open('L_in')).toEqual(RIGHT);
   });
 
-  it('needs a range only where the width of a transistor decides it', () => {
-    expect(open('I_tail', { 'in.gm': 1e-3 })).toEqual(RIGHT);
+  it('needs a range with both ends where the calculation searches for its value', () => {
+    expect(open('I_tail', { 'in.gm': 1e-3 }).noRange).toEqual(['params/I_tail/value']);
     const bandwidth = { 'in.gm/(in.cdd + 1e-12)': 1e7 };
     expect(open('I_tail', bandwidth)).toEqual({ ...RIGHT, noRange: ['params/I_tail/value'] });
     const range = { min: 1e-6, max: 1e-4 };
@@ -280,6 +280,41 @@ describe('a choice that the tool finds', () => {
       expect(open('I_tail', bandwidth, { range: half }).noRange).toEqual(['params/I_tail/value']);
     expect(open('L_in', bandwidth)).toEqual(RIGHT);
     expect(open('I_tail', { 'not in.gm': 0 }).noRange).toEqual(['params/I_tail/value']);
+  });
+
+  /** Each value to find of a library sheet that needs a range, where no value has one. */
+  const needsRange = (path: string, required: object = {}, found: readonly string[] = []) => {
+    const { doc } = libraryEntries().find((e) => e.path === path)!;
+    const file = converted(path, doc);
+    const params = file.params!.map((x) => {
+      const value = found.includes(x.name) ? FIND : x.value;
+      return value === FIND ? { ...x, value, range: undefined } : x;
+    });
+    const sheet = { ...file, params, required: { ...file.required, ...required } };
+    const { left, noRange } = countOf(JSON.parse(JSON.stringify(sheet)));
+    expect(left).toEqual([]);
+    return noRange;
+  };
+
+  it.each([
+    'mirrors-bias/beta-multiplier-bias',
+    'multistage/two-stage-cascode-comp-ota',
+    'multistage/two-stage-miller-ota',
+    'otas/current-mirror-ota',
+    'otas/five-transistor-ota',
+    'otas/folded-cascode-ota',
+    'otas/gain-boosted-cascode-ota',
+    'otas/telescopic-cascode-ota',
+  ])('needs no range where the currents give its value: %s', (path) => {
+    expect(needsRange(path)).toEqual([]);
+  });
+
+  it('needs a range in a library sheet where no current gives its value', () => {
+    expect(needsRange('applications/sc-settling-to-ota-spec')).toEqual(['params/beta/value']);
+    // The gm of the diode sets the resistor, and the error of the mirror follows from the currents.
+    expect(needsRange('mirrors-bias/beta-multiplier-bias', { 'm1.gm': 1e-4 }, ['R_bias'])).toEqual([
+      'params/R_bias/value',
+    ]);
   });
 });
 
