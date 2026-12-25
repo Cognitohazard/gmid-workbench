@@ -24,14 +24,15 @@ import {
 /**
  * Why the error of the tables leaves a proof open, if it does. `miss` is how far its relation is from zero,
  * with the sign, where it is closest to it. `again` gives that number in the same proof with one table
- * shifted, or undefined where it is not proved there. The proof holds where both of these do:
+ * shifted. It gives 'unproved' where the proof does not hold there, and undefined where the relation has no
+ * number. The proof holds where both of these do:
  *  - it holds on each shifted table;
  *  - the relation misses zero by more than the error of that number.
  */
 export function withinTableError(
   miss: number,
   devices: readonly DeviceSpan[],
-  again: (shift: TableShift) => number | undefined,
+  again: (shift: TableShift) => number | 'unproved' | undefined,
 ): ProofReason | undefined {
   const { axes, lengths, gap } = shiftsOfProof(devices);
   const open = { kind: 'table-error', miss: Math.abs(miss), lengths } as const;
@@ -41,7 +42,9 @@ export function withinTableError(
     const along: (TableShift & { readonly miss: number })[] = [];
     for (const shift of shifts) {
       const moved = again(shift);
-      if (moved === undefined) return open;
+      if (moved === 'unproved') return open;
+      if (moved === undefined)
+        return { ...open, gap: { why: 'no-result', axis: shift.shift.axis } };
       along.push({ ...shift, miss: moved });
     }
     runs.push(along);

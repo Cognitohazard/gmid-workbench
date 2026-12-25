@@ -1090,7 +1090,9 @@ function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] 
   const by = offByText(relation, miss);
   const off = error === undefined ? t`can be as large` : t`is up to ${offByText(relation, error)}`;
   return [
-    t`It misses by ${by}, and the error of the tables there ${off}.`,
+    gap?.why === 'no-result'
+      ? t`It misses by ${by}, but the tool found no value for the error of the tables there.`
+      : t`It misses by ${by}, and the error of the tables there ${off}.`,
     ...noErrorLines(gap),
     ...groupsOf(lengths).map(([[{ at, points }], devices]) => {
       const [l, a, b] = [at, ...points].map((x) => quantityText(x, 'm'));

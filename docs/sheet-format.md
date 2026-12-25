@@ -3361,6 +3361,9 @@ counts where both of these are true:
 - The relation misses zero by more than the error of that miss, at the end of the range where it is closest to
   zero. The error is the largest change of the miss along each axis, and the axes add.
 
+The margin is an estimate and not a bound, so a design that misses by little more than it can still exist. A
+stored length settles it.
+
 The engine shifts one table at a time, because the errors of an NMOS table and of a PMOS table need not be
 alike. It takes the shifts of each interval that a transistor goes through between the two ends of the range.
 
@@ -3375,6 +3378,9 @@ more shifts along the length:
 Some reads have no estimate, so a proof that rests on them does not count. One is a read between the two points
 of an axis that has no others. The other is a read between 0 V and the first stored `vds` after it, at the end of
 the range where the relation is closest to zero.
+
+A shifted table can also leave the relation without a number, for example where a transistor is then outside its
+table. The proof does not count there either, and the result says that the tool found no value for the error.
 
 Where the error leaves a proof open, the outcome is "no solution found (not proved)" and the verdict is
 undetermined. The result says by how much the relation misses. It also names the length to simulate, for example:

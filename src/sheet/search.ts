@@ -515,9 +515,10 @@ function marginOf(
 
 /**
  * How far the relation of `u` is from zero at the end of its range where the search came closest to it, in
- * the same proof with one table shifted, or undefined where it is not proved there. What the search rests
- * on is found first, because it moves with the table too. The proof makes the relation go one way or keep
- * its sign from there on, so the other end is not looked for: a point between the two stands for it.
+ * the same proof with one table shifted. It is 'unproved' where the shifted table does not prove it, and
+ * undefined where the relation has no number there. What the search rests on is found first, because it
+ * moves with the table too. The proof makes the relation go one way or keep its sign from there on, so the
+ * other end is not looked for: a point on the way to it stands for it.
  */
 function missOnShifted(
   { run }: SolveContext,
@@ -525,7 +526,7 @@ function missOnShifted(
   nest: Unknown | undefined,
   shift: TableShift,
   { closest, other, regions }: { closest: number; other: number; regions: readonly string[] },
-): number | undefined {
+): number | 'unproved' | undefined {
   const circuit = onShiftedTable(run.circuit, shift);
   const gates = onlyBehind(circuit, run.gates, `p:${id}`, regions);
   const { ctx, steps } = openSolve({ ...run, circuit, gates, isShifted: true });
@@ -542,26 +543,42 @@ function missOnShifted(
   const u = { ...open, lo: lowest, hi: highest };
   const how: How = { also: [], ...(inner ? { nest: inner } : {}) };
   const s = searcher(ctx, u, how);
-  const within = s.probe((closest + other) / 2);
   const bound = s.probe(closest < other ? u.lo : u.hi);
+  let within = s.probe((closest + other) / 2);
+  // Where little of the range gives a number, the shift can take the middle out of that part.
+  if (within?.g === undefined) within = s.probe(other);
   if (!bound || within?.g === undefined) return undefined;
-  const end = bound.g === undefined ? besideEdge(s, { at: within, bad: bound }) : bound;
-  if (end?.g === undefined || end.g > 0 !== within.g > 0) return undefined;
+  let end: Probe | undefined = bound;
+  if (bound.g === undefined) {
+    end = besideEdge(s, { at: within, bad: bound });
+    // Two searches of the same end stop within their tolerance of it, and not at the same value. Where the
+    // V_DS of a transistor is 0 at that end, its width grows without limit, and the relation can move by
+    // much more than its tolerance. So both are read at the value of the first.
+    const same = end && Math.abs(end.x - closest) <= 2 * s.tol(closest) && s.probe(closest);
+    if (same && same.g !== undefined) end = same;
+  }
+  if (end?.g === undefined) return undefined;
+  if (end.g > 0 !== within.g > 0) return 'unproved';
   const [lo, hi] = closest < other ? [end, within] : [within, end];
   const endsRead = end === bound && [lo, hi].every((e) => !offTable(e.pass, u.path));
   ctx.searchedEnds.set(id, { u, lo, hi, endsRead, alone: !nest });
-  return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : undefined;
+  return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : 'unproved';
 }
 
 /** The gates of a circuit that calculate only what the unknown `id` and the transistors at the paths `also`
- *  rest on, and each transistor of which that is a part as a whole. */
+ *  rest on. A transistor is calculated as a whole, so all that it reads is among it, even where the unknown
+ *  reads only its typed current. */
 function onlyBehind(
   { graph, levels }: Circuit,
   gates: StructureGates,
   id: string,
   also: readonly string[],
 ): StructureGates {
-  const behind = behindOf(graph, id, also);
+  let behind = behindOf(graph, id, also);
+  for (let known = -1; known < behind.devices.size;) {
+    known = behind.devices.size;
+    behind = behindOf(graph, id, [...also, ...behind.devices]);
+  }
   const isBehind = (x: string): boolean => {
     const { kind, path } = partsOf(x);
     return behind.ids.has(x) || (kind === 'device' && behind.devices.has(path));
