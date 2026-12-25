@@ -449,7 +449,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await expect(why).toContainText(/This is the reason at input CM\s=\s450\smV\./);
   await expect(why).toContainText('No value of V_tail makes');
   await expect(why).toContainText(
-    /Load a table of transistor in that holds drain-source voltages below 0\.3\sV\./,
+    /Load a table of transistor inr that holds drain-source voltages above 1\.2\sV\./,
   );
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
