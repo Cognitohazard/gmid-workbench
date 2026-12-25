@@ -9,7 +9,7 @@ import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { structureGates } from './gate';
 import type { FileParam, FileSheet } from './file';
-import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import { linesOfFile, oneTransistor, sought } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { analyzeStructure, treeOf } from './structure';
 import { heldDocument, heldShape, olderForm } from './lines.fixtures';
@@ -48,7 +48,7 @@ const sized = (equations: Equations, params: FileParam[] = []): LinedSheet =>
 const unknown: FileSheet = {
   formatVersion: 3,
   title: 'unknown',
-  params: [B, { name: 'V', owner: 'choice', value: 'find', range: { min: 0, max: 1 } }],
+  params: [B, sought('V', 0, 1)],
   imposed: { d: 0.6, g: 'find' },
   transistors: [{ name: 'M1', type: 'n', d: 'd', g: 'g', s: 'gnd', b: 'gnd', ...STATES }],
   required: { V: 'nope' },

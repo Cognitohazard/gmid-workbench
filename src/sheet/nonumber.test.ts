@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { runSheet } from './index';
-import { linesOfFile, m1Of } from './file/file.fixtures';
+import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
 import { REFS, sheet, table } from './library.fixtures';
 import { olderForm } from './lines.fixtures';
 import { noNumberIn } from './nonumber';
@@ -85,21 +85,17 @@ describe('a value, a device and a block input that give no number', () => {
 
   it('names the given of a device that gives no number', () => {
     const r = runSheet(
-      {
-        title: 'no number',
-        polarity: 'n',
-        formatVersion: 2,
-        nodes: 'none',
-        params: [{ name: 'z', value: 0 }],
-        givens: { L: '0.5e-6', id: '1e-5', gm_id: '12/z', vds: '0.6' },
-        equations: [],
-        checks: [],
-      },
+      linesOfFile(
+        oneTransistor(
+          { L: 0.5e-6, id: 1e-5, gm_id: '12/z', vds: 0.6 },
+          { params: [{ name: 'z', owner: 'spec', value: 0 }] },
+        ),
+      ),
       dev,
     );
     expect(errors(r)).toEqual([
-      'The device of this sheet cannot be sized, because gm_id gives no number. gm_id divides ' +
-        'by z, which is zero. Change z or gm_id of the device of this sheet.',
+      'Transistor M1 cannot be sized, because gm_id gives no number. gm_id divides by z, which is ' +
+        'zero. Change z or gm_id of transistor M1.',
     ]);
   });
 });
@@ -176,10 +172,7 @@ describe('a name of the sheet that the engine also gives a number', () => {
             gm_id: 12,
           },
         ],
-        params: [
-          { name: n, owner: 'choice', value: 'find', range: { min: 0, max: 1 } },
-          { name: 'z', owner: 'choice', value: 'find', range: { min: -1e3, max: 1e3 } },
-        ],
+        params: [sought(n, 0, 1), sought('z', -1e3, 1e3)],
         required: { [`exp(${n})`]: -1, [`z + ${n}`]: 2 },
         equations: [{ name: 'twice', expr: `2*${n}` }],
         checks: [{ id: 'small', kind: 'critical', lhs: n, op: '<=', rhs: 1e6 }],

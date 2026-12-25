@@ -13,12 +13,15 @@ import { sanitizeSheet } from './load';
 import { describe as describeItem } from './describe';
 import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
-import { asRead, heldDocument, unwired } from './lines.fixtures';
-import { linesOf } from './lines';
+import { asRead, olderForm, unwired } from './lines.fixtures';
+import { linesOf, type LinedSheet } from './lines';
+import type { FileElement, FileSheet, FileTransistor } from './file';
+import { ota, settings, sizesOf, wired } from './file/circuits.fixtures';
+import { linesOfFile, m1Of } from './file/file.fixtures';
+import { chain } from './followers.fixtures';
 import { treeOf } from './structure';
 import {
   REFS,
-  atHalfMicron,
   loadLibrary,
   notACircuit,
   relErr,
@@ -62,15 +65,16 @@ const param = (name: string, value: number, extra: Partial<SheetVar> = {}): Shee
 });
 const vparam = (name: string, value: number): SheetVar =>
   param(name, value, { unit: 'V', class: 'independent' });
-const leaf = (polarity: 'n' | 'p', givens: SheetGivens, params: [string, number][]): SheetDoc => ({
-  title: `${polarity} device`,
-  polarity,
-  params: params.map(([n, v]) => param(n, v)),
-  givens,
-  equations: [],
-  checks: [],
-  provides: ['vgs', 'id', 'gm', 'gds', 'W'],
-});
+const leaf = (polarity: 'n' | 'p', givens: SheetGivens, params: [string, number][]): SheetDoc =>
+  olderForm({
+    title: `${polarity} device`,
+    polarity,
+    params: params.map(([n, v]) => param(n, v)),
+    givens,
+    equations: [],
+    checks: [],
+    provides: ['vgs', 'id', 'gm', 'gds', 'W'],
+  });
 const block = (
   name: string,
   doc: SheetDoc,
@@ -116,67 +120,84 @@ function negateAxis(dev: DeviceTable, name: string): DeviceTable {
   return { ...dev, grid: makeGrid(axes, quantities) };
 }
 
-describe("the body relation takes its direction from the table's own vsb axis", () => {
-  /** A p cascode with its source on wire b (held at V_b), its body on vdd, its drain on out — every
-   *  wire held, so the walk closes exactly when each relation has the right sign. */
-  const pcasc = (sp: number, vsb: string): SheetDoc => ({
+describe("the voltages of a p-channel transistor on the direction of its table's axes", () => {
+  /** A p cascode with its source on node b, 0.4 V below its body, and its drain on out. */
+  const cascode = linesOfFile({
+    formatVersion: 3,
     title: 'p cascode',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      vparam('VDD', 1.8),
-      vparam('V_b', 1.4),
-      vparam('V_out', 0.9),
-      param('sp', sp, { convention: 'axis-sign' }),
-    ],
-    blocks: [
-      block(
-        'c',
-        leaf('p', { L: '0.5e-6', id: '10e-6', gm_id: '10', vds: 'vd', vsb: 'vs' }, [
-          ['vd', -0.5],
-          ['vs', 0.4],
-        ]),
-        { vd: 'sp*(V_b - V_out)', vs: vsb },
-        { d: 'out', g: 'g', s: 'b', b: 'vdd' },
-        { device: 'p' },
-      ),
-    ],
-    levels: { vdd: 'VDD', b: 'V_b', out: 'V_out' },
-    ports: ['g'],
-    equations: [],
-    checks: [],
+    ports: ['vdd', 'b', 'out', 'g'],
+    imposed: { vdd: 1.8, b: 1.4, out: 0.9, g: 'find' },
+    transistors: [{ ...wired('M1', 'p', 'out g b vdd'), L: 5e-7, id: 1e-5, gm_id: 10 }],
   });
-  const on = (p: DeviceTable) => (id: string) => (id === 'p' ? p : undefined);
 
-  it('closes a p device on a signed table whose vsb axis is a magnitude (vgs, vds negative, vsb positive)', () => {
-    // V(vdd) - V(b) = +vsb = VDD - V_b = 0.4 V: the body above the source. Read with the vgs axis's
-    // sign it was -0.4 V, an 0.8 V miss.
+  it('follow from its nodes the same on an N-style table, a signed one, and one with a signed body axis', () => {
     const signed = signedMirrorDemo(t);
     expect(Math.min(...signed.grid.axes.find((a) => a.name === 'vsb')!.values)).toBe(0);
-    const r = runSheet(pcasc(-1, 'VDD - V_b'), t, on(signed));
-    expect(r.nodes!.disputes).toEqual([]);
-    expect(r.nodes!.dof).toMatchObject({ proven: 0, bound: 0 });
+    const [plain, ...others] = [t, signed, negateAxis(signed, 'vsb')].map((on) => {
+      const r = runSheet(cascode, on);
+      expect(r.nodes!.state).toBe('checked-clean');
+      return { gate: r.nodes!.levels.g.level, W: m1Of(r).sizing!.W, vgs: m1Of(r).sizing!.vgs };
+    });
+    // The gate is one V_GS below the source at 1.4 V.
+    expect(plain.gate).toBeCloseTo(1.4 - plain.vgs, 12);
+    for (const at of others) {
+      expect(at.gate).toBeCloseTo(plain.gate, 12);
+      expect(relErr(at.W, plain.W)).toBeLessThan(1e-12);
+      expect(at.vgs).toBeCloseTo(-plain.vgs, 12);
+    }
+  });
+});
+
+describe('the nodes of a block, joined to the nodes of the sheet around it', () => {
+  /** An n-channel current sink from its port o to ground. */
+  const sink: FileSheet = {
+    formatVersion: 3,
+    title: 'a current sink',
+    params: [{ name: 'I', owner: 'spec', value: 1e-5, unit: 'A' }],
+    ports: ['o', 'bias'],
+    transistors: [{ ...wired('M1', 'n', 'o bias gnd gnd'), L: 1e-6, id: 'I', gm_id: 10 }],
+    provides: ['M1.id'],
+  };
+  /** An n-channel transistor and the sink take the current of a p-channel transistor on `out`. */
+  const around = (ports: Record<string, string | null>): FileSheet => ({
+    formatVersion: 3,
+    title: 'a sheet around the sink',
+    ports: ['vdd', 'ga', 'gp', 'gk'],
+    imposed: { vdd: 1.8, out: 0.9, ga: 'find', gp: 'find', gk: 'find' },
+    transistors: [
+      { ...wired('Ma', 'n', 'out ga gnd gnd'), L: 1e-6, id: 1e-5, gm_id: 10 },
+      { ...wired('Mp', 'p', 'out gp vdd vdd'), L: 1e-6, gm_id: 10, id: 'Ma.id + k.M1.id' },
+    ],
+    blocks: [{ name: 'k', ref: 'sink', ports, params: { I: 1e-5 } }],
+    sheets: [{ name: 'sink', sheet: sink }],
   });
 
-  it('closes the same device on an N-style table and on one whose vsb axis is signed too', () => {
-    expect(runSheet(pcasc(1, 'VDD - V_b'), t, on(t)).nodes!.disputes).toEqual([]);
-    // A vsb axis holding negative values follows the vgs one: vsb = sp*(VDD - V_b) = -0.4 V, and
-    // V(vdd) - V(b) = -vsb.
-    const allSigned = negateAxis(signedMirrorDemo(t), 'vsb');
-    const r = runSheet(pcasc(-1, 'sp*(VDD - V_b)'), t, on(allSigned));
-    expect(r.nodes!.disputes).toEqual([]);
+  it('balance the currents of a node through a port, also with the transistor of the block', () => {
+    const r = runSheet(linesOfFile(around({ o: 'out', bias: 'gk' })), t);
+    const out = r.nodes!.balance.find((b) => b.wire === 'out')!;
+    expect(out.branches.map((b) => b.terminal)).toEqual(['Ma.d', 'Mp.d', 'k.M1.d']);
+    expect(out.residual).toBeCloseTo(0, 18);
+    expect(wiring(r)).toEqual([]);
+    expect(r.nodes!.state).toBe('checked-clean');
+    expect(r.nodes!.levels.gk.level).toBeCloseTo(sizesOf(r).get('k.M1')!.vgs, 12);
+    // The block has no wiring check of its own, because the one of the sheet covers it.
+    expect(r.blocks!.find((b) => b.name === 'k')!.nodes).toBeUndefined();
   });
 
-  it('reports the miss when the body voltage disagrees with the imposed nodes', () => {
-    // vsb stated 0.1 V short of VDD - V_b: one loop misses by 0.1 V.
-    const r = runSheet(pcasc(-1, 'VDD - V_b - 0.1'), t, on(signedMirrorDemo(t)));
-    expect(r.nodes!.closureError).toBeCloseTo(0.1, 9);
+  it('leave the voltage of a port to set, where the block leaves it open', () => {
+    const file = around({ o: 'out', bias: null });
+    const { gk: _, ...imposed } = file.imposed!;
+    const ports = file.ports!.filter((p) => p !== 'gk');
+    const r = runSheet(linesOfFile({ ...file, ports, imposed }), t);
+    expect(r.warnings.map((w) => w.message)).toContain(
+      'V(bias) of k is left to set. Give it a value.',
+    );
   });
 });
 
 /** A child that wires its own n current sink: drain on its port o, gate on its port bias, source
  *  and body on its port sx. */
-const sink: SheetDoc = {
+const sink: SheetDoc = olderForm({
   ...leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
     ['I', 10e-6],
     ['vd', 0.9],
@@ -184,49 +205,50 @@ const sink: SheetDoc = {
   formatVersion: 2,
   nodes: { d: 'o', g: 'bias', s: 'sx', b: 'sx' },
   ports: ['o', 'bias', 'sx'],
-};
+});
 /** A parent: an n device and a p device carrying twice its current on `out`, and the sink child
  *  carrying the n device's current on `out` too, joined through its ports. */
 const withSink = (
   ports: Record<string, string | null> | undefined,
   extra: Partial<SheetBlock> = {},
-): SheetDoc => ({
-  title: 'parent',
-  polarity: 'n',
-  formatVersion: 2,
-  params: [vparam('VDD', 1.8), vparam('V_out', 0.9)],
-  blocks: [
-    block(
-      'a',
-      leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-        ['I', 10e-6],
-        ['vd', 0.9],
-      ]),
-      { vd: 'V_out' },
-      { d: 'out', g: 'ga', s: 'gnd', b: 'gnd' },
-    ),
-    block(
-      'p',
-      leaf('p', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-        ['I', 20e-6],
-        ['vd', 0.9],
-      ]),
-      { I: '2*a__id', vd: 'VDD - V_out' },
-      { d: 'out', g: 'gp', s: 'vdd', b: 'vdd' },
-    ),
-    {
-      name: 'k',
-      doc: sink,
-      params: { I: 'a__id', vd: 'V_out' },
-      ...(ports ? { ports } : {}),
-      ...extra,
-    },
-  ],
-  levels: { vdd: 'VDD' },
-  ports: ['gp'],
-  equations: [],
-  checks: [],
-});
+): SheetDoc =>
+  olderForm({
+    title: 'parent',
+    polarity: 'n',
+    formatVersion: 2,
+    params: [vparam('VDD', 1.8), vparam('V_out', 0.9)],
+    blocks: [
+      block(
+        'a',
+        leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
+          ['I', 10e-6],
+          ['vd', 0.9],
+        ]),
+        { vd: 'V_out' },
+        { d: 'out', g: 'ga', s: 'gnd', b: 'gnd' },
+      ),
+      block(
+        'p',
+        leaf('p', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
+          ['I', 20e-6],
+          ['vd', 0.9],
+        ]),
+        { I: '2*a__id', vd: 'VDD - V_out' },
+        { d: 'out', g: 'gp', s: 'vdd', b: 'vdd' },
+      ),
+      {
+        name: 'k',
+        doc: sink,
+        params: { I: 'a__id', vd: 'V_out' },
+        ...(ports ? { ports } : {}),
+        ...extra,
+      },
+    ],
+    levels: { vdd: 'VDD' },
+    ports: ['gp'],
+    equations: [],
+    checks: [],
+  });
 
 describe("a child that connects itself joins its parent's walk through its ports", () => {
   it("balances the parent's node through the port map and reads the child's device", () => {
@@ -282,7 +304,7 @@ describe("a child that connects itself joins its parent's walk through its ports
     // overrides vx with V_out2, and gives the p stage the load's current. Two statements hold out2
     // at one level — one loop, an identity once the override is read — and out2's currents
     // balance: the load sets the current, and the p stage, carrying ld2__id, returns it.
-    const load: SheetDoc = {
+    const load: SheetDoc = olderForm({
       title: 'Stage-2 current-source load',
       polarity: 'n',
       formatVersion: 2,
@@ -299,8 +321,8 @@ describe("a child that connects itself joins its parent's walk through its ports
       equations: [],
       checks: [],
       provides: ['id', 'gds', 'vdsat'],
-    };
-    const amp: SheetDoc = {
+    });
+    const amp: SheetDoc = olderForm({
       title: 'two-stage output',
       polarity: 'n',
       formatVersion: 2,
@@ -326,7 +348,7 @@ describe("a child that connects itself joins its parent's walk through its ports
       ports: ['g2', 'vb2'],
       equations: [],
       checks: [],
-    };
+    });
     const refs = buildSheetRefIndex([{ path: 'multistage/stage2-current-source-load', doc: load }]);
     const r = runSheet(amp, t, undefined, refs);
     expect(r.warnings.filter((w) => w.severity === 'error')).toEqual([]);
@@ -344,30 +366,32 @@ describe("a child that connects itself joins its parent's walk through its ports
     // Children p, q, r each hold their port o — at 0, 1 and 2 — and the parent maps every o onto x.
     // Three anchors on x, keyed by the sheet that states each: x is held at p's 0 (the first key);
     // the chords read 0 - 0 + 1 and 0 - 0 + 2.
-    const child = (level: string): SheetDoc => ({
-      title: 'held port',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [],
-      equations: [],
-      checks: [],
-      levels: { o: level },
-      ports: ['o'],
-    });
+    const child = (level: string): SheetDoc =>
+      olderForm({
+        title: 'held port',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [],
+        equations: [],
+        checks: [],
+        levels: { o: level },
+        ports: ['o'],
+      });
     const kids: SheetBlock[] = [
       { name: 'p', doc: child('0'), ports: { o: 'x' } },
       { name: 'q', doc: child('1'), ports: { o: 'x' } },
       { name: 'r', doc: child('2'), ports: { o: 'x' } },
     ];
-    const order = (blocks: SheetBlock[]): SheetDoc => ({
-      title: 'three',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [],
-      blocks,
-      equations: [],
-      checks: [],
-    });
+    const order = (blocks: SheetBlock[]): SheetDoc =>
+      olderForm({
+        title: 'three',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [],
+        blocks,
+        equations: [],
+        checks: [],
+      });
     const verdicts = [
       [0, 1, 2],
       [0, 2, 1],
@@ -386,68 +410,65 @@ describe("a child that connects itself joins its parent's walk through its ports
 });
 
 describe('components', () => {
-  /** Held a at 1 V; a voltage element puts b 0.25 V above it; b optionally held as well. */
-  const vdoc = (bHeld?: string): SheetDoc => ({
-    title: 'V',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [],
-    elements: [{ name: 'Vb', kind: 'V', between: ['b', 'a'], value: 0.25 }],
-    levels: { a: '1', ...(bHeld ? { b: bHeld } : {}) },
-    equations: [],
-    checks: [],
+  const file = (over: Partial<FileSheet>): FileSheet => ({
+    formatVersion: 3,
+    title: 'a transistor with components',
+    ...over,
   });
+  const E = (name: string, kind: FileElement['kind'], a: string, b: string, value: number) => ({
+    name,
+    kind,
+    between: [a, b] as [string, string],
+    value,
+  });
+
+  /** A transistor of 10 µA whose drain is 0.25 V above the imposed node a. */
+  const lifted = (imposed: Record<string, number> = {}): SheetResult =>
+    runSheet(
+      linesOfFile(
+        file({
+          ports: ['a', 'g'],
+          imposed: { a: 1, g: 'find', ...imposed },
+          elements: [E('Vb', 'V', 'b', 'a', 0.25)],
+          transistors: [{ ...wired('M1', 'n', 'b g gnd gnd'), L: 5e-7, id: 1e-5, gm_id: 10 }],
+        }),
+      ),
+      t,
+    );
 
   it('reads a voltage source as a relation: V(from) - V(to) = value', () => {
-    const r = evaluateSheet(vdoc());
-    expect(r.nodes!.levels.b).toEqual({ level: 1.25, seed: false, via: ['Vb'] });
-    // b held at 1.3 V: the source says V(a) - V(b) = -0.25, and the nodes say 1 - 1.3 = -0.3.
-    const off = evaluateSheet(vdoc('1.3'));
-    expect(off.nodes!.disputes[0].chords).toEqual([
-      { relation: 'Vb', residual: expect.closeTo(-0.05, 12) },
-    ]);
+    expect(lifted().nodes!.levels.b).toEqual({ level: 1.25, seed: false, via: ['Vb'] });
+    // With a voltage on b too, one of the three statements has to go.
+    const off = lifted({ b: 1.3 });
+    expect(off.verdict?.verdict).toBe('undetermined');
+    expect(off.warnings.map((w) => w.message)).toContain(
+      'One of V(b), value of Vb and V(a) is one too many, because the others already give it. Remove V(b), or another one of them.',
+    );
   });
 
-  /** A diode on bias_d fed — or not — by an ideal source from the held supply: the shape a
-   *  programmed reference current is drawn in. */
-  const reference = (drawn: boolean): SheetDoc => ({
-    title: 'reference',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [vparam('VDD', 1.8), param('I_tail', 20e-6, { unit: 'A', class: 'independent' })],
-    blocks: [
-      block(
-        'bias',
-        leaf('n', { L: '1e-6', id: 'I', gm_id: '10', diode: true }, [['I', 20e-6]]),
-        { I: 'I_tail' },
-        { d: 'bias_d', g: 'bias_d', s: 'gnd', b: 'gnd' },
-      ),
-    ],
-    ...(drawn
-      ? {
-          elements: [
-            {
-              name: 'Iref',
-              kind: 'I' as const,
-              between: ['vdd', 'bias_d'] as [string, string],
-              value: 'I_tail',
-            },
-          ],
-        }
-      : {}),
-    levels: { vdd: 'VDD' },
-    equations: [],
-    checks: [],
+  it('reports what a voltage source supplies at its node, and never raises it', () => {
+    const r = lifted();
+    expect(r.nodes!.balance.find((b) => b.wire === 'b')).toMatchObject({
+      imposed: true,
+      residual: -1e-5,
+    });
+    expect(wiring(r)).toEqual([]);
   });
 
   it('counts a current source by its direction: from `from` to `to` inside it, so the diode balances', () => {
-    // On bias_d: the diode's drain draws I_tail, the element delivers I_tail: zero. On vdd the
-    // element takes I_tail out of the held supply — a rail, reported and not raised.
-    const r = runSheet(reference(true), t);
-    const d = r.nodes!.balance.find((b) => b.wire === 'bias_d')!;
+    // The diode takes 20 µA from d, and the source brings it there from the supply.
+    const reference = file({
+      ports: ['vdd'],
+      imposed: { vdd: 1.8 },
+      elements: [E('Iref', 'I', 'vdd', 'd', 2e-5)],
+      transistors: [{ ...wired('M1', 'n', 'd d gnd gnd'), L: 1e-6, gm_id: 10 }],
+    });
+    const r = runSheet(linesOfFile(reference), t);
+    expect(m1Of(r).sizing!.id).toBeCloseTo(2e-5, 18);
+    const d = r.nodes!.balance.find((b) => b.wire === 'd')!;
     expect(d.branches).toEqual([
       { terminal: 'Iref', current: 20e-6 },
-      { terminal: 'bias.d', current: -idOf(r, ['bias']) },
+      { terminal: 'M1.d', current: -m1Of(r).sizing!.id },
     ]);
     expect(d.residual).toBeCloseTo(0, 18);
     expect(r.nodes!.balance.find((b) => b.wire === 'vdd')).toMatchObject({
@@ -457,290 +478,116 @@ describe('components', () => {
     expect(wiring(r)).toEqual([]);
   });
 
-  it("reports the programmed current as missing when nothing draws it: one terminal's residual is its whole current", () => {
-    const r = runSheet(reference(false), t);
-    const d = r.nodes!.balance.find((b) => b.wire === 'bias_d')!;
-    expect(d.residual).toBeCloseTo(-idOf(r, ['bias']), 18);
-    expect(
-      wiring(r).some((w) => w.message.startsWith('the currents at node bias_d do not balance')),
-    ).toBe(true);
-  });
+  /** A common-source stage of 20 µA with a resistor of 45 kΩ from the supply, and a capacitor. */
+  const stage = (over: Partial<FileSheet> = {}): FileSheet =>
+    file({
+      ports: ['vdd', 'g'],
+      imposed: { vdd: 1.8, g: 'find' },
+      elements: [E('RL', 'R', 'vdd', 'out', 45e3), E('Cl', 'C', 'out', 'gnd', 1e-12)],
+      transistors: [{ ...wired('M1', 'n', 'out g gnd gnd'), L: 1e-6, id: 2e-5, gm_id: 10 }],
+      ...over,
+    });
 
-  /** A common-source stage: its input a port, its drain on out, a resistor load from the held
-   *  supply. */
-  const csStage = (R: string, out: 'derived' | 'floating'): SheetDoc => ({
-    title: 'cs',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      vparam('VDD', 1.8),
-      vparam('V_out', 0.9),
-      vparam('V_in', 0.7),
-      param('R', 1, { class: 'independent' }),
-    ],
-    blocks: [
-      block(
-        'm',
-        leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-          ['I', 20e-6],
-          ['vd', 0.9],
-        ]),
-        { vd: 'V_out' },
-        out === 'derived'
-          ? { d: 'out', g: 'in', s: 'gnd', b: 'gnd' }
-          : { d: 'out', g: 'in', s: 'sx', b: 'sx' },
-      ),
-    ],
-    elements: [
-      { name: 'RL', kind: 'R', between: ['vdd', 'out'], value: R },
-      { name: 'Cl', kind: 'C', between: ['out', 'gnd'], value: 1e-12 },
-    ],
-    levels: { vdd: 'VDD' },
-    ports: out === 'floating' ? ['in', 'sx'] : ['in'],
-    equations: [],
-    checks: [],
-  });
-
-  it("counts a resistor through its ends' voltages, and a capacitor as nothing at DC", () => {
-    // out sits at V_out = 0.9 V (the device's vds over ground), so RL carries (1.8 - 0.9)/R into
-    // out. With R = 0.9/I the device's drain current is exactly what the resistor delivers.
-    const base = runSheet(csStage('45000', 'derived'), t);
-    const I = idOf(base, ['m']);
-    const r = runSheet(csStage(String(0.9 / I), 'derived'), t);
+  it('gives a node behind a resistor the voltage that its current sets, and a capacitor no current', () => {
+    const r = runSheet(linesOfFile(stage()), t);
+    // 20 µA over 45 kΩ is 0.9 V below the supply.
+    expect(r.nodes!.levels.out.level).toBeCloseTo(1.8 - 45e3 * 2e-5, 9);
     const out = r.nodes!.balance.find((b) => b.wire === 'out')!;
-    expect(out.branches.map((b) => b.terminal)).toEqual(['RL', 'm.d']);
+    expect(out.branches.map((b) => b.terminal)).toEqual(['M1.d', 'RL']);
     expect(out.residual).toBeCloseTo(0, 15);
     expect(wiring(r)).toEqual([]);
   });
 
-  it('gives a node behind a resistor the voltage that the current of the balance sets', () => {
-    // The device's source on a port: only the resistor joins out to an imposed wire. It carries the
-    // current of the device, so out is one drop below the supply.
-    const r = runSheet(csStage('45000', 'floating'), t);
-    expect(r.nodes!.levels.out.level).toBeCloseTo(1.8 - 45000 * idOf(r, ['m']), 12);
-    expect(r.nodes!.balance.find((b) => b.wire === 'out')!.residual).toBeCloseTo(0, 18);
+  it('asks for the voltage behind two resistors, where nothing gives it', () => {
+    const elements = [E('RL', 'R', 'up', 'out', 45e3), E('RM', 'R', 'up', 'out', 45e3)];
+    const r = runSheet(
+      linesOfFile(stage({ ports: ['up', 'g'], imposed: { g: 'find' }, elements })),
+      t,
+    );
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.warnings.map((w) => w.message)).toContain('V(up) is left to set. Give it a value.');
   });
 
   it.each([
-    { on: 'inr', node: 'mir', half: '(1 - mir_err)/2' },
-    { on: 'in', node: 'out', half: '(1 + mir_err)/2' },
-  ])(
-    'sizes $on after the drop of a resistor in series with its drain, also where its vds leaves the drop out',
-    ({ on, node, half }) => {
-      const ota = resolvedSheet(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
-      const withRs = (ohms: number, states: boolean): SheetResult =>
-        runSheet(
-          {
-            ...ota,
-            blocks: ota.blocks?.map((b) =>
-              b.name === on
-                ? {
-                    ...b,
-                    nodes: { ...(b.nodes as DeviceNodes), d: 'x' },
-                    params: {
-                      ...b.params,
-                      ...(states && { vds_i: `${b.params?.vds_i} - ${ohms}*tail__id*${half}` }),
-                    },
-                  }
-                : b,
-            ),
-            elements: [{ name: 'Rs', kind: 'R', between: [node, 'x'], value: ohms }],
-          },
-          libraryTable,
-        );
-      for (const ohms of [1e3, 1e4]) {
-        const [left, stated] = [withRs(ohms, false), withRs(ohms, true)];
-        const { mir_err, V_tail } = stated.values;
-        expect(relErr(left.values.V_tail, V_tail)).toBeLessThan(1e-9);
-        expect(Math.abs((left.values.mir_err as number) - (mir_err as number))).toBeLessThan(1e-9);
-        expect(relErr(idOf(left, [on]), idOf(stated, [on]))).toBeLessThan(1e-9);
-        expect(left.verdict?.verdict).toBe(stated.verdict?.verdict);
-        expect(wiring(stated)).toEqual([]);
-        // The drop is about 10 mV per kilohm, and the wiring closes within 10 mV.
-        expect(wiring(left).map((w) => /component (\w+)/.exec(w.message)?.[1])).toEqual(
-          ohms > 1e3 ? ['Rs'] : [],
-        );
-      }
-    },
-  );
-
-  it('gives a resistor at the drain of the tail its current, where the sheet puts both of its ends at V_tail', () => {
-    const ota = resolvedSheet(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
-    const withRs: SheetDoc = {
-      ...ota,
-      blocks: ota.blocks?.map((b) =>
-        b.name === 'tail' ? { ...b, nodes: { ...(b.nodes as DeviceNodes), d: 'x' } } : b,
-      ),
-      elements: [{ name: 'Rs', kind: 'R', between: ['tail', 'x'], value: 1e3 }],
-    };
-    const [without, off] = [ota, withRs].map((doc) => runSheet(doc, libraryTable));
-    // The typed voltages leave out the drop, so the sizes are the ones with no resistor.
-    const widths = (r: SheetResult) => r.blocks?.map((b) => b.sizing?.W);
-    expect(widths(off)).toEqual(widths(without));
-    expect(off.verdict?.verdict).toBe(without.verdict?.verdict);
-    const atX = off.nodes!.balance.find((b) => b.wire === 'x')!;
-    expect(atX.branches).toEqual([
-      { terminal: 'Rs', current: idOf(off, ['tail']) },
-      { terminal: 'tail.d', current: -idOf(off, ['tail']) },
-    ]);
-    // The tail carries 19 µA, which is 19 mV over 1 kΩ.
-    expect(idOf(off, ['tail'])).toBeCloseTo(19e-6, 8);
-    expect(wiring(without)).toEqual([]);
-    expect(wiring(off).map((w) => w.message)).toEqual([
-      expect.stringContaining('Component Rs puts node tail 19\u00a0mV above node x.'),
-    ]);
+    { on: 'M1', node: 'x' },
+    { on: 'M2', node: 'out' },
+  ])('sizes $on after the drop of a resistor in series with its drain', ({ on, node }) => {
+    const { transistors } = ota();
+    const behind = (ohms: number): SheetResult =>
+      runSheet(
+        linesOfFile(
+          ota({
+            transistors: transistors!.map((m) => (m.name === on ? { ...m, d: 'y' } : m)),
+            elements: [E('Rs', 'R', node, 'y', ohms)],
+          }),
+        ),
+        t,
+        undefined,
+        undefined,
+        { settings },
+      );
+    for (const ohms of [1e3, 1e4]) {
+      const r = behind(ohms);
+      const { id, bias } = sizesOf(r).get(on)!;
+      const { levels } = r.nodes!;
+      expect(r.verdict?.verdict).toBe('feasible');
+      expect(levels[node].level - levels.y.level).toBeCloseTo(ohms * id, 9);
+      expect(bias!.vds).toBeCloseTo(levels.y.level - levels.tail.level, 9);
+      expect(wiring(r)).toEqual([]);
+    }
   });
 
-  it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
-    // Two resistors to one more port share the current, and no imposed wire reaches the port.
-    const doc = csStage('45000', 'floating');
+  it('gives a resistor at the drain of the tail its current', () => {
+    const { transistors } = ota();
     const r = runSheet(
-      {
-        ...doc,
-        ports: [...doc.ports!, 'up'],
-        elements: ['RL', 'RM'].map((name) => ({
-          name,
-          kind: 'R',
-          between: ['up', 'out'],
-          value: 45000,
-        })),
-      },
+      linesOfFile(
+        ota({
+          transistors: transistors!.map((m) => (m.name === 'M5' ? { ...m, d: 'y' } : m)),
+          elements: [E('Rs', 'R', 'tail', 'y', 1e3)],
+        }),
+      ),
       t,
     );
-    expect(r.nodes!.balance.find((b) => b.wire === 'out')).toBeUndefined();
-    expect(r.nodes!.notes).toContain(
-      'Node out is not balanced: resistor RM has an end with no trusted voltage, so its current is unknown.',
-    );
-  });
-
-  it('reports what a voltage source supplies at its node, and never raises it', () => {
-    // A device's drain on a wire a voltage element sets above ground: the element takes the current.
-    const doc: SheetDoc = {
-      title: 'vsrc',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [vparam('V_in', 0.7)],
-      blocks: [
-        block(
-          'm',
-          leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-            ['I', 20e-6],
-            ['vd', 0.9],
-          ]),
-          { vd: '0.9' },
-          { d: 'o', g: 'in', s: 'gnd', b: 'gnd' },
-        ),
-      ],
-      elements: [{ name: 'Vo', kind: 'V', between: ['o', 'gnd'], value: 0.9 }],
-      ports: ['in'],
-      equations: [],
-      checks: [],
-    };
-    const r = runSheet(doc, t);
-    expect(r.nodes!.balance.find((b) => b.wire === 'o')).toMatchObject({ imposed: true });
+    const y = r.nodes!.balance.find((b) => b.wire === 'y')!;
+    expect(y.branches.map((b) => b.terminal)).toEqual(['M5.d', 'Rs']);
+    // The tail carries 20 µA, which is 20 mV over 1 kΩ.
+    expect(y.branches[1].current).toBeCloseTo(2e-5, 10);
+    expect(r.nodes!.levels.tail.level - r.nodes!.levels.y.level).toBeCloseTo(0.02, 7);
     expect(wiring(r)).toEqual([]);
   });
 });
 
 describe('the current balance at imposed nodes and lone terminals', () => {
-  /** One drawn input device on a tail device that carries twice its current. */
-  const half = (levels: Record<string, string>): SheetDoc => ({
-    title: 'half',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      vparam('V_cm', 0.9),
-      vparam('V_o', 1.3),
-      param('vgs_cm', 0.5, { solveFor: 'm__vgs', min: 0.2, max: 1.5 }),
-    ],
-    blocks: [
-      block(
-        'm',
-        leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd', vsb: 'vs' }, [
-          ['I', 10e-6],
-          ['vd', 0.6],
-          ['vs', 0.4],
-        ]),
-        { vd: 'V_o - V_cm + vgs_cm', vs: 'V_cm - vgs_cm' },
-        { d: 'o1', g: 'i', s: 't', b: 'gnd' },
-      ),
-      block(
-        'tail',
-        leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-          ['I', 20e-6],
-          ['vd', 0.4],
-        ]),
-        { I: '2*m__id', vd: 'V_cm - vgs_cm' },
-        { d: 't', g: 'vb', s: 'gnd', b: 'gnd' },
-      ),
-    ],
-    levels: { i: 'V_cm', o1: 'V_o', ...levels },
-    ports: ['vb'],
-    equations: [],
-    checks: [],
-  });
+  /** One half of a pair at 10 µA on a tail transistor of 20 µA, with a source on the node between them. */
+  const half = runSheet(
+    linesOfFile({
+      formatVersion: 3,
+      title: 'one half of a pair',
+      ports: ['i', 'o', 'vb'],
+      imposed: { i: 0.9, o: 1.3, t: 0.35, vb: 'find' },
+      transistors: [
+        { ...wired('M1', 'n', 'o i t gnd'), L: 1e-6, id: 1e-5 },
+        { ...wired('M2', 'n', 't vb gnd gnd'), L: 1e-6, id: 2e-5, gm_id: 10 },
+      ],
+    }),
+    t,
+  );
 
-  it('keeps the balance at an imposed node: holding the tail does not hide the half the tail delivers', () => {
-    // At t: m returns I, tail draws 2I; the source holding t supplies 2I - I = I.
-    const free = runSheet(half({}), t);
-    const level = free.nodes!.levels.t.level;
-    const r = runSheet(half({ t: String(level) }), t);
-    expect(idOf(r, ['m'])).toBeCloseTo(1e-5, 15);
-    expect(r.nodes!.balance.find((b) => b.wire === 't')).toMatchObject({ imposed: true });
-    const raised = wiring(r).find((w) => w.message.startsWith('node t has an imposed voltage'))!;
-    // Currents read with an SI prefix: I = 10 µA.
+  it('keeps the balance at an imposed node: a voltage on the tail does not hide the missing half', () => {
+    // At t, M1 brings 10 µA and M2 takes 20 µA, so the source on t supplies the other 10 µA.
+    expect(half.nodes!.balance.find((b) => b.wire === 't')).toMatchObject({ imposed: true });
+    const raised = wiring(half).find((w) => w.message.startsWith('node t has an imposed voltage'))!;
     expect(raised.message).toContain(
-      'an ideal source supplies 10\u00a0µA (m.s 10\u00a0µA, tail.d −20\u00a0µA;',
+      'an ideal source supplies 10\u00a0µA (M1.s 10\u00a0µA, M2.d −20\u00a0µA;',
     );
-    expect(r.nodes!.state).toBe('checked-with-findings');
+    expect(half.nodes!.state).toBe('checked-with-findings');
   });
 
   it('raises nothing at a rail, where every current flows the same way', () => {
-    const r = runSheet(half({}), t);
-    expect(r.nodes!.balance.find((b) => b.wire === 'gnd')).toMatchObject({ imposed: true });
-    expect(wiring(r).some((w) => w.message.startsWith('node gnd has an imposed voltage'))).toBe(
+    expect(half.nodes!.balance.find((b) => b.wire === 'gnd')).toMatchObject({ imposed: true });
+    expect(wiring(half).some((w) => w.message.startsWith('node gnd has an imposed voltage'))).toBe(
       false,
     );
-  });
-
-  it('balances a node one source terminal sits on: its whole current has nowhere to go', () => {
-    // One drawn input device, body on its own source, no tail device: t carries m's current alone.
-    const lone: SheetDoc = {
-      title: 'lone',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [
-        vparam('V_cm', 0.9),
-        vparam('V_o', 1.3),
-        param('vgs_cm', 0.5, { solveFor: 'm__vgs', min: 0.2, max: 1.5 }),
-      ],
-      blocks: [
-        block(
-          'm',
-          leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd' }, [
-            ['I', 10e-6],
-            ['vd', 0.6],
-          ]),
-          { vd: 'V_o - V_cm + vgs_cm' },
-          { d: 'o1', g: 'i', s: 't', b: 't' },
-        ),
-      ],
-      levels: { i: 'V_cm', o1: 'V_o' },
-      equations: [],
-      checks: [],
-    };
-    const r = runSheet(lone, t);
-    expect(r.nodes!.balance.find((b) => b.wire === 't')!.residual).toBeCloseTo(idOf(r, ['m']), 18);
-    expect(
-      wiring(r).some((w) => w.message.startsWith('the currents at node t do not balance')),
-    ).toBe(true);
-    // No statement can repair it, so the verdict rests on it.
-    expect(r.verdict?.verdict).toBe('undetermined');
-    const [sheetItem] = r.items!;
-    expect(sheetItem).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'netlist', names: ['t'] } },
-    });
   });
 
   it('names a transistor that is not sized, whose current the nodes pass on to the others', () => {
@@ -780,41 +627,42 @@ describe('the current balance at imposed nodes and lone terminals', () => {
 });
 
 describe("the ideal bias is held on its device's gate node only", () => {
-  const casc = (levels: Record<string, string>, nodes: DeviceNodes): SheetDoc => ({
-    title: 'casc',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      vparam('VDD', 1.8),
-      vparam('V_out', 1.2),
-      param('V_a', 0.5, { unit: 'V', hold: 'V_a + casc__vgs', min: 0.2, max: 1 }),
-    ],
-    blocks: [
-      block(
-        'in',
-        leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd' }, [
-          ['I', 20e-6],
-          ['vd', 0.5],
-        ]),
-        { vd: 'V_a' },
-        { d: 'x', g: 'vin', s: 'gnd', b: 'gnd' },
-      ),
-      block(
-        'casc',
-        leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd', vsb: 'vs' }, [
-          ['I', 20e-6],
-          ['vd', 0.7],
-          ['vs', 0.5],
-        ]),
-        { vd: 'V_out - V_a', vs: 'V_a' },
-        nodes,
-      ),
-    ],
-    levels,
-    ports: ['out', 'vin', 'vbn'],
-    equations: [],
-    checks: [],
-  });
+  const casc = (levels: Record<string, string>, nodes: DeviceNodes): SheetDoc =>
+    olderForm({
+      title: 'casc',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        vparam('VDD', 1.8),
+        vparam('V_out', 1.2),
+        param('V_a', 0.5, { unit: 'V', hold: 'V_a + casc__vgs', min: 0.2, max: 1 }),
+      ],
+      blocks: [
+        block(
+          'in',
+          leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd' }, [
+            ['I', 20e-6],
+            ['vd', 0.5],
+          ]),
+          { vd: 'V_a' },
+          { d: 'x', g: 'vin', s: 'gnd', b: 'gnd' },
+        ),
+        block(
+          'casc',
+          leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd', vsb: 'vs' }, [
+            ['I', 20e-6],
+            ['vd', 0.7],
+            ['vs', 0.5],
+          ]),
+          { vd: 'V_out - V_a', vs: 'V_a' },
+          nodes,
+        ),
+      ],
+      levels,
+      ports: ['out', 'vin', 'vbn'],
+      equations: [],
+      checks: [],
+    });
   const refused = (d: SheetDoc): string[] =>
     validateSheet(d)
       .filter((w) => w.severity === 'error' && w.message.includes('may hold only'))
@@ -835,34 +683,35 @@ describe("the ideal bias is held on its device's gate node only", () => {
   it("admits it on every placement's gate node of a device placed twice", () => {
     // A pair placed twice on a tail node V_s that a hold re-solves under the gates: both gate wires
     // may be held at V_s + in__vgs; the tail wire may not.
-    const pairDoc = (levels: Record<string, string>): SheetDoc => ({
-      title: 'pair',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [
-        vparam('V_o', 1.3),
-        param('V_s', 0.4, { unit: 'V', hold: 'V_s + in__vgs', min: 0.1, max: 0.9 }),
-      ],
-      blocks: [
-        block(
-          'in',
-          leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd', vsb: 'vs' }, [
-            ['I', 10e-6],
-            ['vd', 0.9],
-            ['vs', 0.4],
-          ]),
-          { vd: 'V_o - V_s', vs: 'V_s' },
-          [
-            { d: 'o1', g: 'vinp', s: 't', b: 'gnd' },
-            { d: 'o2', g: 'vinn', s: 't', b: 'gnd' },
-          ],
-        ),
-      ],
-      levels: { o1: 'V_o', o2: 'V_o', ...levels },
-      ports: ['t'],
-      equations: [],
-      checks: [],
-    });
+    const pairDoc = (levels: Record<string, string>): SheetDoc =>
+      olderForm({
+        title: 'pair',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [
+          vparam('V_o', 1.3),
+          param('V_s', 0.4, { unit: 'V', hold: 'V_s + in__vgs', min: 0.1, max: 0.9 }),
+        ],
+        blocks: [
+          block(
+            'in',
+            leaf('n', { L: '1e-6', id: 'I', gm_id: '12', vds: 'vd', vsb: 'vs' }, [
+              ['I', 10e-6],
+              ['vd', 0.9],
+              ['vs', 0.4],
+            ]),
+            { vd: 'V_o - V_s', vs: 'V_s' },
+            [
+              { d: 'o1', g: 'vinp', s: 't', b: 'gnd' },
+              { d: 'o2', g: 'vinn', s: 't', b: 'gnd' },
+            ],
+          ),
+        ],
+        levels: { o1: 'V_o', o2: 'V_o', ...levels },
+        ports: ['t'],
+        equations: [],
+        checks: [],
+      });
     expect(refused(pairDoc({ vinp: 'V_s + in__vgs', vinn: 'V_s + in__vgs' }))).toEqual([]);
     const r = runSheet(pairDoc({ vinp: 'V_s + in__vgs', vinn: 'V_s + in__vgs' }), t);
     expect(r.nodes!.placements).toEqual([{ device: 'in', shared: true }]);
@@ -873,7 +722,7 @@ describe("the ideal bias is held on its device's gate node only", () => {
   });
 
   it('admits nothing for a hold that balances currents', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'bal',
       polarity: 'n',
       formatVersion: 2,
@@ -890,68 +739,69 @@ describe("the ideal bias is held on its device's gate node only", () => {
       ],
       equations: [],
       checks: [],
-    };
+    });
     expect(levelEligibility(doc, '', 'I_bias - p__id').kind).toBe('refused');
   });
 });
 
 describe('a transistor with its drain and its source on one node', () => {
-  const ota = withParams(librarySheet('otas/five-transistor-ota.json'), { vos_target: 0.03 });
-  /** The OTA with a transistor of 10 µm by 1 µm from its output, at 0.9 V, to its tail node. */
-  const withCapacitor = (
-    givens: Partial<SheetGivens> = { region: 'none' },
-    simplifications?: SheetDoc['simplifications'],
-  ): SheetDoc => ({
-    ...structuredClone(ota),
-    ...(simplifications ? { simplifications } : {}),
-    blocks: [
-      ...structuredClone(ota.blocks!),
-      {
-        name: 'mc',
-        doc: {
-          title: 'Capacitor',
-          polarity: 'n',
-          params: [vparam('V_c', 0)],
-          givens: { L: '1e-6', W: '10e-6', vgs: 'V_c', vds: '0', ...givens },
-          equations: [],
-          checks: [],
-          provides: ['cgg', 'id'],
-        },
-        params: { V_c: 'V_out_dc - V_tail' },
-        nodes: { d: 'tail', g: 'out', s: 'tail', b: 'gnd' },
-      },
-    ],
-  });
-  const run = (doc: SheetDoc) => runSheet(doc, ekvTable(), undefined, REFS);
-  const bare = run(ota);
+  /** The OTA with a transistor of 10 µm by 1 µm from its output to its tail node. */
+  const withCapacitor = (states: object = { region: 'none' }, over: Partial<FileSheet> = {}) => {
+    const mc = { ...wired('Mc', 'n', 'tail out tail gnd'), L: 1e-6, W: 1e-5, ...states };
+    const transistors = [...ota().transistors!, mc] as FileTransistor[];
+    return linesOfFile(ota({ transistors, ...over }));
+  };
+  const run = (sheet: LinedSheet) => runSheet(sheet, ekvTable());
+  const bare = run(linesOfFile(ota()));
 
   it('is a capacitor with no current, and leaves the bias of the circuit as it is', () => {
     const r = run(withCapacitor());
-    expect(r.verdict?.verdict).toBe(bare.verdict?.verdict);
+    expect(bare.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('feasible');
     for (const [name, v] of Object.entries(bare.values))
       expect([name, r.values[name]]).toEqual([name, v]);
-    expect(r.values.mc__id).toBe(0);
+    expect(r.values.Mc__id).toBe(0);
     // The table gives the capacitance at V_DS = 0, and the width scales it.
-    const V_tail = r.values.V_tail;
-    const at = lookup(ekvTable(), { l: 1e-6, vgs: 0.9 - V_tail, vds: 0, vsb: V_tail }, ['cgg']);
-    expect(r.values.mc__cgg).toBeCloseTo((at.values.cgg * 10e-6) / ekvTable().meta.W!, 24);
-    expect(r.items!.filter((i) => i.path[0] === 'mc' && i.status === 'failed')).toEqual([]);
+    const [out, tail] = ['out', 'tail'].map((n) => r.nodes!.levels[n].level);
+    const at = lookup(ekvTable(), { l: 1e-6, vgs: out - tail, vds: 0, vsb: tail }, ['cgg']);
+    expect(r.values.Mc__cgg).toBeCloseTo((at.values.cgg * 10e-6) / ekvTable().meta.W!, 24);
+    expect(r.items!.filter((i) => i.path[0] === 'Mc' && i.status === 'failed')).toEqual([]);
   });
 
   it('is the same capacitor where a simplification reads each other transistor at its V_GS', () => {
-    const { blocks } = run(withCapacitor({ region: 'none' }, ['no-channel-length-modulation']));
-    const read = (name: string) => blocks!.find((b) => b.name === name)!.simplification!.read;
+    const { blocks, ...sheet } = withParams(librarySheet('otas/five-transistor-ota.json'), {
+      vos_target: 0.03,
+    });
+    const doc = olderForm({
+      ...sheet,
+      simplifications: ['no-channel-length-modulation'],
+      blocks: [
+        ...blocks!,
+        {
+          name: 'mc',
+          doc: {
+            title: 'Capacitor',
+            polarity: 'n',
+            params: [vparam('V_c', 0)],
+            givens: { L: '1e-6', W: '10e-6', vgs: 'V_c', vds: '0', region: 'none' },
+            equations: [],
+            checks: [],
+          },
+          params: { V_c: 'V_out_dc - V_tail' },
+          nodes: { d: 'tail', g: 'out', s: 'tail', b: 'gnd' },
+        },
+      ],
+    } satisfies SheetDoc);
+    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    const read = (name: string) => r.blocks!.find((b) => b.name === name)!.simplification!.read;
     expect(read('tail')).toMatchObject({ vds: 'own-gate' });
     expect(read('mc')).toBeNull();
   });
 
   it('is refused where it requires a region, or states no width', () => {
     const shorted = 'has its drain and its source on node tail, which shorts it.';
-    for (const givens of [
-      {},
-      { region: 'none', W: undefined, id: '1e-6' },
-    ] as Partial<SheetGivens>[]) {
-      const r = run(withCapacitor(givens));
+    for (const states of [{}, { region: 'none', W: undefined, id: 1e-6 }]) {
+      const r = run(withCapacitor(states));
       expect(r.verdict?.verdict).toBe('undetermined');
       const item = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
       expect(describeItem(item, [], { list: r.items }).lines.join(' ')).toContain(shorted);
@@ -960,51 +810,29 @@ describe('a transistor with its drain and its source on one node', () => {
 });
 
 describe('a node only gates touch', () => {
-  it('is a warning: nothing on the sheet sets its voltage', () => {
-    const doc: SheetDoc = {
-      title: 'nobias',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [vparam('V_o', 0.9)],
-      blocks: [
-        block(
-          'a',
-          leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-            ['I', 10e-6],
-            ['vd', 0.9],
-          ]),
-          { vd: 'V_o' },
-          { d: 'o1', g: 'vb', s: 'gnd', b: 'gnd' },
-        ),
-        block(
-          'b',
-          leaf('n', { L: '1e-6', W: 'w', vgs: 'vg', vds: 'vd' }, [
-            ['w', 1e-6],
-            ['vg', 0.6],
-            ['vd', 0.9],
-          ]),
-          { w: 'a__W', vg: 'a__vgs', vd: 'V_o' },
-          { d: 'o2', g: 'vb', s: 'gnd', b: 'gnd' },
-        ),
+  it('has a voltage that is left to set', () => {
+    const file: FileSheet = {
+      formatVersion: 3,
+      title: 'two transistors without a bias',
+      ports: ['o1', 'o2'],
+      imposed: { o1: 0.9, o2: 0.9 },
+      transistors: [
+        { ...wired('M1', 'n', 'o1 vb gnd gnd'), L: 1e-6, id: 1e-5, gm_id: 10 },
+        { ...wired('M2', 'n', 'o2 vb gnd gnd'), L: 1e-6, W: 'M1.W' },
       ],
-      levels: { o1: 'V_o', o2: 'V_o' },
-      equations: [],
-      checks: [],
     };
-    expect(nodesProblems(linesOf(doc)).map((w) => `${w.severity}: ${w.message}`)).toContain(
-      'warning: Only gates connect to node vb, so nothing sets its voltage. Impose a voltage on it, ' +
-        'make it a port, or connect the device that drives it.',
-    );
-    expect(
-      nodesProblems(linesOf({ ...doc, ports: ['vb'] })).some((w) =>
-        w.message.includes('Only gates connect'),
-      ),
-    ).toBe(false);
+    const said = (over: Partial<FileSheet>): string[] =>
+      runSheet(linesOfFile({ ...file, ...over }), t).warnings.map((w) => w.message);
+    const vb = 'V(vb) is left to set. Give it a value.';
+    expect(said({})).toEqual([vb]);
+    // What drives the gates is outside this sheet, and the tool finds its voltage.
+    const driven = { ports: ['o1', 'o2', 'vb'], imposed: { ...file.imposed, vb: 'find' } };
+    expect(said(driven)).toEqual([]);
   });
 });
 
 describe('the format a document is refused in', () => {
-  const v3 = {
+  const v3 = olderForm({
     title: 'future',
     polarity: 'n',
     formatVersion: 3,
@@ -1013,7 +841,7 @@ describe('the format a document is refused in', () => {
     checks: [],
     givens: { L: '1e-6', id: '1e-5', gm_id: '10', vds: '0.6', diode: true },
     wires3: { x: 1 },
-  } as unknown as SheetDoc;
+  }) as unknown as SheetDoc;
 
   it('is opened with that reason and not evaluated, with no other finding', () => {
     const r = runSheet(v3, t);
@@ -1025,14 +853,14 @@ describe('the format a document is refused in', () => {
   });
 
   it('stops a composed child in that format at its block', () => {
-    const parent: SheetDoc = {
+    const parent: SheetDoc = olderForm({
       title: 'p',
       polarity: 'n',
       params: [],
       equations: [],
       checks: [],
       blocks: [{ name: 'f', doc: v3 }],
-    };
+    });
     const r = evaluateSheet(parent, t);
     expect(
       r.warnings.some((w) =>
@@ -1042,58 +870,38 @@ describe('the format a document is refused in', () => {
   });
 });
 
-describe('a point with no answer is not walked', () => {
-  // One device with its drain on an imposed wire. Moved past the table's drain axis (1.8 V), the
-  // device is read at the axis end, a point that is not the one asked about: no answer, so the
-  // walk does not read it. An end whose setting does not evaluate has no run at all.
-  const doc: SheetDoc = {
+describe('the wiring check of a point with no answer', () => {
+  // One transistor with its drain on an imposed node, which one end takes past the table's 1.8 V.
+  const file = (gm_id: number): FileSheet => ({
+    formatVersion: 3,
     title: 'off the table',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [param('I', 1e-5), vparam('V_out', 0.9), vparam('V_far', 2.5)],
-    givens: { L: '1e-6', id: 'I', gm_id: '10', vds: 'V_out' },
-    nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-    levels: { out: 'V_out' },
-    ports: ['in'],
-    equations: [],
-    checks: [],
-    operatingRange: [
-      { name: 'far', set: { V_out: 'V_far' } },
-      { name: 'unset', set: { V_out: 'V_far/0' } },
+    params: [
+      {
+        name: 'V_out',
+        owner: 'spec',
+        value: 0.9,
+        unit: 'V',
+        operatingRange: { min: 0.9, max: 2.5 },
+      },
     ],
-  };
+    ports: ['out', 'in'],
+    imposed: { out: 'V_out', in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 1e-6, id: 1e-5, gm_id }],
+  });
 
-  it('reports a range end with no answer as not evaluated, with no wiring finding', () => {
-    const r = runSheet(doc, t);
+  it('is not there at a range end with no answer, and is at the other one', () => {
+    const r = runSheet(linesOfFile(file(10)), t);
     expect(r.nodes?.state).toBe('checked-clean');
-    const [far, unset] = r.rangeEnds!;
-    for (const e of [far, unset]) {
-      expect(e.verdict?.verdict).toBe('undetermined');
-      expect(e.nodes).toMatchObject({ state: 'not-evaluated', notes: [NO_ANSWER_NOTE] });
-      expect(wiring(e)).toEqual([]);
-    }
+    const [low, high] = r.rangeEnds!;
+    expect(low.nodes?.state).toBe('checked-clean');
+    expect(high.verdict?.verdict).toBe('undetermined');
+    expect(high.nodes).toMatchObject({ state: 'not-evaluated', notes: [NO_ANSWER_NOTE] });
+    expect(wiring(high)).toEqual([]);
   });
 
-  it('walks a sized design asked about elsewhere only where its run completed', () => {
-    const base = evaluateSheet(doc, t);
-    const far = withParams(heldDocument({ ...doc, operatingRange: [] }, base).doc, {
-      V_out: 2.5,
-    });
-    const asHeld = evaluateSheet(far, t, undefined, { cornerCheck: true });
-    expect(asHeld.nodes?.state).toBe('not-evaluated');
-    expect(wiring(asHeld)).toEqual([]);
-    expect(asHeld.nodes?.levels).toEqual({});
-    // Read as a sized run, a device read beyond its table is not sized either, so it is not
-    // walked: the point is undetermined whichever way it is asked.
-    const asSized = evaluateSheet(far, t);
-    expect(asSized.verdict?.verdict).toBe('undetermined');
-    expect(asSized.nodes?.state).toBe('not-evaluated');
-    expect(wiring(asSized)).toEqual([]);
-  });
-
-  it('reports a sized run that did not stand as not evaluated', () => {
-    const r = evaluateSheet({ ...doc, givens: { ...doc.givens!, gm_id: '1e3' } }, t);
-    expect(r.warnings.some((w) => w.severity === 'error')).toBe(true);
+  it('is not there for a design that is not sized', () => {
+    const r = evaluateSheet(linesOfFile(file(1e3)), t);
+    expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.nodes?.state).toBe('not-evaluated');
     expect(wiring(r)).toEqual([]);
   });
@@ -1111,7 +919,7 @@ describe('the loader: restore, save, reload', () => {
   type Loader = (v: unknown, depth?: number, lost?: string[]) => SheetDoc | undefined;
   // The loader the app and a script share.
   const loader = async (): Promise<Loader> => sanitizeSheet;
-  const stored = {
+  const stored = olderForm({
     title: 'x',
     polarity: 'n',
     formatVersion: 2,
@@ -1142,7 +950,7 @@ describe('the loader: restore, save, reload', () => {
     ],
     equations: [],
     checks: [],
-  };
+  });
 
   it('keeps every format-2 key and the selector marker through restore, save and reload', async () => {
     const sanitize = await loader();
@@ -1159,7 +967,7 @@ describe('the loader: restore, save, reload', () => {
 
   it("keeps an earlier block's gate wiring as stored, so validation names the migration it needs", async () => {
     const sanitize = await loader();
-    const earlier = {
+    const earlier = olderForm({
       title: 'e',
       polarity: 'n',
       params: [],
@@ -1172,7 +980,7 @@ describe('the loader: restore, save, reload', () => {
           wiring: { gate: 'V_g', source: '0' },
         },
       ],
-    };
+    });
     // Nothing is lost on the way through — with a loss collector (an import) or without (a restore).
     const lost: string[] = [];
     const imported = sanitize(JSON.parse(JSON.stringify(earlier)), 0, lost);
@@ -1252,7 +1060,7 @@ describe('edges the tests above leave open', () => {
   it('admits no ideal bias for a hold that balances currents, though it reads a gate-source voltage', () => {
     // A current balance (it reads p__id) that also mentions p__vgs: still a balance, so it holds no
     // wire, and as a level it crosses a device.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'bal',
       polarity: 'n',
       formatVersion: 2,
@@ -1271,12 +1079,12 @@ describe('edges the tests above leave open', () => {
       ],
       equations: [],
       checks: [],
-    };
+    });
     expect(levelEligibility(doc, '', 'I_bias - p__id*(1 + 0*p__vgs)').kind).toBe('refused');
   });
 
   it('names a stated current that is a few per cent off: the limit is 0.1 %', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'five',
       polarity: 'n',
       formatVersion: 2,
@@ -1305,7 +1113,7 @@ describe('edges the tests above leave open', () => {
       ports: ['g', 'gp'],
       equations: [],
       checks: [],
-    };
+    });
     const r = runSheet(doc, t);
     // The balance gives p the current of a, and the current that the sheet copies to p is compared.
     expect(idOf(r, ['p'])).toBe(idOf(r, ['a']));
@@ -1333,7 +1141,7 @@ describe('edges the tests above leave open', () => {
     // A parent sets its wired child's selector; the child's wiring joins the parent's walk. On a
     // table that records no direction the parent's value stands there and is held to the table;
     // on an N-style table the table's +1 is read, whatever the parent sets.
-    const child: SheetDoc = {
+    const child: SheetDoc = olderForm({
       title: 'child',
       polarity: 'n',
       formatVersion: 2,
@@ -1353,16 +1161,17 @@ describe('edges the tests above leave open', () => {
       ports: ['o', 'g'],
       equations: [],
       checks: [],
-    };
-    const parent = (sel: string): SheetDoc => ({
-      title: 'parent',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [{ name: 'c', doc: child, params: { p_sign: sel }, ports: { o: null, g: null } }],
     });
+    const parent = (sel: string): SheetDoc =>
+      olderForm({
+        title: 'parent',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [],
+        equations: [],
+        checks: [],
+        blocks: [{ name: 'c', doc: child, params: { p_sign: sel }, ports: { o: null, g: null } }],
+      });
     const refused = (d: SheetDoc, table = t): boolean =>
       evaluateSheet(d, table).warnings.some((w) =>
         w.message.includes('"p_sign" is an axis-sign selector'),
@@ -1374,7 +1183,7 @@ describe('edges the tests above leave open', () => {
 
   it('does not raise a group that reaches a port as floating', () => {
     // Drain and gate on ports, source and body on x: nothing held, but the ports connect outside.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'ported',
       polarity: 'n',
       formatVersion: 2,
@@ -1393,7 +1202,7 @@ describe('edges the tests above leave open', () => {
       ports: ['o', 'i', 'x'],
       equations: [],
       checks: [],
-    };
+    });
     const r = evaluateSheet(doc, t);
     expect(r.nodes!.floating).toEqual([['i', 'o', 'x']]);
     expect(wiring(r).some((w) => w.message.includes('float'))).toBe(false);
@@ -1402,7 +1211,7 @@ describe('edges the tests above leave open', () => {
   it('sets a selector typed against its table to the table, so its device is sized and walked', () => {
     // p_sign = -1 on an N-style table would put the p device's stated drain voltage past what the
     // table holds; the table's own direction (+1) is read instead.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'inv',
       polarity: 'n',
       formatVersion: 2,
@@ -1435,7 +1244,7 @@ describe('edges the tests above leave open', () => {
       levels: { vdd: 'VDD', in: 'V_in' },
       equations: [],
       checks: [],
-    };
+    });
     const r = evaluateSheet(doc, t);
     expect(r.values.p_sign).toBe(1);
     expect(r.nodes!.state).not.toBe('not-evaluated');
@@ -1446,16 +1255,17 @@ describe('edges the tests above leave open', () => {
 });
 
 describe('a key of format version 2 is read only in a document of format version 2', () => {
-  const doc = (extra: Partial<SheetDoc>): SheetDoc => ({
-    title: 'diode by its nodes',
-    polarity: 'n',
-    params: [param('I', 1e-5)],
-    givens: { L: '1e-6', id: 'I', gm_id: '10' },
-    nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
-    equations: [],
-    checks: [],
-    ...extra,
-  });
+  const doc = (extra: Partial<SheetDoc>): SheetDoc =>
+    olderForm({
+      title: 'diode by its nodes',
+      polarity: 'n',
+      params: [param('I', 1e-5)],
+      givens: { L: '1e-6', id: 'I', gm_id: '10' },
+      nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
+      equations: [],
+      checks: [],
+      ...extra,
+    });
 
   it('reads no wiring of a document in the earlier format: no structural diode, and no walk', () => {
     const earlier = doc({});
@@ -1479,21 +1289,22 @@ describe('a key of format version 2 is read only in a document of format version
 describe('one wiring pass, on the tree once it has settled', () => {
   // A child that wires itself, connected through its block's port map (empty: it declares no
   // ports), so its wiring joins its parent's walk — the one walk of the tree.
-  const child = (gm_id: string): SheetDoc => ({
-    title: 'cs',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [param('I', 1e-5), param('g', 10), vparam('V_d', 0.9), vparam('V_g', 0.6)],
-    givens: { L: '1e-6', id: 'I', gm_id, vds: 'V_d' },
-    nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-    levels: { out: 'V_d', in: 'V_g' },
-    equations: [],
-    checks: [],
-    provides: ['vgs', 'id', 'gm', 'W'],
-  });
+  const child = (gm_id: string): SheetDoc =>
+    olderForm({
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [param('I', 1e-5), param('g', 10), vparam('V_d', 0.9), vparam('V_g', 0.6)],
+      givens: { L: '1e-6', id: 'I', gm_id, vds: 'V_d' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { out: 'V_d', in: 'V_g' },
+      equations: [],
+      checks: [],
+      provides: ['vgs', 'id', 'gm', 'W'],
+    });
 
   it("walks a child's wiring in its parent's walk at the settled point, and not at a range end with no answer", () => {
-    const parent: SheetDoc = {
+    const parent: SheetDoc = olderForm({
       title: 'parent',
       polarity: 'n',
       formatVersion: 2,
@@ -1511,7 +1322,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
       equations: [],
       checks: [],
       operatingRange: [{ name: 'hi', set: { VD: '2.5' } }],
-    };
+    });
     expect(validateSheet(parent).filter((w) => w.severity === 'error')).toEqual([]);
     const r = evaluateSheet(parent, t);
     expect(r.nodes?.state).toMatch(/^checked-/);
@@ -1527,24 +1338,25 @@ describe('one wiring pass, on the tree once it has settled', () => {
   });
 
   it('does not walk a child at the probe a failed solve stopped on', () => {
-    const parent = (spec: number): SheetDoc => ({
-      title: 'parent',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [
-        {
-          name: 'gx',
-          value: 10,
-          min: 5,
-          max: 20,
-          designConstraint: { lhs: 'a__vgs', rhs: 'Spec' },
-        },
-        param('Spec', spec),
-      ],
-      blocks: [{ name: 'a', doc: child('g'), params: { g: 'gx' }, ports: {} }],
-      equations: [],
-      checks: [],
-    });
+    const parent = (spec: number): SheetDoc =>
+      olderForm({
+        title: 'parent',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [
+          {
+            name: 'gx',
+            value: 10,
+            min: 5,
+            max: 20,
+            designConstraint: { lhs: 'a__vgs', rhs: 'Spec' },
+          },
+          param('Spec', spec),
+        ],
+        blocks: [{ name: 'a', doc: child('g'), params: { g: 'gx' }, ports: {} }],
+        equations: [],
+        checks: [],
+      });
     const landed = runSheet(parent(0.6), t);
     expect(landed.warnings.some((w) => w.severity === 'error')).toBe(false);
     expect(landed.nodes?.state).toBe('checked-clean');
@@ -1556,7 +1368,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
   });
 
   it('does not walk a library child composed by reference when its parent finds no answer', () => {
-    const parent: SheetDoc = {
+    const parent: SheetDoc = olderForm({
       title: 'uses a 5T',
       polarity: 'n',
       formatVersion: 2,
@@ -1580,7 +1392,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
       ],
       equations: [],
       checks: [],
-    };
+    });
     expect(validateSheet(parent).filter((w) => w.severity === 'error')).toEqual([]);
     const r = runSheet(parent, libraryTable, undefined, REFS);
     expect(r.warnings.filter((w) => w.rule === 'sheet-nodes' && w.severity === 'error')).toEqual(
@@ -1595,7 +1407,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
 describe('a parent that composes a child stating wiring states its own and maps the child’s ports', () => {
   // A child's wiring is checked only as part of its parent's walk: a parent with no wiring of its
   // own, or one declaring nodes: "none", would leave the child's ports connected to nothing.
-  const child: SheetDoc = {
+  const child: SheetDoc = olderForm({
     title: 'cs',
     polarity: 'n',
     formatVersion: 2,
@@ -1607,17 +1419,18 @@ describe('a parent that composes a child stating wiring states its own and maps 
     equations: [],
     checks: [],
     provides: ['vgs'],
-  };
-  const parent = (over: Partial<SheetDoc> = {}, b: Partial<SheetBlock> = {}): SheetDoc => ({
-    title: 'parent',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [],
-    blocks: [{ name: 'a', doc: child, ...b }],
-    equations: [],
-    checks: [],
-    ...over,
   });
+  const parent = (over: Partial<SheetDoc> = {}, b: Partial<SheetBlock> = {}): SheetDoc =>
+    olderForm({
+      title: 'parent',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [],
+      blocks: [{ name: 'a', doc: child, ...b }],
+      equations: [],
+      checks: [],
+      ...over,
+    });
   /** The refusals of this rule (a child's own lints, such as a wire one terminal names, aside). */
   const refusals = (d: SheetDoc): string[] =>
     validateSheet(d)
@@ -1735,14 +1548,15 @@ describe('a child result read back from its tree is walked as the settled tree h
   };
 
   /** The same document with every solved param fixed at the value `res` landed it on. */
-  const fixedAt = (doc: SheetDoc, res: SheetResult): SheetDoc => ({
-    ...doc,
-    params: doc.params.map((p) => {
-      if (!p.designConstraint && !p.solveFor) return p;
-      const { designConstraint: _c, solveFor: _s, ...rest } = p;
-      return { ...rest, value: res.values[p.name] };
-    }),
-  });
+  const fixedAt = (doc: SheetDoc, res: SheetResult): SheetDoc =>
+    olderForm({
+      ...doc,
+      params: doc.params.map((p) => {
+        if (!p.designConstraint && !p.solveFor) return p;
+        const { designConstraint: _c, solveFor: _s, ...rest } = p;
+        return { ...rest, value: res.values[p.name] };
+      }),
+    });
 
   /** Everything a block report says, the walk's findings included. */
   const reportOf = (r: SheetResult, name: string): string =>
@@ -1752,19 +1566,20 @@ describe('a child result read back from its tree is walked as the settled tree h
     r.warnings.filter((w) => w.message.startsWith(`block "${name}"`)).map((w) => w.message);
 
   it('a composed sheet: a child the search never moves is evaluated once and walked as fresh', () => {
-    const cs = (gm_id: string): SheetDoc => ({
-      title: 'cs',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [param('I', 1e-5), param('g', 10), vparam('V_d', 0.9), vparam('V_g', 0.6)],
-      givens: { L: '1e-6', id: 'I', gm_id, vds: 'V_d' },
-      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-      levels: { out: 'V_d', in: 'V_g' },
-      equations: [],
-      checks: [],
-      provides: ['vgs', 'id', 'gm', 'W'],
-    });
-    const parent: SheetDoc = {
+    const cs = (gm_id: string): SheetDoc =>
+      olderForm({
+        title: 'cs',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [param('I', 1e-5), param('g', 10), vparam('V_d', 0.9), vparam('V_g', 0.6)],
+        givens: { L: '1e-6', id: 'I', gm_id, vds: 'V_d' },
+        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        levels: { out: 'V_d', in: 'V_g' },
+        equations: [],
+        checks: [],
+        provides: ['vgs', 'id', 'gm', 'W'],
+      });
+    const parent: SheetDoc = olderForm({
       title: 'parent',
       polarity: 'n',
       formatVersion: 2,
@@ -1784,7 +1599,7 @@ describe('a child result read back from its tree is walked as the settled tree h
       ],
       equations: [],
       checks: [],
-    };
+    });
     expect(validateSheet(parent).filter((w) => w.severity === 'error')).toEqual([]);
     const top = counted(t);
     const still = counted(t);
@@ -1825,10 +1640,10 @@ describe('a child result read back from its tree is walked as the settled tree h
       const ld2 = doc.blocks!.find((b) => b.name === 'ld2')!;
       expect(ld2.nodes).toBeUndefined();
       // The bias leg reads nothing the search moves; it is bound to a counted copy of the table.
-      const bound: SheetDoc = {
+      const bound: SheetDoc = olderForm({
         ...doc,
         blocks: doc.blocks!.map((b) => (b.name === 'bias' ? { ...b, device: 'bias' } : b)),
-      };
+      });
       const top = counted(libraryTable);
       const bias = counted(libraryTable);
       const r = evaluateSheet(bound, top.table, (id) => (id === 'bias' ? bias.table : undefined));
@@ -1854,14 +1669,16 @@ describe('a selector on a sheet that is not a circuit', () => {
   it('takes its value from the table: p_sign reads +1 on an N-style table', () => {
     const at = (v: number, table = t) =>
       runSheet(
-        notACircuit({
-          title: 'one device in no circuit',
-          polarity: 'p',
-          params: [param('p_sign', v, { unit: '1', convention: 'axis-sign' })],
-          givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: 'p_sign*0.6' },
-          equations: [],
-          checks: [],
-        }),
+        olderForm(
+          notACircuit({
+            title: 'one device in no circuit',
+            polarity: 'p',
+            params: [param('p_sign', v, { unit: '1', convention: 'axis-sign' })],
+            givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: 'p_sign*0.6' },
+            equations: [],
+            checks: [],
+          }),
+        ),
         table,
       );
     const selectorErrors = (r: SheetResult) =>
@@ -1891,7 +1708,7 @@ describe("both seams count the netlist's structural findings in the wiring verdi
         ['I', 1e-5],
         ['vd', 0.9],
       ]);
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'two gates on one node',
       polarity: 'n',
       formatVersion: 2,
@@ -1914,7 +1731,7 @@ describe("both seams count the netlist's structural findings in the wiring verdi
       levels: { o1: 'VO', o2: 'VO' },
       equations: [],
       checks: [],
-    };
+    });
     expect(validateSheet(doc).map((w) => w.message)).toEqual([
       expect.stringMatching(/^Only gates connect to node g, so nothing sets its voltage/),
     ]);
@@ -1932,7 +1749,7 @@ describe("both seams count the netlist's structural findings in the wiring verdi
 describe('an ideal bias on the node a child that connects itself names through its port map', () => {
   // The cascode wires itself and is connected through its ports; the parent holds the node under
   // its gate, so the gate's wire may be held at the hold expression — the wire the port map names.
-  const casc: SheetDoc = {
+  const casc: SheetDoc = olderForm({
     title: 'casc',
     polarity: 'n',
     formatVersion: 2,
@@ -1943,28 +1760,29 @@ describe('an ideal bias on the node a child that connects itself names through i
     equations: [],
     checks: [],
     provides: ['vgs', 'id'],
-  };
-  const parent = (levels: Record<string, string>): SheetDoc => ({
-    title: 'p',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      vparam('V_out', 1.2),
-      { name: 'V_x', value: 0.3, min: 0.1, max: 0.8, unit: 'V', hold: 'V_x + c__vgs' },
-    ],
-    blocks: [
-      {
-        name: 'c',
-        doc: casc,
-        params: { V_d: 'V_out', V_s: 'V_x' },
-        ports: { d: 'out', g: 'vcasc', s: 'x' },
-      },
-    ],
-    levels,
-    ports: ['x'],
-    equations: [],
-    checks: [],
   });
+  const parent = (levels: Record<string, string>): SheetDoc =>
+    olderForm({
+      title: 'p',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        vparam('V_out', 1.2),
+        { name: 'V_x', value: 0.3, min: 0.1, max: 0.8, unit: 'V', hold: 'V_x + c__vgs' },
+      ],
+      blocks: [
+        {
+          name: 'c',
+          doc: casc,
+          params: { V_d: 'V_out', V_s: 'V_x' },
+          ports: { d: 'out', g: 'vcasc', s: 'x' },
+        },
+      ],
+      levels,
+      ports: ['x'],
+      equations: [],
+      checks: [],
+    });
 
   it('admits the voltage on that node', () => {
     expect(validateSheet(parent({ out: 'V_out', vcasc: 'V_x + c__vgs' }))).toEqual([]);
@@ -1983,7 +1801,7 @@ describe('an ideal bias on the node a child that connects itself names through i
 
 describe('the corners and the wiring check read one classification', () => {
   // A drain bias the design assumes: the sizing stands, and the claim cannot be made.
-  const assumedDrain: SheetDoc = {
+  const assumedDrain: SheetDoc = olderForm({
     title: 'assumed drain',
     polarity: 'n',
     formatVersion: 2,
@@ -1993,7 +1811,7 @@ describe('the corners and the wiring check read one classification', () => {
     ports: ['in', 'out'],
     equations: [],
     checks: [],
-  };
+  });
   const tt = { corner: 'tt', temp: 27 };
   const ss = { corner: 'ss', temp: 27 };
   const [device] = groupDevices([
@@ -2028,7 +1846,54 @@ describe('the corners and the wiring check read one classification', () => {
   });
 });
 
-describe('the range a solved node voltage is searched in is the circuit’s own where the wiring reads one', () => {
+it('a node voltage that the engine finds follows its gate down at a range end', () => {
+  // Node s hangs one gate-source voltage below node a, and node a hangs one below the gate.
+  const swept = generateDemoDevice({
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 1.8, step: 0.05 },
+  });
+  const r = runSheet(
+    chain('Vg', {
+      params: [{ name: 'Vg', owner: 'spec', value: 1.6, operatingRange: { min: 1.4 } }],
+      imposed: { vdd: 1.8, vb: 0.55 },
+    }),
+    swept,
+  );
+  expect(r.verdict?.verdict).toBe('feasible');
+  const a = r.nodes!.levels.a.level!;
+  const s = r.nodes!.levels.s.level!;
+  const [low] = r.rangeEnds!;
+  expect(low.verdict?.verdict).toBe('compliant');
+  // A gate that is 0.2 V lower takes node a down by less than 0.2 V, and node s by less again.
+  const downA = a - low.solved['V(a)'];
+  const downS = s - low.solved['V(s)'];
+  expect(downA).toBeGreaterThan(0.1);
+  expect(downA).toBeLessThan(0.2);
+  expect(downS).toBeGreaterThan(0.1);
+  expect(downS).toBeLessThan(downA);
+  // Each node is searched between the ground and the supply, at the range end too.
+  for (const ranges of [r.ranges, low.ranges])
+    expect(ranges?.map((x) => [x.param, x.from, x.range])).toEqual([
+      ['V(a)', 'wiring', [0, 1.8]],
+      ['V(s)', 'wiring', [0, 1.8]],
+    ]);
+  // A supply that goes up at a range end widens the range of each node there.
+  const supply = runSheet(
+    chain(1.6, {
+      params: [{ name: 'Vdd', owner: 'spec', value: 1.8, operatingRange: { max: 2 } }],
+      imposed: { vdd: 'Vdd', vb: 0.55 },
+    }),
+    swept,
+  );
+  const high = supply.rangeEnds!.find((e) => e.name === 'Vdd=hi')!;
+  expect(high.verdict?.verdict).toBe('compliant');
+  expect(high.ranges?.map((x) => x.range)).toEqual([
+    [0, 2],
+    [0, 2],
+  ]);
+});
+
+describe('in an older sheet, the range a solved node voltage is searched in is the circuit’s own where the wiring reads one', () => {
   // A follower on a sink: `m` sits between the supply and the node `x`, its gate on the imposed wire
   // `g`; `sink` sits between `x` and ground. `V_x` is solved so that the gate sits at `VG`. The
   // wiring puts `x` between ground (below, through the sink) and the supply (above, through `m`),
@@ -2043,60 +1908,61 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   const follower = (
     range: [number, number],
     o: { VG?: number; load?: boolean; ends?: SheetDoc['operatingRange'] } = {},
-  ): SheetDoc => ({
-    title: 'a follower on a sink',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      vparam('VDD', 1.8),
-      vparam('VG', o.VG ?? 1.2),
-      param('I', 10e-6, { unit: 'A', class: 'independent' }),
-      param('V_x', 0.5, {
-        unit: 'V',
-        min: range[0],
-        max: range[1],
-        designConstraint: { lhs: 'V_x + m__vgs', rhs: 'VG' },
-      }),
-    ],
-    equations: [],
-    checks: [],
-    levels: { vdd: 'VDD', g: 'VG' },
-    ports: ['b'],
-    blocks: [
-      ...(o.load
-        ? [
-            block(
-              'ld',
-              leaf('p', { L: '0.5e-6', id: 'Id', gm_id: '10', diode: true }, [['Id', 1e-5]]),
-              { Id: 'I' },
-              { d: 'y', g: 'y', s: 'vdd', b: 'vdd' },
-            ),
-          ]
-        : []),
-      block(
-        'm',
-        leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', vsb: 'vs' }, [
-          ['Id', 1e-5],
-          ['vd', 1],
-          ['vs', 0.5],
-        ]),
-        { Id: 'I', vd: o.load ? 'VDD - abs(ld__vgs) - V_x' : 'VDD - V_x', vs: 'V_x' },
-        { d: o.load ? 'y' : 'vdd', g: 'g', s: 'x', b: 'gnd' },
-      ),
-      block(
-        'sink',
-        // These tests are about where the node is found, which may be too low for the sink to stay
-        // in saturation.
-        leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', region: 'none' }, [
-          ['Id', 1e-5],
-          ['vd', 0.5],
-        ]),
-        { Id: 'I', vd: 'V_x' },
-        { d: 'x', g: 'b', s: 'gnd', b: 'gnd' },
-      ),
-    ],
-    ...(o.ends ? { operatingRange: o.ends } : {}),
-  });
+  ): SheetDoc =>
+    olderForm({
+      title: 'a follower on a sink',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        vparam('VDD', 1.8),
+        vparam('VG', o.VG ?? 1.2),
+        param('I', 10e-6, { unit: 'A', class: 'independent' }),
+        param('V_x', 0.5, {
+          unit: 'V',
+          min: range[0],
+          max: range[1],
+          designConstraint: { lhs: 'V_x + m__vgs', rhs: 'VG' },
+        }),
+      ],
+      equations: [],
+      checks: [],
+      levels: { vdd: 'VDD', g: 'VG' },
+      ports: ['b'],
+      blocks: [
+        ...(o.load
+          ? [
+              block(
+                'ld',
+                leaf('p', { L: '0.5e-6', id: 'Id', gm_id: '10', diode: true }, [['Id', 1e-5]]),
+                { Id: 'I' },
+                { d: 'y', g: 'y', s: 'vdd', b: 'vdd' },
+              ),
+            ]
+          : []),
+        block(
+          'm',
+          leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', vsb: 'vs' }, [
+            ['Id', 1e-5],
+            ['vd', 1],
+            ['vs', 0.5],
+          ]),
+          { Id: 'I', vd: o.load ? 'VDD - abs(ld__vgs) - V_x' : 'VDD - V_x', vs: 'V_x' },
+          { d: o.load ? 'y' : 'vdd', g: 'g', s: 'x', b: 'gnd' },
+        ),
+        block(
+          'sink',
+          // These tests are about where the node is found, which may be too low for the sink to stay
+          // in saturation.
+          leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', region: 'none' }, [
+            ['Id', 1e-5],
+            ['vd', 0.5],
+          ]),
+          { Id: 'I', vd: 'V_x' },
+          { d: 'x', g: 'b', s: 'gnd', b: 'gnd' },
+        ),
+      ],
+      ...(o.ends ? { operatingRange: o.ends } : {}),
+    });
   const notes = (r: { warnings: SheetResult['warnings'] }, loc = 'V_x'): string[] =>
     r.warnings.filter((w) => w.rule === 'sheet-range' && w.location === loc).map((w) => w.message);
   const errors = (r: SheetResult): string[] =>
@@ -2184,14 +2050,14 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       p.name === 'V_x' ? { ...p, designConstraint: { lhs: 'V_x*V_x', rhs: '4' } } : p,
     );
     const inside = runSheet(
-      {
+      olderForm({
         title: 'a parent',
         formatVersion: 2,
         params: [],
         equations: [],
         checks: [],
         blocks: [{ name: 'f', doc: child, params: {}, ports: { b: null } }],
-      },
+      }),
       tw,
     );
     expect(inside.items?.find((i) => i.name === 'V_x')).toMatchObject({
@@ -2416,7 +2282,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
           ['vs', 0.2],
         ],
       );
-    const stacked: SheetDoc = {
+    const stacked: SheetDoc = olderForm({
       title: 'two stacked followers',
       polarity: 'n',
       formatVersion: 2,
@@ -2453,7 +2319,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         block('sink', nl(false), { Id: 'I', vd: 'V_l' }, { d: 'l', g: 'b', s: 'gnd', b: 'gnd' }),
       ],
       operatingRange: [{ name: 'low', set: { VG: '0.75', VG2: '0.9' } }],
-    };
+    });
     const r = runSheet(stacked, tw);
     expect(r.values.V_l).toBeGreaterThan(0.5);
     const [low] = r.rangeEnds!;
@@ -2484,7 +2350,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // diode's gate sits at vbn. At the design point `vbn` reads a device's quantity and places
     // nothing; in a corner check it is held at the hold's value, which bounds `w` above.
     const nleaf = (g: SheetGivens, ps: [string, number][]) => leaf('n', g, ps);
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'a node under a diode from an ideal bias',
       polarity: 'n',
       formatVersion: 2,
@@ -2543,7 +2409,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         ),
       ],
       operatingRange: [{ name: 'same', set: { VDD: '1.8' } }],
-    };
+    });
     const r = runSheet(doc, tw);
     expect(r.ranges?.find((x) => x.param === 'V_w')?.from).toBe('author');
     const end = r.rangeEnds![0];

@@ -6,7 +6,6 @@ import { sheet, REFS } from './library.fixtures';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { resolveSheetRefs } from './resolve';
-import type { SheetDoc } from './types';
 
 describe('typedAxisReads', () => {
   it('follows a typed length through block entries and a resolved reference', () => {
@@ -82,22 +81,20 @@ describe('typedAxisReads', () => {
     ]);
   });
 
-  it('reads the sheet’s own givens, and skips a solved param', () => {
-    const doc: SheetDoc = {
-      title: 'one device',
-      params: [
-        { name: 'Lx', value: 5e-7, unit: 'm' },
-        { name: 'VD', value: 0.6, unit: 'V' },
-        { name: 'VS', value: 0.2, unit: 'V', min: 0, max: 1, solveFor: 'gm' },
-      ],
-      givens: { L: 'Lx', gm_id: '12', id: '10u', vds: ' VD ', vsb: 'VS' },
-      equations: [],
-      checks: [],
-    };
-    expect(typedAxisReads(doc)).toEqual([
-      { param: 'Lx', path: [], axis: 'l' },
-      { param: 'VD', path: [], axis: 'vds' },
-    ]);
+  it('skips a value that the tool finds', () => {
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: 5e-7, gm_id: 12, id: 1e-5, vds: 'VD', vsb: 'VS' },
+        {
+          params: [
+            { name: 'VD', owner: 'spec', value: 0.6, unit: 'V' },
+            { name: 'VS', owner: 'choice', value: 'find', unit: 'V', range: { min: 0, max: 1 } },
+          ],
+          required: { 'M1.gmb': 2e-5 },
+        },
+      ),
+    );
+    expect(typedAxisReads(doc)).toEqual([{ param: 'VD', path: ['M1'], axis: 'vds' }]);
   });
 });
 

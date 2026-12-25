@@ -2,7 +2,9 @@ import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
 import { runSheet, withParams, type SheetDoc } from '../sheet';
-import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
+import { readSheet, type FileCheck } from '../sheet/file';
+import { linesOfFile, oneTransistor, sought } from '../sheet/file/file.fixtures';
+import type { LinedSheet } from '../sheet/lines';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
@@ -170,29 +172,27 @@ group('the held-point counts', () => {
   });
 });
 
-/** y = 2x + 1 solved to T; the floor x ≥ 1.6 holds at T = 5 and fails at the lo end, T = 3. */
-const ranged = (floor = 1.6): SheetDoc => ({
-  title: 'ranged',
-  polarity: 'n',
-  params: [
-    { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-    { name: 'T', value: 5, unit: 'V' },
-    { name: 'T_lo', value: 3 },
-    { name: 'T_hi', value: 7 },
-    { name: 'x_floor', value: floor },
-  ],
-  equations: [{ name: 'y', expr: '2*x + 1' }],
-  checks: [{ id: 'floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-  operatingRange: [
-    { name: 'lo', set: { T: 'T_lo' } },
-    { name: 'hi', set: { T: 'T_hi' } },
-  ],
-});
-/** The same sheet with T = 0.5, which y = 2x + 1 cannot reach over the bracket. */
-const unreachable = (): SheetDoc => ({
-  ...ranged(),
-  params: ranged().params.map((p) => (p.name === 'T' ? { name: 'T', value: 0.5 } : p)),
-});
+/** y = 2x + 1 gives T, for T from 3 to 7. The floor x ≥ 1.6 holds at T = 5 and fails at T = 3. */
+const ranged = ({
+  T = 5,
+  floor = 1.6,
+  y = '2*x + 1',
+  check = {} as Partial<FileCheck>,
+} = {}): LinedSheet =>
+  readSheet({
+    formatVersion: 3,
+    title: 'ranged',
+    params: [
+      sought('x', 0, 10),
+      { name: 'T', owner: 'spec', value: T, unit: 'V', operatingRange: { min: 3, max: 7 } },
+      { name: 'x_floor', owner: 'spec', value: floor },
+    ],
+    equations: [{ name: 'y', expr: y }],
+    required: { y: 'T' },
+    checks: [{ id: 'floor', kind: 'critical', lhs: 'x', op: '>=', rhs: 'x_floor', ...check }],
+  }).lines!;
+/** The same sheet with a relation that no x in the range meets at T = 0.5, which a search finds out. */
+const unreachable = (): LinedSheet => ranged({ T: 0.5, y: 'x^3 + 2*x + 1' });
 
 group('one point', () => {
   const [sized, held] = runConditions(ranged(), device, [tt, ss], noDevices, undefined, tt);
@@ -238,11 +238,11 @@ group('one point', () => {
 
   it('reads a range end in two sentences: what it sets, then the sized design there', () => {
     expect(text(held, 1)).toEqual([
-      'At ss\u00a0·\u00a0125\u00a0°C, range end lo sets T to 3\u00a0V.',
+      'At ss\u00a0·\u00a0125\u00a0°C, range end T=lo sets T to 3\u00a0V.',
       'The sized design is non-compliant there, because floor fails.',
     ]);
     expect(text(held, 2)).toEqual([
-      'At ss\u00a0·\u00a0125\u00a0°C, range end hi sets T to 7\u00a0V.',
+      'At ss\u00a0·\u00a0125\u00a0°C, range end T=hi sets T to 7\u00a0V.',
       'The sized design is compliant there.',
     ]);
   });
@@ -250,7 +250,7 @@ group('one point', () => {
   it('reads a range end the engine did not calculate in one sentence, with its own reason', () => {
     const base = runCondition(unreachable(), device, tt, noDevices);
     expect(text(base, 1)).toEqual([
-      'The engine did not calculate range end lo at tt\u00a0·\u00a027\u00a0°C, because the design point is undetermined.',
+      'The engine did not calculate range end T=lo at tt\u00a0·\u00a027\u00a0°C, because the design point is undetermined.',
     ]);
   });
 
@@ -260,7 +260,7 @@ group('one point', () => {
       'The engine did not calculate the sized design at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
     ]);
     expect(text(declined, 1)).toEqual([
-      'The engine did not run range end lo at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
+      'The engine did not run range end T=lo at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
     ]);
   });
 
@@ -327,7 +327,14 @@ group('one point', () => {
 
   it('counts a run’s range ends as a fragment', () => {
     expect(endCountText(held)).toBe('non-compliant at 1 of 2 range ends');
-    const [, allOk] = runConditions(ranged(0.5), device, [tt, ss], noDevices, undefined, tt);
+    const [, allOk] = runConditions(
+      ranged({ floor: 0.5 }),
+      device,
+      [tt, ss],
+      noDevices,
+      undefined,
+      tt,
+    );
     expect(endCountText(allOk)).toBe('compliant at both range ends');
   });
 });
@@ -680,10 +687,7 @@ group('why a condition was not run', () => {
   });
 
   it('gives a sheet that does not validate the text the sheet itself shows', () => {
-    const doc: SheetDoc = {
-      ...ranged(),
-      checks: [{ id: 'floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor', tolPct: -1 }],
-    };
+    const doc = ranged({ check: { tolPct: -1 } });
     const run = runCondition(doc, device, tt, noDevices);
     const mine = issueFindings(run).flatMap((f) => f.lines);
     const sheet = runSheet(doc, valuesOf(tableAt(device, tt, undefined))).items!.find(

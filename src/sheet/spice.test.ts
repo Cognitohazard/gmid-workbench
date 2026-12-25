@@ -3,6 +3,7 @@
 // expected number is the run's own (its sizing, its values, its wiring report) — the export adds no
 // arithmetic, so the tests pin what it reads and how it names it.
 
+import { olderForm } from './lines.fixtures';
 import { describe, it, expect } from 'vitest';
 import { resolveSheetRefs, runSheet, validateSheet } from './index';
 import {
@@ -256,7 +257,7 @@ describe('the value of a capacitor', () => {
     for (const child of ['otas/five-transistor-ota', 'multistage/two-stage-miller-ota'])
       for (const CL of ['C_load', 'nxt__cgg', 'C_load + nxt__cgg']) {
         const doc = resolveSheetRefs(
-          {
+          olderForm({
             title: 'an amplifier and the stage it drives',
             formatVersion: 2,
             params: [{ name: 'C_load', value: 1e-12, unit: 'F', role: 'spec' }],
@@ -268,7 +269,7 @@ describe('the value of a capacitor', () => {
             ports: ['vinp', 'vinn'],
             equations: [],
             checks: [],
-          },
+          }),
           REFS,
         ).doc;
         expect([child, CL, errors(doc)]).toEqual([child, CL, []]);

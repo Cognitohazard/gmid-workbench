@@ -13,7 +13,7 @@ import { fixOf, lineText, standardProblems, textOf } from './describe';
 import { evaluateLines } from './eval';
 import { ota, wired } from './file/circuits.fixtures';
 import { readSheet, type FileSheet } from './file';
-import { follower } from './followers.fixtures';
+import { olderFollower } from './followers.fixtures';
 import { evaluateSheet, runSheet, withParams } from './index';
 import { heldDocument } from './lines.fixtures';
 import { REFS, sheet, shortTable } from './library.fixtures';
@@ -76,7 +76,7 @@ const NEEDED = sizeDevice({
 
 /** The follower in the earlier format and as a file, with its gate at `gate` and a length of `L`. */
 const earlier = (gate: number, L: number, t: DeviceTable): SheetResult =>
-  runSheet(withParams(follower(gate), { L_m: L }), t);
+  runSheet(withParams(olderFollower(gate), { L_m: L }), t);
 const asFile = (gate: number, L: number, t: DeviceTable): SheetResult => {
   const file = {
     formatVersion: 3,
@@ -153,7 +153,7 @@ it('a proof stays where the shift takes most of the range of a node away', () =>
 describe('a corner check', () => {
   it('has the same margin', () => {
     // The hardware of a follower that has an operating point, asked with a lower gate.
-    const at = (gate: number): SheetDoc => withParams(follower(gate), { L_m: 7e-7 });
+    const at = (gate: number): SheetDoc => withParams(olderFollower(gate), { L_m: 7e-7 });
     const base = evaluateSheet(at(0.6), kinked, undefined);
     const point = (gate: number) =>
       evaluateSheet(heldDocument(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
