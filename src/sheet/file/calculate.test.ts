@@ -22,7 +22,7 @@ import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';
 import { isImposed, verdictOf } from '../states';
-import { searchSets, treeOf } from '../structure';
+import { treeOf } from '../structure';
 import type { SheetResult } from '../types';
 import {
   apart,
@@ -71,7 +71,7 @@ describe('the searches of a circuit', () => {
     'find each voltage by itself in %s',
     (path, doc) => {
       const { graph } = treeOf(readSheet(converted(path, doc)).lines!);
-      expect(searchSets(graph).filter((set) => set.length > 1)).toEqual([]);
+      expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
     },
   );
 });
@@ -371,7 +371,7 @@ describe('an amplifier with a fixed width for each transistor', () => {
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
       expect(apart(was[n], is[n]), n).toBeLessThan(1e-3);
     const { graph } = treeOf(readSheet(file).lines!);
-    expect(searchSets(graph).map((set) => [...set].sort())).toEqual(sets);
+    expect(graph.searched.map((set) => [...set].sort())).toEqual(sets);
   });
 
   it('searches the voltage of a node with the balance of the currents there', () => {
