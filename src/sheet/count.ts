@@ -190,9 +190,8 @@ function countOf(
     const loop = reach([id], (u) => settledBy(u)?.reads);
     return !followsIn(loop, id, relations, all.points);
   };
-  const noRange = marked.filter(
-    ({ id, p }) => !hasRange(p) && !all.points.has(id) && isSearched(id),
-  );
+  // The list of the searches takes the graph of the whole circuit, so it is made at the first read.
+  let noRange: readonly StatementPlace[] | undefined;
   const isVoltage = ({ at }: LeftToSet): boolean => at.list === 'imposed' || at.list === 'required';
   const oneTerminal = toSet.some(isVoltage) ? oneTerminalNodes(all.tree.levels.values()) : [];
   const isHidden = (x: LeftToSet): boolean => oneTerminal.length > 0 && isVoltage(x);
@@ -216,7 +215,11 @@ function countOf(
       found,
       choices,
       lengths: choices ? unpicked.flatMap(({ id, at }) => (lengths.has(id) ? at.name : [])) : [],
-      noRange: noRange.map(({ p, lv }) => placeOfValue(lv, p)),
+      get noRange() {
+        return (noRange ??= marked
+          .filter(({ id, p }) => !hasRange(p) && !all.points.has(id) && isSearched(id))
+          .map(({ p, lv }) => placeOfValue(lv, p)));
+      },
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
       open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
     },
