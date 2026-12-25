@@ -19,27 +19,30 @@ import { heldTreeOf, movedWith } from './depends';
 import { structureGates } from './gate';
 import { linesOf } from './lines';
 import { searchOrder, treeOf } from './structure';
-import { heldShape } from './lines.fixtures';
+import type { FileSheet } from './file';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { heldShape, olderForm } from './lines.fixtures';
 import { blockPath, holdAsConstraint, holds, rangePoints } from './types';
 import { type SheetGivens, type SheetDoc, type SheetVar } from './types';
 import { loadLibrary, REFS, sheet, table, notACircuit } from './library.fixtures';
 import { resolveSheetRefs } from './resolve';
 
 /** A leaf that sizes one device with its drain bias taken from the param `vd`. */
-const leaf = (givens: Partial<SheetGivens> = {}, params: SheetVar[] = []): SheetDoc => ({
-  title: 'leaf',
-  polarity: 'n',
-  params: [
-    { name: 'L', value: 0.5e-6, unit: 'm' },
-    { name: 'I', value: 10e-6, unit: 'A' },
-    { name: 'vd', value: 0.6, unit: 'V' },
-    ...params,
-  ],
-  givens: { L: 'L', id: 'I', gm_id: '10', vds: 'vd', ...givens },
-  equations: [],
-  checks: [],
-  provides: ['vgs', 'id'],
-});
+const leaf = (givens: Partial<SheetGivens> = {}, params: SheetVar[] = []): SheetDoc =>
+  olderForm({
+    title: 'leaf',
+    polarity: 'n',
+    params: [
+      { name: 'L', value: 0.5e-6, unit: 'm' },
+      { name: 'I', value: 10e-6, unit: 'A' },
+      { name: 'vd', value: 0.6, unit: 'V' },
+      ...params,
+    ],
+    givens: { L: 'L', id: 'I', gm_id: '10', vds: 'vd', ...givens },
+    equations: [],
+    checks: [],
+    provides: ['vgs', 'id'],
+  });
 
 /** The leaf with its drain-bias param `vd` amended. */
 const withVd = (patch: Partial<SheetVar>): SheetDoc => {
@@ -49,40 +52,41 @@ const withVd = (patch: Partial<SheetVar>): SheetDoc => {
 };
 
 /** A grandchild leaf biased from the top-level VDD through two override hops (top → mid → leaf). */
-const overrideChain = (cls?: 'independent'): SheetDoc => ({
-  title: 'top',
-  polarity: 'n',
-  params: [{ name: 'VDD', value: 1.8, unit: 'V', ...(cls ? { class: cls } : {}) }],
-  equations: [],
-  checks: [],
-  blocks: [
-    {
-      name: 'mid',
-      doc: {
-        title: 'mid',
-        polarity: 'n',
-        params: [{ name: 'V_m', value: 1, unit: 'V' }],
-        equations: [],
-        checks: [],
-        blocks: [{ name: 'leaf', doc: leaf(), params: { vd: 'V_m - 0.2' } }],
+const overrideChain = (cls?: 'independent'): SheetDoc =>
+  olderForm({
+    title: 'top',
+    polarity: 'n',
+    params: [{ name: 'VDD', value: 1.8, unit: 'V', ...(cls ? { class: cls } : {}) }],
+    equations: [],
+    checks: [],
+    blocks: [
+      {
+        name: 'mid',
+        doc: {
+          title: 'mid',
+          polarity: 'n',
+          params: [{ name: 'V_m', value: 1, unit: 'V' }],
+          equations: [],
+          checks: [],
+          blocks: [{ name: 'leaf', doc: leaf(), params: { vd: 'V_m - 0.2' } }],
+        },
+        params: { V_m: 'VDD' },
       },
-      params: { V_m: 'VDD' },
-    },
-  ],
-});
+    ],
+  });
 
 /** The top device's drain reads `c__g__lvl`: c re-exports its child g's equation `lvl`, which is
  *  g's own voltage V_g — or, when `fed`, the top-level V_top handed down through c's param V_c. */
 const reExport = (fed = false): SheetDoc => {
-  const g: SheetDoc = {
+  const g: SheetDoc = olderForm({
     title: 'g',
     polarity: 'n',
     params: [{ name: 'V_g', value: 0.5, unit: 'V' }],
     equations: [{ name: 'lvl', expr: 'V_g + 0.1' }],
     checks: [],
     provides: ['lvl'],
-  };
-  const c: SheetDoc = {
+  });
+  const c: SheetDoc = olderForm({
     title: 'c',
     polarity: 'n',
     params: fed ? [{ name: 'V_c', value: 0.5, unit: 'V' }] : [],
@@ -90,50 +94,55 @@ const reExport = (fed = false): SheetDoc => {
     checks: [],
     blocks: [{ name: 'g', doc: g, ...(fed ? { params: { V_g: 'V_c' } } : {}) }],
     provides: ['g__lvl'],
-  };
+  });
   const top = leaf({ vds: 'c__g__lvl' }, fed ? [{ name: 'V_top', value: 0.4, unit: 'V' }] : []);
-  return { ...top, blocks: [{ name: 'c', doc: c, ...(fed ? { params: { V_c: 'V_top' } } : {}) }] };
+  return olderForm({
+    ...top,
+    blocks: [{ name: 'c', doc: c, ...(fed ? { params: { V_c: 'V_top' } } : {}) }],
+  });
 };
 
 /** A drain biased from V_c, with a range end substituting V_lo for it. */
-const rangeEndDoc = (lo: Partial<SheetVar>): SheetDoc => ({
-  ...leaf({ vds: 'V_c' }),
-  params: [
-    ...leaf().params,
-    { name: 'V_c', value: 0.6, unit: 'V', class: 'independent' },
-    { name: 'V_lo', value: 0.3, unit: 'V', ...lo },
-  ],
-  operatingRange: [{ name: 'lo', set: { V_c: 'V_lo' } }],
-});
+const rangeEndDoc = (lo: Partial<SheetVar>): SheetDoc =>
+  olderForm({
+    ...leaf({ vds: 'V_c' }),
+    params: [
+      ...leaf().params,
+      { name: 'V_c', value: 0.6, unit: 'V', class: 'independent' },
+      { name: 'V_lo', value: 0.3, unit: 'V', ...lo },
+    ],
+    operatingRange: [{ name: 'lo', set: { V_c: 'V_lo' } }],
+  });
 
 /** A pair device standing on a tail node that the engine constrains so the common mode lands on CM.
  *  */
-const constrainedTail = (tail: Partial<SheetVar> = {}): SheetDoc => ({
-  title: 't',
-  polarity: 'n',
-  params: [
-    { name: 'CM', value: 1, unit: 'V', class: 'independent' },
-    { name: 'V_out', value: 1.2, unit: 'V', class: 'assumed' },
-    {
-      name: 'V_tail',
-      value: 0.3,
-      min: 0.05,
-      max: 0.8,
-      unit: 'V',
-      designConstraint: { lhs: 'V_tail + m__vgs', rhs: 'CM' },
-      ...tail,
-    },
-  ],
-  equations: [],
-  checks: [],
-  blocks: [
-    {
-      name: 'm',
-      doc: leaf({ vsb: 'vs' }, [{ name: 'vs', value: 0, unit: 'V' }]),
-      params: { vd: 'V_out - V_tail', vs: 'V_tail' },
-    },
-  ],
-});
+const constrainedTail = (tail: Partial<SheetVar> = {}): SheetDoc =>
+  olderForm({
+    title: 't',
+    polarity: 'n',
+    params: [
+      { name: 'CM', value: 1, unit: 'V', class: 'independent' },
+      { name: 'V_out', value: 1.2, unit: 'V', class: 'assumed' },
+      {
+        name: 'V_tail',
+        value: 0.3,
+        min: 0.05,
+        max: 0.8,
+        unit: 'V',
+        designConstraint: { lhs: 'V_tail + m__vgs', rhs: 'CM' },
+        ...tail,
+      },
+    ],
+    equations: [],
+    checks: [],
+    blocks: [
+      {
+        name: 'm',
+        doc: leaf({ vsb: 'vs' }, [{ name: 'vs', value: 0, unit: 'V' }]),
+        params: { vd: 'V_out - V_tail', vs: 'V_tail' },
+      },
+    ],
+  });
 
 /** A leaf whose source node V_s the engine constrains so that V_s + vgs lands on CM_k; its drain
  *  level is stated. */
@@ -155,25 +164,27 @@ const constrainedSource = (): SheetDoc => {
 
 /** A drain V_x torn against the equation `tgt`, which reads V_up: V_x is solved, V_up decides it.
  *  */
-const tornDrain = (up: Partial<SheetVar>): SheetDoc => ({
-  ...leaf({ vds: 'V_x' }),
-  params: [
-    ...leaf().params,
-    { name: 'V_x', value: 0.5, min: 0, max: 1.2, unit: 'V', solveFor: 'tgt' },
-    { name: 'V_up', value: 0.7, unit: 'V', ...up },
-  ],
-  equations: [{ name: 'tgt', expr: 'V_up - 0.1' }],
-});
+const tornDrain = (up: Partial<SheetVar>): SheetDoc =>
+  olderForm({
+    ...leaf({ vds: 'V_x' }),
+    params: [
+      ...leaf().params,
+      { name: 'V_x', value: 0.5, min: 0, max: 1.2, unit: 'V', solveFor: 'tgt' },
+      { name: 'V_up', value: 0.7, unit: 'V', ...up },
+    ],
+    equations: [{ name: 'tgt', expr: 'V_up - 0.1' }],
+  });
 
 /** A parent embedding `child` as `k` and overriding `name` with the assumed parent voltage `V_p`. */
-const overriding = (child: SheetDoc, name: string): SheetDoc => ({
-  title: 'p',
-  polarity: 'n',
-  params: [{ name: 'V_p', value: 0.3, unit: 'V', class: 'assumed' }],
-  equations: [],
-  checks: [],
-  blocks: [{ name: 'k', doc: child, params: { [name]: 'V_p' } }],
-});
+const overriding = (child: SheetDoc, name: string): SheetDoc =>
+  olderForm({
+    title: 'p',
+    polarity: 'n',
+    params: [{ name: 'V_p', value: 0.3, unit: 'V', class: 'assumed' }],
+    equations: [],
+    checks: [],
+    blocks: [{ name: 'k', doc: child, params: { [name]: 'V_p' } }],
+  });
 
 const dcFindings = (doc: SheetDoc) =>
   validateSheet(doc).filter((w) => w.rule === 'sheet-dc-inputs' && w.severity === 'error');
@@ -200,7 +211,7 @@ const inputs = (doc: SheetDoc): Record<RootClass, string[]> => {
 
 /** The devices of a run that wait on themselves, each by the path of its block. */
 const looped = (doc: SheetDoc, on = table): string[] =>
-  (runSheet(notACircuit(doc), on).items ?? []).flatMap((i) =>
+  (runSheet(olderForm(notACircuit(doc)), on).items ?? []).flatMap((i) =>
     i.status === 'failed' && i.cause.kind === 'not-determined' && i.cause.data.why === 'loop'
       ? [i.path.join('.')]
       : [],
@@ -208,14 +219,14 @@ const looped = (doc: SheetDoc, on = table): string[] =>
 
 describe('sheet-dc-inputs — every voltage a device is biased from carries a class', () => {
   it('an unclassified voltage root is an error naming the param and the device it sizes', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 't',
       polarity: 'n',
       params: [{ name: 'V_node', value: 0.9, unit: 'V' }],
       equations: [],
       checks: [],
       blocks: [{ name: 'm', doc: leaf(), params: { vd: 'V_node - 0.1' } }],
-    };
+    });
     const errs = dcFindings(doc);
     expect(errs).toHaveLength(1);
     expect(errs[0].symbol).toBe('V_node');
@@ -226,7 +237,7 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
   it('names each device that an unclassified voltage feeds', () => {
     // V_x is the drain voltage of a and of c. The drain of b is on the gate voltage that a is sized
     // to, so V_x does not feed b.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 't',
       polarity: 'n',
       params: [{ name: 'V_x', value: 0.9, unit: 'V' }],
@@ -237,7 +248,7 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
         { name: 'b', doc: leaf(), params: { vd: 'a__vgs' } },
         { name: 'c', doc: leaf(), params: { I: 'a__id', vd: 'V_x' } },
       ],
-    };
+    });
     expect(dcFindings(doc)).toHaveLength(1);
     expect(dcFindings(doc)[0].message).toMatch(/feeds the sizing of "a", "c" but/);
   });
@@ -250,7 +261,7 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
   });
 
   it('lists independent and assumed roots by class, and raises nothing', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 't',
       polarity: 'n',
       params: [
@@ -263,7 +274,7 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
         { name: 'lo', doc: leaf(), params: { vd: 'V_out' } },
         { name: 'hi', doc: leaf(), params: { vd: 'VDD - V_out' } },
       ],
-    };
+    });
     expect(dcFindings(doc)).toEqual([]);
     const r = inputs(doc);
     expect(r.independent).toEqual(['VDD']);
@@ -272,12 +283,12 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
   });
 
   it('a voltage param that reaches no device needs no class', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       ...leaf({ vds: '0.6' }),
       // One unused, one read only by a check: neither is part of any device's bias.
       params: [...leaf().params, { name: 'V_spare', value: 1, unit: 'V' }],
       checks: [{ id: 'r', kind: 'advisory', lhs: 'vd', op: '<=', rhs: 'V_spare' }],
-    };
+    });
     expect(dcFindings(doc)).toEqual([]);
     expect(typedVoltages(doc).unclassified).toEqual([]);
     expect(inputs(doc).unclassified).not.toContain('V_spare');
@@ -294,14 +305,14 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
   });
 
   it('a root the parent does not override is the child’s own, qualified by its path', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 't',
       polarity: 'n',
       params: [],
       equations: [],
       checks: [],
       blocks: [{ name: 'k', doc: leaf() }],
-    };
+    });
     expect(dcFindings(doc).map((w) => w.symbol)).toEqual(['k.vd']);
   });
 
@@ -309,14 +320,14 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
     // The parent overrides `I` and nothing else, so the child's `constructor` voltage keeps its
     // own value and is the child's root, exactly as it is when the child stands alone.
     const child = leaf({ vds: 'constructor' }, [{ name: 'constructor', value: 0.6, unit: 'V' }]);
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 't',
       polarity: 'n',
       params: [],
       equations: [],
       checks: [],
       blocks: [{ name: 'k', doc: child, params: { I: '2e-5' } }],
-    };
+    });
     expect(dcFindings(child).map((w) => w.symbol)).toEqual(['constructor']);
     expect(dcFindings(doc).map((w) => w.symbol)).toEqual(['k.constructor']);
   });
@@ -340,14 +351,14 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
   it('a name it cannot place is left to the other checks, never read as the device itself', () => {
     // A child known only by reference, a key the child does not provide, and a misspelt name:
     // none of them is the top device's own quantity, so none of them is a loop through it.
-    const refOnly: SheetDoc = {
+    const refOnly: SheetDoc = olderForm({
       ...leaf({ vds: 'vd - c__vgs' }),
       blocks: [{ name: 'c', ref: 'somewhere/else' }],
-    };
-    const unprovided: SheetDoc = {
+    });
+    const unprovided: SheetDoc = olderForm({
       ...leaf({ vds: 'vd - c__vth' }),
       blocks: [{ name: 'c', doc: leaf() }],
-    };
+    });
     const typo: SheetDoc = leaf({ vds: 'vd - vdd_typo' });
     for (const doc of [refOnly, unprovided, typo]) expect(looped(doc)).toEqual([]);
   });
@@ -356,10 +367,12 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
     // A given is evaluated before its device is sized, when `w` is still the table's
     // characterization width, so `W: 4*w` reads the table, not this device's own operating point.
     // The sheet validates clean and sizes to exactly four table widths.
-    const doc: SheetDoc = notACircuit({
-      ...withVd({ class: 'independent' }),
-      givens: { L: 'L', W: '4*w', gm_id: '10', vds: 'vd' },
-    });
+    const doc: SheetDoc = olderForm(
+      notACircuit({
+        ...withVd({ class: 'independent' }),
+        givens: { L: 'L', W: '4*w', gm_id: '10', vds: 'vd' },
+      }),
+    );
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = runSheet(doc, table);
     expect(res.sizing?.ok, res.sizing?.error).toBe(true);
@@ -372,10 +385,10 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
     // table read at c's operating point. c's drain is the top device's own vgs, and the top
     // device's drain is c__foo: each device's sizing rests on the other's, with nothing solving the
     // loop. The first of the two fails, and the other waits on it.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       ...leaf({ vds: 'c__foo' }),
       blocks: [{ name: 'c', doc: { ...leaf(), provides: ['foo'] }, params: { vd: 'vgs' } }],
-    };
+    });
     const gm = table.grid.quantities.get('gm') as Float64Array;
     expect(looped(doc, withColumns(table, { foo: gm }))).toEqual(['']);
   });
@@ -388,10 +401,10 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
     const viaChild = (key: string, equations: SheetDoc['equations']): SheetDoc => {
       const c = withVd({ class: 'independent' });
       c.params.push({ name: 'V_r', value: 0.5, unit: 'V' });
-      return {
+      return olderForm({
         ...leaf({ vds: `c__${key}` }),
         blocks: [{ name: 'c', doc: { ...c, equations, provides: [key] } }],
-      };
+      });
     };
     const expected = [{ param: 'c.V_r', devices: ['givens'] }];
     const viaEquation = viaChild('lvl', [{ name: 'lvl', expr: 'V_r + 0.1' }]);
@@ -459,10 +472,12 @@ describe('sheet-dc-inputs — solved is derived, never authored', () => {
 describe('hold — a node under a gate is stated at the nominal run and re-solved where held', () => {
   /** The leaf with its drain on node X: `vds = vd - X`, body on X, and X carrying `patch`. */
   const onNode = (patch: Partial<SheetVar>): SheetDoc =>
-    notACircuit(
-      leaf({ vds: 'vd - X', vsb: 'X' }, [
-        { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4, ...patch },
-      ]),
+    olderForm(
+      notACircuit(
+        leaf({ vds: 'vd - X', vsb: 'X' }, [
+          { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4, ...patch },
+        ]),
+      ),
     );
   const errors = (doc: SheetDoc): string[] =>
     validateSheet(doc)
@@ -528,11 +543,13 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
     // Two nodes each re-solved through the other's device: X through a quantity biased from Y, Y
     // through an equation that reads X. Typed, the sheet evaluates; in a corner check, the two depend on each
     // other, and a corner check settles them together by repeated sweeps.
-    const doc = notACircuit(
-      leaf({ vds: 'vd - X', vsb: 'Y' }, [
-        { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4, hold: 'X + vgs' },
-        { name: 'Y', value: 0.1, unit: 'V', min: 0, max: 0.4, hold: 'Y + r' },
-      ]),
+    const doc = olderForm(
+      notACircuit(
+        leaf({ vds: 'vd - X', vsb: 'Y' }, [
+          { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4, hold: 'X + vgs' },
+          { name: 'Y', value: 0.1, unit: 'V', min: 0, max: 0.4, hold: 'Y + r' },
+        ]),
+      ),
     );
     doc.equations = [{ name: 'r', expr: '2*X' }];
     doc.params = doc.params.map((p) => (p.name === 'vd' ? { ...p, class: 'independent' } : p));
@@ -550,58 +567,61 @@ describe('hold — the solve order is checked on the document a range end really
     validateSheet(doc)
       .filter((w) => w.severity === 'error')
       .map((w) => w.message);
-  const dev = (givens: SheetGivens, provide: string[]): SheetDoc => ({
-    title: 'dev',
-    polarity: 'n',
-    params: [
-      { name: 'L', value: 0.5e-6, unit: 'm' },
-      { name: 'I', value: 10e-6, unit: 'A' },
-      { name: 'gmT', value: 1e-4, unit: 'S' },
-      { name: 'vd', value: 0.3, unit: 'V' },
-      { name: 'vs', value: 0, unit: 'V' },
-    ],
-    givens,
-    equations: [],
-    checks: [],
-    provides: provide,
-  });
+  const dev = (givens: SheetGivens, provide: string[]): SheetDoc =>
+    olderForm({
+      title: 'dev',
+      polarity: 'n',
+      params: [
+        { name: 'L', value: 0.5e-6, unit: 'm' },
+        { name: 'I', value: 10e-6, unit: 'A' },
+        { name: 'gmT', value: 1e-4, unit: 'S' },
+        { name: 'vd', value: 0.3, unit: 'V' },
+        { name: 'vs', value: 0, unit: 'V' },
+      ],
+      givens,
+      equations: [],
+      checks: [],
+      provides: provide,
+    });
   /** A pair device under a cascode. The pair is given gm and gm/ID, so its current is a result
    *  of its sizing; the cascode carries that current. The tail is constrained to the common mode
    *  and the cascode node carries `node`. */
   const stack = (node: Partial<SheetVar>): SheetDoc =>
-    notACircuit({
-      title: 'stack',
-      polarity: 'n',
-      params: [
-        { name: 'CM', value: 0.9, unit: 'V', class: 'independent' },
-        { name: 'CM_hi', value: 1.0, unit: 'V', class: 'independent' },
-        { name: 'V_out', value: 0.9, unit: 'V', class: 'independent' },
-        {
-          name: 'V_tail',
-          value: 0.3,
-          unit: 'V',
-          min: 0.1,
-          max: 0.45,
-          designConstraint: { lhs: 'V_tail + in__vgs', rhs: 'CM' },
-        },
-        { name: 'V_a', value: 0.55, unit: 'V', min: 0.46, max: 0.85, ...node },
-      ],
-      equations: [],
-      checks: [],
-      blocks: [
-        {
-          name: 'in',
-          doc: dev({ L: 'L', gm: 'gmT', gm_id: '10', vds: 'vd', vsb: 'vs' }, ['vgs', 'id']),
-          params: { vd: 'V_a - V_tail', vs: 'V_tail' },
-        },
-        {
-          name: 'casc',
-          doc: dev({ L: 'L', id: 'I', gm_id: '10', vds: 'vd', vsb: 'vs' }, ['vgs']),
-          params: { I: 'in__id', vd: 'V_out - V_a', vs: 'V_a' },
-        },
-      ],
-      operatingRange: [{ name: 'hi', set: { CM: 'CM_hi' } }],
-    });
+    olderForm(
+      notACircuit({
+        title: 'stack',
+        polarity: 'n',
+        params: [
+          { name: 'CM', value: 0.9, unit: 'V', class: 'independent' },
+          { name: 'CM_hi', value: 1.0, unit: 'V', class: 'independent' },
+          { name: 'V_out', value: 0.9, unit: 'V', class: 'independent' },
+          {
+            name: 'V_tail',
+            value: 0.3,
+            unit: 'V',
+            min: 0.1,
+            max: 0.45,
+            designConstraint: { lhs: 'V_tail + in__vgs', rhs: 'CM' },
+          },
+          { name: 'V_a', value: 0.55, unit: 'V', min: 0.46, max: 0.85, ...node },
+        ],
+        equations: [],
+        checks: [],
+        blocks: [
+          {
+            name: 'in',
+            doc: dev({ L: 'L', gm: 'gmT', gm_id: '10', vds: 'vd', vsb: 'vs' }, ['vgs', 'id']),
+            params: { vd: 'V_a - V_tail', vs: 'V_tail' },
+          },
+          {
+            name: 'casc',
+            doc: dev({ L: 'L', id: 'I', gm_id: '10', vds: 'vd', vsb: 'vs' }, ['vgs']),
+            params: { I: 'in__id', vd: 'V_out - V_a', vs: 'V_a' },
+          },
+        ],
+        operatingRange: [{ name: 'hi', set: { CM: 'CM_hi' } }],
+      }),
+    );
 
   it('reads the givens as a range end rewrites them, not as authored', () => {
     // As authored, the pair's current comes out of its sizing, which reads the tail; the cascode
@@ -621,7 +641,7 @@ describe('hold — the solve order is checked on the document a range end really
     // wires X = P. Q stands alone in its relation, so it is calculated at each value of P. The
     // fixed-hardware form finds X from its hold instead, and Q follows from it. Neither has anything to
     // refuse.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'parent',
       polarity: 'n',
       params: [
@@ -647,7 +667,7 @@ describe('hold — the solve order is checked on the document a range end really
           },
         },
       ],
-    };
+    });
     expect(errors(doc)).toEqual([]);
     expect(searchOrder(doc)).toEqual([['P']]);
     expect(searchOrder(heldShape(doc))).toEqual([['c.X'], ['P']]);
@@ -666,7 +686,7 @@ describe('hold — the solve order is checked on the document a range end really
   it('warns where a parent passes a value into a node its child holds', () => {
     // The wired value is honoured at the design point; a range end re-solves the node inside the
     // child, and the parent goes on reading its own number for it.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'p',
       polarity: 'n',
       params: [{ name: 'Xp', value: 0.25, unit: 'V', class: 'independent' }],
@@ -681,7 +701,7 @@ describe('hold — the solve order is checked on the document a range end really
           ]),
         },
       ],
-    };
+    });
     expect(
       validateSheet(doc)
         .filter((w) => w.severity === 'warning')
@@ -697,81 +717,80 @@ describe('hold — the solve order is checked on the document a range end really
 });
 
 describe('sheet-dc-inputs — a device may not depend on its own operating point unsolved', () => {
-  // The top device's drain bias is read through a child's published equation, and that child is fed
-  // back the top device's own gate voltage — a loop through a child's provide.
-  const loop = (viaEstimate: boolean): SheetDoc => ({
-    title: 't',
-    polarity: 'n',
-    params: [
-      { name: 'L', value: 0.5e-6, unit: 'm' },
-      { name: 'I', value: 10e-6, unit: 'A' },
-      ...(viaEstimate ? [{ name: 'vgs_est', value: 0.6, unit: 'V', solveFor: 'vgs' }] : []),
-    ],
-    givens: { L: 'L', id: 'I', gm_id: '10', vds: 'c__x' },
-    equations: [],
-    checks: [],
-    blocks: [
+  it('is an error that names the transistor, and what is on the loop waits on the transistor', () => {
+    // The drain-source voltage of M1 is the equation x of block c, and c reads the gate-source voltage
+    // of M1.
+    const half: FileSheet = {
+      formatVersion: 3,
+      title: 'c',
+      params: [{ name: 'p', owner: 'spec', value: 0.6 }],
+      equations: [{ name: 'x', expr: '1.5*p' }],
+      provides: ['x'],
+    };
+    const file = oneTransistor(
+      { L: 0.5e-6, id: 10e-6, gm_id: 10, vds: 'c.x' },
       {
-        name: 'c',
-        doc: {
-          title: 'c',
-          polarity: 'n',
-          params: [{ name: 'p', value: 0.6 }],
-          equations: [{ name: 'x', expr: '1.5*p' }],
-          checks: [],
-          provides: ['x'],
-        },
-        params: { p: viaEstimate ? 'vgs_est' : 'vgs' },
+        sheets: [{ name: 'half', sheet: half }],
+        blocks: [{ name: 'c', ref: 'half', params: { p: 'M1.vgs' } }],
       },
-    ],
-  });
-
-  it('is an error that names the device, and what is on the loop waits on the device', () => {
-    const res = runSheet(notACircuit(loop(false)), table);
+    );
+    const res = runSheet(linesOfFile(file), table);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-      'The statements of the sheet do not determine one design. The device of this sheet depends ' +
-        'on its own operating point. No statement solves this loop.',
+      'The statements of the sheet do not determine one design. Transistor M1 depends on its own ' +
+        'operating point. No statement solves this loop.',
     ]);
-    expect(res.sizing).toMatchObject({ ok: false, loop: expect.arrayContaining(['vgs', 'c.p']) });
-    const onDevice = { status: 'withheld', on: [{ kind: 'device', path: [], name: 'givens' }] };
+    expect(m1Of(res).sizing).toMatchObject({
+      ok: false,
+      loop: expect.arrayContaining(['M1.vgs', 'c.p']),
+    });
+    const onM1 = { status: 'withheld', on: [{ kind: 'device', path: ['M1'], name: 'givens' }] };
     for (const name of ['p', 'x'])
-      expect(res.items?.find((i) => i.path[0] === 'c' && i.name === name)).toMatchObject(onDevice);
+      expect(res.items?.find((i) => i.path[0] === 'c' && i.name === name)).toMatchObject(onM1);
   });
 
   it('is accepted when a solveFor closes it', () => {
-    expect(looped(loop(true))).toEqual([]);
-    expect(inputs(loop(true)).solved).toEqual(['vgs_est']);
+    const closed: SheetDoc = olderForm({
+      ...leaf({ vds: '1.5*vgs_est' }),
+      params: [...leaf().params, { name: 'vgs_est', value: 0.6, unit: 'V', solveFor: 'vgs' }],
+    });
+    expect(looped(closed)).toEqual([]);
+    expect(inputs(closed).solved).toEqual(['vgs_est']);
   });
 
   it('shows what the loop does not touch, and withholds what reads it', () => {
-    // The current of `a` follows from its own width, so neither of the two is known. Its gm/ID, its
-    // length and its drain voltage place its operating point all the same. `b` copies its current.
-    const part = (params: SheetVar[] = []): SheetDoc => ({ ...leaf({}, params), checks: [] });
-    const doc = notACircuit({
+    // The current of A follows from its own width, so neither of the two is known. Its gm/ID, its
+    // length and its drain voltage place its operating point all the same. B copies its current.
+    const bias = { L: 0.5e-6, gm_id: 10, vds: 0.6 };
+    const file: FileSheet = {
+      formatVersion: 3,
       title: 't',
-      polarity: 'n',
-      params: [],
+      transistors: [
+        { name: 'A', type: 'n', ...bias, id: 'A.W * 1' },
+        { name: 'B', type: 'n', ...bias, id: 'A.id' },
+      ],
       equations: [
-        { name: 'vov', expr: 'a__vgs - 0.4' },
-        { name: 'twice', expr: '2*b__id' },
+        { name: 'vov', expr: 'A.vgs - 0.4' },
+        { name: 'twice', expr: '2*B.id' },
       ],
-      checks: [],
-      blocks: [
-        { name: 'a', doc: { ...part(), provides: ['id', 'W', 'vgs'] }, params: { I: 'a__W * 1' } },
-        { name: 'b', doc: part(), params: { I: 'a__id' } },
-      ],
-    });
-    const res = runSheet(doc, table);
-    expect(looped(doc)).toEqual(['a']);
-    expect(res.values.vov).toBeCloseTo(runSheet(notACircuit(part()), table).values.vgs - 0.4, 12);
+    };
+    const res = runSheet(linesOfFile(file), table);
+    const alone = runSheet(linesOfFile(oneTransistor({ ...bias, id: 10e-6 })), table);
+    expect(res.items).toContainEqual(
+      expect.objectContaining({
+        path: ['A'],
+        status: 'failed',
+        cause: expect.objectContaining({ data: expect.objectContaining({ why: 'loop' }) }),
+      }),
+    );
+    expect(res.values.vov).toBeCloseTo(alone.values.M1__vgs - 0.4, 12);
     expect(res.values).not.toHaveProperty('twice');
     const on = (name: string, path: string[] = []) => {
       const item = res.items?.find((i) => i.name === name && i.path.join() === path.join());
       return item?.status === 'withheld' ? item.on.map((r) => [...r.path, r.name].join('.')) : item;
     };
-    expect(on('twice')).toEqual(['a.givens']);
-    expect(on('', ['b'])).toEqual(['a.givens']);
+    expect(on('twice')).toEqual(['A.givens']);
+    expect(on('givens', ['B'])).toEqual(['A.givens']);
   });
 });
 
@@ -1017,33 +1036,34 @@ describe('a range end moves the current a block is given, and every partner read
   // `src` is given its current as a share of a tail current the range end moves; `dst` is given
   // its width, takes `src__id` as its current, and has its source on a node the range end moves.
   // Its current follows src's there, so its width-first givens keep no stale operating-point spec.
-  const doc = (): SheetDoc => ({
-    title: 'a given current read by a partner',
-    polarity: 'n',
-    params: [
-      { name: 'I_tail', value: 20e-6, unit: 'A', class: 'independent' },
-      { name: 'share', value: 0.5, unit: '1', class: 'independent' },
-      { name: 'V_s', value: 0.3, unit: 'V', class: 'independent' },
-    ],
-    equations: [],
-    checks: [],
-    blocks: [
-      {
-        name: 'src',
-        doc: leaf({}, [{ name: 'I_side', value: 10e-6, unit: 'A' }]),
-        params: { I: 'I_tail*share' },
-      },
-      {
-        name: 'dst',
-        doc: leaf({ gm_id: undefined, W: 'Wd', vsb: 'vs' }, [
-          { name: 'Wd', value: 1e-6, unit: 'm' },
-          { name: 'vs', value: 0.3, unit: 'V' },
-        ]),
-        params: { I: 'src__id', vs: 'V_s' },
-      },
-    ],
-    operatingRange: [{ name: 'hi', set: { I_tail: '2*I_tail', V_s: '0.4' } }],
-  });
+  const doc = (): SheetDoc =>
+    olderForm({
+      title: 'a given current read by a partner',
+      polarity: 'n',
+      params: [
+        { name: 'I_tail', value: 20e-6, unit: 'A', class: 'independent' },
+        { name: 'share', value: 0.5, unit: '1', class: 'independent' },
+        { name: 'V_s', value: 0.3, unit: 'V', class: 'independent' },
+      ],
+      equations: [],
+      checks: [],
+      blocks: [
+        {
+          name: 'src',
+          doc: leaf({}, [{ name: 'I_side', value: 10e-6, unit: 'A' }]),
+          params: { I: 'I_tail*share' },
+        },
+        {
+          name: 'dst',
+          doc: leaf({ gm_id: undefined, W: 'Wd', vsb: 'vs' }, [
+            { name: 'Wd', value: 1e-6, unit: 'm' },
+            { name: 'vs', value: 0.3, unit: 'V' },
+          ]),
+          params: { I: 'src__id', vs: 'V_s' },
+        },
+      ],
+      operatingRange: [{ name: 'hi', set: { I_tail: '2*I_tail', V_s: '0.4' } }],
+    });
 
   it("marks the block's id provide moved, so the partner's current is reached", () => {
     expect(forwardHits(doc(), 'I_tail')).toEqual(['src.id:I', 'dst.id:I']);
@@ -1060,7 +1080,7 @@ describe('a range end moves the current a block is given, and every partner read
 
 describe('SheetResult.assumptions', () => {
   it('lists exactly the assumed roots that reach a device, in document order', () => {
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 't',
       polarity: 'n',
       params: [
@@ -1077,7 +1097,7 @@ describe('SheetResult.assumptions', () => {
         { name: 'n', doc: leaf(), params: { vd: 'VDD - V_a' } },
         { name: 'm', doc: leaf(), params: { vd: 'V_b' } },
       ],
-    };
+    });
     expect(runSheet(doc, table).assumptions).toEqual(['V_b', 'V_a', 'k.vd']);
   });
 
@@ -1111,14 +1131,14 @@ const searchedPair = (expr: string): SheetDoc => {
     unit: 'V',
     designConstraint: { lhs, rhs },
   });
-  return {
+  return olderForm({
     ...leaf({ vsb: 'P' }, [
       searched('P', expr, '0'),
       searched('Q', 'Q*Q', 'R'),
       searched('R', 'R*R', '0.25'),
     ]),
     equations: [{ name: 'rq', expr: 'Q + 0.1' }],
-  };
+  });
 };
 
 /** The solved params that the relation of `name` reads, itself left out. */
@@ -1220,18 +1240,47 @@ describe('what the relation of a solved param reads', () => {
   });
 });
 
+/** A block k with one transistor. Its parent sets the current and the drain-source voltage. */
+const stageInBlock: FileSheet = {
+  formatVersion: 3,
+  title: 'a stage in a block',
+  params: [
+    { name: 'V_out', owner: 'spec', value: 0.9, unit: 'V' },
+    { name: 'V_s', owner: 'choice', value: 0.3, unit: 'V' },
+    { name: 'I_tail', owner: 'choice', value: 20e-6, unit: 'A' },
+  ],
+  sheets: [
+    {
+      name: 'stage',
+      sheet: oneTransistor(
+        { L: 'L', id: 'I', gm_id: 10, vds: 'vd' },
+        {
+          params: [
+            { name: 'L', owner: 'choice', value: 0.5e-6, unit: 'm' },
+            { name: 'I', owner: 'spec', value: 10e-6, unit: 'A' },
+            { name: 'vd', owner: 'spec', value: 0.6, unit: 'V' },
+          ],
+          provides: ['M1.vgs', 'M1.id', 'vd'],
+        },
+      ),
+    },
+  ],
+  blocks: [{ name: 'k', ref: 'stage', params: { vd: 'V_out - V_s', I: 'I_tail/2' } }],
+};
+
 describe('exprProvenance', () => {
   it('returns a param no givens read by its class, unclassified when it has none', () => {
     // V_spare feeds only a check, so it is no DC input — but an expression that reads it rests on
     // it.
-    const spare = (cls?: 'independent'): SheetDoc => ({
-      ...leaf({ vds: '0.6' }),
-      params: [
-        ...leaf().params,
-        { name: 'V_spare', value: 1, unit: 'V', ...(cls ? { class: cls } : {}) },
-      ],
-      checks: [{ id: 'r', kind: 'advisory', lhs: 'vd', op: '<=', rhs: 'V_spare' }],
-    });
+    const spare = (cls?: 'independent'): SheetDoc =>
+      olderForm({
+        ...leaf({ vds: '0.6' }),
+        params: [
+          ...leaf().params,
+          { name: 'V_spare', value: 1, unit: 'V', ...(cls ? { class: cls } : {}) },
+        ],
+        checks: [{ id: 'r', kind: 'advisory', lhs: 'vd', op: '<=', rhs: 'V_spare' }],
+      });
     expect(typedVoltages(spare()).unclassified).toEqual([]);
     expect(exprProvenance(spare(), '', 'V_spare').roots.unclassified).toEqual(['V_spare']);
     expect(exprProvenance(spare('independent'), '', 'V_spare').roots.independent).toEqual([
@@ -1239,34 +1288,21 @@ describe('exprProvenance', () => {
     ]);
   });
 
-  it("crosses a child's device only when it reads a device quantity", () => {
-    // k publishes its stated drain level vd and its vgs. k__vd ends at vd; k__vgs comes out of k's
-    // sizing, which reads L, I and vd — the same independent root, reached through the device.
-    const doc: SheetDoc = {
-      title: 'p',
-      polarity: 'n',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [
-        { name: 'k', doc: { ...withVd({ class: 'independent' }), provides: ['vd', 'vgs'] } },
-      ],
-    };
-    const param = exprProvenance(doc, '', 'k__vd');
-    const device = exprProvenance(doc, '', 'k__vgs');
-    expect(param.roots.independent).toEqual(['k.vd']);
-    expect(device.roots.independent).toEqual(['k.vd']);
-    expect(param.crossings.device).toEqual([]);
-    expect(device.crossings.device).toEqual(['k']);
+  it('crosses a transistor of a block only when it reads a quantity of that transistor', () => {
+    // k__vd is the drain level that the parent sets, so it ends there. The gate-source voltage comes
+    // out of the sizing of k.M1. The sheet of k sizes that transistor at L and at the same drain level.
+    const doc = linesOfFile(stageInBlock);
+    const level = exprProvenance(doc, '', 'k__vd');
+    const device = exprProvenance(doc, '', 'k__M1__vgs');
+    expect(level.roots.independent).toEqual(['V_out', 'V_s']);
+    expect(device.roots.independent).toEqual(['V_out', 'V_s', 'k.L']);
+    expect(level.crossings.device).toEqual([]);
+    expect(device.crossings.device).toEqual(['k.M1']);
   });
 
   it("follows a param that a parent sets to what the parent's expression reads", () => {
-    // The parent sets the drain level vd of m as V_out - V_tail, and V_tail is the parent's solved
-    // node.
-    const { roots } = exprProvenance(constrainedTail(), 'm', 'vd');
-    expect(roots.solved).toEqual(['V_tail']);
-    expect(roots.assumed).toEqual(['V_out']);
-    expect(roots.unclassified).not.toContain('m.vd');
+    const { roots } = exprProvenance(linesOfFile(stageInBlock), 'k', 'vd');
+    expect(roots.independent).toEqual(['V_out', 'V_s']);
   });
 
   it("crosses a child's solved param, provided or read through its device", () => {
@@ -1281,17 +1317,11 @@ describe('exprProvenance', () => {
     }
   });
 
-  it('follows a quantity the givens name through that expression alone: a branch current is not its tail node', () => {
-    // m is given id as its param I, which the parent sets to I_tail/2; neither reads the
-    // constrained V_tail, although m's drain (V_out - V_tail) and source (V_tail) biases do. m's
-    // vgs is not given, so it rests on all of the givens, V_tail included.
-    const doc = constrainedTail();
-    doc.params.push({ name: 'I_tail', value: 20e-6, unit: 'A', class: 'independent' });
-    doc.blocks![0].params!.I = 'I_tail/2';
-    const viaId = exprProvenance(doc, '', '0.9 - m__id');
-    expect(viaId.roots.solved).toEqual([]);
-    expect(viaId.roots.independent).toEqual(['I_tail']);
-    expect(exprProvenance(doc, '', '0.9 - m__vgs').roots.solved).toEqual(['V_tail']);
+  it('follows a quantity that a transistor states through its expression alone', () => {
+    // The transistor states its current as I, which the parent sets to I_tail/2, so the current rests
+    // on nothing else of the sizing.
+    const { roots } = exprProvenance(linesOfFile(stageInBlock), '', '0.9 - k__M1__id');
+    expect(roots.independent).toEqual(['I_tail']);
   });
 
   it("reads a param named like a quantity of the transistor as the transistor's, once it is sized", () => {
@@ -1316,7 +1346,7 @@ describe('exprProvenance', () => {
       unit: 'V',
       designConstraint: { lhs: 'Q', rhs: '1' },
     };
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'p',
       polarity: 'n',
       params: [Q, { name: 'P', value: 1, unit: 'V' }],
@@ -1333,26 +1363,26 @@ describe('exprProvenance', () => {
           params: { I: 'Q*1e-5' },
         },
       ],
-    };
+    });
     expect(exprProvenance(doc, '', 'P - k__wu').roots.solved).toEqual(['Q']);
     // Here the top device is sized from the constrained Q. The override setting k's vd from w is
     // evaluated before the top sizing, so it reads the table's width; the equation wu, after it,
     // reads the device's, whichever of the two comes first.
-    const top: SheetDoc = {
+    const top: SheetDoc = olderForm({
       ...leaf({ id: 'Q*1e-5' }, [Q, { name: 'P', value: 1, unit: 'V' }]),
       equations: [{ name: 'wu', expr: 'w*1e6' }],
       blocks: [{ name: 'k', doc: { ...leaf(), provides: ['vd'] }, params: { vd: 'w*1e5' } }],
-    };
+    });
     expect(exprProvenance(top, '', 'P + k__vd').roots.solved).toEqual([]);
     for (const expr of ['P + wu', 'P + k__vd + wu', 'P + wu + k__vd'])
       expect(exprProvenance(top, '', expr).roots.solved).toEqual(['Q']);
     // A given is evaluated before its device is sized: W = 4*w reads the table's width, so neither
     // the device's vgs nor an equation reading the sized w comes back to the device itself.
-    const unit: SheetDoc = {
+    const unit: SheetDoc = olderForm({
       ...withVd({ class: 'independent' }),
       givens: { L: 'L', W: '4*w', gm_id: '10', vds: 'vd' },
       equations: [{ name: 'wu', expr: 'w*1e6' }],
-    };
+    });
     for (const expr of ['vgs + wu', 'wu + vgs'])
       expect(exprProvenance(unit, '', expr).cycles).toEqual([]);
   });
@@ -1377,24 +1407,25 @@ describe('exprProvenance', () => {
   });
 
   it('reports a name that resolves to nothing, apart from a constant', () => {
-    // k provides vgs and id, not vth; nope names nothing; pi is a constant.
-    const doc = overriding(constrainedSource(), 'vd');
-    expect(exprProvenance(doc, '', 'V_p + k__vth + nope + pi').unresolved).toEqual([
-      'k__vth',
+    // k provides the gate-source voltage, the current and vd, and not the threshold voltage. Nothing
+    // is named nope, and pi is a constant.
+    const doc = linesOfFile(stageInBlock);
+    expect(exprProvenance(doc, '', 'V_out + k__M1__vth + nope + pi').unresolved).toEqual([
+      'k__M1__vth',
       'nope',
     ]);
-    expect(exprProvenance(doc, 'k', 'V_s + vgs + nope').unresolved).toEqual(['k.nope']);
+    expect(exprProvenance(doc, 'k', 'vd + nope').unresolved).toEqual(['k.nope']);
   });
 
   it('reports a cycle and terminates', () => {
     // a = b and b = a: a rests on itself through b, with no solve on the way.
-    const doc: SheetDoc = {
-      ...leaf({ vds: '0.6' }),
+    const doc = linesOfFile({
+      ...stageInBlock,
       equations: [
         { name: 'a', expr: 'b' },
         { name: 'b', expr: 'a' },
       ],
-    };
+    });
     expect(exprProvenance(doc, '', 'a').cycles).toEqual([{ via: ['a', 'b', 'a'] }]);
   });
 });

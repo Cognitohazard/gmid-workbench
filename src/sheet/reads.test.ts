@@ -6,22 +6,19 @@ import { withGateCapacitance } from '../derive';
 import { generateDemoDevice, withColumns } from '../demo';
 import { runCaveats } from '../picker';
 import type { DeviceTable } from '../types';
-import { runSheet, type SheetDoc, type SheetResult } from './index';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import type { FileSheet } from './file';
+import { runSheet, type SheetResult } from './index';
+import type { LinedSheet } from './lines';
 
 const demo = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
 const W = demo.meta.W as number;
 const channel = withGateCapacitance(withColumns(demo, { cgd: 1e-14 * W }));
 const total = withGateCapacitance(withColumns(demo, { cgd: 3e-10 * W }));
 
-const device = (extra: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'one device',
-  polarity: 'n',
-  params: [],
-  givens: { L: '5e-7', id: '1e-5', gm_id: '12', vds: '0.6', vsb: '0' },
-  equations: [],
-  checks: [],
-  ...extra,
-});
+const STATES = { L: 5e-7, id: 1e-5, gm_id: 12, vds: 0.6, vsb: 0 };
+const device = (over: Partial<FileSheet> = {}, states: object = STATES): LinedSheet =>
+  linesOfFile(oneTransistor(states, over));
 const said = (res: SheetResult) =>
   res.warnings.filter((w) => w.rule === 'sheet-channel-capacitance');
 
@@ -30,24 +27,24 @@ describe('a table with only the channel part of the gate capacitance', () => {
     const doc = device({
       title: 'two devices',
       equations: [
-        { name: 'C_in', expr: 'cgg + 1e-15', unit: 'F' },
-        { name: 'A_v', expr: 'gm/gds', unit: '1' },
-        { name: 'f_m', expr: 'load__ft', unit: 'Hz' },
+        { name: 'C_in', expr: 'M1.cgg + 1e-15', unit: 'F' },
+        { name: 'A_v', expr: 'M1.gm/M1.gds', unit: '1' },
+        { name: 'f_m', expr: 'load.M1.ft', unit: 'Hz' },
       ],
       checks: [
-        { id: 'speed', label: 'fT', kind: 'spec', lhs: 'ft', op: '>=', rhs: '1e6' },
-        { id: 'gain', label: 'gain', kind: 'spec', lhs: 'A_v', op: '>=', rhs: '1' },
+        { id: 'speed', label: 'fT', kind: 'critical', lhs: 'M1.ft', op: '>=', rhs: 1e6 },
+        { id: 'gain', label: 'gain', kind: 'critical', lhs: 'A_v', op: '>=', rhs: 1 },
       ],
-      blocks: [
+      blocks: [{ name: 'load', ref: 'load' }],
+      sheets: [
         {
           name: 'load',
-          params: {},
-          doc: device({
+          sheet: oneTransistor(STATES, {
             equations: [
-              { name: 'tau', expr: 'cgs_est/gm', unit: 's' },
-              { name: 'cgs_est', expr: 'cgg*2/3', unit: 'F' },
+              { name: 'tau', expr: 'cgs_est/M1.gm', unit: 's' },
+              { name: 'cgs_est', expr: 'M1.cgg*2/3', unit: 'F' },
             ],
-            provides: ['ft', 'tau'],
+            provides: ['M1.ft', 'tau'],
           }),
         },
       ],
@@ -57,40 +54,42 @@ describe('a table with only the channel part of the gate capacitance', () => {
     expect(warnings[0]).toMatchObject({ severity: 'warning', symbol: channel.id.device });
     expect(warnings[0].message).toBe(
       `table ${channel.id.device} has no overlap capacitance, so cgg, cgs and cgd read low and fT ` +
-        'reads high. What reads it here: equation "C_in", check "speed", equation "f_m", ' +
-        'block "load": equation "cgs_est". Load a table that holds the total gate capacitance.',
+        'reads high. What reads it here: equation "f_m", block "load": equation "cgs_est", ' +
+        'equation "C_in", check "speed". Load a table that holds the total gate capacitance.',
     );
     expect(said(runSheet(doc, total))).toEqual([]);
   });
 
   it('owes nothing where no part of the sheet reads a capacitance', () => {
-    const doc = device({ equations: [{ name: 'A_v', expr: 'gm/gds', unit: '1' }] });
+    const doc = device({ equations: [{ name: 'A_v', expr: 'M1.gm/M1.gds', unit: '1' }] });
     const res = runSheet(doc, channel);
-    expect(res.sizing?.readerNotes).toMatchObject({
+    expect(m1Of(res).sizing?.readerNotes).toMatchObject({
       table: channel.id.device,
       notes: [{ about: 'gate-capacitance' }],
     });
     expect(said(res)).toEqual([]);
   });
 
-  it('counts an fT the device is sized for, and an equation in place of the device quantity', () => {
-    const sized = device({
-      givens: { L: '5e-7', id: '1e-5', ft: '1e9', vds: '0.6', vsb: '0' },
-      equations: [
-        { name: 'cgg', expr: '2e-15', unit: 'F' },
-        { name: 'C_in', expr: 'cgg + 1e-15', unit: 'F' },
-      ],
-    });
+  it('counts an fT the device is sized for, and an equation with the name of a device quantity', () => {
+    const sized = device(
+      {
+        equations: [
+          { name: 'cgg', expr: 2e-15, unit: 'F' },
+          { name: 'C_in', expr: 'cgg + 1e-15', unit: 'F' },
+        ],
+      },
+      { L: 5e-7, id: 1e-5, ft: 1e9, vds: 0.6, vsb: 0 },
+    );
     const res = runSheet(sized, channel);
     expect(said(res).map((w) => w.message)).toEqual([
-      expect.stringContaining('What reads it here: the fT the device is sized for.'),
+      expect.stringContaining('What reads it here: the fT transistor "M1" is sized for.'),
     ]);
     // Said once: the sizer's own note of it is the same fact.
     expect(res.warnings.filter((w) => /no overlap capacitance/.test(w.message))).toHaveLength(1);
   });
 
   it('is a caveat of a picker candidate', () => {
-    const doc = device({ equations: [{ name: 'f', expr: 'ft', unit: 'Hz' }] });
+    const doc = device({ equations: [{ name: 'f', expr: 'M1.ft', unit: 'Hz' }] });
     expect(runCaveats(runSheet(doc, channel))).toEqual({
       sentences: [
         `no overlap capacitance, so cgg reads low and fT reads high: table ${channel.id.device}`,
@@ -112,28 +111,22 @@ describe('the slope of the flicker noise', () => {
   const own = sloped(0.8, 'own');
   const input = sloped(1.2, 'input');
   const none = sloped(undefined, 'none');
-  /** A sheet whose one transistor is a block, with the noise over a band at the slope `ef`. */
-  const composed = (ef: string): SheetDoc => ({
-    title: 'noise of an input device',
-    polarity: 'n',
-    params: [],
-    equations: [{ name: 'v_n', expr: `noise_rms(M1__svth_m, M1__fco, 1, 1e6, ${ef})`, unit: 'V' }],
-    checks: [],
-    blocks: [
+  /** One transistor on the table `input`, with the noise over a band at the slope `ef`. */
+  const composed = (ef: string): LinedSheet =>
+    device(
       {
-        name: 'M1',
-        device: 'input',
-        params: {},
-        doc: device({ provides: ['svth_m', 'fco', 'ef'] }),
+        equations: [
+          { name: 'v_n', expr: `noise_rms(M1.svth_m, M1.fco, 1, 1e6, ${ef})`, unit: 'V' },
+        ],
       },
-    ],
-  });
+      { ...STATES, device: 'input' },
+    );
   const slopeSaid = (res: SheetResult) =>
     res.warnings.filter((w) => w.rule === 'sheet-flicker-slope');
 
-  it('belongs to a device, so a sheet with no transistor of its own has none', () => {
+  it('belongs to a transistor, so its name alone reads nothing', () => {
     const at = (name: string) => (name === 'input' ? input : undefined);
-    const right = runSheet(composed('M1__ef'), own, at);
+    const right = runSheet(composed('M1.ef'), own, at);
     expect(right.values.M1__ef).toBe(1.2);
     expect(right.values.v_n).toBeGreaterThan(0);
     const bare = runSheet(composed('ef'), own, at);
@@ -144,7 +137,7 @@ describe('the slope of the flicker noise', () => {
   });
 
   it('is 1 for a device on a table that states none, which the sheet says where it reads it', () => {
-    const res = runSheet(composed('M1__ef'), own, () => none);
+    const res = runSheet(composed('M1.ef'), own, () => none);
     expect(res.values.M1__ef).toBe(1);
     expect(res.values.v_n).toBeGreaterThan(0);
     expect(slopeSaid(res).map((w) => [w.symbol, w.message])).toEqual([
@@ -158,7 +151,7 @@ describe('the slope of the flicker noise', () => {
   });
 
   it('is an argument that the noise over a band cannot leave out', () => {
-    const v_n = { name: 'v_n', expr: 'noise_rms(svth_m, fco, 1, 1e6)', unit: 'V' };
+    const v_n = { name: 'v_n', expr: 'noise_rms(M1.svth_m, M1.fco, 1, 1e6)', unit: 'V' };
     const res = runSheet(device({ equations: [v_n] }), own);
     expect(res.values.v_n).toBeUndefined();
     expect(res.warnings.map((w) => w.message)).toContain(
@@ -168,11 +161,11 @@ describe('the slope of the flicker noise', () => {
   });
 
   it('is no caveat of a sheet that reads neither it nor the corner', () => {
-    const plain = device({ equations: [{ name: 'v', expr: 'vnth_m', unit: 'V/sqrt(Hz)' }] });
+    const plain = device({ equations: [{ name: 'v', expr: 'M1.vnth_m', unit: 'V/sqrt(Hz)' }] });
     const res = runSheet(plain, none);
     expect(slopeSaid(res)).toEqual([]);
     expect(runCaveats(res)).toEqual(runCaveats(runSheet(plain, own)));
-    const corner = device({ equations: [{ name: 'f_c', expr: 'fco', unit: 'Hz' }] });
+    const corner = device({ equations: [{ name: 'f_c', expr: 'M1.fco', unit: 'Hz' }] });
     expect(runCaveats(runSheet(corner, none)).sentences).toContain(
       'no flicker slope, so a slope of 1 is assumed: table none',
     );

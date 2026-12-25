@@ -33,7 +33,9 @@ import {
   sheetSensitivities,
   validateSheet,
 } from './index';
-import { heldDocument } from './lines.fixtures';
+import type { FileSheet } from './file';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { heldDocument, olderForm } from './lines.fixtures';
 // The closed forms, from the module the library goldens share.
 import { gdsOf, relErr } from './library.math';
 import { outsideIn, stands, treeCheckResults } from './types';
@@ -68,14 +70,15 @@ describe('the fixed-hardware transformation — decided on which givens are pres
     id: 2e-5,
     ...over,
   });
-  const doc = (givens: SheetDoc['givens']): SheetDoc => ({
-    title: 't',
-    polarity: 'n',
-    params: [{ name: 'I_d', value: 2e-5 }],
-    equations: [{ name: 'r', expr: 'I_d * 2' }],
-    checks: [{ id: 'x', kind: 'physical', lhs: 'r', op: '>=', rhs: '0' }],
-    givens,
-  });
+  const doc = (givens: SheetDoc['givens']): SheetDoc =>
+    olderForm({
+      title: 't',
+      polarity: 'n',
+      params: [{ name: 'I_d', value: 2e-5 }],
+      equations: [{ name: 'r', expr: 'I_d * 2' }],
+      checks: [{ id: 'x', kind: 'physical', lhs: 'r', op: '>=', rhs: '0' }],
+      givens,
+    });
   const hold = (
     givens: SheetDoc['givens'],
     r: SizingReport | undefined = report(),
@@ -125,10 +128,11 @@ describe('the fixed-hardware transformation — decided on which givens are pres
     // by what the sheet declares: a hold that reads this device's current (`id`, for the sheet's
     // own device) balances it, and then the gate is what stays in a corner check and the
     // current is read from the table — not kept, and not reported as assumed either.
-    const tied = (hold?: string): SheetDoc => ({
-      ...doc({ L: 'L_p', id: 'n__id', vgs: 'VDD - n__vgs', vds: 'V_o', region: 'saturation' }),
-      params: [{ name: 'I_d', value: 2e-5, min: 1e-6, max: 1e-4, ...(hold ? { hold } : {}) }],
-    });
+    const tied = (hold?: string): SheetDoc =>
+      olderForm({
+        ...doc({ L: 'L_p', id: 'n__id', vgs: 'VDD - n__vgs', vds: 'V_o', region: 'saturation' }),
+        params: [{ name: 'I_d', value: 2e-5, min: 1e-6, max: 1e-4, ...(hold ? { hold } : {}) }],
+      });
     const balanced = heldDocument(tied('I_d - id'), { sizing: report(), holdValues: { I_d: 0 } });
     expect(balanced.doc.givens).toEqual({
       L: '5e-7',
@@ -187,15 +191,16 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   it('keys the tree by index, so two blocks of one name still get their own hardware', () => {
     // A result has exactly one report per block, also for one not evaluated, so the indices align,
     // while names can duplicate on a document that reached the engine without validation.
-    const leaf = (id: string): SheetDoc => ({
-      title: 'c',
-      polarity: 'n',
-      params: [],
-      equations: [],
-      checks: [],
-      givens: { L: 'L_p', gm_id: '10', id, vds: 'V_o' },
-    });
-    const parent: SheetDoc = {
+    const leaf = (id: string): SheetDoc =>
+      olderForm({
+        title: 'c',
+        polarity: 'n',
+        params: [],
+        equations: [],
+        checks: [],
+        givens: { L: 'L_p', gm_id: '10', id, vds: 'V_o' },
+      });
+    const parent: SheetDoc = olderForm({
       title: 'p',
       polarity: 'n',
       params: [],
@@ -205,7 +210,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
         { name: 'dup', doc: leaf('I_a') },
         { name: 'dup', doc: leaf('I_b') },
       ],
-    };
+    });
     const kids: SheetBlockReport[] = [
       {
         name: 'dup',
@@ -282,53 +287,62 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
    *  bias current and its gm/ID, the PMOS given that current and the gate voltage the supply
    *  leaves. `hold` goes on the typed current. */
   const inverter = (hold?: string): SheetDoc =>
-    notACircuit({
-      title: 'inverter',
-      polarity: 'n',
-      params: [
-        { name: 'VDD', value: VDD, unit: 'V', class: 'independent' },
-        { name: 'V_out', value: V0, unit: 'V', class: 'independent' },
-        { name: 'I_bias', value: 2e-5, min: 2e-6, max: 2e-4, unit: 'A', ...(hold ? { hold } : {}) },
-      ],
-      blocks: [
-        {
-          name: 'n',
-          doc: {
-            title: 'n',
-            polarity: 'n',
-            params: [
-              { name: 'I_d', value: 2e-5, unit: 'A' },
-              { name: 'vds_d', value: 0.5, unit: 'V' },
-            ],
-            givens: { L: String(L), id: 'I_d', gm_id: '12', vds: 'vds_d' },
-            equations: [],
-            checks: [],
-            provides: ['vgs', 'id', 'W'],
+    olderForm(
+      notACircuit({
+        title: 'inverter',
+        polarity: 'n',
+        params: [
+          { name: 'VDD', value: VDD, unit: 'V', class: 'independent' },
+          { name: 'V_out', value: V0, unit: 'V', class: 'independent' },
+          {
+            name: 'I_bias',
+            value: 2e-5,
+            min: 2e-6,
+            max: 2e-4,
+            unit: 'A',
+            ...(hold ? { hold } : {}),
           },
-          params: { I_d: 'I_bias', vds_d: 'V_out' },
-        },
-        {
-          name: 'p',
-          device: 'pmos',
-          doc: {
-            title: 'p',
-            polarity: 'p',
-            params: [
-              { name: 'I_d', value: 2e-5, unit: 'A' },
-              { name: 'vgs_d', value: 0.5, unit: 'V' },
-              { name: 'vds_d', value: 0.5, unit: 'V' },
-            ],
-            givens: { L: String(L), id: 'I_d', vgs: 'vgs_d', vds: 'vds_d' },
-            equations: [],
-            checks: [],
-            provides: ['vgs', 'id', 'W'],
+        ],
+        blocks: [
+          {
+            name: 'n',
+            doc: {
+              title: 'n',
+              polarity: 'n',
+              params: [
+                { name: 'I_d', value: 2e-5, unit: 'A' },
+                { name: 'vds_d', value: 0.5, unit: 'V' },
+              ],
+              givens: { L: String(L), id: 'I_d', gm_id: '12', vds: 'vds_d' },
+              equations: [],
+              checks: [],
+              provides: ['vgs', 'id', 'W'],
+            },
+            params: { I_d: 'I_bias', vds_d: 'V_out' },
           },
-          params: { I_d: 'n__id', vgs_d: 'VDD - n__vgs', vds_d: 'VDD - V_out' },
-        },
-      ],
-      equations: [{ name: 'V_in', expr: 'n__vgs', unit: 'V' }],
-      checks: [],
-    });
+          {
+            name: 'p',
+            device: 'pmos',
+            doc: {
+              title: 'p',
+              polarity: 'p',
+              params: [
+                { name: 'I_d', value: 2e-5, unit: 'A' },
+                { name: 'vgs_d', value: 0.5, unit: 'V' },
+                { name: 'vds_d', value: 0.5, unit: 'V' },
+              ],
+              givens: { L: String(L), id: 'I_d', vgs: 'vgs_d', vds: 'vds_d' },
+              equations: [],
+              checks: [],
+              provides: ['vgs', 'id', 'W'],
+            },
+            params: { I_d: 'n__id', vgs_d: 'VDD - n__vgs', vds_d: 'VDD - V_out' },
+          },
+        ],
+        equations: [{ name: 'V_in', expr: 'n__vgs', unit: 'V' }],
+        checks: [],
+      }),
+    );
 
   const nHeld = shiftedThreshold(dev, DN);
   const pHeld = shiftedThreshold(dev, DP);
@@ -353,7 +367,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     // so the PMOS table's vgs axis keeps one sign), the gates part by DN - 0.01 V, and the loop
     // through them says so: the cross-check a wired sheet carries to every condition.
     const DPP = 0.01;
-    const drawn: SheetDoc = {
+    const drawn: SheetDoc = olderForm({
       ...inverter(),
       nodes: undefined,
       levels: { vdd: 'VDD', out: 'V_out' },
@@ -364,7 +378,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
             ? { d: 'out', g: 'in', s: 'gnd', b: 'gnd' }
             : { d: 'out', g: 'in', s: 'vdd', b: 'vdd' },
       })),
-    };
+    });
     expect(validateSheet(drawn).filter((w) => w.severity === 'error')).toEqual([]);
     const base = evaluateSheet(drawn, dev, (id) => (id === 'pmos' ? dev : undefined));
     expect(base.nodes?.state).toBe('checked-clean');
@@ -457,12 +471,13 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
       .filter((w) => w.rule === 'sheet-ideal-current')
       .map((w) => `${w.severity} ${w.location}`);
   /** The inverter with the PMOS handed a different current expression. */
-  const pCurrent = (doc: SheetDoc, id: string): SheetDoc => ({
-    ...doc,
-    blocks: doc.blocks?.map((b) =>
-      b.name === 'p' ? { ...b, params: { ...b.params, I_d: id } } : b,
-    ),
-  });
+  const pCurrent = (doc: SheetDoc, id: string): SheetDoc =>
+    olderForm({
+      ...doc,
+      blocks: doc.blocks?.map((b) =>
+        b.name === 'p' ? { ...b, params: { ...b.params, I_d: id } } : b,
+      ),
+    });
 
   it('holds the PMOS as a current source where nothing declares the gate, and says so', () => {
     // Undeclared, the PMOS is held as it always was: its width and the NMOS's current. The two
@@ -486,12 +501,12 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
 
   it('asks the same of the sheet’s own device, at the top of a tree only', () => {
     // The PMOS as the sheet's own device, beside the NMOS block.
-    const own: SheetDoc = {
+    const own: SheetDoc = olderForm({
       ...inverter(),
       polarity: 'p',
       blocks: inverter().blocks?.filter((b) => b.name === 'n'),
       givens: { L: String(L), id: 'n__id', vgs: 'VDD - n__vgs', vds: 'VDD - V_out' },
-    };
+    });
     expect(flagged(own)).toEqual(['warning givens']);
     expect(
       flagged({
@@ -501,7 +516,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     ).toEqual([]);
     // Embedded, a child's own givens are its parent's to settle: the inverter's PMOS block alone
     // reads as undeclared, and inside the inverter with its balance nothing is raised anywhere.
-    const pDoc = inverter().blocks?.find((b) => b.name === 'p')?.doc as SheetDoc;
+    const pDoc = olderForm(inverter().blocks?.find((b) => b.name === 'p')?.doc as SheetDoc);
     expect(flagged(pDoc)).toEqual(['warning givens']);
     expect(
       validateSheet(inverter('I_bias - p__id')).filter((w) => w.rule === 'sheet-ideal-current'),
@@ -511,14 +526,16 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
   it('reads a current written with a constant as a number, unless the sheet defines that name', () => {
     // 1e-6*pi reads only a constant: a source by statement, like 1e-6, and nothing to ask.
     const lone = (params: SheetDoc['params']): SheetDoc =>
-      notACircuit({
-        title: 'lone',
-        polarity: 'n',
-        params,
-        equations: [],
-        checks: [],
-        givens: { L: '1e-6', vgs: '0.6', id: '1e-6*pi', vds: '0.9' },
-      });
+      olderForm(
+        notACircuit({
+          title: 'lone',
+          polarity: 'n',
+          params,
+          equations: [],
+          checks: [],
+          givens: { L: '1e-6', vgs: '0.6', id: '1e-6*pi', vds: '0.9' },
+        }),
+      );
     expect(flagged(lone([]))).toEqual([]);
     // A param named pi is the sheet's, not the constant: the current reads a decision.
     expect(flagged(lone([{ name: 'pi', value: 3 }]))).toEqual(['warning givens']);
@@ -528,37 +545,38 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     // A diode given its drop and the current fed into it, and no width, is held at that width
     // and current, and its gate voltage — its own drain — is read from the table: the circuit's
     // behaviour, so neither way out the warning offers fits it.
-    const diode = (wired: boolean): SheetDoc => ({
-      formatVersion: 2,
-      title: 'diode bias',
-      params: [
-        { name: 'I_c', value: 1.6e-6, class: 'independent' },
-        { name: 'V_set', value: 0.6, class: 'independent' },
-      ],
-      blocks: [
-        {
-          name: 'd',
-          doc: {
-            title: 'd',
-            params: [
-              { name: 'I_d', value: 1e-6 },
-              { name: 'vgs_d', value: 0.5 },
-            ],
-            givens: { L: '1e-6', id: 'I_d', vgs: 'vgs_d', ...(wired ? {} : { diode: true }) },
-            equations: [],
-            checks: [],
+    const diode = (wired: boolean): SheetDoc =>
+      olderForm({
+        formatVersion: 2,
+        title: 'diode bias',
+        params: [
+          { name: 'I_c', value: 1.6e-6, class: 'independent' },
+          { name: 'V_set', value: 0.6, class: 'independent' },
+        ],
+        blocks: [
+          {
+            name: 'd',
+            doc: {
+              title: 'd',
+              params: [
+                { name: 'I_d', value: 1e-6 },
+                { name: 'vgs_d', value: 0.5 },
+              ],
+              givens: { L: '1e-6', id: 'I_d', vgs: 'vgs_d', ...(wired ? {} : { diode: true }) },
+              equations: [],
+              checks: [],
+            },
+            params: { I_d: 'I_c', vgs_d: 'V_set' },
+            nodes: { d: 'vb', g: wired ? 'vb' : 'vg', s: 'gnd', b: 'gnd' },
           },
-          params: { I_d: 'I_c', vgs_d: 'V_set' },
-          nodes: { d: 'vb', g: wired ? 'vb' : 'vg', s: 'gnd', b: 'gnd' },
-        },
-      ],
-      equations: [],
-      checks: [],
-    });
+        ],
+        equations: [],
+        checks: [],
+      });
     expect(flagged(diode(true))).toEqual([]);
     expect(flagged(diode(false))).toEqual([]);
     // The sheet's own device, wired as a diode, likewise.
-    const own: SheetDoc = {
+    const own: SheetDoc = olderForm({
       formatVersion: 2,
       title: 'own diode',
       params: [
@@ -569,7 +587,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
       nodes: { d: 'vb', g: 'vb', s: 'gnd', b: 'gnd' },
       equations: [],
       checks: [],
-    };
+    });
     expect(flagged(own)).toEqual([]);
     // The same device with its gate on another wire is asked, as before.
     expect(flagged({ ...own, nodes: { d: 'vb', g: 'vg', s: 'gnd', b: 'gnd' } })).toEqual([
@@ -604,14 +622,18 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     // A lone device given its gate voltage and a current, with its own current balanced against
     // the param it was given: in a corner check the device keeps its gate, and the param
     // feeds nothing but the balance — solving it would set a number and move no current.
-    const lone = notACircuit({
-      title: 'lone',
-      polarity: 'n',
-      params: [{ name: 'I_set', value: 2e-5, min: 2e-6, max: 2e-4, unit: 'A', hold: 'I_set - id' }],
-      givens: { L: String(L), id: 'I_set', vgs: '0.6', vds: '0.6' },
-      equations: [],
-      checks: [],
-    });
+    const lone = olderForm(
+      notACircuit({
+        title: 'lone',
+        polarity: 'n',
+        params: [
+          { name: 'I_set', value: 2e-5, min: 2e-6, max: 2e-4, unit: 'A', hold: 'I_set - id' },
+        ],
+        givens: { L: String(L), id: 'I_set', vgs: '0.6', vds: '0.6' },
+        equations: [],
+        checks: [],
+      }),
+    );
     const errors = validateSheet(lone).filter((w) => w.severity === 'error');
     expect(errors.map((w) => `${w.rule} ${w.location}`)).toEqual(['sheet-param I_set']);
     expect(errors[0].message).toMatch(/reaches no other device's current/);
@@ -632,7 +654,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     // so the PMOS keeps its gate; the NMOS, undeclared, is held at its width and the bias current,
     // which the balance solves — the two currents agree. The NMOS is still reported: in a
     // corner check its gate is no longer the input level.
-    const both: SheetDoc = {
+    const both: SheetDoc = olderForm({
       ...inverter('I_bias - p__id'),
       params: [
         ...inverter('I_bias - p__id').params,
@@ -652,7 +674,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
             }
           : { ...b, params: { ...b.params, vgs_d: 'VDD - V_in' } },
       ),
-    };
+    });
     expect(validateSheet(both).filter((w) => w.severity === 'error')).toEqual([]);
     expect(flagged(both)).toEqual(['warning n']);
     const { held, res } = cornerCheckRun(both);
@@ -667,7 +689,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     // its gate-source voltage, so the sheet has said what stays — the gate — and the device is
     // held at its width and current, the node re-solved under it. On the slower table the node
     // drops by about the threshold shift over (1 + the body factor): 40 mV/1.2 = 33 mV.
-    const stack: SheetDoc = {
+    const stack: SheetDoc = olderForm({
       title: 'stack',
       polarity: 'n',
       params: [
@@ -712,7 +734,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
       ],
       equations: [],
       checks: [],
-    };
+    });
     expect(flagged(stack)).toEqual([]);
     const base = evaluateSheet(stack, dev);
     const held = heldDocument(stack, base);
@@ -729,14 +751,14 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
   it('holds a lone device with a typed gate voltage at its width and current, as before', () => {
     // Nothing declares the gate, so the current is what stays: on the table whose threshold sits
     // DN higher, the same current needs exactly DN more gate-source voltage.
-    const one: SheetDoc = {
+    const one: SheetDoc = olderForm({
       title: 'one',
       polarity: 'n',
       params: [],
       givens: { L: String(L), id: '2e-5', vgs: '0.6', vds: '0.6' },
       equations: [],
       checks: [],
-    };
+    });
     const base = evaluateSheet(one, dev);
     const res = evaluateSheet(heldDocument(one, base).doc, nHeld);
     expect(res.sizing?.ok).toBe(true);
@@ -755,36 +777,39 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
   const ID = 2e-5;
 
   /** One device, biased by the parent, exposing what a range-end golden needs to see. */
-  const device = (vds: string, vsb: string): SheetDoc => ({
-    title: 'device',
-    polarity: 'n',
-    provides: ['gm_id', 'gds', 'vgs'],
-    params: [
-      { name: 'V_d', value: 0.6 },
-      { name: 'V_s', value: 0.4 },
-      { name: 'I_d', value: ID },
-    ],
-    equations: [],
-    checks: [],
-    givens: { L: '0.5u', gm_id: '10', id: 'I_d', vds, vsb },
-  });
-
-  const mk = (over: Partial<SheetDoc>): SheetDoc =>
-    notACircuit({
-      title: 'cov',
+  const device = (vds: string, vsb: string): SheetDoc =>
+    olderForm({
+      title: 'device',
       polarity: 'n',
+      provides: ['gm_id', 'gds', 'vgs'],
       params: [
-        { name: 'V_o', value: 0.6, min: 0.2, max: 1.2 },
-        { name: 'V_o_hi', value: 1.0 },
-        { name: 'VSB', value: 0.4, min: 0, max: 0.4 },
-        { name: 'VSB_lo', value: 0 },
-        { name: 'VDD', value: 1.3 },
+        { name: 'V_d', value: 0.6 },
+        { name: 'V_s', value: 0.4 },
+        { name: 'I_d', value: ID },
       ],
       equations: [],
-      checks: [{ id: 'inverted', kind: 'physical', lhs: 'm__gm_id', op: '>=', rhs: '1' }],
-      blocks: [{ name: 'm', doc: device('V_d', 'V_s'), params: { V_d: 'V_o', V_s: 'VSB' } }],
-      ...over,
+      checks: [],
+      givens: { L: '0.5u', gm_id: '10', id: 'I_d', vds, vsb },
     });
+
+  const mk = (over: Partial<SheetDoc>): SheetDoc =>
+    olderForm(
+      notACircuit({
+        title: 'cov',
+        polarity: 'n',
+        params: [
+          { name: 'V_o', value: 0.6, min: 0.2, max: 1.2 },
+          { name: 'V_o_hi', value: 1.0 },
+          { name: 'VSB', value: 0.4, min: 0, max: 0.4 },
+          { name: 'VSB_lo', value: 0 },
+          { name: 'VDD', value: 1.3 },
+        ],
+        equations: [],
+        checks: [{ id: 'inverted', kind: 'physical', lhs: 'm__gm_id', op: '>=', rhs: '1' }],
+        blocks: [{ name: 'm', doc: device('V_d', 'V_s'), params: { V_d: 'V_o', V_s: 'VSB' } }],
+        ...over,
+      }),
+    );
 
   const sizingAt = (c: SheetBlockReport | undefined): SizingReport => c!.sizing!;
 
@@ -834,11 +859,11 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // reference's gate down 80 mV, which lifts the output device's vds by the same 80 mV — and
     // THAT device, whose own body bias never moved, must still hold its width. The old semantics
     // would have re-sized it to 97.49% (the ratio of the two modulation factors).
-    const ref: SheetDoc = {
+    const ref: SheetDoc = olderForm({
       ...device('0.6', 'V_s'),
       title: 'ref',
       provides: ['vgs'],
-    };
+    });
     const res = runSheet(
       mk({
         blocks: [
@@ -1001,18 +1026,20 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
   });
 
   it('attributes an ideal bias in a composed child to its block', () => {
-    const parent = notACircuit({
-      title: 'parent',
-      polarity: 'n',
-      params: [
-        { name: 'V_o', value: 0.6 },
-        { name: 'V_o_hi', value: 1.0 },
-      ],
-      equations: [],
-      checks: [],
-      blocks: [{ name: 'k', doc: underGate(held), params: { V_o: 'V_o' } }],
-      operatingRange: [{ name: 'vds-hi', set: { V_o: 'V_o_hi' } }],
-    });
+    const parent = olderForm(
+      notACircuit({
+        title: 'parent',
+        polarity: 'n',
+        params: [
+          { name: 'V_o', value: 0.6 },
+          { name: 'V_o_hi', value: 1.0 },
+        ],
+        equations: [],
+        checks: [],
+        blocks: [{ name: 'k', doc: underGate(held), params: { V_o: 'V_o' } }],
+        operatingRange: [{ name: 'vds-hi', set: { V_o: 'V_o_hi' } }],
+      }),
+    );
     const res = runSheet(parent, dev);
     expect(idealBiases(res.warnings)).toEqual([]);
     expect(idealBiases(res.rangeEnds![0].warnings)).toEqual([
@@ -1068,10 +1095,10 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // The hold lives in the child, on its own source node, with 0.2 V as the embedded default;
     // the parent wires 0.25 V in. What is held is the gate at the WIRED node, so the range end
     // moves the node by the same law as before, starting from 0.25 V.
-    const inner: SheetDoc = {
+    const inner: SheetDoc = olderForm({
       ...device('V_d', 'X'),
       params: [...device('V_d', 'X').params, { name: 'X', value: 0.2, min: 0, max: 0.4 }],
-    };
+    });
     const held = (hold?: string): SheetDoc => {
       const doc = mk({
         params: [...mk({}).params, { name: 'Xp', value: 0.25 }],
@@ -1107,18 +1134,20 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // read beyond the table, not a shown failure of the hardware — whether the gate could go
     // further than the table sweeps is not checked — so the end is undetermined, and its record
     // says what was asked and what the table holds, in the quantity the givens author.
-    const doc = notACircuit({
-      title: 'edge-of-table',
-      polarity: 'n',
-      params: [
-        { name: 'VSB', value: 0, min: 0, max: 0.4 },
-        { name: 'VSB_hi', value: 0.4 },
-      ],
-      equations: [],
-      checks: [],
-      givens: { L: '0.5u', gm_id: '2.8', id: '20u', vds: '0.6', vsb: 'VSB' },
-      operatingRange: [{ name: 'body-hi', set: { VSB: 'VSB_hi' } }],
-    });
+    const doc = olderForm(
+      notACircuit({
+        title: 'edge-of-table',
+        polarity: 'n',
+        params: [
+          { name: 'VSB', value: 0, min: 0, max: 0.4 },
+          { name: 'VSB_hi', value: 0.4 },
+        ],
+        equations: [],
+        checks: [],
+        givens: { L: '0.5u', gm_id: '2.8', id: '20u', vds: '0.6', vsb: 'VSB' },
+        operatingRange: [{ name: 'body-hi', set: { VSB: 'VSB_hi' } }],
+      }),
+    );
     const res = runSheet(doc, dev);
     expect(res.sizing?.ok).toBe(true); // the center sized; it is the range end that cannot
     const e = res.rangeEnds?.[0];
@@ -1135,18 +1164,20 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // Width-first givens are carried through untouched, so the quantity they run out of table on is
     // whichever one they authored. Recording "id" over a given gm would name the wrong quantity to
     // the one reader who most needs it named.
-    const doc = notACircuit({
-      title: 'edge-of-table-gm',
-      polarity: 'n',
-      params: [
-        { name: 'VSB', value: 0, min: 0, max: 0.4 },
-        { name: 'VSB_hi', value: 0.4 },
-      ],
-      equations: [],
-      checks: [],
-      givens: { L: '0.5u', W: '10u', gm: '8e-3', vds: '0.6', vsb: 'VSB' },
-      operatingRange: [{ name: 'body-hi', set: { VSB: 'VSB_hi' } }],
-    });
+    const doc = olderForm(
+      notACircuit({
+        title: 'edge-of-table-gm',
+        polarity: 'n',
+        params: [
+          { name: 'VSB', value: 0, min: 0, max: 0.4 },
+          { name: 'VSB_hi', value: 0.4 },
+        ],
+        equations: [],
+        checks: [],
+        givens: { L: '0.5u', W: '10u', gm: '8e-3', vds: '0.6', vsb: 'VSB' },
+        operatingRange: [{ name: 'body-hi', set: { VSB: 'VSB_hi' } }],
+      }),
+    );
     const e = runSheet(doc, dev).rangeEnds?.[0];
     expect(e?.verdict?.verdict).toBe('undetermined');
     expect(e?.error).toMatch(
@@ -1161,31 +1192,28 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
 // ---------------------------------------------------------------------------------------
 
 describe('a range end is only checked with a design that exists', () => {
-  /** A sheet whose design constraint cannot reach its target, with givens that size at every probe.
-   *  */
-  const unreachable = (T: number): SheetDoc =>
-    notACircuit({
-      title: 'g',
-      polarity: 'n',
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'Spec' } },
-        { name: 'Spec', value: T },
-        { name: 'Spec_lo', value: 3 },
-        { name: 'floor', value: 0.5 },
-      ],
-      equations: [{ name: 'y', expr: '2*x + 1' }],
-      checks: [{ id: 'node-floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'floor' }],
-      givens: { L: '0.5u', gm_id: '10', id: '20u', vds: '0.6', vsb: '0' },
-      operatingRange: [{ name: 'lo', set: { Spec: 'Spec_lo' } }],
-    });
+  /** A sheet that has a design where the table holds its gm/ID `G`, which is from 2.6 to 29.7 S/A. Its
+   *  range ends move x, which reads no transistor. */
+  const sheetAt = (G: number, floor = 0.5) =>
+    linesOfFile(
+      oneTransistor(
+        { L: 0.5e-6, gm_id: 'G', id: 20e-6, vds: 0.6, vsb: 0 },
+        {
+          params: [
+            { name: 'G', owner: 'choice', value: G, range: { min: 1, max: 31 } },
+            { name: 'Spec', owner: 'spec', value: 5, operatingRange: { min: 3, max: 5 } },
+            { name: 'floor', owner: 'choice', value: floor },
+          ],
+          equations: [{ name: 'x', expr: '(Spec - 1)/2' }],
+          checks: [{ id: 'node-floor', kind: 'critical', lhs: 'x', op: '>=', rhs: 'floor' }],
+        },
+      ),
+    );
 
   it('skips the range ends when the base run did not stand, and says the question went unasked', () => {
-    // The case that makes "did the devices size" the wrong test: a design constraint that fails
-    // returns its LAST BISECTION PROBE, so every sizing in the result reads ok while the engine
-    // landed on nothing. Holding hardware at that probe would report a verdict about a design that
-    // was never produced — the same phantom the errored-range-end guards elsewhere exist to refuse.
-    const res = evaluateSheet(unreachable(0.5), dev);
-    expect(res.sizing?.ok).toBe(true);
+    // Without a design there is no hardware to hold at the range ends.
+    const res = evaluateSheet(sheetAt(1), dev);
+    expect(m1Of(res).sizing?.ok).toBe(false);
     expect(stands(res)).toBe(false);
     expect(res.rangeEnds?.[0].verdict).toBeUndefined();
     expect(res.rangeEnds?.[0].error).toBeUndefined(); // "we did not check" is not "it broke"
@@ -1194,30 +1222,25 @@ describe('a range end is only checked with a design that exists', () => {
   });
 
   it('checks the range ends of a design that misses its spec — a failing check is still a design', () => {
-    const doc = unreachable(5);
-    doc.params.find((p) => p.name === 'floor')!.value = 5; // base x = 2 fails the floor
-    const res = evaluateSheet(doc, dev);
+    const res = evaluateSheet(sheetAt(10, 5), dev); // x = 2 at the design point fails the floor
     expect(stands(res)).toBe(true);
     expect(res.checks[0].status).toBe('fail');
     expect(res.rangeEnds?.[0].verdict?.verdict).toBe('non-compliant'); // checked, and the floor fails there too
   });
 
   it('leaves a skipped range end out of the checks a caller can name', () => {
-    const res = evaluateSheet(unreachable(0.5), dev);
-    expect([...treeCheckResults(res).keys()]).toEqual(['node-floor', 'region']);
+    const res = evaluateSheet(sheetAt(1), dev);
+    expect([...treeCheckResults(res).keys()]).toEqual(['node-floor', 'M1.region']);
   });
 
   it('draws no range-end failure on a sweep where the range end was never checked', () => {
     // A bottom clip here would put a cause on the chart the engine never established — and would
     // flatten the picker's objective across the whole region whose centers fail.
-    const doc = unreachable(5);
-    doc.params.find((p) => p.name === 'Spec')!.min = 0.5;
-    doc.params.find((p) => p.name === 'Spec')!.max = 25; // y spans [1, 21]: the top is unreachable
-    // y spans [1, 21] over the constraint's bracket, so the two ends of this sweep have no design
+    // The table does not hold a gm/ID of 1 or 31 S/A, so the two ends of this sweep have no design
     // and its interior does. The range-end curve must be a GAP at the ends and a real margin
     // between.
-    const sw = sweepSheet(doc, 'Spec', dev, 5, undefined, undefined, { range: 'checked' });
-    const curve = sw.checks.find((r) => r.rangeEnd === 'lo')!;
+    const sw = sweepSheet(sheetAt(10), 'G', dev, 5, undefined, undefined, { range: 'checked' });
+    const curve = sw.checks.find((r) => r.rangeEnd === 'Spec=lo')!;
     expect(curve.marginPct.map((m) => m === null)).toEqual([true, false, false, false, true]);
     expect(sw.verdicts).toEqual([
       'undetermined',
@@ -1229,8 +1252,10 @@ describe('a range end is only checked with a design that exists', () => {
   });
 
   it('reports no sensitivity around a point that is not a design', () => {
-    const s = sheetSensitivities(unreachable(0.5), dev, undefined, { params: ['floor'] });
-    expect(s[0].error).toMatch(/does not evaluate at its own values/);
+    const s = sheetSensitivities(sheetAt(1), dev, undefined, { params: ['floor'] });
+    expect(s[0].error).toMatch(
+      / at its own values, so there is no point to differentiate around\./,
+    );
   });
 });
 
@@ -1239,26 +1264,21 @@ describe('a range end is only checked with a design that exists', () => {
 // ---------------------------------------------------------------------------------------
 
 describe('the verdict of a range end, apart from the verdict of the design', () => {
-  const mk = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-    title: 'c',
-    polarity: 'n',
-    params: [
-      { name: 'Spec', value: 5 },
-      { name: 'Spec_lo', value: 3 },
-      { name: 'Spec_hi', value: 7 },
-      { name: 'cap', value: 20 },
-    ],
-    equations: [{ name: 'y', expr: '2*Spec' }],
-    checks: [{ id: 'ceil', kind: 'spec', lhs: 'cap', op: '>=', rhs: 'y' }],
-    operatingRange: [
-      { name: 'lo', set: { Spec: 'Spec_lo' } },
-      { name: 'hi', set: { Spec: 'Spec_hi' } },
-    ],
-    ...over,
-  });
+  const mk = (cap: number, operatingRange?: { min: number; max: number }) =>
+    linesOfFile({
+      formatVersion: 3,
+      title: 'c',
+      params: [
+        { name: 'Spec', owner: 'spec', value: 5, operatingRange },
+        { name: 'cap', owner: 'spec', value: cap },
+      ],
+      equations: [{ name: 'y', expr: '2*Spec' }],
+      checks: [{ id: 'ceil', kind: 'critical', lhs: 'cap', op: '>=', rhs: 'y' }],
+    });
+  const RANGE = { min: 3, max: 7 };
 
   it('is compliant at each claimed end that holds', () => {
-    const res = evaluateSheet(mk(), dev);
+    const res = evaluateSheet(mk(20, RANGE), dev);
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
     expect(res.verdict?.verdict).toBe('feasible');
   });
@@ -1266,10 +1286,7 @@ describe('the verdict of a range end, apart from the verdict of the design', () 
   it('is non-compliant where the design complies at its design point and not at one end', () => {
     // This design meets its spec where it is sized (y = 10 ≤ 12) and stops complying at the high
     // end (y = 14). Each point keeps its own verdict, and the sheet has the worst of them.
-    const res = evaluateSheet(
-      mk({ params: [...mk().params.slice(0, 3), { name: 'cap', value: 12 }] }),
-      dev,
-    );
+    const res = evaluateSheet(mk(12, RANGE), dev);
     expect(res.checks[0].status).toBe('pass');
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'non-compliant']);
     expect(res.designPoint?.verdict).toBe('compliant');
@@ -1277,7 +1294,7 @@ describe('the verdict of a range end, apart from the verdict of the design', () 
   });
 
   it('is absent on a sheet that claims no range at all', () => {
-    expect(evaluateSheet(mk({ operatingRange: undefined }), dev).rangeEnds).toBeUndefined();
+    expect(evaluateSheet(mk(20), dev).rangeEnds).toBeUndefined();
   });
 });
 
@@ -1286,36 +1303,38 @@ describe('the verdict of a range end, apart from the verdict of the design', () 
 // ---------------------------------------------------------------------------------------
 
 describe('a range end the data or the sheet cannot speak for', () => {
+  /** The check of the design at the high end of its operating range. */
+  const high = (res: SheetResult): RangeEndReport =>
+    res.rangeEnds!.find((e) => e.name.endsWith('=hi'))!;
+
   // The demo table characterizes vds up to 1.2 V. A range end at 1.5 V asks beyond it.
-  const offHull = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-    title: 'off-hull',
-    polarity: 'n',
-    params: [
-      { name: 'VD', value: 0.6, unit: 'V', min: 0.2, max: 1.2 },
-      { name: 'VD_hi', value: 1.5, unit: 'V' },
-    ],
-    equations: [],
-    checks: [{ id: 'vd-cap', kind: 'spec', lhs: 'VD', op: '<=', rhs: '1.4' }],
-    givens: { L: '0.5u', gm_id: '12', id: '20u', vds: 'VD', vsb: '0' },
-    operatingRange: [{ name: 'vd-hi', set: { VD: 'VD_hi' } }],
-    ...over,
-  });
+  const offHull = (
+    vd: object = { value: 0.6, operatingRange: { min: 0.6, max: 1.5 } },
+  ): FileSheet =>
+    oneTransistor(
+      { L: 0.5e-6, gm_id: 12, id: 20e-6, vds: 'VD', vsb: 0 },
+      {
+        params: [{ name: 'VD', owner: 'spec', unit: 'V', ...vd }],
+        checks: [{ id: 'vd-cap', kind: 'critical', lhs: 'VD', op: '<=', rhs: 1.4 }],
+        provides: ['M1.id'],
+      },
+    );
 
   it('declines a range end the table does not reach, instead of answering from its edge', () => {
-    const res = evaluateSheet(offHull(), dev);
+    const res = evaluateSheet(linesOfFile(offHull()), dev);
     expect(res.designPoint?.verdict).toBe('compliant');
     expect(res.verdict?.verdict).toBe('non-compliant');
-    const e = res.rangeEnds![0];
+    const e = high(res);
     expect(e.set).toEqual({ VD: 1.5 });
     // The device is not sized at the table's edge. The `vd-cap` check reads no device and fails
     // there (1.5 > 1.4), so it decides the verdict.
     expect(e.verdict?.verdict).toBe('non-compliant');
     expect(e.error).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
+      /^Transistor M1 asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
     expect(e.solved).toEqual({});
     expect(outsideIn(e)).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 1.5, held: [0, expect.closeTo(1.2, 12)] },
+      { device: 'M1', quantity: 'vds', asked: 1.5, held: [0, expect.closeTo(1.2, 12)] },
     ]);
   });
 
@@ -1323,105 +1342,88 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // At the design's own operating point a read beyond the table is the same outcome as at a range
     // end: the device is not sized, what reads it is withheld, and the design is undetermined — not
     // feasible on data from another bias with a warning beside it.
-    const doc = offHull({ operatingRange: undefined });
-    doc.params[0].value = 1.3;
-    doc.params[0].max = 1.5;
-    const res = runSheet(doc, dev);
-    expect(res.sizing?.ok).toBe(false);
-    expect(res.sizing?.bias).toBeUndefined();
+    const res = runSheet(linesOfFile(offHull({ value: 1.3 })), dev);
+    expect(m1Of(res).sizing?.ok).toBe(false);
+    expect(m1Of(res).sizing?.bias).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(whyUnmeasured(res)).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
+      /^Transistor M1 asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
     );
     expect(outsideIn(res).map((r) => [r.device, r.quantity, r.asked])).toEqual([
-      ['givens', 'vds', 1.3],
+      ['M1', 'vds', 1.3],
     ]);
     // What reads the device is withheld, with the device as its cause; `vd-cap`, which reads only
     // a param, is still evaluated.
-    expect(res.withheld?.gm).toBe('givens');
+    expect(res.withheld?.M1__gm).toBe('M1');
     expect(res.checks.find((c) => c.id === 'vd-cap')?.status).toBe('pass');
   });
 
   it('names a child read beyond its table by its block path', () => {
-    const parent: SheetDoc = {
+    const parent: FileSheet = {
+      formatVersion: 3,
       title: 'p',
-      polarity: 'n',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [
-        { name: 'load', doc: offHull({ operatingRange: undefined }), params: { VD: '1.3' } },
-      ],
+      sheets: [{ name: 'stage', sheet: offHull({ value: 0.6 }) }],
+      blocks: [{ name: 'load', ref: 'stage', params: { VD: 1.3 } }],
     };
-    const res = runSheet(parent, dev);
+    const res = runSheet(linesOfFile(parent), dev);
     expect(outsideIn(res).map((r) => [r.device, r.quantity, r.asked])).toEqual([
-      ['load', 'vds', 1.3],
+      ['load.M1', 'vds', 1.3],
     ]);
     expect(whyUnmeasured(res)).toMatch(
-      /^Transistor load asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
+      /^Transistor load\.M1 asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
     );
   });
 
   it('declines a range end read beyond the table on any coordinate, not only vds', () => {
-    // The body bias, the length and a supplied gate voltage each have a nearest characterized
-    // node the grid would fall back to, exactly as vds does — and each is a different point.
-    const end = (
-      givens: SheetDoc['givens'],
-      params: SheetDoc['params'],
-      set: Record<string, string>,
-    ): Pick<RangeEndReport, 'verdict' | 'error'> => {
-      return evaluateSheet(
-        {
-          title: 'off',
-          polarity: 'n',
-          params,
-          equations: [],
-          checks: [],
-          givens,
-          operatingRange: [{ name: 'end', set }],
-        },
-        dev,
-      ).rangeEnds![0];
-    };
+    // The body bias and a supplied gate voltage each have a nearest characterized node the grid would
+    // fall back to, exactly as vds does — and each is a different point.
+    const end = (states: object, unit: string, [min, max]: [number, number]): RangeEndReport =>
+      high(
+        evaluateSheet(
+          linesOfFile(
+            oneTransistor(states, {
+              params: [
+                { name: 'X', owner: 'spec', value: min, unit, operatingRange: { min, max } },
+              ],
+            }),
+          ),
+          dev,
+        ),
+      );
     // vsb is characterized to 0.4 V; the end asks 0.6 V.
-    const vsb = end(
-      { L: '0.5u', gm_id: '12', id: '20u', vds: '0.6', vsb: 'VB' },
-      [
-        { name: 'VB', value: 0, unit: 'V', class: 'independent' },
-        { name: 'VB_hi', value: 0.6, unit: 'V', class: 'independent' },
-      ],
-      { VB: 'VB_hi' },
-    );
+    const vsb = end({ L: 0.5e-6, gm_id: 12, id: 20e-6, vds: 0.6, vsb: 'X' }, 'V', [0, 0.6]);
     expect(vsb.verdict?.verdict).toBe('undetermined');
     expect(vsb.error).toMatch(
-      /^The device of this sheet asks for a source-body voltage of 0\.6\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.4\u00a0V\./,
+      /^Transistor M1 asks for a source-body voltage of 0\.6\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.4\u00a0V\./,
     );
-    // Width-first givens keep their length as an authored expression, so an end can move it:
-    // 5 µm against a table that stops at 2 µm.
-    const len = end(
-      { L: 'Lp', W: '10u', id: '20u', vds: '0.6', vsb: '0' },
-      [
-        { name: 'Lp', value: 0.5e-6 },
-        { name: 'Lp_hi', value: 5e-6 },
-      ],
-      { Lp: 'Lp_hi' },
+    // The length of a sized design is hardware, so an end does not ask the table for another one:
+    // the point is calculated at the 0.5 µm that the design was sized with.
+    const len = evaluateSheet(
+      linesOfFile(
+        oneTransistor(
+          { L: 'X', W: 10e-6, id: 20e-6, vds: 0.6, vsb: 0 },
+          {
+            params: [
+              {
+                name: 'X',
+                owner: 'spec',
+                value: 0.5e-6,
+                unit: 'm',
+                operatingRange: { min: 0.5e-6, max: 5e-6 },
+              },
+            ],
+          },
+        ),
+      ),
+      dev,
     );
-    expect(len.verdict?.verdict).toBe('undetermined');
-    expect(len.error).toMatch(
-      /^The device of this sheet asks for a length of 5\u00a0µm\. The table holds lengths from /,
-    );
+    expect(high(len).verdict?.verdict).toBe('compliant');
+    expect(m1Of(high(len)).sizing!.L).toBe(0.5e-6);
     // A supplied gate voltage of 1.5 V against a sweep that ends at 1.2 V.
-    const vgs = end(
-      { L: '0.5u', W: '10u', vgs: 'VG', vds: '0.6', vsb: '0' },
-      [
-        { name: 'VG', value: 0.6, unit: 'V', class: 'independent' },
-        { name: 'VG_hi', value: 1.5, unit: 'V', class: 'independent' },
-      ],
-      { VG: 'VG_hi' },
-    );
+    const vgs = end({ L: 0.5e-6, W: 10e-6, vgs: 'X', vds: 0.6, vsb: 0 }, 'V', [0.6, 1.5]);
     expect(vgs.verdict?.verdict).toBe('undetermined');
     expect(vgs.error).toMatch(
-      /^The device of this sheet asks for a gate-source voltage of 1\.5\u00a0V\. The table holds gate-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
+      /^Transistor M1 asks for a gate-source voltage of 1\.5\u00a0V\. The table holds gate-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
   });
 
@@ -1435,38 +1437,29 @@ describe('a range end the data or the sheet cannot speak for', () => {
       vsb: { min: 0, max: 0.4, step: 0.05 },
     });
     // The most current a 10 µm device carries on the narrow table at vds = 0.6 V.
-    const top = evaluateSheet(
-      {
-        title: 'top',
-        polarity: 'n',
-        params: [],
-        equations: [],
-        checks: [],
-        givens: { L: '0.5u', W: '10u', vgs: '1.2', vds: '0.6', vsb: '0' },
-      },
-      dev,
-    ).sizing!.id;
-    const doc: SheetDoc = {
-      title: 'trap',
-      polarity: 'n',
-      params: [
-        { name: 'VD', value: 0.6, unit: 'V', class: 'independent' },
-        { name: 'VD_hi', value: 1.5, unit: 'V', class: 'independent' },
-        { name: 'K', value: 0.95 },
-        { name: 'K_hi', value: 1.22 },
-      ],
-      equations: [],
-      checks: [],
-      givens: { L: '0.5u', W: '10u', id: `K*${top}`, vds: 'VD', vsb: '0' },
-      operatingRange: [{ name: 'hi', set: { VD: 'VD_hi', K: 'K_hi' } }],
-    };
-    const narrowEnd = evaluateSheet(doc, dev).rangeEnds![0];
+    const states = { L: 0.5e-6, W: 10e-6, vsb: 0 };
+    const atTop = linesOfFile(oneTransistor({ ...states, vgs: 1.2, vds: 0.6 }));
+    const top = m1Of(evaluateSheet(atTop, dev)).sizing!.id;
+    const [min, max] = [0.95 * top, 1.22 * top];
+    const doc = linesOfFile(
+      oneTransistor(
+        { ...states, id: 'I', vds: 'VD' },
+        {
+          params: [
+            { name: 'I', owner: 'spec', value: min, unit: 'A', operatingRange: { min, max } },
+          ],
+          // The drain voltage rises from 0.6 V to 1.5 V with the current.
+          equations: [{ name: 'VD', expr: `0.6 + 0.9*(I - ${min})/${max - min}`, unit: 'V' }],
+        },
+      ),
+    );
+    const narrowEnd = high(evaluateSheet(doc, dev));
     expect(narrowEnd.verdict?.verdict).toBe('undetermined');
     expect(outsideIn(narrowEnd).map((r) => r.quantity)).toEqual(['vds']);
     expect(narrowEnd.error).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from /,
+      /^Transistor M1 asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from /,
     );
-    expect(evaluateSheet(doc, wide).rangeEnds![0].verdict?.verdict).toBe('compliant');
+    expect(high(evaluateSheet(doc, wide)).verdict?.verdict).toBe('compliant');
   });
 
   it('declines a diode-connected device whose gate voltage lies past the characterized drain range', () => {
@@ -1474,49 +1467,48 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // to about 0.97 V; a table swept only to vds = 0.6 V would read that point at 0.6 V instead,
     // a gate voltage 30 mV away from the real one — enough to flip a check either way.
     const mk = (vdsMax: number) => generateDemoDevice({ vds: { min: 0, max: vdsMax, step: 0.05 } });
-    const doc: SheetDoc = {
-      title: 'diode',
-      polarity: 'n',
-      params: [
-        { name: 'I', value: 2e-5, unit: 'A' },
-        { name: 'I_hi', value: 3e-4, unit: 'A' },
-      ],
-      equations: [],
-      checks: [{ id: 'drop', kind: 'spec', lhs: 'vgs', op: '<=', rhs: '0.975' }],
-      givens: { L: '0.5u', gm_id: '12', id: 'I', diode: true },
-      operatingRange: [{ name: 'hi', set: { I: 'I_hi' } }],
-    };
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: 0.5e-6, gm_id: 12, id: 'I', diode: true },
+        {
+          params: [
+            {
+              name: 'I',
+              owner: 'spec',
+              value: 2e-5,
+              unit: 'A',
+              operatingRange: { min: 2e-5, max: 3e-4 },
+            },
+          ],
+          checks: [{ id: 'drop', kind: 'critical', lhs: 'M1.vgs', op: '<=', rhs: 0.975 }],
+        },
+      ),
+    );
     const reached = evaluateSheet(doc, mk(1.2));
-    expect(reached.rangeEnds![0].verdict?.verdict).toBe('compliant'); // 0.967\u00a0V against the 0.975\u00a0V cap
+    expect(high(reached).verdict?.verdict).toBe('compliant'); // 0.967\u00a0V against the 0.975\u00a0V cap
     const short = evaluateSheet(doc, mk(0.6));
     // At the centre the gate sits near 0.57 V, inside the drain range: read where it was asked.
-    expect(short.sizing?.outside).toBeUndefined();
-    expect(short.rangeEnds![0].verdict?.verdict).toBe('undetermined');
-    expect(short.rangeEnds![0].error).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 0\.\d+\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.6\u00a0V\./,
+    expect(m1Of(short).sizing?.outside).toBeUndefined();
+    expect(high(short).verdict?.verdict).toBe('undetermined');
+    expect(high(short).error).toMatch(
+      /^Transistor M1 asks for a drain-source voltage of 0\.\d+\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.6\u00a0V\./,
     );
   });
 
   it('does not mistake float rounding at the hull for a clamp', () => {
     // 0.3 - (0.1 + 0.2) is -5.6e-17, a hair below the body-bias axis's first node at 0. Reading
     // that node is reading the table where it was asked.
-    const doc: SheetDoc = {
-      title: 'ulp',
-      polarity: 'n',
-      params: [
-        { name: 'Spec', value: 1 },
-        { name: 'Spec_hi', value: 2 },
-      ],
-      equations: [],
-      checks: [],
-      givens: { L: '0.5u', gm_id: '12', id: '20u', vds: '0.6', vsb: '0.3 - (0.1 + 0.2)' },
-      operatingRange: [{ name: 'hi', set: { Spec: 'Spec_hi' } }],
-    };
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: 0.5e-6, gm_id: 12, id: 20e-6, vds: 0.6, vsb: '0.3 - (0.1 + 0.2)' },
+        { params: [{ name: 'Spec', owner: 'spec', value: 1, operatingRange: { min: 1, max: 2 } }] },
+      ),
+    );
     const res = evaluateSheet(doc, dev);
     expect(0.3 - (0.1 + 0.2)).toBeLessThan(0);
-    expect(res.sizing?.outside).toBeUndefined();
+    expect(m1Of(res).sizing?.outside).toBeUndefined();
     expect(res.warnings.filter((w) => /what the table holds/.test(w.message))).toEqual([]);
-    expect(res.rangeEnds![0].verdict?.verdict).toBe('compliant');
+    expect(high(res).verdict?.verdict).toBe('compliant');
   });
 
   it('reads a held current beyond the table as no answer, too much or too little', () => {
@@ -1525,30 +1517,30 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // lowest point carries. Either way the gate voltage it needs lies past the swept range, and
     // whether the hardware could get there is not something the table shows: no answer, with the
     // record of what was asked and what the table reaches.
-    const doc: SheetDoc = {
-      title: 'reach',
-      polarity: 'n',
-      params: [
-        { name: 'I', value: 2e-5, unit: 'A' },
-        { name: 'I_lo', value: 1e-15, unit: 'A' },
-        { name: 'I_hi', value: 1, unit: 'A' },
-      ],
-      equations: [],
-      checks: [],
-      givens: { L: '0.5u', gm_id: '12', id: 'I', vds: '0.6', vsb: '0' },
-      operatingRange: [
-        { name: 'lo', set: { I: 'I_lo' } },
-        { name: 'hi', set: { I: 'I_hi' } },
-      ],
-    };
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: 0.5e-6, gm_id: 12, id: 'I', vds: 0.6, vsb: 0 },
+        {
+          params: [
+            {
+              name: 'I',
+              owner: 'spec',
+              value: 2e-5,
+              unit: 'A',
+              operatingRange: { min: 1e-15, max: 1 },
+            },
+          ],
+        },
+      ),
+    );
     const [lo, hi] = evaluateSheet(doc, dev).rangeEnds!;
     expect(lo.verdict?.verdict).toBe('undetermined');
     expect(lo.error).toMatch(
-      /^The device of this sheet asks for a drain current of 1\u00a0fA\. The table holds drain currents from /,
+      /^Transistor M1 asks for a drain current of 1\u00a0fA\. The table holds drain currents from /,
     );
     expect(hi.verdict?.verdict).toBe('undetermined');
     expect(hi.error).toMatch(
-      /^The device of this sheet asks for a drain current of 1\u00a0A\. The table holds drain currents from /,
+      /^Transistor M1 asks for a drain current of 1\u00a0A\. The table holds drain currents from /,
     );
     expect(outsideIn(hi).map((r) => r.quantity)).toEqual(['id']);
   });
@@ -1557,19 +1549,20 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // V_d is typed, and classed as something the sheet's own parts would set. Held fixed while
     // the body bias moves, it is a guess about a different circuit — so the range end is not
     // run at all, and says why. The design point is the one undetermined result.
-    const doc = (cls: 'assumed' | 'independent'): SheetDoc => ({
-      title: 'fenced',
-      polarity: 'n',
-      params: [
-        { name: 'V_d', value: 0.6, unit: 'V', class: cls },
-        { name: 'VB', value: 0, unit: 'V', min: 0, max: 0.4, class: 'independent' },
-        { name: 'VB_hi', value: 0.2, unit: 'V', class: 'independent' },
-      ],
-      equations: [],
-      checks: [],
-      givens: { L: '0.5u', gm_id: '12', id: '20u', vds: 'V_d', vsb: 'VB' },
-      operatingRange: [{ name: 'body-hi', set: { VB: 'VB_hi' } }],
-    });
+    const doc = (cls: 'assumed' | 'independent') =>
+      olderForm({
+        title: 'fenced',
+        polarity: 'n',
+        params: [
+          { name: 'V_d', value: 0.6, unit: 'V', class: cls },
+          { name: 'VB', value: 0, unit: 'V', min: 0, max: 0.4, class: 'independent' },
+          { name: 'VB_hi', value: 0.2, unit: 'V', class: 'independent' },
+        ],
+        equations: [],
+        checks: [],
+        givens: { L: '0.5u', gm_id: '12', id: '20u', vds: 'V_d', vsb: 'VB' },
+        operatingRange: [{ name: 'body-hi', set: { VB: 'VB_hi' } }],
+      });
     const fenced = evaluateSheet(doc('assumed'), dev);
     expect(fenced.verdict?.verdict).toBe('undetermined');
     expect(fenced.rangeEnds![0].verdict).toBeUndefined();
@@ -1660,45 +1653,48 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
       .map((w) => w.message);
 
   /** A device driven by the parent, so a range end can reach its givens through the wiring. */
-  const child = (givens: SheetDoc['givens'], provide = ['id']): SheetDoc => ({
-    title: 'c',
-    polarity: 'n',
-    provides: provide,
-    params: [
-      { name: 'V_x', value: 0.6 },
-      { name: 'I_c', value: 2e-5 },
-      { name: 'I_t', value: 4e-5 },
-      { name: 's', value: 0.5 },
-    ],
-    equations: [],
-    checks: [],
-    givens,
-  });
+  const child = (givens: SheetDoc['givens'], provide = ['id']): SheetDoc =>
+    olderForm({
+      title: 'c',
+      polarity: 'n',
+      provides: provide,
+      params: [
+        { name: 'V_x', value: 0.6 },
+        { name: 'I_c', value: 2e-5 },
+        { name: 'I_t', value: 4e-5 },
+        { name: 's', value: 0.5 },
+      ],
+      equations: [],
+      checks: [],
+      givens,
+    });
 
   const parent = (over: Partial<SheetDoc>): SheetDoc =>
-    notACircuit({
-      title: 'p',
-      polarity: 'n',
-      params: [
-        { name: 'CM_dc', value: 0.9, min: 0.7, max: 1.3 },
-        { name: 'CM_hi', value: 1.2 },
-        {
-          name: 'V_t',
-          value: 0.4,
-          min: 0,
-          max: 1,
-          designConstraint: { lhs: 'CM_out', rhs: 'CM_dc' },
-        },
-      ],
-      // The constraint's own relation reads the param the range end overrides, so the node it solves
-      // for — and the equation that names it — move at the range end. That two-hop reach is what the
-      // checks below have to follow; a direct-reference test alone would pass on a validator that
-      // never closed.
-      equations: [{ name: 'CM_out', expr: 'V_t + 0.5' }],
-      checks: [],
-      operatingRange: [{ name: 'hi', set: { CM_dc: 'CM_hi' } }],
-      ...over,
-    });
+    olderForm(
+      notACircuit({
+        title: 'p',
+        polarity: 'n',
+        params: [
+          { name: 'CM_dc', value: 0.9, min: 0.7, max: 1.3 },
+          { name: 'CM_hi', value: 1.2 },
+          {
+            name: 'V_t',
+            value: 0.4,
+            min: 0,
+            max: 1,
+            designConstraint: { lhs: 'CM_out', rhs: 'CM_dc' },
+          },
+        ],
+        // The constraint's own relation reads the param the range end overrides, so the node it solves
+        // for — and the equation that names it — move at the range end. That two-hop reach is what the
+        // checks below have to follow; a direct-reference test alone would pass on a validator that
+        // never closed.
+        equations: [{ name: 'CM_out', expr: 'V_t + 0.5' }],
+        checks: [],
+        operatingRange: [{ name: 'hi', set: { CM_dc: 'CM_hi' } }],
+        ...over,
+      }),
+    );
 
   /** The single-block shape every reach test below is a variation of. */
   const withK = (givens: SheetDoc['givens'], params: Record<string, string>): SheetDoc =>
@@ -1899,7 +1895,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     // the node is solved from `k`'s gate voltage, and `k` is listed second. A range end that
     // moves only `k`'s drain reaches `t` the long way round — k's operating point, the solved
     // node, t's drain — which one pass in document order would miss.
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'p',
       polarity: 'n',
       params: [
@@ -1929,7 +1925,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
         },
       ],
       operatingRange: [{ name: 'hi', set: { V_o: 'V_o_hi' } }],
-    };
+    });
     expect(notes(doc)).toEqual([
       expect.stringMatching(/^range end "hi" moves the "vds" in the sizing inputs of "t"/),
     ]);

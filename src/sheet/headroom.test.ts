@@ -3,6 +3,7 @@
 // sized at, less the V_DSAT of its full operating point, never a number read back from the function
 // under test.
 
+import { olderForm } from './lines.fixtures';
 import { describe, expect, it } from 'vitest';
 import { block, REFS, regionOf, sheet, table } from './library.fixtures';
 import {
@@ -131,13 +132,13 @@ describe('the headroom of each transistor', () => {
   });
 
   it('names a transistor in a nested block by the path of the block', () => {
-    const outer: SheetDoc = {
+    const outer: SheetDoc = olderForm({
       title: 'outer',
       params: [],
       equations: [],
       checks: [],
       blocks: [{ name: 'stage1', doc: sheet('stages/cs-amp-current-source-load.json') }],
-    };
+    });
     const res = run(outer);
     const inner = run(sheet('stages/cs-amp-current-source-load.json'));
     const list = headroomOf(res);

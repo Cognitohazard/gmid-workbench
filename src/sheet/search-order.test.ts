@@ -6,7 +6,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet, validateSheet } from './index';
-import { asRead, heldDocument, heldShape } from './lines.fixtures';
+import type { FileSheet } from './file';
+import { wired } from './file/circuits.fixtures';
+import { linesOfFile, sought } from './file/file.fixtures';
+import { asRead, heldDocument, heldShape, olderForm } from './lines.fixtures';
 import { signedMirrorDemo } from '../demo';
 import { ldo } from './ldo.fixtures';
 import { loadedAt, loadLibrary, REFS, sheet, table } from './library.fixtures';
@@ -114,19 +117,23 @@ describe('the full circuit searches in the structural analysis order', () => {
       ['a', 'b'],
       ['b', 'a'],
     ]) {
-      const params = [
-        [first, `${second}*${second} + 0.1`],
-        [second, `${first}*0.9 + 0.02`],
-      ].map(([name, rhs]) => ({
-        name,
-        value: 0.5,
-        min: 0,
-        max: 1,
-        designConstraint: { lhs: name, rhs },
-      }));
-      for (const listed of [params, [...params].reverse()]) {
-        const doc: SheetDoc = { title: 'pair', params: listed, equations: [], checks: [] };
-        expect(ownSets(doc).flat().sort()).toEqual(['a', 'b']);
+      const file = (names: string[]) =>
+        linesOfFile({
+          formatVersion: 3,
+          title: 'pair',
+          params: names.map((name) => sought(name, 0, 1)),
+          equations: [
+            { name: 'r', expr: `${first} - ${second}*${second}` },
+            { name: 's', expr: `${second} - 0.9*${first}` },
+          ],
+          required: { r: 0.1, s: 0.02 },
+        });
+      for (const names of [
+        [first, second],
+        [second, first],
+      ]) {
+        const doc = file(names);
+        expect(searchOrder(doc).map((set) => [...set].sort())).toEqual([['a', 'b']]);
         const r = runSheet(doc, table);
         expect(r.solve).toEqual({ kind: 'settled' });
         expect(r.values[first]).toBeCloseTo(0.115324, 5);
@@ -135,21 +142,19 @@ describe('the full circuit searches in the structural analysis order', () => {
     }
   });
 
-  it('calculates a node voltage that no other node voltage depends on', () => {
-    // The output follows from V(net1) alone, so it is calculated. V(net3) is found again at each trial
-    // of V(net1).
-    expect(ownSets(ldo)).toEqual([['V_net1', 'V_net3']]);
-    expect(calculated(ldo)).toEqual(['V_VOUT']);
+  it('calculates each node voltage that follows from the one that is searched', () => {
+    expect(searchOrder(ldo)).toEqual([['V(net1)']]);
     const p = signedMirrorDemo(table);
     const r = runSheet(ldo, table, (name) => (name === 'p' ? p : table));
     expect(r.solve).toEqual({ kind: 'settled' });
-    expect(settled(r.items)).toEqual({ V_net1: 'nested', V_net3: 'nested' });
-    const { V_net1, V_net3, V_VOUT, M1__vgs, M2__vgs, M4__vgs, M5__id, M8__id } = r.values;
+    expect(settled(r.items)).toEqual({ 'V(net1)': 'alone' });
+    const { M1__vgs, M2__vgs, M4__vgs, M5__id, M8__id } = r.values;
+    const at = (node: string): number => r.values[`V(${node})`];
     // Kirchhoff's current law at the gate of the pass transistor, and the voltages around the pair.
     expect(M5__id / M8__id).toBeCloseTo(1, 5);
-    expect(V_net1 + M2__vgs).toBeCloseTo(0.9, 5);
-    expect(1.8 - V_net3).toBeCloseTo(Math.abs(M4__vgs), 9);
-    expect(V_VOUT).toBeCloseTo(((V_net1 + M1__vgs) * 1.5) / 0.9, 9);
+    expect(at('net1') + M2__vgs).toBeCloseTo(0.9, 5);
+    expect(1.8 - at('net3')).toBeCloseTo(Math.abs(M4__vgs), 9);
+    expect(at('VOUT')).toBeCloseTo(((at('net1') + M1__vgs) * 1.5) / 0.9, 9);
     // The mirror splits the tail current: the two sides carry what its transistors carry.
     expect(r.values.M1__id + r.values.M2__id).toBeCloseTo(r.values.M9__id, 12);
     expect(r.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
@@ -194,21 +199,22 @@ describe('the full circuit searches in the structural analysis order', () => {
       },
       passthrough: new Set(['rate']),
     };
-    const doc: SheetDoc = {
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 'pair',
-      polarity: 'n',
-      params: [
-        { name: 'z', value: 1, min: 0, max: 10, designConstraint: { lhs: '2*z', rhs: 'rate' } },
-        { name: 'x', value: 1, min: 0.2, max: 2, designConstraint: { lhs: '2*x', rhs: '1' } },
+      params: [sought('z', 0, 10), sought('x', 0.2, 2)],
+      imposed: { d: 0.6, g: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'd g gnd gnd'), L: 'x*1e-6', id: 1e-5, gm_id: 10 }],
+      equations: [
+        { name: 'cube', expr: 'z^3 + z - M1.rate' },
+        { name: 'square', expr: 'x^2 + x' },
       ],
-      givens: { L: 'x*1e-6', id: '1e-5', gm_id: '10', vds: '0.6' },
-      equations: [],
-      checks: [],
-    };
+      required: { cube: 0, square: 0.75 },
+    });
     const res = evaluateSheet(doc, passed);
     expect(res.solve).toEqual({ kind: 'settled' });
     expect(res.values.x).toBeCloseTo(0.5, 6);
-    expect(res.values.z).toBeCloseTo(0.25, 6);
+    expect(res.values.z ** 3 + res.values.z).toBeCloseTo(0.5, 5);
     // Without the column nothing places the name. z has no number, and x does not wait on it.
     const without = evaluateSheet(doc, table);
     expect(without.withheld?.z).toBeDefined();
@@ -219,7 +225,7 @@ describe('the full circuit searches in the structural analysis order', () => {
     // Y's relation does not read Y, so Y and X, which both pin X, lie outside the well-determined
     // part. A reads X, so X is searched before A, not after it: A lands at 3. Y is not searched:
     // validation refuses its relation, and the engine refuses Y in the same words.
-    const doc: SheetDoc = {
+    const doc = olderForm({
       title: 'leftover',
       polarity: 'n',
       params: [
@@ -229,7 +235,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       ],
       equations: [],
       checks: [],
-    };
+    });
     expect(searchOrder(doc)).toEqual([['X'], ['A'], ['Y']]);
     const res = evaluateSheet(doc);
     expect(res.values.A).toBeCloseTo(3, 5);
@@ -253,23 +259,20 @@ describe('the full circuit searches in the structural analysis order', () => {
 
   it('reads a sheet name that is also a constant’s as the sheet’s, and warns of it', () => {
     // T is the constant 300.15 K, but this sheet defines an equation T, which the evaluator reads
-    // first: A reads B through it, and B reads A, so the two are one set.
-    const doc: SheetDoc = {
+    // first: A reads B through it.
+    const file: FileSheet = {
+      formatVersion: 3,
       title: 'shadow',
-      polarity: 'n',
-      params: [
-        { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + T', rhs: '5' } },
-        { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '-2' } },
-      ],
+      params: [sought('A', 0, 10), sought('B', 0, 10)],
       equations: [{ name: 'T', expr: 'B/10' }],
-      checks: [],
+      required: { 'A + T': 5, 'B - A': -2 },
     };
-    expect(searchOrder(doc)).toEqual([['A', 'B']]);
+    const doc = linesOfFile(file);
     const res = evaluateSheet(doc);
     // A + (A - 2)/10 = 5.
     expect(res.values.A).toBeCloseTo(52 / 11, 5);
     expect(res.values.B).toBeCloseTo(30 / 11, 5);
-    expect(res.solve?.kind).toBe('settled');
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(
       validateSheet(doc)
         .filter((w) => w.rule === 'sheet-collision')
@@ -282,11 +285,12 @@ describe('the full circuit searches in the structural analysis order', () => {
       ],
     ]);
     // A constant's name the sheet does not define is still the constant.
-    const plain: SheetDoc = {
-      ...doc,
-      params: [{ name: 'A', value: 0, min: 0, max: 400, designConstraint: { lhs: 'A', rhs: 'T' } }],
-      equations: [],
-    };
+    const plain = linesOfFile({
+      formatVersion: 3,
+      title: 'constant',
+      params: [sought('A', 0, 400)],
+      required: { A: 'T' },
+    });
     expect(validateSheet(plain).filter((w) => w.severity === 'error')).toEqual([]);
     expect(evaluateSheet(plain).values.A).toBeCloseTo(300.15, 3);
   });

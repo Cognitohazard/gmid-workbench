@@ -4,9 +4,10 @@
 import { describe, expect, it } from 'vitest';
 import { REFS, loadLibrary, table } from './library.fixtures';
 import { resolvedSheet, runSheet, validateSheet } from './index';
-import type { FileSheet } from './file';
-import { example, linesOfFile } from './file/file.fixtures';
+import { readSheet, type FileSheet } from './file';
+import { example, linesOfFile, sought } from './file/file.fixtures';
 import { linesOf, type LinedSheet } from './lines';
+import { olderForm } from './lines.fixtures';
 import { unitsNotChecked, unitsNotCheckedText } from './units';
 import { describe as describeItem, standardProblems } from './describe';
 import type { SheetDoc } from './types';
@@ -325,7 +326,7 @@ describe('values in parallel that are not resistances', () => {
       .map((i) => [...describeItem(i).lines]);
   };
 
-  const older: SheetDoc = {
+  const older = olderForm({
     title: 'caps',
     params: [
       { name: 'C1', value: 1e-12, unit: 'F' },
@@ -333,7 +334,7 @@ describe('values in parallel that are not resistances', () => {
     ],
     equations: [],
     checks: [],
-  };
+  });
   it.each<[string, LinedSheet | SheetDoc, string]>([
     [
       'an equation',
@@ -347,17 +348,22 @@ describe('values in parallel that are not resistances', () => {
     ],
     [
       'a constraint',
-      {
-        ...older,
-        params: [
-          ...older.params,
-          {
-            ...{ name: 'Cx', value: 1e-12, unit: 'F', min: 1e-13, max: 1e-11 },
-            designConstraint: { lhs: 'Cx', rhs: 'C1 || C2' },
-          },
-        ],
-      },
-      'One side of the relation of Cx is written as C1 || C2.',
+      linesOfFile(
+        caps({
+          params: [
+            ...caps({}).params!,
+            {
+              name: 'Cx',
+              owner: 'choice',
+              value: 'find',
+              unit: 'F',
+              range: { min: 1e-13, max: 1e-11 },
+            },
+          ],
+          required: { Cx: 'C1 || C2' },
+        }),
+      ),
+      'Cx is written as C1 || C2.',
     ],
     [
       'a value set for a block',
@@ -454,44 +460,44 @@ describe('an expression that the engine refuses', () => {
   });
 
   it.each(['not', 'or', 'and'])('reads the name of a value as the operator %s', (word) => {
-    const doc: SheetDoc = {
+    const { lines: doc, findings } = readSheet({
+      formatVersion: 3,
       title: 'an operator as a name',
-      params: [{ name: 'k1', value: 2 }],
+      params: [{ name: 'k1', owner: 'spec', value: 2 }],
       equations: [
         { name: word, expr: '3*k1' },
         { name: 'x', expr: `${word} + 1` },
       ],
-      checks: [],
-    };
-    const { items, values, verdict } = runSheet(doc);
+    });
+    const { items, values, verdict } = runSheet(doc!);
     expect([verdict?.verdict, values.x]).toEqual(['undetermined', undefined]);
     const lines = (items ?? [])
       .filter((i) => i.status === 'failed')
       .map((i) => [i.name, describeItem(i).lines.at(-1)]);
+    // An expression can start with `not`, so x is an expression that the tool refuses. The other two
+    // words stand between two values, so the finding on the name is the only one.
     expect(lines).toEqual([
-      [word, expect.stringContaining('so no value can have it as its name.')],
-      ['x', `The word ${word} is a logical operator, so give the value ${word} a different name.`],
+      ['', `${word} is a logical operator, so it can't be a name.`],
+      ...(word === 'not'
+        ? [['x', 'The word not is a logical operator, so give the value not a different name.']]
+        : []),
     ]);
-    expect(validateSheet(doc).map((w) => [w.location, w.severity])).toEqual([[word, 'error']]);
+    expect(findings).toHaveLength(1);
   });
 
   it('says what to write in a relation that a search solves', () => {
-    const doc: SheetDoc = {
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 'log',
-      params: [
-        { name: 'x', value: 1, min: 0.5, max: 3, designConstraint: { lhs: 'log(x)', rhs: '0.5' } },
-      ],
-      equations: [],
-      checks: [],
-    };
+      params: [sought('x', 0.5, 3)],
+      required: { 'log(x)': 0.5 },
+    });
     expect(
       (runSheet(doc).items ?? []).flatMap((i) =>
         i.status === 'failed' ? describeItem(i).lines : [],
       ),
     ).toEqual([
-      'x gives no number.',
-      'One side of the relation of x is written as log(x).',
-      'The name log stands for two functions, so write ln or log10.',
+      'A requirement is written as log(x). The name log stands for two functions, so write ln or log10.',
     ]);
   });
 });

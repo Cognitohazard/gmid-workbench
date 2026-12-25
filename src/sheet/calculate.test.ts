@@ -7,7 +7,8 @@ import { signedMirrorDemo } from '../demo';
 import { Calculation, orderOf } from './calculate';
 import { openCircuit } from './circuit';
 import { evaluateSheet, runSheet } from './index';
-import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import type { FileParam } from './file';
+import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
 import { linesOf, type LinedSheet } from './lines';
 import { olderForm } from './lines.fixtures';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
@@ -131,46 +132,51 @@ describe('the order of the calculation', () => {
 });
 
 describe('a pair of values in a sheet and its block', () => {
-  const pair = (block: Partial<SheetDoc['params'][number]>): SheetDoc => ({
-    title: 'P reads Q of the block, and Q reads P',
-    params: [
-      {
-        name: 'P',
-        value: 0,
-        min: 0,
-        max: 1,
-        designConstraint: { lhs: 'P - 0.01*b__Q', rhs: '0.34' },
-      },
-    ],
-    equations: [],
-    checks: [],
-    blocks: [
-      {
-        name: 'b',
-        doc: {
-          title: 'b',
-          params: [
-            { name: 'P_in', value: 0 },
-            { name: 'Q', value: 0, min: 0, max: 1, ...block },
-          ],
-          equations: [],
-          checks: [],
-          provides: ['Q'],
+  /** P of the sheet and Q of its block, each found from 0 to 1. `p` and `q` are the two relations. */
+  const pair = (p: [string, number], q: [string, number]): LinedSheet => {
+    const find = (name: string): FileParam => sought(name, 0, 1);
+    return linesOfFile({
+      formatVersion: 3,
+      title: 'P reads Q of the block, and Q reads P',
+      params: [find('P')],
+      equations: [{ name: 'p', expr: p[0] }],
+      required: { p: p[1] },
+      sheets: [
+        {
+          name: 'child',
+          sheet: {
+            formatVersion: 3,
+            title: 'child',
+            params: [{ name: 'P_in', owner: 'spec', value: 0 }, find('Q')],
+            equations: [{ name: 'q', expr: q[0] }],
+            required: { q: q[1] },
+            provides: ['Q'],
+          },
         },
-        params: { P_in: 'P' },
-      },
-    ],
+      ],
+      blocks: [{ name: 'b', ref: 'child', params: { P_in: 'P' } }],
+    });
+  };
+
+  it('is calculated where both relations are linear', () => {
+    // P = 0.34 + 0.1 (P - 0.3) gives P = 0.31/0.9.
+    const res = evaluateSheet(pair(['P - 0.01*b.Q', 0.34], ['Q/10 - P_in', -0.3]), table);
+    expect(res.values.P).toBeCloseTo(0.31 / 0.9, 12);
+    expect(res.values.b__Q).toBeCloseTo(10 * (0.31 / 0.9 - 0.3), 12);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('is found also where the value of the block has a root over a part of the range only', () => {
-    // Q = 10 (P - 0.3) lies from 0 to 1 only for P from 0.3 to 0.4, which the ends and the middle of
-    // the range of P miss. P = 0.34 + 0.1 (P - 0.3) gives P = 0.31/0.9.
+    // Q + Q^3 = 20 (P - 0.3) gives a Q from 0 to 1 only for P from 0.3 to 0.4, which the ends and the
+    // middle of the range of P miss.
     const res = evaluateSheet(
-      pair({ designConstraint: { lhs: 'Q/10', rhs: 'P_in - 0.3' } }),
+      pair(['P^3 - 0.01*b.Q', 0.34 ** 3], ['(Q + Q^3)/20 - P_in', -0.3]),
       table,
     );
-    expect(res.values.P).toBeCloseTo(0.31 / 0.9, 5);
-    expect(res.values.b__Q).toBeCloseTo(10 * (0.31 / 0.9 - 0.3), 5);
+    const { P, b__Q: Q } = res.values;
+    expect(P ** 3 - 0.01 * Q).toBeCloseTo(0.34 ** 3, 5);
+    expect(Q + Q ** 3).toBeCloseTo(20 * (P - 0.3), 5);
+    expect(P).toBeCloseTo(0.3608, 4);
     expect(res.verdict?.verdict).toBe('feasible');
     // One of the two is the outer value, and both are named by their path from the sheet.
     const found = itemOf(res, 'P');
@@ -380,7 +386,7 @@ describe('a calculated value that the circuit does not allow', () => {
     ]) {
       const child = sheet(file);
       const supply = { name: 'VDD', value: 0.5, unit: 'V', class: 'independent' as const };
-      const parent: SheetDoc = {
+      const parent: SheetDoc = olderForm({
         title: 'the sheet as a block',
         formatVersion: 2,
         params: [supply],
@@ -394,7 +400,7 @@ describe('a calculated value that the circuit does not allow', () => {
             ports: Object.fromEntries((child.ports as string[]).map((p) => [p, null])),
           },
         ],
-      };
+      });
       const inside = runSheet(parent, table, undefined, REFS);
       const top = runSheet(withParams(child, { VDD: 0.5 }), table, undefined, REFS);
       const item = itemOf(inside, node, ['amp']);

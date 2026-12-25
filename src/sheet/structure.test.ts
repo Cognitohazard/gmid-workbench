@@ -3,9 +3,11 @@
 // which sheets solve, which solved params read each other, and in what order they settle.
 
 import { describe, expect, it } from 'vitest';
-import { EXAMPLES } from './examples';
+import { cornerCheckShape } from './coverage';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import { REFS, loadLibrary, sheet, unwiredSheet } from './library.fixtures';
-import { heldShape } from './lines.fixtures';
+import type { LinedSheet } from './lines';
+import { heldShape, olderForm } from './lines.fixtures';
 import { resolvedSheet } from './resolve';
 import {
   analyzeStructure,
@@ -14,7 +16,7 @@ import {
   type StructureAssumption,
   type StructureReport,
 } from './structure';
-import type { SheetDoc, SheetGivens } from './types';
+import type { SheetDoc } from './types';
 
 describe('decomposeGraph', () => {
   it('a square chain: every unknown matched, no parts, one component per unknown in order', () => {
@@ -173,11 +175,27 @@ const relation = (r: StructureReport, id: string) => {
 };
 
 describe('analyzeStructure', () => {
-  const nmos = EXAMPLES[0];
+  /** One transistor at its bias, with the gain and the noise that its columns give. */
+  const states = { L: 0.5e-6, gm: '2*pi*GBW*CL', gm_id: 15 };
+  const nmos = (at: object = { vds: 0.6, vsb: 0 }): LinedSheet =>
+    linesOfFile(
+      oneTransistor(
+        { ...states, ...at },
+        {
+          params: [
+            { name: 'GBW', owner: 'spec', value: 10e6, unit: 'Hz' },
+            { name: 'CL', owner: 'spec', value: 1e-12, unit: 'F' },
+          ],
+          equations: [
+            { name: 'pole', expr: 'M1.gm/(2*pi*M1.cgg)' },
+            { name: 'noise', expr: 'M1.vnth_m' },
+          ],
+        },
+      ),
+    );
 
-  it('the single-device example is square with nothing to solve, as authored and held', () => {
-    for (const mode of ['size', 'verify'] as const) {
-      const r = analyse(nmos, mode);
+  it('one transistor at its bias is square with nothing to solve, as authored and held', () => {
+    for (const r of [analyzeStructure(nmos()), analyzeStructure(cornerCheckShape(nmos()))]) {
       expect(r.over).toEqual([]);
       expect(r.under).toEqual([]);
       expect(r.sets).toEqual([]);
@@ -188,22 +206,21 @@ describe('analyzeStructure', () => {
   });
 
   it('a device coordinate nothing places is free: a drain voltage left unstated', () => {
-    const givens: SheetGivens = { ...(nmos.givens as SheetGivens) };
-    delete givens.vds;
-    const r = analyzeStructure({ ...nmos, givens });
-    expect(r.under).toEqual(['d:vds']);
+    const r = analyzeStructure(nmos({ vsb: 0 }));
+    expect(r.under).toEqual(['d:M1.vds']);
     expect(r.dof).toBe(1);
   });
 
   it('a table relation reads the width only for a quantity that scales with it', () => {
-    const r = analyzeStructure(nmos);
-    // The capacitance the output pole reads scales with the width; the noise density too.
-    expect(relation(r, 't:cgg').reads).toContain('d:W');
-    expect(relation(r, 't:vnth_m').reads).toContain('d:W');
+    const r = analyzeStructure(nmos());
+    // The capacitance the pole reads scales with the width; the noise density too.
+    expect(relation(r, 't:M1.cgg').reads).toContain('d:M1.W');
+    expect(relation(r, 't:M1.vnth_m').reads).toContain('d:M1.W');
     // The gate voltage of a device bound by its selector reads the selector and the bias.
-    expect(relation(r, 't:vgs').reads).toEqual(['d:vgs', 'd:L', 'd:vds', 'd:vsb', 'd:gm_id']);
+    const at = ['d:M1.L', 'd:M1.vds', 'd:M1.vsb'];
+    expect(relation(r, 't:M1.vgs').reads).toEqual(['d:M1.vgs', ...at, 'd:M1.gm_id']);
     // The width reads the gate voltage, the bias and the extensive given.
-    expect(relation(r, 't:W').reads).toEqual(['d:W', 'd:vgs', 'd:L', 'd:vds', 'd:vsb', 'd:gm']);
+    expect(relation(r, 't:M1.W').reads).toEqual(['d:M1.W', 'd:M1.vgs', ...at, 'd:M1.gm']);
   });
 
   it('one design constraint is one inversion, paired with the param that carries it', () => {
@@ -227,7 +244,7 @@ describe('analyzeStructure', () => {
   });
 
   it('a constraint that reads no solved param is a conflict, and its param is free', () => {
-    const doc: SheetDoc = {
+    const doc = olderForm({
       title: 'conflict',
       polarity: 'n',
       params: [
@@ -245,7 +262,7 @@ describe('analyzeStructure', () => {
       ],
       equations: [],
       checks: [],
-    };
+    });
     const r = analyzeStructure(doc);
     expect(r.over).toEqual(['c:x']);
     expect(r.under).toEqual(['p:x']);

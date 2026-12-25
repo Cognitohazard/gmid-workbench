@@ -19,7 +19,7 @@ import {
 } from '../describe';
 import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
-import { ldo } from '../ldo.fixtures';
+import { olderLdo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';
 import { isImposed, verdictOf, type Item } from '../states';
@@ -42,7 +42,7 @@ const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
   evaluateLines(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
 
 describe('a circuit of the earlier format, as a file', () => {
-  for (const { path, doc } of [...libraryEntries(), { path: 'an LDO', doc: ldo }])
+  for (const { path, doc } of [...libraryEntries(), { path: 'an LDO', doc: olderLdo }])
     it(`has the numbers of ${path}`, () => {
       const old = runSheet(doc, table, undefined, REFS, { settings });
       const res = calculated(converted(path, doc));

@@ -13,7 +13,6 @@ import { generateEkvDevice } from '../demo/ekv';
 import {
   lineText as rawText,
   evaluateSheet,
-  resolvedSheet,
   sanitizeSheet,
   standardProblems,
   sweepSheet,
@@ -21,6 +20,11 @@ import {
   withOverrides,
 } from '../sheet';
 import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
+import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
+import { wired } from '../sheet/file/circuits.fixtures';
+import { linesOfFile, m1Of, oneTransistor } from '../sheet/file/file.fixtures';
+import type { LinedSheet } from '../sheet/lines';
+import { olderForm } from '../sheet/lines.fixtures';
 import type { AnyTable, DeviceTable, TableMeta } from '../types';
 import {
   allowedRows,
@@ -71,49 +75,81 @@ const TT = { corner: 'tt', temp: 27 };
 const check = (
   id: string,
   lhs: string,
-  op: SheetCheck['op'],
+  op: FileCheck['op'],
   rhs: string,
-  more = {},
-): SheetCheck => ({
-  id,
-  kind: 'spec',
-  lhs,
-  op,
-  rhs,
-  ...more,
-});
+  more: Partial<FileCheck> = {},
+): FileCheck => ({ id, kind: 'critical', lhs, op, rhs, ...more });
+
+/** The values that a designer accepts, all of them. An end that is left out sets no limit there. */
+interface FileRange {
+  min?: number;
+  max?: number;
+}
+/** The length L_x: the search finds it from the short end, or from the long one, or it is typed. */
+interface Length {
+  value?: number;
+  prefer?: 'min' | 'max';
+  range?: FileRange;
+}
+/** What else a sheet has: more entries of its lists, and more of the line of M1. */
+interface More extends Partial<Omit<FileSheet, 'transistors' | 'checks'>> {
+  m1?: object;
+}
 /** One transistor whose length is given to the search, with a gain target and `checks`. */
-const amp = (
+const ampFile = (
+  target: number,
+  checks: FileCheck[] = [],
+  { value, prefer, range }: Length = {},
+  { m1, params = [], equations = [], ...more }: More = {},
+): FileSheet =>
+  oneTransistor(
+    { gm_id: GM_ID, id: '20u', L: 'L_x', vds: VDS, region: 'none', ...m1 },
+    {
+      params: [
+        {
+          ...{ name: 'L_x', label: 'L of x', owner: 'choice', value: value ?? 'find', unit: 'm' },
+          ...(range ? { range } : {}),
+        },
+        { name: 'Av_target', owner: 'spec', value: target },
+        ...params,
+      ],
+      equations: [{ name: 'Av', expr: 'M1.gm/M1.gds' }, ...equations],
+      checks: [check('gain', 'Av', '>=', 'Av_target'), ...checks],
+      ...(prefer === 'max' ? { goal: { max: 'L_x' } } : {}),
+      ...more,
+    },
+  );
+const amp = (...of: Parameters<typeof ampFile>): LinedSheet => linesOfFile(ampFile(...of));
+/** The same sheet in the older form, which can find more than one length. */
+const older = (
   target: number,
   checks: SheetCheck[] = [],
   length: Partial<SheetVar> = {},
-): SheetDoc => ({
-  formatVersion: 2,
-  nodes: 'none',
-  title: 'amp',
-  description: '',
-  params: [
-    {
-      name: 'L_x',
-      label: 'L of x',
-      value: 400 * nm,
-      unit: 'm',
-      role: 'choice',
-      prefer: 'min',
-      ...length,
-    },
-    { name: 'Av_target', value: target, role: 'spec' },
-  ],
-  givens: { gm_id: String(GM_ID), id: '20u', L: 'L_x', vds: String(VDS), region: 'none' },
-  equations: [{ name: 'Av', expr: 'gm/gds' }],
-  checks: [check('gain', 'Av', '>=', 'Av_target'), ...checks],
-});
+): SheetDoc =>
+  olderForm({
+    formatVersion: 2,
+    nodes: 'none',
+    title: 'amp',
+    description: '',
+    params: [
+      {
+        ...{ name: 'L_x', label: 'L of x', value: 400 * nm, unit: 'm', role: 'choice' },
+        prefer: 'min',
+        ...length,
+      },
+      { name: 'Av_target', value: target, role: 'spec' },
+    ],
+    givens: { gm_id: String(GM_ID), id: '20u', L: 'L_x', vds: String(VDS), region: 'none' },
+    equations: [{ name: 'Av', expr: 'gm/gds' }],
+    checks: [{ id: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' }, ...checks],
+  });
 
-const find = (doc: SheetDoc, dev = device, keys = [TT]): FindResult =>
+type Sheet = SheetDoc | LinedSheet;
+const find = (doc: Sheet, dev = device, keys = [TT]): FindResult =>
   findLengths(doc, dev, keys, () => undefined);
-const one = (doc: SheetDoc): LengthFound => find(doc).lengths[0];
-const words = (doc: SheetDoc, keys = [TT], dev = device) => ({ doc, keys, device: dev });
-const said = (doc: SheetDoc, l = one(doc)): string[] => {
+const one = (doc: Sheet): LengthFound => find(doc).lengths[0];
+const words = (doc: Sheet, keys = [TT], dev = device) => ({ doc, keys, device: dev });
+const said = (doc: Sheet, l = one(doc)): string[] => {
   const lines = foundLines(l, words(doc));
   for (const line of lines) expect(standardProblems(line), lineText(line)).toEqual([]);
   return lines.map(lineText);
@@ -131,7 +167,7 @@ describe('the length it finds', () => {
     ]);
     // The checks of the design at that length, by the ordinary run.
     const at = (v: number) => {
-      const doc = amp(gainAt(612 * nm), [], { value: v, prefer: undefined });
+      const doc = amp(gainAt(612 * nm), [], { value: v });
       return runConditions(doc, device, [TT], () => undefined)[0].result?.checks[0].status;
     };
     expect(at(700 * nm)).toBe('pass');
@@ -140,22 +176,20 @@ describe('the length it finds', () => {
 
   it('is the shortest one that the smallest width of the table allows', () => {
     // At one gm/ID and one current, the width grows with the length.
-    const doc = amp(1);
-    doc.givens = { ...doc.givens!, id: '2u' };
+    const doc = amp(1, [], {}, { m1: { id: '2u' } });
     const width = (v: number): number =>
-      evaluateSheet(
-        {
-          ...doc,
-          params: [{ ...doc.params[0], value: v, prefer: undefined }, ...doc.params.slice(1)],
-        },
-        valuesOf(device.conditions[0]),
+      m1Of(
+        evaluateSheet(
+          amp(1, [], { value: v }, { m1: { id: '2u' } }),
+          valuesOf(device.conditions[0]),
+        ),
       ).sizing!.W;
     const [dev] = groupDevices([demo({ minWidth: width(612 * nm) })]);
     const [l] = find(doc, dev).lengths;
     expect(um(l.value)).toBe(0.7);
-    expect(l.by).toEqual({ id: 'min-width', at: { key: TT } });
+    expect(l.by).toEqual({ id: 'M1.min-width', at: { key: TT } });
     expect(foundLines(l, words(doc, [TT], dev)).map(lineText)[1]).toBe(
-      'At 500 nm, the next length in the table, the smallest width fails at the design point.',
+      'At 500 nm, the next length in the table, the smallest width of M1 fails at the design point.',
     );
   });
 
@@ -165,7 +199,12 @@ describe('the length it finds', () => {
 
   it('finds the length beside an equation that gives no number, and the verdict there is undetermined', () => {
     const doc = amp(gainAt(612 * nm));
-    const typo = { ...doc, equations: [...doc.equations, { name: 'unread', expr: 'gm/gdz' }] };
+    const typo = amp(
+      gainAt(612 * nm),
+      [],
+      {},
+      { equations: [{ name: 'unread', expr: 'M1.gm/M1.gdz' }] },
+    );
     expect(one(typo)).toEqual(one(doc));
     const run = runConditions(withFindResult(typo, find(typo)), device, [TT], () => undefined)[0];
     expect(run.points[0].verdict?.verdict).toBe('undetermined');
@@ -218,15 +257,14 @@ describe('the length it finds', () => {
 
   it('gives the margin of saturation in millivolts, and any other in percent', () => {
     // V_DS grows with the length, so saturation sets the shortest one.
-    const givens = { gm_id: String(GM_ID), id: '20u', L: 'L_x', vds: '0.2*L_x/1u' };
-    const doc: SheetDoc = { ...amp(gainAt(150 * nm)), givens };
+    const doc = amp(gainAt(150 * nm), [], {}, { m1: { vds: '0.2*L_x/1u', region: 'saturation' } });
     const l = one(doc);
-    expect(l.by?.id).toBe('region');
+    expect(l.by?.id).toBe('M1.region');
     const rows = allowedRows(l, words(doc));
     const margins = rows.map((r) => [lineText(r.name), ...r.margins.map((m) => m.slice(-2))]);
-    expect(margins).toContainEqual(['saturation', 'mV', 'mV']);
+    expect(margins).toContainEqual(['saturation of M1', 'mV', 'mV']);
     // 0.2 V per µm, over the lengths of the table.
-    const [low, high] = l.reasons!.allowed.find((a) => a.id === 'region')!.ends;
+    const [low, high] = l.reasons!.allowed.find((a) => a.id === 'M1.region')!.ends;
     expect(high!.margin! - low!.margin!).toBeCloseTo(0.2 * (2 - 0.15), 2);
   });
 
@@ -256,11 +294,10 @@ describe('the length it finds', () => {
     );
   });
 
-  it('stays in the range the sheet accepts, and its typed value does not matter', () => {
+  it('stays in the range the sheet accepts', () => {
     const range = { min: 302 * nm, max: 900 * nm };
     const l = one(amp(gainAt(100 * nm), [], { range }));
     expect([um(l.value), l.range?.stored.map(um)]).toEqual([0.35, [0.35, 0.5, 0.7]]);
-    expect(um(one(amp(gainAt(100 * nm), [], { range, value: 1.7e-6 })).value)).toBe(0.35);
     const doc = amp(gainAt(100 * nm), [], { range });
     expect(lineText(setByText(l, words(doc)))).toBe('your range sets it');
     expect(said(doc, l)).toEqual([
@@ -280,16 +317,21 @@ describe('the length it finds', () => {
   });
 
   it('checks the ends of the operating range and every condition, and names the strictest', () => {
-    const doc: SheetDoc = {
-      ...amp(gainAt(612 * nm), [check('area', 'L_x', '>=', 'L_min')]),
-      operatingRange: [{ name: 'hot', set: { L_min: '0.8u' } }],
+    const L_min: FileParam = {
+      ...{ name: 'L_min', owner: 'spec', value: 200 * nm, unit: 'm' },
+      operatingRange: { max: 800 * nm },
     };
-    doc.params.push({ name: 'L_min', value: 200 * nm, unit: 'm', role: 'spec' });
+    const doc = amp(
+      gainAt(612 * nm),
+      [check('area', 'L_x', '>=', 'L_min')],
+      {},
+      { params: [L_min] },
+    );
     const [two] = groupDevices([demo(), demo({}, 'ss')]);
     const keys = [TT, { corner: 'ss', temp: 27 }];
     const l = find(doc, two, keys).lengths[0];
     expect(um(l.value)).toBe(1);
-    expect(l.by).toMatchObject({ id: 'area', at: { rangeEnd: 'hot' } });
+    expect(l.by).toMatchObject({ id: 'area', at: { rangeEnd: 'L_min=hi' } });
     expect(lineText(setByText(l, words(doc, keys, two)))).toBe(
       `area sets it at ${conditionLabelIn(two, TT)} · 27 °C`,
     );
@@ -342,38 +384,30 @@ describe('the lengths that the tables store', () => {
   });
 
   /** The amplifier with a second transistor whose length is written from L_x. */
-  const beside = (
-    L: string,
-    base: SheetDoc = amp(gainAt(170 * nm)),
-    more: SheetDoc['equations'] = [],
-  ): SheetDoc => {
-    const child: SheetDoc = { ...amp(1), params: [], checks: [], equations: [] };
-    child.params = [{ name: 'L_c', value: 1e-6, unit: 'm' }];
-    child.givens = { ...base.givens!, L: 'L_c' };
-    return {
-      ...base,
-      equations: [...base.equations, ...more],
-      blocks: [{ name: 'tail', params: { L_c: L }, doc: child }],
-    };
+  const beside = (L: string, file = ampFile(gainAt(170 * nm)), device?: string): LinedSheet => {
+    const [m1] = file.transistors!;
+    const tail = { ...m1, name: 'tail', L, ...(device ? { device } : {}) };
+    return linesOfFile({ ...file, transistors: [m1, tail] });
   };
 
   it('include the length of each transistor that follows from the open one', () => {
-    const stored = (doc: SheetDoc): number[] | undefined => one(doc).range?.stored.map(um);
+    const stored = (doc: LinedSheet): number[] | undefined => one(doc).range?.stored.map(um);
     // Of 150, 180, 250, 350, 500, 700, 1000 and 2000 nm, these have their double in the list.
     expect(stored(beside('2*L_x'))).toEqual([0.25, 0.35, 0.5, 1]);
     expect(um(one(beside('2*L_x')).value)).toBe(0.25);
-    // The same through an equation of the sheet.
-    const two = beside('L_two', undefined, [{ name: 'L_two', expr: '2*L_x' }]);
-    expect(stored(two)).toEqual([0.25, 0.35, 0.5, 1]);
+    /** The length of the tail through an equation of the sheet. */
+    const through = (expr: string): LinedSheet =>
+      beside('L_two', ampFile(gainAt(170 * nm), [], {}, { equations: [{ name: 'L_two', expr }] }));
+    expect(stored(through('2*L_x'))).toEqual([0.25, 0.35, 0.5, 1]);
     // A length that follows from a calculated value has no number before the calculation.
-    const calculated = beside('L_two', undefined, [{ name: 'L_two', expr: 'L_x*(1 + 0*gm)' }]);
+    const calculated = through('L_x*(1 + 0*M1.gm)');
     expect(stored(calculated)).toHaveLength(8);
     expect(one(calculated).range?.leftOut).toBeUndefined();
   });
 
   it('leave out a length without a table for a transistor that follows, and the texts say so', () => {
     const LEFT_OUT = 'The search tried only lengths at which L of tail is in its table too.';
-    const found = beside('2*L_x', amp(gainAt(400 * nm)));
+    const found = beside('2*L_x', ampFile(gainAt(400 * nm)));
     const l = one(found);
     expect(l.range?.leftOut).toEqual({ follow: [{ path: ['tail'], key: TT }] });
     expect(said(found, l)).toEqual([
@@ -382,12 +416,12 @@ describe('the lengths that the tables store', () => {
       LEFT_OUT,
       'A length near 400 nm could pass too. Simulate it, and 800 nm for tail, to find out.',
     ]);
-    const longest = beside('2*L_x', amp(1, [], { prefer: 'max' }));
+    const longest = beside('2*L_x', ampFile(1, [], { prefer: 'max' }));
     expect(said(longest).slice(0, 2)).toEqual([
       '1 µm is the longest length that was tried, and it passes every requirement.',
       LEFT_OUT,
     ]);
-    const never = beside('2*L_x', amp(gainAt(1200 * nm)));
+    const never = beside('2*L_x', ampFile(gainAt(1200 * nm)));
     const [n, w] = [one(never), words(never)];
     expect(said(never).slice(0, 2)).toEqual([
       'Gain fails at the design point at every length that was tried.',
@@ -396,12 +430,12 @@ describe('the lengths that the tables store', () => {
     expect(lineText(setByText(n, w))).toBe('gain fails at every length tried');
     expect(lineText(noLengthClause(n, w))).toBe('gain fails at every L of x that was tried');
     const area = check('area', 'L_x', '<=', '0.45u');
-    const conflict = beside('2*L_x', amp(gainAt(400 * nm), [area]));
+    const conflict = beside('2*L_x', ampFile(gainAt(400 * nm), [area]));
     expect(said(conflict)[0]).toBe(
       'Gain fails at 350 nm, and area fails at 500 nm, the next length that was tried.',
     );
     expect(lineText(simulateClause(one(conflict)) ?? [])).toBe(
-      'simulate the device of this sheet at L = 420 nm and tail at L = 840 nm to find out',
+      'simulate M1 at L = 420 nm and tail at L = 840 nm to find out',
     );
   });
 
@@ -418,7 +452,7 @@ describe('the lengths that the tables store', () => {
     ]);
     // 700 nm lies in the range, and its double is not stored.
     const range = { min: 0.6e-6, max: 0.8e-6 };
-    expect(said(beside('2*L_x', amp(1, [], { range })))).toEqual([
+    expect(said(beside('2*L_x', ampFile(1, [], { range })))).toEqual([
       'The table has no length between 600 and 800 nm at which L of tail is in its table too.',
       'The nearest ones are 500 nm and 1 µm.',
     ]);
@@ -439,20 +473,19 @@ describe('the lengths that the tables store', () => {
         ])[0],
     );
     const both = (range?: SheetVar['range']) => {
-      const doc = beside('L_x', amp(1, [], { range }));
-      doc.blocks![0].device = 'other';
+      const doc = beside('L_x', ampFile(1, [], { range }), 'other');
       const [l] = findLengths(doc, own, [TT], (d) => (d === 'other' ? other : undefined)).lengths;
       return { l, lines: said(doc, l) };
     };
     const { l, lines } = both();
     expect(l.range?.stored.map(um)).toEqual([0.5, 0.7]);
-    expect(l.range?.leftOut?.apart?.map(({ path }) => path)).toEqual([[], ['tail']]);
+    expect(l.range?.leftOut?.apart?.map(({ path }) => path)).toEqual([['M1'], ['tail']]);
     expect(lines.slice(0, 2)).toEqual([
       '500 nm is the shortest length that was tried, and it passes every requirement.',
-      'The search tried only lengths that the tables of the device of this sheet and tail have in common.',
+      'The search tried only lengths that the tables of M1 and tail have in common.',
     ]);
     expect(both({ min: 0.3e-6, max: 0.4e-6 }).lines).toEqual([
-      'The tables of the device of this sheet and tail have no length in common between 300 and 400 nm.',
+      'The tables of M1 and tail have no length in common between 300 and 400 nm.',
       'The nearest one is 500 nm.',
     ]);
   });
@@ -463,7 +496,7 @@ describe('the lengths that the tables store', () => {
     const [l] = find(doc, dev, TWO).lengths;
     const lines = foundLines(l, words(doc, TWO, dev)).map(lineText);
     expect(lines[0]).toBe(
-      'The tables of the device of this sheet at tt · 27 °C and at ss · 27 °C have no length in common.',
+      'The tables of M1 at tt · 27 °C and at ss · 27 °C have no length in common.',
     );
   });
 
@@ -474,15 +507,12 @@ describe('the lengths that the tables store', () => {
     const doc = amp(gainAt(300 * nm));
     const [l] = find(doc, dev).lengths;
     expect(lineText(setByText(l, words(doc)))).toBe('no lengths in the table');
-    expect(said(doc, l)).toEqual([
-      'The table of the device of this sheet has no lengths.',
-      'Type L of x.',
-    ]);
+    expect(said(doc, l)).toEqual(['The table of M1 has no lengths.', 'Type L of x.']);
   });
 });
 
 describe('a length between two stored ones that is worth a simulation', () => {
-  const between = (doc: SheetDoc) => {
+  const between = (doc: Sheet) => {
     const { between: b } = one(doc);
     return b && { lengths: b.lengths.map(um), at: um(b.at) };
   };
@@ -512,11 +542,12 @@ describe('a length between two stored ones that is worth a simulation', () => {
   });
 
   it('reads every condition, also one that did not stop the search', () => {
-    const doc: SheetDoc = {
-      ...amp(gainAt(520 * nm), [check('swing', 'L_x', '>=', 'L_min')]),
-      operatingRange: [{ name: 'hot', set: { L_min: '0.64u' } }],
+    const L_min: FileParam = {
+      ...{ name: 'L_min', owner: 'spec', value: 200 * nm, unit: 'm' },
+      operatingRange: { max: 640 * nm },
     };
-    doc.params.push({ name: 'L_min', value: 200 * nm, unit: 'm', role: 'spec' });
+    const swing = check('swing', 'L_x', '>=', 'L_min');
+    const doc = amp(gainAt(520 * nm), [swing], {}, { params: [L_min] });
     expect(between(doc)?.at).toBe(0.64);
   });
 
@@ -625,8 +656,7 @@ describe('no length', () => {
   });
 
   it('says that no length has an answer, with the reason', () => {
-    const doc = amp(gainAt(100 * nm));
-    doc.givens = { ...doc.givens!, gm_id: '500' };
+    const doc = amp(gainAt(100 * nm), [], {}, { m1: { gm_id: 500 } });
     const l = one(doc);
     expect(l.none?.why).toBe('no-answer');
     expect(foundLines(l, words(doc)).length).toBeGreaterThan(1);
@@ -656,15 +686,17 @@ describe('no length', () => {
 });
 
 describe('the feasible range of a choice', () => {
-  const range = (doc: SheetDoc, name: string, dev = device) => {
+  const range = (doc: Sheet, name: string, dev = device) => {
     const { ends, ...r } = feasibleRange(name, doc, dev, [TT], () => undefined);
     return { ...r, ends: ends?.map(({ fails: _, ...e }) => ({ ...e, by: e.by?.id })) };
   };
   /** The amplifier with every length typed, and each of `more` as a choice. */
-  const typed = (target: number, checks: SheetCheck[] = [], more: SheetVar[] = []): SheetDoc => {
-    const doc = amp(target, checks, { prefer: undefined });
-    return { ...doc, params: [...doc.params, ...more] };
-  };
+  const typed = (
+    target: number,
+    checks: FileCheck[] = [],
+    params: FileParam[] = [],
+    more: More = {},
+  ): LinedSheet => amp(target, checks, { value: 400 * nm }, { params, ...more });
 
   it('goes from the found length to the other limit of the search', () => {
     const doc = amp(gainAt(612 * nm), [check('area', 'L_x', '<=', '1.234u')]);
@@ -683,12 +715,13 @@ describe('the feasible range of a choice', () => {
   });
 
   it('has no value beside a mistake in an equation, and only those that meet a critical equality', () => {
-    const doc = typed(gainAt(612 * nm));
-    const typo = { ...doc, equations: [...doc.equations, { name: 'unread', expr: 'gm/gdz' }] };
+    const typo = typed(gainAt(612 * nm), [], [], {
+      equations: [{ name: 'unread', expr: 'M1.gm/M1.gdz' }],
+    });
     const { ends, none } = range(typo, 'L_x');
     expect(ends).toBeUndefined();
     expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContain(
-      'Nothing defines gdz, which unread reads.',
+      'unread reads M1.gdz, and M1 has no quantity or table column of that name.',
     );
     const equal = typed(1, [check('match', 'L_x', '==', '1u', { tolPct: 1 })]);
     expect(range(equal, 'L_x').ends).toEqual([
@@ -709,8 +742,7 @@ describe('the feasible range of a choice', () => {
       },
       ends: [{ at: 0.15e-6 }, { at: 2e-6 }],
     });
-    const doc = typed(1);
-    doc.params[0] = { ...doc.params[0], min: 300 * nm, max: 900 * nm, range: { max: 0.8e-6 } };
+    const doc = amp(1, [], { value: 400 * nm, range: { max: 0.8e-6 } });
     expect(range(doc, 'L_x').searched).toEqual({
       lo: 0.15e-6,
       hi: 0.7e-6,
@@ -721,11 +753,13 @@ describe('the feasible range of a choice', () => {
   });
 
   /** The gm/ID as a choice, at a fixed length of 0.35 µm: the gain needs just under 15. */
-  const biased = (value: number, checks: SheetCheck[] = []): SheetDoc => {
-    const doc = typed(gainAt(350 * nm) * 0.9998, checks, [
-      { name: 'gmid', value, unit: '1/V', role: 'choice', min: 5, max: 20 },
-    ]);
-    return { ...doc, givens: { ...doc.givens!, L: '0.35u', gm_id: 'gmid' } };
+  const biased = (value: number, checks: FileCheck[] = [], more: More = {}): LinedSheet => {
+    const { params = [], m1, ...rest } = more;
+    const gmid: FileParam = { name: 'gmid', owner: 'choice', value, unit: '1/V' };
+    return typed(gainAt(350 * nm) * 0.9998, checks, [gmid, ...params], {
+      m1: { L: '0.35u', gm_id: 'gmid', ...m1 },
+      ...rest,
+    });
   };
 
   it('of a gm/ID goes over what the table gives at the length of the design', () => {
@@ -746,14 +780,12 @@ describe('the feasible range of a choice', () => {
     const [triode] = groupDevices([
       generateEkvDevice({ lengths: [0.18e-6, 0.5e-6], vsb: { min: 0, max: 0.05, step: 0.05 } }),
     ]);
-    const diode = (value: number): SheetDoc => {
-      const doc = biased(value);
-      doc.params.find((p) => p.name === 'Av_target')!.value = 0.01;
-      const { vds: _, ...givens } = doc.givens!;
-      return { ...doc, givens: { ...givens, diode: true } };
-    };
+    const diode = (value: number) =>
+      typed(0.01, [], [{ name: 'gmid', owner: 'choice', value, unit: '1/V' }], {
+        m1: { L: '0.35u', gm_id: 'gmid', vds: undefined, diode: true },
+      });
     const sized = (value: number) =>
-      evaluateSheet(diode(value), valuesOf(triode.conditions[0])).sizing?.ok;
+      m1Of(evaluateSheet(diode(value), valuesOf(triode.conditions[0]))).sizing?.ok;
     const { searched, ends } = range(diode(12), 'gmid', triode);
     const { lo, hi } = searched!;
     expect([0.99, 1, 1.01].map((k) => sized(lo * k))).toEqual([false, true, true]);
@@ -765,17 +797,14 @@ describe('the feasible range of a choice', () => {
   });
 
   it('ends at the smallest width of the table, which a low gm/ID needs least of', () => {
-    const doc = biased(16);
-    doc.params.find((p) => p.name === 'Av_target')!.value = 1;
-    doc.givens = { ...doc.givens!, id: '2u' };
-    const at12 = { ...doc.params.find((p) => p.name === 'gmid')!, value: 12 };
-    const narrow = evaluateSheet(
-      { ...doc, params: doc.params.map((p) => (p.name === 'gmid' ? at12 : p)) },
-      valuesOf(device.conditions[0]),
-    ).sizing!.W;
+    const doc = (value: number) =>
+      typed(1, [], [{ name: 'gmid', owner: 'choice', value, unit: '1/V' }], {
+        m1: { L: '0.35u', gm_id: 'gmid', id: '2u' },
+      });
+    const narrow = m1Of(evaluateSheet(doc(12), valuesOf(device.conditions[0]))).sizing!.W;
     const [dev] = groupDevices([demo({ minWidth: narrow * 0.9998 })]);
-    const { searched, ends } = range(doc, 'gmid', dev);
-    expect(ends).toEqual([{ at: 12, by: 'min-width' }, { at: searched!.hi }]);
+    const { searched, ends } = range(doc(16), 'gmid', dev);
+    expect(ends).toEqual([{ at: 12, by: 'M1.min-width' }, { at: searched!.hi }]);
   });
 
   it('is written with every digit of a length, and the unit once where the ends share it', () => {
@@ -796,7 +825,7 @@ describe('the feasible range of a choice', () => {
 
   it('gives both requirements where their ends cross, and no proof where nothing passes', () => {
     const cross = [check('top', 'gmid', '<=', '14.2')];
-    const text = (doc: SheetDoc): string =>
+    const text = (doc: LinedSheet): string =>
       feasibleText(
         feasibleRange('gmid', doc, device, [TT], () => undefined),
         doc.params.find((p) => p.name === 'gmid'),
@@ -831,28 +860,15 @@ describe('the feasible range of a choice', () => {
 
   it('says at each end why the design has no answer beyond it', () => {
     // The drain voltage leaves the table above 1 V, and the drain current is negative below 0.2 V.
-    const doc = typed(
-      1,
-      [],
-      [
-        {
-          name: 'V_x',
-          value: 0.5,
-          unit: 'V',
-          role: 'choice',
-          class: 'independent',
-          min: 0.01,
-          max: 1.6,
-        },
-      ],
-    );
-    doc.givens = { ...doc.givens!, vds: 'V_x', id: '20u*(V_x - 0.2)' };
+    const V_x: FileParam = {
+      ...{ name: 'V_x', owner: 'choice', value: 0.5, unit: 'V' },
+      range: { min: 0.01, max: 1.6 },
+    };
+    const doc = typed(1, [], [V_x], { m1: { vds: 'V_x', id: '20u*(V_x - 0.2)' } });
     const { ends } = feasibleRange('V_x', doc, device, [TT], () => undefined);
     expect(ends?.map((e) => e.at)).toEqual([0.2001, 1]);
     const why = ends!.map((e) => e.by?.reason?.map(lineText).join(' '));
-    expect(why[0]).toBe(
-      'The device of this sheet cannot be sized, because its drain current is 0 A.',
-    );
+    expect(why[0]).toContain('Transistor M1 cannot be sized, because its drain current is 0 A.');
     expect(why[1]).toMatch(/drain-source voltage of 1\.0/);
   });
 
@@ -886,48 +902,48 @@ describe('the feasible range of a choice', () => {
     expect(range(doc, 'gmid').ends?.[1].by).toBeUndefined();
   });
 
-  it('of any other choice goes over the range of its sweep, and is unknown where nothing gives one', () => {
-    const load = (more: Partial<SheetVar>): SheetDoc =>
+  it('of any other choice goes over the range that the designer accepts, and is unknown where nothing gives one', () => {
+    const load = (ends?: FileRange) =>
       typed(
         1,
         [check('slow', 'C_L', '<=', '3p')],
-        [{ name: 'C_L', value: 1e-12, unit: 'F', role: 'choice', ...more }],
+        [
+          {
+            ...{ name: 'C_L', owner: 'choice', value: 1e-12, unit: 'F' },
+            ...(ends ? { range: ends } : {}),
+          },
+        ],
       );
     expect(range(load({ min: 1e-13, max: 1e-11 }), 'C_L')).toEqual({
       name: 'C_L',
-      searched: { lo: 1e-13, hi: 1e-11, ends: ['sweep', 'sweep'], scale: 'log' },
+      searched: { lo: 1e-13, hi: 1e-11, ends: ['range', 'range'], scale: 'log' },
       ends: [{ at: 1e-13 }, { at: 3e-12, by: 'slow' }],
     });
     // Zero has no place on a scale of ratios.
     expect(range(load({ min: 0, max: 1e-11 }), 'C_L').ends?.map((e) => e.at)).toEqual([0, 3e-12]);
-    expect(range(load({}), 'C_L')).toEqual({ name: 'C_L' });
+    expect(range(load(), 'C_L')).toEqual({ name: 'C_L' });
   });
 
   it('of a current tries values between its ends only where a node voltage moves with it', () => {
     // From 22 µA to 45 µA the dip fails.
-    const stage = (more: Partial<SheetDoc>, vds: string): SheetDoc => {
-      const doc = typed(
+    const stage = (more: More) =>
+      typed(
         1,
         [check('dip', '(I_d - 22u)*(I_d - 45u)', '>=', '0')],
         [
-          { name: 'I_d', value: 10e-6, unit: 'A', role: 'choice', min: 2e-6, max: 82e-6 },
-          { name: 'V_top', value: 0.9, unit: 'V', role: 'spec', class: 'independent' },
+          {
+            ...{ name: 'I_d', owner: 'choice', value: 10e-6, unit: 'A' },
+            range: { min: 2e-6, max: 82e-6 },
+          },
         ],
+        { ...more, m1: { ...wired('M1', 'n', 'out in gnd gnd'), id: 'I_d', vds: undefined } },
       );
-      return { ...doc, ...more, givens: { ...doc.givens!, id: 'I_d', vds } };
-    };
-    const nodes = { d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
-    const held = stage({ nodes, levels: { out: 'V_top' }, ports: ['in'] }, 'V_top');
+    const held = stage({ imposed: { out: 0.9, in: 'find' } });
     expect(range(held, 'I_d').ends).toEqual([{ at: 2e-6 }, { at: 82e-6 }]);
-    const loaded = stage(
-      {
-        nodes,
-        levels: { vdd: 'V_top' },
-        elements: [{ name: 'load', kind: 'R', between: ['vdd', 'out'], value: '5k' }],
-        ports: ['in'],
-      },
-      'V_top - I_d*5k',
-    );
+    const loaded = stage({
+      imposed: { vdd: 0.9, in: 'find' },
+      elements: [{ name: 'load', kind: 'R', between: ['vdd', 'out'], value: '5k' }],
+    });
     expect(range(loaded, 'I_d').ends).toEqual([
       { at: 2e-6 },
       { at: 22e-6, by: 'dip', again: 51.55e-6 },
@@ -936,30 +952,34 @@ describe('the feasible range of a choice', () => {
 
   it('of a current is found where it is a small part of two decades, from both sides', () => {
     // The gain target of a common-gate stage, for example, holds only between two currents.
-    const stage = (value: number): SheetDoc => {
-      const doc = typed(
+    const stage = (value: number) =>
+      typed(
         1,
         [check('band', '(I_d - 15.2u)*(25.67u - I_d)', '>=', '0')],
-        [{ name: 'I_d', value, unit: 'A', role: 'choice', min: 2e-6, max: 200e-6 }],
+        [
+          {
+            ...{ name: 'I_d', owner: 'choice', value, unit: 'A' },
+            range: { min: 2e-6, max: 200e-6 },
+          },
+        ],
+        { m1: { id: 'I_d' } },
       );
-      return { ...doc, givens: { ...doc.givens!, id: 'I_d' } };
-    };
     for (const value of [40e-6, 3e-6])
       expect(range(stage(value), 'I_d').ends?.map((e) => e.at)).toEqual([15.2e-6, 25.67e-6]);
   });
 
   it('checks the ends of the operating range and every condition, and names where the limit is', () => {
-    const doc: SheetDoc = {
-      ...biased(16, [check('swing', 'gmid', '<=', '18 - V_in')]),
-      operatingRange: [{ name: 'high', set: { V_in: '1.5' } }],
+    const V_in: FileParam = {
+      ...{ name: 'V_in', owner: 'spec', value: 0, unit: 'V' },
+      operatingRange: { max: 1.5 },
     };
-    doc.params.push({ name: 'V_in', value: 0, unit: 'V', role: 'spec' });
+    const doc = biased(16, [check('swing', 'gmid', '<=', '18 - V_in')], { params: [V_in] });
     const [both] = groupDevices([demo(), demo({}, 'ss')]);
     const keys = [TT, { corner: 'ss', temp: 27 }];
     const { ends } = feasibleRange('gmid', doc, both, keys, () => undefined);
     expect(ends?.[1]).toMatchObject({
       at: 16.5,
-      by: { id: 'swing', at: { key: TT, rangeEnd: 'high' } },
+      by: { id: 'swing', at: { key: TT, rangeEnd: 'V_in=hi' } },
     });
   });
 });
@@ -967,7 +987,7 @@ describe('the feasible range of a choice', () => {
 describe('several lengths', () => {
   /** Two transistors whose gains add, so the sum of the two lengths has to reach the target. */
   const pair = (sum: number, order: string[], start = 500 * nm): SheetDoc => {
-    const doc = amp(0, [check('sum', 'L_x + L_y', '>=', 'L_sum')]);
+    const doc = older(0, [{ id: 'sum', kind: 'spec', lhs: 'L_x + L_y', op: '>=', rhs: 'L_sum' }]);
     const given = { gm_id: '15', id: '20u', vds: '0.5', region: 'none' } as const;
     return {
       ...doc,
@@ -981,7 +1001,7 @@ describe('several lengths', () => {
         {
           name: 'y',
           params: { L: 'L_y' },
-          doc: {
+          doc: olderForm({
             formatVersion: 2,
             nodes: 'none',
             title: 'y',
@@ -990,7 +1010,7 @@ describe('several lengths', () => {
             givens: { ...given, L: 'L' },
             equations: [],
             checks: [],
-          },
+          }),
         },
       ],
     } as SheetDoc;
@@ -1054,16 +1074,17 @@ describe('several lengths', () => {
     });
 
     it('by a parent: the block takes that length, and the other as found', () => {
-      const parent = (L_x: string): SheetDoc => ({
-        formatVersion: 2,
-        nodes: 'none',
-        title: 'parent',
-        description: '',
-        params: [],
-        equations: [],
-        checks: [],
-        blocks: [{ name: 'a', params: { L_x }, doc: found }],
-      });
+      const parent = (L_x: string): SheetDoc =>
+        olderForm({
+          formatVersion: 2,
+          nodes: 'none',
+          title: 'parent',
+          description: '',
+          params: [],
+          equations: [],
+          checks: [],
+          blocks: [{ name: 'a', params: { L_x }, doc: found }],
+        });
       expect(verdict(parent('800n'))).toBe('compliant');
       expect(verdict(parent('600n'))).toBe('non-compliant');
     });
@@ -1093,27 +1114,35 @@ describe('several lengths', () => {
 
 describe('what is stored', () => {
   const doc = amp(gainAt(612 * nm));
-  const inputs = (d: SheetDoc, dev = device, keys = [TT]) =>
-    foundFor(d, dev, keys, () => undefined);
+  const inputs = (d: Sheet, dev = device, keys = [TT]) => foundFor(d, dev, keys, () => undefined);
 
   it('writes each found length with the inputs it was found for, and takes away an old one', () => {
     const r = find(doc);
     const written = withFindResult(doc, r);
-    expect(written.params[0]).toMatchObject({ value: 400 * nm, found: { for: r.for } });
+    expect(written.params[0]).toMatchObject({ found: { for: r.for } });
     expect(um(written.params[0].found?.value)).toBe(0.7);
     expect(foundIsCurrent(written, inputs(written))).toBe(true);
     const failed = withFindResult(written, find(amp(gainAt(2500 * nm))));
     expect(failed.params[0].found).toBeUndefined();
-    expect(sanitizeSheet(JSON.parse(JSON.stringify(written)))?.params[0]).toEqual(
-      written.params[0],
-    );
+    // A sheet file holds it apart from the sheet, and gives the same length.
+    const { value } = written.params[0].found!;
+    const found = { for: r.for, values: { L_x: value } };
+    expect(amp(gainAt(612 * nm), [], {}, { found }).params[0].found).toEqual({ value, for: r.for });
   });
 
   it('is found for the same inputs where a table is read without its values', () => {
     // The page asks before the values of a table are read. A block has a device of its own.
     const named = { ...demo(), id: { ...demo().id, device: 'lvt' } };
-    const child: SheetDoc = { ...amp(1), checks: [] };
-    const bound: SheetDoc = { ...doc, blocks: [{ name: 'b', device: 'lvt', doc: child }] };
+    const child: FileSheet = oneTransistor({ L: 1e-6, id: '20u', gm_id: GM_ID, vds: VDS });
+    const bound = amp(
+      gainAt(612 * nm),
+      [],
+      {},
+      {
+        sheets: [{ name: 'child', sheet: child }],
+        blocks: [{ name: 'b', ref: 'child', device: 'lvt' }],
+      },
+    );
     const from = (read: (t: DeviceTable) => AnyTable, of = named): string => {
       const [own, lvt] = [demo(), of].map((t) => groupDevices([read(t)])[0]);
       return foundFor(bound, own, [TT], (binding) => (binding === 'lvt' ? lvt : undefined));
@@ -1126,28 +1155,22 @@ describe('what is stored', () => {
   it('is out of date after a change that can move it, and not after one that cannot', () => {
     const was = inputs(doc);
     expect(inputs(amp(gainAt(613 * nm)))).not.toBe(was);
-    expect(
-      inputs({ ...doc, params: [{ ...doc.params[0], prefer: 'max' }, doc.params[1]] }),
-    ).not.toBe(was);
+    expect(inputs(amp(gainAt(612 * nm), [], { prefer: 'max' }))).not.toBe(was);
     const [other] = groupDevices([demo({}, 'ss')]);
     expect(inputs(doc, other, [{ corner: 'ss', temp: 27 }])).not.toBe(was);
     expect(inputs({ ...doc, title: 'renamed' })).toBe(was);
     const noted = doc.params.map((p) => ({ ...p, note: 'a note', label: 'a label' }));
     expect(inputs({ ...doc, params: noted })).toBe(was);
-    expect(
-      inputs({ ...doc, params: [{ ...doc.params[0], min: 1e-7, value: 7e-7 }, doc.params[1]] }),
-    ).toBe(was);
   });
 
   it('evaluates the design at the found length, and withholds what reads one that was not found', () => {
-    const run = (d: SheetDoc) => runConditions(d, device, [TT], () => undefined)[0];
+    const run = (d: Sheet) => runConditions(d, device, [TT], () => undefined)[0];
     const found = run(withFindResult(doc, find(doc)));
     expect(um(found.result?.values.L_x)).toBe(0.7);
     expect(found.result?.verdict?.verdict).toBe('feasible');
     const none = run(doc);
     expect(none.result?.verdict?.verdict ?? 'none').not.toBe('feasible');
     expect(none.result?.checks[0].status).toBe('na');
-    expect(resolvedSheet(doc).doc.params[0].value).toBeNaN();
     // The sheet itself has no fault: only its value is missing.
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
   });
@@ -1169,13 +1192,18 @@ describe('what is stored', () => {
 describe('the inputs of a found length', () => {
   it('hold a parameter of a block and a node whose name is also a key for words', () => {
     const child = (title: string, note: string): SheetDoc => ({
-      ...amp(gainAt(612 * nm)),
+      ...older(gainAt(612 * nm)),
       levels: { note },
       blocks: [
         {
           name: 'b',
           params: { title },
-          doc: { ...amp(1), params: [{ name: 'title', value: 1 }], givens: undefined, checks: [] },
+          doc: {
+            ...older(1),
+            params: [{ name: 'title', value: 1 }],
+            givens: undefined,
+            checks: [],
+          },
         },
       ],
     });
@@ -1193,7 +1221,7 @@ describe('the keys', () => {
       .map((w) => w.message);
 
   it('refuses an end that is not one, a value nobody chooses, and one that is no length', () => {
-    const doc = amp(10);
+    const doc = older(10);
     const change = (i: number, p: Partial<SheetVar>): SheetDoc => ({
       ...doc,
       params: doc.params.map((q, k) => (k === i ? { ...q, ...p } : q)),
@@ -1208,7 +1236,7 @@ describe('the keys', () => {
   });
 
   it('asks for the order of the searches where there are two', () => {
-    const doc = amp(10);
+    const doc = older(10);
     const two: SheetDoc = {
       ...doc,
       params: [...doc.params, { ...doc.params[0], name: 'L_z' }],
@@ -1222,7 +1250,7 @@ describe('the keys', () => {
 
   it('keeps what a file writes, and reports what it cannot read', () => {
     const lost: string[] = [];
-    const raw = { ...amp(10), findOrder: 'L_x' } as unknown as Record<string, unknown>;
+    const raw = { ...older(10), findOrder: 'L_x' } as unknown as Record<string, unknown>;
     sanitizeSheet(raw, 0, lost as never);
     expect(lost.length).toBe(1);
   });

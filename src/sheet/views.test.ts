@@ -3,6 +3,7 @@
 // the knob, from full evaluations of the design. Tested against differences the test computes from
 // evaluations of its own, on a common-source stage whose gain is gm/gds.
 
+import { olderForm } from './lines.fixtures';
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import {
@@ -13,7 +14,10 @@ import {
   solvedValuesIn,
   withParams,
 } from './index';
+import type { FileParam, FileSheet } from './file';
+import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { sheet, REFS, table } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { withoutRange, type SheetDoc } from './types';
 import { quantityText } from './quantity';
 
@@ -22,32 +26,38 @@ const dev = generateDemoDevice({
   vsb: { min: 0, max: 0.4, step: 0.05 },
 });
 
-/** A common-source stage: one device at a stated drain voltage, its gain gm/gds against the
+const VD: FileParam = {
+  name: 'VD',
+  owner: 'choice',
+  value: 0.6,
+  unit: 'V',
+  range: { min: 0.2, max: 1.5 },
+};
+
+/** A common-source stage: one transistor at a stated drain voltage, its gain gm/gds against the
  *  designer's gm/ID and length. */
-const stage = (over: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'common-source stage',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [
-    { name: 'gm_id', value: 12, min: 6, max: 18, role: 'choice' },
-    { name: 'L', value: 0.5e-6, unit: 'm', min: 0.2e-6, max: 2e-6, role: 'choice' },
-    { name: 'VD', value: 0.6, unit: 'V', min: 0.2, max: 1.5, role: 'choice', class: 'independent' },
-    { name: 'off', value: 0, min: -1, max: 1, role: 'choice' },
-  ],
-  givens: { L: 'L', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: '0' },
-  equations: [
-    { name: 'gain', expr: 'gm/gds', unit: 'V/V' },
-    { name: 'square', expr: 'gm_id^2' },
-    { name: 'shifted', expr: 'off' },
-  ],
-  checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'gain', op: '>=', rhs: '10' }],
-  ...over,
-});
+const stage = (vd = 0.6): LinedSheet =>
+  linesOfFile({
+    formatVersion: 3,
+    title: 'common-source stage',
+    params: [
+      { name: 'gm_id', owner: 'choice', value: 12, range: { min: 6, max: 18 } },
+      { name: 'L', owner: 'choice', value: 0.5e-6, unit: 'm', range: { min: 0.2e-6, max: 2e-6 } },
+      { ...VD, value: vd } as FileParam,
+      { name: 'off', owner: 'choice', value: 0, range: { min: -1, max: 1 } },
+    ],
+    transistors: [{ name: 'M1', type: 'n', L: 'L', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: 0 }],
+    equations: [
+      { name: 'gain', expr: 'M1.gm/M1.gds', unit: 'V/V' },
+      { name: 'square', expr: 'gm_id^2' },
+      { name: 'shifted', expr: 'off' },
+    ],
+    checks: [{ id: 'gain-spec', kind: 'critical', lhs: 'gain', op: '>=', rhs: 10 }],
+  });
 
 /** The relative change of `name` for a 1 % change of `knob`, from a central difference the test
  *  takes itself. */
-function centralRel(doc: SheetDoc, knob: string, name: string): number {
+function centralRel(doc: LinedSheet, knob: string, name: string): number {
   const p = doc.params.find((q) => q.name === knob)!;
   const h = 0.01 * p.value;
   const at = (x: number) => evaluateSheet(withParams(withoutRange(doc), { [knob]: x }), dev);
@@ -103,12 +113,7 @@ describe('the decisions view: how each result moves with each choice', () => {
 
   it('takes the difference on the side that stays on the table, and says so', () => {
     // At VD = 1.2 V the device sits on the table's last vds node: the probe 1 % up is beyond it.
-    const [r] = sheetSensitivities(
-      stage({ params: stage().params.map((p) => (p.name === 'VD' ? { ...p, value: 1.2 } : p)) }),
-      dev,
-      undefined,
-      { params: ['VD'] },
-    );
+    const [r] = sheetSensitivities(stage(1.2), dev, undefined, { params: ['VD'] });
     expect(r.error).toMatch(/The slope is taken on the other side instead\.$/);
     const gain = r.results.find((x) => x.name === 'gain')!;
     expect(Number.isFinite(gain.relPerPct)).toBe(true);
@@ -118,12 +123,7 @@ describe('the decisions view: how each result moves with each choice', () => {
 
   it('gives no numbers where the design itself reads beyond its table', () => {
     // At VD = 1.3 V the device is beyond its table at the design itself: no knob has numbers.
-    const [r] = sheetSensitivities(
-      stage({ params: stage().params.map((p) => (p.name === 'VD' ? { ...p, value: 1.3 } : p)) }),
-      dev,
-      undefined,
-      { params: ['gm_id'] },
-    );
+    const [r] = sheetSensitivities(stage(1.3), dev, undefined, { params: ['gm_id'] });
     expect(r.results).toEqual([]);
     expect(r.checks).toEqual([]);
   });
@@ -145,36 +145,36 @@ describe('the decisions view: how each result moves with each choice', () => {
   });
 });
 
-/** One device with the derived quantities a formula reads, its operating point, and a gate
+/** One transistor with the derived quantities a formula reads, its operating point, and a gate
  *  voltage that bounds the drain voltage it is held at. */
-const reader = (): SheetDoc => ({
+const readerFile = (over: Partial<FileSheet> = {}): FileSheet => ({
+  formatVersion: 3,
   title: 'reader',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
   params: [
-    { name: 'gm_id', value: 12, min: 6, max: 18, role: 'choice' },
-    { name: 'VD', value: 0.6, unit: 'V', min: 0.2, max: 1.1, role: 'choice', class: 'independent' },
+    { name: 'gm_id', owner: 'choice', value: 12, range: { min: 6, max: 18 } },
+    { ...VD, range: { min: 0.2, max: 1.1 } } as FileParam,
   ],
-  givens: { L: '0.5u', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: '0' },
+  transistors: [{ name: 'M1', type: 'n', L: '0.5u', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: 0 }],
   equations: [
-    { name: 'r_out', expr: 'ro' },
-    { name: 'a0', expr: 'av0' },
-    { name: 'f_t', expr: 'ft' },
-    { name: 'eff', expr: 'gm_id' },
-    { name: 'width', expr: 'W' },
-    { name: 'gate', expr: 'vgs' },
-    { name: 'current', expr: 'id' },
+    { name: 'r_out', expr: 'M1.ro' },
+    { name: 'a0', expr: 'M1.av0' },
+    { name: 'f_t', expr: 'M1.ft' },
+    { name: 'eff', expr: 'M1.gm_id' },
+    { name: 'width', expr: 'M1.W' },
+    { name: 'gate', expr: 'M1.vgs' },
+    { name: 'current', expr: 'M1.id' },
   ],
   checks: [
-    { id: 'gain-spec', kind: 'spec', lhs: 'a0', op: '>=', rhs: '10' },
-    { id: 'headroom', kind: 'physical', lhs: 'VD', op: '>=', rhs: 'vdsat' },
+    { id: 'gain-spec', kind: 'critical', lhs: 'a0', op: '>=', rhs: 10 },
+    { id: 'headroom', kind: 'critical', lhs: 'VD', op: '>=', rhs: 'M1.vdsat' },
   ],
+  ...over,
 });
+const reader = (over: Partial<FileSheet> = {}): LinedSheet => linesOfFile(readerFile(over));
 
 describe('the device-property view: which property each formula leans on', () => {
   const view = devicePropertySensitivities(reader(), dev);
-  const col = (key: string) => view.columns.find((c) => c.key === key && c.device === 'givens')!;
+  const col = (key: string) => view.columns.find((c) => c.key === key && c.device === 'M1')!;
   const cell = (key: string, name: string) => col(key).results.find((r) => r.name === name)!;
 
   it('moves ro and av0 by -1 % for +1 % of gds, and ft by +1 % for gm', () => {
@@ -197,12 +197,13 @@ describe('the device-property view: which property each formula leans on', () =>
   // A 0 says that the row does not move, whatever its formula reads. A result that is zero at the
   // design and stays zero has that answer too, not a missing relative change.
   it('gives 0 where a property has no effect on a row that reads it, and on a row that stays zero', () => {
-    const doc = reader();
-    doc.equations = [
-      ...(doc.equations ?? []),
-      { name: 'larger', expr: 'max(VD, gm)' },
-      { name: 'nothing', expr: 'VD - VD' },
-    ];
+    const doc = reader({
+      equations: [
+        ...readerFile().equations!,
+        { name: 'larger', expr: 'max(VD, M1.gm)' },
+        { name: 'nothing', expr: 'VD - VD' },
+      ],
+    });
     const at = devicePropertySensitivities(doc, dev).columns.find((c) => c.key === 'gm')!;
     for (const name of ['larger', 'nothing'])
       expect(at.results.find((r) => r.name === name)).toEqual({ name, relPerPct: 0 });
@@ -210,16 +211,14 @@ describe('the device-property view: which property each formula leans on', () =>
 
   it('refuses a requirement on voltages or regions, and keeps one that reads a property', () => {
     expect(view.rows.checks).toEqual(['gain-spec']);
-    expect(view.refused.map((x) => x.name)).toEqual(['headroom', 'region']);
+    expect(view.refused.map((x) => x.name)).toEqual(['headroom', 'M1.region']);
     expect(view.refused[0].why).toMatch(/^headroom does not move with any small-signal property/);
     expect(col('gds').checks).toEqual([{ id: 'gain-spec', relPerPct: expect.closeTo(-1, 9) }]);
   });
 
   it('refuses a property the table does not hold, naming the column', () => {
     const missing = view.columns.find((c) => c.error);
-    expect(missing?.error).toBe(
-      `The table of the sheet’s own device holds no ${missing?.key} column.`,
-    );
+    expect(missing?.error).toBe(`The table of M1 holds no ${missing?.key} column.`);
     expect(missing?.notInTable).toBe(true);
     expect(view.columns.filter((c) => !c.error).map((c) => c.key)).toEqual(
       expect.arrayContaining(['gm', 'gds', 'cgg']),
@@ -268,14 +267,14 @@ describe('pinning the solved values', () => {
   });
 
   it('names a block’s imposed value by its path, on the block’s report and in the warning', () => {
-    const parent: SheetDoc = {
+    const parent: SheetDoc = olderForm({
       title: 'parent',
       polarity: 'n',
       params: [],
       blocks: [{ name: 'amp', doc: { ...doc, provides: ['V_out'] } }],
       equations: [],
       checks: [],
-    };
+    });
     const solvedRun = evaluateSheet(parent, table);
     const pins = solvedValuesIn(solvedRun);
     expect(Object.keys(pins)).toContain('amp.V_out');
@@ -328,21 +327,22 @@ describe('the device-property view on a composed sheet', () => {
 
   it('marks a solved value whose own relation reads a small-signal property', () => {
     // A length solved for a gain: held here, it would move with gds in the hardware.
-    const doc: SheetDoc = {
-      ...reader(),
-      params: [
-        ...reader().params,
+    const doc = linesOfFile(
+      oneTransistor(
+        { d: 'd', g: 'g', s: 'gnd', b: 'gnd', L: 'L', gm_id: 12, id: '20u' },
         {
-          name: 'L',
-          value: 0.5e-6,
-          unit: 'm',
-          min: 0.2e-6,
-          max: 2e-6,
-          designConstraint: { lhs: 'a0', rhs: '40' },
+          imposed: { d: 0.6, g: 'find' },
+          params: [
+            {
+              ...{ name: 'L', owner: 'choice', value: 'find', unit: 'm' },
+              range: { min: 0.2e-6, max: 2e-6 },
+            },
+          ],
+          equations: [{ name: 'a0', expr: 'M1.gm/M1.gds' }],
+          required: { a0: 40 },
         },
-      ],
-      givens: { ...reader().givens!, L: 'L' },
-    };
+      ),
+    );
     const view = devicePropertySensitivities(doc, dev);
     expect(view.error).toBeUndefined();
     expect(view.solvedReads).toEqual(['L']);
@@ -351,32 +351,33 @@ describe('the device-property view on a composed sheet', () => {
 
   it('marks a value solved in a block that is given a small-signal property', () => {
     // The parent gives the block its own gm, and the block solves a current for it.
-    const doc: SheetDoc = {
-      ...reader(),
-      blocks: [
+    const doc = reader({
+      imposed: { d: 'VD', g: 'find' },
+      transistors: [
+        {
+          ...{ name: 'M1', type: 'n', d: 'd', g: 'g', s: 'gnd', b: 'gnd' },
+          ...{ L: '0.5u', gm_id: 'gm_id', id: '20u' },
+        },
+      ],
+      blocks: [{ name: 'bias', ref: 'bias', params: { g: 'M1.gm' } }],
+      sheets: [
         {
           name: 'bias',
-          params: { g: 'gm' },
-          doc: {
+          sheet: {
+            formatVersion: 3,
             title: 'bias',
-            polarity: 'n',
             params: [
-              { name: 'g', value: 1e-4, unit: 'S' },
+              { name: 'g', owner: 'spec', value: 1e-4, unit: 'S' },
               {
-                name: 'I_b',
-                value: 1e-5,
-                unit: 'A',
-                min: 1e-6,
-                max: 1e-3,
-                designConstraint: { lhs: 'I_b^2', rhs: '(g/10)^2' },
+                ...{ name: 'I_b', owner: 'choice', value: 'find', unit: 'A' },
+                range: { min: 1e-6, max: 1e-3 },
               },
             ],
-            equations: [],
-            checks: [],
+            required: { 'I_b^2': '(g/10)^2' },
           },
         },
       ],
-    };
+    });
     expect(devicePropertySensitivities(doc, dev).solvedReads).toEqual(['bias.I_b']);
   });
 });
@@ -384,28 +385,27 @@ describe('the device-property view on a composed sheet', () => {
 describe('the device-property view, said where it does not apply', () => {
   it('records on the sizing that a property was moved, and nothing where it was not', () => {
     const moved = evaluateSheet(reader(), dev, undefined, {
-      perturb: { device: 'givens', key: 'gds', factor: 1.01 },
+      perturb: { device: 'M1', key: 'gds', factor: 1.01 },
     });
-    expect(moved.sizing?.perturbed).toEqual({ key: 'gds', factor: 1.01 });
+    expect(m1Of(moved).sizing?.perturbed).toEqual({ key: 'gds', factor: 1.01 });
     // A device path that does not exist, and a property the device does not hold, move nothing
     // and say so by the record's absence; the view refuses such a column rather than read zeros.
     for (const perturb of [
       { device: 'nope', key: 'gds', factor: 1.01 },
-      { device: 'givens', key: 'cjd', factor: 1.01 },
+      { device: 'M1', key: 'cjd', factor: 1.01 },
     ]) {
       const r = evaluateSheet(reader(), dev, undefined, { perturb });
-      expect(r.sizing?.perturbed).toBeUndefined();
+      expect(m1Of(r).sizing?.perturbed).toBeUndefined();
       expect(r.values).toEqual(evaluateSheet(reader(), dev).values);
     }
   });
 
   it('gives a requirement’s right side where only that side reads the property', () => {
-    const doc: SheetDoc = {
-      ...reader(),
-      checks: [{ id: 'ro-floor', kind: 'spec', lhs: '1k', op: '<=', rhs: 'r_out' }],
-    };
+    const doc = reader({
+      checks: [{ id: 'ro-floor', kind: 'critical', lhs: '1k', op: '<=', rhs: 'r_out' }],
+    });
     const view = devicePropertySensitivities(doc, dev);
-    const gds = view.columns.find((c) => c.device === 'givens' && c.key === 'gds')!;
+    const gds = view.columns.find((c) => c.device === 'M1' && c.key === 'gds')!;
     expect(gds.checks).toEqual([
       { id: 'ro-floor', side: 'right', relPerPct: expect.closeTo(-1, 9) },
     ]);
@@ -414,16 +414,15 @@ describe('the device-property view, said where it does not apply', () => {
   it('moves a bound selector other than gm/ID with the property it reads', () => {
     // av0 is bound: the sizing restores it to its target, and a 1 % larger gds still moves it by
     // the exact ratio, -1 %, as gm moves it +1 %.
-    const doc: SheetDoc = {
-      ...reader(),
-      givens: { L: '0.5u', av0: '30', id: '20u', vds: 'VD', vsb: '0' },
+    const doc = reader({
+      transistors: [{ name: 'M1', type: 'n', L: '0.5u', av0: 30, id: '20u', vds: 'VD', vsb: 0 }],
       checks: [],
-    };
+    });
     const view = devicePropertySensitivities(doc, dev);
     expect(view.error).toBeUndefined();
     const at = (key: string) =>
       view.columns
-        .find((c) => c.device === 'givens' && c.key === key)!
+        .find((c) => c.device === 'M1' && c.key === key)!
         .results.find((r) => r.name === 'a0')!.relPerPct;
     expect(at('gds')).toBeCloseTo(-1, 9);
     expect(at('gm')).toBeCloseTo(1, 9);

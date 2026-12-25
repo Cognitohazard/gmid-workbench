@@ -1,5 +1,6 @@
 // Setting a child's param by its path, for a script that sweeps it.
 
+import { olderForm } from './lines.fixtures';
 import { describe, it, expect } from 'vitest';
 import { withOverrides } from './overrides';
 import { buildSheetRefIndex } from './resolve';
@@ -31,14 +32,16 @@ const bias: SheetDoc = {
   provides: ['MB5__W'],
 };
 
-const top: SheetDoc = notACircuit({
-  title: 'top',
-  polarity: 'n',
-  params: [{ name: 'I_b', value: 1e-6 }],
-  blocks: [{ name: 'bias', ref: 'blocks/bias' }],
-  equations: [],
-  checks: [],
-});
+const top: SheetDoc = notACircuit(
+  olderForm({
+    title: 'top',
+    polarity: 'n',
+    params: [{ name: 'I_b', value: 1e-6 }],
+    blocks: [{ name: 'bias', ref: 'blocks/bias' }],
+    equations: [],
+    checks: [],
+  }),
+);
 
 const refs = buildSheetRefIndex([{ path: 'blocks/bias', doc: notACircuit(bias) }]);
 
