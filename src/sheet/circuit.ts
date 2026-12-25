@@ -286,6 +286,8 @@ export interface Declaration {
   readonly at: readonly string[];
   /** The level whose names the typed voltage reads, as a path prefix. */
   readonly level: string;
+  /** Whether it is declared on a transistor of a sheet file. */
+  readonly isTransistor: boolean;
 }
 
 /** One sheet of the tree, or one named transistor, as the circuit has it. */
@@ -344,11 +346,12 @@ function declarationIn(
   list: unknown,
   at: readonly string[],
   level: string,
+  isTransistor: boolean,
 ): Declaration | undefined {
   const s = firstSimplification(list);
   if (!s) return undefined;
   const vds = s.form === 'bare' ? 'own-gate' : typeof s.vds === 'string' ? s.vds : 'NaN';
-  return { name: s.name, vds, at, level };
+  return { name: s.name, vds, at, level, isTransistor };
 }
 
 /** A transistor's line as the simplified circuit reads it under `s`: a device that is not
@@ -384,9 +387,10 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
     at: readonly string[],
     level: string,
     above: Declaration | undefined,
+    isTransistor = false,
   ): Declaration | undefined => {
     if (!circuit) return undefined;
-    const own = declarationIn(list, at, level);
+    const own = declarationIn(list, at, level, isTransistor);
     if (own) declared.push(own);
     return own ?? above;
   };
@@ -457,7 +461,7 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
           found.at,
           found.on,
           { path, depth: from.depth + 1, parent: level, member },
-          read(member.simplifications, at, from.path, cover),
+          read(member.simplifications, at, from.path, cover, isFromFile && isLine(member)),
           at,
         ),
       );

@@ -7,6 +7,7 @@ import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
 import { inWords } from './filerows';
 import { ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
+import { nameHtml } from './filevalues';
 import { htmlPlain } from './labels';
 
 type FileSheet = sheetFile.FileSheet;
@@ -69,6 +70,22 @@ describe('the numbers of a calculated sheet file', () => {
         ],
       ]
     `);
+  });
+
+  it('have the voltage of a node inside a block, by the path of the block', () => {
+    const { formatVersion, ports, imposed, ...inner } = ota();
+    const { values } = shown({
+      ...{ formatVersion, imposed, title: 'an OTA in a block', params: [], transistors: [] },
+      params: inner.params!.slice(0, 1),
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'amp', ref: 'ota', ports: Object.fromEntries(ports!.map((p) => [p, p])) }],
+      sheets: [{ name: 'ota', sheet: { formatVersion, ports, ...inner, checks: [] } }],
+    } as FileSheet);
+    for (const node of ['V(tail)', 'V(out)'])
+      expect(words(values.valueFor(`amp.${node}`)), node).toBe(words(valueFor(node)));
+    expect(words(values.valueFor('amp.V(tail)'))).toMatch(/^\d+(\.\d+)?\u00a0?\s?mV$/);
+    expect(nameHtml('amp.V(tail)')).toBe('V(tail) in amp');
   });
 
   it('give a requirement its value and its margin, and the point where it is worst', () => {

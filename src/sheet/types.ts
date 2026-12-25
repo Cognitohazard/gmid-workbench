@@ -2190,6 +2190,8 @@ export interface SimplificationRead {
   name: SimplificationName;
   vds: 'own-gate' | number;
   at: readonly string[];
+  /** It is declared on a transistor of a sheet file, so it covers no other one. */
+  isTransistor?: true;
 }
 
 /**

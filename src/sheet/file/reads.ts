@@ -18,8 +18,17 @@ import { nodesIn } from '../flat';
 import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../lines';
 import { DEVICE_NAMES, GROUND, IDENTIFIER, PROVIDE_SEP, withDots } from '../types';
 import { unitWords, unitsOfExpression } from '../units';
+import { setReads } from '../validate';
 import { at, entryOf, listOf, namesIn } from './entries';
-import { factorText, fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
+import {
+  factorText,
+  fieldAt,
+  fieldsOf,
+  isDrainHeld,
+  ownName,
+  unitsOfNumber,
+  widthFrom,
+} from './fields';
 import {
   FIND,
   expressionsOf,
@@ -282,10 +291,18 @@ export function lineReader(
     const quantity = quantityAt(file, path);
     if (namesOn(text, known).includes(quantity))
       return { kind: 'loop', at: [], word: `${quantity} reads itself`, fixes: [] };
+    const calculated = isDrainHeld(path) && lines && calculatedIn(lines, String(said));
+    if (calculated) return { kind: 'not-typed', at: [], word: calculated, fixes: [] };
     if (isOther) return undefined;
     const names = [...known].filter((name) => name !== quantity);
     return mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`);
   }
+
+  /** The first name in an expression whose value is not typed. One that nothing defines is still to set. */
+  const calculatedIn = (sheet: LinedSheet, expr: string): string | undefined =>
+    setReads(sheet, withJoinedNames(expr))
+      .map(withDots)
+      .find((name) => known.has(name));
 
   function unitClashAt(path: EntryPath): string | undefined {
     if (!lines) return undefined;

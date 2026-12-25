@@ -2938,8 +2938,8 @@ convention of the givens' own `vds`. One typed number reads every covered device
 value, so on a tree that mixes n- and p-channel devices on signed tables, declare the typed form on
 each block entry rather than once at the top; validation warns where one typed declaration covers
 both channel types. In a sheet file, the number is the size of the V_DS, and each transistor gets the sign of
-its type. So one number holds for a whole sheet. A diode-connected transistor is the same on both
-circuits.
+its type. So one number holds for a whole sheet. An object without `vds` is there the same as the name alone.
+A diode-connected transistor is the same on both circuits.
 Declared on a sheet, it covers that sheet and every block below it; declared on a block entry, it
 covers that block and the blocks below it. The declaration nearest a device is the one it is read
 under.

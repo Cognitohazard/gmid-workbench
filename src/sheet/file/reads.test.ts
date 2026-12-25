@@ -248,6 +248,21 @@ describe('the first mistake in a field', () => {
     expect(mistakeAt(['elements', 0, 'value'])?.word).toBe('R1 and x read each other');
     expect(mistakeIn('x = R1 + 1', 'equation')?.word).toBe('');
   });
+
+  it('is a value that the tool calculates, where a simplification holds V_DS at typed values', () => {
+    const file = {
+      ...example('five-transistor-ota'),
+      simplifications: ['no-channel-length-modulation'],
+    };
+    const found = (text: string) => inField(['simplifications', 0, 'vds'], text, file);
+    expect(found('V(tail)/2')).toEqual(['not-typed', 'V(tail)']);
+    expect(found('2*in.vgs')).toEqual(['not-typed', 'in.vgs']);
+    expect(found('GBW')).toEqual(['not-typed', 'GBW']);
+    expect(found('2*(3')).toEqual(['syntax', 'Unclosed (']);
+    expect(found('VDD/2')).toBeUndefined();
+    // A name that nothing defines is still to set.
+    expect(found('V_hold/2')).toBeUndefined();
+  });
 });
 
 describe('units that do not fit', () => {

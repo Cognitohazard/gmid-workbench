@@ -606,6 +606,9 @@ these groups:
   input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
+Below the equations, the left column can also ignore the drain effects of the transistors and show the
+values of [the simplified circuit](#the-simplified-circuit).
+
 The name of a transistor opens [its curves in the Viewer](#a-transistor-of-a-sheet-in-the-viewer). The
 `⋯` beside it opens the form with its name, its connections and its table. The two are apart, because
 you look at curves often and change a connection rarely. The name of a node, a component or a value from
@@ -1839,19 +1842,47 @@ each such block, for that block alone. A binding that you wrote is never replace
 
 ### The simplified circuit
 
-The control that declares a simplification sits in the design column, after the spec. The report
-gives the declaration the same label, from one constant in the core. The simplified report
-(`SimplifiedReport.svelte`) is its own panel in the result column, under the checks. It has a
-dotted `--sim` border, and its heading has the `--sim-tint` ground. Only the values of the
-simplified circuit are italic and marked ≈. The values of the full circuit stay upright.
+A sheet with a circuit has its section `Simplified circuit` at the end of the left column of the Design
+tab, below the equations (`SimplifiedCircuit.svelte`). So the setting and its effect stand in one place.
+These rules hold:
 
-The control offers two forms. One holds the drain voltage of each transistor at its gate voltage,
-and the other holds it at a voltage that you type. The sheet has the control, and so does each
-block, which covers that block and the blocks below it. Sometimes a group of searches does not
-settle, and the simplification would separate them. The panel then names the group and offers a
-button that declares the simplification on the sheet. The engine never declares a simplification
-itself. After the declaration, an `info` banner says what changed and offers Undo. Undo stays only
-until the next change to the sheet.
+- While drain effects are ignored nowhere, the section is only the link `+ ignore drain effects`, because
+  most sheets don't use it. The link covers the whole sheet, with V_DS held at V_GS.
+- Each place in which drain effects are ignored has one row, which reads as a sentence: `Drain effects
+  ignored in M5, V_DS held at V_GS`. The first list has the whole sheet, the blocks and the transistors. It
+  leaves out each place that has a row already, and a diode-connected transistor, because its V_DS is its
+  V_GS in both circuits. `+ another` adds a row, and `remove` takes one away. The nearest row counts for a
+  transistor.
+- The second list holds V_DS at V_GS or at a value that you type. The value starts at the V_DS of the
+  design. For the whole sheet or a block, that is the V_DS of its first transistor. V_DS is a size here, so
+  it has no sign, also for a p-channel transistor. A message about the range of a table has none either. An
+  empty field goes back to V_GS.
+- V_DS can be held only at typed values. The field of one that reads another value is to correct, for
+  example `The tool calculates V(tail), so only a typed value can stand here.`
+- The table has a row for each value that the tool searched for, with its value in the simplified circuit
+  and its value in the design. The value of the simplified circuit is italic in the colour `--sim`, with a
+  dotted line under it. A node inside a block has the name of the block after it, such as `V(tail) in amp`.
+- With drain effects ignored, no current depends on some voltages, such as that of the output of an amplifier
+  without feedback. Such a row says `not determined` in place of the value, with the reason below it.
+- `how it was found` is closed at first. It opens the sentences about the search. They also say what the full
+  circuit misses at these values, in the terms of the circuit, for example `1.04 times as much current enters
+  node src as leaves it.` No sentence repeats what the rows say.
+- Where the tool finds no value, the reason stands in place of the table. Where the sheet has nothing to
+  search for, a grey sentence says so.
+
+In a sheet of an earlier format, the control that declares a simplification sits in the design column,
+after the spec. The simplified report (`SimplifiedReport.svelte`) is its own panel in the result column,
+under the checks. It has a dotted `--sim` border, and its heading has the `--sim-tint` ground. Only the
+values of the simplified circuit are italic and marked ≈. The values of the full circuit stay upright.
+
+There, the sheet has the control, and so does each block, which covers that block and the blocks below
+it. Sometimes a group of searches does not settle, and the simplification would separate them. The panel
+then names the group and offers a button that declares the simplification on the sheet. The engine never
+declares a simplification itself. After the declaration, an `info` banner says what changed and offers
+Undo. Undo stays only until the next change to the sheet.
+
+The setting has the same words on each screen, from one constant in the core
+([Words](#words)).
 
 ### Two designs side by side
 

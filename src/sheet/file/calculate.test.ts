@@ -11,6 +11,7 @@ import {
   lineText,
   placeLine,
   rowReason,
+  simplifiedText,
   standardProblems,
   textOf,
   verdictReason,
@@ -1869,5 +1870,45 @@ describe('a column that only the table of a transistor has', () => {
         "Not calculated, because transistor M1 has no table.",
       ]
     `);
+  });
+});
+
+describe('drain effects ignored in a transistor of a file', () => {
+  const name = 'no-channel-length-modulation' as const;
+  const { transistors, ...rest } = ota();
+  /** What the result says of the simplified circuit. */
+  const said = (vds?: number, declared = calculatedWith(vds).declared) =>
+    simplifiedText({ ...calculatedWith(vds), declared }).lines;
+  const calculatedWith = (vds?: number) =>
+    calculated({
+      ...rest,
+      transistors: transistors!.map((t) =>
+        t.name === 'M5' ? { ...t, simplifications: [vds === undefined ? name : { name, vds }] } : t,
+      ),
+    }).simplified!;
+
+  it('names the transistor, and the voltage that its drain is held at', () => {
+    expect(said()).toContain(
+      'On the simplified circuit, M5 has its drain at its own gate voltage.',
+    );
+    expect(said(0.4)).toContain(
+      'On the simplified circuit, M5 has its drain 0.4\u00a0V from its source.',
+    );
+    // A p-channel transistor has its drain below its source.
+    expect(said(0.4, [{ name, vds: -0.4, at: ['M4'], isTransistor: true }])).toContain(
+      'On the simplified circuit, M4 has its drain 0.4\u00a0V from its source.',
+    );
+  });
+
+  it('leaves out what the rows of a view say', () => {
+    expect(said()[0]).toBe(
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+    );
+    expect(simplifiedText(calculatedWith(), { rows: true }).lines).toEqual([
+      'On the simplified circuit, the engine searched V(tail) and V(out) in turn.',
+      'A diode-connected transistor is the same on both circuits.',
+      'These values are not the design, which is solved on the full circuit.',
+      'The full circuit meets its equations at these values too.',
+    ]);
   });
 });

@@ -32,6 +32,7 @@ import {
 } from './filefields';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
+import { heldPathOf, statedPlaces, type CoveredPlace } from './simplifications';
 import { mistakeWords } from './typingwords';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf } = sheetFile;
@@ -255,6 +256,7 @@ export interface FileRows {
   readonly equations: readonly EquationRow[];
   /** The values that only equations read. */
   readonly values: readonly FieldView[];
+  readonly simplified: readonly SimplifiedRow[];
   readonly left: readonly Item[];
   readonly toCorrect: readonly Item[];
   /** The values that the tool should find though nothing sets them, and how many of them the designer
@@ -278,6 +280,13 @@ export interface FileRows {
   readonly offersAt: (view: FieldView) => FieldOffers | undefined;
   /** The field that is left to set after the field `id`, or else the first one. */
   readonly nextLeft: (id: string) => string | undefined;
+}
+
+/** A place in which drain effects are ignored. */
+export interface SimplifiedRow {
+  readonly place: CoveredPlace;
+  /** The V_DS that the file types there. It is empty where V_DS is held at V_GS. */
+  readonly held: FieldView;
 }
 
 /** What stops the calculation of a sheet: what is wrong in it, or else what it leaves open. */
@@ -470,6 +479,7 @@ export function fileRows(
       ? []
       : [fields.add(['params', i, 'value'], qLabel(String(name)))],
   );
+  const simplified = statedPlaces(file).map((place) => simplifiedRow(file, fields, place));
   const lineItem = ({ id, name }: EquationRow): Item => ({ nameHtml: qLabel(name), to: id });
   // The line of a requirement has the message for its limit.
   const limits = requirements.flatMap((row) => (row.line === undefined ? [] : [row.field.id]));
@@ -508,6 +518,7 @@ export function fileRows(
     requirements,
     equations,
     values,
+    simplified,
     left: toSet,
     notes: notesOf(file, fields, count, outside, places),
     toCorrect: [
@@ -555,6 +566,14 @@ export function fileRows(
       return (toSet.find(({ to }) => fields.placeOf(to) > place) ?? toSet[0])?.to;
     },
   };
+}
+
+/** V_DS is a size here, so the field shows a number without its sign. */
+function simplifiedRow(file: FileSheet, fields: Fields, place: CoveredPlace): SimplifiedRow {
+  const path = heldPathOf(place);
+  const held = fields.add(path, `${qLabel('vds')} held in ${escapeHtml(place.name)}`);
+  const isNegative = Number(at(file, path)) < 0;
+  return { place, held: isNegative ? { ...held, text: held.text.slice(1) } : held };
 }
 
 const distinct = (items: readonly Item[]): Item[] => [
@@ -936,7 +955,9 @@ function itemNamed(place: Place, to: string): Item {
 /** The item for a field. The screen shows the values of a transistor and of a block in its row, and each
  *  other field has a name of its own there. */
 function itemFor(file: FileSheet, { path, id, labelHtml }: FieldView): Item {
-  const place = ['transistors', 'blocks'].includes(String(path[0])) && placeAt(file, path);
+  const isInRow =
+    ['transistors', 'blocks'].includes(String(path[0])) && path[2] !== 'simplifications';
+  const place = isInRow && placeAt(file, path);
   return place ? itemNamed(place, id) : { nameHtml: labelHtml, to: id };
 }
 

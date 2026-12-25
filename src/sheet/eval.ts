@@ -791,10 +791,11 @@ const readsOf = (pass: Pass): Map<Declaration, SimplificationRead> => {
   return new Map(
     declared.map((d): [Declaration, SimplificationRead] => {
       const { name, at, vds } = d;
-      if (vds === 'own-gate') return [d, { name, vds, at }];
+      const where = { at, ...(d.isTransistor ? { isTransistor: true as const } : {}) };
+      if (vds === 'own-gate') return [d, { name, vds, ...where }];
       const values = valuesAt(pass, d.level);
       const v = evalFinite(vds, values, scalarScope(values), NO_WARN, 'simplification vds') ?? NaN;
-      return [d, { name, vds: isSize ? Math.abs(v) : v, at }];
+      return [d, { name, vds: isSize ? Math.abs(v) : v, ...where }];
     }),
   );
 };
