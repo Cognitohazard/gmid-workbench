@@ -177,7 +177,23 @@ describe('diodeGrid', () => {
     const short = generateDemoDevice({ vds: { min: 0, max: 0.6, step: 0.1 } });
     const fold = diodeGrid(short.grid);
     expect(fold.clamped).toBe(true);
-    expect(interpolate(fold.grid, { l: 5e-7, vgs: 0.9 }).vds).toBe(values(short.grid, 'vds')[6]);
+    const past = interpolate(fold.grid, { l: 5e-7, vgs: 0.9 });
+    expect(past.vds).toBe(values(short.grid, 'vds')[6]);
+    expect(past.id).toBeCloseTo(interpolate(short.grid, { l: 5e-7, vgs: 0.9, vds: 0.6 }).id, 15);
+  });
+
+  it('gives a whole line the values that it gives each point alone', () => {
+    // Two tables, because a table keeps the points that it has read.
+    const [one, other] = [0, 1].map(
+      () => diodeGrid(generateDemoDevice({ vds: { min: 0, max: 0.6, step: 0.1 } }).grid).grid,
+    );
+    const at = { l: 7e-7, vsb: 0.13 };
+    const line = fineGrid(sliceGrid(one, at));
+    values(line, 'vgs').forEach((vgs, k) => {
+      const alone = interpolate(other, { ...at, vgs });
+      for (const key of ['id', 'gm', 'gds'])
+        expect(line.quantities.get(key)![k], `${key} ${vgs}`).toBe(alone[key]);
+    });
   });
 });
 
