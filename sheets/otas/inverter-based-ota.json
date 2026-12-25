@@ -78,7 +78,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT of a matched pair, from the PDK"
+      "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
