@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../demo';
 import { lineText, runSheet, verdictReason } from '..';
 import type { SheetResult } from '../types';
+import { evaluatePartly, holdDesign } from '../held';
+import { errorsAt } from '../tableerror';
 import { apart, wired } from './circuits.fixtures';
 import { linesOfFile, searching, sought } from './file.fixtures';
 import type { FileSheet } from './form';
@@ -138,6 +140,29 @@ describe('a current that a target meets twice', () => {
     const res = run(loaded(1.2e-5));
     expect(apart(res.values.I1, currents(1.2e-5)[0])).toBeLessThan(1e-5);
     expect(others(res)).toEqual(['27.2\u00a0µA meets P1 too. Narrow the range to take it.']);
+  });
+
+  it('keeps its number where the error of the table is measured, which does not jump to the other one', () => {
+    // M1 is read between two stored lengths, so the read has an error. `x` follows from its gds, and is
+    // calculated again on each shifted table.
+    const errorOf = (target: string): Record<string, number> => {
+      const file = loaded(1.2e-5, { L: 7e-7 });
+      const lines = linesOfFile({
+        ...file,
+        params: [...file.params!, sought('x', 0, 20)],
+        equations: [...file.equations!, { name: 'r', expr: 'M1.gds*1e6' }],
+        required: { ...file.required, [target]: 0 },
+      });
+      const design = holdDesign(lines, runSheet(lines, table), table, () => table, undefined);
+      expect(evaluatePartly(design, {}).values.x).toBeGreaterThan(0);
+      const { values } = errorsAt(design, {});
+      return { I1: values.I1.error, x: values.x.error, r: values.r.error };
+    };
+    const one = errorOf('x - r');
+    expect(one.I1).toBe(0);
+    expect(one.x).toBeGreaterThan(0);
+    expect(one.x).toBeCloseTo(one.r, 6);
+    expect(errorOf('(x - r)*(x - 2*r)*(x - 3*r)').x).toBeCloseTo(one.x, 4);
   });
 
   it('is named in the note of a block, which has no row beside it', () => {
