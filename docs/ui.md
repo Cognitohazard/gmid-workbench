@@ -632,8 +632,18 @@ starts by itself, as for a sheet without a circuit, and these rules hold:
 - Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
   its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
   again`. After a reload it reads `found`, because the file holds the length and not its reason.
-- If no length passes, the line under the title names the requirements that conflict. Its `why` gives the
-  lengths that each of them needs, and what to change.
+- A grey line under the row can say that a length between two of the table could pass too, for example
+  `A length near 850 nm could pass too. Simulate it to find out.` Nothing is wrong there, so it has no
+  warning colour. It has no button, because a simulator makes the table. Where a length of another
+  transistor follows from it, the line names that one too: `Simulate it, and 620 nm for tail, to find out.`
+- If no length passes, the line under the title names the requirements that conflict, or a length to
+  simulate. Its `why` gives the lengths at which each of them passes, and what to change.
+- Where the search has no length to try, the line under the field reads `no lengths in the table`, `no
+  length in common`, `no length in your range` or `no length for tail in the table`. Its `why` says what to
+  type or to simulate.
+- A length can be left out because the length of another transistor follows from it and is not in the
+  table. The texts then say `the next length that was tried` and `at every length that was tried`. One more
+  sentence gives the reason: `Only lengths at which L of tail is in its table too were tried.`
 - The numbers are grey until the length is found, with no mark of pass or fail.
 - `Undo` takes back what you typed, and passes over what the search found.
 - Two open lengths stay open. The line under the title counts them, and `why` says that the tool can find
@@ -676,8 +686,8 @@ doesn't count as `to correct`, and it changes no verdict. These rules hold:
 - It names the transistors or the conditions where the table of only some of them lacks the length. An
   example is `300 nm is not in the table at ss · −40 °C, so its values are estimated there.` Only the
   conditions that `Check at` selects count.
-- A length from an equation, or one that the tool finds, has its note as soon as its number is known. No
-  button can change it, so the note names the stored lengths instead.
+- A length from an equation has its note as soon as its number is known. No button can change it, so the
+  note names the stored lengths instead. A length that the tool finds is always one of the table.
 - A length that a block holds itself has its note under the row of the block, without a button.
 - A length outside the table has only its red message.
 
@@ -905,8 +915,9 @@ of its column.
 
 ### A length found from the requirements
 
-You can give a channel length to a search. It finds the length nearest the end that you prefer at
-which every critical requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
+You can give a channel length to a search. It tries the lengths of the table from the end that you
+prefer, and it stops at the first one at which every critical requirement passes
+([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
 The screen says `find` and `found`, because the app already has a view called Picker.
 
 **One list sets who chooses the length.** Each length has a list beside its value with `typed`,
@@ -918,7 +929,8 @@ number on the screen stays and becomes yours to edit.
 table stores short lengths closer together. Each mark has one meaning:
 
 - The clear part is what the requirements allow, and the grey part is what they remove.
-- The hatched part was not tried.
+- The hatched part was not calculated. The piece between the last length that passes and the next one,
+  which fails, is hatched too.
 - A bracket is a limit, and its open side is what the requirement allows.
 - The diamond is the found length.
 - The arrow at one end shows the end that you prefer.
@@ -928,17 +940,18 @@ table stores short lengths closer together. Each mark has one meaning:
 started, it gives the earlier length, for example `was 500 nm`. In the checks table, that requirement
 says `sets L of ld` (`.rsets`). Only a requirement of the sheet itself has a row that can say so. The
 saturation of a transistor in a block has none, so only the line under the bar names it. A found length on its limit takes no warning colour, because the
-preferred end puts it there. A found length shows every digit that it has, because the drawing grid
-can need a fourth or fifth one.
+preferred end puts it there.
 
 When a typed range sets the length, the line reads `your range sets it`. When the table ends first,
 it reads `no requirement limits it`.
 
 **The reasons open from `why`** (`LengthWhy.svelte`). They are a large bar that names each limit, the
 sentences of the result, and a table. The table gives what each requirement allows and its margin at
-both ends of the range. So you can see when a different choice is the cure. The sentences never say
-that a length is the shortest possible, because the search does not try every length. The two fields
-of the range are here. They are empty until you type a limit, and they show the ends of the table in
+both ends of the range. So you can see when a different choice is the cure. The sentences name the next
+length of the table, where a requirement fails. They never say that a length is the shortest possible,
+because one between these two could pass. Where the two calculated designs show such a length, the last
+sentence names it, for example `A length near 850 nm could pass too. Simulate it to find out.` The two
+fields of the range are here. They are empty until you type a limit, and they show the ends of the table in
 grey.
 
 **The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
@@ -1114,22 +1127,40 @@ the finished rows stay.
   `inr leaves saturation`. The colour is therefore never the only sign. With several conditions, the
   label also names the one where the longest part of the edge fails first. A click on the label opens
   the requirement in the Design tab. A label with no free place is left out.
-- An edge is a smooth curve through calculated values, and it never goes past them. When you point at
-  it, it gives the requirement, the condition and the end of the operating range there. A click names
+- An edge is a smooth curve through calculated values, and it never goes past them. Between two lengths
+  of the table it is straight, because its values are lengths of the table too. When you point at it, it
+  gives the requirement, the condition and the end of the operating range there. A click names
   the other requirements that fail one step beyond it.
 - The axes follow the bar of the feasible range. A length, a current and a range of a decade or more
-  are logarithmic, and gm/ID is linear.
+  are logarithmic, and gm/ID is linear. The lines of a length axis stand at the lengths of the table.
+  Every length has a line, and it has its number where there is room.
+
+**Dots and lines mark the designs at lengths of the table,** because only these lengths were simulated.
+The fill between them shows how far the feasible part goes.
+
+- On a map of two lengths, a dot stands at each pair that passes. It has the colour of the text and a
+  thin ring of the ground.
+- On a map with one length, a thin line goes along each length, inside the feasible part. The other
+  choice is searched, so each design on the line has a length of the table.
+- A key at the top right names the mark, for example `at lengths in the table`. A map without a length
+  has no marks and no key.
+- The length that you typed can lie between two of the table. The feasible part then takes it in, and it
+  gets no dot. A grey line under the designs says `460 nm is not in the table, so your design is
+  estimated.` The other two designs have only lengths of the table.
+- With one length, the rows of the map go along the length, on whichever side of the plot it stands.
 
 **Three marks name designs, and the table beside the map gives their values.** An open diamond is your
 design, a filled diamond is the smallest gate area that was found, and a ring is the most room. Room is
 how far both choices can move at the same time before a requirement fails, for example `±14 %`. It
-rounds down. Where your design fails, its requirement stands there, for example `✗ gain`. `use` writes
-the two values of a design into the sheet, and a line under the map offers to undo that.
+rounds down, and it counts a length only up to the last one of the table that passes. Where your design
+fails, its requirement stands there, for example `✗ gain`. `use` writes the two values of a design into
+the sheet, and a line under the map offers to undo that.
 
 **Point at a place to read its design.** The label gives the two values at once. After 0.3 s, it adds
 the tightest requirement and the gate area of the calculated design, and its value of the result that
 colours the map. A click writes the two values. On a touch screen, the first tap shows the label with
-`use`. The arrow keys move the place, Enter writes it and Escape leaves it.
+`use`. The arrow keys move the place, Enter writes it and Escape leaves it. The pointer and the arrow
+keys go from one length of the table to the next, so a click writes only these.
 
 **A colour is one result over the feasible part.** You pick the result or the gate area. The fill then
 takes the colormap, the edges are ink on a halo of the ground, and a scale gives the smallest and the
@@ -1598,7 +1629,7 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) has t
 `BarTrack.svelte`:
 
 - The clear part is the feasible range, and the grey part is not feasible. The hatched part was not
-  calculated.
+  calculated. A length has such a piece between its last value that passes and the next one, which fails.
 - A bracket is a limit. An end with no bracket is an end of the values that were searched. When you
   point at it, it reads `end of your range`, `end of the table` or `end of the sweep range`.
 - The diamond is the present value. It is open for a value that you typed and filled for a found
@@ -1608,7 +1639,8 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) has t
 
 **A limit says where it fails when you point at it,** for example
 `swing ≥ 2·swing_target · CM_dc = 950 mV`. A sheet with a circuit shows no names of targets, so there it
-says the number, as in `Av ≥ 60`. A click opens the requirement in the Design tab. On a touch screen, the
+says the number, as in `Av ≥ 60`. For a length it also names the next one of the table, as in
+`offset ≤ 10 mV · fails at 700 nm`. A click opens the requirement in the Design tab. On a touch screen, the
 first tap shows these words, and a tap on them opens the requirement.
 
 **The limit `no answer` opens its reason,** because no requirement ends the range there. It has a dotted

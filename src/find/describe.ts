@@ -2,8 +2,8 @@
 // none, and what each requirement allows. Built from the search's own data (LengthFound), with the
 // names the sheet gives its checks and params, and the conditions as every other text names them.
 //
-// A length is written with every digit it has, because it is a whole number of steps of the drawing
-// grid: 1.035 µm rounded to three digits is a length that fails.
+// A length is written with every digit it has, because it is one that the table stores: 1.035 µm rounded
+// to three digits is another length.
 //
 // Pure; zero DOM.
 
@@ -11,10 +11,12 @@ import type { ConditionKey } from '../types';
 import { UNIT_SPACE, formatDisplay } from '../units';
 import { conditionWords } from '../corners/describe';
 import type { CharacterizedDevice } from '../corners';
+import { sameLength } from '../corners/lengths';
 import {
   andLines,
   checkLabelOf,
   checkMarginText,
+  lineText,
   nm,
   paramLabelOf,
   quantityText,
@@ -36,7 +38,9 @@ import {
   type LengthFound,
   type Limit,
   type MarginSpan,
+  type NoLength,
   type NoValue,
+  type TableOf,
 } from './index';
 
 /** What the words of a result name their items from. */
@@ -62,7 +66,6 @@ const hardlyMoves = ([low, high]: MarginSpan): boolean =>
 export const lengthText = (l: number): string => quantityText(l, 'm', 9);
 
 const other = { min: 'longer', max: 'shorter' } as const;
-const wanted = { min: 'shorter', max: 'longer' } as const;
 /** The end a length was asked for, as the list beside it says it. */
 export const PREFERRED = { min: 'shortest', max: 'longest' } as const;
 
@@ -106,7 +109,100 @@ const atPlace = (l: Limit, w: FindWords): Line => t`at ${limitPlace(l, w)}`;
 
 /** Whether a length that no requirement limits is an end of the table, and not of a typed range. */
 const endsAtTable = ({ value, range, prefer }: LengthFound): boolean =>
-  !range || Math.abs((value ?? NaN) - range.table[prefer === 'min' ? 0 : 1]) < range.grid;
+  !range || value === range.table[prefer === 'min' ? 0 : 1];
+
+/** Whether the search left out some lengths of the tables (FindRange.leftOut). A text then speaks of the lengths that
+ *  were tried, and not of the lengths of the table. */
+const isPart = ({ range }: LengthFound): boolean => range?.leftOut !== undefined;
+
+/** Where a length was searched: in the table, or in the range that the designer typed. */
+const searchedPlace = (l: LengthFound, w: FindWords): string => {
+  if (isPart(l)) return 'that was tried';
+  const { min, max } = w.doc.params.find((p) => p.name === l.name)?.range ?? {};
+  return min === undefined && max === undefined ? 'in the table' : 'in your range';
+};
+
+/** A transistor of a sheet, by the names down to it. */
+const partOf = ({ path }: Pick<TableOf, 'path'>): Line =>
+  path.length ? [nm(path.join('.'))] : t`the device of this sheet`;
+
+/** Tables by their transistors, or those of one transistor by their conditions: "the tables of M1 and M3". */
+function tablesOf(tables: readonly TableOf[], w: FindWords): Line {
+  const parts = distinct(tables.map(partOf));
+  const at = distinct(tables.map(({ key }) => t`at ${conditionWords(w.device, key)}`));
+  return t`the tables of ${andLines(parts)}${parts.length > 1 ? '' : t` ${andLines(at)}`}`;
+}
+
+/** The lengths of transistors that are to be in their tables, as the parts of a sentence: "L of tail", "is"
+ *  and "in its table too". */
+function followersOf(tables: readonly TableOf[]): { length: Line; is: string; stored: string } {
+  const parts = distinct(tables.map(partOf));
+  const [is, stored] =
+    parts.length > 1 ? ['are', 'in their tables too'] : ['is', 'in its table too'];
+  return { length: t`L of ${andLines(parts)}`, is, stored };
+}
+
+/** What the length of a table still has to meet: "at which L of tail is in its table too". */
+const atWhich = (follow: readonly TableOf[]): Line => {
+  const { length, is, stored } = followersOf(follow);
+  return t`at which ${length} ${is} ${stored}`;
+};
+
+/** Which lengths were tried, where some of the tables were left out. */
+function leftOutLines({ leftOut }: Pick<NoLength, 'leftOut'>, w: FindWords): Line[] {
+  if (!leftOut) return [];
+  const { apart, follow } = leftOut;
+  const which = [
+    ...(apart ? [t`that ${tablesOf(apart, w)} have in common`] : []),
+    ...(follow ? [atWhich(follow)] : []),
+  ];
+  return [t`Only lengths ${andLines(which)} were tried.`];
+}
+
+/** What a table lacks: "the table of M3 has no lengths", "the tables of M1 and M3 have no length in
+ *  common". */
+const noTableLength = ({ empty, apart }: NoLength, w: FindWords): Line =>
+  apart
+    ? t`${tablesOf(apart, w)} have no length in common`
+    : t`the table ${empty ? t`of ${partOf(empty)} ` : ''}has no lengths`;
+
+/** That the length of a transistor that follows is in its table at none of the lengths. `at` opens it. */
+function noFollower(at: 'at' | 'At', follow: readonly TableOf[]): Line {
+  const { length, is, stored } = followersOf(follow);
+  return t`${at} no length of the table ${is} ${length} ${stored}`;
+}
+
+/** That a range holds no length: "the table has no length in the range of L of in". */
+const noneIn = (range: Line | string, { leftOut }: NoLength, w: FindWords): Line =>
+  t`${leftOut?.apart ? t`${tablesOf(leftOut.apart, w)} have no length in common` : 'the table has no length'} ${range}${leftOut?.follow ? t` ${atWhich(leftOut.follow)}` : ''}`;
+
+const distinct = (lines: readonly Line[]): Line[] => [
+  ...new Map(lines.map((l) => [lineText(l), l])).values(),
+];
+
+/** That the range of the sheet holds no stored length, with the ones next to it. */
+function noLengthInRange(n: NoLength, l: LengthFound, w: FindWords): Line[] {
+  const { min, max } = w.doc.params.find((p) => p.name === l.name)?.range ?? {};
+  const range =
+    min === undefined
+      ? `of ${lengthText(max ?? NaN)} or less`
+      : max === undefined
+        ? `of ${lengthText(min)} or more`
+        : `between ${withSharedUnit(lengthText(min), lengthText(max)).join(' and ')}`;
+  const near = (n.around ?? []).map(lengthText);
+  return [
+    t`${upperFirst(noneIn(range, n, w))}.`,
+    ...(near.length
+      ? [t`The nearest ${near.length > 1 ? 'ones are' : 'one is'} ${near.join(' and ')}.`]
+      : []),
+  ];
+}
+
+/** Two values with their unit once, where both have the same. */
+function withSharedUnit(a: string, b: string): [string, string] {
+  const unit = b.slice(b.lastIndexOf(UNIT_SPACE));
+  return [b.includes(UNIT_SPACE) && a.endsWith(unit) ? a.slice(0, -unit.length) : a, b];
+}
 
 /** What sets a length, or why there is none, in the few words under its bar: "gain sets it at ff ·
  *  125 °C", "gain and saturation of inr conflict", "your range sets it". */
@@ -119,40 +215,56 @@ export function setByText(l: LengthFound, w: FindWords): Line {
       ? t`the lengths before it have no answer${at}`
       : t`${limitName(l.by, w)} sets it${at}`;
   }
+  const tried = isPart(l) ? ' tried' : '';
   switch (n.why) {
     case 'conflict':
       return n.near.id === undefined || n.far.id === undefined
-        ? t`no length passes`
+        ? t`no length${tried} passes`
         : t`${limitName(n.near, w)} and ${limitName(n.far, w)} conflict`;
     case 'never':
-      return t`${limitName(n.by, w)} fails at every length`;
+      return t`${limitName(n.by, w)} fails at every length${tried}`;
     case 'no-answer':
-      return t`no length has an answer`;
+      return t`no length${tried} has an answer`;
     case 'no-length':
-      return n.table ? t`the range holds no length of the table` : t`the table holds no lengths`;
+      return noLengthText(n);
     case 'waits':
       return t`waits for ${nm(paramLabelOf(w.doc, n.on))}`;
   }
 }
 
-/** Why a design has no value for a length, as the end of a sentence about it: "no tried L of ld
+/** That a length has no stored value to try, in the few words under its field. */
+const noLengthText = (n: NoLength): Line =>
+  n.around
+    ? t`no length in your range`
+    : n.follow
+      ? t`no length for ${andLines(distinct(n.follow.map(partOf)))} in the table`
+      : t`${n.apart ? 'no length in common' : 'no lengths in the table'}`;
+
+/** Why the length `name` has no stored value to try, as the end of a sentence. */
+export const noLengthReason = (n: NoLength, name: string, w: FindWords): Line =>
+  n.around
+    ? noneIn(t`in the range of ${nm(paramLabelOf(w.doc, name))}`, n, w)
+    : n.follow
+      ? noFollower('at', n.follow)
+      : noTableLength(n, w);
+
+/** Why a design has no value for a length, as the end of a sentence about it: "no L of ld in the table
  *  meets both gain and saturation of inr". */
 export function noLengthClause(l: LengthFound, w: FindWords): Line {
   const n = l.none;
   const name = nm(paramLabelOf(w.doc, l.name));
+  const place = searchedPlace(l, w);
   switch (n?.why) {
     case 'conflict':
       return n.near.id === undefined || n.far.id === undefined
-        ? t`no tried ${name} gives a design that passes`
-        : t`no tried ${name} meets both ${limitName(n.near, w)} and ${limitName(n.far, w)}`;
+        ? t`no ${name} ${place} gives a design that passes`
+        : t`no ${name} ${place} meets both ${limitName(n.near, w)} and ${limitName(n.far, w)}`;
     case 'never':
-      return t`${limitName(n.by, w)} fails at every tried ${name}`;
+      return t`${limitName(n.by, w)} fails at every ${name} ${place}`;
     case 'no-answer':
-      return t`the design has no answer at any tried ${name}`;
+      return t`the design has no answer at any ${name} ${place}`;
     case 'no-length':
-      return n.table
-        ? t`the range of ${name} holds no length of the table`
-        : t`the table holds no lengths for ${name}`;
+      return noLengthReason(n, l.name, w);
     case 'waits':
       return t`${name} waits for ${nm(paramLabelOf(w.doc, n.on))}`;
     case undefined:
@@ -160,16 +272,37 @@ export function noLengthClause(l: LengthFound, w: FindWords): Line {
   }
 }
 
-/** One side of a conflict: "gain needs 1.255 µm or more". A point with no answer is not a
- *  requirement: "the design has an answer from 1.255 µm". */
-function needs(a: AllowedBy, w: FindWords): Line {
-  const l = a.from ?? a.to;
-  const side = a.from === undefined ? 'less' : 'more';
-  const length = l === undefined ? '' : lengthText(l);
-  return a.id === undefined
-    ? t`the design has an answer only at ${length} or ${side}`
-    : t`${limitName(a, w)} needs ${length} or ${side}`;
+/** Two limits that leave no length: "gain passes from 1 µm, and W3 only up to 180 nm". Each limit lies
+ *  anywhere between two stored lengths. So where the two are next to each other, the line says what fails
+ *  at each: "gain fails at 180 nm, and W3 fails at 500 nm, the next length in the table". */
+function conflictLine(
+  { near, far }: NoValue & { why: 'conflict' },
+  l: LengthFound,
+  w: FindWords,
+): Line {
+  /** The lengths that a limit allows start or end at this one. */
+  const edgeOf = (a: AllowedBy): number => a.from ?? a.to ?? NaN;
+  const [lower, upper] = [near, far].sort((a, b) => edgeOf(a) - edgeOf(b));
+  const stored = l.range?.stored ?? [];
+  const isNext = stored.indexOf(edgeOf(upper)) === stored.indexOf(edgeOf(lower)) + 1;
+  const side = (a: AllowedBy): string =>
+    `${a.from === undefined ? 'up to' : 'from'} ${lengthText(edgeOf(a))}`;
+  const passes = (a: AllowedBy): Line =>
+    a.id === undefined ? t`the design has an answer` : t`${limitName(a, w)} passes`;
+  // The verb stands once, where both limits are requirements.
+  const only = far.id === undefined || near.id === undefined ? passes(far) : limitName(far, w);
+  const fails = (a: AllowedBy, at: number): Line =>
+    a.id === undefined
+      ? t`the design has no answer at ${lengthText(at)}`
+      : t`${limitName(a, w)} fails at ${lengthText(at)}`;
+  return isNext
+    ? t`${fails(upper, edgeOf(lower))}, and ${fails(lower, edgeOf(upper))}, ${nextLength(l)}.`
+    : t`${passes(near)} ${side(near)}, and ${only} only ${side(far)}.`;
 }
+
+/** What a length beside another one is called. */
+const nextLength = (l: LengthFound): string =>
+  isPart(l) ? 'the next length that was tried' : 'the next length in the table';
 
 /** That the length hardly moves the margin of a requirement. */
 const hardly = (l: Limit, span: MarginSpan, w: FindWords): Line =>
@@ -197,6 +330,11 @@ function later(l: LengthFound, w: FindWords): { was: Line[]; start?: Line } {
 
 /** Why a search found nothing, in sentences that end with what to change. */
 function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
+  const [why, ...rest] = whyNoLength(n, l, w);
+  return [why, ...leftOutLines(l.range ?? {}, w), ...rest];
+}
+
+function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   const name = nm(paramLabelOf(w.doc, l.name));
   const { was, start } = later(l, w);
   /** The fix, last: what to change, or where to start a length that is found later. */
@@ -209,7 +347,7 @@ function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
       const weak = [n.near, n.far].find((a) => a.id !== undefined && hardlyMoves(a.span));
       const at = n.far.to ?? n.far.from;
       return [
-        opening(t`${needs(n.near, w)}, and ${needs(n.far, w)}.`),
+        opening(conflictLine(n, l, w)),
         ...(weak
           ? [hardly(weak, weak.span, w), ...fix('Change another choice to raise that margin')]
           : [
@@ -227,7 +365,9 @@ function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
     }
     case 'never':
       return [
-        opening(t`${limitName(n.by, w)} fails ${atPlace(n.by, w)} at every length that was tried.`),
+        opening(
+          t`${limitName(n.by, w)} fails ${atPlace(n.by, w)} at every length ${searchedPlace(l, w)}.`,
+        ),
         ...(hardlyMoves(n.span)
           ? [hardly(n.by, n.span, w), ...fix('Change another choice to raise that margin')]
           : [
@@ -240,26 +380,18 @@ function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
       ];
     case 'no-answer':
       return [
-        t`The design has no answer ${atPlace(n.by, w)} at any length that was tried.`,
+        t`The design has no answer ${atPlace(n.by, w)} at any length ${searchedPlace(l, w)}.`,
         ...(n.by.reason ?? []),
         ...(start ? [...was, upperFirst(t`${start}, or change another choice.`)] : []),
       ];
-    case 'no-length': {
-      if (!n.table)
-        return [
-          t`The table of a device with this length holds no lengths.`,
-          t`Type a value for ${name}.`,
-        ];
-      const [lo, hi] = n.table;
-      const { min = lo, max = hi } = w.doc.params.find((p) => p.name === l.name)?.range ?? {};
-      return [
-        t`The range of ${name} holds no length that the table holds and that can be drawn.`,
-        // A range inside the table is shorter than one step of the drawing grid.
-        min <= hi && max >= lo
-          ? t`Type a wider range.`
-          : t`Type a range between ${lengthText(lo)} and ${lengthText(hi)}.`,
-      ];
-    }
+    case 'no-length':
+      if (n.around) return noLengthInRange(n, l, w);
+      return n.follow
+        ? [t`${noFollower('At', n.follow)}.`, t`Type ${name}.`]
+        : [
+            t`${upperFirst(noTableLength(n, w))}.`,
+            t`Type ${name}${n.apart ? ', or simulate one table at a length of the other' : ''}.`,
+          ];
     case 'waits':
       return [
         t`${name} is found after ${nm(paramLabelOf(w.doc, n.on))}, and no value was found for that.`,
@@ -267,17 +399,59 @@ function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   }
 }
 
-/** The step of the drawing grid on the way to the preferred end, and what fails there. */
+/** The next length that was tried on the way to the preferred end, and what fails there. */
 function oneStep(l: LengthFound, range: FindRange, by: Limit, w: FindWords): Line[] {
-  const step = t`One ${lengthText(range.grid)} step ${wanted[l.prefer]}, `;
+  const { stored } = range;
+  const next = stored[stored.indexOf(l.value!) + (l.prefer === 'min' ? -1 : 1)];
+  const step = t`At ${lengthText(next)}, ${nextLength(l)}, `;
   return by.id === undefined
     ? [t`${step}the design has no answer ${atPlace(by, w)}.`, ...(by.reason ?? [])]
     : [t`${step}the ${limitName(by, w)} fails ${atPlace(by, w)}.`];
 }
 
+/** What to simulate for a length that could pass, by the lengths: the first one is the length itself, with
+ *  the transistors that have it. */
+function simulations({
+  at,
+  simulate,
+}: NonNullable<LengthFound['between']>): { length: number; parts: Line }[] {
+  const lengths = [at, ...simulate.map((s) => s.length)].filter(
+    (l, i, all) => !all.slice(0, i).some((x) => sameLength(l, x)),
+  );
+  return lengths.flatMap((length) => {
+    const parts = simulate.filter((s) => sameLength(s.length, length)).map(partOf);
+    return parts.length ? [{ length, parts: andLines(parts) }] : [];
+  });
+}
+
+/** A length that the table doesn't hold and that could pass, with what to simulate: "Simulate it, and
+ *  620 nm for tail, to find out." Undefined where there is none. */
+export function hintLine({ between, value }: LengthFound): Line | undefined {
+  if (!between) return undefined;
+  const all = simulations(between);
+  const others = all.filter(({ length }) => !sameLength(length, between.at));
+  const each = others.map(({ length, parts }) => t`${lengthText(length)} for ${parts}`);
+  const it = others.length < all.length;
+  const what = !each.length ? t`it` : it ? t`it, and ${andLines(each)},` : andLines(each);
+  return t`A length near ${lengthText(between.at)} could pass${value === undefined ? '' : ' too'}. Simulate ${what} to find out.`;
+}
+
+/** The same, as the end of a sentence that says why no length was found: "simulate M3 at L = 850 nm to
+ *  find out". */
+export const simulateClause = ({ between }: LengthFound): Line | undefined =>
+  between &&
+  t`simulate ${andLines(simulations(between).map(({ length, parts }) => t`${parts} at L = ${lengthText(length)}`))} to find out`;
+
 /** What a result claims, in sentences: that the length passes where it was evaluated and what fails
- *  one step of the grid before it, never that it is the shortest possible; or why there is none. */
+ *  at the next one of the table, never that it is the shortest possible; or why there is none. A length
+ *  that is worth a simulation comes last. */
 export function foundLines(l: LengthFound, w: FindWords): Line[] {
+  const hint = hintLine(l);
+  return [...claimLines(l, w), ...(hint ? [hint] : [])];
+}
+
+/** What a result claims without the length that is worth a simulation. */
+export function claimLines(l: LengthFound, w: FindWords): Line[] {
   if (l.none) return noLengthLines(l.none, l, w);
   const { value, range, by, reasons, unmoved, beside } = l;
   if (value === undefined || !range) return [];
@@ -291,11 +465,14 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
   const critical = w.doc.checks.some((c) => c.kind === 'advisory') ? 'critical ' : '';
   const every = `every ${unmoved.length ? 'other ' : ''}${critical}requirement`;
   const lines: Line[] = [];
-  if (by) lines.push(t`${lead} passes ${every}.`, ...oneStep(l, range, by, w));
+  if (by)
+    lines.push(t`${lead} passes ${every}.`, ...oneStep(l, range, by, w), ...leftOutLines(range, w));
   else {
     const table = endsAtTable(l);
+    const of = isPart(l) ? 'that was tried' : table ? 'of the table' : 'of the range';
     lines.push(
-      t`${lead} is the ${PREFERRED[l.prefer]} length of ${table ? 'the table' : 'the range'}, and it passes ${every}.`,
+      t`${lead} is the ${PREFERRED[l.prefer]} length ${of}, and it passes ${every}.`,
+      ...leftOutLines(range, w),
       ...(table
         ? [t`To get a ${other[l.prefer]} length, write a requirement or type a range.`]
         : []),
@@ -308,8 +485,8 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
     );
   const far = reasons?.far;
   if (far?.again !== undefined) {
-    const step = l.prefer === 'min' ? range.grid : -range.grid;
-    const from = Number((far.at + step).toPrecision(12));
+    const { stored } = range;
+    const from = stored[stored.indexOf(far.at) + (l.prefer === 'min' ? 1 : -1)];
     lines.push(
       far.by.id === undefined
         ? t`At ${lengthText(from)}, the design has no answer.`
@@ -324,15 +501,11 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
   for (const a of reasons?.allowed ?? [])
     if (a.id !== undefined && hardlyMoves(a.span))
       lines.push(hardly(a, a.span, w), t`Change another choice to raise that margin.`);
-  if (range.gridAssumed)
-    lines.push(
-      t`No table states its drawing grid, so the search assumes ${lengthText(range.grid)}.`,
-    );
   return lines;
 }
 
-/** The lengths a requirement allows: "from 505 nm", "up to 1.035 µm", "215 nm to 225 nm", "at least
- *  up to 250 nm" where the search looked no further. */
+/** The lengths a requirement allows: "from 500 nm", "up to 1 µm", "180 nm to 250 nm", "at least up to
+ *  250 nm" where the search looked no further. */
 export function allowsText(a: AllowedBy, prefer: 'min' | 'max'): string {
   const { from, to, seenTo } = a;
   if (from !== undefined && to !== undefined) return `${lengthText(from)} to ${lengthText(to)}`;
@@ -391,10 +564,8 @@ export function feasibleText(r: FeasibleRange, p: SheetVar | undefined): string 
     const limits = [`≤ ${choiceText(below ?? NaN, p)}`, `≥ ${choiceText(above ?? NaN, p)}`];
     return `none found · ${limits.join(', ').replaceAll(' ', UNIT_SPACE)}`;
   }
-  if (r.none) return 'none found';
+  if (r.none) return r.none.why === 'no-length' ? lineText(noLengthText(r.none)) : 'none found';
   if (!r.ends) return 'no range given';
   const [lo, hi] = r.ends.map((e) => choiceText(e.at, p));
-  const unit = hi.slice(hi.lastIndexOf(UNIT_SPACE));
-  const shared = hi.includes(UNIT_SPACE) && lo.endsWith(unit);
-  return `${shared ? lo.slice(0, -unit.length) : lo} to ${hi}`;
+  return lo === hi ? lo : withSharedUnit(lo, hi).join(' to ');
 }

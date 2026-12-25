@@ -11,6 +11,7 @@ import {
   plotAxis,
   readOver,
   smooth,
+  storedMarks,
   ticksOf,
 } from './mapshape';
 
@@ -24,15 +25,20 @@ const piece = (lo: MapEnd, hi: MapEnd, sides: MapPiece['sides'] = [undefined, un
   ends: [lo, hi] as const,
   sides,
 });
-const row = (x: number, ...pieces: MapPiece[]): MapRow => ({ x, pieces });
-const shapeOf = (rows: readonly MapRow[], rowsLeft = 0) =>
-  mapShape(
-    { rows, rowsLeft, y: { name: 'y', searched: LINEAR } },
-    plotAxis(LINEAR, 100),
-    plotAxis(LINEAR, 100, true),
-    100,
-    100,
-  );
+const row = (at: number, ...pieces: MapPiece[]): MapRow => ({ at, pieces });
+const [ACROSS, UP] = [plotAxis(LINEAR, 100), plotAxis(LINEAR, 100, true)];
+/** The rows as a map, over the lengths `x` and `y` where a choice is a length. */
+const mapWith = (
+  rows: readonly MapRow[],
+  { rowsOf = 'x' as 'x' | 'y', x, y }: { rowsOf?: 'x' | 'y'; x?: number[]; y?: number[] } = {},
+) => ({
+  rows,
+  rowsOf,
+  x: { name: 'x', searched: { ...LINEAR, ...(x ? { lengths: x } : {}) } },
+  y: { name: 'y', searched: { ...LINEAR, ...(y ? { lengths: y } : {}) } },
+});
+const shapeOf = (rows: readonly MapRow[], rowsLeft = 0, over: Parameters<typeof mapWith>[1] = {}) =>
+  mapShape({ ...mapWith(rows, over), rowsLeft }, ACROSS, UP, 100, 100);
 
 describe('an axis of the plot', () => {
   it('places a value, and gives the value of a place', () => {
@@ -134,8 +140,8 @@ describe('the shapes of a map', () => {
     expect(shapeOf([row(40)]).open).toEqual([]);
   });
   it('show the two limits that cross where nothing passes', () => {
-    const conflict = (x: number, from: number, to: number): MapRow => ({
-      x,
+    const conflict = (at: number, from: number, to: number): MapRow => ({
+      at,
       pieces: [],
       none: {
         why: 'conflict',
@@ -146,9 +152,82 @@ describe('the shapes of a map', () => {
     const { clear, edges } = shapeOf([conflict(20, 80, 40), conflict(60, 60, 30)]);
     expect(clear).toEqual([]);
     expect(edges.map((e) => [e.id, e.line.map((d) => d.y), e.fails])).toEqual([
-      ['gain', [20, 40], 'below'],
-      ['sat', [60, 70], 'above'],
+      ['gain', [20, 40], { x: -0, y: 1 }],
+      ['sat', [60, 70], { x: 0, y: -1 }],
     ]);
+  });
+  it('are the same with the sides turned, where the rows go up', () => {
+    const turned = shapeOf(rows, 3, { rowsOf: 'y', y: [20, 40, 60, 100] });
+    const upright = shapeOf(rows, 3);
+    // A place on the plot, where the first choice goes up and the second one goes across.
+    const turn = (d: { x: number; y: number }) => ({ x: 100 - d.y, y: 100 - d.x });
+    const near = (d: { x: number; y: number }) => ({
+      x: expect.closeTo(turn(d).x, 9),
+      y: expect.closeTo(turn(d).y, 9),
+    });
+    expect(turned.clear).toEqual(upright.clear.map((a) => a.map(near)));
+    expect(turned.open).toHaveLength(upright.open.length);
+    for (const d of [10, 30, 50, 90].map((x) => ({ x, y: 95 })))
+      expect(inside(turned.open, turn(d))).toBe(inside(upright.open, d));
+    expect(turned.edges.map((e) => e.line)).toEqual(upright.edges.map((e) => e.line.map(near)));
+    const { beyond } = nearestEnd(upright.edges[0].ends, { x: 42, y: 60 });
+    const [end] = turned.edges[0].ends.filter((e) => e.beyond.y === beyond.x);
+    expect(end.beyond).toEqual({ x: beyond.y, y: beyond.x });
+  });
+  it('are straight between two lengths, because no value between them is one of the table', () => {
+    const lengths = [20, 40, 60, 100];
+    const { edges } = shapeOf(rows, 0, { x: lengths, y: [20, 30, 40, 60, 80, 100] });
+    const gain = edges.find((e) => e.id === 'gain')!;
+    expect(gain.line.map((d) => d.x)).toEqual([20, 40, 60, 80]);
+    expect(shape.edges.find((e) => e.id === 'gain')!.line.length).toBeGreaterThan(4);
+  });
+});
+
+describe('the marks at the lengths of the tables', () => {
+  const pass = [
+    row(20, piece(end(30), end(50)), piece(end(70), end(80))),
+    // The sheet has this length now, and the tables do not store it.
+    row(35, piece(end(20), end(100))),
+    row(40, piece(end(30), end(100))),
+    row(60),
+  ];
+  it('are a dot at each crossing that passes, with two lengths', () => {
+    const marks = storedMarks(mapWith(pass, { x: [20, 40, 60], y: [30, 60, 80] }), ACROSS, UP)!;
+    expect(marks.lines).toEqual([]);
+    expect(marks.dots.map((d) => [d.x, 100 - d.y])).toEqual([
+      [20, 30],
+      [20, 80],
+      [40, 30],
+      [40, 60],
+      [40, 80],
+    ]);
+  });
+  it('are a line along what passes at each length, with one', () => {
+    const across = storedMarks(mapWith(pass, { x: [20, 40, 60] }), ACROSS, UP)!;
+    const plain = (lines: typeof across.lines) => lines.map((l) => l.map((d) => [d.x, 100 - d.y]));
+    expect(across.dots).toEqual([]);
+    expect(plain(across.lines)).toEqual([
+      [
+        [20, 30],
+        [20, 50],
+      ],
+      [
+        [20, 70],
+        [20, 80],
+      ],
+      [
+        [40, 30],
+        [40, 100],
+      ],
+    ]);
+    const up = storedMarks(mapWith(pass, { rowsOf: 'y', y: [20, 40, 60] }), ACROSS, UP)!;
+    expect(plain(up.lines)[0]).toEqual([
+      [30, 20],
+      [50, 20],
+    ]);
+  });
+  it('are none on a map without a length', () => {
+    expect(storedMarks(mapWith(pass), ACROSS, UP)).toBeUndefined();
   });
 });
 
@@ -219,16 +298,17 @@ describe('the place of a label', () => {
     ]);
     const empty = { ...crowd, clear: [], lines: [near, far] };
     const size = [{ w: 60, h: 20 }];
+    const BELOW = { x: 0, y: 1 };
     for (const [line, fails] of [
-      [near, 'below'],
-      [far, 'above'],
+      [near, BELOW],
+      [far, { x: 0, y: -1 }],
     ] as const) {
       const { at } = besideEdge({ line, fails }, size, empty)!;
       expect(at.y).toBeGreaterThan(40);
       expect(at.y).toBeLessThan(120);
       // With less room between them than a label needs, it is left out.
       const close = { ...empty, lines: [near, near.map(({ x }) => ({ x, y: 60 }))] };
-      expect(besideEdge({ line: near, fails: 'below' }, size, close)).toBeUndefined();
+      expect(besideEdge({ line: near, fails: BELOW }, size, close)).toBeUndefined();
     }
   });
   it('is clear of a mark', () => {
@@ -251,27 +331,31 @@ describe('a result over a map', () => {
     state,
     values: [v],
   });
-  const read = readOver(
-    {
-      x: { name: 'x', searched: LINEAR },
-      y: { name: 'y', searched: LINEAR },
-      rows,
-      pairs: [
-        pair(0, 0, 0),
-        pair(0, 50, 10),
-        pair(0, 90, 99, 'fails'),
-        pair(100, 50, 20),
-        pair(100, 100, 30),
-      ],
-    },
-    (p) => p.values[0],
-  );
+  const pairs = [
+    pair(0, 0, 0),
+    pair(0, 50, 10),
+    pair(0, 90, 99, 'fails'),
+    pair(100, 50, 20),
+    pair(100, 100, 30),
+  ];
+  const read = readOver({ ...mapWith(rows), pairs }, (p) => p.values[0]);
   it('is that of the designs on the rows, and is read along the edges between them', () => {
     expect(read(0, 25)).toBeCloseTo(5);
     expect(read(100, 100)).toBeCloseTo(30);
     // Half way, the stretch goes from 25 to 75.
     expect(read(50, 25)).toBeCloseTo(10);
     expect(read(50, 75)).toBeCloseTo(20);
+  });
+  it('is the same where the rows go up', () => {
+    const turned = readOver(
+      {
+        ...mapWith(rows, { rowsOf: 'y' }),
+        pairs: pairs.map((p) => ({ ...p, x: p.y, y: p.x })),
+      },
+      (p) => p.values[0],
+    );
+    for (const x of [0, 30, 50, 100])
+      for (const y of [25, 60, 75]) expect(turned(y, x)).toBe(read(x, y));
   });
 });
 

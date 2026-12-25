@@ -58,9 +58,9 @@
   const later = $derived(
     order.slice(place + 1).flatMap((n) => authored.find((p) => p.name === n) ?? []),
   );
-  const table = $derived(
-    found?.range?.table ?? (found?.none?.why === 'no-length' ? found.none.table : undefined),
-  );
+  const table = $derived(found?.range?.table);
+  /** The shortest and the longest length that were tried. */
+  const ends = $derived([0, -1].map((i) => lengthText(found?.range?.stored.at(i) ?? 0)));
   const field = (v: number | undefined): string => (v === undefined ? '' : fieldText(v, 'm'));
   const setEnd = (end: 'min' | 'max', v: number | null): void => {
     const { [end]: _was, ...rest } = param.range ?? {};
@@ -100,9 +100,9 @@
       <table>
         <thead>
           <tr
-            ><th>requirement</th><th>allows</th><th class="n"
-              >margin at {lengthText(found.range?.lo ?? 0)}</th
-            ><th class="n">at {lengthText(found.range?.hi ?? 0)}</th></tr
+            ><th>requirement</th><th>allows</th><th class="n">margin at {ends[0]}</th><th class="n"
+              >at {ends[1]}</th
+            ></tr
           >
         </thead>
         <tbody>

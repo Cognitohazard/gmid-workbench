@@ -2,6 +2,7 @@
 // allows, and why no value passes. Pure; zero DOM.
 
 import type { PointAt } from '../corners';
+import type { ConditionKey } from '../types';
 import type { CheckMargin, CornerKey, Line } from '../sheet';
 
 /** What stops a choice: a requirement at one checked point, or, with no `id`, that the design has no
@@ -34,6 +35,33 @@ export interface AllowedBy extends Limit {
 /** Two margins of one requirement, the smaller relative margin first. */
 export type MarginSpan = readonly [CheckMargin, CheckMargin];
 
+/** A table by what it is for: the names of the blocks down to the transistor that reads it, and the
+ *  condition. */
+export interface TableOf {
+  readonly path: readonly string[];
+  readonly key: ConditionKey;
+}
+
+/** The tables that keep lengths out of a search, because every table that it reads has to store them. */
+export interface Unshared {
+  /** Tables that store different lengths: the first transistor of each. */
+  readonly apart?: readonly TableOf[];
+  /** Tables that don't store the length that their transistor then has, where that follows from the one
+   *  that is searched, such as `2*L_in`. */
+  readonly follow?: readonly TableOf[];
+}
+
+/** Why no stored length can be tried. Without any of the first four, no table is there. */
+export interface NoLength extends Unshared {
+  /** A table that holds no lengths. */
+  readonly empty?: TableOf;
+  /** The stored lengths next to the range that the sheet accepts, where that range holds none: one below
+   *  it, one above it or both. */
+  readonly around?: readonly number[];
+  /** What keeps out the lengths that some of the tables store in that range. */
+  readonly leftOut?: Unshared;
+}
+
 /** Why a search found no value. */
 export type NoValue =
   /** Two limits leave no value between them: `near` allows only values away from the preferred end,
@@ -54,7 +82,7 @@ export type NoValue =
     }
   /** The design has no answer at any value tried. */
   | { readonly why: 'no-answer'; readonly by: Limit }
-  /** The range holds no length that the tables hold and that can be drawn. */
-  | { readonly why: 'no-length'; readonly table?: readonly [number, number] }
+  /** No stored length can be tried. */
+  | ({ readonly why: 'no-length' } & NoLength)
   /** The length before it in the order was not found, so it was not searched. */
   | { readonly why: 'waits'; readonly on: string };

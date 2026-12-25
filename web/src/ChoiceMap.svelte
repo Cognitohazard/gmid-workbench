@@ -26,6 +26,7 @@
     areaText,
     colourText,
     edgeText,
+    estimatedText,
     noneText,
     placeText,
     roomText,
@@ -100,6 +101,8 @@
       ...(map.roomiest ? [{ kind: 'roomiest' as const, name: 'most room', ...map.roomiest }] : []),
     ];
   });
+
+  const estimated = $derived(map && estimatedText(map, design));
 
   // -- the colour --
 
@@ -212,46 +215,49 @@
             </div>
           {/if}
         </div>
-        <table>
-          <thead>
-            <tr>
-              <td></td>
-              {#each names as name, k (k)}<th scope="col">{name}</th>{/each}
-              <th scope="col">{GOAL}</th>
-              <th scope="col" title={CONTROL_HELP.mapRoom}>room</th>
-              <td></td>
-            </tr>
-          </thead>
-          <tbody>
-            {#each rows as r (r.kind)}
-              <tr data-map-design={r.kind}>
-                <th scope="row" title={r.help}
-                  ><span
-                    ><svg width="20" height="20" viewBox="-10 -10 20 20" aria-hidden="true"
-                      ><MapMark kind={r.kind} /></svg
-                    >{r.name}</span
-                  ></th
-                >
-                <td class="m">{choiceText(r.x, params[0])}</td>
-                <td class="m">{choiceText(r.y, params[1])}</td>
-                <td class="m">{r.area === undefined ? '' : areaText(r.area)}</td>
-                <td class="m" class:misses={r.misses !== undefined}
-                  >{#if r.misses !== undefined}✗{UNIT_SPACE}{r.misses}{:else if r.room !== undefined}{roomText(
-                      r.room,
-                    )}{/if}</td
-                >
-                <td
-                  >{#if r.kind !== 'yours'}<button
-                      type="button"
-                      class="use"
-                      aria-label="use the design with the {r.name}"
-                      onclick={() => use(r.x, r.y)}>use</button
-                    >{/if}</td
-                >
+        <div class="designs">
+          <table>
+            <thead>
+              <tr>
+                <td></td>
+                {#each names as name, k (k)}<th scope="col">{name}</th>{/each}
+                <th scope="col">{GOAL}</th>
+                <th scope="col" title={CONTROL_HELP.mapRoom}>room</th>
+                <td></td>
               </tr>
-            {/each}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {#each rows as r (r.kind)}
+                <tr data-map-design={r.kind}>
+                  <th scope="row" title={r.help}
+                    ><span
+                      ><svg width="20" height="20" viewBox="-10 -10 20 20" aria-hidden="true"
+                        ><MapMark kind={r.kind} /></svg
+                      >{r.name}</span
+                    ></th
+                  >
+                  <td class="m">{choiceText(r.x, params[0])}</td>
+                  <td class="m">{choiceText(r.y, params[1])}</td>
+                  <td class="m">{r.area === undefined ? '' : areaText(r.area)}</td>
+                  <td class="m" class:misses={r.misses !== undefined}
+                    >{#if r.misses !== undefined}✗{UNIT_SPACE}{r.misses}{:else if r.room !== undefined}{roomText(
+                        r.room,
+                      )}{/if}</td
+                  >
+                  <td
+                    >{#if r.kind !== 'yours'}<button
+                        type="button"
+                        class="use"
+                        aria-label="use the design with the {r.name}"
+                        onclick={() => use(r.x, r.y)}>use</button
+                      >{/if}</td
+                  >
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          {#if estimated}<p class="estimated" data-map-estimated>{estimated}</p>{/if}
+        </div>
       </div>
     {/if}
   {/if}
@@ -291,13 +297,21 @@
     flex: none;
     max-width: 100%;
   }
-  table {
+  .parts > .designs {
     flex: 1 1 22rem;
     margin-top: var(--s-4);
+  }
+  .narrow > .designs {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+  table {
+    width: 100%;
     border-collapse: collapse;
   }
-  .narrow table {
-    margin-top: 0;
+  .estimated {
+    margin: var(--s-2) 0 0;
+    color: var(--muted);
   }
   th,
   td {
@@ -312,9 +326,6 @@
   }
   .narrow th {
     white-space: normal;
-  }
-  .narrow table {
-    flex-basis: 100%;
   }
   thead > tr > * {
     padding-top: 0;

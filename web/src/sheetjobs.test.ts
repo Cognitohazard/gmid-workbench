@@ -71,7 +71,8 @@ const ANSWERS: Record<JobKind, () => void> = {
   find: () => {
     const { lengths } = ask<'find'>({ kind: 'find', ...wanted });
     expect(lengths.map((l) => l.name)).toEqual(['L_in']);
-    expect(lengths[0].value).toBeLessThan(5e-7);
+    // At 180 nm, the next length in the table, the gain fails.
+    expect(lengths[0]).toMatchObject({ value: 5e-7, by: { id: 'gain' } });
   },
   findwhy: () => {
     const [length] = ask<'findwhy'>({ kind: 'findwhy', ...wanted }).lengths;
@@ -95,7 +96,9 @@ const ANSWERS: Record<JobKind, () => void> = {
   },
   map: () => {
     const map = ask<'map'>({ kind: 'map', ...all, param: 'gm_id_in', param2: 'L_in' });
-    expect(map.rows.length).toBeGreaterThan(5);
+    // A row for each length in the table.
+    expect(map.rowsOf).toBe('y');
+    expect(map.rows.map((r) => r.at)).toEqual(map.y.searched?.lengths);
     expect(map.rows.some((r) => r.pieces.length)).toBe(true);
   },
   place: () =>

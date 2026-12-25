@@ -2,9 +2,18 @@
 // length, or the two nodes that give a voltage. Structural: no table is read. Pure; zero DOM.
 
 import { scalarScope } from '../expr';
+import { valueIn } from './forms';
 import { inNamesOfSheet, passedTo, type LinedSheet } from './lines';
 import { NO_WARN, evalScalar } from './scalar';
-import { relationsOf, restsOn, treeOf, type Level, type SheetTree } from './structure';
+import {
+  partsOf,
+  relationsOf,
+  restsOn,
+  treeOf,
+  type Level,
+  type RelationKind,
+  type SheetTree,
+} from './structure';
 import { IDENTIFIER, engineSolved, finds, holds } from './types';
 
 /** A param that a transistor's line states a quantity by. */
@@ -119,4 +128,53 @@ export function setBy(doc: LinedSheet, quantity: 'L' | 'gm_id'): Map<string, Lev
     out.set(id, [...(out.get(id) ?? []), lv]);
   }
   return out;
+}
+
+/** What gives a number without a table: a typed value, an equation, and what a sheet or a transistor
+ *  states. */
+const WRITTEN: ReadonlySet<RelationKind> = new Set(['value', 'equation', 'override', 'given']);
+
+/** The length of a transistor that follows from a value of the top sheet. */
+export interface LengthFrom {
+  /** The transistor that has the length. */
+  readonly of: Level;
+  /** The length where the values of the top sheet in `set` have those numbers. Undefined where it follows
+   *  from a calculated value too, because it then has no number before the calculation. */
+  readonly at: (set: Readonly<Record<string, number>>) => number | undefined;
+}
+
+/** Each length that follows from the value `name` of the top sheet, also through an equation, such as
+ *  `2*L_in`. */
+export function lengthsFrom(doc: LinedSheet, name: string): LengthFrom[] {
+  const { levels, graph } = treeOf(doc);
+  const relations = relationsOf(graph);
+  const at = (length: string, set: Readonly<Record<string, number>>): number | undefined => {
+    const known = new Map(Object.entries(set).map(([n, x]) => [`p:${n}`, x as number | undefined]));
+    const numberOf = (id: string): number | undefined => {
+      if (known.has(id)) return known.get(id);
+      // An expression that reads itself has no number.
+      known.set(id, undefined);
+      const x = relations.get(id);
+      if (!x || x.determines === null || !WRITTEN.has(x.kind)) return undefined;
+      const { path, name } = partsOf(id);
+      const scope = Object.entries(x.binds ?? {}).flatMap(([n, of]) => {
+        const v = numberOf(of);
+        return v === undefined ? [] : [[n, v] as const];
+      });
+      const v =
+        x.expr === undefined
+          ? levels.get(path)?.params.find((p) => p.name === name)?.value
+          : valueIn(x.expr, scalarScope(Object.fromEntries(scope)));
+      known.set(id, v);
+      return v;
+    };
+    return numberOf(length);
+  };
+  return [...levels.values()].flatMap((of) => {
+    const id = `d:${of.path}L`;
+    const stated = of.line && relations.get(id);
+    return stated && restsOn(graph, stated).has(`p:${name}`)
+      ? [{ of, at: (set): number | undefined => at(id, set) }]
+      : [];
+  });
 }

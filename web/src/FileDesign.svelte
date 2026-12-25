@@ -69,6 +69,7 @@
     effects,
     reach,
     searched,
+    hintOf,
     isWaiting = false,
   }: {
     host: FileHost;
@@ -103,6 +104,8 @@
     };
     /** What stands under the field of a value that the search finds, by the name of the value. */
     searched?: Snippet<[string]>;
+    /** Which length is worth a simulation beside the one that was found, by the name of the value. */
+    hintOf?: (param: string) => string | undefined;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
      *  then, with no mark of pass or fail. */
     isWaiting?: boolean;
@@ -592,12 +595,16 @@
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
 {#snippet under(view: FieldView, isUnderField = false)}
-  {@const { id, range, unit } = view}
+  {@const { id, range, unit, param } = view}
   {#if range}<div class="below between" class:underfield={isUnderField} data-range>
       between {@render field(range.min, { hasUnit: false })} and
       {@render field(range.max, { hasUnit: false })}
       <span class="unit">{unit}</span>
     </div>{/if}
+  {@const lengthHint = param === undefined ? undefined : hintOf?.(param)}
+  {#if lengthHint}<p class="below hint" class:underfield={isUnderField} data-length-hint>
+      {lengthHint}
+    </p>{/if}
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
   {@render reason(values.foundFor(view)?.mark)}
@@ -1222,6 +1229,10 @@
   .near {
     margin: 0 0 var(--s-1);
     color: var(--near);
+  }
+  .hint {
+    margin: 0 0 var(--s-1);
+    color: var(--muted);
   }
   .orow .underfield {
     grid-column: 2 / -1;

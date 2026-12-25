@@ -1254,11 +1254,6 @@ const HEADER_READING: Readonly<
     unread: 'flicker noise is taken to fall as 1/f, and every sizing on the table says so',
     severity: 'warning',
   },
-  drawingGrid: {
-    expected: 'a number of metres above zero (5e-9, not 5n)',
-    unread: 'a found length is a multiple of 5\u00a0nm instead',
-    severity: 'info',
-  },
   minWidth: {
     expected: 'a number of metres above zero (4.2e-7, not 0.42u)',
     unread: 'no width sized on the table is checked against the smallest width',

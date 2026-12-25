@@ -1,7 +1,8 @@
 <script lang="ts">
   // The lengths that the requirements of a sheet allow, on a bar from the shortest to the longest
   // length of the range. Clear is what they allow, grey is what they remove, and hatched is what the
-  // search did not try. A bracket is a limit, the diamond is the found length, and the arrow at one
+  // search did not try, such as the lengths between the last one that passes and the next one of the
+  // table. A bracket is a limit, the diamond is the found length, and the arrow at one
   // end shows which end the designer prefers. The large form names each limit and marks the lengths
   // of the table that were tried.
   import {
@@ -35,8 +36,9 @@
     large?: boolean;
   } = $props();
 
-  const lo = $derived(found?.range?.lo ?? range?.[0] ?? 0);
-  const hi = $derived(found?.range?.hi ?? range?.[1] ?? 0);
+  const stored = $derived(found?.range?.stored ?? []);
+  const lo = $derived(stored[0] ?? range?.[0] ?? 0);
+  const hi = $derived(stored[stored.length - 1] ?? range?.[1] ?? 0);
   /** A length as a place on the bar, in percent: lengths of a table are spread in equal ratios. */
   const at = (l: number): number =>
     hi > lo ? Math.min(Math.max((100 * Math.log(l / lo)) / Math.log(hi / lo), 0), 100) : 50;
@@ -79,13 +81,23 @@
     const end = 100 - start;
     const here = at(found.value);
     const { reasons } = found;
-    const steps: [Kind, number, number][] = [['removed', start, here]];
+    const before = stored[stored.indexOf(found.value) + (prefer === 'min' ? -1 : 1)];
+    const failed = before === undefined ? start : at(before);
+    const steps: [Kind, number, number][] = [
+      ['removed', start, failed],
+      ['open', failed, here],
+    ];
     if (!reasons) steps.push(['open', here, end]);
     else if (!reasons.far) steps.push(['allowed', here, end]);
     else {
-      const { at: last, fails, again } = reasons.far;
-      const stop = again === undefined ? end : at(fails ?? again);
-      steps.push(['allowed', here, at(last)], ['removed', at(last), stop], ['open', stop, end]);
+      const { at: last, fails = last, again } = reasons.far;
+      const stop = again === undefined ? end : at(fails);
+      steps.push(
+        ['allowed', here, at(last)],
+        ['open', at(last), at(fails)],
+        ['removed', at(fails), stop],
+        ['open', stop, end],
+      );
     }
     return steps
       .map(([kind, a, b]) => ({ kind, from: Math.min(a, b), to: Math.max(a, b) }))

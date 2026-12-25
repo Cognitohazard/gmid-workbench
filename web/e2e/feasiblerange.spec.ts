@@ -122,6 +122,23 @@ test('a feasible range stands between the requirements that set it, and the desi
   expect(errors).toEqual([]);
 });
 
+test('the range of a length ends at a length of the table, with a hatched piece up to the next one', async ({
+  page,
+}) => {
+  const sp = await ota(page, { Av_target: '28.3' });
+  const load = row(sp, 'L_ld');
+  await load.locator('[data-feasible-bar] button').click();
+  await expect(range(sp, 'L_ld')).toHaveText('500\u00a0nm to 2\u00a0µm', { timeout: 30_000 });
+  await expect(load.locator('[data-limit="low"] button')).toHaveAttribute(
+    'title',
+    /^vos_max \u2264 vos_target · fails at 180\u00a0nm · /,
+  );
+  const spans = load.locator('[data-feasible-bar] [data-span]');
+  await expect(spans).toHaveCount(2);
+  await expect(spans.first()).toHaveAttribute('data-span', 'open');
+  await expect(spans.last()).toHaveAttribute('data-span', 'allowed');
+});
+
 test('where the design fails, the choices that repair it come first, then those whose limits cross', async ({
   page,
 }) => {

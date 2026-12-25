@@ -11,7 +11,8 @@
 // choice: on a measured table, the gain can pass, fail and pass again over length. For a length,
 // they are the lengths that the tables store. Between two values that were tried, a stretch that
 // passes or fails can be missed. The result therefore says that a value passes where it was
-// evaluated, and never that it is the smallest possible.
+// evaluated, and never that it is the smallest possible. Between two stored lengths the tables hold
+// nothing, so the search returns none there, and it can only name one that is worth a simulation.
 //
 // The engine never sees the search. Each trial is one complete design with the choice typed.
 //
@@ -58,6 +59,23 @@ export interface End extends Passes {
 
 /** How far a search looks beyond the stretch that it is asked for. */
 export type Reach = 'every' | 'nearest';
+
+/** A value between two neighbours of those that are tried, where a design could pass. */
+export interface Between {
+  readonly values: readonly [number, number];
+  readonly at: number;
+}
+
+/** How far from the found value another one has to be, as a part of it, to be worth a simulation. */
+const WORTH_IT = 0.05;
+
+/** A value with two digits, rounded up or down where `way` says so. */
+function twoDigits(x: number, way?: Way): number {
+  const step = 10 ** (Math.floor(Math.log10(x)) - 1);
+  const n = Number((x / step).toPrecision(9));
+  const whole = way === undefined ? Math.round(n) : way === 1 ? Math.ceil(n) : Math.floor(n);
+  return Number((whole * step).toPrecision(2));
+}
 
 /** The values between two ends, both included. */
 export type Stretch = readonly [End, End];
@@ -209,7 +227,10 @@ export class ChoiceSearch {
       while (this.#passes(stop, b)) {
         const at = this.#edge(bad, stop, b);
         const other = this.#blocker(at);
-        if (!other) return { at, by: b };
+        if (!other) {
+          if (at === stop) this.#tried.set(stop, true);
+          return { at, by: b };
+        }
         [bad, b] = [at, other];
         if (at === stop) break;
       }
@@ -441,6 +462,69 @@ export class ChoiceSearch {
     return { why: 'never', by: this.limit(b), best, span: spanOf(seen) };
   }
 
+  // -- between two neighbours --
+
+  /** A value between two of those that are tried, where a design could pass. No design is calculated there.
+   *  Next to the value `found`, it is where everything that fails one step before it could just hold.
+   *  Without one, it is the middle of what the requirements could leave between two neighbours. A straight
+   *  line through its two margins says where a requirement could hold. */
+  between(found?: Passes): Between | undefined {
+    const { value } = this.steps;
+    if (!found) {
+      for (const [i, b] of this.#stops.slice(1).entries()) {
+        const a = this.#stops[i];
+        const room = this.#room(a, b);
+        const at = room && twoDigits(this.#partWay(a, b, (room[0] + room[1]) / 2));
+        const isInside = (x: number): boolean => {
+          const ends = room!.map((part) => this.#partWay(a, b, part));
+          return x >= Math.min(...ends) && x <= Math.max(...ends);
+        };
+        if (at !== undefined && isInside(at)) return { values: [value(a), value(b)], at };
+      }
+      return undefined;
+    }
+    const [fails] = this.#beyond(found.at, sideOf(this.prefer));
+    const room = fails === undefined ? undefined : this.#room(fails, found.at);
+    if (!room) return undefined;
+    const [a, b] = [value(fails), value(found.at)];
+    const at = twoDigits(this.#partWay(fails, found.at, room[0]), a < b ? 1 : -1);
+    // Rounding can take it past the found value, and then it is not worth a simulation either.
+    return Math.abs(b - at) >= WORTH_IT * b && a < b === at < b
+      ? { values: [a, b], at }
+      : undefined;
+  }
+
+  /** The value at a part of the way from one to another, in equal ratios. */
+  #partWay(a: number, b: number, part: number): number {
+    const { value } = this.steps;
+    return value(a) * (value(b) / value(a)) ** part;
+  }
+
+  /** The part of the way from `a` to `b` in which every requirement could pass at every point. Undefined
+   *  where they leave none, where a point has no answer or where a margin is missing. */
+  #room(a: number, b: number): readonly [number, number] | undefined {
+    const isKnown = (p: number): boolean => [a, b].every((n) => this.#seen.get(n)?.[p]);
+    // What is known already can show that nothing is left, so it comes first.
+    const { deciding, others } = this.readings;
+    const points = [...deciding, ...others].sort((p, q) => Number(isKnown(q)) - Number(isKnown(p)));
+    let [from, to] = [0, 1];
+    for (const point of points) {
+      const [x, y] = [a, b].map((n) => this.#read(n, point));
+      if (!x.answered || !y.answered) return undefined;
+      for (const id of new Set([...x.margins.keys(), ...y.margins.keys()])) {
+        if (this.#unmoved.some((u) => same(u, { id, point }))) continue;
+        const [f, g] = [x, y].map((r) => r.margins.get(id)?.marginPct ?? NaN);
+        if (f >= 0 && g >= 0) continue;
+        const part = f / (f - g);
+        if (!(f >= 0 || g >= 0) || !Number.isFinite(part)) return undefined;
+        if (f < 0) from = Math.max(from, part);
+        else to = Math.min(to, part);
+      }
+      if (from > to) return undefined;
+    }
+    return [from, to];
+  }
+
   // -- the reasons --
 
   /** What lies on the other side of the value `found`, and what each requirement allows. */
@@ -455,13 +539,13 @@ export class ChoiceSearch {
     };
     // Where what limits the choice passes again further on, the search looked no further.
     const seen = again === undefined ? undefined : (fails ?? at);
-    return { ...(far ? { far } : {}), allowed: this.#allowedAround(found.at, seen) };
+    return { ...(far ? { far } : {}), allowed: this.#allowedAround(found, seen) };
   }
 
-  /** What each requirement that fails somewhere allows around the value at `value`, the strictest
+  /** What each requirement that fails somewhere allows around the value that was found, the strictest
    *  over the checked points. Away from the preferred end, the search looked as far as `seen`, or to
    *  the end of the range. */
-  #allowedAround(value: number, seen: number | undefined): AllowedBy[] {
+  #allowedAround({ at: value, by }: Passes, seen: number | undefined): AllowedBy[] {
     const last = this.#stops[this.#stops.length - 1];
     // Both ends are asked at every point, so each requirement that fails at one of them is known.
     for (const n of [this.#stops[0], last])
@@ -490,10 +574,13 @@ export class ChoiceSearch {
       const apart = Math.min(
         ...[near?.at, past?.at].map((n) => (n === undefined ? Infinity : this.#apart(n, value))),
       );
-      return [{ row, rank: near ? 0 : 1, apart }];
+      return [{ row, rank: near ? 0 : 1, apart, setsIt: Number(id === by?.id) }];
     });
-    // The limits on the side of the preferred end first, and on each side the closest one first.
-    return rows.sort((a, b) => a.rank - b.rank || a.apart - b.apart).map((r) => r.row);
+    // The limits on the side of the preferred end first, and on each side the closest one first. Several
+    // can end at one stored length, and then the one that sets the found value comes first.
+    return rows
+      .sort((a, b) => a.rank - b.rank || a.apart - b.apart || b.setsIt - a.setsIt)
+      .map((r) => r.row);
   }
 
   /** Whether `a` is closer to the preferred end than `b`. */

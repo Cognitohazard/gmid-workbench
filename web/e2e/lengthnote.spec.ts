@@ -88,21 +88,34 @@ test('a length from an equation has a note without buttons, which names the stor
   await expect(note.getByRole('button')).toHaveCount(0);
 });
 
-test('a length that the tool finds has such a note too, and none at a stored length', async ({
+test('a length that the tool finds is one of the table, and the next one that could pass has a hint', async ({
   page,
 }) => {
   const { row, type, design, field } = await open(page, whole({ gain: 17 }));
-  await expect(notes(design)).toHaveCount(0);
   await type('L of M3', 'find');
-  await expect(field('L of M3')).toHaveValue('385 n');
-  const note = notes(row('transistors.2'));
-  await expect(note).toHaveText(
-    '385 nm is not in the table, so its values are estimated. The table has 180 nm and 500 nm.',
-  );
-  await expect(note.getByRole('button')).toHaveCount(0);
-  await expect(notes(design)).toHaveCount(1);
-  await type('L of M3', '500n');
+  await expect(field('L of M3')).toHaveValue('500 n');
   await expect(notes(design)).toHaveCount(0);
+  const hint = row('transistors.2').locator('[data-length-hint]');
+  await expect(hint).toHaveText('A length near 370 nm could pass too. Simulate it to find out.');
+  await expect(design.locator('[data-length-hint]')).toHaveCount(1);
+
+  // A length that follows from the found one is in the table too.
+  await type('L of M6', '2*M3.L');
+  await expect(row('transistors.4')).toContainText('1 µm');
+  await expect(field('L of M3')).toHaveValue('500 n');
+  await expect(notes(design)).toHaveCount(0);
+  // One that does not follow from it keeps its value, and has the note.
+  await type('L of M6', '1.5*M1.L');
+  await expect(notes(row('transistors.4'))).toContainText(
+    '750 nm is not in the table, so its values are estimated.',
+  );
+  await expect(field('L of M3')).toHaveValue('500 n');
+  await type('L of M6', '500n');
+
+  // Where the shortest length of the table passes, there is no shorter one to simulate.
+  await type('Av', '10');
+  await expect(field('L of M3')).toHaveValue('180 n');
+  await expect(design.locator('[data-length-hint]')).toHaveCount(0);
 });
 
 test('a transistor that was opened from the sheet has the note of the sheet in the Viewer', async ({
