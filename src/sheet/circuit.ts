@@ -502,6 +502,7 @@ export function openCircuit(asked: Asked): Circuit {
       gives: (path, name) => at(path)?.names?.gives.has(name) ?? false,
       axes: (path) => axesOf(at(path)?.table),
       refused,
+      isSimplified: levels.declared.length > 0,
     });
     byNames.set(key, tree);
   }

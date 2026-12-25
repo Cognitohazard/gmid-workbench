@@ -1,0 +1,237 @@
+// The simplified circuit of a sheet file. No current of it depends on a V_DS, so its wiring asks for other
+// searches than the wiring of the full circuit does.
+
+import { describe, expect, it } from 'vitest';
+import { signedMirrorDemo } from '../../demo';
+import { ekvTable } from '../../demo/ekv.fixtures';
+import type { DeviceTable } from '../../types';
+import { lineText, simplifiedText, standardProblems } from '../describe';
+import { runSheet, solvedValuesIn } from '../index';
+import { libraryEntries, table } from '../library.fixtures';
+import type { DeviceResolver } from '../circuit';
+import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
+import { converted, ota } from './circuits.fixtures';
+import type { FileSheet } from './form';
+import { linesOfFile } from './file.fixtures';
+
+const NAME = 'no-channel-length-modulation';
+const IGNORED = { simplifications: [NAME] };
+
+/** The simple device, with a p-channel table that holds its voltages below zero. */
+const tables: Record<string, DeviceTable> = { n: table, p: signedMirrorDemo(table) };
+const devices = Object.assign((name: string) => tables[name], {
+  byPolarity: (polarity: 'n' | 'p') => [polarity],
+});
+
+/** A sheet with drain effects ignored, and what it gives without that. */
+function both(file: FileSheet, t: DeviceTable = table): { r: SheetResult; plain: SheetResult } {
+  const run = (f: FileSheet): SheetResult => runSheet(linesOfFile(f), t);
+  return { r: run({ ...file, ...IGNORED } as FileSheet), plain: run(file) };
+}
+
+const libraryFile = (name: string): FileSheet => {
+  const { path, doc } = libraryEntries().find((e) => e.path.endsWith(`/${name}`))!;
+  return converted(path, doc);
+};
+
+/** What the report says, each sentence checked against the rules for text on the screen. */
+function said(s: SimplifiedReport): readonly string[] {
+  const { lines, segments } = simplifiedText(s);
+  for (const l of segments) expect(standardProblems(l), lineText(l)).toEqual([]);
+  return lines;
+}
+
+/** A five-transistor OTA with no feedback, with its two inputs `apart` volts from each other. */
+const open = (apart = 0): FileSheet =>
+  ota({ imposed: { vdd: 1.8, inp: 0.9 + apart / 2, inn: 0.9 - apart / 2, vb: 'find' } });
+
+describe.each<[string, () => DeviceTable]>([
+  ['the simple device', () => table],
+  ['the realistic device', ekvTable],
+])('a sheet file with drain effects ignored, on %s', (_, tableOf) => {
+  it.each([
+    'five-transistor-ota',
+    'degenerated-differential-pair',
+    'cs-amp-resistive-load',
+    'source-follower',
+    ...(tableOf() === table
+      ? ['telescopic-cascode-ota', 'folded-cascode-ota', 'gain-boosted-cascode-ota']
+      : []),
+  ])('finds the simplified circuit of %s, and changes nothing on the full one', (name) => {
+    const { r, plain } = both(libraryFile(name), tableOf());
+    expect(r.simplified!.outcome).toBe('found');
+    expect(r.simplified!.undetermined).toBeUndefined();
+    expect(r.verdict!.verdict).toBe(plain.verdict!.verdict);
+    expect(solvedValuesIn(r)).toEqual(solvedValuesIn(plain));
+    expect(r.values).toEqual(plain.values);
+    said(r.simplified!);
+  });
+
+  it('has no value for the output of an OTA without feedback, and finds the rest', () => {
+    const { r, plain } = both(open(), tableOf());
+    const s = r.simplified!;
+    expect(s).toMatchObject({ outcome: 'found', undetermined: ['V(out)'] });
+    expect(Object.keys(s.values)).toEqual(['V(tail)']);
+    expect(said(s)).toContain('With drain effects ignored, no current depends on V(out).');
+    // The full circuit has a value for it, because its currents depend on every V_DS.
+    expect(solvedValuesIn(r)).toHaveProperty(['V(out)']);
+    expect(solvedValuesIn(r)).toEqual(solvedValuesIn(plain));
+    // Feedback sets V(out), and it moves no current here. So it leaves the other voltages as they are.
+    const closed = both(
+      ota({
+        imposed: { vdd: 1.8, inp: 0.9, vb: 'find' },
+        transistors: ota().transistors!.map((t) => (t.name === 'M2' ? { ...t, g: 'out' } : t)),
+      }),
+      tableOf(),
+    );
+    expect(closed.r.simplified!.undetermined).toBeUndefined();
+    expect(closed.r.simplified!.values['V(tail)']).toBeCloseTo(s.values['V(tail)'], 6);
+  });
+
+  it('says what the full circuit misses at the values found, in the terms of the circuit', () => {
+    const of = (name: string): readonly string[] =>
+      said(both(libraryFile(name), tableOf()).r.simplified!);
+    const missed = 'The full circuit does not meet its equations at these values.';
+    const lines = of('five-transistor-ota');
+    expect(lines).toContain(missed);
+    expect(lines.at(-1)).toMatch(
+      /^The currents of in, inr, ld and ldr are a factor of 1\.\d+ from balance\.$/,
+    );
+    expect(of('degenerated-differential-pair').at(-1)).toMatch(
+      /^in needs a V_GS of 0\.\d+\u00a0V and gets 0\.\d+\u00a0V\.$/,
+    );
+    expect(of('widlar-current-source').at(-1)).toMatch(
+      /^1\.0\d times as much current enters node src as leaves it\.$/,
+    );
+    const small = of('sc-settling-to-ota-spec').at(-1);
+    expect(small).toMatch(
+      tableOf() === table
+        ? /^beta is 0\.186, and Cf\/\(Cf \+ Cs \+ in\.cgg\) is 0\.188\.$/
+        : /^beta and Cf\/\(Cf \+ Cs \+ in\.cgg\) differ by 0\.\d+ %\.$/,
+    );
+  });
+
+  it('leaves out a small miss beside a larger one, and keeps it where it is the only one', () => {
+    const s = both(libraryFile('degenerated-differential-pair'), tableOf()).r.simplified!;
+    const [large] = s.cost!;
+    const { law } = large.relation;
+    const small = { ...large, lhs: large.rhs + 5.3e-5 };
+    expect(law).toMatchObject({ kind: 'gate', part: 'in' });
+    const linesOf = (...cost: SimplificationCost[]) => said({ ...s, cost }).slice(-2);
+    const first = 'The full circuit does not meet its equations at these values.';
+    expect(linesOf(large, small)).toEqual([first, expect.stringMatching(/^in needs a V_GS of /)]);
+    expect(linesOf(small)).toEqual([
+      first,
+      expect.stringMatching(/^in (gets a V_GS 53|needs a V_GS of 0\.\d+)\u00a0/),
+    ]);
+  });
+
+  it('names the block of a voltage that it cannot find', () => {
+    const { formatVersion: _, imposed: __, ...inner } = ota();
+    const inBlock = (apart: number): FileSheet =>
+      ({
+        ...open(apart),
+        params: [],
+        ports: undefined,
+        transistors: [],
+        blocks: [
+          { name: 'amp', ref: 'ota', ports: { vdd: 'vdd', inp: 'inp', inn: 'inn', vb: 'vb' } },
+        ],
+        sheets: [{ name: 'ota', sheet: { formatVersion: 3, ...inner } }],
+      }) as unknown as FileSheet;
+    // The search is listed for a voltage that has a value here, and for no other.
+    const searched = (s: SimplifiedReport) =>
+      s.items.flatMap((i) => (i.kind === 'search' ? [[...i.path, i.name].join('.')] : []));
+    const [equal, differ] = [0, 0.01].map((d) => both(inBlock(d), tableOf()).r.simplified!);
+    expect(equal.undetermined).toEqual(['amp.V(out)']);
+    expect(Object.keys(equal.values)).toEqual(['amp.V(tail)']);
+    expect(searched(equal)).toEqual(['amp.V(tail)']);
+    expect(said(equal)).toContain(
+      'With drain effects ignored, no current depends on V(out) in block amp.',
+    );
+    expect(said(differ)).toContain(
+      "With drain effects ignored, the currents at out in block amp can't balance.",
+    );
+  });
+
+  it('reads zero for the current error of an ideal mirror, which follows without a search', () => {
+    const s = both(libraryFile('five-transistor-ota'), tableOf()).r.simplified!;
+    expect(s.values.mir_err).toBe(0);
+  });
+
+  it('says that the currents at the output cannot balance where the inputs differ', () => {
+    const s = both(open(0.01), tableOf()).r.simplified!;
+    expect(s).toMatchObject({ outcome: 'not-found', undetermined: ['V(out)'], values: {} });
+    expect(said(s)).toEqual([
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+      "With drain effects ignored, the currents at out can't balance.",
+      'The full circuit is solved apart from this.',
+    ]);
+  });
+});
+
+describe('drain effects ignored in some transistors', () => {
+  const NAMES = ['M1', 'M2', 'M3', 'M4', 'M5'];
+  const inSome = (some: readonly string[], as: object | string): FileSheet =>
+    ota({
+      transistors: ota().transistors!.map((t) =>
+        some.includes(t.name) ? { ...t, simplifications: [as] } : t,
+      ),
+    });
+
+  it('finds the voltage of a node wherever one current still depends on it', () => {
+    for (let k = 1; k < 2 ** NAMES.length; k++) {
+      const some = NAMES.filter((_, i) => k & (1 << i));
+      const s = runSheet(linesOfFile(inSome(some, NAME)), table).simplified!;
+      // M2 and M4 have their drains on the output, so with both of them no current depends on it.
+      const isFree = some.includes('M2') && some.includes('M4');
+      expect(s.undetermined, some.join()).toEqual(isFree ? ['V(out)'] : undefined);
+      // The two then carry the same current only where M1 has its drain effects ignored as M2 has.
+      const hasDesign = !isFree || some.includes('M1');
+      expect(s.outcome, some.join()).toBe(hasDesign ? 'found' : 'not-found');
+      if (hasDesign) expect(Object.keys(s.values)).toHaveLength(isFree ? 1 : 2);
+      // Here only M2 reads the output, and it carries the current of M1 at the V_DS that M1 has: its V_GS.
+      if (some.join() === 'M1,M4') expect(s.values['V(out)']).toBeCloseTo(0.9, 3);
+    }
+  });
+});
+
+describe('a typed V_DS that ignores drain effects', () => {
+  const folded = libraryFile('folded-cascode-ota');
+  const at = (vds: number | string, on?: DeviceResolver, file = folded): SheetResult =>
+    runSheet(
+      linesOfFile({ ...file, simplifications: [{ name: NAME, vds }] } as FileSheet),
+      table,
+      on,
+    );
+
+  it('is a size, which holds for the transistors of both types in a whole sheet', () => {
+    const plain = at(0.3);
+    expect(plain.simplified!.outcome).toBe('found');
+    expect(plain.simplified!.declared).toEqual([{ name: NAME, vds: 0.3, at: [] }]);
+    expect(plain.warnings.filter((w) => w.rule === 'sheet-simplification')).toEqual([]);
+    // The table of a p-channel transistor can have its voltages below zero, and a sign changes nothing.
+    for (const vds of [0.3, -0.3, '-0.6/2']) {
+      const { simplified } = at(vds, devices);
+      expect(simplified!.declared).toEqual(plain.simplified!.declared);
+      for (const [name, v] of Object.entries(plain.simplified!.values))
+        expect(simplified!.values[name], name).toBeCloseTo(v, 6);
+    }
+  });
+
+  it('is a size for one p-channel transistor too', () => {
+    const one = (vds: number) => ({
+      ...folded,
+      transistors: folded.transistors!.map((t) =>
+        t.name === 'pcs' ? { ...t, simplifications: [{ name: NAME, vds }] } : t,
+      ),
+    });
+    const [plus, minus] = [0.3, -0.3].map(
+      (v) => runSheet(linesOfFile(one(v) as FileSheet), table, devices).simplified!,
+    );
+    expect(plus.outcome).toBe('found');
+    expect(minus.values).toEqual(plus.values);
+    // Its equal on the other side keeps its own V_DS, so the two halves no longer share the current equally.
+    expect(Math.abs(plus.values.out_share - 0.5)).toBeGreaterThan(0.01);
+  });
+});
