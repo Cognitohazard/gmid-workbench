@@ -8,43 +8,43 @@
 import {
   GROUND,
   andList,
-  formatDisplay,
-  formatTick,
   lengthText,
   nodeVoltageName,
   placeWords,
   sheetFile,
   shortList,
-  shownUnit,
   type CheckStatus,
   type LengthBetween,
   type Mistake,
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
-import { fieldText, unitText } from './eng';
+import { unitText } from './eng';
 import type { CheckMarks, ErrorMark } from './errorHost.svelte';
+import {
+  Fields,
+  idAt,
+  idOf,
+  numberText,
+  valueOf,
+  type FieldView,
+  type Message,
+} from './filefields';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import { mistakeWords } from './typingwords';
 
-const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, unitsIn } =
-  sheetFile;
+const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
 type Place = sheetFile.StatementPlace;
-type Change = sheetFile.Change;
-type Units = ReturnType<typeof unitsIn>;
 type StatementCount = sheetFile.StatementCount;
 type LeftToSet = StatementCount['left'][number];
 type AnyTransistor = Partial<sheetFile.FileSized & sheetFile.FilePlaced>;
 type AnyElement = Partial<
   Omit<sheetFile.FileElement, 'kind'> & Omit<sheetFile.FileUnsupported, 'kind'>
 > & { readonly kind?: unknown };
-
-/** A path of the file as one text. The element of a field or a row has it, so a link can go there. */
-export const idOf = (path: Path): string => path.join('.');
 
 /** What a component of each kind is. */
 export const ELEMENT_WORDS = [
@@ -62,198 +62,6 @@ export const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(no
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
 const toGround = (nodes: readonly string[]): string =>
   between([andList(nodes.map(nodeName)), GROUND]);
-
-// ---------------------------------------------------------------------------------------------
-// A field
-// ---------------------------------------------------------------------------------------------
-
-/** `typed` holds what the designer typed, `empty` is left to set, and `find` leaves the value to the
- *  tool. */
-export type FieldState = 'typed' | 'empty' | 'find';
-const stateOf = (text: string): FieldState =>
-  text === '' ? 'empty' : text === 'find' ? 'find' : 'typed';
-
-export interface FieldView {
-  readonly path: Path;
-  readonly id: string;
-  /** What the field holds, such as "gm/ID of M1". */
-  readonly labelHtml: string;
-  readonly state: FieldState;
-  readonly text: string;
-  /** The unit beside the field, and the units that a number in it is read and written in. */
-  readonly unit: string;
-  readonly units: Units;
-  /** The number with its unit, as a sentence has it. Absent for an expression. */
-  readonly number?: string;
-  /** Whether the count misses it. An empty field that the designer opened is not left to set, and
-   *  neither is one that nothing needs. */
-  readonly isLeft: boolean;
-  /** The name that an expression reads the value by, where the tool finds it. */
-  readonly found?: string;
-  /** The name of the value of the sheet that it is then, such as "L_in" for the L of M1. */
-  readonly param?: string;
-  /** Between which values the tool looks for one that it finds. */
-  readonly range?: { readonly min: FieldView; readonly max: FieldView };
-}
-
-/** A message at a field, and the buttons that correct it. The field is wrong without words where the
- *  message stands at another place. */
-export interface Message {
-  readonly html: string;
-  readonly fixes: readonly { readonly html: string; readonly change: () => Change }[];
-}
-
-/** A number as `show` writes it. Without a unit, a number that is long as a plain one has its prefix, as
- *  the designer types it: "10 M" or "80 µ". */
-export const numberText = (
-  v: number,
-  { unit, displayUnit }: Units,
-  show: (v: number, unit?: string, display?: string) => string,
-): string => {
-  const isLong = Math.abs(v) >= 1e3 || (v !== 0 && Math.abs(v) < 1e-3);
-  return unit === undefined && isLong
-    ? formatTick(v, 4).replace(/\u00a0/g, ' ')
-    : show(v, unit, displayUnit);
-};
-
-/** A number with its unit as it is read, and not typed: "120 kΩ". */
-const readText = (v: number, unit?: string, display?: string): string =>
-  formatDisplay(v, unit, display, true, true);
-
-/** Where the file keeps the number that the field at `path` reads by its name. */
-function valueOf(file: FileSheet, path: Path): Path | undefined {
-  const definition = entryOf(file, 'value', at(file, path));
-  return definition && [...definition, 'value'];
-}
-
-/** The id of a place that the count names. The sheet of a block has no fields here. */
-const idAt = (file: FileSheet, place: Place): string =>
-  place.sheet ? '' : idOf(pathOf(file, place) ?? []);
-
-/** The fields of a sheet file on the screen, and which of them shows a place of the file. */
-class Fields {
-  private readonly shown = new Map<string, FieldView>();
-  private readonly missing: ReadonlySet<string>;
-
-  /** `unitOf` gives the unit of a result, or undefined where it is not known. */
-  constructor(
-    private readonly file: FileSheet,
-    missing: readonly Place[] = [],
-    private readonly unitOf: (name: string) => string | undefined = () => undefined,
-  ) {
-    this.missing = new Set(missing.map((place) => idAt(file, place)));
-  }
-
-  /** The units of the number at `path`, or of the value `entry` that it reads. The limit of a result, or
-   *  what the result must be, has the unit of the result where it states none. */
-  unitsAt(path: Path, entry?: unknown): Units {
-    const { file } = this;
-    const units = entry
-      ? unitsIn(entry)
-      : (fieldAt(file, path) ?? sheetFile.unitsOfNumber(file, path) ?? {});
-    const [list, i, key] = path;
-    if (units.unit !== undefined) return units;
-    if (list === 'required') return { unit: this.unitOf(String(i)) };
-    const isLimit = list === 'checks' && key === 'rhs';
-    return isLimit ? { unit: this.unitOf(String(at(file, [list, i, 'lhs']))) } : units;
-  }
-
-  /** The field for the place at `path`, with the text and the unit that the file has there. A number
-   *  that has a name in the file is shown as the number. The field can take the place of the one at
-   *  `missing`, which the count names. */
-  add(path: Path, labelHtml: string, missing: Path = path): FieldView {
-    const { file } = this;
-    const said = at(file, path);
-    const field = fieldAt(file, path);
-    const definition = field && entryOf(file, 'value', said);
-    const isOwn = definition !== undefined && ownName(file, path, field!) !== undefined;
-    const key = definition?.[0] === 'equations' ? 'expr' : 'value';
-    const value = definition && [...definition, key];
-    const isNumber = value !== undefined && key === 'value';
-    const held = isNumber || isOwn ? at(file, value!) : said;
-    const units = this.unitsAt(path, isNumber ? at(file, definition!) : undefined);
-    const text =
-      typeof held === 'number'
-        ? numberText(held, units, fieldText)
-        : typeof held === 'string'
-          ? held
-          : '';
-    const state = stateOf(text);
-    const isMissing = [missing, value].some((place) => place && this.missing.has(idOf(place)));
-    // The tool looks for a length, a gm/ID or a voltage in the whole range that it can have. The count
-    // misses the range of another value.
-    const param = path[0] === 'params' ? path.slice(0, 2) : definition;
-    const range = param && state === 'find' ? [...param, 'range'] : undefined;
-    const end = (key: 'min' | 'max', word: string): FieldView => ({
-      ...this.add([...range!, key], `${word} ${labelHtml}`),
-      isLeft: isMissing && at(file, [...range!, key]) === undefined,
-    });
-    const view = {
-      path,
-      id: idOf(path),
-      labelHtml,
-      state,
-      text,
-      unit: shownUnit(units.unit, units.displayUnit),
-      units,
-      number: typeof held === 'number' ? numberText(held, units, readText) : undefined,
-      isLeft: isMissing && state === 'empty',
-      found: state === 'find' ? this.nameAt(path, definition) : undefined,
-      param: param && state === 'find' ? String(at(file, [...param, 'name'])) : undefined,
-      range: undefined as FieldView['range'],
-    };
-    this.shown.set(view.id, view);
-    // The two ends come after the field, as on the screen.
-    if (range && (isMissing || at(file, range) !== undefined))
-      view.range = { min: end('min', 'Lowest'), max: end('max', 'Highest') };
-    if (missing !== path) this.show(missing, view);
-    if (isNumber) this.show(value, view, isOwn);
-    return view;
-  }
-
-  /** The name that an expression reads the value at `path` by. `definition` is the entry of a value that
-   *  has a name of its own in the file. */
-  private nameAt(path: Path, definition: Path | undefined): string | undefined {
-    const { file } = this;
-    const [list, i, key] = path;
-    if (list === 'transistors') return `${String(at(file, [list, i, 'name']))}.${String(key)}`;
-    if (list === 'imposed') return nodeVoltageName(String(i));
-    const name = at(file, [...(definition ?? path.slice(0, 2)), 'name']);
-    return typeof name === 'string' ? name : undefined;
-  }
-
-  /** Lets `view` stand for another place too. The first field that shows a place keeps it, unless
-   *  another one `isOwn`. */
-  show(path: Path, view: FieldView, isOwn = false): void {
-    const id = idOf(path);
-    if (isOwn || !this.shown.has(id)) this.shown.set(id, view);
-  }
-
-  /** The field that shows the place at `path`. */
-  at(path: Path | undefined): FieldView | undefined {
-    return path && this.byId(idOf(path));
-  }
-
-  byId(id: string): FieldView | undefined {
-    return this.shown.get(id);
-  }
-
-  /** Every field on the screen, in the order of the screen. */
-  all(): FieldView[] {
-    return [...new Set(this.shown.values())];
-  }
-
-  /** The items in the order of their fields on the screen. One without a field comes last. */
-  inOrder(items: readonly Item[]): Item[] {
-    return [...items].sort((a, b) => this.placeOf(a.to) - this.placeOf(b.to));
-  }
-
-  /** Where the field `id` stands among the fields on the screen. */
-  placeOf(id: string): number {
-    const place = [...this.shown.keys()].indexOf(id);
-    return place < 0 ? this.shown.size : place;
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // The rows

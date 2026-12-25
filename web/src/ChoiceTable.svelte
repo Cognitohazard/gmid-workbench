@@ -21,7 +21,7 @@
   import { CONTROL_HELP } from './help';
   import FeasibleBar from './FeasibleBar.svelte';
   import FileMessage from './FileMessage.svelte';
-  import type { Message } from './filerows';
+  import type { Message } from './filefields';
   import { isRatioZero, signedRatio } from './labels';
   import LimitName, { type LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';

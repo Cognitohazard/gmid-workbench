@@ -2,7 +2,7 @@
   // What is wrong at a field or a row of a sheet file, with the corrections as buttons. The tool never
   // makes a correction by itself. A note says what the designer should know about a value that can stay.
   import type { sheetFile } from '@gmid/mostab-core';
-  import type { Message } from './filerows';
+  import type { Message } from './filefields';
 
   let {
     message,

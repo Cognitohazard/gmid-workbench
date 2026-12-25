@@ -3,13 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { example } from '../../src/sheet/file/file.fixtures';
 import { ldoSheet, otaNetlist } from '../../src/sheet/file/fromnetlist.fixtures';
 import { htmlPlain } from './labels';
+import { idOf, type FieldView } from './filefields';
 import {
   fileRows,
-  idOf,
   itemLine,
   setByOptions,
   lineValue,
-  type FieldView,
   type FileRows,
   type Item,
   type Opened,

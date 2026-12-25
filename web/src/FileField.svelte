@@ -7,7 +7,8 @@
   import { tick, untrack } from 'svelte';
   import { markInvalid } from './eng';
   import { htmlPlain } from './labels';
-  import type { FieldOffer, FieldOffers, FieldView } from './filerows';
+  import type { FieldView } from './filefields';
+  import type { FieldOffer, FieldOffers } from './filerows';
   import type { FoundValue } from './filevalues';
   import OfferList from './OfferList.svelte';
 

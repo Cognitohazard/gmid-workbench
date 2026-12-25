@@ -7,9 +7,9 @@ import { sheetFile } from '@gmid/mostab-core';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Show } from './canvas';
 import type { Drawings } from './drawaside';
+import { idOf } from './filefields';
 import {
   fileRows,
-  idOf,
   placeAt,
   type CountedFile,
   type FileRows,

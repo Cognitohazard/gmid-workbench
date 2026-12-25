@@ -24,16 +24,15 @@
   import { GM_ID } from './dashboard';
   import { describeBinding, listedBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
+  import { idOf, type FieldView } from './filefields';
   import {
     ELEMENT_WORDS,
-    idOf,
     inWords,
     markOf,
     nodeName,
     nodeRowId,
     setByOptions,
     type FieldOffer,
-    type FieldView,
     type FileRows,
     type OutsideRow,
     type TransistorRow,
