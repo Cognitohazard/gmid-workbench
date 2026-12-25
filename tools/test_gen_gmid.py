@@ -187,11 +187,18 @@ def fake_process(devices, run, sim="ngspice-0"):
 
 
 def generate(tmp, *args, said=False):
-    """Run the generator on ``fake`` and return its exit code, and with ``said`` its messages."""
+    """Run the generator on ``fake`` and return its exit code, and with ``said`` its messages. A full
+    run stores only the listed lengths."""
+    if "--add-length" not in args:
+        args = (*args, "--length-step", "9")
+    return run_main("fake", "--out", tmp, *args, said=said)
+
+
+def run_main(*args, said=False):
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out if said else sys.stdout):
         try:
-            gen_gmid.main(["fake", "--out", tmp, *args])
+            gen_gmid.main(list(args))
         except SystemExit as e:
             code = e.code
     return (code, out.getvalue()) if said else code
@@ -319,21 +326,38 @@ def check_add_length(tmp) -> None:
 
 
 def check_fill(tmp) -> None:
-    # Every listed length stays. The new ones are round, and no step is much wider than asked.
-    listed = [0.15, 0.18, 0.28, 0.5, 1.0, 2.0]
-    for step in (1.05, 1.1, 1.2):
+    # Every listed length stays, no step is wider than asked, and each new length is a multiple
+    # of 5 nm.
+    lists = [L for spec in gen_gmid.MATRIX.values() for *_, L in spec["devices"]]
+    for listed, step in itertools.product(lists, (1.05, 1.1, 1.2, 1.5)):
         out = gen_gmid.fill_lengths(listed, step)
         assert set(listed) <= set(out) and out == sorted(out), out
-        assert max(b / a for a, b in itertools.pairwise(out)) < 1 + 1.5 * (step - 1), (step, out)
+        assert max(b / a for a, b in itertools.pairwise(out)) <= step + 1e-6, (step, out)
         assert all(round(x / 0.005, 6).is_integer() for x in out), out
-    assert gen_gmid.fill_lengths([1.0, 1.4, 2.0], 1.2) == [1.0, 1.2, 1.4, 1.7, 2.0]
-    assert gen_gmid.fill_lengths(listed, 3) == listed
+    assert gen_gmid.fill_lengths([0.5, 0.7, 1.0], 1.1) == [
+        0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0]
+    # Where the ratio asks for less than 5 nm, the step is 5 nm.
+    assert gen_gmid.fill_lengths([0.03, 0.042], 1.1) == [0.03, 0.035, 0.04, 0.042]
+    # The help text says that a step of 2 stores only the listed lengths.
+    assert all(gen_gmid.fill_lengths(listed, 2) == listed for listed in lists)
 
-    # The option fills the lengths of a full run.
-    ran = []
-    with fake_process([("dev", "n", 1.0, [1.0, 1.4])], lambda **kw: ran.append(kw["L_um"]) or points(**kw)):
-        assert generate(tmp, "--length-step", "1.2") == 0
-    assert sorted(set(ran)) == [1.0, 1.2, 1.4], ran
+    def stored(*args):
+        """The lengths that a full run of a device with two listed lengths simulates."""
+        ran = set()
+
+        def run(**kw):
+            ran.add(kw["L_um"])
+            return points(**kw)
+
+        with fake_process([("dev", "n", 1.0, [1.0, 2.0])], run):
+            assert run_main("fake", "--out", tmp, *args) == 0
+        return sorted(ran)
+
+    # A full run fills the steps to 1.1 on its own, and the option sets another step.
+    assert stored() == [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0]
+    assert stored("--length-step", "1.2") == [1.0, 1.2, 1.4, 1.6, 1.9, 2.0]
+    assert stored("--length-step", "2") == [1.0, 2.0]
+    assert run_main("sky130", "--length-step", "1") == 2
 
 
 def check_slope() -> None:
@@ -345,6 +369,10 @@ def check_slope() -> None:
     # One slope at every point that has flicker noise; a point without it says nothing.
     flat = [point(1e-18, 1e-18 / 10**0.84), point(3e-20, 3e-20 / 10**0.84), point(0.0, 0.0)]
     assert gen_gmid.flicker_slope(flat) == (0.84, None)
+    # A PSD without a drain current is the rounding of a zero, and its slope says nothing.
+    rounding = point(3.6e-162, 6.1e-163)
+    rounding[gen_gmid.POINT.index("id")] = 0.0
+    assert gen_gmid.flicker_slope([*flat, rounding]) == (0.84, None)
     # A slope that moves with bias, or no flicker noise at all, is a fault and gives no number.
     ef, fault = gen_gmid.flicker_slope([*flat, point(1e-18, 1e-19)])
     assert ef is None and "from 0.84 to 1" in fault, fault

@@ -70,9 +70,9 @@ PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk \
     --only sky130_fd_pr__pfet_01v8__ --add-length 1.04
 ```
 
-One table must hold data from one simulator and one build of the PDK. So the script first simulates the stored length on each side again, and it leaves the table as it is if a value changed. A full run writes the tables with the lengths that the script lists, so a length that was added is then gone. Add it to the list in the script if every run should store it.
+One table must hold data from one simulator and one build of the PDK. So the script first simulates the stored length on each side again, and it leaves the table as it is if a value changed. A full run writes each table again without the length that you added. Add it to the list in the script if every run should store it.
 
-**To store more lengths in a full run,** give the ratio between one length and the next. With `--length-step 1.1`, each length is about 1.1 times the one before it or closer. The script adds round lengths between the listed ones. A sky130 1.8 V NMOS then stores 34 lengths in place of 13, and its tables take 2.6 times as long and as much space.
+**To store more or fewer lengths in a full run,** set the widest step from one length to the next. The script lists 5 to 15 lengths for each device and adds round lengths between them. By default, each length is at most 1.1 times the one before it, for example 0.5, 0.55 and 0.6 µm. The tool finds only stored lengths, so a wide step can make a transistor longer than the design needs. The time and the size of a run grow with the number of lengths. The 11 devices have 323 lengths by default, 183 with `--length-step 1.2`, and 104 with `--length-step 2`, which stores only the listed ones. The tool does not need a fixed step between the lengths.
 
 The tables are large, and the script makes them again. The repository therefore does not include them. [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) gives the PDK builds, the device list and the grid of each table.
 
