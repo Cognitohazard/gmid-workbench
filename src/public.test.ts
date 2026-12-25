@@ -33,6 +33,7 @@ const questionsOf = (asked: SheetDoc | LinedSheet): Record<string, () => unknown
   bindDeclaredPolarity: () =>
     core.bindDeclaredPolarity(asked, 'n', core.channelLookup(none, table)),
   compareNetlist: () => core.compareNetlist(asked, net, circuit),
+  boundForRun: () => core.boundForRun(asked, device, () => undefined),
   devicePropertySensitivities: () =>
     core.devicePropertySensitivities(asked, table, undefined, { refs: REFS }),
   equationsAt: () => core.equationsAt(asked, []),
@@ -46,6 +47,7 @@ const questionsOf = (asked: SheetDoc | LinedSheet): Record<string, () => unknown
   namedResults: () => core.namedResults(asked, res),
   pointProbe: () => core.pointProbe(asked, device, [key], none, REFS, key).doc,
   preflightCondition: () => core.preflightCondition(asked, device, key, none, REFS),
+  resultAt: () => core.resultAt(asked, device, { key, rangeEnd: 'CM_dc=lo' }, none, REFS),
   runCondition: () => core.runCondition(asked, device, key, none, REFS),
   runConditions: () => core.runConditions(asked, device, [key], none, REFS, key),
   runSheet: () => core.runSheet(asked, table, undefined, REFS),

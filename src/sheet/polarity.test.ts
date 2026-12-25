@@ -179,7 +179,7 @@ describe('a block that declares its channel type and names no device', () => {
   });
 });
 
-describe('the SPICE export of a sheet whose p-channel blocks were bound by their type', () => {
+describe('the netlist export of a sheet whose p-channel blocks were bound by their type', () => {
   it('names the p-channel table and writes its process, read through the bound device', () => {
     const inPdk = (t: DeviceTable): DeviceTable => ({ ...t, meta: { ...t.meta, pdk: 'sky130A' } });
     const tables = { nch: inPdk(nmos), pch: inPdk(pmos) };

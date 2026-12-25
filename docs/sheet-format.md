@@ -72,8 +72,8 @@ rule. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweep
 The app evaluates a sheet with `runConditions`, so a script that calls it gets the words of the
 screen. That function evaluates nothing for a sheet that validation refuses, so there is no verdict,
 and the screen writes `not calculated`. `runSheet` evaluates what the problem does not touch. Its
-verdict for that sheet is undetermined, unless a critical requirement fails or the design is
-infeasible.
+verdict for that sheet is undetermined where a line has a mistake. With another problem, a critical
+requirement that fails or a proof that no design exists still decides.
 
 **Undetermined marks the point that has the problem, and not calculated marks each point that waits
 for it.** For example, take a sheet with four range ends in which a device rests on a voltage classed
@@ -140,6 +140,47 @@ Three things leave a condition's points without a verdict:
 A point without a verdict leaves the sheet undetermined, unless a requirement fails at a different
 point. Nothing shows that the design complies there.
 
+**The table of every corner (`cornerTable`).** It takes what `runConditions` returns, and it gives
+the design at every corner as one table:
+
+```js
+const runs = runConditions(sheet, device, device.keys, () => undefined, undefined, device.nominal);
+const { columns, rows } = cornerTable(runs);
+rows[0].cells[0]; // { key, rangeEnd, index, verdict, check, fails }
+```
+
+Each row is a condition, in the order of the runs. Each column is a point of the operating range, from
+the low end to the high end, with the design point between them. The ends of a second range stand
+inside each end of the first one. A named range end comes last.
+
+| Field of a cell | Meaning |
+|-|-|
+| `key`, `rangeEnd` | The corner: its condition, and the name of its range end. The design point has no `rangeEnd`. |
+| `index` | The place of the corner in the `points` of its run. |
+| `verdict` | The verdict of the point. It is absent where the engine did not calculate the corner. |
+| `check` | One check, with its margin. Where the corner does not comply, it is the critical check that fails worst. Where the corner complies, it is the tightest requirement. |
+| `fails` | The number of critical checks that fail at the corner. |
+
+**Every number at one corner (`resultAt`).** A run keeps every value of the sheet at the design point
+of each condition. At a range end it keeps only the checks and the values that the engine found.
+`resultAt` calculates one corner again, with the sizes of the design, and it gives the full result
+there:
+
+```js
+const [, slow] = device.keys;
+const corner = { key: slow, rangeEnd: 'VDD=lo' };
+const there = resultAt(sheet, device, corner, () => undefined, undefined, device.nominal, { runs });
+there.values.GBW;
+```
+
+The verdict of the corner is `there.designPoint.verdict`, which is the verdict of its cell. Do not read
+`there.verdict` for it, because that one uses the words for a whole design. It says `feasible` at a
+corner that is `compliant`.
+
+Take the gm/ID of a transistor there from `there.values`, for example `M1__gm_id`. The gm/ID that you
+typed sized the transistor at the design point, and it is another one at the corner. `resultAt` gives
+nothing where the engine did not calculate the corner, and `pointReason` says why.
+
 ## The document model
 
 A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
@@ -162,7 +203,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#voltages-the-sheet-imposes-levels)). |
 | `elements`, `ports`, `analyses` | optional | Components other than transistors (resistors, capacitors, ideal sources), the nodes a parent may connect, and small-signal analyses: accepted and shape-checked, not yet read (see [Components, ports and analyses](#components-ports-and-analyses)). |
 | `findOrder` | array of string, optional | The lengths that the search finds, by name, in the order it finds them. It names each parameter with `prefer` once. Required when two or more parameters carry `prefer` (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
-| `feedback` | object, optional | The nodes with an imposed voltage that a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
+| `feedback` | object, optional | The nodes with an imposed voltage that a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the netlist export. |
 
 **The order of the calculation.** The engine calculates each quantity after everything that it reads.
 A quantity is a parameter, an equation, or a quantity of a transistor, on the sheet or in one of its
@@ -1129,7 +1170,7 @@ Each item has one of three statuses:
 A range end or a checked condition that the engine did not run reads `not run`, with the reason. It has
 no item status, because the engine asked it nothing (`NOT_ASKED_NAME` in `src/sheet/describe.ts`).
 
-The causes form a closed list of twelve (`CAUSES` in `states.ts`). Each cause has a key in the data
+The causes form a closed list of thirteen (`CAUSES` in `states.ts`). Each cause has a key in the data
 and a short name, which is the heading of the item on the screen (`CAUSE_NAMES` in `describe.ts`).
 A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 
@@ -1146,14 +1187,17 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
+| `outside-range` | outside its range | value, search | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. A sheet in format version 2 never has it. |
 | `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. |
 
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
 data keep the two keys, so a script can also tell them apart.
 
-Only `no-solution` where the design is sized can make a sheet infeasible. A sheet is non-compliant
-where a critical check has `fails` at a point, or where a search has `no-solution` at a checked point
-(`verdictOf` and `sheetVerdictOf` in `states.ts`). A search that fails as one member of a set proves
+Two causes can make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with
+`proved` in its data. A sheet is non-compliant where a critical check has `fails` at a point, or where a
+search has `no-solution` at a checked point (`verdictOf` and `sheetVerdictOf` in `states.ts`). A sheet
+with a mistake in a line is undetermined even where a critical check has `fails`, because the values
+are not those of the design in the sheet. An empty value is not a mistake. A search that fails as one member of a set proves
 nothing, because the engine kept the other members where they stood.
 
 The verdict also names the advisory requirements that did not decide it, those of blocks included:
@@ -1379,6 +1423,22 @@ of its own. A block **inside a by-reference child** belongs to the
 library sheet that child points at, like the rest of that sheet's internals, and has no menu: to
 rebind it, detach the reference (the referenced block itself can always be rebound, because its
 binding is part of the sheet that includes it).
+
+**The tables inside a block of a sheet in format version 3.** The entry of a block can name the table of
+any transistor inside it, and the sheet of the block stays unchanged. `device` gives the table of each
+transistor that names none. `devices` gives the table of single transistors, by the path from the block to
+each one:
+
+```json
+{ "name": "bias", "ref": "bias", "device": "nch", "devices": { "ref": "nch_lvt", "X.out": "nch_hv" } }
+```
+
+`X.out` is the transistor `out` in the block `X` of this block. A path that ends at a block, such as
+`X`, does what `device` does in the entry of that block. Where several entries name a table for one
+transistor, the outermost entry wins, and a transistor named by its own path wins over its block. Two blocks
+with the same `ref` can have different tables, because each table belongs to the entry that names it. A
+part that is a second placement of another one (`placed`) has the table of the first, so the path has
+to name the first. A path that leads to nothing is a finding of the sheet.
 
 ### References
 
@@ -1883,7 +1943,7 @@ node to the port that loop drives:
 ```
 
 The 5T OTA's output is held at `V_out_dc` by feedback through `vinn`: when `out` is too high, `vinn`
-rises and pulls `out` back. The sizing does not read it. The SPICE export writes that loop (see
+rises and pulls `out` back. The sizing does not read it. The netlist export writes that loop (see
 [Simulating the wiring](#simulating-the-wiring)), and drives the remaining port at AC. Each key is
 a node listed in `levels`; each value is one of the sheet's `ports`, other than the node itself.
 Two entries can name one port only where one requirement reads both nodes. An entry that breaks this is
@@ -1954,15 +2014,17 @@ imported from there by a script) reads an evaluated sheet back as a sized netlis
 device with its width, length and channel type on the nodes its placements name, through every
 port map, every resistor, capacitor and source at its value, every node voltage the sheet holds, the
 top sheet's ports at the voltages its wiring derives, and the sheet's figures by name. It reads the result and nothing else.
-`spiceText(netlist, options)` writes that record as an ngspice netlist that runs as written:
+`spiceText(netlist, options)` writes that record as a netlist for the option `simulator`, which is
+`'ngspice'` by default, `'hspice'` or `'spectre'`. The netlist has:
 
 - a header comment with the condition, and with the verdict of the sheet and where it applies, for
   example `verdict: non-compliant at 1 of 2 conditions`;
 - where the table of a device states how its process writes a transistor and loads its models
   ([Lines for a netlist](mostab-format.md#lines-for-a-netlist)), the card and the models of that table.
   A script gives them with the option `lines`, for example `lines: () => tableLines(table)`, and the
-  table must be the one at the condition of the design;
-- where every other sized device's table declares one process in its `# pdk:` header (`sky130` or
+  table must be the one at the condition of the design. `processLines(text, simulator, tables)` reads
+  the same facts from lines of a netlist that runs, in the language of its simulator;
+- for ngspice, where the table of every other sized device declares one process in its `# pdk:` header (`sky130` or
   `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
   corner and the condition's temperature, and each placement as the process calls its devices: an
   `X` subcircuit instance with `L`, `W`, `nf=1` and `m`, in bare microns for sky130 and in
@@ -1970,9 +2032,9 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   generator reads the same file. The model paths are relative to `PDK_ROOT`, the
   directory the open PDKs are installed in; ngspice reads no environment variable in an include, so it finds them through its
   `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
-  sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
-  declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
-  micrometres and `m`, and the header says why;
+  sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. For HSPICE and
+  Spectre, for a table that declares no process and for a mix of processes, a device without a line
+  keeps the generic form, one `M` card with `W` and `L` in micrometres and `m`. The header says why;
 - each transistor as `m` copies in parallel, and each copy is one finger. Its width is near the
   finger width of the table ([The finger width](#the-finger-width)). The table scales its values by
   width as such copies do, and a single wide device does not: on sky130 one 10 µm finger carries up
@@ -2005,9 +2067,18 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   that of the circuit without the help of the other loops;
 - where a node with an imposed voltage that the circuit balances names no loop, a comment that the run
   needs one;
-- `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control
-  block that runs them, prints the operating point and, with a loop, the gain at 1 Hz and the
-  unity-gain frequency at the node it holds, then quits.
+- `AC 1` on the one port left to drive, `.op`, and an AC sweep from 1 Hz to 10 GHz. For ngspice, a
+  control block runs them, prints the operating point and, with a loop, the gain at 1 Hz and the
+  unity-gain frequency at the node it holds, then quits. For HSPICE, two `.meas` lines give the gain
+  and that frequency.
+
+These lines are those of SPICE. A Spectre netlist holds the same statements in Spectre's own language:
+`simulator lang=spectre` and `global 0`, `include` for the models, the nodes of each part in brackets
+before its master (`resistor`, `capacitor`, `inductor`, `isource`, `vsource`, `vcvs`), `mag=1` for the
+AC amplitude, `nodeset`, `options`, and one `dc` and one `ac` analysis. A node cannot have the name of a
+word that Spectre reserves, such as `save` or `to`. The netlist writes `save` as `save_2`, and a header
+line gives both names. `src/sheet/simulators.ts` holds the form of each simulator. The ngspice netlists of
+the library run in ngspice. The HSPICE and Spectre netlists have not been run in those simulators.
 
 Each device's operating point can be added as comments. The app's export dialog writes it for a design
 the engine found and refuses it, quoting the engine's reason, for one it did not. The tools

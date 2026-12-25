@@ -78,8 +78,8 @@ describe('the mean of two outputs', () => {
       'Emean_outn outn_mean outp_part outn 0 500m',
       'Emean_outp outp_part 0 outp 0 500m',
       expect.stringMatching(/^Vloop_outn outn_ref 0 \S+$/),
-      'Lloop_outn outn_mean outn_loop 1T',
-      'Cloop_outn outn_loop 0 1T',
+      'Lloop_outn outn_mean outn_loop 1t',
+      'Cloop_outn outn_loop 0 1t',
       'Eloop_outn vbp vbp_dc outn_loop outn_ref 1k',
     ]);
     expect(said(text)).toContain('the mean of outn and outp is held at');

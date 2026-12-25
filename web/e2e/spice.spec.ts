@@ -12,8 +12,9 @@ import {
   openAddMenu,
 } from './helpers';
 
-// The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
-// for copying and download; refused, with the engine's reason quoted, for a design not found.
+// The netlist export: the run on screen written as a netlist with its verdict in the header, offered
+// for copying and download; refused, with the engine's reason quoted, for a design not found. The lines
+// that a designer pastes for a process are in processlines.spec.ts.
 
 const SCREENS = 'e2e/__screens__';
 
@@ -24,7 +25,7 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
-test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied and downloaded', async ({
+test('netlist export: the 5T OTA is written as a netlist with its verdict, copied and downloaded', async ({
   page,
   context,
 }) => {
@@ -51,28 +52,23 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   await expect(pre).toContainText(`* verdict: ${verdict}`);
   // The header: the title, the condition, the verdict, the tables the blocks are sized on (the
   // p-channel blocks read the one p-channel table loaded, which they are bound to), and why the
-  // cards take no process's form (the demo tables declare none); the intro line spells the count.
+  // cards take no process's form (the demo tables declare none).
   const head = (await pre.innerText()).split('\n');
   expect(head.slice(1, 5)).toEqual([
     '* condition tt',
     `* verdict: ${verdict} at tt`,
     '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
-    '* process: the tables declare none (no # pdk: header), so each transistor is a',
+    '* process: the tables declare none (no # pdk: header), and no line names these',
   ]);
   // How each width is written, as copies of one finger, and which transistors share one width
   // of copy; the temperature; then the cards.
-  expect(head[6]).toBe(
-    '* widths: each transistor is m copies in parallel (m=), and each copy is one',
-  );
   const temp = head.indexOf('.temp 27');
-  const rules = head.slice(7, temp);
+  const rules = head.slice(5, temp);
   expect(rules.filter((l) => !l.startsWith('*   '))).toEqual([
+    '* widths: each transistor is m copies in parallel (m=), and each copy is one',
     '* matched transistors: those of one model and one L that share a gate node or',
   ]);
   expect(head[temp + 1]).toMatch(/^Mbias .* m=\d+$/);
-  await expect(dlg.locator('[data-spice-intro]')).toContainText(
-    'Six transistors on the nmos_demo and pmos_twin tables at tt.',
-  );
   // Six transistors on the sheet's wires, ground as node 0, the bias current and the supply.
   const text = await pre.innerText();
   const ms = text.split('\n').filter((l) => /^M\w+ /.test(l));
@@ -107,10 +103,10 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   expect(file.suggestedFilename()).toBe('5t-ota.sp');
 
   // The p-channel blocks are bound to the one p-channel table loaded and carry its name; no card
-  // is written with a generic model name, and the dialog says none is.
+  // is written with a generic model name, and the header says of none that it is.
   expect(text).toMatch(/^Mld +out +mir +vdd +vdd +pmos_twin /m);
   expect(text).toMatch(/^Mldr +mir +mir +vdd +vdd +pmos_twin /m);
-  await expect(dlg).not.toContainText('generic nmos or pmos model name');
+  expect(text).not.toContain('generic name');
 
   // Tab stays inside the dialog; Escape closes it and gives focus back to the button.
   for (let k = 0; k < 6; k++) await page.keyboard.press('Tab');
@@ -121,7 +117,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   expect(errors).toEqual([]);
 });
 
-test('SPICE export: an undetermined design is refused, with the engine’s reason quoted', async ({
+test('netlist export: an undetermined design is refused, with the engine’s reason quoted', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -169,7 +165,7 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   expect(errors).toEqual([]);
 });
 
-test('SPICE export: for a value to correct, the refusal quotes the message at its field', async ({
+test('netlist export: for a value to correct, the refusal quotes the message at its field', async ({
   page,
 }) => {
   await page.goto('/');
@@ -193,7 +189,7 @@ test('SPICE export: for a value to correct, the refusal quotes the message at it
   await dlg.screenshot({ path: `${SCREENS}/spice-refused-value.png` });
 });
 
-test('SPICE export: a table of any process states its cards and its models, and the netlist opens again', async ({
+test('netlist export: a table of any process states its cards and its models, and the netlist opens again', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -227,6 +223,12 @@ test('SPICE export: a table of any process states its cards and its models, and 
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
   const dlg = page.locator('[data-spice-export="netlist"]');
+  // The row of a process whose tables have the lines asks for nothing. These name no process, so each
+  // has a row of its own.
+  await expect(dlg.locator('[data-lines-row="nch_lvt"]')).toHaveText(
+    /^nch_lvt\s+nch_lvt is nch_lvt_mac\s+models from top\.l, tt\s+from the tables$/,
+  );
+  await expect(dlg.locator('[data-lines-field], [data-lines-edit]')).toHaveCount(0);
   const text = await dlg.locator('[data-spice-text]').innerText();
   const size = String.raw`[\d.]+u`;
   const card = (nodes: string, model: string): RegExp =>

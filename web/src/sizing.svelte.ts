@@ -491,7 +491,7 @@ export function createSizing(o: {
   /** The least and the greatest gm/ID of the table at this length. */
   const gmIds = $derived(slice && Number.isFinite(L) ? rangeAt(slice, 'gm_id', L) : undefined);
 
-  // The sized W as copies in parallel near the characterization width, the layout the SPICE export
+  // The sized W as copies in parallel near the characterization width, the layout the netlist export
   // writes for a transistor that no other one has to match (widthCopies): m copies of W/m, so the total
   // is the sized W. Each copy differs from the table width where W is not a whole multiple of it.
   const copies = $derived.by(() => {

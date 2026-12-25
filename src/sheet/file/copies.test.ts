@@ -232,4 +232,64 @@ describe('a block with a table of its own for a transistor', () => {
   ])('names one for %s', (_what, devices, name, message) => {
     expect(messages(withDevices(devices))).toEqual([[`blocks/0/devices/${name}`, message]]);
   });
+
+  /** A bias with a mirror `X` in it, whose transistor `out` has a second placement. */
+  const mirror = {
+    ...{ formatVersion: 3, title: 'mirror', ports: ['i'] },
+    transistors: [
+      { name: 'ref', type: 'n', d: 'i', g: 'i', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 10 },
+      { name: 'ref2', type: 'n', placed: 'ref', d: 'i', g: 'i', s: 'gnd', b: 'gnd' },
+      { name: 'cas', type: 'n', d: 'i', g: 'i', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 10 },
+    ],
+  };
+  const inBias = (X: object, devices: object, bias2: object = {}) => ({
+    ...{ formatVersion: 3, title: 'two biases' },
+    blocks: [
+      { name: 'bias', ref: 'bias', devices, ports: { i: 'i1' } },
+      { name: 'bias2', ref: 'bias', ...bias2, ports: { i: 'i2' } },
+    ],
+    sheets: [
+      {
+        name: 'bias',
+        sheet: {
+          ...{ formatVersion: 3, title: 'bias', ports: ['i'] },
+          blocks: [
+            { name: 'X', ref: 'mirror', ports: { i: 'i' }, ...X },
+            { name: 'X2', placed: 'X', ports: { i: 'i' } },
+          ],
+          sheets: [{ name: 'mirror', sheet: mirror }],
+        },
+      },
+    ],
+  });
+
+  it('gives a table to a transistor in a block further in, by the path to it', () => {
+    /** The tables in each bias: of the block X, then of its transistors, and the same for X2. */
+    const devicesOf = (X: object, devices: object, bias2?: object) =>
+      read(inBias(X, devices, bias2)).blocks.map((bias) =>
+        bias.doc!.blocks.map((x) => [x.device, ...x.doc!.transistors.map((t) => t.device)].join()),
+      );
+    const none = [',,,', ',,,'];
+    expect(devicesOf({}, { 'X.ref': 'lvt' })).toEqual([[',lvt,lvt,', ',lvt,lvt,'], none]);
+    expect(devicesOf({}, {}, { devices: { 'X.ref': 'lvt' } })).toEqual([
+      none,
+      [',lvt,lvt,', ',lvt,lvt,'],
+    ]);
+    // The outer entry wins, and a transistor keeps the table that is named for it alone.
+    const own = { device: 'rvt', devices: { ref: 'rvt', cas: 'rvt' } };
+    const [first, second] = devicesOf(own, { X: 'hvt', 'X.ref': 'lvt' });
+    expect(first).toEqual(['hvt,lvt,lvt,rvt', 'hvt,lvt,lvt,rvt']);
+    expect(second).toEqual(['rvt,rvt,rvt,rvt', 'rvt,rvt,rvt,rvt']);
+  });
+
+  it.each([
+    ['X.M9', 'block bias has no transistor X.M9.'],
+    ['Y.ref', 'block bias has no transistor Y.ref.'],
+    ['ref', 'block bias has no transistor ref.'],
+    ['X.ref2', 'X.ref2 of block bias has the table of X.ref. Give it there.'],
+    ['X2.ref', 'X2.ref of block bias has the table of X.ref. Give it there.'],
+    ['X2', 'X2 of block bias has the table of X. Give it there.'],
+  ])('names the path %s that no table can have', (way, message) => {
+    expect(messages(inBias({}, { [way]: 'lvt' }))).toEqual([[`blocks/0/devices/${way}`, message]]);
+  });
 });

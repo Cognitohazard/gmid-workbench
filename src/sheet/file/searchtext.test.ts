@@ -99,15 +99,15 @@ describe('the reason for a value that is not found', () => {
   });
 
   it('is a line of the file, with its number in the unit of the other side', () => {
-    const range = { min: 1e-6, max: 1e-5 };
+    const range = { min: 1e-6, max: 2e-5 };
     const tail = { name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range };
     const res = run(ota({ params: [tail], required: { 'M1.id*1.5': 2e-5 } }));
     expect(reasonOf(res)).toEqual([
       'The tool found no I_tail that meets M1.id*1.5 = 20 µA.',
       expect.stringMatching(
-        /^It is closest at I_tail = 10 µA, where M1\.id\*1\.5 is 7\.\d µA\.$/,
+        /^It is closest at I_tail = 20 µA, where M1\.id\*1\.5 is 15 µA\.$/,
       ) as string,
-      'It searched from 1 µA to 10 µA, the range of I_tail in the sheet.',
+      'It searched from 1 µA to 20 µA, the range of I_tail in the sheet.',
       'Widen the range of I_tail.',
     ]);
   });

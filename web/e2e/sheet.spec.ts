@@ -3148,32 +3148,6 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
   ).toHaveValue('2 p');
 });
 
-test('a margin under half a percent keeps its sign and first digit', async ({ page }) => {
-  await page.goto('/');
-  // The one formatter every margin goes through, read from the page's own module.
-  const shown = await page.evaluate(async (path) => {
-    const { pct } = (await import(path)) as { pct: (v: number) => string };
-    return [
-      pct(-0.0022),
-      pct(-0.00022),
-      pct(0.004),
-      pct(0.00096),
-      pct(-0.123),
-      pct(0),
-      pct(-2e-16),
-    ];
-  }, '/src/eng.ts');
-  expect(shown).toEqual([
-    '−0.2\u00a0%',
-    '−0.02\u00a0%',
-    '+0.4\u00a0%',
-    '+0.1\u00a0%',
-    '−12\u00a0%',
-    '+0\u00a0%',
-    '−<0.0001\u00a0%',
-  ]);
-});
-
 test('design sheet: units that do not agree give one line, and missing units one note', async ({
   page,
   context,

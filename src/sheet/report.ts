@@ -15,7 +15,8 @@ import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
-import { lineText, outsideRangeText, structureMessage } from './describe';
+import { boundsOf } from './bounds';
+import { lineText, structureMessage, textOf } from './describe';
 import { lawBehind } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
@@ -46,6 +47,7 @@ import {
   inNamesOfSheet,
   isLine,
   leastHeadroomsOf,
+  passedTo,
   placeOf,
   solvedRelation,
   type SolvedStatement,
@@ -255,6 +257,12 @@ interface NoValue {
   readonly expr: string;
   readonly reading?: Reading;
   readonly values: Readonly<Record<string, number>>;
+}
+
+/** A choice whose value misses its range, as the item that it is and with the reason. */
+interface OutsideRange {
+  readonly ref: ItemRef;
+  readonly cause: Cause;
 }
 
 export class Report {
@@ -1197,40 +1205,79 @@ export class Report {
       (!failures.length || solving.unknowns.every((u) => !unfound.has(u.p.name)))
     )
       out = { ...out, solve: { kind: 'settled' } };
+    const outside = this.outsideRange(level, res);
+    // The sheet around a block types such a value, or gives it, so nothing was found here.
+    const isPassed = ({ ref }: OutsideRange): boolean =>
+      !!level.member && passedTo(level.member, ref.name) !== undefined;
     const items = [
       ...(passed ? [passed] : []),
+      ...outside.flatMap((o): Item[] =>
+        isPassed(o) ? [] : [{ ...o.ref, status: 'failed', cause: o.cause }],
+      ),
       ...(failed.length
         ? searchItems(failed, new Map([...unfound].map(([n, o]) => [n, refOf(o, level)])))
         : []),
     ];
     if (items.length) out = { ...out, items };
     if (solving) out = withRanges(out, path === '', solving);
-    const beyond = this.outsideAccepted(level, out);
-    return beyond.length ? { ...out, warnings: [...out.warnings, ...beyond] } : out;
+    const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
+      const message = textOf(cause, ref).body.map(lineText).join(' ');
+      return { rule: 'sheet-range', severity: 'warning', message, location: ref.name };
+    });
+    return typed.length ? { ...out, warnings: [...out.warnings, ...typed] } : out;
   }
 
-  /** A warning for each choice of a sheet file that is found outside the values that the designer
-   *  accepts for it (SheetVar.range). Its number stays, because the circuit gives it. At another
+  /** Each choice of a sheet file that is found outside the values that the designer accepts for it
+   *  (SheetVar.range), or that the typed values keep out of them although no value was found. At another
    *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. */
-  private outsideAccepted({ at, path, place }: CircuitLevel, res: SheetResult): QAWarning[] {
+  private outsideRange(level: CircuitLevel, res: SheetResult): OutsideRange[] {
+    const { at, path, place } = level;
     const { circuit, held } = this.pass.of;
     const { at: top } = circuit.top;
     if (isLine(at) || !at.fromFile || isLine(top) || top.sized) return [];
     const { imposed = {} } = held;
-    return place.params.flatMap((p): QAWarning[] => {
-      const x = own(res.values, p.name);
-      if (x === undefined || !p.range || !p.open || own(imposed, path + p.name) !== undefined)
-        return [];
-      const { min = -Infinity, max = Infinity } = p.range;
-      // A search ends beside its root, and a value at an end of the range is inside.
+    return place.params.flatMap((p): OutsideRange[] => {
+      const { name, unit, range } = p;
+      if (!range || !p.open || own(imposed, path + name) !== undefined) return [];
+      const { min = -Infinity, max = Infinity } = range;
+      // A search ends beside its root, and a value at an end of the range is inside. A current that others
+      // leave has their rounding.
+      const rounding = unit === 'A' ? CURRENT_ROUNDING * this.largestCurrent : 0;
       const slack = (end: number, other: number): number =>
-        FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
-      if (x >= min - slack(min, max) && x <= max + slack(max, min)) return [];
-      const law = lawBehind(circuit.tree, path, p.name);
-      const message = outsideRangeText(p, x, p.range, law).map(lineText).join(' ');
-      return [{ rule: 'sheet-range', severity: 'warning', message, location: p.name }];
+        Math.max(rounding, FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0)));
+      const isBelow = (x: number): boolean => x < min - slack(min, max);
+      const isAbove = (x: number): boolean => x > max + slack(max, min);
+      const value = own(res.values, name);
+      if (value !== undefined && !isBelow(value) && !isAbove(value)) return [];
+      const [least, most] = this.bounds(`p:${path}${name}`);
+      const proved = isAbove(least) ? least : isBelow(most) ? most : undefined;
+      const x = value ?? proved;
+      if (x === undefined) return [];
+      const [end, limit] = isAbove(x) ? (['max', max] as const) : (['min', min] as const);
+      const law = lawBehind(circuit.tree, path, name);
+      const ref: ItemRef = { kind: engineSolved(p) ? 'search' : 'value', path: [], name };
+      const data = { value, unit, end, limit, law, proved };
+      return [{ ref, cause: { kind: 'outside-range', data } }];
     });
   }
+
+  /** The largest current of the circuit [A]. */
+  private get largestCurrent(): number {
+    const { order } = this.pass.of;
+    return (this.ownLargest ??= [...order.cell.keys()].reduce((most, id) => {
+      const { kind, name } = partsOf(id);
+      const isCurrent = kind === 'component' || (kind === 'device' && name === 'id');
+      const size = isCurrent ? Math.abs(this.value(id) ?? 0) : 0;
+      return size > most && Number.isFinite(size) ? size : most;
+    }, 0));
+  }
+  private ownLargest?: number;
+
+  /** What the typed values of the sheet file and Kirchhoff's current law alone say about a value. */
+  private get bounds(): ReturnType<typeof boundsOf> {
+    return (this.ownBounds ??= boundsOf(this.pass.of.circuit.top.at as LinedSheet));
+  }
+  private ownBounds?: ReturnType<typeof boundsOf>;
 
   /** A level's result with its held expressions, its items and its verdict, and each param that the
    *  run imposes at a given value named on it, because its relation was not read. */
@@ -1704,6 +1751,10 @@ const BALANCE_TOL_REL = 1e-6;
 
 /** How far beyond an end of its range a found value still counts as that end. */
 const FOUND_AT_END = 1e-4;
+
+/** How far off a current can be that a balance of other currents leaves, as a fraction of the largest
+ *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
+const CURRENT_ROUNDING = 1e-9;
 
 /** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
  *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and

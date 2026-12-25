@@ -1,7 +1,9 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
+import { inPanel, OTA } from './circuit';
 import {
   closeSettings,
   confirmImport,
+  loadSheetFile,
   openSettings,
   pickSheet,
   addSheet,
@@ -90,9 +92,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo (the only NMOS');
   await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 2 blocks)');
-  await expect(banner(page)).toContainText(
-    'No length or bias voltage typed as a param lies outside demo_b',
-  );
+  await expect(banner(page)).toContainText("Typed lengths and bias voltages fit demo_b's tables.");
   // demo_b holds one condition, so the corner set falls to it, and the banner says so.
   await expect(banner(page)).toContainText('demo_b holds nmos_demo at tt only');
   await expect(page.locator('[data-header-conditions] [data-condition]')).toHaveText([
@@ -127,7 +127,7 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
     'the only PMOS in demo_b',
   );
   await expect(pop(page).locator('[data-switch-values]')).toContainText(
-    'no length or bias voltage typed as a param lies outside',
+    "Typed lengths and bias voltages fit demo_b's tables.",
   );
   // Escape cancels: nothing moved.
   await page.keyboard.press('Escape');
@@ -200,7 +200,7 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   expect(await page.evaluate(() => localStorage.getItem('gmid.processPicks'))).toBeNull();
 });
 
-test('a value outside the new tables is one to correct; a missing polarity leaves blocks unbound', async ({
+test('a value outside the new tables is one to correct; a missing polarity leaves blocks without a table', async ({
   page,
 }) => {
   await page.goto('/');
@@ -211,7 +211,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   await process(page, 'demo_c').click();
   await expect(pop(page)).toHaveCount(0);
   await expect(banner(page)).toContainText(
-    'PMOS pmos_demo → nothing (demo_c holds none, so ldr, ld are left unbound',
+    'PMOS pmos_demo → nothing (demo_c has no PMOS, so ldr and ld have no table)',
   );
   // The lengths typed for demo_a's 500 nm devices lie below demo_c's 1 µm: kept and named.
   await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
@@ -224,7 +224,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
       'L is 500\u00a0nm. The table has 1\u00a0µm to 4\u00a0µm.',
     );
   }
-  // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
+  // The two blocks name the counterpart that is not loaded, and the sheet cannot be decided.
   await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
   // The engine's message names that device the way the app names a device, never by its stored
   // key.
@@ -286,7 +286,7 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   await load(page, ...A, 'proc-c-nmos');
   const sp = await otaOnPmos(page);
   await process(page, 'demo_c').click();
-  await expect(banner(page)).toContainText('so ldr, ld are left unbound');
+  await expect(banner(page)).toContainText('so ldr and ld have no table');
 
   // The design is sized around the two blocks and is undetermined, as a script reads it; the
   // badge, the verdict line and the design point say which device to load, and the engine's
@@ -482,15 +482,15 @@ test('before the switch: listed in the popover; no device to move to: refused wi
   // nmos_demo_hv is picked: it holds the lengths typed, so nothing is listed.
   await pop(page).locator('[data-switch-option="nmos_demo_hv"]').check();
   await expect(pop(page).locator('[data-switch-values]')).toContainText(
-    'no length or bias voltage',
+    'Typed lengths and bias voltages fit',
   );
   await page.keyboard.press('Escape');
 
-  // The active device is the PMOS, and demo_c holds none: the switch says why and cannot go.
+  // The active device is the PMOS, and demo_c has none: the switch says why and cannot go.
   await selectTable(page, 'pmos_demo');
   await process(page, 'demo_c').click();
   await expect(pop(page).locator('[data-switch-blocked]')).toContainText(
-    'demo_c holds no PMOS, so the active device pmos_demo has nothing to move to',
+    'demo_c has no PMOS, so the active device pmos_demo has nothing to move to',
   );
   await expect(pop(page).locator('[data-switch-confirm]')).toHaveAttribute('aria-disabled', 'true');
 });
@@ -674,4 +674,61 @@ test('the chosen conditions keep only those the new process holds, and come back
   // Switch back restores the selection as it was.
   await page.locator('[data-switch-back]').click();
   await expect(corners.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
+});
+
+/** The OTA as a sheet file, with its mirror load on demo_a's PMOS. */
+const FILE_OTA = {
+  ...OTA,
+  imposed: { ...OTA.imposed, vinn: 'V_vinp' },
+  transistors: OTA.transistors.map((t) =>
+    t.type === 'p' ? { ...t, device: 'family:["demo_a","pmos_demo","p"]' } : t,
+  ),
+};
+
+test('the transistors of a sheet file move to the other process and back', async ({ page }) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
+  await loadSheetFile(page, FILE_OTA);
+  const { line, row, field } = inPanel(page);
+  const width = (id: string) => row(id).locator('.value.W .number');
+  await expect(line).toContainText('Feasible at tt');
+  const before = [
+    await width('transistors.0').innerText(),
+    await width('transistors.2').innerText(),
+  ];
+
+  await process(page, 'demo_b').click();
+  await expect(banner(page)).toContainText(
+    'PMOS pmos_demo → pmos_demo (the only PMOS; 2 transistors)',
+  );
+  await expect(banner(page)).toContainText("Typed lengths and bias voltages fit demo_b's tables.");
+  // The devices of demo_b carry half the current, so each width is another one.
+  await expect(line).toContainText('Feasible at tt');
+  for (const [i, id] of ['transistors.0', 'transistors.2'].entries())
+    await expect(width(id)).not.toHaveText(before[i]);
+  await expect(field('gm/ID of M3')).toHaveValue('8');
+
+  await page.locator('[data-switch-back]').click();
+  await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
+  for (const [i, id] of ['transistors.0', 'transistors.2'].entries())
+    await expect(width(id)).toHaveText(before[i]);
+});
+
+test('the lengths and the transistors of a sheet file that the other process has no table for', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-c-nmos');
+  await loadSheetFile(page, FILE_OTA);
+  const { line, field, type } = inPanel(page);
+  await expect(line).toContainText('Feasible at tt');
+
+  await process(page, 'demo_c').click();
+  await expect(banner(page)).toContainText('demo_c has no PMOS, so M3 and M4 have no table');
+  await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
+  await expect(banner(page)).toContainText('L of M1 500\u00a0nm');
+  await expect(field('L of M1')).toHaveValue('500 n');
+  await expect(line).toContainText('2 to correct: L of M1, M6');
+  for (const name of ['L of M1', 'L of M6']) await type(name, '2u');
+  await expect(line).toContainText('no table for pmos_demo');
 });

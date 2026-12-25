@@ -1455,6 +1455,31 @@ describe('the copy of a sheet', () => {
     expect(refused(setKey(file, place, inside))).toContain(`uses ${read} of bias`);
   });
 
+  it.each(['ref', 'X.ref', 'X'])('keeps %s, which this sheet gives a table', (way) => {
+    const outer = {
+      ...{ formatVersion: reference.formatVersion, title: 'outer', ports: ['vb'] },
+      transistors: [M1, M2].map((t, i) => ({ ...t, name: ['ref', 'spare'][i], d: 'vb', g: 'vb' })),
+      blocks: ['X', 'Y'].map((name) => ({ name, ref: 'x', ports: { vb: 'vb' } })),
+      sheets: [{ name: 'x', sheet: reference }],
+    } as FileSheet;
+    const bias = { name: 'bias', ref: 'outer', ports: { vb: 'n1' }, devices: { [way]: 'lvt' } };
+    const top = sheet({ blocks: [bias], sheets: [{ name: 'outer', sheet: outer }] });
+    const [first] = way.split('.');
+    for (const [part, lost] of [
+      [first, true],
+      ['spare', false],
+    ] as const) {
+      const change = setKey(top, place, made(rename(outer, 'part', part, 'Z')));
+      if (lost) expect(refused(change)).toBe(`block bias has no transistor ${way}.`);
+      else expect(made(change).blocks).toEqual([bias]);
+    }
+    // A name inside the block of the block has to stay too.
+    const inner = made(rename(reference, 'part', 'ref', 'Z'));
+    const change = setKey(top, place, { ...outer, sheets: [{ name: 'x', sheet: inner }] });
+    if (way === 'X.ref') expect(refused(change)).toBe('block bias has no transistor X.ref.');
+    else expect(made(change).blocks).toEqual([bias]);
+  });
+
   it('is changed as a sheet of its own', () => {
     expect(refused(setKey(file, [...place, 'title'], 'y'))).toMatch(/by itself/);
     expect(refused(typeValue(file, [...place, 'params', 0, 'value'], '2u'))).toMatch(/by itself/);

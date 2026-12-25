@@ -360,7 +360,7 @@ applies decides:
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
 | Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
 
-The badge, the first word of the line, the header of the SPICE export and the header of the
+The badge, the first word of the line, the header of the netlist export and the header of the
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
 corner, so its header says that it fails.
 
@@ -896,7 +896,7 @@ search while its stored length belongs to its inputs.
   (`.waiting`). The verdict reads `not calculated`.
 - The sentence under the head row says what is being found, and at which length the numbers are.
 - The length stands in a dashed box, with `finding · 6 tried · stop` under it.
-- The SPICE export and Copy results refuse, and give that reason.
+- The netlist export and Copy results refuse, and give that reason.
 - `stop`, `find again` and `why` are one button whose word changes, so the keyboard focus stays on it.
 - The found length and the verdict come first. The limit on the other side follows, and that part of
   the bar is hatched until then.
@@ -1129,7 +1129,7 @@ there. Type another quantity.`
 A note about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
 
 Where the sized width is at least 1.5 table widths, a line gives it as copies in parallel, in the
-layout that the SPICE export writes for a transistor that no other one has to match: m copies of
+layout that the netlist export writes for a transistor that no other one has to match: m copies of
 W/m, so the total is the sized width (`widthCopies`). A width is never split into copies below the
 smallest width of the table. The line also shows how far each copy is from the table width, because
 the table describes a device at that width.
@@ -1690,7 +1690,7 @@ reports:
 - `warn` reports a problem in the sheet for you to fix, for example a reference that does not
   resolve or a finding about the wiring.
 - `err` reports an action that failed, that the app refused, or that cannot be undone. Examples are
-  a failed import, a refused SPICE export and the confirmation before you delete everything. A run,
+  a failed import, a refused netlist export and the confirmation before you delete everything. A run,
   a sweep, a map or a readout that stops on an error in the app is such an action. Its banner comes
   before the warnings of the sheet, and goes when a calculation of that kind gives an answer.
 
@@ -1698,13 +1698,18 @@ A switch to a different process moves each device to a device of the same polari
 (`processswitch.ts`). The match uses the polarity, because device names differ between processes.
 If the new process has one candidate, the switch takes it. If it has several, a popover asks you to
 pick one, and it can remember the pick for that ordered pair of processes. The popover also lists
-each typed value that lies outside the new tables. With no candidate, a block moves to the device of
-the same name in the new process. That device is not loaded, so the sheet reads undetermined and
-names the block. If the new process has no candidate for the active device, the popover disables
-the switch and gives the reason. A block bound to one table moves with the device of that table,
-because the engine reads the device at the condition of each run. A block bound to a device of a
-third process stays. Where both processes are declared, its sheet warns that the design mixes
-processes.
+each typed value that lies outside the new tables. With no candidate, a transistor or a block moves to
+the device of the same name in the new process. That device is not loaded, so the sheet reads
+undetermined and names the transistor or the block. If the new process has no candidate for the active
+device, the popover disables the switch and gives the reason. A block bound to one table moves with the
+device of that table, because the engine reads the device at the condition of each run. A block bound to
+a device of a third process stays. Where both processes are declared, its sheet warns that the design
+mixes processes.
+
+A sheet file holds a copy of the sheet of each block, so the switch also moves the transistors inside its
+blocks (`parts.ts`). It names the new device in the entry of the block that the designer placed, also for
+a transistor of a block further in. So each copy stays the version that the designer took, and Switch back
+leaves the file exactly as it was.
 
 The switch also moves each condition that the bench reads to the same condition of the new device.
 These are the condition of the active table and each condition of the corner selection. A
@@ -1995,24 +2000,68 @@ These things go with the new sheet until the page loads again:
 
 ### Export, empty screens, import and settings
 
-Copy results and the SPICE export share one Export menu in the head row of the sheet panel
+Copy results and the netlist export share one Export menu in the head row of the sheet panel
 (`[data-export-menu]`), because both take the result out of the app. Below a panel width of 64 rem,
 the menu is labelled More.
 
-The SPICE export writes the design at its design point, also where a corner fails or has no answer. It
+The netlist export writes the design at its design point, also where a corner fails or has no answer. It
 refuses a design that is infeasible, undetermined or withheld at that point. It then quotes the
 reason as the sheet panel shows it (`SpiceExport.svelte`). For a value to correct, that is the name of
 the field and its message. The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
 
+The entry in the menu is `Netlist…`, and the title of the window is `Netlist` with the name of the sheet.
+The first row of the window has the three simulators, ngspice, HSPICE and Spectre. The app keeps the last
+choice, and the first one is ngspice.
+
+Each process of the design has a row under it, with the process name of its tables. A table that names no
+process has a row of its own, with the name of the device (`ProcessLinesRow.svelte`). The row has one of
+three forms:
+
+- **Lines are missing.** A field asks for lines of a netlist that runs, and its edge is dashed. Its
+  placeholder is an example in the language of the simulator. Under the field stands what is missing, as in
+  `3 left to set: nfet_lv · pfet_lv · models`.
+- **The lines are complete.** One line says what they give, as in `nfet_lv is nmos_lv_ckt`, and
+  `models from top.scs, tt`. The full path is in the netlist. `edit` opens the field again.
+- **Nothing is asked.** The headers of the tables have the lines, and the row ends with
+  `from the tables`. For sky130 and gf180mcu in ngspice there is no row, because the app has their models.
+
+The field takes three lines or a whole netlist. The app uses the first line of each transistor model and
+each line that loads models. It folds the field after a paste, or when the focus leaves it, and never while
+you type. After a paste the focus goes to `edit`, and a screen reader hears the line.
+
+One table and one model of a channel type match by themselves, and so do a table and a model with one name.
+In every other case a dashed field asks `which model?`, because a guess could put the wrong transistor in
+the netlist. A line with a mistake makes the field red, with the line and the reason under it, as in
+`Line 2: M9 has no length l.` A word of another simulator makes it red too. The line under it then says
+`.lib is HSPICE or ngspice`, and `use HSPICE` takes the text there.
+
+The models line belongs to the corner that it names, because you can paste the lines of a `tt` netlist while
+the design is at `ss`. A line names a corner by its section, as in `tt` or `mos_tt`. If it has no section,
+it does so by a word in the file name or in the last folder. The app compares them with the corners of the
+loaded tables of the device, and with `tt`, `ff`, `ss`, `sf` and `fs`. Lines that name none of these belong
+to the corner that you pasted them at. The row and the header of the netlist then say that they are used as
+given, because the app cannot tell which models they load.
+
+For another corner, the app puts the name of that corner in its place. The row then says
+`models from top.scs, ss`, and the header of the netlist says that `ss` stands in the place of `tt`. If the
+line does not have the name as a word of its own, the models are left to set at the other corner.
+
+Each simulator has its own lines, because a Spectre line does not tell how HSPICE calls the transistor. Copy
+and Download work with lines missing, and the header of the netlist says that no models are loaded. The
+browser keeps the lines (`processlines.svelte.ts`). They are in no sheet, no shared project file and no saved
+block, because they hold a path of your computer and names of your process.
+
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
-`src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
+`src/sheet/spice.ts`). A node whose name is a word of Spectre, such as `save`, is `save_2` in a Spectre
+netlist, and the header gives both names. The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
 place of a source, because a source there would fight the circuit. The file holds ASCII only, except in a
-line that a table gives to load its models. Each comment wraps at 80 columns, because a simulator reads
+line that loads models. Each comment wraps at 80 columns, because a simulator reads
 the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
-the sheet, with the extension `.sp`.
+the sheet, with the extension `.scs` for Spectre and `.sp` for the other two. The netlist takes the height
+that the rows leave, and it scrolls by itself.
 
 `Empty sheet` in the menu of the sheets starts a sheet with a circuit from nothing. You add its
 transistors and components one by one.
@@ -2045,7 +2094,8 @@ refused.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
-The kept designs of a sheet stand under that sheet.
+The kept designs of a sheet stand under that sheet. The lines that you pasted for the netlist export
+are there under `Lines of your process`.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
 (`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.

@@ -105,13 +105,18 @@ value, nothing goes unread and the finding is information. Numbers are plain SI 
 
 ### Lines for a netlist
 
-The tool writes a sized design as an ngspice netlist. It has the form of a transistor and the models line
-for sky130 and gf180mcu. A table of any other process can state both in two lines:
+The tool writes a sized design as a netlist for ngspice, HSPICE or Spectre. It has the form of a
+transistor and the models line for sky130 and gf180mcu in ngspice. A table of any other process can state
+both in two lines:
 
 ```
 # netlist-device: X1 d g s b nch_lvt_mac l=30n w=1u nf=1 multi=1
 # netlist-models: .lib '/pdk/models/top.l' tt
 ```
+
+The lines are in SPICE, so they serve ngspice and HSPICE. For Spectre, and for a table without these lines,
+you paste lines of a netlist that runs when you export a design. The export reads those by the same rules,
+and the browser keeps them, so a table needs no change.
 
 **The transistor line** is one transistor as the process writes it. Copy it from a netlist of your
 schematic editor. Its numbers are only an example, and the netlist has the sizes of the design in their

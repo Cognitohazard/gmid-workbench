@@ -148,8 +148,6 @@
     spiceNameClashes,
     type NetlistDevice,
     type SizedNetlist,
-    tableLines,
-    type TableLines,
     incompleteText,
     SIMPLIFICATION_NAMES,
     firstSimplification,
@@ -217,6 +215,7 @@
   import type { LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
+  import { exportTable, type ExportTable } from './netlistrows';
   import NetlistDialog from './NetlistDialog.svelte';
   import { NetlistCompare } from './netlistcompare.svelte';
   import PropertiesView from './PropertiesView.svelte';
@@ -2275,11 +2274,13 @@
         0,
   );
   /** The values of a sheet file for which no search has a result, where only they keep the verdict
-   *  undetermined. */
+   *  undetermined. One that was found outside its range has a number, and the reason names both. */
   const noValueFor = $derived.by((): ComponentProps<typeof OpenItems>['items'] => {
     if (!rows || sheetVerdict !== 'undetermined' || openItems || isStopped) return [];
     const failed = (openPoints[0]?.verdict ?? shownVerdict)?.failed ?? [];
-    if (!failed.every(({ kind, path }) => kind === 'search' && !path.length)) return [];
+    const isMissing = ({ kind, path, cause }: (typeof failed)[number]): boolean =>
+      kind === 'search' && !path.length && cause.kind !== 'outside-range';
+    if (!failed.every(isMissing)) return [];
     return failed.map(({ name }) => rows.itemFor(name));
   });
   const verdictParts = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
@@ -3090,7 +3091,7 @@
   // Download the sheet as a JSON file: as-authored (refs stay refs — the shareable
   // source), or flattened through the library index (every ref inlined — the frozen,
   // self-contained deliverable).
-  // ── SPICE export: the run on screen written as a netlist, or refused with the engine's reason.
+  // ── Netlist export: the run on screen written as a netlist, or refused with the engine's reason.
   let spiceOpen = $state(false);
   /** The export menu the dialog was opened from, which takes focus back when it closes. */
   let spiceFrom: HTMLElement | undefined;
@@ -3100,15 +3101,9 @@
   const spiceNamed = (d: NetlistDevice): boolean =>
     !!d.device || (!!primary && primaryPolarity === d.polarity);
   /** The model a device is written with: the device its block is bound to, else the sheet's own
-   *  device where the channel types agree, else a generic nmos / pmos, which a note says. */
-  const spiceModel = (d: NetlistDevice): string =>
-    d.device
-      ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device))
-      : spiceNamed(d) && primary
-        ? primary.device
-        : d.polarity === 'p'
-          ? 'pmos'
-          : 'nmos';
+   *  device where the channel types agree, else a generic name, which the netlist says. */
+  const spiceModel = (d: NetlistDevice): string | undefined =>
+    spiceNamed(d) ? spiceTable(d) : undefined;
   /** The table a device is sized on: the device its block is bound to, else the sheet's own. */
   const spiceTable = (d: NetlistDevice): string | undefined =>
     d.device ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device)) : primary?.device;
@@ -3117,17 +3112,13 @@
    *  type. */
   const spiceDevice = (d: NetlistDevice): CharacterizedDevice | undefined =>
     d.device ? bench.deviceOf(d.device) : spiceNamed(d) ? primary : undefined;
-  /** The process that those tables declare (their `# pdk:` header). */
-  const spicePdk = (d: NetlistDevice): string | undefined =>
-    spiceDevice(d)?.conditions.find((t) => t.meta.pdk)?.meta.pdk;
-  /** What the table that a device is written from says of its card and its models. It is a table at the
-   *  condition on screen, because each table loads the models at its own corner. */
-  const spiceLines = (d: NetlistDevice): TableLines | undefined => {
+  /** What the netlist reads of those tables, at the condition on screen, because each table loads the
+   *  models at its own corner. */
+  const spiceTableOf = (d: NetlistDevice): ExportTable | undefined => {
     const dev = spiceDevice(d);
-    const at = dev && shownAt(dev, refKey, d.Wf);
-    return at && tableLines(at);
+    return dev && exportTable(dev, shownAt(dev, refKey, d.Wf), d.polarity);
   };
-  /** Why the SPICE export cannot be opened at all, or undefined. */
+  /** Why the netlist export cannot be opened at all, or undefined. */
   const spiceBlocked = $derived(restoreLost?.length ? CONTROL_HELP.restoreHeld : undefined);
   /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
    *  while the dialog is open. The verdict and its reason are the ones the panel shows for the run
@@ -3149,8 +3140,6 @@
       verdict,
       net: undefined,
       options: {},
-      table: undefined,
-      generic: false,
       refusal: { why, atFields, reasons: reasonLines },
     });
     if (spiceBlocked) return refused(spiceBlocked);
@@ -3187,14 +3176,12 @@
       return refused(
         `SPICE reads node names without case, so ${clashes.map((g) => `nodes ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
       );
-    const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
     const corner = refKey?.corner;
     const temp = refKey?.temp;
     const options = {
       model: spiceModel,
       table: spiceTable,
-      pdk: spicePdk,
-      lines: spiceLines,
+      pdk: (d: NetlistDevice) => spiceTableOf(d)?.pdk,
       ...(refKey ? { condition: condLabel(refKey) } : {}),
       ...(typeof corner === 'string' ? { corner } : {}),
       ...(typeof temp === 'number' ? { temp } : {}),
@@ -3204,10 +3191,6 @@
       verdict,
       net,
       options,
-      // Every table the devices are sized on, as the header names them: a p-channel block bound
-      // by its type reads its own.
-      table: andWords([...new Set(net.devices.map(spiceTable).filter((t): t is string => !!t))]),
-      generic: generic.length > 0,
       refusal: undefined,
     };
   });
@@ -3219,7 +3202,7 @@
       if (!result || !wiring) return undefined;
       const { doc } = boundBy(rrCut);
       const table = (d: NetlistDevice): string | undefined =>
-        spiceLines(d)?.transistor?.model ?? spiceTable(d);
+        spiceTableOf(d)?.stated.transistor?.model ?? spiceTable(d);
       return { title: cfg.title, doc, net: sizedNetlist(doc, result), table };
     },
     // A loaded device of that name says what type it is, and its lengths tell the unit.
@@ -5505,7 +5488,7 @@
           <span class="sexp">
             {#if copied}<span class="scopied" role="status">copied ✓</span>{/if}
             <!-- Export: copy the results, the sheet as authored and, when it refers to other sheets,
-       flattened, and the SPICE netlist. In a narrow sheet the same menu is named "More".
+       flattened, and the netlist. In a narrow sheet the same menu is named "More".
        Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure. -->
             <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
             <details
@@ -5580,7 +5563,7 @@
                     spiceFrom = menu.querySelector('summary') ?? undefined;
                     spiceOpen = true;
                   }}
-                  data-spice-open>SPICE netlist…</button
+                  data-spice-open>Netlist…</button
                 >
               </div>
             </details>
@@ -6630,9 +6613,8 @@
     verdict={spice.verdict}
     net={spice.net}
     options={spice.options}
+    tableOf={spiceTableOf}
     refusal={spice.refusal}
-    table={spice.table}
-    generic={spice.generic}
     onclose={() => {
       spiceOpen = false;
       spiceFrom?.focus();

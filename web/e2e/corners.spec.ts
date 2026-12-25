@@ -537,7 +537,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
 });
 
 /** The verdict of the sheet at each place that gives one: the badge, the first word of the line
- *  under the title, the header of the SPICE export and the first line of the copied results. */
+ *  under the title, the header of the netlist export and the first line of the copied results. */
 async function verdictPlaces(page: Page, sp: Locator) {
   const badge = (await sp.locator('[data-feasibility]').getAttribute('data-verdict'))!;
   const word = await sp.locator('[data-verdict-sentence] .slead .vw').first().innerText();
@@ -552,7 +552,7 @@ async function verdictPlaces(page: Page, sp: Locator) {
   return { badge, word: word.toLowerCase(), spice, copied };
 }
 
-test('sheet panel: the badge, the line, the SPICE export and the copied results give the verdict of the worst condition', async ({
+test('sheet panel: the badge, the line, the netlist export and the copied results give the verdict of the worst condition', async ({
   page,
   context,
 }) => {
