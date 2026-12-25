@@ -72,6 +72,8 @@ export interface StructureFinding {
   /** For a sheet file, the places of the statements in it: those that are missing, or those of which one
    *  has to go, with the one to clear first at the start. */
   readonly statements?: readonly StatementPlace[];
+  /** For values to pick: whether each is a length of the sheet itself. The tool finds one of these. */
+  readonly areLengths?: true;
   /** For what the lines of a sheet file leave out: the message that says so. */
   readonly message?: string;
   /** For a node whose currents all flow one way: the node, and the transistors on it. */

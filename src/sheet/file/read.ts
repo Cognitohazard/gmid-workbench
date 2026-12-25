@@ -13,6 +13,8 @@ import { fingerFaults, type FingerFault } from '../fingers';
 import { andList } from '../../units';
 import { FINGERS } from '../../namespace';
 import type { QAWarning } from '../../types';
+import { countStatements } from '../count';
+import { setBy } from '../setters';
 import { wireOk } from '../flat';
 import {
   isDrainOnSource,
@@ -365,7 +367,7 @@ const IN_LINES: {
     Wf: fingerWidth,
     headroom,
     sigmas: LATER,
-    goal: LATER,
+    goal: APART,
     found: APART,
     provides: (names) => ({ provides: names.map(withJoinedNames) }),
     simplifications,
@@ -762,7 +764,31 @@ function linesOfFile(
     if (fault.why === 'find') notYet.push({ ...place, message });
     else report(place, message);
   }
-  return { lines: whole, notYet, notInFile };
+  const goal = file.goal as { min?: Expression; max?: Expression } | undefined;
+  if (goal && !isLength(whole, goal.min ?? goal.max)) later(file, 'goal');
+  const searched = searchedLength(whole);
+  if (searched === undefined) return { lines: whole, notYet, notInFile };
+  const { for: inputs = '', values = {} } = file.found ?? {};
+  const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
+  const params = whole.params.map((p): LinedVar => {
+    if (p.name !== searched) return p;
+    const { open: _, ...rest } = p;
+    const prefer = goal?.max === searched ? 'max' : 'min';
+    return { ...rest, prefer, ...(found ? { found } : {}) };
+  });
+  return { lines: { ...whole, params }, notYet, notInFile };
+}
+
+/** Whether an expression is the name of a value of the sheet that is the length of a transistor. */
+const isLength = (sheet: LinedSheet, expr: Expression | undefined): boolean =>
+  sheet.params.some((p) => p.name === expr) && setBy(sheet, 'L').has(String(expr));
+
+/** The length that the search from the requirements finds: the only value that is marked with `find` and
+ *  that no statement gives, while nothing is missing or one too many. */
+function searchedLength(sheet: LinedSheet): string | undefined {
+  if (!sheet.params.some((p) => p.open === 'find')) return undefined;
+  const { lengths, choices, left, tooMany } = countStatements(sheet);
+  return choices === 1 && !left.length && !tooMany.length ? lengths[0] : undefined;
 }
 
 /** What is wrong with a finger width that has no number. `said` is what the file says for it. */

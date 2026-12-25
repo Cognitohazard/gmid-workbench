@@ -87,6 +87,8 @@ export interface FieldView {
   readonly isLeft: boolean;
   /** The name that an expression reads the value by, where the tool finds it. */
   readonly found?: string;
+  /** The name of the value of the sheet that it is then, such as "L_in" for the L of M1. */
+  readonly param?: string;
   /** Between which values the tool looks for one that it finds. */
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
 }
@@ -194,6 +196,7 @@ class Fields {
       number: typeof held === 'number' ? numberText(held, units, readText) : undefined,
       isLeft: isMissing && state === 'empty',
       found: state === 'find' ? this.nameAt(path, definition) : undefined,
+      param: param && state === 'find' ? String(at(file, [...param, 'name'])) : undefined,
       range: undefined as FieldView['range'],
     };
     this.shown.set(view.id, view);

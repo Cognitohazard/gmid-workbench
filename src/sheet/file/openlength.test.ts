@@ -1,0 +1,231 @@
+// A length that a sheet file leaves open. The search from the requirements finds one, as it does in the
+// earlier form. The rows of the library sheets compare the two forms.
+
+import { describe, expect, it } from 'vitest';
+import { runConditions } from '../../corners';
+import { findLengths, foundFor, foundIsCurrent, searchLengths, withFindResult } from '../../find';
+import { lineText, standardProblems, verdictReason } from '../describe';
+import { runSheet } from '../index';
+import { libraryEntries, REFS, table } from '../library.fixtures';
+import type { LinedSheet } from '../lines';
+import type { SheetDoc, SheetResult } from '../types';
+import { converted } from './circuits.fixtures';
+import { amplifier } from './file.fixtures';
+import type { FileParam, FileSheet } from './form';
+import { readSheet } from './read';
+import { device } from './sized.fixtures';
+
+const [TT, SS] = device.keys;
+const noOther = (): undefined => undefined;
+
+type Over = Parameters<typeof amplifier>[0];
+
+/** The amplifier with some of its values left to the tool. */
+const open = (names: readonly string[], over: Over = {}): FileSheet => {
+  const file = amplifier(over);
+  const params = file.params!.map((p) => (names.includes(p.name) ? { ...p, value: 'find' } : p));
+  return { ...file, params: params as FileParam[] };
+};
+const linesOf = (file: FileSheet): LinedSheet => {
+  const { lines, findings } = readSheet(file);
+  expect(findings).toEqual([]);
+  return lines!;
+};
+const lineOf = (file: FileSheet, name = 'L_in') =>
+  linesOf(file).params.find((p) => p.name === name)!;
+const search = (sheet: SheetDoc | LinedSheet, keys = [TT]) =>
+  findLengths(sheet, device, keys, noOther, REFS, TT);
+const run = (lines: LinedSheet): SheetResult =>
+  runConditions(lines, device, [TT], noOther, REFS, TT)[0].result!;
+const reasons = (file: FileSheet): string[] => {
+  const { verdict, items } = run(linesOf(file));
+  expect(verdict!.verdict).toBe('undetermined');
+  const [head, ...rest] = verdictReason(verdict!, items).map(lineText);
+  expect(head).toBe('The statements of the sheet do not determine one design.');
+  return rest;
+};
+
+/** A second length: that of the load. */
+const LOAD: Over = {
+  params: [...amplifier().params!, { name: 'L_ld', owner: 'choice', value: 5e-7, unit: 'm' }],
+  transistors: amplifier().transistors!.map((t) => (t.name === 'M2' ? { ...t, L: 'L_ld' } : t)),
+};
+
+describe('an open length in the lines of a sheet file', () => {
+  it('is searched from the short end, or from the end that the goal names', () => {
+    expect(lineOf(open(['L_in']))).toMatchObject({ prefer: 'min', range: { min: 1.8e-7 } });
+    expect(lineOf(open(['L_in']))).not.toHaveProperty('open');
+    expect(lineOf(open(['L_in'], { goal: { min: 'L_in' } })).prefer).toBe('min');
+    const longest = readSheet(open(['L_in'], { goal: { max: 'L_in' } }));
+    expect(longest.notYet).toEqual([]);
+    expect(longest.lines!.params.find((p) => p.name === 'L_in')!.prefer).toBe('max');
+  });
+
+  it.each([['none'], [{ min: 'M1.W' }], [{ max: '2*L_in' }], [{ min: 'I1' }]])(
+    'keeps the message for another goal: %j',
+    (goal) => {
+      const messages = readSheet(open(['L_in'], { goal })).notYet.map((x) => x.message);
+      expect(messages).toEqual(['The tool does not calculate with goal yet.']);
+    },
+  );
+
+  it('leaves the goal without effect once the length is typed', () => {
+    const { lines, notYet } = readSheet(open([], { goal: { max: 'L_in' } }));
+    expect(notYet).toEqual([]);
+    expect(run(lines!).verdict!.verdict).toBe('feasible');
+    // The goal is about the other length, so this one is searched from its short end.
+    const other = open(['L_ld'], { ...LOAD, goal: { max: 'L_in' } });
+    expect(lineOf(other, 'L_ld').prefer).toBe('min');
+  });
+
+  it('has what the file says was found for it', () => {
+    const found = { for: 'some inputs', values: { L_in: 3e-7 } };
+    expect(lineOf(open(['L_in'], { found })).found).toEqual({ value: 3e-7, for: 'some inputs' });
+    expect(lineOf(open(['L_in'], { found: { for: '', values: {} } }))).not.toHaveProperty('found');
+    // A typed length is the designer's, whatever was found before.
+    expect(lineOf(open([], { found }))).toMatchObject({ value: 5e-7 });
+    expect(lineOf(open([], { found }))).not.toHaveProperty('prefer');
+  });
+
+  it('is not searched where a statement gives it, or while something is missing', () => {
+    const given = lineOf(open(['L_in'], { required: { 'M1.vgs': 0.6 } }));
+    expect(given).toMatchObject({ open: 'find' });
+    expect(given).not.toHaveProperty('prefer');
+    const params = open(['L_in']).params!.filter((p) => p.name !== 'I1');
+    const missing: FileParam = { name: 'I1', owner: 'choice', unit: 'A' };
+    expect(lineOf(open([], { params: [...params, missing] }))).not.toHaveProperty('prefer');
+  });
+
+  it('can be only one', () => {
+    const text = (l: string): string => l.replace(/\s/g, ' ');
+    const two = reasons(open(['L_in', 'L_ld'], LOAD)).map(text);
+    expect(two).toEqual([
+      'L_in and L_ld are open, and the tool can find only one of them.',
+      'Type the other.',
+    ]);
+    const typed = ['M1', 'M2'].map((name) => ({
+      name: `L_${name}`,
+      owner: 'choice',
+      value: 'find',
+    }));
+    const file = amplifier();
+    expect(
+      reasons({
+        ...file,
+        params: [...file.params!.filter((p) => p.name !== 'L_in'), ...typed] as FileParam[],
+        transistors: file.transistors!.map((t) => ({ ...t, L: `L_${t.name}` })),
+      }).map(text),
+    ).toEqual([
+      'L of M1 and L of M2 are open, and the tool can find only one of them.',
+      'Type the other.',
+    ]);
+    for (const l of two) expect(standardProblems(l), l).toEqual([]);
+  });
+
+  it('does not hide another value that nothing gives', () => {
+    expect(reasons(open(['L_in', 'gm_id_in']))[0]).toMatch(
+      /^No statement gives gm_id_in and V\(in\), /,
+    );
+  });
+
+  it('inside a block has to be typed, and the message names the block', () => {
+    const { params: _, ...inner } = amplifier();
+    const params = open(['L_in']).params!;
+    const file = {
+      formatVersion: 3,
+      title: 'stage in a block',
+      imposed: { vdd: 1.8, out: 0.9, in: 'find', vb: 'find' },
+      blocks: [{ name: 'a', ref: 'stage', ports: { vdd: 'vdd', in: 'in', vb: 'vb', out: 'out' } }],
+      sheets: [{ name: 'stage', sheet: { ...inner, params } }],
+      equations: [],
+      checks: [],
+    } as unknown as FileSheet;
+    const lines = linesOf(file);
+    expect(search(lines).lengths).toEqual([]);
+    expect(reasons(file)).toEqual([
+      'No statement gives L_in of a, and the tool does not pick a value from the requirements yet.',
+      'Give it a value, or a statement that sets it.',
+    ]);
+  });
+});
+
+describe('the search on a sheet file', () => {
+  it('finds a length that passes, and one step shorter a requirement fails', () => {
+    const lines = linesOf(open(['L_in']));
+    const [found] = search(lines).lengths;
+    expect(found.value).toBeCloseTo(2.75e-7, 12);
+    expect(found.by).toMatchObject({ id: 'gain', at: { rangeEnd: 'V_out=lo' } });
+    const at = (L: number): string =>
+      run(
+        linesOf(
+          amplifier({
+            params: amplifier().params!.map(
+              (p) => (p.name === 'L_in' ? { ...p, value: L } : p) as FileParam,
+            ),
+          }),
+        ),
+      ).verdict!.verdict;
+    expect(at(found.value!)).toBe('feasible');
+    expect(at(found.value! - 5e-9)).toBe('non-compliant');
+  });
+
+  it('keeps what it found with the file until an input changes', () => {
+    const lines = linesOf(open(['L_in']));
+    const result = search(lines);
+    const values = { L_in: result.lengths[0].value! };
+    const kept = linesOf(open(['L_in'], { found: { for: result.for, values } }));
+    expect(kept.params).toEqual(withFindResult(lines, result).params);
+    expect(run(kept).verdict!.verdict).toBe('feasible');
+    const inputs = (l: LinedSheet, keys = [TT]): string =>
+      foundFor(l, device, keys, noOther, REFS, TT);
+    expect(foundIsCurrent(kept, inputs(kept))).toBe(true);
+    expect(foundIsCurrent(kept, inputs(kept, [TT, SS]))).toBe(false);
+    const checks = [{ ...amplifier().checks![0], rhs: 20 }];
+    const edited = linesOf(open(['L_in'], { checks, found: { for: result.for, values } }));
+    expect(foundIsCurrent(edited, inputs(edited))).toBe(false);
+    expect(search(edited).lengths[0].value).toBeGreaterThan(values.L_in);
+  });
+
+  it('finds none where a requirement fails at each length', () => {
+    const lines = linesOf(open(['L_in'], { checks: [{ ...amplifier().checks![0], rhs: 1e4 }] }));
+    expect(run(lines).verdict!.verdict).toBe('undetermined');
+    const result = search(lines);
+    expect(result.lengths[0].none).toMatchObject({ why: 'never', by: { id: 'gain' } });
+    expect(run(withFindResult(lines, result)).verdict!.verdict).toBe('undetermined');
+  });
+
+  it('moves an equation that reads the length too', () => {
+    const file = open(['L_in'], {
+      equations: [...amplifier().equations!, { name: 'area', expr: 'L_in*M1.W', unit: 'm^2' }],
+      checks: [
+        ...amplifier().checks!,
+        { id: 'long', kind: 'critical', lhs: 'L_in', op: '>=', rhs: '0.4u' },
+      ],
+    });
+    const lines = linesOf(file);
+    const result = search(lines);
+    expect(result.lengths[0]).toMatchObject({ by: { id: 'long' } });
+    expect(result.lengths[0].value).toBeCloseTo(4e-7, 12);
+    const { values } = run(withFindResult(lines, result));
+    expect(values.area).toBeCloseTo(4e-7 * values.M1__W, 20);
+  });
+
+  it.each([
+    ['otas/five-transistor-ota', 'L_ld', 'min'],
+    ['otas/five-transistor-ota', 'L_in', 'max'],
+  ] as const)('finds in %s the %s of the earlier form, from its %s', (path, name, prefer) => {
+    const { doc } = libraryEntries().find((e) => e.path === path)!;
+    const params = doc.params.map((p) => (p.name === name ? { ...p, prefer } : p));
+    const old = search({ ...doc, params });
+    const now = search(linesOf(converted(path, { ...doc, params })));
+    expect(now.lengths[0].value).toBe(old.lengths[0].value);
+    expect(now.lengths[0].by?.id).toBe(old.lengths[0].by?.id);
+  });
+
+  it('takes the lines, and says so for a whole file', () => {
+    const file = open(['L_in']) as unknown as SheetDoc;
+    const reason = runSheet(file, table).warnings[0].message;
+    for (const f of [searchLengths, findLengths, foundFor])
+      expect(() => f(file, device, [TT], noOther)).toThrow(reason);
+  });
+});

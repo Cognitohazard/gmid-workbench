@@ -31,6 +31,7 @@ import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, lineText, meantSlope, structureMessage } from './describe';
 import { structureGates, undeterminedBy, type StructureFinding } from './gate';
 import { oldFormProblems } from './oldform';
+import { setBy } from './setters';
 import { docExpressions } from './sites';
 import {
   analysesOf,
@@ -39,7 +40,6 @@ import {
   heldTreeOf,
   levelPrefix,
   movedWith,
-  setBy,
   typedVoltages,
   type RootClass,
   isTyped,

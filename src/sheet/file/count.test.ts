@@ -263,7 +263,9 @@ describe('a choice that the tool finds', () => {
     expect(open('I_tail')).toEqual({ ...RIGHT, left: ['params/I_tail/value'] });
     const picked = { ...RIGHT, choices: 1 };
     expect(open('I_tail', {}, { range: { min: 1e-6, max: 1e-4 } })).toEqual(picked);
-    for (const name of ['L_in', 'gm_id_in']) expect(open(name)).toEqual(picked);
+    expect(open('gm_id_in')).toEqual(picked);
+    // The search from the requirements finds one length, so nothing is left to pick.
+    expect(open('L_in')).toEqual(RIGHT);
   });
 
   it('needs a range only where the width of a transistor decides it', () => {
