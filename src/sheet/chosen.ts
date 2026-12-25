@@ -59,22 +59,28 @@ function failedMiss({ kind, path, name }: ItemRef, data: FailsData): Miss {
 }
 
 function standingOf(items: readonly Item[]): Standing {
-  const misses: Miss[] = [];
+  const found: { readonly place: string; readonly miss: Miss }[] = [];
   const open = new Set<string>();
   for (const i of items) {
     if (i.status === 'ok' || decidesNothing(i)) continue;
     const { kind, path, name } = i;
     const inst = path.join(PATH_SEP);
+    const place = childPath(inst, name);
     const cause = i.status === 'failed' ? i.cause : undefined;
-    if (cause?.kind === 'fails') misses.push(failedMiss(i, cause.data));
+    if (cause?.kind === 'fails') found.push({ place, miss: failedMiss(i, cause.data) });
     else if (cause?.kind === 'outside-range' && cause.data.value !== undefined) {
       const { value, unit, end, limit } = cause.data;
       const inUnit = unit === undefined ? {} : { unit };
-      misses.push({ kind: 'range', param: childPath(inst, name), value, ...inUnit, end, limit });
-    } else open.add(`${kind} ${childPath(inst, name)}`);
+      const miss: Miss = { kind: 'range', param: place, value, ...inUnit, end, limit };
+      found.push({ place, miss });
+    } else open.add(`${kind} ${place}`);
   }
-  misses.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
-  return { misses, open };
+  // Of two misses of one kind, the first by name, so the order of the entries in the sheet changes no text.
+  const before = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  found.sort(
+    (a, b) => ORDER.indexOf(a.miss.kind) - ORDER.indexOf(b.miss.kind) || before(a.place, b.place),
+  );
+  return { misses: found.map(({ miss }) => miss), open };
 }
 
 /**

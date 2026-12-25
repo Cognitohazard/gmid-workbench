@@ -63,6 +63,13 @@ describe('of two values that meet the same target', () => {
     ]);
   });
 
+  it('names the same requirement in each order of the sheet, where the value misses two', () => {
+    const checks = [limit('V(out)', '<=', 1), limit('M1.id', '>=', 2e-5)];
+    const line = (sheet: typeof checks) => others(run(loaded({ checks: sheet })));
+    expect(line(checks)).toEqual([expect.stringContaining('its limit is 20\u00a0µA')]);
+    expect(line([...checks].reverse())).toEqual(line(checks));
+  });
+
   it('does not count an advisory requirement', () => {
     const res = run(loaded({ checks: [limit('V(out)', '<=', 1, 'advisory')] }));
     expect(apart(res.values.I1, LOWER)).toBeLessThan(1e-6);
