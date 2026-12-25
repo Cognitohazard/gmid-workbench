@@ -159,17 +159,20 @@ describe('lengthsBetween', () => {
     ]);
   });
 
-  it('says nothing about a length that the tool finds, or one that nothing gives', () => {
-    const length = (value: unknown) => ({
-      params: [
-        { name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' },
-        { name: 'L_x', owner: 'choice', value, unit: 'm', range: [3e-7, 1e-6] },
-      ],
-    });
+  it('takes a length that the tool finds from the result, and none where nothing gives one', () => {
     const file = (value: unknown) =>
-      withLengths({ M1: 'L_x', M2: 'M1.L' }, length(value) as object);
+      withLengths({ M1: 'L_x', M2: 'M1.L' }, {
+        params: [
+          { name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' },
+          { name: 'L_x', owner: 'choice', value, unit: 'm', range: [3e-7, 1e-6] },
+        ],
+      } as unknown as Partial<FileSheet>);
+    const result = { blocks: [{ name: 'M1', sizing: { L: 4.74e-7 } }] };
     expect(about(file('find'))).toEqual([]);
-    expect(about(file(null))).toEqual([]);
+    expect(short(about(file('find'), undefined, undefined, result))).toEqual([
+      'L_x 474* 180..500: M1 M2',
+    ]);
+    expect(about(file(null), undefined, undefined, result)).toEqual([]);
     expect(about(withLengths({ M1: 'M2.L', M2: 'M1.L' }))).toEqual([]);
   });
 

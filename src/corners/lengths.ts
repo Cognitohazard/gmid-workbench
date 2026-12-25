@@ -32,7 +32,7 @@ export interface LengthBetween extends StoredAround {
   readonly param: string;
   /** The length [m]. */
   readonly length: number;
-  /** Whether it is typed at that place. An expression gives any other one. */
+  /** Whether it is typed at that place. An expression gives any other one, or the tool finds it. */
   readonly isTyped: boolean;
   /** Each transistor that has the length, by its path (`bias.M3`), with the conditions at which its table
    *  doesn't store it. There are none where every table of the transistor stores it. */
@@ -69,8 +69,8 @@ export function storedAround(
 
 /**
  * Every length of `doc` that a transistor's table does not store at one of the conditions `keys`, each once
- * and in the order of the circuit. A length that the tool finds is not among them. One that an expression
- * gives needs `result`, a calculation of the sheet, because its number is there.
+ * and in the order of the circuit. One that an expression gives or that the tool finds needs `result`, a
+ * calculation of the sheet, because its number is there.
  */
 export function lengthsBetween(
   doc: SheetDoc | LinedSheet,

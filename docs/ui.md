@@ -672,14 +672,14 @@ doesn't count as `to correct`, and it changes no verdict. These rules hold:
 - Two buttons type the nearest stored lengths, such as `use 180 nm` and `use 500 nm`. Where transistors
   with different tables have the length, each of these tables stores the lengths on the buttons.
 - The note stands once, at the field where the length is typed. The Sensitivity tab has it too, under the
-  row of the choice.
+  row of the choice, and so has the Viewer of a transistor of the sheet.
 - It names the transistors or the conditions where the table of only some of them lacks the length. An
   example is `300 nm is not in the table at ss · −40 °C, so its values are estimated there.` Only the
   conditions that `Check at` selects count.
-- A length from an equation has its note as soon as its number is known. No button can change it, so the
-  note names the stored lengths instead.
+- A length from an equation, or one that the tool finds, has its note as soon as its number is known. No
+  button can change it, so the note names the stored lengths instead.
 - A length that a block holds itself has its note under the row of the block, without a button.
-- A length outside the table has only its red message. A length that the tool finds has no note.
+- A length outside the table has only its red message.
 
 **Each row shows the numbers of the result beside its fields** (`filevalues.ts`). `Transistors` has W, I_D,
 V_GS and V_DS, `Nodes` has the voltages, and a requirement has its value and its margin. These rules

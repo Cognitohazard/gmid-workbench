@@ -68,12 +68,12 @@ export function setterOf(tree: SheetTree, lv: Level, quantity: string): SetterOf
 /** The place where the length of a transistor is written: a param, an equation, or by its name on the sheet
  *  (`M1.L`) the length that the sheet writes in a transistor or sets for a block. */
 export interface LengthSource extends StatedBy {
-  /** The length that is typed there. Absent where an expression gives it. */
+  /** The length that is typed there. Absent where an expression gives it or the tool finds it. */
   readonly typed?: number;
 }
 
 /** Where the length of the transistor of `lv` is written, also for one that takes the length of another
- *  transistor. Undefined for a length that the tool finds, and where the place has no value. */
+ *  transistor. Undefined where the place has no value. */
 export function lengthSource(
   tree: SheetTree,
   lv: Level,
@@ -101,10 +101,9 @@ export function lengthSource(
     const set = member && passedTo(member, name);
     if (set !== undefined && above)
       return sourceOf(set, above, { at: above, param: `${member!.name}.${name}` });
-    const p = at.params.find((q) => q.name === name);
-    return p && !engineSolved(p) && !holds(p) && !finds(p) && Number.isFinite(p.value)
-      ? { at, param: name, typed: p.value }
-      : undefined;
+    const p = at.params.find((q) => q.name === name)!;
+    if (engineSolved(p) || holds(p) || finds(p) || p.open === 'find') return { at, param: name };
+    return Number.isFinite(p.value) ? { at, param: name, typed: p.value } : undefined;
   }
 }
 

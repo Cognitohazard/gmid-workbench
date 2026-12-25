@@ -3,7 +3,7 @@
 
 import { test, expect, type Locator } from '@playwright/test';
 import { N, P, slow, table, whole } from './circuit';
-import { open, sheetTab } from './helpers';
+import { open, sheetTab, sizingFields } from './helpers';
 
 const notes = (within: Locator): Locator => within.locator('[data-file-note]');
 const SAYS = '300 nm is not in the table, so its values are estimated.';
@@ -86,6 +86,44 @@ test('a length from an equation has a note without buttons, which names the stor
   );
   await expect(notes(design)).toHaveCount(1);
   await expect(note.getByRole('button')).toHaveCount(0);
+});
+
+test('a length that the tool finds has such a note too, and none at a stored length', async ({
+  page,
+}) => {
+  const { row, type, design, field } = await open(page, whole({ gain: 17 }));
+  await expect(notes(design)).toHaveCount(0);
+  await type('L of M3', 'find');
+  await expect(field('L of M3')).toHaveValue('385 n');
+  const note = notes(row('transistors.2'));
+  await expect(note).toHaveText(
+    '385 nm is not in the table, so its values are estimated. The table has 180 nm and 500 nm.',
+  );
+  await expect(note.getByRole('button')).toHaveCount(0);
+  await expect(notes(design)).toHaveCount(1);
+  await type('L of M3', '500n');
+  await expect(notes(design)).toHaveCount(0);
+});
+
+test('a transistor that was opened from the sheet has the note of the sheet in the Viewer', async ({
+  page,
+}) => {
+  const { type, design, line } = await open(page, whole());
+  await type('L of M1', '300n');
+  await type('L of M3', '1.5*M1.L');
+  await expect(line).toContainText('Feasible at tt');
+  const fields = sizingFields(page);
+  await design.locator('[data-curves="M3"]').click();
+  await expect(notes(fields)).toHaveText(
+    '450 nm is not in the table, so its values are estimated. The table has 180 nm and 500 nm.',
+  );
+  await page
+    .locator('[data-transistor-select]')
+    .selectOption({ label: 'M1, M2 · OTA with a circuit' });
+  await expect(notes(fields)).toContainText(SAYS);
+  await notes(fields).getByRole('button', { name: 'use 500 nm' }).click();
+  await expect(fields.locator('[data-of="l"] input')).toHaveValue('500 n');
+  await expect(notes(fields)).toHaveCount(0);
 });
 
 test('the note names the condition whose table lacks the length, while it is checked', async ({

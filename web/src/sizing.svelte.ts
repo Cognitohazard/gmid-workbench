@@ -218,7 +218,7 @@ export function createSizing(o: {
   );
   /** A length between two stored ones: what is said about it, and those two. */
   const between = $derived.by(() => {
-    const around = o.of?.() ? undefined : storedAround([head], L);
+    const around = storedAround([head], L);
     return around && { text: lengthNote({ length: L }), stored: storedLengths(around) };
   });
   function commitL(el: HTMLInputElement): void {

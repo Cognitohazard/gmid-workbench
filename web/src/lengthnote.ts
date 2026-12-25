@@ -57,7 +57,8 @@ export function lengthNote(
   return `${lengthText(length)} is not in the table${of}${at}, so ${whose} are estimated${there}.`;
 }
 
-/** What a note adds about a length that an equation gives, because no button can change it. */
+/** What a note adds about a length that an equation gives or that the tool finds, because no button can
+ *  change it. */
 export function storedNote(around: StoredAround): string {
   const lengths = storedLengths(around).map(lengthText);
   return lengths.length ? ` The table has ${andList(lengths)}.` : '';

@@ -268,10 +268,25 @@
   {#if field}
     {@const message = host.rows!.messages.get(field.id)}
     {#if message?.html}<FileMessage {message} onMake={(change) => void host.make(change)} />{/if}
+    {@render lengthNote(q)}
     {#if choice && number !== undefined}
       {@render reach(choice, (q === GM_ID ? point.tried : undefined) ?? number)}
     {/if}
-  {:else if !point.isPending}<ErrorReason mark={markOf(value)} />{/if}
+  {:else}
+    {@render lengthNote(q)}
+    {#if !point.isPending}<ErrorReason mark={markOf(value)} />{/if}
+  {/if}
+{/snippet}
+
+<!-- The note of the sheet at a length that its table doesn't store. -->
+{#snippet lengthNote(q: string)}
+  {@const { host } = sheet!}
+  {@const { length } = entry!.row}
+  {@const note =
+    q === LENGTH_AXIS && typeof length !== 'string'
+      ? host.rows!.lengthNotes.get(length.id)
+      : undefined}
+  {#if note}<FileMessage message={note} isNote onMake={(change) => void host.make(change)} />{/if}
 {/snippet}
 
 <!-- The feasible range of a choice, as the Sensitivity tab of the sheet has it. -->
