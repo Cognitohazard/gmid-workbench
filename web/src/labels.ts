@@ -4,6 +4,8 @@ import {
   PROVIDE_SEP,
   formatQuantity,
   isPureNumberUnit,
+  nodeOfCapacitance,
+  nodeOfName,
   plainNumber,
   UNIT_SPACE,
   spellUnit,
@@ -13,7 +15,7 @@ import {
 } from '@gmid/mostab-core';
 
 // The label of a declared simplification has one source, beside the report's sentences that use it.
-export { SIMPLIFICATION_LABEL, simplificationLabel, simplificationPhrase } from '@gmid/mostab-core';
+export { simplificationLabel, simplificationPhrase } from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a
@@ -92,6 +94,8 @@ export function qLabel(expr: string): string {
   // reach a prototype member and render native-code junk instead of the name the author typed.
   const known = Object.hasOwn(SUBSCRIPTED, expr) ? SUBSCRIPTED[expr] : undefined;
   if (known) return known;
+  // A node has the name that the circuit gives it: V(net_1).
+  if (nodeOfName(expr) ?? nodeOfCapacitance(expr)) return escapeHtml(expr);
   const sep = expr.indexOf(PROVIDE_SEP);
   if (sep >= 0) {
     return withQualifier(qLabel(expr.slice(sep + PROVIDE_SEP.length)), expr.slice(0, sep));

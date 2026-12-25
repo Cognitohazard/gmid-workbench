@@ -1,5 +1,5 @@
 // What the comparison suites share: a library sheet with its circuit, the netlist that the app's own
-// SPICE export writes for it, and the circuit that the reader makes of an edited copy.
+// netlist export writes for it, and the circuit that the reader makes of an edited copy.
 
 import { lineText, type Line } from '../sheet/describe';
 import { REFS, sheet, wideTable } from '../sheet/library.fixtures';

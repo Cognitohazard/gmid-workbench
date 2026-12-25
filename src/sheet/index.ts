@@ -165,6 +165,7 @@ export * from './sensitivity';
 export * from './properties';
 export * from './examples';
 export * from './spice';
+export { SIMULATORS, spiceNumber, type Simulator } from './simulators';
 export * from './axisreads';
 export * as sheetFile from './file';
 

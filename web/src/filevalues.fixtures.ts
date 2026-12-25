@@ -8,6 +8,7 @@ import {
   sheetFile,
   typedOutside,
   type ConditionKey,
+  type DeviceTable,
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
@@ -17,11 +18,10 @@ import { htmlPlain } from './labels';
 
 type FileSheet = sheetFile.FileSheet;
 
-const table = generateDemoDevice({
+export const table = generateDemoDevice({
   vds: { min: 0, max: 1.5, step: 0.05 },
   vsb: { min: 0, max: 0.9, step: 0.05 },
 });
-const [device] = groupDevices([table]);
 const tt: ConditionKey = { corner: 'tt', temp: 27 };
 
 export const wired = (name: string, type: 'n' | 'p', nodes: string) => {
@@ -68,10 +68,11 @@ export function opened(file: FileSheet, outside?: readonly TypedOutside[]) {
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, outside }) };
 }
 /** A file after the calculation on a table: its rows, and what stands in them. */
-export function shown(file: FileSheet, on = device) {
+export function shown(file: FileSheet, on: DeviceTable = table) {
+  const [device] = groupDevices([on]);
   const { lines } = opened(file).counted;
   const options = { operatingPoint: true };
-  const runs = runConditions(lines, on, [tt], () => on, undefined, undefined, options);
+  const runs = runConditions(lines, device, [tt], () => device, undefined, undefined, options);
   const result = runs[0].result!;
   const { counted, rows } = opened(file, typedOutside(lines, result));
   const values = fileValues({

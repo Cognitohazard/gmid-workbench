@@ -27,6 +27,7 @@ Core (run from the repository root):
 - `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it. It also writes `dist/draw.mjs`, the command that draws a netlist (`scripts/build-draw.mjs`).
 - `npm run lint` — ESLint on `src/`, `cli/`, `drawing/src/`, `web/src/` and `web/e2e/`
 - `npm run format:check` — Prettier check. `npm run format` fixes the format.
+- `npm run structure` — refuses an import from a higher layer, a new circle of imports, and code that nothing uses
 
 Web (run from `web/`):
 
@@ -52,7 +53,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `expr/` — a small expression engine on top of jsep. `derive/` — derived quantities, calculated with `expr/`
 - `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
 - `device/` — sizing from any two given quantities, mismatch (Pelgrom), and thermal and integrated noise
-- `netlist/` — reads a SPICE netlist as circuits, opens one circuit as a flat list of parts, nodes and sizes, and compares it with the circuit of a sheet
+- `netlist/` — reads a SPICE netlist as circuits, opens one circuit as a flat list of parts, nodes and sizes, and compares it with the circuit of a sheet. It also reads how a process writes its transistors, from the header of a table or from pasted lines
 - `smallsignal/` — the small-signal circuit of a calculated sheet, and its solution at one frequency
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
@@ -100,8 +101,8 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - Each verdict is one of four, and each verdict has its own label:
     - Feasible means that the engine found a design and that each critical requirement is satisfied at every point that is checked.
     - Non-compliant means that a critical requirement fails at a point, whatever is still unknown. It also means that the engine proved that the sized design has no operating point at a corner.
-    - Infeasible means that the engine proved that no design exists.
-    - Undetermined means that a point has no answer, and that the engine did not prove that no design exists. The result gives the reason.
+    - Infeasible means that the engine proved that no design exists. This includes a circuit that has no operating point at the design point. It also includes a contradiction, for example a required current that needs more tail current than the typed range allows.
+    - Undetermined means that a point has no answer, and that the engine did not prove that no design exists. The result names the node or the line. Where a line has a mistake, or where the currents at a node do not balance, the values are not those of a design. The verdict is then undetermined even when a critical requirement fails.
   - The points that are checked are the design point, each end of the operating range, and each condition that the designer selects. The verdict of a sheet follows the worst of them.
   - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Each point has its own verdict, which is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that point.
   - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
@@ -127,6 +128,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   Do not add a mechanism that a designer does not recognize.
 
 - **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns, because Svelte then does no work when the chart draws or the cursor moves, which happens up to 60 times a second.
+- **A file imports only from its own layer and from the layers below it.** `scripts/layers.mjs` lists the layers and the cases that stay allowed.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
 - **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result says so. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
 - **Withhold what is not determined.** Sometimes a sheet has a structural problem. The engine then evaluates and shows everything that the problem does not touch. It withholds everything that depends on the problem, and it never shows a stored or default value in its place. The verdict is undetermined, and the result names the problem and its fix. The app and a script get the same result.
@@ -141,7 +143,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
 - **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads non-compliant or infeasible on silicon, that is a valid result. It is not a defect to tune away.
 - **CI finds defects in the engine, not in sheets.** The golden tests pin exact expected numbers. They run on the synthetic device and check the arithmetic of the engine. The project measures if a library sheet is feasible on silicon, but CI does not enforce it.
-- **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also says that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
+- **A typed range for a value that the engine finds holds the values that the designer accepts.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root and the end of the range that it misses. The verdict is infeasible where the known currents alone go past that end by KCL. It is undetermined where the value needs a search or a table. At another condition, the sizes stay and the range says nothing.
 
 ## Writing for a reader with no context
 

@@ -62,6 +62,9 @@ export function fieldText(v: number, unit?: string, display?: string): string {
   return full;
 }
 
+/** The unit beside a field. A text such as `2.6 mm` has its unit already. */
+export const unitBeside = (text: string, unit: string): string => (text.endsWith(unit) ? '' : unit);
+
 /** The reason shown under each field marked invalid. */
 const reasons = new WeakMap<HTMLInputElement, HTMLElement>();
 let reasonSeq = 0;
@@ -151,9 +154,6 @@ export function commitEng(
     );
   }
 }
-
-/** A check's relative margin as a signed percentage: the core's one form (marginText). */
-export const pct = marginText;
 
 /** The scales on which a difference is a number of its own, because a percentage of them says nothing. */
 const OWN_DIFFERENCE: ReadonlySet<string> = new Set(['dB', 'deg']);

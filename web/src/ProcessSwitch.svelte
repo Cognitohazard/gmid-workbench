@@ -14,6 +14,7 @@
     POLARITY_WORD,
     polarityOf,
     refusal,
+    slotCount,
     slotName,
     spanText,
     stayText,
@@ -149,7 +150,6 @@
     };
     return [span('l', 'L', 'm'), span('vds', 'vds', 'V')].filter(Boolean).join(' · ');
   }
-  const blocks = (n: number): string => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 </script>
 
 <svelte:window onkeydown={onWindowKey} onpointerdown={onWindowDown} />
@@ -210,10 +210,10 @@
                       ? `the only ${word} in ${plan.to.label}`
                       : r.candidates.length
                         ? `${r.candidates.length} in ${plan.to.label}`
-                        : `${plan.to.label} holds none, so ${r.active ? 'it cannot move' : 'its blocks are left unbound'}`}{r.active
-                      ? ' · the active device, which blocks without their own device follow'
+                        : `${plan.to.label} has no ${word}`}{r.active
+                      ? ' · the active device, for everything without its own device'
                       : ''}{r.slots.length
-                      ? ` · ${blocks(r.slots.length)}: ${r.slots.map(slotName).join(', ')}`
+                      ? ` · ${slotCount(r.slots)}${r.pick ? '' : ' without a table'}: ${r.slots.map(slotName).join(', ')}`
                       : ''}</span
                   >
                 </div>
@@ -289,8 +289,8 @@
                   in {o.sheet} ({o.device}: {spanText(o)}){/each}. They are kept, and what reads
                 them is withheld.
               {:else}
-                <span class="g ok">✓</span> no length or bias voltage typed as a param lies outside the
-                chosen tables; a value read through an expression is checked when the sheet runs
+                <span class="g ok">✓</span> Typed lengths and bias voltages fit {plan.to.label}'s
+                tables.
               {/if}
             </td>
           </tr>

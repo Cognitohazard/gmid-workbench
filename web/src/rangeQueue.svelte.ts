@@ -31,6 +31,8 @@ export interface RangeQueue<R> {
   range(name: string): R | undefined;
   /** Whether a range is being calculated. */
   readonly finding: boolean;
+  /** Whether the range of this value is asked for and not there yet. */
+  isAsked(name: string): boolean;
   /** Calculate the ranges of these values, before any that still waits. */
   find(names: readonly string[]): void;
   /** Stop, and keep the ranges that are there. */
@@ -81,6 +83,7 @@ export function rangeQueue<K extends RangeJob>(o: RangeQueueOpts<K>): RangeQueue
     get finding() {
       return waiting.length > 0;
     },
+    isAsked: (name) => waiting.includes(name),
     find: (names) => {
       if (!question) return;
       o.answered(o.kind);

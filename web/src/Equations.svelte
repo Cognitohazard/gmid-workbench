@@ -15,6 +15,7 @@
     type FieldView,
     type FileRows,
   } from './filerows';
+  import type { ListOf } from './filevalues';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type NumberFor, type ValueFor } from './sheetnames';
@@ -27,6 +28,7 @@
     below,
     valueFor,
     numberFor,
+    listOf,
     onChange,
   }: {
     file: sheetFile.FileSheet;
@@ -39,6 +41,7 @@
     below: Snippet<[string]>;
     valueFor: ValueFor;
     numberFor: NumberFor;
+    listOf: ListOf;
     /** Makes a change, or gives the reason why it is refused. */
     onChange: (change: sheetFile.Change) => string | undefined;
   } = $props();
@@ -105,14 +108,14 @@
           onAccepted={(line) => goOn(line, !equation)}
         />
       {:else if equation}
-        <button
-          type="button"
-          class="equation"
-          data-field={row.id}
-          title="change {row.name}"
-          onclick={() => (open = row.key)}
-          ><span class="name">{@html qLabel(row.name)}</span> =
-          <Equation expr={sheetFile.withJoinedNames(equation.expr)} title="" /></button
+        <!-- A press anywhere on the equation opens its text. The keyboard has the name for it. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <span class="equation typed" title="change {row.name}" onclick={() => (open = row.key)}
+          ><button type="button" class="name" data-field={row.id} aria-label="change {row.name}"
+            >{@html qLabel(row.name)}</button
+          >
+          =
+          <Equation expr={sheetFile.withJoinedNames(equation.expr)} title="" {listOf} /></span
         >
       {:else}
         <span class="equation"
@@ -185,18 +188,17 @@
     align-items: center;
     gap: var(--s-2);
     min-width: 0;
-    padding: 0;
-    font: inherit;
-    text-align: left;
-    color: inherit;
-    background: none;
-    border: 0;
   }
-  button.equation {
+  .typed,
+  .typed .name {
     cursor: text;
   }
   .name {
+    padding: 0;
+    font: inherit;
     color: var(--accent);
+    background: none;
+    border: 0;
   }
   /* An empty line is open, so its edge is dashed, as that of an empty field. */
   .empty {

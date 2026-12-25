@@ -9,6 +9,7 @@ import {
   loadDemo,
   openNoise,
   pickQuantity,
+  pointOnCurve,
   selectTable,
   setBias,
   sizingFields,
@@ -339,32 +340,6 @@ test('length: a table that does not reach the typed length is read at its shorte
   await expect(said(page, 'L')).toHaveCount(0);
 });
 
-/** The middle of the accent curve in a column of a chart, in CSS px from its top. `dx` is the distance
- *  of the column from the point. */
-async function curveBeside(chart: Locator, at: { x: number; y: number }, dx: number) {
-  return chart.evaluate(
-    (el, [x, y]) => {
-      const canvas = el.querySelector('canvas')!;
-      const dpr = devicePixelRatio;
-      const probe = document.createElement('canvas').getContext('2d')!;
-      probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent');
-      probe.fillRect(0, 0, 1, 1);
-      const accent = probe.getImageData(0, 0, 1, 1).data;
-      const top = Math.round((y - 30) * dpr);
-      const column = canvas
-        .getContext('2d')!
-        .getImageData(Math.round(x * dpr), top, 1, Math.round(60 * dpr)).data;
-      const rows: number[] = [];
-      for (let i = 0; i < column.length / 4; i++) {
-        const off = [0, 1, 2].map((c) => Math.abs(column[4 * i + c] - accent[c]));
-        if (column[4 * i + 3] > 200 && Math.max(...off) < 60) rows.push(i);
-      }
-      return rows.length ? (top + rows.reduce((a, b) => a + b, 0) / rows.length + 0.5) / dpr : null;
-    },
-    [at.x + dx, at.y],
-  );
-}
-
 for (const [name, length] of [
   ['that the table has', '500n'],
   ['between two that the table has', '300n'],
@@ -382,20 +357,7 @@ for (const [name, length] of [
     await expect(charts).toHaveCount(5);
     const labels: string[] = [];
     for (let i = 0; i < 5; i++) {
-      const chart = charts.nth(i);
-      await chart.scrollIntoViewIfNeeded();
-      await expect(chart).toHaveAttribute('data-point', /"x"/);
-      const at = JSON.parse((await chart.getAttribute('data-point'))!) as {
-        x: number;
-        y: number;
-        label: string;
-      };
-      labels.push(at.label);
-      // The curve on the two sides of the circle, 9 px away, passes through its middle.
-      const [left, right] = [await curveBeside(chart, at, -9), await curveBeside(chart, at, 9)];
-      expect(left, `chart ${i}: a curve left of the point`).not.toBeNull();
-      expect(right, `chart ${i}: a curve right of the point`).not.toBeNull();
-      expect(Math.abs((left! + right!) / 2 - at.y), `chart ${i}`).toBeLessThanOrEqual(2);
+      labels.push((await pointOnCurve(charts.nth(i), `chart ${i}`)).label);
     }
     // Each label is the value that the fields show, to the digits that a chart has room for.
     const shown = async (l: Locator) => parseFloat(await l.locator('input').inputValue());

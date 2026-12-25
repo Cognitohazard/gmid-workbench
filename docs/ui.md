@@ -19,7 +19,7 @@ for each loaded [condition](terms.md#condition) of the selected device, for exam
 loaded tables. The third row holds the tabs of the views.
 
 The app has three views. The Viewer sizes one transistor from any two quantities that you give, and it
-shows the charts of its table beside the fields. The Sheets view shows one sheet. A sheet is a design that the
+shows the charts of its table beside the fields. It can also show a transistor of an open sheet. The Sheets view shows one sheet. A sheet is a design that the
 designer writes as equations and choices, and the engine evaluates it from the tables. The Picker
 searches the library of sheets for a circuit that meets your specification.
 
@@ -191,7 +191,10 @@ with its meaning, in the same pull request.
 5. **A dotted edge and the ≈ sign mark an approximation.** The values of a simplified circuit have a
    dotted edge in the `--sim` colour, and they are italic and marked ≈. A line that states a lesser
    form of a definition starts with ≈, for example the noise line `≈ estimated, γ = 1.0`
-   (`approx.ts`). A dotted underline under a word is a different mark. It means that a click on the
+   (`approx.ts`). So does the value of a [node capacitance](#the-design-tab-of-a-sheet-with-a-circuit)
+   that reads a lesser form, and the value of an equation that reads that capacitance. Such a value has
+   its mark wherever it shows, for example in its equation, in a requirement on it and in the line under
+   the title. A dotted underline under a word is a different mark. It means that a click on the
    word explains it. This serves motivations 1 and 2.
 
 6. **Each glyph has one meaning.** ✓ marks a feasible sheet or a compliant point, ✗ a
@@ -281,6 +284,8 @@ hold:
 - The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
   brackets where the form needs them. For example, `(-a)^2` shows as (−a)², and `-a^2` shows as −a².
 - A name has the same symbol in an equation and in a label, because both come from `qLabel`.
+- The voltage and the capacitance of a node show as typed, for example `V(mir)` and `C(mir)`. A C with
+  a subscript is the symbol of a value named `C_mir`.
 - A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
 - Text that is no expression shows as typed, in code font.
 - The tooltip gives the equation as typed, and a copy of the selection writes it as typed.
@@ -355,7 +360,7 @@ applies decides:
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
 | Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
 
-The badge, the first word of the line, the header of the SPICE export and the header of the
+The badge, the first word of the line, the header of the netlist export and the header of the
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
 corner, so its header says that it fails.
 
@@ -601,8 +606,12 @@ these groups:
   input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
-A name opens the form with the connections of its part, and the cursor returns to the name when the form
-closes. Undo takes back each change of the sheet.
+The name of a transistor opens [its curves in the Viewer](#a-transistor-of-a-sheet-in-the-viewer). The
+`⋯` beside it opens the form with its name, its connections and its table. The two are apart, because
+you look at curves often and change a connection rarely. The name of a node, a component or a value from
+outside opens its form. The cursor returns to the button when the form closes. Where a transistor has a
+connection or a table left to set, the line under the title leads to its form. Undo takes back each
+change of the sheet.
 
 A field has one of three states, and one function decides it for every group (`stateOf` in
 `filerows.ts`):
@@ -654,6 +663,34 @@ hold:
   there`.
 - A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
   Sensitivity tab and the Sweep tab say `gm/ID of M1`.
+
+**The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
+(`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:
+
+- The focus opens the list, and so does the pointer after 150 ms on the name. So the list stays closed
+  while the pointer only crosses the name. It closes when they leave. A click or a tap keeps it open
+  until the next press elsewhere, a second press on the name, or Escape. A click on the rest of the
+  equation opens the text of the equation.
+- The first line has the total, with the words `other nodes at AC ground`. Below it, each transistor on
+  the node has its name, its terminals there, its sum and its value, for example `M3`, `gate, drain`,
+  C<sub>gg</sub> + C<sub>dd</sub> − C<sub>gd</sub> − C<sub>dg</sub> and `29.70 fF`. A drawn capacitor has
+  only its name and its value. The largest part stands first.
+- Where a table lacks a column, the sum shows the form that the tool uses instead. ≈ stands before the
+  value of that part and before the total. The last line gives the reason, for example `≈ The table has
+  no Cdg. Cgd stands in its place.`
+- ≈ also stands before the value of an equation that reads such a capacitance, so you see it before you
+  open the list. A requirement on that equation, or on the capacitance itself, has the mark too. A value
+  that only follows from the equation has none.
+- The warning about the missing column stands with the notes under `Details`, because the mark tells it at
+  its place. It stays at the top of the Design tab where a capacitance has no marked value, for example
+  where only the width of a transistor reads it.
+- A capacitance without a number has no underline and no list. The value of its equation is a hatch, and
+  the reason names the part or the column.
+- A part below 1 fF still reads in femtofarads, for example `0.6102 fF`, because the formatter has no
+  smaller prefix.
+
+The list takes its columns as data (`sumlist.ts`), so another list of what makes up a number uses the same
+component.
 
 **The line under the title always says what stops the numbers.** It gives the first of these that the sheet
 has, and each name leads to its field or its row:
@@ -859,7 +896,7 @@ search while its stored length belongs to its inputs.
   (`.waiting`). The verdict reads `not calculated`.
 - The sentence under the head row says what is being found, and at which length the numbers are.
 - The length stands in a dashed box, with `finding · 6 tried · stop` under it.
-- The SPICE export and Copy results refuse, and give that reason.
+- The netlist export and Copy results refuse, and give that reason.
 - `stop`, `find again` and `why` are one button whose word changes, so the keyboard focus stays on it.
 - The found length and the verdict come first. The limit on the other side follows, and that part of
   the bar is hatched until then.
@@ -1092,7 +1129,7 @@ there. Type another quantity.`
 A note about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
 
 Where the sized width is at least 1.5 table widths, a line gives it as copies in parallel, in the
-layout that the SPICE export writes for a transistor that no other one has to match: m copies of
+layout that the netlist export writes for a transistor that no other one has to match: m copies of
 W/m, so the total is the sized width (`widthCopies`). A width is never split into copies below the
 smallest width of the table. The line also shows how far each copy is from the table width, because
 the table describes a device at that width.
@@ -1110,6 +1147,54 @@ than V_GS, they are held at the V_GS of the transistor. With no size, a V_GS fie
 Above the row of the fields and the charts is a row with the device selector, the source details and
 the Charts menu (`.viewbar` in `App.svelte`). The menu holds what is common to all charts, which is the
 axis that they run along (`Sweep`), the tabs and the panels.
+
+### A transistor of a sheet in the Viewer
+
+The Viewer shows any transistor of an open sheet that has its circuit (`sheetviewer.svelte.ts`). A click
+on its name in the Design tab opens it, and the list `Transistor` above the charts names the others. With
+`none`, the Viewer shows the device that the header selects. Transistors with the same length and nearly
+the same gm/ID, such as a pair, are one entry, for example `M1, M2 · 5T OTA`. Its voltages are those of
+the first transistor.
+
+**The numbers are those of the sheet.** The table, its condition, V_DS and V_SB come from the result of
+the sheet, and the charts are held there. The point then lies on the curve, because both are one read of
+the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
+name of the table stands beside the list, with its one condition, and with its finger width where the
+device has several. The device that the header selects stays as it is, because a change of it would change
+the sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
+`SheetPanel.svelte`), so you see what a change does to the requirements.
+
+**Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
+names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
+fields are those of the sheet, so they take the same expressions and give the same messages. A text with a
+mistake stays in its field, in red. An equation such as `M3.gm_id` takes the field away, because the value
+is then no choice.
+
+**The feasible range of each choice stands under its field, as in the Sensitivity tab.** A click on the
+hatched bar starts the search, and the two places share the result. On the charts, a wide band in the
+accent colour covers the part of the curve that is feasible for gm/ID. An upright mark through the point
+covers the values that the chart gives over the feasible lengths, at the present gm/ID. It is in ink,
+because the accent colour belongs to the present length. A key below the charts names the two marks while
+they show.
+
+**You can move the point along its curve.** gm/ID moves in steps of 0.1 S/A, and the numbers in the
+fields follow. The sheet is calculated when you release the point, so its line and its numbers change
+then. The arrow keys move the point by 0.1 S/A, and with Shift by 1 S/A. Escape puts it back. A click on
+another curve gives the transistor that length. The pointer is a hand on such a curve, and the line under
+the chart says what the click does. Each move is one change of the sheet, and `undo` above the charts takes
+it back. Where the change before is the import of the sheet, this `undo` is off, because it would close the
+sheet.
+
+A transistor without a size has its fields, and its charts have no point. A note says which voltages the
+charts are held at. A transistor without a table has no charts. Its page then leads to `Load tables` and to
+its form in the sheet.
+
+The cursor of the keyboard goes with the view. From the name it goes to the list `Transistor`, and `back to
+sheet` brings it to the name again. On the canvas, `back to sheet` opens the row of the transistor under the
+drawing. Beside the voltages there are no rows, so the switch goes to `Rows`.
+
+On a phone the line of the sheet stands between the list and the links, and the fields come before the
+charts.
 
 ### Viewer charts
 
@@ -1129,6 +1214,9 @@ quantity opens the list of quantities. A click on the unit changes the scale, an
 `log`. The unit of the X axis does the same. The menu `•••` holds the title of the chart with the slice
 that it is read at, the X axis, the family, the tables to overlay, the exports, the table view and the
 removal of the chart.
+
+**What the pointer reads lies over the place below the chart** (`.read` in `Panel.svelte`). It takes no
+room of its own, so the curves hold still while you aim at one.
 
 A family is the set of curves that one swept axis gives, for example one curve for each channel
 length. A family that is not the length has its own buttons on its chart. Its curves have four places,
@@ -1384,7 +1472,8 @@ the row leads to the equation or the field that gives the result.
 
 **A click on a name puts it into the line that has the cursor.** This holds for the name of a
 transistor, a node and a component. After a transistor and its dot, the list opens with the quantities.
-Without a cursor in a line, a click on the name opens the form of that part.
+Without a cursor in a line, a click on the name of a transistor opens its curves, and a click on one of
+the others opens the form of that part.
 
 In the list, each name has its value in the design at the right. Without a value, the place is hatched.
 The list offers `headroom` only on a requirement line. These messages occur only in a line of a sheet:
@@ -1601,7 +1690,7 @@ reports:
 - `warn` reports a problem in the sheet for you to fix, for example a reference that does not
   resolve or a finding about the wiring.
 - `err` reports an action that failed, that the app refused, or that cannot be undone. Examples are
-  a failed import, a refused SPICE export and the confirmation before you delete everything. A run,
+  a failed import, a refused netlist export and the confirmation before you delete everything. A run,
   a sweep, a map or a readout that stops on an error in the app is such an action. Its banner comes
   before the warnings of the sheet, and goes when a calculation of that kind gives an answer.
 
@@ -1609,13 +1698,18 @@ A switch to a different process moves each device to a device of the same polari
 (`processswitch.ts`). The match uses the polarity, because device names differ between processes.
 If the new process has one candidate, the switch takes it. If it has several, a popover asks you to
 pick one, and it can remember the pick for that ordered pair of processes. The popover also lists
-each typed value that lies outside the new tables. With no candidate, a block moves to the device of
-the same name in the new process. That device is not loaded, so the sheet reads undetermined and
-names the block. If the new process has no candidate for the active device, the popover disables
-the switch and gives the reason. A block bound to one table moves with the device of that table,
-because the engine reads the device at the condition of each run. A block bound to a device of a
-third process stays. Where both processes are declared, its sheet warns that the design mixes
-processes.
+each typed value that lies outside the new tables. With no candidate, a transistor or a block moves to
+the device of the same name in the new process. That device is not loaded, so the sheet reads
+undetermined and names the transistor or the block. If the new process has no candidate for the active
+device, the popover disables the switch and gives the reason. A block bound to one table moves with the
+device of that table, because the engine reads the device at the condition of each run. A block bound to
+a device of a third process stays. Where both processes are declared, its sheet warns that the design
+mixes processes.
+
+A sheet file holds a copy of the sheet of each block, so the switch also moves the transistors inside its
+blocks (`parts.ts`). It names the new device in the entry of the block that the designer placed, also for
+a transistor of a block further in. So each copy stays the version that the designer took, and Switch back
+leaves the file exactly as it was.
 
 The switch also moves each condition that the bench reads to the same condition of the new device.
 These are the condition of the active table and each condition of the corner selection. A
@@ -1896,8 +1990,8 @@ These things go with the new sheet until the page loads again:
   the netlist draws, such as `! Fingers differ from the netlist: nch`. [The sheet format](sheet-format.md#the-finger-width)
   says how near the two finger widths have to be. The numbers of the sheet are then not those of the
   netlist. A click opens both widths and what to do. The line goes when a table for such fingers is
-  loaded. Without this line, the finger width of the tables is taken into the sheet as a value, and it
-  stands under `Other values`.
+  loaded. On the canvas it stands above the drawing. Without this line, the finger width of the tables
+  is taken into the sheet as a value, and it stands under `Other values`.
 - Details lists the lines that were not read under `Not read`. What the reader says about the other lines
   follows under the name of the file, and the label of the tab counts both. These notes never open the
   screen of the import, because no answer to them is needed.
@@ -1906,24 +2000,68 @@ These things go with the new sheet until the page loads again:
 
 ### Export, empty screens, import and settings
 
-Copy results and the SPICE export share one Export menu in the head row of the sheet panel
+Copy results and the netlist export share one Export menu in the head row of the sheet panel
 (`[data-export-menu]`), because both take the result out of the app. Below a panel width of 64 rem,
 the menu is labelled More.
 
-The SPICE export writes the design at its design point, also where a corner fails or has no answer. It
+The netlist export writes the design at its design point, also where a corner fails or has no answer. It
 refuses a design that is infeasible, undetermined or withheld at that point. It then quotes the
 reason as the sheet panel shows it (`SpiceExport.svelte`). For a value to correct, that is the name of
 the field and its message. The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
 
+The entry in the menu is `Netlist…`, and the title of the window is `Netlist` with the name of the sheet.
+The first row of the window has the three simulators, ngspice, HSPICE and Spectre. The app keeps the last
+choice, and the first one is ngspice.
+
+Each process of the design has a row under it, with the process name of its tables. A table that names no
+process has a row of its own, with the name of the device (`ProcessLinesRow.svelte`). The row has one of
+three forms:
+
+- **Lines are missing.** A field asks for lines of a netlist that runs, and its edge is dashed. Its
+  placeholder is an example in the language of the simulator. Under the field stands what is missing, as in
+  `3 left to set: nfet_lv · pfet_lv · models`.
+- **The lines are complete.** One line says what they give, as in `nfet_lv is nmos_lv_ckt`, and
+  `models from top.scs, tt`. The full path is in the netlist. `edit` opens the field again.
+- **Nothing is asked.** The headers of the tables have the lines, and the row ends with
+  `from the tables`. For sky130 and gf180mcu in ngspice there is no row, because the app has their models.
+
+The field takes three lines or a whole netlist. The app uses the first line of each transistor model and
+each line that loads models. It folds the field after a paste, or when the focus leaves it, and never while
+you type. After a paste the focus goes to `edit`, and a screen reader hears the line.
+
+One table and one model of a channel type match by themselves, and so do a table and a model with one name.
+In every other case a dashed field asks `which model?`, because a guess could put the wrong transistor in
+the netlist. A line with a mistake makes the field red, with the line and the reason under it, as in
+`Line 2: M9 has no length l.` A word of another simulator makes it red too. The line under it then says
+`.lib is HSPICE or ngspice`, and `use HSPICE` takes the text there.
+
+The models line belongs to the corner that it names, because you can paste the lines of a `tt` netlist while
+the design is at `ss`. A line names a corner by its section, as in `tt` or `mos_tt`. If it has no section,
+it does so by a word in the file name or in the last folder. The app compares them with the corners of the
+loaded tables of the device, and with `tt`, `ff`, `ss`, `sf` and `fs`. Lines that name none of these belong
+to the corner that you pasted them at. The row and the header of the netlist then say that they are used as
+given, because the app cannot tell which models they load.
+
+For another corner, the app puts the name of that corner in its place. The row then says
+`models from top.scs, ss`, and the header of the netlist says that `ss` stands in the place of `tt`. If the
+line does not have the name as a word of its own, the models are left to set at the other corner.
+
+Each simulator has its own lines, because a Spectre line does not tell how HSPICE calls the transistor. Copy
+and Download work with lines missing, and the header of the netlist says that no models are loaded. The
+browser keeps the lines (`processlines.svelte.ts`). They are in no sheet, no shared project file and no saved
+block, because they hold a path of your computer and names of your process.
+
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
-`src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
+`src/sheet/spice.ts`). A node whose name is a word of Spectre, such as `save`, is `save_2` in a Spectre
+netlist, and the header gives both names. The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
 place of a source, because a source there would fight the circuit. The file holds ASCII only, except in a
-line that a table gives to load its models. Each comment wraps at 80 columns, because a simulator reads
+line that loads models. Each comment wraps at 80 columns, because a simulator reads
 the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
-the sheet, with the extension `.sp`.
+the sheet, with the extension `.scs` for Spectre and `.sp` for the other two. The netlist takes the height
+that the rows leave, and it scrolls by itself.
 
 `Empty sheet` in the menu of the sheets starts a sheet with a circuit from nothing. You add its
 transistors and components one by one.
@@ -1956,7 +2094,8 @@ refused.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
-The kept designs of a sheet stand under that sheet.
+The kept designs of a sheet stand under that sheet. The lines that you pasted for the netlist export
+are there under `Lines of your process`.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
 (`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.

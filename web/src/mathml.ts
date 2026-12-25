@@ -4,6 +4,15 @@
 import { parse, plainNumber, type ExprNode } from '@gmid/mostab-core';
 import { escapeHtml, qLabel } from './labels';
 
+/** How an expression is drawn. */
+interface Form {
+  /** How many levels of nested roots and argument lists stand one part below the other, which makes a
+   *  long equation narrower. */
+  readonly stack: number;
+  /** Whether a name opens the list of what adds up to it. It is then a button. */
+  readonly opens?: (name: string) => boolean;
+}
+
 // How tightly each form binds in the drawing. A part that binds less than its place needs gets
 // brackets. A fraction needs none, because its bar groups it, except under a power.
 const COND = 0;
@@ -87,8 +96,10 @@ const lines = (rows: readonly string[]): string =>
   `<mtable>${rows.map((r) => `<mtr><mtd>${r}</mtd></mtr>`).join('')}</mtable>`;
 
 /** A name as qLabel typesets it, with its subscripts as MathML. */
-function symbol(name: string): string {
+function symbol(name: string, { opens }: Form): string {
   if (name === 'pi') return word('π');
+  if (opens?.(name))
+    return `<mtext><button type="button" class="opens" data-list-of="${escapeHtml(name)}" aria-expanded="false">${qLabel(name)}</button></mtext>`;
   const parts = [...qLabel(name).matchAll(/([^<·/()]+)(?:<sub>([^<]*)<\/sub>)?|[·/()]/g)];
   return row(
     parts
@@ -120,12 +131,9 @@ const FUNCTIONS: Readonly<Record<string, string>> = {
   atan: word('arctan'),
 };
 
-/**
- * Draws one tree. `stack` is how many levels of nested roots and argument lists stand one part
- * below the other, which makes a long equation narrower.
- */
-function draw(n: ExprNode, stack: number): string {
-  const at = (part: ExprNode, needs: number): string => place(part, needs, true, stack);
+/** Draws one tree. */
+function draw(n: ExprNode, form: Form): string {
+  const at = (part: ExprNode, needs: number): string => place(part, needs, true, form);
 
   switch (n.type) {
     case 'Literal':
@@ -133,31 +141,31 @@ function draw(n: ExprNode, stack: number): string {
       // Rounded, because `20u` reaches the tree as 0.000019999999999999998.
       return `<mn>${plainNumber(n.value, 12)}</mn>`;
     case 'Identifier':
-      return symbol(n.name);
+      return symbol(n.name, form);
     case 'UnaryExpression': {
       const sign = { '-': '−', '+': '+', not: 'not' }[n.operator];
       if (!sign) break;
       if (sign === 'not') return row(`<mtext>not&nbsp;</mtext>${at(n.argument, NOT)}`);
-      return row(`<mo form="prefix">${sign}</mo>${place(n.argument, PRODUCT, false, stack)}`);
+      return row(`<mo form="prefix">${sign}</mo>${place(n.argument, PRODUCT, false, form)}`);
     }
     case 'ConditionalExpression':
       return row(
-        `<mo stretchy="true">{</mo><mtable class="cases"><mtr><mtd>${draw(n.consequent, stack)}</mtd>` +
-          `<mtd><mtext>if&nbsp;</mtext>${draw(n.test, stack)}</mtd></mtr>` +
-          `<mtr><mtd>${draw(n.alternate, stack)}</mtd><mtd><mtext>otherwise</mtext></mtd></mtr></mtable>`,
+        `<mo stretchy="true">{</mo><mtable class="cases"><mtr><mtd>${draw(n.consequent, form)}</mtd>` +
+          `<mtd><mtext>if&nbsp;</mtext>${draw(n.test, form)}</mtd></mtr>` +
+          `<mtr><mtd>${draw(n.alternate, form)}</mtd><mtd><mtext>otherwise</mtext></mtd></mtr></mtable>`,
       );
     case 'CallExpression':
-      return drawCall(n, stack);
+      return drawCall(n, form);
     case 'BinaryExpression': {
       const { operator: op, left, right } = n;
-      if (op === '+' || op === '-') return row(sumParts(n, stack).join(''));
+      if (op === '+' || op === '-') return row(sumParts(n, form).join(''));
       if (op === '*') {
         const parts = factors(n);
         const grouped = parts.map((f, i) => inBrackets(f, PRODUCT, i === 0));
         return row(
           parts
             .map((f, i) => {
-              const drawn = place(f, PRODUCT, i === 0, stack);
+              const drawn = place(f, PRODUCT, i === 0, form);
               if (i === 0) return drawn;
               const apart = grouped[i - 1] || grouped[i] || isNumber(parts[i - 1]);
               const dot = !apart || needsDot(parts[i - 1], f);
@@ -166,14 +174,14 @@ function draw(n: ExprNode, stack: number): string {
             .join(''),
         );
       }
-      if (op === '/') return `<mfrac>${row(draw(left, stack))}${row(draw(right, stack))}</mfrac>`;
+      if (op === '/') return `<mfrac>${row(draw(left, form))}${row(draw(right, form))}</mfrac>`;
       if (op === '^') {
         const plain =
           (left.type === 'Identifier' && !isCompound(left)) ||
           (left.type === 'Literal' && !/e/.test(String(left.value))) ||
           ['sqrt', 'abs'].includes(callee(left));
-        const base = draw(left, stack);
-        return `<msup>${plain ? row(base) : brackets(base)}${row(draw(right, stack))}</msup>`;
+        const base = draw(left, form);
+        return `<msup>${plain ? row(base) : brackets(base)}${row(draw(right, form))}</msup>`;
       }
       if (op in COMPARISONS) return row(at(left, PAR) + operator(COMPARISONS[op]) + at(right, PAR));
       if (op === 'and' || op === 'or') {
@@ -186,63 +194,64 @@ function draw(n: ExprNode, stack: number): string {
   throw new Error(`no drawing for ${n.type}`);
 }
 
-function place(part: ExprNode, needs: number, first: boolean, stack: number): string {
-  const drawn = draw(part, stack);
+function place(part: ExprNode, needs: number, first: boolean, form: Form): string {
+  const drawn = draw(part, form);
   return inBrackets(part, needs, first) ? brackets(drawn) : drawn;
 }
 
 /** The terms of a sum, each drawn with the sign before it. */
-function sumParts(n: ExprNode, stack: number): string[] {
+function sumParts(n: ExprNode, form: Form): string[] {
   const all = terms(n);
-  if (all.length === 1) return [draw(n, stack)];
+  if (all.length === 1) return [draw(n, form)];
   return all.map(({ sign, term }, i) => {
-    const drawn = place(term, PRODUCT, i === 0, stack);
+    const drawn = place(term, PRODUCT, i === 0, form);
     return i === 0 ? drawn : operator(sign === '-' ? '−' : '+') + drawn;
   });
 }
 
-function drawCall(n: Call, stack: number): string {
+function drawCall(n: Call, form: Form): string {
   if (n.callee.type !== 'Identifier') throw new Error('no drawing for a call without a name');
   const fn = n.callee.name;
   const args = n.arguments;
-  if (isPar(n)) return row(args.map((a) => place(a, PRODUCT, false, stack)).join(operator('∥')));
+  const inner = { ...form, stack: form.stack - 1 };
+  if (isPar(n)) return row(args.map((a) => place(a, PRODUCT, false, form)).join(operator('∥')));
   if (args.length === 1) {
     const [a] = args;
     if (fn === 'sqrt') {
-      const parts = stack > 0 ? sumParts(a, stack - 1) : [];
-      return `<msqrt>${parts.length > 1 ? lines(parts.map(row)) : draw(a, stack)}</msqrt>`;
+      const parts = form.stack > 0 ? sumParts(a, inner) : [];
+      return `<msqrt>${parts.length > 1 ? lines(parts.map(row)) : draw(a, form)}</msqrt>`;
     }
     if (fn === 'abs')
       return row(
-        `<mo form="prefix" stretchy="true">|</mo>${draw(a, stack)}<mo form="postfix" stretchy="true">|</mo>`,
+        `<mo form="prefix" stretchy="true">|</mo>${draw(a, form)}<mo form="postfix" stretchy="true">|</mo>`,
       );
-    if (fn === 'exp') return `<msup>${word('e')}${row(draw(a, stack))}</msup>`;
+    if (fn === 'exp') return `<msup>${word('e')}${row(draw(a, form))}</msup>`;
   }
-  const name = Object.hasOwn(FUNCTIONS, fn) ? FUNCTIONS[fn] : symbol(fn);
-  const list = (inner: number): string[] =>
-    args.map((a, i) => draw(a, inner) + (i < args.length - 1 ? COMMA : ''));
+  const name = Object.hasOwn(FUNCTIONS, fn) ? FUNCTIONS[fn] : symbol(fn, form);
+  const list = (as: Form): string[] =>
+    args.map((a, i) => draw(a, as) + (i < args.length - 1 ? COMMA : ''));
   return row(
     name +
       brackets(
-        stack > 0 && args.length > 1 ? lines(list(stack - 1).map(row)) : list(stack).join(''),
+        form.stack > 0 && args.length > 1 ? lines(list(inner).map(row)) : list(form).join(''),
       ),
   );
 }
 
 /**
  * An expression in typeset form, as safe markup for {@html}. Each term of the sum is a formula of
- * its own, so a line can break before a plus, a minus or a comparison. `stack` is how many levels
- * of nested roots and argument lists stand one part below the other. Text that the parser refuses,
+ * its own, so a line can break before a plus, a minus or a comparison. Text that the parser refuses,
  * or that has no drawing, shows as typed.
  */
-export function equationHtml(expr: string, stack = 0): string {
+export function equationHtml(expr: string, stack = 0, opens?: Form['opens']): string {
+  const form = { stack, opens };
   let body: string;
   try {
     const tree = parse(expr);
     const parts =
       tree.type === 'BinaryExpression' && tree.operator in COMPARISONS
-        ? comparisonParts(tree, stack)
-        : sumParts(tree, stack);
+        ? comparisonParts(tree, form)
+        : sumParts(tree, form);
     body = parts.map((p) => `<math displaystyle="true">${p}</math>`).join('<wbr>');
   } catch {
     body = `<code>${escapeHtml(expr)}</code>`;
@@ -250,9 +259,9 @@ export function equationHtml(expr: string, stack = 0): string {
   return `<span class="eqn" data-typed="${escapeHtml(expr)}">${body}</span>`;
 }
 
-function comparisonParts(n: Binary, stack: number): string[] {
+function comparisonParts(n: Binary, form: Form): string[] {
   const side = (s: ExprNode): string[] =>
-    binding(s) < PAR ? [brackets(draw(s, stack))] : sumParts(s, stack);
+    binding(s) < PAR ? [brackets(draw(s, form))] : sumParts(s, form);
   const [first, ...rest] = side(n.right);
   return [...side(n.left), operator(COMPARISONS[n.operator]) + first, ...rest];
 }

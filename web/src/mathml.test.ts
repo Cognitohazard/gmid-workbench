@@ -102,6 +102,23 @@ describe('equationHtml', () => {
       );
   });
 
+  it('draws the voltage and the capacitance of a node as typed', () => {
+    expect(drawn('V(net_1) + 2*C(net_1)')).toBe('V(net_1)+2C(net_1)');
+  });
+
+  it('makes a button of each name that opens a list', () => {
+    const html = equationHtml('C(out)*C(x_1) + CL', 0, (name) => name.startsWith('C('));
+    expect(
+      [...html.matchAll(/<button [^>]*data-list-of="([^"]*)"[^>]*>([^<]*)</g)].map((m) =>
+        m.slice(1),
+      ),
+    ).toEqual([
+      ['C(out)', 'C(out)'],
+      ['C(x_1)', 'C(x_1)'],
+    ]);
+    expect(read(html)).toBe(drawn('C(out)*C(x_1) + CL'));
+  });
+
   it('writes a number as the app writes a pure number', () => {
     expect(drawn('100m')).toBe('0.1');
     expect(drawn('3k')).toBe('3000');

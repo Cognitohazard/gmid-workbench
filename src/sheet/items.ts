@@ -85,6 +85,7 @@ import {
 import {
   failsCause,
   holdWaitsOn,
+  isOutsideRange,
   pointerTo,
   endEntryNotWellFormed,
   atPoint,
@@ -374,6 +375,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   // field, takes its place (withFindings).
   for (const p of params) {
     if (again(p.name)) continue;
+    const w = written.find(
+      (i) => !i.path.length && i.name === p.name && (i.kind === 'search' || isOutsideRange(i)),
+    );
+    if (w) {
+      out.push(w);
+      continue;
+    }
     if (!engineSolved(p) && !p.hold) {
       if (res.withheld?.[p.name] === STRUCTURE) {
         out.push({
@@ -441,13 +449,11 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       );
       continue;
     }
-    const w = written.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === p.name);
     const waits = withheldOn(p.name);
     const [given] = waits || Object.hasOwn(res.values, p.name) ? [] : assignments(p);
-    if (w) out.push(w);
     // A solved param that waits on what it reads (a block that is not evaluated) and was not
     // searched: withheld on it, never read as found.
-    else if (engineSolved(p) && waits)
+    if (engineSolved(p) && waits)
       out.push({ kind: 'search', path: [], name: p.name, status: 'withheld', on: waits });
     // A value that its relation gives, and that gives no number: read as an equation is.
     else if (given !== undefined)

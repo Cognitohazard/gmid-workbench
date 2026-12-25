@@ -860,36 +860,163 @@ describe('a gm/ID that the tool finds', () => {
 });
 
 describe('a value that is found outside the range of its choice', () => {
-  /** What the result says about a choice to find, with a required value that gives it. */
+  /** The verdict on a sheet with a choice to find, and the reason. */
   const said = (choice: object, over: Parameters<typeof ota>[0]) => {
     const find = { owner: 'choice', value: 'find', ...choice } as FileParam;
-    const params = [...ota().params!.filter((p) => p.name !== find.name), find];
+    const given = (over?.params ?? ota().params!) as FileParam[];
+    const params = [...given.filter((p) => p.name !== find.name), find];
     const res = calculated(ota({ ...over, params }));
-    expect(Number.isFinite(res.values[find.name])).toBe(true);
-    return res.warnings.filter((w) => w.rule === 'sheet-range' && w.severity === 'warning');
+    const reason = verdictReason(res.verdict!, res.items).map(lineText).join(' ');
+    return { res, says: [res.verdict?.verdict, reason.replace(/\u00a0/g, ' ')] };
   };
-  const tail = (range: object) =>
-    said({ name: 'I_tail', unit: 'A', range }, { required: { 'M1.id': 2e-5 } });
+  const inM1 = { required: { 'M1.id': 2e-5 } };
+  const tail = (range: object, over: Parameters<typeof ota>[0] = inM1) =>
+    said({ name: 'I_tail', unit: 'A', range }, over);
+  const gain = (rhs: string) => ({
+    checks: [{ id: 'gain', lhs: 'M1.gm/M2.gds', op: '>=', rhs, kind: 'critical' }],
+  });
 
-  it('is named with the line that gives it and the end of the range', () => {
-    const needs = 'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA. The range of I_tail';
-    const above = { location: 'I_tail', message: `${needs} ends at 10\u00a0µA.` };
-    expect(tail({ min: 1e-6, max: 1e-5 })).toEqual([expect.objectContaining(above)]);
-    expect(tail({ min: 5e-5 }).map((w) => w.message)).toEqual([`${needs} starts at 50\u00a0µA.`]);
-    expect(tail({ max: 3e-5 }).map((w) => w.message)).toEqual([`${needs} ends at 30\u00a0µA.`]);
+  it('is infeasible where the current of one half is already past the range', () => {
+    const { res, says } = tail({ min: 1e-6, max: 1e-5 });
+    expect(says).toEqual([
+      'infeasible',
+      'M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA.',
+    ]);
+    expect(res.values.I_tail / 4e-5).toBeCloseTo(1, 5);
+    expect(res.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
+  });
+
+  it('is undetermined where the proof needs the current of the other half', () => {
+    const needs = 'M1.id = 20 µA needs I_tail = 40 µA, but its range';
+    expect(tail({ max: 3e-5 }).says).toEqual(['undetermined', `${needs} ends at 30 µA.`]);
+    expect(tail({ min: 5e-5 }).says).toEqual(['undetermined', `${needs} starts at 50 µA.`]);
+  });
+
+  it('names the current that is typed in the transistor', () => {
+    const transistors = ota().transistors!.map((t) => (t.name === 'M1' ? { ...t, id: 2e-5 } : t));
+    expect(tail({ min: 1e-6, max: 1e-5 }, { transistors }).says).toEqual([
+      'infeasible',
+      'M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA.',
+    ]);
   });
 
   it('is inside at an end of the range', () => {
-    expect(tail({ min: 4e-5, max: 1e-4 })).toEqual([]);
-    expect(tail({ min: 1e-6, max: 4e-5 })).toEqual([]);
+    expect(tail({ min: 4e-5, max: 1e-4 }).says).toEqual(['feasible', '']);
+    expect(tail({ min: 1e-6, max: 4e-5 }).says).toEqual(['feasible', '']);
+  });
+
+  it('is proved from a required gm with a typed gm/ID, where no value is found', () => {
+    const { res, says } = tail(
+      { min: 1e-6, max: 1e-5 },
+      {
+        required: { 'M1.gm': '30*I_ref' },
+        params: [{ name: 'I_ref', owner: 'spec', value: 1e-5, unit: 'A' }],
+      },
+    );
+    expect(says).toEqual([
+      'infeasible',
+      'M1.gm = 30*I_ref needs I_tail of at least 20 µA, but its range ends at 10 µA.',
+    ]);
+    expect(res.values.I_tail).toBeUndefined();
+  });
+
+  it('is proved while other values are still to set', () => {
+    const transistors = ota().transistors!.map((t) => {
+      const { gm_id: _, ...rest } = t as unknown as Record<string, unknown>;
+      return t.name === 'M3' ? rest : t;
+    });
+    expect(tail({ min: 1e-6, max: 1e-5 }, { ...inM1, transistors }).says[0]).toBe('infeasible');
+  });
+
+  it('is not proved from a requirement that has no value yet', () => {
+    const [verdict, reason] = tail(
+      { min: 1e-6, max: 1e-5 },
+      { required: { I_tail: 'SR*1e-12' }, params: [{ name: 'SR', owner: 'spec', unit: 'V/s' }] },
+    ).says;
+    expect(verdict).toBe('undetermined');
+    expect(reason).toMatch(/SR/);
+    expect(reason).not.toMatch(/its range/);
+  });
+
+  it('decides nothing where one statement is too many', () => {
+    const both = { required: { 'M1.id': 2e-5, 'M2.id': 2e-5 } };
+    const [verdict, reason] = tail({ min: 1e-6, max: 1e-5 }, both).says;
+    expect(verdict).toBe('undetermined');
+    expect(reason).toMatch(
+      /is one too many.*I_tail must be at least 40 µA, but its range ends at 10 µA\./,
+    );
+  });
+
+  it('comes after a requirement that fails, unless it is proved', () => {
+    const fails = { ...inM1, ...gain('1e6') };
+    const { res, says } = tail({ min: 1e-6, max: 3e-5 }, fails);
+    expect(says[0]).toBe('non-compliant');
+    // The reason stays beside the value.
+    expect(res.items!.find((i) => i.name === 'I_tail')).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'outside-range', data: { limit: 3e-5 } },
+    });
+    expect(tail({ min: 1e-6, max: 1e-5 }, fails).says[0]).toBe('infeasible');
   });
 
   it('is named where it is the voltage of a node', () => {
     const gate = (range: object) =>
-      said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } });
-    const [{ message }] = gate({ min: 0.05, max: 0.15 });
-    expect(message).toMatch(/^V_b = 0\.5\d+\u00a0V\. The range of V_b ends at 0\.15\u00a0V\.$/);
-    expect(gate({ min: 0.05, max: 1.5 })).toEqual([]);
+      said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } }).says;
+    const [verdict, reason] = gate({ min: 0.05, max: 0.15 });
+    expect(verdict).toBe('undetermined');
+    expect(reason).toMatch(/^V_b = 0\.5\d+ V, but its range ends at 0\.15 V\.$/);
+    expect(gate({ min: 0.05, max: 1.5 })).toEqual(['feasible', '']);
+  });
+
+  it('is only a warning in a block that the sheet around it gives the value', () => {
+    const range = { min: 1e-6, max: 1e-5 };
+    const choice = { name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range };
+    const block = ota({ imposed: { vb: 'find' }, ports: [...ota().ports!, 'out'] });
+    const ports = { vdd: 'vdd', inp: 'inp', inn: 'inn', vb: 'vb', out: 'out' };
+    const around = (inside: object, params: object) =>
+      calculated({
+        formatVersion: 3,
+        title: 'one OTA',
+        ports: ['vdd', 'inp', 'inn'],
+        imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, vb: 'find' },
+        blocks: [{ name: 'a', ref: 'ota', ports, params }],
+        sheets: [{ name: 'ota', sheet: { ...block, params: [choice], ...inside } }],
+      } as unknown as FileSheet);
+    const message = 'block "a": I_tail = 40\u00a0µA, but its range ends at 10\u00a0µA.';
+    const typed = around({}, { I_tail: 4e-5 });
+    expect(typed.verdict?.verdict).toBe('feasible');
+    expect(typed.warnings).toContainEqual(
+      expect.objectContaining({ severity: 'warning', message }),
+    );
+    const found = around(inM1, {});
+    expect(found.verdict?.verdict).toBe('infeasible');
+    expect(verdictReason(found.verdict!, found.items).map(lineText)).toEqual([
+      'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA in block a, but its range ends at 10\u00a0µA.',
+    ]);
+  });
+});
+
+describe('a requirement that fails in a sheet with a mistake', () => {
+  const fails = { id: 'high', lhs: 'M1.gm', op: '>=', rhs: '1', kind: 'critical' };
+  const stray = { name: 'I1', kind: 'I', between: ['vdd', 'z'], value: 3e-5 };
+  const equation = (expr: string) => ({ equations: [{ name: 'e', expr }] });
+  const verdictOn = (over: object) =>
+    calculated(ota({ checks: [fails], ...over })).verdict?.verdict;
+
+  it.each<[string, object]>([
+    ['a current that has no way out of a node', { elements: [stray] }],
+    ['an equation that cannot be read', equation('2*(3')],
+    ['an equation that reads an unknown name', equation('2*nope')],
+    ['an equation that reads itself', equation('e+1')],
+    ['a requirement that cannot be read', { checks: [fails, { ...fails, id: 'b', rhs: '1+(' }] }],
+  ])('says nothing about the design: %s', (_, over) => {
+    expect(verdictOn(over)).toBe('undetermined');
+  });
+
+  it('decides where a value is only left to set', () => {
+    const params = [...ota().params!, { name: 'q', owner: 'spec', unit: 'A' }];
+    expect(verdictOn({ params, ...equation('2*q') })).toBe('non-compliant');
+    expect(verdictOn({})).toBe('non-compliant');
   });
 });
 

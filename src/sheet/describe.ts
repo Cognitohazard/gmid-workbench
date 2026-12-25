@@ -56,6 +56,7 @@ import type {
   LimitData,
   NotDeterminedData,
   NotReadData,
+  OutsideRangeData,
   OutsideTableData,
   NoSolutionRead,
   SampleStop,
@@ -320,6 +321,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'did-not-settle': 'did not settle',
   limit: 'did not settle',
   'statement-false': 'statement is false',
+  'outside-range': 'outside its range',
   fails: 'fails',
 };
 
@@ -853,15 +855,12 @@ function taskOf(law: Law, d: Pick<SearchData, 'unknown'>): { verb: string; what:
 }
 
 /** That a choice is found outside the values that the designer accepts for it, with the end of its range
- *  that it misses, and with the line or the law that gives it: "M1.id = 20 µA needs I_tail = 40 µA." */
-export function outsideRangeText(
-  { name, unit }: { readonly name: string; readonly unit?: string },
-  value: number,
-  range: { readonly min?: number; readonly max?: number },
-  law: Law | undefined,
-): Line[] {
-  const end = range.min !== undefined && value < range.min ? range.min : (range.max ?? NaN);
-  const is = t`${nm(name)} = ${apartText(value, end, unit)}`;
+ *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
+ *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
+function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
+  const { value, unit, end, limit, law, proved = NaN } = d;
+  const name = ref?.name ?? '';
+  const isLow = end === 'min';
   // A line that only sets another quantity to the choice says nothing about its value.
   const isCopy = law?.kind === 'line' && [law.left, law.right].includes(name);
   const by =
@@ -870,10 +869,15 @@ export function outsideRangeText(
       : law.node !== undefined
         ? t`KCL at node ${nm(law.node)}`
         : t`KCL for ${currentsOf(law)}`;
-  return [
-    by ? t`${by} needs ${is}.` : t`${is}.`,
-    t`The range of ${nm(name)} ${end === range.min ? 'starts' : 'ends'} at ${quantityText(end, unit)}.`,
-  ];
+  const number = apartText(value ?? proved, limit, unit);
+  const size = t`${isLow ? 'at most' : 'at least'} ${number}`;
+  const is =
+    value !== undefined
+      ? t`${nm(name, ref)} = ${number}`
+      : t`${nm(name, ref)} ${by ? 'of' : 'must be'} ${size}`;
+  const inside = ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``;
+  const range = t`its range ${isLow ? 'starts' : 'ends'} at ${quantityText(limit, unit)}`;
+  return [t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`];
 }
 
 const currentsOf = ({ parts }: CurrentLaw): Line =>
@@ -3224,6 +3228,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return limitText(c.data, ref);
     case 'statement-false':
       return statementFalseText(c.data);
+    case 'outside-range':
+      return outsideRangeText(c.data, ref);
     case 'fails':
       return failsText(c.data, ref);
   }
@@ -3261,6 +3267,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     }
     case 'statement-false':
     case 'not-supported':
+    // The designer chooses between the range and the statement that gives the value.
+    case 'outside-range':
       return undefined;
     // The designer chooses which requirement or decision to change. A region requirement that the
     // sheet does not state is the engine's default, so its fix says where the sheet states one.
@@ -3681,6 +3689,8 @@ export function withheldClause(r: WithheldOn): Line {
       return t`the engine reached its calculation limit`;
     case 'statement-false':
       return t`the statement on ${n} is false`;
+    case 'outside-range':
+      return t`${n} is outside its range`;
     case 'fails':
       return t`${n} fails`;
   }

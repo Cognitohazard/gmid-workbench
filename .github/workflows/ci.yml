@@ -2,9 +2,9 @@ name: CI
 
 # Two tiers.
 #
-# Quick tier, on every pull request: typecheck, lint, format check, svelte-check and the offline
-# build always run; the core tests run only when the change touches what they read (see
-# CORE_PATHS below). The browser tests do not run.
+# Quick tier, on every pull request: typecheck, lint, format check, the check of the code
+# structure, svelte-check and the offline build always run; the core tests run only when the change
+# touches what they read (see CORE_PATHS below). The browser tests do not run.
 #
 # Full tier: on every push to main, on a pull request whose head branch is claude/batch-*, and on
 # a pull request labelled full-ci. Everything runs: core tests, every check, the browser tests
@@ -94,7 +94,7 @@ jobs:
           echo "$tier_name: $why; core tests $core ($core_why)"
 
   checks:
-    name: ${{ needs.plan.outputs.tier_name }} · typecheck, lint, format, svelte-check, offline build
+    name: ${{ needs.plan.outputs.tier_name }} · typecheck, lint, format, structure, svelte-check, offline build
     needs: plan
     runs-on: ubuntu-latest
     steps:
@@ -114,6 +114,8 @@ jobs:
       # Lint covers web/src and web/e2e too (the flat config parses .svelte).
       - run: npm run lint
       - run: npm run format:check
+      # Layers, circles and unused code. Knip reads the web app with its packages installed.
+      - run: npm run structure
       - run: npm run check
         working-directory: web
       - run: npm run build
