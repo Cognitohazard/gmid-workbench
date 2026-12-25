@@ -94,6 +94,12 @@ describe('numbers in finding text', () => {
     expect(marginText(-0.617)).toBe('−62\u00a0%');
     expect(marginText(0.3)).toBe('+30\u00a0%');
     expect(marginText(-0.0022)).toBe('−0.2\u00a0%');
+    expect(marginText(-0.00022)).toBe('−0.02\u00a0%');
+    expect(marginText(0.004)).toBe('+0.4\u00a0%');
+    expect(marginText(0.00096)).toBe('+0.1\u00a0%');
+    expect(marginText(-0.123)).toBe('−12\u00a0%');
+    expect(marginText(0)).toBe('+0\u00a0%');
+    expect(marginText(-2e-16)).toBe('−<0.0001\u00a0%');
     expect(marginText(0.00096)).toBe('+0.1\u00a0%');
     expect(marginText(-2e-16)).toBe('−<0.0001\u00a0%');
     expect(marginText(2e4)).toBe('—');
