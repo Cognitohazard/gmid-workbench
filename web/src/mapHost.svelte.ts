@@ -125,6 +125,8 @@ export function mapHost(o: MapHostOpts): MapHost {
   let map = $state.raw<ChoiceMap>();
   let running = $state(false);
   let last = $state.raw<{ x: number; y: number; runs: readonly ConditionRun[] }>();
+  /** The place that is calculated now, and what follows once it is. */
+  let next: { x: number; y: number; done?: () => void } | undefined;
   let written = $state.raw<{ takeBack: () => void; axes: MapAxes; x: number; y: number }>();
   /** An edit since, or another pair of choices, ends the offer to undo. */
   const used = $derived.by(() => {
@@ -148,7 +150,7 @@ export function mapHost(o: MapHostOpts): MapHost {
       stop();
       evaluator.cancel('place');
       evaluator.release();
-      drawn = map = last = undefined;
+      drawn = map = last = next = undefined;
     });
   });
 
@@ -169,7 +171,7 @@ export function mapHost(o: MapHostOpts): MapHost {
       if (!question || !axes || !subject) return;
       const { bench, primary, refs, job } = question;
       drawn = { subject, question, axes };
-      map = last = undefined;
+      map = last = next = undefined;
       running = true;
       o.answered('map');
       evaluator.request<'map'>(
@@ -190,7 +192,10 @@ export function mapHost(o: MapHostOpts): MapHost {
     calculate: (x, y, done) => {
       if (!drawn || running) return;
       if (last?.x === x && last.y === y) return done?.();
+      // The pointer rests on a place that was just clicked, and the click still writes it.
+      if (next?.x === x && next.y === y) return void (next.done = done ?? next.done);
       const { question: q, axes: names } = drawn;
+      const place = (next = { x, y, done });
       evaluator.request<'place'>(
         {
           ...q.job,
@@ -201,9 +206,13 @@ export function mapHost(o: MapHostOpts): MapHost {
         (runs) => {
           o.answered('place');
           last = { x, y, runs };
-          done?.();
+          next = undefined;
+          place.done?.();
         },
-        (e) => o.failed('place', e),
+        (e) => {
+          next = undefined;
+          o.failed('place', e);
+        },
       );
     },
     use: (x, y) => {
