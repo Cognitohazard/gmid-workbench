@@ -13,12 +13,18 @@ as one, so gen_gmid's exit code reflects it. Also checks the drain-voltage axis 
 near zero, coarse above, a full grid when non-uniform), the merge of the two DC sweeps
 with the noise, that a table with a failed run says so in its header, and that the
 generator refuses another simulator version, a run where a part of a capacitance was not
-computed, and a flicker slope that is not one number.
+computed, and a flicker slope that is not one number. A length added to a finished table
+gives the file of a full run, or leaves the file alone.
 """
 from __future__ import annotations
 
+import contextlib
+import io
+import itertools
 import math
 import os
+import re
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -164,36 +170,51 @@ def check_defaults_and_matrix(p) -> None:
     assert any(m.startswith("noise factor sth/(4kT gm) ") for m in warns), warns
 
 
-def check_failed_run(tmp) -> None:
-    # A run that fails is reported, the table is still written with what did run, its header
-    # says which runs are missing, and the exit code is 1.
-    pdk = SimpleNamespace(name="fake", drain_um=0.3)
+@contextlib.contextmanager
+def fake_process(devices, run, sim="ngspice-0"):
+    """The process ``fake`` with one condition and these devices. ``run`` stands in for ngspice."""
     gen_gmid.MATRIX["fake"] = {
-        "pdk": pdk, "W_um": 1.0, "corners": ["tt"], "temps": [27.0], "vsb": [0.0, 0.3],
-        "vds_step": lambda vdd: 0.5,
-        "devices": [("dev", "n", 1.0, [0.1, 0.2]), ("nfet_03v3", "n", 1.0, [0.1])],
+        "pdk": SimpleNamespace(name="fake", drain_um=0.3), "W_um": 1.0, "corners": ["tt"],
+        "temps": [27.0], "vsb": [0.0, 0.3], "vds_step": lambda vdd: 0.5, "devices": devices,
     }
-    n = len(gen_gmid.POINT)
-
-    def fake_run(pdk, subckt, t, vdd, corner, temp, L, W, vsb, *rest):
-        if (L, vsb) == (0.2, 0.3):
-            raise RuntimeError("simulated failure")
-        # The last value is the flicker PSD at 10 Hz: a slope of 0.9.
-        return [(vg, vd, [i := 1e-5 * vg * (1 + vd)] * (n - 1) + [i / 10**0.9])
-                for vd in (0.5, 1.0) for vg in (0.4, 0.8)]
-
     real = gen_gmid._run_one, gen_gmid.simulator
-    gen_gmid._run_one, gen_gmid.simulator = fake_run, lambda ngspice: "ngspice-0"
+    gen_gmid._run_one, gen_gmid.simulator = run, lambda ngspice: sim
     try:
-        try:
-            gen_gmid.main(["fake", "--out", tmp])
-        except SystemExit as e:
-            assert e.code == 1, e.code
-        else:
-            raise AssertionError("a failed run left the exit code at 0")
+        yield
     finally:
         gen_gmid._run_one, gen_gmid.simulator = real
         del gen_gmid.MATRIX["fake"]
+
+
+def generate(tmp, *args, said=False):
+    """Run the generator on ``fake`` and return its exit code, and with ``said`` its messages."""
+    out, code = io.StringIO(), 0
+    with contextlib.redirect_stdout(out if said else sys.stdout):
+        try:
+            gen_gmid.main(["fake", "--out", tmp, *args])
+        except SystemExit as e:
+            code = e.code
+    return (code, out.getvalue()) if said else code
+
+
+def points(L_um, vsb, scale=1.0, slope=0.9, **_):
+    """A run of 2x2 points that depends on the length. The last value is the flicker PSD at
+    10 Hz."""
+    n = len(gen_gmid.POINT)
+    return [(vg, vd, [i := scale * 1e-5 * vg * (1 + vd) * (1 + vsb) / L_um] * (n - 1) + [i / 10**slope])
+            for vd in (0.5, 1.0) for vg in (0.4, 0.8)]
+
+
+def check_failed_run(tmp) -> None:
+    # A run that fails is reported, the table is still written with what did run, its header
+    # says which runs are missing, and the exit code is 1.
+    def run(L_um, vsb, **_):
+        if (L_um, vsb) == (0.2, 0.3):
+            raise RuntimeError("simulated failure")
+        return points(L_um, vsb)
+
+    with fake_process([("dev", "n", 1.0, [0.1, 0.2]), ("nfet_03v3", "n", 1.0, [0.1])], run):
+        assert generate(tmp) == 1, "a failed run left the exit code at 0"
     with open(os.path.join(tmp, "fake", "dev__tt__27C.mostab.csv")) as f:
         header = [ln for ln in f.read().splitlines() if ln.startswith("#")]
     assert ("# note: incomplete: 1 run(s) failed and are missing from this table "
@@ -208,6 +229,111 @@ def check_failed_run(tmp) -> None:
         assert "# min_width: 2.2e-07" in f.read().splitlines()
     listed = {d for spec in gen_gmid.MATRIX.values() for d, *_ in spec["devices"]}
     assert set(gen_gmid.MIN_WIDTH_UM) == listed, listed ^ set(gen_gmid.MIN_WIDTH_UM)
+
+
+def check_add_length(tmp) -> None:
+    # A length that joins a finished table gives the file of a full run with that length, to the
+    # byte. A line that the user added to the header stays.
+    path = os.path.join(tmp, "fake", "dev__tt__27C.mostab.csv")
+    add = ("--only", "dev__", "--add-length", "0.15")
+
+    def dev(*lengths, run=points, **kw):
+        return fake_process([("dev", "n", 1.0, list(lengths))], run, **kw)
+
+    def read():
+        with open(path, newline="") as f:
+            return f.read()
+
+    def write(text):
+        with open(path, "w", newline="") as f:
+            f.write(text)
+
+    with dev(0.1, 0.15, 0.2, 0.3):
+        assert generate(tmp) == 0
+    full = read()
+    with dev(0.1, 0.2, 0.3):
+        assert generate(tmp) == 0
+        own = read().replace("# temp: 27.0\n", "# temp: 27.0\n# AVT: 5e-9\n")
+        write(own)
+        assert generate(tmp, *add) == 0
+        assert read() == full.replace("# temp: 27.0\n", "# temp: 27.0\n# AVT: 5e-9\n")
+        assert generate(tmp, *add) == 0, "a length that the table stores is no failure"
+        assert read().count("1.5e-07") == full.count("1.5e-07"), "the length was stored twice"
+
+    # The file stays as it was, and the exit code is 1, where the length does not belong to it.
+    def changed(at, **change):
+        """A run in which the length ``at`` comes out different."""
+        return lambda L_um, vsb, **_: points(L_um, vsb, **(change if L_um == at else {}))
+
+    def failing(L_um, vsb, **_):
+        if (L_um, vsb) == (0.15, 0.3):
+            raise RuntimeError("simulated failure")
+        return points(L_um, vsb)
+
+    def hole(L_um, vsb, **_):
+        return points(L_um, vsb)[:3 if L_um == 0.15 else 4]
+
+    def refused(why, said, text=own, **kw):
+        write(text)
+        with dev(0.1, 0.2, 0.3, **kw):
+            code, out = generate(tmp, *add, said=True)
+        assert code == 1 and said in out, (why, code, out)
+        assert read() == text, why
+        assert not os.path.exists(f"{path}.part"), "a half-written table was left behind"
+
+    refused("simulator", "simulator is ngspice-0", sim="ngspice-1")
+    refused("models of the length below", "other model files", run=changed(0.1, scale=1.0001))
+    refused("models of the length above", "other model files", run=changed(0.2, scale=1.0001))
+    refused("grid", "other VGS or VDS points", run=lambda **kw: points(**kw)[:2])
+    refused("failed run", "1 run(s) of the new length failed", run=failing)
+    refused("slope of the new length", "flicker slope", run=changed(0.15, slope=1.1))
+    refused("gate", "incomplete", run=hole)
+    for key in gen_gmid.SETTINGS:
+        refused(key, f"{key} is 7", re.sub(f"(?m)^# {key}: .*$", f"# {key}: 7", own))
+    refused("columns", "columns", own.replace(",GM,", ",GX,"))
+    refused("body bias", "VSB values", own + own.splitlines(True)[-1].replace(",0.3,", ",0.6,"))
+    refused("incomplete", "failed", own.replace("# AVT", "# note: incomplete: 1 run(s) failed\n# AVT"))
+    refused("cut row", "is not added", own[:-40])
+
+    # A second run on the same table stops, and leaves the first one's file.
+    write(own)
+    with open(f"{path}.part", "w"), dev(0.1, 0.2, 0.3):
+        code, out = generate(tmp, *add, said=True)
+    assert code == 1 and "another run" in out and read() == own, out
+    os.remove(f"{path}.part")
+
+    # A table that is refused does not stop the ones after it.
+    devices = [(name, "n", 1.0, [0.1, 0.2]) for name in ("dev", "dev__b")]
+    with fake_process(devices, points):
+        assert generate(tmp) == 0
+        write("# only a header\n")
+        assert generate(tmp, *add) == 1
+        with open(os.path.join(tmp, "fake", "dev__b__tt__27C.mostab.csv")) as f:
+            assert "1.5e-07" in f.read(), "the table after a refused one did not get the length"
+
+    # A device that the process does not have is an error, and so is a length for every device.
+    with dev(0.1):
+        assert generate(tmp, "--only", "other__", "--add-length", "0.15") not in (0, None)
+        assert generate(tmp, "--add-length", "0.15") == 2
+        assert generate(tmp, "--only", "dev__", "--add-length", "inf") == 2
+
+
+def check_fill(tmp) -> None:
+    # Every listed length stays. The new ones are round, and no step is much wider than asked.
+    listed = [0.15, 0.18, 0.28, 0.5, 1.0, 2.0]
+    for step in (1.05, 1.1, 1.2):
+        out = gen_gmid.fill_lengths(listed, step)
+        assert set(listed) <= set(out) and out == sorted(out), out
+        assert max(b / a for a, b in itertools.pairwise(out)) < 1 + 1.5 * (step - 1), (step, out)
+        assert all(round(x / 0.005, 6).is_integer() for x in out), out
+    assert gen_gmid.fill_lengths([1.0, 1.4, 2.0], 1.2) == [1.0, 1.2, 1.4, 1.7, 2.0]
+    assert gen_gmid.fill_lengths(listed, 3) == listed
+
+    # The option fills the lengths of a full run.
+    ran = []
+    with fake_process([("dev", "n", 1.0, [1.0, 1.4])], lambda **kw: ran.append(kw["L_um"]) or points(**kw)):
+        assert generate(tmp, "--length-step", "1.2") == 0
+    assert sorted(set(ran)) == [1.0, 1.2, 1.4], ran
 
 
 def check_slope() -> None:
@@ -354,6 +480,8 @@ def main() -> None:
         check_defaults_and_matrix(p)
         check_axis(p)
         check_failed_run(tmp)
+        check_add_length(tmp)
+        check_fill(tmp)
         check_simulator(tmp)
         check_capacitance(tmp)
     check_join()
@@ -361,7 +489,8 @@ def main() -> None:
     print("OK — _qa faults on column/finite/zero column/grid/matrix/dead/polarity/noise sign; "
           "gm/Id and noise factor bands, a default temperature and skipped checks are soft "
           "warns; a failed run is stamped in the header; drain axis and sweep/noise join hold; "
-          "one flicker slope, one simulator version and every part of a capacitance are required")
+          "one flicker slope, one simulator version and every part of a capacitance are required; "
+          "a length joins a finished table or leaves it alone")
 
 
 if __name__ == "__main__":

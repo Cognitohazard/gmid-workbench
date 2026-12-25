@@ -63,6 +63,17 @@ PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
 PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
 ```
 
+**To add one length to finished tables,** give the length in µm and a part of the names of the tables. The script adds the rows of that length, and the rest of each file stays as it is. For the PMOS below, at 9 conditions, that takes about 10 minutes:
+
+```sh
+PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk \
+    --only sky130_fd_pr__pfet_01v8__ --add-length 1.04
+```
+
+One table must hold data from one simulator and one build of the PDK. So the script first simulates the stored length on each side again, and it leaves the table as it is if a value changed. A full run writes the tables with the lengths that the script lists, so a length that was added is then gone. Add it to the list in the script if every run should store it.
+
+**To store more lengths in a full run,** give the ratio between one length and the next. With `--length-step 1.1`, each length is about 1.1 times the one before it or closer. The script adds round lengths between the listed ones. A sky130 1.8 V NMOS then stores 34 lengths in place of 13, and its tables take 2.6 times as long and as much space.
+
 The tables are large, and the script makes them again. The repository therefore does not include them. [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) gives the PDK builds, the device list and the grid of each table.
 
 ### Model limits
