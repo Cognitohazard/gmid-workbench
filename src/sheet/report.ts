@@ -1442,9 +1442,12 @@ export class Report {
         ? []
         : (this.negativeCurrent(path, top) ?? this.negativeDrain(path, top));
     const { imposed = {} } = held;
+    // The structure says what the file leaves open, also where a line gives the value.
+    const stated = asStated(circuit.tree.levels.get(path)?.at as LinedSheet);
+    const open = new Set(stated.params.flatMap((p) => (p.open ? [p.name] : [])));
     const choices = place.params.flatMap((p): OutsideRange[] => {
       const { name, unit, range } = p;
-      if (!range || !p.open || own(imposed, path + name) !== undefined) return [];
+      if (!range || !open.has(name) || own(imposed, path + name) !== undefined) return [];
       // A search ends beside its root, and a value at an end of the range is inside. A value that others
       // leave has their rounding.
       const rounding = this.roundingOf(unit);

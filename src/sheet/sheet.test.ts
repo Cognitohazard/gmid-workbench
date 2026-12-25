@@ -5695,15 +5695,15 @@ describe('a block whose inputs failed', () => {
     expect(res.withheld).toMatchObject({ a__M1__W: 'a', b__M1__W: 'a' });
   });
 
-  /** A transistor whose current and gm/ID are solved params with no range: its solve is refused. */
+  /** A transistor whose current and its factor are solved params with no range: its solve is refused. */
   const unranged = olderForm({
     title: 'm',
     polarity: 'n',
     params: [
       { name: 'I', value: 10e-6, designConstraint: { lhs: 'W', rhs: '1e-6' } },
-      { name: 'G', value: 10, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
+      { name: 'K', value: 1, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
     ],
-    givens: { L: '0.5e-6', id: 'I', gm_id: 'G', vds: '0.6' },
+    givens: { L: '0.5e-6', id: 'I*K', gm_id: '10', vds: '0.6' },
     equations: [],
     checks: [],
   });
@@ -5711,8 +5711,8 @@ describe('a block whose inputs failed', () => {
     const res = runSheet(olderForm(notACircuit(unranged)), dev);
     const said = res.warnings.filter((w) => /Give .* a range, with its minimum/.test(w.message));
     expect(said).toHaveLength(1);
-    expect(said[0].message).toMatch(/Give I and G a range,/);
-    expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'G'] });
+    expect(said[0].message).toMatch(/Give I and K a range,/);
+    expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'K'] });
   });
 });
 

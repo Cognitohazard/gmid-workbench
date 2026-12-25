@@ -908,17 +908,29 @@ describe('a value that is found outside the range of its choice', () => {
     expect(tail({ min: 1e-6, max: 4e-5 }).says).toEqual(['feasible', '']);
   });
 
-  it('is proved from a required gm with a typed gm/ID, where no value is found', () => {
-    const { res, says } = tail(
+  const fromGm = (gm: string, needed: string) =>
+    tail(
       { min: 1e-6, max: 1e-5 },
       {
-        required: { 'M1.gm': '30*I_ref' },
+        required: { [gm]: needed },
         params: [{ name: 'I_ref', owner: 'spec', value: 1e-5, unit: 'A' }],
       },
     );
+
+  it('is infeasible where a required gm needs a larger current', () => {
+    const { res, says } = fromGm('M1.gm', '30*I_ref');
     expect(says).toEqual([
       'infeasible',
-      'M1.gm = 30*I_ref needs I_tail of at least 20 µA, but its range ends at 10 µA.',
+      'M1.gm = 30*I_ref needs I_tail = 40 µA, but its range ends at 10 µA.',
+    ]);
+    expect(res.values.I_tail / 4e-5).toBeCloseTo(1, 5);
+  });
+
+  it('is proved from twice a gm with a typed gm/ID, where no value is found', () => {
+    const { res, says } = fromGm('2*M1.gm', '60*I_ref');
+    expect(says).toEqual([
+      'infeasible',
+      '2*M1.gm = 60*I_ref needs I_tail of at least 20 µA, but its range ends at 10 µA.',
     ]);
     expect(res.values.I_tail).toBeUndefined();
   });

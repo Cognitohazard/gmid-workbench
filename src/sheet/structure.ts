@@ -100,7 +100,7 @@ import {
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
 import { balanceLaws, lineLaw, quantityLaw } from './laws';
-import { add, factorsOf, rankOf, scale, type Poly } from './linear';
+import { add, atomPoly, factorsOf, mul, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
   chooseWithSearches,
@@ -113,6 +113,7 @@ import {
   type NodePlan,
   type Share,
   type Stated,
+  waysOf,
 } from './plan';
 import { strongestPairs } from './pairs';
 import { ranksOf } from './place';
@@ -883,6 +884,10 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
   };
 }
 
+/** Whether nothing states the width of a transistor, so that a needed gm sets its current or its gm/ID. */
+export const hasOpenWidth = ({ states, placed }: TransistorLine): boolean =>
+  !states.W && placed === undefined;
+
 /** The level whose names the line of a transistor uses for a quantity. */
 const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: string): Level =>
   b.levelAt(states[k]?.at ?? lv.path) ?? lv;
@@ -1197,6 +1202,11 @@ function openOf(
     const current = [x, y].findIndex((s, i) =>
       /^d:.*id$/.test([left, right][i].binds[s.expr.trim()]),
     );
+    const [gm] = [x, y].flatMap((s, i) => {
+      const id = [left, right][i].binds[s.expr.trim()];
+      const of = flat.devices.find(({ at }) => `d:${at.path}gm` === id);
+      return of && hasOpenWidth(of.line) ? [{ ...of, name: s.expr.trim(), is: [y, x][i] }] : [];
+    });
     if (voltage && said_) {
       const { a, b: low, form } = voltage;
       const kind = low === REF ? STATEMENT_KINDS.anchor : STATEMENT_KINDS.element;
@@ -1219,6 +1229,28 @@ function openOf(
         id: own.binds[own.expr.trim()],
         label,
         expr: { src, at, place: id },
+      });
+    } else if (gm) {
+      // A gm gives the current at a known gm/ID, or the gm/ID at a known current.
+      const { at, line, name, is } = gm;
+      const src = `(${is.expr})/(${name}_id)`;
+      b.bound(is.lv, src, true);
+      const said = line.states.gm_id?.written;
+      const point =
+        said === undefined
+          ? sym.srcIn(`${name}_id`, is.lv)
+          : sym.srcIn(said, levelOfGiven(b, at, line, 'gm_id'), undefined, false);
+      const product = mul(atomPoly(`${prefixAt(at)}id`), point);
+      const law = lineLaw(left.expr, right.expr, x.at);
+      required.currents.push({
+        id: `d:${at.path}id`,
+        label,
+        expr: { src, at: is.lv, place: id },
+        gm: {
+          sides: [left, right],
+          form: product ? add(product, sym.srcIn(is.expr, is.lv), -1) : form,
+          law,
+        },
       });
     } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
   }
@@ -1666,20 +1698,17 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   const { open } = netlist;
   if (open) {
     const none = new Set<string>();
-    // Of two ways to give the currents, the better one searches for fewer values together. The first way does
-    // where it searches for each value alone.
-    const chooseBy = (isWidthFirst: boolean) => {
-      const x = chooseWithSearches(
-        { ...netlist, shares: [], open },
-        read,
-        () => knownWith(none),
-        isWidthFirst,
-      );
-      return { chosen: x, together: largestGroup(netlist, x, relations) };
-    };
-    const first = chooseBy(true);
-    const second = first.together > 1 ? chooseBy(false) : first;
-    const { chosen } = second.together < first.together ? second : first;
+    // Of the ways to choose, the best one searches for the fewest values together. The first way does where it
+    // searches for each value alone.
+    let best: { readonly chosen: Chosen; readonly together: number } | undefined;
+    const given = { ...netlist, shares: [], open };
+    for (const way of waysOf(given)) {
+      if (best && best.together <= 1) break;
+      const chosen = chooseWithSearches(given, read, () => knownWith(none), way);
+      const together = largestGroup(netlist, chosen, relations);
+      if (!best || together < best.together) best = { chosen, together };
+    }
+    const { chosen } = best!;
     return { ...chosen, plan: withHalves(chosen.plan, same) };
   }
   const conditions = sumsOf(b, netlist);
