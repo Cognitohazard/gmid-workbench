@@ -286,6 +286,7 @@ export type NetlistProblem =
   | 'level-gate'
   | 'one-way'
   | 'unbalanced'
+  | 'not-finite'
   | 'other';
 
 /** What one finding of the netlist check is about (FindingAbout `netlist`). */
@@ -306,6 +307,8 @@ export interface NetlistAbout {
   readonly diodeFlag?: boolean;
   /** For a level the sheet gives a wire that cannot hold it: the level, as written. */
   readonly level?: string;
+  /** For a component whose value gives no finite number: the value, as written. */
+  readonly value?: string;
   /** For a node whose currents all flow one way (`one-way`): into the node, or out of it. */
   readonly way?: 'in' | 'out';
   /** For a problem that names no wire or device (`other`): where its finding is located, and what

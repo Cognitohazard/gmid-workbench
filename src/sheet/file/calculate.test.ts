@@ -1445,7 +1445,7 @@ describe('a value without a number, or a name that nothing defines', () => {
     [
       'a requirement on a node that is not there',
       sheet({ required: { 'V(y)': 0.5 } }),
-      'Nothing defines V(y). Define V(y).',
+      'A requirement names V(y), and the sheet has no node y. Name another node in V(y), or remove the requirement.',
       BOTH,
     ],
     [
@@ -1854,7 +1854,7 @@ describe('a column that only the table of a transistor has', () => {
       [
         "undetermined",
         "The verdict is undetermined, because the statements do not determine x.",
-        "Not calculated, because the statements of the sheet do not determine one design. Nothing defines M1__rg, which x reads.",
+        "Not calculated, because the statements of the sheet do not determine one design. x reads M1.rg, and M1 has no quantity or table column of that name.",
       ]
     `);
   });

@@ -11,7 +11,14 @@
 // Decibels and ratios are both pure numbers, so the units of a requirement can agree where its two sides
 // are in different scales. That is a warning too.
 
-import { parse, nameRefusal, refusal, syntaxAt, type SyntaxProblem } from '../expr';
+import {
+  parse,
+  functionRefusal,
+  nameRefusal,
+  refusal,
+  syntaxAt,
+  type SyntaxProblem,
+} from '../expr';
 import {
   compareUnits,
   quantityUnit,
@@ -36,6 +43,7 @@ import {
   splitProvide,
   type SheetDoc,
   type UnitsNotChecked,
+  withDots,
 } from './types';
 
 /** What the units of one sheet show, its blocks left out. */
@@ -195,7 +203,7 @@ export function unitOfRelation(sheet: LinedSheet, ...sides: readonly string[]): 
 }
 
 /** Why the engine gives no number for an expression that parses: a prefix or an operator in it is also
- *  a name of the sheet (nameRefusal), or it puts values that are not resistances in parallel with
+ *  a name of the sheet (nameRefusal), it calls a function that there is not, or it puts values that are not resistances in parallel with
  *  `||`. */
 export const refusalAt = (
   tree: UnitTree,
@@ -204,24 +212,47 @@ export const refusalAt = (
   post?: boolean,
 ): SyntaxProblem | undefined =>
   nameRefusal(expr, (n) => !NO_NAME.has(tree.meaning(n, path, post).kind)) ??
+  functionRefusal(expr) ??
   (expr.includes('||') ? unitReader(tree)(expr, path, post).refused : undefined);
 /** A constant is no name that a sheet gives, so `10k` stays 10 thousand. */
 const NO_NAME: ReadonlySet<NameMeaning['kind']> = new Set(['value', 'nothing']);
 
+/** An expression that is not read, as the sheet writes it, with the reason. */
+export interface ExpressionProblem extends SyntaxProblem {
+  readonly expression: string;
+}
+
 /** Why an expression that the level at `path` writes is not read: where its parser stops, or why the
  *  engine refuses it. */
-export const problemAt = (
-  tree: UnitTree,
-  expr: string,
+export function problemAt(
+  tree: SheetTree,
+  expression: string,
   path: string,
   post?: boolean,
-): SyntaxProblem | undefined => refusalAt(tree, expr, path, post) ?? syntaxAt(expr);
+): ExpressionProblem | undefined {
+  const found = refusalAt(tree, expression, path, post) ?? syntaxAt(expression);
+  if (!found || !tree.isFromFile) return found && { ...found, expression };
+  const { at, to, problem, use } = found;
+  const place = (i: number): number => withDots(expression.slice(0, i)).length;
+  return {
+    ...found,
+    expression: withDots(expression),
+    problem: withDots(problem),
+    ...(at === undefined ? {} : { at: place(at) }),
+    ...(to === undefined ? {} : { to: place(to) }),
+    ...(use && { use: use.map(withDots) }),
+  };
+}
 
 /** problemAt for an expression that a sheet writes itself. */
-export const expressionProblem = (
+export function expressionProblem(
   doc: SheetDoc | LinedSheet | undefined,
-  expr: string,
-): SyntaxProblem | undefined => (doc ? problemAt(treeOf(asLines(doc)), expr, '') : syntaxAt(expr));
+  expression: string,
+): ExpressionProblem | undefined {
+  if (doc) return problemAt(treeOf(asLines(doc)), expression, '');
+  const found = syntaxAt(expression);
+  return found && { ...found, expression };
+}
 
 /**
  * Reads whether the result of an expression of the level at `path` is in decibels (scaleOf). A name has

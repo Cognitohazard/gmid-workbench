@@ -8,7 +8,7 @@
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import type { NetlistAbout } from '../types';
-import { lineText, placeLine } from './describe';
+import { lineText, placeLine, wrongText } from './describe';
 import { paramLabelOf } from './labels';
 import {
   originOfPart,
@@ -36,7 +36,15 @@ import {
   type Undefined,
 } from './relations';
 import type { FlatUnknown } from './flat';
-import { decomposeGraph, partsOf, reach, type Level } from './structure';
+import { oneTerminalNodes } from './nodes';
+import {
+  decomposeGraph,
+  partsOf,
+  reach,
+  type Level,
+  type LineStructureOptions,
+  type SheetTree,
+} from './structure';
 import { PATH_SEP } from './types';
 import { nodeId } from './voltages';
 
@@ -83,6 +91,9 @@ export interface StatementCount {
   /** The nodes whose currents all flow one way, with the transistors on each. No voltage balances them, so
    *  what is missing is a part and not a statement. */
   readonly oneWay: readonly NetlistAbout[];
+  /** The nodes that only one terminal names, while a node has no voltage. The name of one of them is
+   *  mostly a mistake, so `left` then leaves out every node voltage. */
+  readonly oneTerminal: readonly NetlistAbout[];
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
@@ -105,6 +116,8 @@ export interface CountOptions {
   readonly order?: (at: StatementPlace) => number;
   /** The statement that the designer changed last. It is the first one to clear. */
   readonly last?: StatementPlace;
+  /** The names that the table of each transistor has, by the path of the transistor. */
+  readonly columns?: LineStructureOptions['columns'];
 }
 
 /** Counts the statements of a sheet with those of its blocks. */
@@ -114,9 +127,9 @@ export const countStatements = (sheet: LinedSheet, options?: CountOptions): Stat
 /** The count, and what waits for each thing in it that the designer still has to do. */
 function countOf(
   sheet: LinedSheet,
-  { order = keepFirst, last }: CountOptions = {},
-): { count: StatementCount; blockers: () => OpenBlocker[] } {
-  const all = new Relations(sheet);
+  { order = keepFirst, last, columns }: CountOptions = {},
+): { count: StatementCount; tree: SheetTree; blockers: () => OpenBlocker[] } {
+  const all = new Relations(sheet, columns);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
   const isRead = ({ id }: Relation): boolean => !all.unread.has(id);
@@ -147,7 +160,7 @@ function countOf(
   const lengthsFirst = (a: Relation, b: Relation): number =>
     Number(lengths.has(b.reads[0])) - Number(lengths.has(a.reads[0]));
   const finds = all.finds().sort(lengthsFirst);
-  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds, ...unread];
+  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...unread, ...finds];
   const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
   const places = under.length ? placesToSet(all, new Set(under)) : [];
@@ -171,7 +184,10 @@ function countOf(
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
   const openWith = (known: readonly Relation[]): readonly string[] =>
     decomposeGraph({ unknowns, relations: known }).under;
-  const left = leftToSet(all, stated, places, settled);
+  const toSet = leftToSet(all, stated, places, settled);
+  const isVoltage = ({ at }: LeftToSet): boolean => at.list === 'imposed' || at.list === 'required';
+  const oneTerminal = toSet.some(isVoltage) ? oneTerminalNodes(all.tree.levels.values()) : [];
+  const isHidden = (x: LeftToSet): boolean => oneTerminal.length > 0 && isVoltage(x);
   const { found, choices, unpicked, byPart } = foundIn(all, finds, settled);
   const tooMany = conflicts.flatMap((conflict) => {
     const one = tooManyOf(conflict, all, last);
@@ -184,10 +200,11 @@ function countOf(
   );
   return {
     count: {
-      unread: [...all.unread.values()].filter(({ names }) => names.length),
+      unread: [...all.unread.values()].filter(({ names, wrong }) => names.length || wrong),
       tooMany: tooMany.map(({ one }) => one),
-      left,
+      left: toSet.filter((x) => !isHidden(x)),
       oneWay: [...all.oneWay.values()],
+      oneTerminal,
       found,
       choices,
       lengths: choices ? unpicked.flatMap(({ id, at }) => (lengths.has(id) ? at.name : [])) : [],
@@ -195,11 +212,12 @@ function countOf(
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
       open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
     },
+    tree: all.tree,
     blockers: () => {
       // The sheet with every statement that is missing, and without each one that is too many. A missing
       // statement can be what gives a value to find, so it goes before the values that the tool finds. It
       // also goes before what only a part can give.
-      const filled = left.map(({ at }): Relation => {
+      const filled = toSet.map(({ at }): Relation => {
         const place = places.find((r) => isSameEntry(r.at!, at));
         const absent = [...all.absent].find(([, other]) => other === at)?.[0];
         const open = all.open.find(({ p, lv }) => isSameEntry(placeOfValue(lv, p), at));
@@ -214,6 +232,10 @@ function countOf(
         );
       });
       const others = stated.filter((r) => !finds.includes(r) && !filled.includes(r));
+      const ofOneTerminal = oneTerminal.map(({ wires }): StatementPlace => {
+        const node = all.nodes.get(wires![0]);
+        return node ? placeOfVoltage(node) : { sheet: '', list: 'imposed', name: wires![0] };
+      });
       const known = [...others, ...filled, ...finds];
       const behindParts = [...withheldFor(all, known)];
       const inOrder = [...others, ...filled, ...givenByParts(all, known), ...finds];
@@ -259,11 +281,26 @@ function countOf(
           netlist,
           ...lacking((r) => r.id === id),
         })),
-        ...left.map(({ at }, i) => ({
-          why: 'left' as const,
-          at,
-          ...lacking((r) => r === filled[i]),
+        ...oneTerminal.map((netlist, i) => ({
+          why: 'one-terminal' as const,
+          at: ofOneTerminal[i],
+          netlist,
+          // The voltage of a node with more terminals can wait for any of these nodes.
+          ...lacking((r) =>
+            toSet.some(
+              (x, j) =>
+                r === filled[j] &&
+                isHidden(x) &&
+                (isSameEntry(x.at, ofOneTerminal[i]) ||
+                  !ofOneTerminal.some((at) => isSameEntry(x.at, at))),
+            ),
+          ),
         })),
+        ...toSet.flatMap((x, i) =>
+          isHidden(x)
+            ? []
+            : [{ why: 'left' as const, at: x.at, ...lacking((r) => r === filled[i]) }],
+        ),
         ...tooMany.map(({ one, conflict }) => ({
           why: 'many' as const,
           at: one.statements[0],
@@ -285,25 +322,32 @@ function countOf(
 type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted };
 
 /** What the count of a sheet finds, for the gate of its calculation. */
-export function countedIn(sheet: LinedSheet): CountedSheet {
-  const { count, blockers } = countOf(sheet);
-  const { unread, tooMany, left, oneWay, found, choices, lengths, open, withheld } = count;
+export function countedIn(sheet: LinedSheet, columns?: CountOptions['columns']): CountedSheet {
+  const { count, tree, blockers } = countOf(sheet, { columns });
+  const { unread, tooMany, left, oneWay, oneTerminal, found, choices, lengths, open, withheld } =
+    count;
   // A value that is still to set can be what gives one of these, so they come after it.
-  const picked = choices && !left.length ? found.filter((x) => !x.setBy).map((x) => x.at) : [];
+  const isComplete = !left.length && !oneTerminal.length;
+  const picked = choices && isComplete ? found.filter((x) => !x.setBy).map((x) => x.at) : [];
   const isLength = (at: StatementPlace): boolean =>
     !at.sheet && at.list === 'params' && lengths.includes(at.name);
   const others = picked.filter((at) => !isLength(at));
   const openLengths = picked.filter(isLength);
   const findings = [
-    ...unread.map(({ at, names }) => ({
-      why: 'unresolved' as const,
-      names,
-      // A requirement on something that nothing defines is no reader of it.
-      relations: names.includes(at.name) ? [] : [lineText(placeLine(at))],
-      statements: [at],
-    })),
-    ...oneWay.map((netlist) => ({
-      why: 'one-way' as const,
+    ...unread.flatMap(({ at, names, wrong }): StructureFinding[] =>
+      wrong
+        ? [{ why: 'file', names: [at.name], relations: [], message: wrongText(at, wrong) }]
+        : names.map((name) => ({
+            why: 'unresolved',
+            names: [name],
+            // A requirement on something that nothing defines is no reader of it.
+            relations: name === at.name ? [] : [lineText(placeLine(at))],
+            statements: [at],
+            ...tree.noMeaningIn([name], at.sheet),
+          })),
+    ),
+    ...[...oneWay, ...oneTerminal].map((netlist) => ({
+      why: netlist.problem as 'one-way' | 'one-terminal',
       names: netlist.wires!.map(nodeVoltageName),
       relations: [],
       netlist,
@@ -492,12 +536,15 @@ const isTie = ({ reads, gives = [] }: Relation): boolean =>
   reads.some((id) => partsOf(id).kind === 'device' && !gives.includes(id));
 
 /** Which statement to clear first: a typed current, one of a transistor that states more than two
- *  quantities, and then what the design must reach. A length comes late, and so does a voltage that a
- *  source or a feedback loop holds, because a designer seldom gives these up. A value can stay open
- *  instead. */
+ *  quantities, and then what the design must reach. A length and the drain and body voltages of a transistor
+ *  come late, and so does a voltage that a source or a feedback loop holds, because a designer seldom
+ *  gives these up. A value can stay open instead. */
 const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: boolean): number => {
   if (list === 'required') return isHeld ? 5 : 2;
-  if (list === 'transistors') return key === 'id' ? 0 : key === 'L' ? 4 : isFull ? 1 : 3;
+  if (list === 'transistors') {
+    if (key === 'id') return 0;
+    return key === 'L' || key === 'vds' || key === 'vsb' ? 4 : isFull ? 1 : 3;
+  }
   return list === 'imposed' || list === 'elements' ? 5 : 6;
 };
 

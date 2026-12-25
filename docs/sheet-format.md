@@ -1910,6 +1910,9 @@ capacitor carries no DC current, so its value changes no node voltage and no cur
 read any param, equation or device quantity of the sheet, such as `CL + in__cgg`. It is refused where
 it reads a name that nothing on the sheet defines, or an analysis.
 
+A value that is infinite or not a number, such as `1/k` with `k` = 0, is an error that names the
+component. The verdict is then undetermined, because the circuit is not the one that the sheet describes.
+
 A resistor in series with a capacitor carries no DC current either, so its value may read the same
 results as the value of a capacitor. A nulling resistor `1/gm2` in series with a compensation
 capacitor is an example:
@@ -2430,9 +2433,12 @@ length also finds this range, and these rules hold:
   it closes in on the value where that requirement just holds. The complete design is then checked at
   that value, at every checked point. When a different requirement fails there, the search goes on from
   that one. A length ends on the drawing grid, and any other choice to four digits.
-- **What passes.** Every critical requirement counts, also one that this choice does not move. While such
-  a requirement fails, the choice has no feasible range. A found length leaves such a requirement to the
-  verdict instead.
+- **What passes.** A value passes only where the verdict at every checked point is feasible or compliant.
+  So every critical requirement counts, also an equality (`==`) and a requirement that this choice does
+  not move. A found length leaves those two to the verdict instead.
+- **Where the verdict is undetermined.** The value does not pass, although every requirement can pass
+  there. For example, an equation that no requirement reads has a mistake. The result then has no range,
+  and it names the mistake.
 - **Where the present value fails.** The result is the feasible range nearest to it.
 - **Where no value passes.** The result names the two requirements whose limits cross, or the one that
   fails at every value tried. Neither is a proof that no value exists, because the search tries only
@@ -2462,7 +2468,8 @@ stay as they are. For example, L of the input pair can go from 370 nm to 2 µm, 
 load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rules hold:
 
 - **What is checked.** Each design is checked at every condition and at every end of the operating range
-  that the call names, as `runConditions` checks them.
+  that the call names, as `runConditions` checks them. It passes on the same terms as a value of a
+  feasible range.
 - **The values.** Each choice is searched over the same values as its feasible range. What the tables hold
   for one choice is read with the other one in the middle of its range, so the typed value of one never
   moves the range of the other.
@@ -3573,7 +3580,7 @@ every placement together.
 
 Two evaluation options carry this, and are open to other uses: `imposed` sets solved params to
 given values, by name for the top sheet and by block path below it (`amp.V_x`), so an evaluation
-is one pass with no search (`solvedValuesIn(doc, result)` lists every solved value of a result in
+is one pass with no search (`solvedValuesIn(result)` lists every solved value of a result in
 that form); `perturb` takes one property of one device, named by its block path, a factor larger.
 With both unset, an evaluation is unchanged. A run with imposed values names them (`imposed` on the
 result and on each block's report) and carries one `sheet-imposed` warning saying the relations

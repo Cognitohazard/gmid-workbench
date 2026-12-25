@@ -69,7 +69,6 @@ import {
   restated,
   solvedRelation,
   unsupportedPart,
-  type SolvedStatement,
   type LinedSheet,
   type LinedVar,
   type Place,
@@ -89,6 +88,7 @@ import {
   firstPlacementsFirst,
   flatCircuit,
   hasParts,
+  namesNodes,
   nodesIn,
   prefixAt,
   sizedAt,
@@ -454,24 +454,30 @@ const EXTENSIVES: ReadonlySet<string> = new Set(EXTENSIVE);
 /** The device coordinates every sized device has as unknowns, whatever its givens name. */
 export const COORDINATES: readonly string[] = ['L', 'vgs', 'vds', 'vsb', 'W', 'id'];
 
-/** Why a sheet file has no quantity of a node: it places no part of a circuit, so nothing says what is on
- *  the node; it has no node of the name; or the node is ground, which has no capacitance of its own. */
-export type NoNode = 'no-circuit' | 'no-node' | 'ground';
+/** Why a name stands for nothing in a sheet file, where it reads a node or a part. The sheet:
+ *  - `no-circuit`: places no part of a circuit, so nothing says what is on the node;
+ *  - `no-node`: has no node of the name;
+ *  - `ground`: reads ground, which has no capacitance of its own;
+ *  - `no-part`: has no transistor and no block of the name;
+ *  - `no-column`: reads something of a transistor that is no quantity and no column of its table;
+ *  - `no-value`: reads something of a block that the block does not give. */
+export type NoMeaning = 'no-circuit' | 'no-node' | 'ground' | 'no-part' | 'no-column' | 'no-value';
 
-/** Names that read a node, such as `C(mir)`, and that stand for nothing, each with why. */
-export type NoNodes = Readonly<Record<string, NoNode>>;
+/** Names such as `C(mir)` and `M1__gm` that stand for nothing in a sheet file, each with why. */
+export type NoMeanings = Readonly<Record<string, NoMeaning>>;
 
 /** What a name in an expression stands for. */
 export interface NameMeaning {
   /** `node` is the voltage of a node and `capacitance` its capacitance, each by the name of the node in the
-   *  flat circuit. `value` is a constant or a scalar of the table. `nothing` is a name that nothing
-   *  provides. */
-  readonly kind: 'param' | 'equation' | 'device' | 'node' | 'capacitance' | 'value' | 'nothing';
+   *  flat circuit. `value` is a constant or a scalar of the table. `refused` is a value or an equation of
+   *  the sheet whose name is not allowed. `nothing` is a name that nothing provides. */
+  readonly kind:
+    'param' | 'equation' | 'device' | 'node' | 'capacitance' | 'value' | 'refused' | 'nothing';
   /** Its name at the place that has it, or that does not provide it. */
   readonly name: string;
   readonly at: Level;
-  /** For the name of a quantity of a node that a sheet file does not have: why. */
-  readonly noNode?: NoNode;
+  /** For the name of a quantity of a node or a part that a sheet file does not have: why. */
+  readonly noMeaning?: NoMeaning;
 }
 
 /** Where a name is read, beside the level it is read at. */
@@ -508,8 +514,8 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
     if (isKnown && (kind === 'node' || (doc.fromFile && hasParts(at.at as LinedSheet))))
       return { kind, name: wireAt(sheet, node), at };
     if (!doc.fromFile) return is('nothing');
-    const noNode = node === GROUND ? 'ground' : hasParts(doc) ? 'no-node' : 'no-circuit';
-    return { ...is('nothing'), noNode };
+    const noMeaning = node === GROUND ? 'ground' : hasParts(doc) ? 'no-node' : 'no-circuit';
+    return { ...is('nothing'), noMeaning };
   }
   if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
     return meaningOf(sheet, name, from);
@@ -542,8 +548,13 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
       if (!affix || affix === TABLE_AFFIX) return { ...m, kind: 'device' };
     }
     // A sheet provides what it has a value for, and a constant is no value of a sheet.
-    if (m?.kind === 'value' && !isBeforeSizing(m.name)) return { ...m, kind: 'nothing' };
-    return m ?? is('nothing');
+    const isConstant = m?.kind === 'value' && !isBeforeSizing(m.name);
+    if (m && m.kind !== 'nothing' && !isConstant) return m;
+    const nothing: NameMeaning = m ? { ...m, kind: 'nothing' } : is('nothing');
+    // A part that is there and has no level is a block without a sheet.
+    const isFile = !!sheet && (sheet.at as LinedSheet).fromFile;
+    if (!isFile || (!kid && lv.members.some((x) => x.name === split[0]))) return nothing;
+    return { ...nothing, noMeaning: !kid ? 'no-part' : isLine(kid.at) ? 'no-column' : 'no-value' };
   }
   if (lv.line && post && SIZED_META.has(name)) return is('device');
   if (readsScalar((sheet ?? lv).at, name)) return is('value');
@@ -741,10 +752,9 @@ export interface Bound {
 function algebra(b: Builder, lv: Level): void {
   const P = lv.path;
   for (const p of lv.params) {
-    const solved = engineSolved(p);
-    const u = b.param(lv, p.name, solved);
-    if (solved) {
-      const rel = solvedRelation(p) as SolvedStatement;
+    const rel = solvedRelation(p);
+    const u = b.param(lv, p.name, rel !== undefined);
+    if (rel) {
       b.relation(
         `c:${P}${p.name}`,
         'constraint',
@@ -976,7 +986,7 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
 function build(levels: readonly Level[], opts: LineStructureOptions): Builder {
   const b = new Builder(levels, opts);
   const top = levels[0].at as LinedSheet;
-  const shared = top.fromFile ? new Relations(top) : undefined;
+  const shared = top.fromFile ? new Relations(top, opts.columns) : undefined;
   if (shared) algebraOf(b, shared);
   else for (const lv of b.levels) algebra(b, lv);
   const netlist = netlistOf(b, shared);
@@ -1000,7 +1010,9 @@ function build(levels: readonly Level[], opts: LineStructureOptions): Builder {
   const placeOf = (x: StructureRelation): number => place.get(x.level)!;
   b.relations.push(...b.relations.splice(first).sort((x, y) => placeOf(x) - placeOf(y)));
   if (netlist && chosen) nodes(b, netlist, sizings, tables, chosen);
-  b.nodes = chosen?.plan;
+  // The searches of a sheet file are chosen without a circuit too. Where no part is on a node, there is
+  // then no circuit to check.
+  b.nodes = !shared || namesNodes(flatCircuit(b.levels)) ? chosen?.plan : undefined;
   return b;
 }
 
@@ -1073,10 +1085,11 @@ interface Netlist extends Omit<Stated, 'shares'> {
   readonly same?: ReadonlyMap<string, Same>;
 }
 
-/** The statements of the netlist, or undefined for a sheet that states no wiring. */
+/** The statements of the netlist, or undefined for a sheet of the earlier format that states no wiring. A
+ *  sheet from a file says nothing about searches, so its searches are chosen with or without a circuit. */
 function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefined {
   const top = b.levels[0].at as LinedSheet;
-  if (!statesWiring(top) || top.nodes === 'none') return undefined;
+  if (!shared && (!statesWiring(top) || top.nodes === 'none')) return undefined;
   // Of two equal halves, the one that is calculated then has the sizes that the sheet states.
   const flat = firstPlacementsFirst(flatCircuit(b.levels));
   // A transistor that states no drain voltage is not sized, so its voltages relate no nodes.
@@ -2178,6 +2191,11 @@ export class SheetTree {
     return this.read().graph;
   }
 
+  /** The names that the table of each transistor has. Undefined where the tree has no tables. */
+  get columns(): LineStructureOptions['columns'] {
+    return this.opts.columns;
+  }
+
   /** What gives each node of the netlist its voltage. Undefined for a sheet that states no wiring. */
   get nodes(): NodePlan | undefined {
     return this.read().nodes;
@@ -2215,16 +2233,21 @@ export class SheetTree {
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's
    *  transistor is sized where the expression is read (ReadAt). */
   meaning(name: string, path: string, post = true): NameMeaning {
-    return meaningOf(this.at(path), name, { ...this.opts, post });
+    const lv = this.at(path);
+    if (lv === this.top && !isLine(lv.at)) {
+      const isRefused = lv.at.leftOut?.some((x) => x.isValue && x.location === name);
+      if (isRefused) return { kind: 'refused', name, at: lv };
+    }
+    return meaningOf(lv, name, { ...this.opts, post });
   }
 
-  /** Why each of `names` that reads a node at the level at `path` and that stands for nothing does so. */
-  noNodeIn(names: readonly string[], path: string): { readonly noNode?: NoNodes } {
+  /** Why each of `names` that a sheet file writes at `path` and that stands for nothing does so. */
+  noMeaningIn(names: readonly string[], path: string): { readonly noMeaning?: NoMeanings } {
     const why = names.flatMap((name) => {
-      const { noNode } = this.meaning(name, path);
-      return noNode ? [[name, noNode] as const] : [];
+      const { noMeaning } = this.meaning(name, path, false);
+      return noMeaning ? [[name, noMeaning] as const] : [];
     });
-    return why.length ? { noNode: Object.fromEntries(why) } : {};
+    return why.length ? { noMeaning: Object.fromEntries(why) } : {};
   }
 
   /** Each name that an expression of the level at `path` reads, in the order of first use, with what

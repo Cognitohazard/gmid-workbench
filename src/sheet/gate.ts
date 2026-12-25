@@ -15,7 +15,7 @@ import {
   relationsOf,
   restsOn,
   type CircuitGraph,
-  type NoNodes,
+  type NoMeanings,
   type StructureRelation,
 } from './structure';
 import { OWN_DEVICE, PATH_SEP, parses } from './types';
@@ -32,10 +32,12 @@ export const STRUCTURE = '';
  *    of them set one wire (repeatedStatements in wiring.ts);
  *  - `duplicate`: a name that more than one param or equation of the level has, so no one value is
  *    the value of that name;
- *  - `file`: something that a sheet file states and that its lines leave out (LinedSheet.leftOut);
+ *  - `file`: something that a sheet file states and that its lines leave out (LinedSheet.leftOut), or a
+ *    statement of it with an expression that is not read (Undefined.wrong);
  *  - `left`: statements that a sheet file still needs (countStatements);
  *  - `many`: statements of a sheet file of which one is too many (countStatements);
  *  - `one-way`: a node of a sheet file whose currents all arrive, or all leave (NodeRule `stuck`);
+ *  - `one-terminal`: a node that only one terminal names, so its voltage is not one to set;
  *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick. */
 export type StructureWhy =
   | 'under'
@@ -47,6 +49,7 @@ export type StructureWhy =
   | 'left'
   | 'many'
   | 'one-way'
+  | 'one-terminal'
   | 'pick';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
@@ -63,8 +66,8 @@ export interface StructureFinding {
   /** For a name that does not resolve at a level that sizes a device: a column of a table other
    *  than the one evaluated could define it. */
   readonly column?: true;
-  /** For a name of a sheet file that reads a node and that does not resolve: why, by the name. */
-  readonly noNode?: NoNodes;
+  /** For a name of a sheet file that reads a node or a part and that does not resolve: why, by the name. */
+  readonly noMeaning?: NoMeanings;
   /** For a name declared more than once: the 1-based position of each declaration in the level's
    *  params list, and in its equations list. */
   readonly places?: readonly number[];
@@ -76,7 +79,8 @@ export interface StructureFinding {
   readonly areLengths?: true;
   /** For what the lines of a sheet file leave out: the message that says so. */
   readonly message?: string;
-  /** For a node whose currents all flow one way: the node, and the transistors on it. */
+  /** For a node whose currents all flow one way: the node, and the transistors on it. For one that only one
+   *  terminal names: the node. */
   readonly netlist?: NetlistAbout;
 }
 
@@ -95,15 +99,15 @@ export interface StructureProblem extends StructureFinding {
 
 /** What a value waits for in a sheet file: a part whose entry has a mistake (`mistake`), a statement that is
  *  missing (`left`), one that is too many (`many`), one that reads a name which nothing defines
- *  (`unresolved`), a value to find that nothing picks (`pick`), or the voltage of a node whose currents all
- *  flow one way (`one-way`). */
+ *  (`unresolved`), a value to find that nothing picks (`pick`), the voltage of a node whose currents all
+ *  flow one way (`one-way`), or a node that only one terminal names (`one-terminal`). */
 export interface Blocker {
-  readonly why: 'mistake' | 'left' | 'many' | 'unresolved' | 'pick' | 'one-way';
+  readonly why: 'mistake' | 'left' | 'many' | 'unresolved' | 'pick' | 'one-way' | 'one-terminal';
   /** The place of the statement, or the entry of the part (PartEntry). */
   readonly at: StatementPlace;
   /** The names that nothing defines. */
   readonly names?: readonly string[];
-  /** The node whose currents all flow one way, and the transistors on it. */
+  /** The node whose currents all flow one way, and the transistors on it, or the node of one terminal. */
   readonly netlist?: NetlistAbout;
 }
 
@@ -137,8 +141,11 @@ export interface GateOptions {
    *  does not hold, because its sheet is not known or it is nested too deep.
    *  The block's own item says why it is not evaluated, and what reads it waits on that block. */
   readonly waits?: (level: string, name: string) => boolean;
-  /** Why a name of a level that nothing defines reads no node (StructureFinding.noNode). */
-  readonly noNode?: (level: string, names: readonly string[]) => { readonly noNode?: NoNodes };
+  /** Why a name of a level that nothing defines reads no node and no part (StructureFinding.noMeaning). */
+  readonly noMeaning?: (
+    level: string,
+    names: readonly string[],
+  ) => { readonly noMeaning?: NoMeanings };
   /** What the count of the statements of a sheet file finds. */
   readonly counted?: Counted;
   /** The unknowns that something outside the graph leaves without a value, by their ids, each with what
@@ -325,7 +332,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
           names: [name],
           relations: reads.map((x) => nameOf(givenBy(x))),
           ...(sized ? { column: true as const } : {}),
-          ...opts.noNode?.(level, [name]),
+          ...opts.noMeaning?.(level, [name]),
         },
         reads.map(givenBy),
       );

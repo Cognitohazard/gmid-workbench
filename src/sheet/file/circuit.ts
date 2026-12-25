@@ -3,11 +3,11 @@
 //
 // Pure; zero DOM.
 
+import { withDots } from '../types';
 import type { Part } from '@gmid/circuit-drawing';
 import { circuitOfSheet, flatCircuit, type CircuitOfSheet } from '../flat';
 import type { LinedSheet } from '../lines';
 import { treeOf } from '../structure';
-import { withDots } from './names';
 
 const withDottedNodes = (p: Part): Part => {
   if ('between' in p) {

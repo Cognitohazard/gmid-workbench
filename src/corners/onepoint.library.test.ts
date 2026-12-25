@@ -29,7 +29,7 @@ const atFixedSizes = (circuit: Circuit): string => {
 function atDesign(circuit: Circuit, result: SheetResult, sheet: LinedSheet): string {
   const searched = circuit.graph.searched.flat();
   if (!searched.length) return 'no search';
-  const solved = solvedValuesIn(sheet, result);
+  const solved = solvedValuesIn(result);
   const pass = new Calculation(circuit).run(solved);
   const rangeOf = (name: string): readonly [number, number] => {
     const read = result.ranges?.find((r) => r.param === name);

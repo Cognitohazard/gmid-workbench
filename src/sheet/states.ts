@@ -3,12 +3,12 @@
 // read from the list by four rules. Pure data and pure functions: what a reader sees is built from
 // these in one place (describe.ts), never written by the code that produces them.
 
-import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
+import type { AxisGap, EntryProblem, NetlistAbout, NetlistProblem, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './types';
 import type { ProofDirection } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
-import type { NoNodes } from './structure';
+import type { NoMeanings } from './structure';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
@@ -194,8 +194,8 @@ export interface CannotEvaluateData {
   readonly side?: 'lhs' | 'rhs' | 'both';
   /** For a check: the name each side reads that no entry declares. */
   readonly sides?: { readonly lhs?: string; readonly rhs?: string };
-  /** For a name of a sheet file that reads a node and that does not resolve: why, by the name. */
-  readonly noNode?: NoNodes;
+  /** For a name of a sheet file that reads a node or a part and that does not resolve: why, by the name. */
+  readonly noMeaning?: NoMeanings;
   /** For a hold that gives no number where the design is sized: the param it sets and its
    *  statement, as the sheet writes it. */
   readonly hold?: {
@@ -654,12 +654,13 @@ export type Attributes =
   | { readonly kind: 'sheet' }
   | { readonly kind: 'value' | 'device'; readonly fallbacks?: readonly Fallback[] }
   | {
-      /** A solved param the run imposed at a given value instead of solving: the value, and the
-       *  relation that was not checked there. The point evaluated is not a solution of the sheet. */
+      /** A value to find that the run imposed at a given one instead of finding it: the value, and the
+       *  relation that was not checked there. A sheet file writes no relation. The point evaluated is
+       *  not a solution of the sheet. */
       readonly kind: 'imposed';
       readonly value: number;
       readonly unit?: string;
-      readonly relation: {
+      readonly relation?: {
         readonly lhs: string;
         readonly rhs: string;
         readonly field: RelationField;
@@ -1070,8 +1071,10 @@ export const marginReadable = (i: Item): boolean =>
 export const isComplete = (res: { items?: readonly Item[] }): boolean =>
   res.items !== undefined && incompleteOn(res.items).length === 0;
 
-/** Whether an item is a solved param the run imposed at a given value instead of solving. */
-export const isImposed = (i: Item): boolean =>
+/** Whether an item is a value to find that the run imposed at a given one instead of finding it. */
+export const isImposed = (
+  i: Item,
+): i is Item & { readonly attributes: Extract<Attributes, { kind: 'imposed' }> } =>
   i.status === 'ok' && i.attributes?.kind === 'imposed';
 
 const HARDWARE: ReadonlySet<ItemKind> = new Set(['device', 'search', 'sheet']);
@@ -1209,11 +1212,14 @@ const imposedRule: VerdictRule = (items, failed) => {
 /** What the structure check finds where a line has a mistake. A value that is left to set is none. */
 const MISTAKES: ReadonlySet<StructureWhy> = new Set(['file', 'unresolved', 'cycle', 'duplicate']);
 
+/** What the check of the netlist finds where its values are not those of the design. */
+const OFF_DESIGN: ReadonlySet<NetlistProblem> = new Set(['unbalanced', 'one-way', 'not-finite']);
+
 /** Whether the values are not those of the design in the sheet: the currents at a node cannot balance or
- *  do not, or a line has a mistake, such as one that cannot be read or that reads itself. */
+ *  do not, a component has no finite value, or a line has a mistake, such as one that cannot be read or that reads itself. */
 const isOtherDesign = (c: Cause): boolean =>
   c.kind === 'not-determined'
-    ? (c.data.netlist ?? []).some((n) => n.problem === 'unbalanced' || n.problem === 'one-way') ||
+    ? (c.data.netlist ?? []).some((n) => OFF_DESIGN.has(n.problem)) ||
       (c.data.structure ?? []).some((f) => MISTAKES.has(f.why))
     : c.kind === 'cannot-evaluate' &&
       (c.data.why === 'syntax' || !!c.data.notFinite?.includes(c.data.name));

@@ -615,6 +615,7 @@ export function conditionIssueText(
   // how a reader meets it. Every other device field is the device's own name already.
   const bound = (binding: string): string => (nameBinding ? nameBinding(binding) : binding);
   const said = (lines: Line[]): Said => ({ lines, notes: notesOf(device, [key]) });
+  const askedBy = 'isTransistor' in issue && issue.isTransistor ? 'Transistor' : 'Block';
   // A device problem in the words the verdict gives it too (deviceProblemText), then what it did,
   // and the blocks that are sized on the device where the sheet's own device is another.
   const sizedOn = (name: string): Line[] => {
@@ -623,8 +624,8 @@ export function conditionIssueText(
     const names = andLines(blocks.map((b) => [nm(b)]));
     return [
       blocks.length > 1
-        ? t`Blocks ${names} are sized on ${nm(name)}.`
-        : t`Block ${names} is sized on ${nm(name)}.`,
+        ? t`${askedBy}s ${names} are sized on ${nm(name)}.`
+        : t`${askedBy} ${names} is sized on ${nm(name)}.`,
     ];
   };
   const problemSaid = (
@@ -639,7 +640,7 @@ export function conditionIssueText(
     case 'absent-condition':
       return issue.missing === 'device'
         ? said([
-            t`Block ${nm(issue.block ?? '')} names the device ${nm(bound(issue.device))}, and no table of ${nm(bound(issue.device))} is loaded.`,
+            t`${askedBy} ${nm(issue.block ?? '')} names the device ${nm(bound(issue.device))}, and no table of ${nm(bound(issue.device))} is loaded.`,
             t`So the engine did not run this condition.`,
             t`Load a table of ${nm(bound(issue.device))} at ${where}.`,
           ])

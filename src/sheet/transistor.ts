@@ -27,7 +27,7 @@ import { fingerWidthOf } from '../finger';
 import { fingerOn, inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
-import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
+import { BIAS_AXES, OWN_DEVICE, joinProvide, sheetScalars, type SizingReport } from './types';
 
 /** How far a diode-connected device's drain voltage may sit from its gate voltage, relative to
  *  the gate voltage, before the difference is the table's hull rather than interpolation. */
@@ -850,9 +850,10 @@ export function tableNames(
     if (why === undefined) columns.set(name, name);
     else if (!used.has(to)) {
       columns.set(name, to);
+      const read = inNamesOfSheet(line) ? joinProvide(line.name, to) : to;
       note(
         column,
-        `the table's "${column}" column is read as "${to}": ${why}, which keeps its meaning`,
+        `the table's "${column}" column is read as "${read}": ${why}, which keeps its meaning`,
       );
     } else {
       columns.set(name, undefined);

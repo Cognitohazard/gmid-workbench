@@ -32,6 +32,7 @@ import {
   type SheetVar,
 } from '../sheet';
 import type { DeviceResolver } from '../sheet/eval';
+import { readSheet } from '../sheet/file';
 import type { DeviceTable } from '../types';
 import {
   markTargets,
@@ -765,6 +766,22 @@ describe('the search', () => {
     // And the candidate still says nothing settled, so a reader cannot take the check it now
     // passes for a design that works.
     expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
+  });
+
+  it('lists no value that the tool did not find among those it changed', () => {
+    const range = { min: 0, max: 10 };
+    const { lines } = readSheet({
+      ...{ formatVersion: 3, title: 'stuck', required: { y: 100 } },
+      params: [
+        { name: 'x', owner: 'choice', value: 'find', range },
+        { name: 'k', owner: 'choice', value: 1, range: { min: 1, max: 9 } },
+      ],
+      equations: [{ name: 'y', expr: '2*x + 1' }],
+      checks: [{ id: 'need-k', kind: 'critical', lhs: 'k', op: '>=', rhs: 8 }],
+    });
+    const c = pickTopology({}, { path: 'synthetic/stuck', doc: lines! }, table, undefined, {});
+    expect(c.verdict).toBe('did-not-close');
+    expect(c.knobs).toEqual({ k: 9 });
   });
 
   // A requirement that gives no number leaves the verdict undetermined, and no check fails. The

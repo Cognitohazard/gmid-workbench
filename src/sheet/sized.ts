@@ -17,7 +17,8 @@
 //  - A supply, an input or a load moves over the range that the design must work over. A component inside
 //    the circuit and a current that are calculated from it keep the number of the design point. A tail
 //    current of SR*CL is one of these: a larger load doesn't give the circuit another one. The current of
-//    a load outside the circuit follows, such as V_out/200k.
+//    a load outside the circuit follows, such as V_out/200k. So does a current with a factor that moves and
+//    that has no other purpose, such as I0*(1 + x).
 //
 // Pure; zero DOM.
 
@@ -30,6 +31,7 @@ import { flatCircuit, statedAt } from './flat';
 import {
   isLine,
   mapMembers,
+  type KeptNumber,
   type LinedSheet,
   type LinedVar,
   type SizedFrom,
@@ -42,8 +44,10 @@ import { NO_WARN, evalFinite } from './scalar';
 import { typedReads } from './typedreads';
 import { partsOf, type Level } from './structure';
 import {
+  ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
+  PROVIDE_SEP,
   blockPath,
   joinProvide,
   prefixBlockPath,
@@ -88,6 +92,9 @@ interface Plan {
   readonly numbered: Set<string>;
   readonly atEnds: SizedFrom['atEnds'][number][];
   readonly typedReads: SizedFrom['typedReads'];
+  /** The values that move and that each stated size, current or component would follow, if it did not keep
+   *  its number: by the path of its sheet with its name. */
+  readonly kept: Map<string, readonly string[]>;
 }
 
 /** The plans of a sheet, by the value that moves. */
@@ -118,6 +125,9 @@ type Read = Pick<Said, 'expr' | 'binds'>;
 
 const isVoltage = (q: string | undefined): q is keyof typeof ENDS => Object.hasOwn(ENDS, q ?? '');
 
+/** What a transistor states about its branch. Its size follows from the rest. */
+const NOT_A_SIZE: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
+
 function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   const all = new Relations(sheet);
   const { tree, nodes, driven, placed } = all;
@@ -135,6 +145,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
     numbered: new Set(),
     atEnds: [],
     typedReads: typedReads(all),
+    kept: new Map(),
   };
 
   // --- what an expression follows from ---
@@ -147,6 +158,12 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   const follows = (said: Read, from: ReadonlySet<string> = moving): boolean =>
     !moving.has(all.namedBy(said) ?? '') &&
     [...all.behind(Object.values(said.binds))].some((id) => from.has(id));
+  /** Record what a number that stays would follow. */
+  const keeps = (key: string, { binds }: Read): void => {
+    const by = [...all.behind(Object.values(binds))].filter((id) => moving.has(id));
+    const names = new Set([...(plan.kept.get(key) ?? []), ...by.map((id) => partsOf(id).name)]);
+    if (names.size) plan.kept.set(key, [...names]);
+  };
   /** The values to find that a component reads. */
   const hardware = new Set<string>();
   /** The value of a part of the hardware that is only a name keeps the number that the part has. */
@@ -154,13 +171,28 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
     const id = all.namedBy(said);
     if (id !== undefined && (readsResult([id]) || follows(said))) plan.fixed.add(id);
   };
-  const isCurrent = (id: string): boolean => {
+  const unitOf = (id: string): string | undefined => {
     const { kind, path, name } = partsOf(id);
     const { params = [], equations = [] } = tree.levels.get(path) ?? {};
-    return (kind === 'param' ? params : equations).find((x) => x.name === name)?.unit === 'A';
+    return (kind === 'param' ? params : equations).find((x) => x.name === name)?.unit;
   };
+  const isCurrent = (id: string): boolean => unitOf(id) === 'A';
+  /** The values that the wiring reads: a component or an imposed voltage. */
+  const inWiring = all.behind(
+    levels.flatMap((lv) =>
+      isLine(lv.at)
+        ? []
+        : [
+            ...(lv.at.elements ?? []).map((e) => String(e.value)),
+            ...Object.values((lv.at.levels ?? {}) as Record<string, string>),
+          ].flatMap((expr) => [...tree.reads(expr, statedAt(lv).path).ids]),
+    ),
+  );
   // A mirror follows its reference. So a current keeps its number only where it follows from another value.
-  const targets = new Set([...moving].filter((id) => !isCurrent(id)));
+  // A plain number that the wiring doesn't read, such as x in I*(1 + x), moves the current itself.
+  const targets = new Set(
+    [...moving].filter((id) => !isCurrent(id) && (inWiring.has(id) || (unitOf(id) ?? '') !== '')),
+  );
   /** Whether a typed current keeps its number. Each current that it follows from then does too, so an
    *  equation such as I_tail/CL reads the current that the circuit has. */
   const keepsCurrent = (said: Read): boolean => {
@@ -187,11 +219,17 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
       else if (follows(said)) isKept = kind !== 'V' && !isOutside;
       if (!isKept) continue;
       plan.components.add(`${path}${name}`);
+      keeps(`${path}${name}`, said);
       fixName(said);
     }
   }
-  for (const { at, said = [] } of all.statements)
-    if (at?.list === 'transistors' && (at.key === 'W' || at.key === 'L')) said.forEach(fixName);
+  for (const { at, said = [] } of all.statements) {
+    if (at?.list !== 'transistors' || NOT_A_SIZE.has(at.key!)) continue;
+    // A gm/ID gave the width at the design point, so the width stays where the gm/ID would move.
+    const isSize = at.key === 'W' || at.key === 'L';
+    if (isSize) said.forEach(fixName);
+    keeps(`${at.sheet}${joinProvide(at.name, isSize ? at.key! : 'W')}`, said[said.length - 1]);
+  }
 
   // --- what each statement sets at the design point ---
   const imposed = new Set(flatCircuit(levels).levels.map(({ wire }) => wire));
@@ -339,10 +377,14 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
       const path = `${at.sheet}${at.name}${PATH_SEP}`;
       const isStated =
         !tree.levels.get(path)?.line?.nodes || (plan.currents.has(path) && !plan.assumed.has(path));
-      if (isStated && keepsCurrent(typed)) plan.numbered.add(path);
+      if (!isStated || !keepsCurrent(typed)) continue;
+      plan.numbered.add(path);
+      keeps(`${at.sheet}${joinProvide(at.name, at.key)}`, typed);
     } else if (at?.list === 'required' && loose.has(placeKey(at))) {
       const isTyped = !readsResult(Object.values(typed.binds));
-      if (isTyped && keepsCurrent(typed)) plan.numbered.add(placeKey(at));
+      if (!isTyped || !keepsCurrent(typed)) continue;
+      plan.numbered.add(placeKey(at));
+      keeps(placeKey(at), typed);
     }
   }
   return plan;
@@ -391,24 +433,38 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const assumedSource: string[] = [];
   const unrecorded: string[] = [];
   const gates: SizedFrom['gates'][number][] = [];
+  const kept: KeptNumber[] = [];
+  const keep = (sheet: string, name: string, value: number | undefined, unit: string): void => {
+    const by = plan.kept.get(`${sheet}${name}`);
+    if (!by || value === undefined) return;
+    const now = by.map((from) => ({ name: from, value: base.values?.[from] ?? NaN }));
+    kept.push({ sheet, name, value, unit, by: now });
+  };
 
   const lineOf = (
     line: TransistorLine,
-    path: string,
+    sheet: string,
     sizing: SizingReport | undefined,
     numberOf: (expr: string) => number | undefined,
   ): TransistorLine => {
     if (!sizing?.ok) return line;
+    const path = `${sheet}${line.name}${PATH_SEP}`;
+    const keeps = (key: string, value: number | undefined, unit: string): void =>
+      keep(sheet, joinProvide(line.name, key), value, unit);
     // A second placement still says which sheet has the first one.
     const at = line.placed === undefined ? undefined : line.states.L?.at;
     const of = (v: number): Statement => ({ ...numbered(v), ...(at === undefined ? {} : { at }) });
     const size = { W: of(sizing.W), L: of(sizing.L) };
     const now = plan.numbered.has(path) ? numberOf(line.states.id!.expr) : undefined;
     const typed = now === undefined ? line.states.id : numbered(now);
+    keeps('W', sizing.W, 'm');
+    keeps('L', sizing.L, 'm');
+    keeps('id', now, 'A');
     // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
     if (!line.nodes) {
       const { W, vds, vsb } = line.states;
       const id = typed ?? numbered(sizing.id);
+      if (!W && !typed) assumedSource.push(blockPath(path));
       const states = W ? { ...line.states, ...size } : { vds, vsb, id, ...size };
       return { ...line, states };
     }
@@ -428,7 +484,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     const below = mapMembers(s, (m, i) => {
       const under = `${path}${m.name}${PATH_SEP}`;
       const report = at.blocks?.[i];
-      if (isLine(m)) return lineOf(m, under, report?.sizing, numberOf);
+      if (isLine(m)) return lineOf(m, path, report?.sizing, numberOf);
       if (!m.doc || !report) return m;
       const given = Object.entries(m.params ?? {}).map(([name, expr]) => {
         const value = plan.fixed.has(`p:${under}${name}`) ? report.values?.[name] : undefined;
@@ -439,6 +495,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     const elements = s.elements?.map((e) => {
       if (!plan.components.has(`${path}${e.name}`)) return e;
       const value = numberOf(String(e.value));
+      keep(path, e.name, value, ELEMENT_UNITS[e.kind]);
       return value === undefined ? e : { ...e, value };
     });
     const params = s.params.map((p): LinedVar => {
@@ -465,6 +522,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     const required = Object.entries(s.required ?? {}).flatMap(([left, right]) => {
       if (plan.gone.has(`${path}${left}`)) return [];
       const now = plan.numbered.has(`${path}${left}`) ? numberOf(right) : undefined;
+      keep(path, left, now, 'A');
       return [[left, now === undefined ? right : String(now)]];
     });
     return {
@@ -479,7 +537,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   };
   const doc = sheetOf(sheet, base, '');
   return {
-    doc: { ...doc, sized: { gates, atEnds: plan.atEnds, typedReads: plan.typedReads } },
+    doc: { ...doc, sized: { gates, atEnds: plan.atEnds, typedReads: plan.typedReads, kept } },
     assumedSource,
     unrecorded,
   };
@@ -539,3 +597,32 @@ export const idealGateWarnings = ({ sized }: LinedSheet): QAWarning[] =>
       location: name,
     }),
   );
+
+/** Whether two numbers differ by more than rounding. */
+const isApart = (a: number, b: number): boolean =>
+  Math.abs(a - b) > 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+
+/** What a sized design says of each size, current and component that keeps its number at a point where a
+ *  value that it follows from has moved. */
+export const keptWarnings = (
+  { sized }: LinedSheet,
+  values: Readonly<Record<string, number>>,
+): QAWarning[] =>
+  (sized?.kept ?? []).flatMap(({ sheet, name, value, unit, by }) => {
+    const moved = by.filter((from) => isApart(values[from.name], from.value)).map((x) => x.name);
+    if (!moved.length) return [];
+    const last = moved[moved.length - 1];
+    const names =
+      moved.length > 1 ? `${moved.slice(0, -1).join(', ')} and ${last} move` : `${last} moves`;
+    const quantity = name.replaceAll(PROVIDE_SEP, PATH_SEP);
+    return [
+      prefixBlockPath(sheet.split(PATH_SEP).slice(0, -1), {
+        rule: 'sheet-kept-number',
+        severity: 'warning',
+        message:
+          `${quantity} stays at ${quantityText(value, unit)} when ${names}.` +
+          (unit === 'A' ? ' To move it, give the current its own operating range.' : ''),
+        location: name,
+      }),
+    ];
+  });

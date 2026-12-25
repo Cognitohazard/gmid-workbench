@@ -12,7 +12,6 @@ import {
   OWN_DEVICE,
   PATH_SEP,
   childPath,
-  engineSolved,
   constraintIssue,
   failedParams,
   declarationWhy,
@@ -2062,7 +2061,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
       fail(
         {
           kind: 'cannot-evaluate',
-          data: { why: 'syntax', name: p.name, reason: '', syntax: { expression, ...syntax } },
+          data: { why: 'syntax', name: p.name, reason: '', syntax },
         },
         { param: p.name },
       );
@@ -2401,7 +2400,7 @@ export function solveTree(run: Run): Solution {
       .filter((p) => {
         const id = `${path}${p.name}`;
         return (
-          engineSolved(p) &&
+          solvedRelation(p) &&
           !ctx.unfound.has(id) &&
           !gates.withheld.has(`p:${id}`) &&
           !isImposed(options.imposed, id)

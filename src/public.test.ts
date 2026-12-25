@@ -109,7 +109,7 @@ const CALLS: Record<string, () => unknown> = {
   resolvedSheet: () => core.resolvedSheet(file, REFS),
   selectedRange: () => core.selectedRange(doc, core.ALL_CORNERS),
   selectionRun: () => core.selectionRun(device, doc, core.ALL_CORNERS),
-  solvedValuesIn: () => core.solvedValuesIn(doc, res),
+  solvedValuesIn: () => core.solvedValuesIn(res),
   typedOutside: () => core.typedOutside(doc, res),
   typedVoltages: () => core.typedVoltages(doc),
   unitOfSides: () => core.unitOfSides(doc, 'VDD'),

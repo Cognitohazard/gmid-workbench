@@ -106,7 +106,12 @@ export function searchLengths(
   const values: Record<string, number> = Object.fromEntries(
     doc.params.filter(finds).map((p) => [p.name, p.value]),
   );
-  const readings = new Readings(probe, middleOf(probe, doc.params.filter(finds)));
+  const readings = new Readings(
+    probe,
+    middleOf(probe, doc.params.filter(finds)),
+    () => {},
+    'length',
+  );
   const searches: ((reasons: boolean) => LengthFound)[] = [];
   const lengths: LengthFound[] = [];
   let missing: string | undefined;

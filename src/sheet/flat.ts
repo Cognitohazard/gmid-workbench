@@ -262,6 +262,11 @@ export interface FlatCircuit {
   readonly unsupported: readonly FlatUnknown[];
 }
 
+/** Whether a transistor or a component of the circuit names a node. */
+export const namesNodes = ({ devices, halfWired, elements, unsupported }: FlatCircuit): boolean =>
+  devices.length + halfWired.length + elements.length > 0 ||
+  unsupported.some(({ nodes }) => nodes.length > 0);
+
 /** The blocks whose sheet is missing, by path, each with the nodes that its ports are on. */
 export const blocksWithoutSheet = (levels: Iterable<Level>): { path: string; nodes: string[] }[] =>
   [...levels].flatMap((lv) =>
