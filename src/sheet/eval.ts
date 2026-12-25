@@ -730,7 +730,8 @@ function evaluateNode(
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the sized design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
-    const lists = blockLists(doc, r.items, r.blocks, opts.cornerCheck === true);
+    const { items: other } = simplified ?? {};
+    const lists = blockLists(doc, r.items, r.blocks, opts.cornerCheck === true, other);
     const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,
@@ -742,7 +743,6 @@ function evaluateNode(
       return { ...rest, ...runVerdict(doc, r.items ?? [], { held: true }) };
     }
     if (!simplified) return listed;
-    const { items: other } = simplified;
     return { ...listed, simplified, ...runVerdict(doc, r.items ?? [], { simplified: other }) };
   };
   const idealBiases = opts.cornerCheck

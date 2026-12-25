@@ -258,7 +258,7 @@ export function withCheck(
 ): SheetResult {
   const { items, ...verdicts } = judged(sheet, res, pre);
   // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(sheet, items, res.blocks, false);
+  const blocks = blockLists(sheet, items, res.blocks, false, res.simplified?.items);
   return {
     ...withValidation([...pre, ...bound], res, sheet, items),
     ...verdicts,

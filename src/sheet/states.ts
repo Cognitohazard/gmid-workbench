@@ -793,9 +793,6 @@ const isUnfound = (c: Cause): boolean => {
 
 /**
  * The choices not yet ruled on, in one place, so that each is a change here alone:
- *  - `simplifiedProof`: what a proof on the simplified circuit — a search there that ends "no
- *    solution (proved)" — does to the verdict of a full circuit that has no design. Read in one
- *    place (withSimplifiedProof). It leaves the verdict undetermined until it is ruled.
  *  - `equationOnly`: the verdict of a sheet that sizes no device and solves nothing, where every
  *    item is ok. It has no design to be feasible; "feasible" stands until its word is ruled.
  *  - `unreadValue`: what a failed or withheld value that no requirement and no output reads
@@ -805,29 +802,7 @@ const isUnfound = (c: Cause): boolean => {
 export const OPEN_RULINGS: {
   readonly equationOnly: DesignVerdict;
   readonly unreadValue: 'undetermined' | 'not-calculated';
-  readonly simplifiedProof: 'undetermined' | 'infeasible';
-} = { equationOnly: 'feasible', unreadValue: 'undetermined', simplifiedProof: 'undetermined' };
-
-/**
- * The verdict of a sheet, given what its simplified circuit proved (SimplifiedReport.items): the
- * one place that reads OPEN_RULINGS.simplifiedProof. Where the full circuit has a design, the full
- * circuit decides and `v` stands. Where it has none, a search on the simplified circuit that ends
- * "no solution (proved)", not as a member of a set, gives the verdict the ruling names; while that
- * ruling is undetermined, `v` stands. A search that only found no solution proves nothing.
- */
-export function withSimplifiedProof(
-  v: Verdict,
-  design: readonly Item[],
-  simplified: readonly Item[] | undefined,
-): Verdict {
-  // The full circuit decides where it has a design, and where it proved there is none.
-  if (!simplified?.length || hasDesign(design) || v.verdict === 'infeasible') return v;
-  const proved = failedItems(simplified).filter(
-    (f) => f.cause.kind === 'no-solution' && !setOf(f.cause),
-  );
-  if (!proved.length || OPEN_RULINGS.simplifiedProof === 'undetermined') return v;
-  return { verdict: 'infeasible', failed: proved };
-}
+} = { equationOnly: 'feasible', unreadValue: 'undetermined' };
 
 /**
  * The cause of a search that found no solution in what it searched, from its data — where its
@@ -987,6 +962,9 @@ export interface Verdict<V extends string = DesignVerdict> extends Compared {
   readonly verdict: V;
   /** Each failed item the verdict rests on. */
   readonly failed: readonly AtEnd<ItemRef & { readonly cause: Cause }>[];
+  /** The circuit that `failed` is about, where it is not the full circuit. The simplified circuit has no
+   *  design, and the engine found none for the full circuit and proved nothing about it. */
+  readonly circuit?: 'simplified';
   /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
    *  undetermined. */
   readonly imposed?: readonly ItemRef[];
@@ -1199,7 +1177,7 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * give undetermined, because the point evaluated is not a solution of the sheet. One is for an item that
  * the run imposed at a given value instead of solving, which the verdict names in `imposed`. The other is
  * for a node whose currents do not balance, and for a line with a mistake (isOtherDesign).
- * The five rules are:
+ * The six rules are:
  *  1. a search failed with "no solution (proved)", or it is proved that a choice cannot be in its range:
  *     infeasible (at a checked point, no operating point);
  *  2. a critical requirement or a physical limit failed with "fails", by more than the error of the table or
@@ -1208,7 +1186,10 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  *     search reads OPEN_RULINGS.equationOnly;
  *  4. every failed item misses by less than the error of the table (isWithinTableError), and nothing else is
  *     withheld than what waits for them: borderline;
- *  5. otherwise: undetermined, with each other failed item and its cause.
+ *  5. a search found nothing, or a transistor is outside its table, and the simplified circuit that the
+ *     sheet declares is proved to have no design (`simplified`, the items of that circuit): infeasible, and
+ *     the verdict names the circuit;
+ *  6. otherwise: undetermined, with each other failed item and its cause.
  * A part that is not supported fails, so the verdict is undetermined where rules 1 and 2 decide
  * nothing. Those two read only numbers that do not follow from the part.
  * No rule reads an item that decides nothing (decidesNothing): an advisory requirement that fails or
@@ -1218,13 +1199,17 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * not known. The sheet is an item, so a sheet that was not read cannot reach rule 3. Withheld items
  * follow from failed ones, which the list already holds.
  */
-export function verdictOf(items: readonly Item[], unread: ReadonlySet<string> = NONE): Verdict {
+export function verdictOf(
+  items: readonly Item[],
+  unread: ReadonlySet<string> = NONE,
+  simplified: readonly Item[] = [],
+): Verdict {
   const counted = items.filter((i) => !decidesNothing(i) && !onlyNotCalculated(i, unread));
   const failed = failedItems(counted);
   const open = failed.filter((f) => !isWithinTableError(f.cause));
   let v: Verdict = { verdict: 'undetermined', failed: open.length ? open : failed };
   for (const rule of VERDICT_RULES) {
-    const by = rule(counted, failed);
+    const by = rule(counted, failed, failedItems(simplified));
     if (!by) continue;
     v = by;
     break;
@@ -1261,7 +1246,12 @@ const onlyNotCalculated = (i: Item, unread: ReadonlySet<string>): boolean =>
   unread.has(i.name);
 
 type Failed = (ItemRef & { cause: Cause })[];
-type VerdictRule = (items: readonly Item[], failed: Failed) => Verdict | undefined;
+type VerdictRule = (
+  items: readonly Item[],
+  failed: Failed,
+  /** The failed items of the simplified circuit. */
+  simplified: Failed,
+) => Verdict | undefined;
 
 /** A solved param imposed instead of solved: the point evaluated is not a solution of the sheet. */
 const imposedRule: VerdictRule = (items, failed) => {
@@ -1290,8 +1280,17 @@ const otherDesignRule: VerdictRule = (_items, failed) => {
   return off.length ? { verdict: 'undetermined', failed: off } : undefined;
 };
 
-/** Rule 1. A search with the others of its set held where they stood says nothing about the set,
- *  even proved. */
+/** The searches that are proved to have no solution. A search with the others of its set held where they
+ *  stood says nothing about the set, even proved. */
+const provedOf = (failed: Failed): Failed =>
+  failed.filter((f) => f.cause.kind === 'no-solution' && !setOf(f.cause));
+
+/** Whether the sheet determines one design. Where it is not read or does not, no search on it proves
+ *  anything. */
+const isDetermined = (failed: Failed): boolean =>
+  !failed.some((f) => f.cause.kind === 'not-read' || f.cause.kind === 'not-determined');
+
+/** Rule 1. */
 const provedRule: VerdictRule = (_items, failed) => {
   // Nothing that is still to set or to load can bring a value back into its range. One statement too many
   // can be the one that keeps it out.
@@ -1304,11 +1303,8 @@ const provedRule: VerdictRule = (_items, failed) => {
     ({ cause: c }) => c.kind === 'outside-range' && c.data.proved !== undefined,
   );
   if (beyond.length && !isContradicted) return { verdict: 'infeasible', failed: beyond };
-  // Another proof rests on the sheet as written, its wiring among it: where the sheet itself is not read
-  // or does not determine one design, nothing is proved, and the verdict is undetermined.
-  if (failed.some((f) => f.cause.kind === 'not-read' || f.cause.kind === 'not-determined'))
-    return undefined;
-  const proved = failed.filter((f) => f.cause.kind === 'no-solution' && !setOf(f.cause));
+  // Another proof rests on the sheet as written, its wiring among it.
+  const proved = isDetermined(failed) ? provedOf(failed) : [];
   return proved.length ? { verdict: 'infeasible', failed: proved } : undefined;
 };
 
@@ -1348,7 +1344,21 @@ const borderlineRule: VerdictRule = (items, failed) => {
     : undefined;
 };
 
-/** The rules in the order they apply; rule 5, undetermined, is what none of them decides. The
+/** Rule 5. The full circuit decides where it has a design, and the rules before this one read its proofs. A
+ *  node voltage can follow from the statements without a search, and a transistor outside its table is then
+ *  what stops the full circuit. */
+const simplifiedRule: VerdictRule = (_items, failed, simplified) => {
+  const isUnfound = failed.some(
+    ({ kind, cause }) =>
+      cause.kind === 'outside-table' || (kind === 'search' && !isFoundOutside(cause)),
+  );
+  const proved = isUnfound && isDetermined(failed) ? provedOf(simplified) : [];
+  return proved.length
+    ? { verdict: 'infeasible', failed: proved, circuit: 'simplified' }
+    : undefined;
+};
+
+/** The rules in the order they apply; rule 6, undetermined, is what none of them decides. The
  *  imposed rule comes first: whether an imposed value or a failing hard requirement decides first is an
  *  open ruling, and this order is the one line that holds it. */
 const VERDICT_RULES: readonly VerdictRule[] = [
@@ -1358,6 +1368,7 @@ const VERDICT_RULES: readonly VerdictRule[] = [
   failsRule,
   okRule,
   borderlineRule,
+  simplifiedRule,
 ];
 
 /**
