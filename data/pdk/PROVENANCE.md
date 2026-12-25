@@ -46,6 +46,8 @@ Each table is a full grid over:
   `tools/gen_gmid.py`. The PDK models are fitted in bins of length, and a quantity bends at
   the edge between two bins. The lengths are placed where the error between stored lengths
   was largest, so they are closest together below 0.6 µm on the sky130 1.8 V devices.
+  `--length-step` adds more lengths between them in a full run, and `--add-length` puts one
+  more into finished tables.
 
 **Capacitances.** `cgg`, `cgs`, `cgd`, `cdd` and `css` are totals, as `docs/mostab-format.md`
 defines them: the channel part plus the overlap, plus the junction at the drain and the

@@ -26,6 +26,13 @@ capacitances, so the generator stops on any other version.
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
 
+A finished table can take one more length. ``--add-length`` simulates that length alone and
+puts its rows into each table that ``--only`` names, so a design that needs 1.04 um does not
+need a full run:
+
+    PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk \\
+        --only sky130_fd_pr__pfet_01v8__ --add-length 1.04
+
 (Fetch the PDKs first, e.g. `volare enable --pdk sky130 <hash>` /
 `--pdk gf180mcu <hash>`; see data/pdk/PROVENANCE.md for the build used.)
 """
@@ -33,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import functools
 import itertools
 import math
 import os
@@ -148,6 +156,14 @@ _L_SKY130_5V = [0.5, 0.57, 0.6, 0.7, 0.8, 1.0, 1.4, 2.0]
 _L_GF180_3V3 = [0.28, 0.32, 0.4, 0.5, 0.7, 1.0, 1.4, 2.0]
 _L_GF180_6V = [0.6, 0.75, 1.0, 1.4, 2.0]
 
+# The header lines that say how a table was simulated. One table holds one device at one condition
+# from one simulator, so a length joins a finished table only where all of these are the same.
+SETTINGS = ("device", "corner", "temp", "W", "simulator", "pdk", "polarity", "drain_length",
+            "finger_width")
+# How far a value of a stored length may move when it is simulated again: one unit of the last of
+# its 6 digits. A larger move means other model files or another way to simulate.
+REPEAT_TOLERANCE = 1e-5
+
 MATRIX = {
     "sky130": {
         "pdk": SKY130, "W_um": 1.0,
@@ -175,6 +191,26 @@ MATRIX = {
         ],
     },
 }
+
+
+def fill_lengths(lengths, step):
+    """``lengths`` (um) with more of them between, so that each is about ``step`` times the one
+    before it or closer. Each gap is split in equal ratios, and a new length is the roundest number
+    within a quarter of the step, at most 3 %, and never finer than 5 nm."""
+    slack = min(0.03, (step - 1) / 4)
+
+    def rounded(x):
+        for unit in (1, 0.5, 0.1, 0.05, 0.02, 0.01, 0.005):
+            n = round(x / unit)
+            if abs(n * unit / x - 1) <= slack:
+                break
+        return round(n * unit, 3)
+
+    out = set(lengths)
+    for a, b in itertools.pairwise(sorted(out)):
+        n = math.ceil(math.log(b / a) / math.log(step) - 1e-6)
+        out |= {rounded(a * (b / a) ** (i / n)) for i in range(1, n)}
+    return sorted(out)
 
 
 def _run_one(pdk, subckt, t, vdd, corner, temp, L_um, W_um, vsb, vds_step, workdir, ngspice):
@@ -208,6 +244,25 @@ def _run_one(pdk, subckt, t, vdd, corner, temp, L_um, W_um, vsb, vds_step, workd
             raise RuntimeError(f"{where}: {p} is 0 at every point, so the simulator did not "
                                f"compute it and the capacitances would miss that part")
     return _join(rows, dict(map(parse_point_row, lines)), where)
+
+
+def _simulate(runs, *, keep, **setup):
+    """Run every ``(L, vsb)`` of ``runs`` for one table, and go on past a run that fails, which
+    is reported. Returns the table rows with the ``POINT`` values at ``keep``, all values of every
+    point, and the runs that failed."""
+    rows, points, failed = [], [], []
+    for L, vsb in runs:
+        try:
+            pts = _run_one(L_um=L, vsb=vsb, **setup)
+        except Exception as e:  # noqa: BLE001 — report and continue the matrix
+            print(f"   FAIL {setup['subckt']} {setup['corner']}/{int(setup['temp'])}C L={L} "
+                  f"vsb={vsb}: {e}", file=sys.stderr)
+            failed.append(f"L={_g(L)}u vsb={_g(vsb)}")
+            continue
+        for vgs, vds, values in pts:
+            rows.append([_g(L * 1e-6), _g(vds), _g(vsb), _g(vgs)] + [_g(values[i]) for i in keep])
+            points.append(values)
+    return rows, points, failed
 
 
 def simulator(ngspice):
@@ -440,6 +495,102 @@ def _num(cell):
         return math.nan
 
 
+def _add_length(path, L, vsbs, meta, head, dev_type, noise, simulate):
+    """Put the rows of one more length ``L`` (um) into the finished table at ``path``. Its other
+    rows and its header stay as they are, to the byte. Returns the warnings of the sanity gate,
+    or None where the table already stores the length. Raises an error, and leaves the file
+    alone, where the new rows would not belong to the table or a run or the gate fails."""
+    part = f"{path}.part"
+    try:
+        # Held until the table is replaced, so that two runs cannot change one table together.
+        new = open(part, "x", newline="")  # noqa: SIM115
+    except FileExistsError:
+        raise RuntimeError(f"another run is adding a length to it. If none is, one was stopped "
+                           f"halfway: delete {part}") from None
+    try:
+        with new:
+            top, stored = _with_length(path, L, vsbs, meta, head, simulate)
+            if stored is None:
+                return None
+            new.writelines(top)
+            for s in sorted(stored, key=float):
+                new.writelines(stored[s])
+        faults, warns = _qa(part, dev_type, noise, lengths=[float(s) * 1e6 for s in stored],
+                            vsbs=vsbs)
+        if faults:
+            raise RuntimeError("; ".join(faults))
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return warns
+
+
+def _with_length(path, L, vsbs, meta, head, simulate):
+    """The lines above the rows of the table at ``path``, and its lines by stored length with
+    those of ``L`` (um) among them, or None in place of the second where it already stores ``L``.
+
+    ``meta`` and ``head`` are the header and the column names that a full run would write now, and
+    ``simulate(runs)`` gives the rows, the values and the failures of a list of (L, vsb) runs. The
+    header does not name the build of the PDK, so the stored length on each side of ``L`` is
+    simulated again at one body bias, and its values must come out as they are stored. The PDK
+    models are fitted in bins of length, and ``L`` is in the bin of at least one of the two."""
+    with open(path, newline="") as f:
+        lines = [ln for ln in f if ln.strip()]
+    n = next((i for i, ln in enumerate(lines) if not ln.startswith("#")), None)
+    if n is None:
+        raise RuntimeError("the file holds no table")
+    said = {k.strip(): v.strip() for k, _, v in (ln[1:].partition(":") for ln in lines[:n])}
+    names = lines[n].rstrip("\r\n")
+    stored = {}
+    for ln in lines[n + 1:]:
+        stored.setdefault(ln.split(",", 1)[0], []).append(ln)
+
+    differ = [f"{k} is {said.get(k, 'not stated')} and not {meta[k]}"
+              for k in SETTINGS if said.get(k) != str(meta[k])]
+    if names.lower().split(",") != head:
+        differ.append("its columns are not the ones that this script writes")
+    elif {ln.split(",", 3)[2] for of in stored.values() for ln in of} != {_g(v) for v in vsbs}:
+        differ.append("its VSB values are not the ones that this script simulates")
+    if differ:
+        raise RuntimeError(f"the table was made in another way: {'; '.join(differ)}")
+    if said.get("note", "").startswith("incomplete"):
+        raise RuntimeError("a run of this table failed, so make the whole table again first")
+    if _g(L * 1e-6) in stored:
+        return lines[:n + 1], None
+
+    below = [s for s in stored if float(s) < L * 1e-6]
+    above = [s for s in stored if float(s) > L * 1e-6]
+    beside = [pick(side, key=float) for pick, side in ((max, below), (min, above)) if side]
+    old = [r for s in beside for r in csv.reader(stored[s]) if r[2] == _g(vsbs[0])]
+    # Rounded, because a stored length can be the edge of a model bin: 0.8, not 0.7999.
+    again, _, failed = simulate([(float(_g(float(s) * 1e6)), vsbs[0]) for s in beside])
+    if failed:
+        raise RuntimeError("a stored length beside the new one did not run")
+    if [r[:4] for r in old] != [r[:4] for r in again]:
+        raise RuntimeError("the table has other VGS or VDS points than this script")
+    # Without a current, two builds of one ngspice version can differ: one gives a flicker noise of
+    # 0 and the other 1e-124 A^2/Hz.
+    i_id = head.index("id")
+    moved = sum(not math.isclose(float(a), float(b), rel_tol=REPEAT_TOLERANCE)
+                for r, s in zip(old, again, strict=True) if float(r[i_id]) != 0
+                for a, b in zip(r, s, strict=True))
+    if moved:
+        raise RuntimeError(f"{moved} value(s) of the stored lengths beside it come out different "
+                           f"now, so the table was made with other model files")
+
+    rows, points, failed = simulate([(L, vsb) for vsb in vsbs])
+    if failed:
+        raise RuntimeError(f"{len(failed)} run(s) of the new length failed")
+    ef, fault = flicker_slope(points)
+    if fault or not abs(ef - float(said.get("EF", "nan"))) <= EF_TOLERANCE:
+        raise RuntimeError(fault or f"the flicker slope of the new length is {ef}, and the table "
+                                    f"has {said.get('EF', 'none')}")
+    end = lines[n][len(names):]
+    stored[rows[0][0]] = [",".join(r) + end for r in rows]
+    return lines[:n + 1], stored
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("pdk", choices=list(MATRIX))
@@ -448,7 +599,20 @@ def main(argv=None) -> None:
     ap.add_argument("--only", default=None, metavar="SUBSTRING",
                     help="generate only the tables whose <device>__<corner>__<temp>C name "
                          "contains SUBSTRING (one table re-run after a fix)")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--add-length", type=float, default=None, metavar="UM",
+                    help="simulate this one length, in um, and put it into the finished tables "
+                         "that --only names. The rest of each table stays as it is")
+    how.add_argument("--length-step", type=float, default=None, metavar="RATIO",
+                    help="store more lengths between the listed ones, so that each is about RATIO "
+                         "times the one before it or closer, for example 1.1")
     args = ap.parse_args(argv)
+    if args.length_step is not None and not args.length_step > 1:
+        ap.error("--length-step is a ratio above 1, for example 1.1")
+    if args.add_length is not None and not 0 < args.add_length < math.inf:
+        ap.error("--add-length is a length in um, for example 1.04")
+    if args.add_length is not None and not args.only:
+        ap.error("--add-length needs --only, which names the tables that get the length")
 
     sim = simulator(args.ngspice)
     spec = MATRIX[args.pdk]
@@ -469,34 +633,26 @@ def main(argv=None) -> None:
               f"({sim}: {args.ngspice}) ==")
         failures = 0    # decks that failed to run
         qa_faults = 0   # assembled tables that failed the sanity gate
+        matched = 0     # tables that --only names
+        not_added = 0   # finished tables that did not get the length of --add-length
         # product() iterates leftmost-slowest, so corner/temp stay outer and the
         # nominal (tt/typical, 27C) tables still generate first.
         for corner, temp, (subckt, t, vdd, LS) in itertools.product(corners, temps, spec["devices"]):
             if args.only and args.only not in f"{subckt}__{corner}__{int(temp)}C":
                 continue
+            matched += 1
+            if args.length_step:
+                LS = fill_lengths(LS, args.length_step)
             vds_step = spec["vds_step"](vdd)
             # Every run yields the values of POINT; keep the table columns but the omitted.
             noise = [n for n in NOISE_PARAMS if n not in NOISE_OMIT.get(subckt, ())]
             names = [*SAVE_PARAMS, *CAPACITANCES, *noise]
-            keep = [POINT.index(c) for c in names]
-            rows = []
-            points = []
-            failed = []  # the runs of this table that did not run, said in its header
-            for L in LS:
-                for vsb in spec["vsb"]:
-                    try:
-                        pts = _run_one(pdk, subckt, t, vdd, corner, temp, L, W, vsb,
-                                       vds_step, workdir, args.ngspice)
-                    except Exception as e:  # noqa: BLE001 — report and continue the matrix
-                        print(f"   FAIL {subckt} {corner}/{int(temp)}C L={L} vsb={vsb}: {e}",
-                              file=sys.stderr)
-                        failures += 1
-                        failed.append(f"L={_g(L)}u vsb={_g(vsb)}")
-                        continue
-                    for vgs, vds, values in pts:
-                        rows.append([_g(L * 1e-6), _g(vds), _g(vsb), _g(vgs)]
-                                    + [_g(values[i]) for i in keep])
-                        points.append(values)
+            head = ["l", "vds", "vsb", "vgs", *names]
+            simulate = functools.partial(
+                _simulate, keep=[POINT.index(c) for c in names], pdk=pdk, subckt=subckt, t=t,
+                vdd=vdd, corner=corner, temp=temp, W_um=W, vds_step=vds_step, workdir=workdir,
+                ngspice=args.ngspice)
+            out = os.path.join(outdir, f"{subckt}__{corner}__{int(temp)}C.mostab.csv")
             # Polarity is stamped explicitly for BOTH device types, and pdk names the
             # technology: together with the device name they are the identity the app
             # groups corner variants by, so an undeclared field would fall back to
@@ -510,6 +666,24 @@ def main(argv=None) -> None:
                     "drain_length": _g(pdk.drain_um * 1e-6), "finger_width": _g(W * 1e-6)}
             if subckt in MIN_WIDTH_UM:
                 meta["min_width"] = _g(MIN_WIDTH_UM[subckt] * 1e-6)
+            about = f"{subckt:30s} {corner:8s} {int(temp):4d}C"
+
+            if args.add_length is not None:
+                L = args.add_length
+                try:
+                    warns = _add_length(out, L, spec["vsb"], meta, head, t, noise, simulate)
+                # A damaged file gives a ValueError or an IndexError, and the other tables go on.
+                except (OSError, RuntimeError, ValueError, IndexError) as e:
+                    not_added += 1
+                    print(f"[FAIL] {about}  L={_g(L)}u is not added: {e}")
+                    continue
+                print(f"[{'WARN' if warns else 'ok '}] {about}  L={_g(L)}u "
+                      + ("is already stored" if warns is None
+                         else f"added  {'; '.join(warns) or 'clean'}"))
+                continue
+
+            rows, points, failed = simulate([(L, vsb) for L in LS for vsb in spec["vsb"]])
+            failures += len(failed)
             ef, slope_fault = flicker_slope(points)
             if ef is not None:
                 meta["EF"] = _g(ef)
@@ -518,16 +692,21 @@ def main(argv=None) -> None:
             if failed:
                 meta["note"] = (f"incomplete: {len(failed)} run(s) failed and are missing "
                                 f"from this table ({'; '.join(failed)})")
-            out = os.path.join(outdir, f"{subckt}__{corner}__{int(temp)}C.mostab.csv")
-            write_mostab(out, ["l", "vds", "vsb", "vgs", *names], rows, meta)
+            write_mostab(out, head, rows, meta)
             faults, warns = _qa(out, t, noise, lengths=LS, vsbs=spec["vsb"])
             if slope_fault:
                 faults.append(slope_fault)
             if faults:
                 qa_faults += 1
             tag = "FAIL" if faults else ("WARN" if warns else "ok ")
-            print(f"[{tag}] {subckt:30s} {corner:8s} {int(temp):4d}C  "
+            print(f"[{tag}] {about}  "
                   f"{len(rows):6d} rows  {'; '.join(faults + warns) or 'clean'}")
+        if not matched:
+            sys.exit(f"no table of {args.pdk} has {args.only!r} in its name")
+        if not_added:
+            print(f"\n{not_added} table(s) did not get the length and are as they were — see "
+                  f"above.", file=sys.stderr)
+            sys.exit(1)
         if failures or qa_faults:
             if failures:
                 print(f"\n{failures} deck(s) failed to run — see above.", file=sys.stderr)
