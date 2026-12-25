@@ -84,6 +84,22 @@ describe('a target that is crossed twice inside a typed range', () => {
     expect(res.values.Q).toBeCloseTo(0.5, 6);
   });
 
+  it('takes no value at which the relation goes to infinity and changes its sign', () => {
+    // Two resistances of A and -50: their parallel resistance is infinite at A = 50.
+    const R = { name: 'R', expr: '1/(1/A - 1/50)' };
+    const at = (target: number): SheetResult =>
+      run(searching([sought('A', 10, 90)], { R: target }, { equations: [R] }));
+    const res = at(100);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.A).toBeCloseTo(100 / 3, 3);
+    expect(others(res)).toEqual([]);
+    // A resistance of -60 needs A = 300, beyond the range.
+    expect(at(-60).verdict?.verdict).toBe('undetermined');
+    expect(reason(at(0))).toContain(
+      'The difference changes its sign at A = 50 without reaching zero.',
+    );
+  });
+
   it.each([
     ['touches its target without crossing it', '(A - 4.1)^2', '0.0756'],
     ['never reaches its target', '(A - 4.1)^2 + 1', '1.08'],

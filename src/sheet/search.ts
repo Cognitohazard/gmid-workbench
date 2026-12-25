@@ -1907,6 +1907,9 @@ function acceptClosed(
     if (!m) return s.exhausted();
     if (m.g !== undefined) return { a: b, b: m, c: m.g === 0 || m.g > 0 === fc > 0 ? b : c };
   }
+  // Beside a point where the relation goes to infinity and changes its sign, it is so steep that its slope
+  // explains any miss. It is then further from its target there than at both ends, and a root never is.
+  if (Math.abs(fb) > Math.max(Math.abs(lo.g as number), Math.abs(hi.g as number))) slope = 0;
   if (!(Math.abs(fb) <= bandAt(b, slope, tol)))
     return s.fail(
       noSolutionCause(
