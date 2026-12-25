@@ -447,7 +447,13 @@ group('the text module builds today’s messages from the data', () => {
     );
     const law = { kind: 'line', left: 'y', right: 'goal', path: '' } as const;
     const inVolts = search({ unit: 'V', relation: { ...search().relation, law } });
-    const c = noSolutionCause({ ...inVolts, ...read([0, 0, 5000], [10, 1010, 5000]) }, true);
+    const between = Array.from({ length: 15 }, (_, i) => (10 * (i + 1)) / 16).map((x) => ({
+      ...{ x, lhs: x ** 3 + x, rhs: 5000 },
+    }));
+    const c = noSolutionCause(
+      { ...inVolts, ...read([0, 0, 5000], [10, 1010, 5000]), between },
+      true,
+    );
     expect(c.kind).toBe('none-in-range');
     expect(causeMessage(c)).toBe(res.solve?.kind === 'no-solution' ? res.solve.message : '');
   });

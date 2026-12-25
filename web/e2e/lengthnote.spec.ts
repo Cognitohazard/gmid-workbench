@@ -95,9 +95,9 @@ test('a length that the tool finds is one of the table, and the next one that co
   await type('L of M3', 'find');
   await expect(field('L of M3')).toHaveValue('500 n');
   await expect(notes(design)).toHaveCount(0);
-  const hint = row('transistors.2').locator('[data-length-hint]');
+  const hint = row('transistors.2').locator('[data-found-hint]');
   await expect(hint).toHaveText('A length near 370 nm could pass too. Simulate it to find out.');
-  await expect(design.locator('[data-length-hint]')).toHaveCount(1);
+  await expect(design.locator('[data-found-hint]')).toHaveCount(1);
 
   // A length that follows from the found one is in the table too.
   await type('L of M6', '2*M3.L');
@@ -115,7 +115,7 @@ test('a length that the tool finds is one of the table, and the next one that co
   // Where the shortest length of the table passes, there is no shorter one to simulate.
   await type('Av', '10');
   await expect(field('L of M3')).toHaveValue('180 n');
-  await expect(design.locator('[data-length-hint]')).toHaveCount(0);
+  await expect(design.locator('[data-found-hint]')).toHaveCount(0);
 });
 
 test('a transistor that was opened from the sheet has the note of the sheet in the Viewer', async ({

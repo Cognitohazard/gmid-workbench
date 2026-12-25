@@ -2043,8 +2043,8 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
     expect(below.verdict?.verdict).toBe('infeasible');
   });
 
-  it('refuses a root that a search in a block finds beyond the nodes around it', () => {
-    // A block searches the author's range alone. This relation puts the node at 2 V, above its supply.
+  it('searches in a block only where the nodes around it allow, as on the top sheet', () => {
+    // This relation puts the node at 2 V, inside the range of its author and above its supply.
     const child = follower([0, 2.5]);
     child.params = child.params.map((p) =>
       p.name === 'V_x' ? { ...p, designConstraint: { lhs: 'V_x*V_x', rhs: '4' } } : p,
@@ -2063,7 +2063,7 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
     expect(inside.items?.find((i) => i.name === 'V_x')).toMatchObject({
       path: ['f'],
       status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'beyond-wires', beyond: { wires: [0, 1.8] } } },
+      cause: { kind: 'no-crossing', data: { searched: [0, 1.8], range: { author: [0, 2.5] } } },
     });
     expect(inside.blocks?.[0].solved ?? {}).not.toHaveProperty('V_x');
     expect(inside.verdict?.verdict).toBe('undetermined');

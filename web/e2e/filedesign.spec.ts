@@ -202,6 +202,54 @@ test('a value to find names what sets it, or asks where to look', async ({ page 
   await expect(row('transistors.0').locator('[data-range]')).toHaveCount(0);
 });
 
+/** A transistor with a load resistor of 50 kΩ. The power in it is highest at 12 µA, where the output is at
+ *  half the supply, so two currents give 5 µW. */
+const LOADED = {
+  formatVersion: 3,
+  title: 'transistor with a load resistor',
+  params: [
+    {
+      ...{ name: 'I1', owner: 'choice', value: 'find', unit: 'A' },
+      range: { min: 2e-6, max: 2.3e-5 },
+    },
+  ],
+  ports: ['in'],
+  imposed: { vdd: 1.2, in: 'find' },
+  transistors: [
+    {
+      ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      ...{ L: 5e-7, id: 'I1', gm_id: 10 },
+    },
+  ],
+  elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 5e4 }],
+  equations: [{ name: 'P1', expr: 'V(out)*M1.id', unit: 'W' }],
+  required: { P1: 5e-6 },
+};
+
+test('another value that meets the same target stands under the row, until the range leaves it out', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const { panel, design, line, field, type } = await openOta(page, LOADED);
+  const hint = design.locator('[data-found-hint]');
+  await expect(hint).toHaveText('18.6\u00a0µA meets P1 too. Narrow the range to take it.');
+  await expect(field('ID of M1')).toHaveValue('5.367 µ');
+  await expect(line).toContainText('Feasible');
+  // It stands in the row and not in the list of notes too.
+  await expect(panel.getByText('meets P1 too')).toHaveCount(1);
+  await panel.screenshot({ path: `${SCREENS}/file-other-value.png` });
+  // A copied result has no row beside the note, so the note names the value.
+  await panel.locator('.sexpmenu summary').click();
+  await panel.locator('[data-copy-results]').click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('# note: I1: 18.6\u00a0µA meets P1 too.');
+
+  await type('Lowest ID of M1', '10u');
+  await expect(field('ID of M1')).toHaveValue('18.63 µ');
+  await expect(hint).toHaveCount(0);
+});
+
 test('a statement that is one too many has its corrections beside it', async ({ page }) => {
   const { line, field, row, type } = await openOta(page);
   await type('V(vinn)', '1.1');

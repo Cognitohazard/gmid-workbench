@@ -466,8 +466,8 @@ describe('evaluateSheet — closing a bias loop', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
       'The tool found no run that meets run = onward. It is closest at run = 10\u00a0V, where run is ' +
-        '10\u00a0V, and onward is 25\u00a0V. It searched from −10\u00a0V to 10\u00a0V, the range of run in ' +
-        'the sheet. Widen the range of run.',
+        '10\u00a0V, and onward is 25\u00a0V. The tool read 17 values from −10\u00a0V to 10\u00a0V, the range ' +
+        'of run in the sheet. Widen the range of run.',
     ]);
   });
 
@@ -3438,8 +3438,8 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const res = evaluated(mk('sqrt(x - 1)', ['y', 5]), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. It searched ' +
-        'from 0 to 10, the range of x in the sheet. Below 1, y gives no number. Widen the range of x.',
+      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 16 ' +
+        'values from 0 to 10, the range of x in the sheet. Below 1, y gives no number. Widen the range of x.',
     ]);
   });
 
@@ -3976,7 +3976,7 @@ describe('values to find — what the search guarantees', () => {
     expect(a && describeItem(a).lines).toEqual([
       'The tool could not calculate the circuit at any A that it tried, from 0 to 10.',
       'At A = 5, the tool found no B that meets A + B + (A^3 + B^3)/1000 = 50.',
-      'It is closest at B = 10, where A + B + (A^3 + B^3)/1000 is 16.1.',
+      'At B = 10, A + B + (A^3 + B^3)/1000 is 16.1.',
       'A and B depend on each other, so each try of A takes a whole search for B.',
       'The tool also searched the pair with B outside and A inside, and found nothing that way either.',
     ]);
@@ -4023,12 +4023,14 @@ describe('values to find — what the search guarantees', () => {
   });
 
   it('tells a symmetric relation from one that does not depend on its param by its middle', () => {
-    // (x - 0.5)^2 - 0.01 reads 0.24 at both ends, to the last bit, but -0.01 at the middle: it
-    // depends on x — it has two roots — and is reported as not changing sign across the range,
-    // never as not depending on x.
-    const [said] = searchSaid(evaluated(one('(x - 0.5)^2 - 0.01', 0, 0, 1), dev));
-    expect(said).toMatch(/^The tool found no x that meets y = goal\./);
-    expect(said).not.toMatch(/does not change it/);
+    // (x - 0.5)^2 + 0.01 reads 0.26 at both ends, to the last bit, but 0.01 at the middle. So it depends on
+    // x, and it is never reported as not depending on it. The middle comes closest, so a wider range is no
+    // help.
+    const [said] = searchSaid(evaluated(one('(x - 0.5)^2 + 0.01', 0, 0, 1), dev));
+    expect(said).toBe(
+      'The tool found no x that meets y = goal. It is closest at x = 0.5, where y is 0.01, and goal is 0. ' +
+        'The tool read 17 values from 0 to 1, the range of x in the sheet.',
+    );
   });
 
   it('takes a root on either end of the range, whichever reads nearer zero', () => {
@@ -4127,11 +4129,11 @@ describe('values to find — what the search guarantees', () => {
   });
 
   it('claims no proof where a range holds an even number of roots', () => {
-    // Two roots, 0.2 and 0.7: the relation has one sign at both ends.
-    const res = evaluated(one('(x - 0.2)*(x - 0.7)', 0, 0, 1), dev);
+    // Two roots, 0.51 and 0.55. The search reads x = 0.5 and x = 0.5625, and the relation has one sign at both.
+    const res = evaluated(one('(x - 0.51)*(x - 0.55)', 0, 0, 1), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     const [said] = searchSaid(res);
-    expect(said).toMatch(/ It is closest at x = 0, where y is 0\.14, and goal is 0\./);
+    expect(said).toMatch(/ It is closest at x = 0\.5, where y is 5e-4, and goal is 0\./);
     expect(said).not.toMatch(/no solution|prove/);
   });
 
@@ -5707,9 +5709,9 @@ describe('a block whose inputs failed', () => {
   });
   it('says a refused solve once, naming every param it refuses', () => {
     const res = runSheet(olderForm(notACircuit(unranged)), dev);
-    const said = res.warnings.filter((w) => /a finite min < max/.test(w.message));
+    const said = res.warnings.filter((w) => /Give .* a range, with its minimum/.test(w.message));
     expect(said).toHaveLength(1);
-    expect(said[0].message).toMatch(/Give I and G a finite/);
+    expect(said[0].message).toMatch(/Give I and G a range,/);
     expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'G'] });
   });
 });

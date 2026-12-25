@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest';
+import { generateDemoDevice } from '../../demo';
+import { lineText, runSheet, verdictReason } from '..';
+import type { SheetResult } from '../types';
+import { apart, wired } from './circuits.fixtures';
+import { linesOfFile, searching, sought } from './file.fixtures';
+import type { FileSheet } from './form';
+
+const table = generateDemoDevice({
+  lengths: [1.8e-7, 5e-7, 1e-6, 2e-6],
+  vds: { min: 0, max: 1.8, step: 0.1 },
+  vsb: { min: 0, max: 1, step: 0.25 },
+});
+
+const run = (file: FileSheet): SheetResult => runSheet(linesOfFile(file), table);
+const reason = (res: SheetResult): string[] =>
+  res.verdict ? verdictReason(res.verdict, res.items).map(lineText) : [];
+/** What the row of a value says of the other values that meet the same target. */
+const others = (res: SheetResult): string[] =>
+  res.warnings.filter((w) => w.rule === 'sheet-other-value').map((w) => w.message);
+
+describe('a target that is crossed twice inside a typed range', () => {
+  const two = [sought('A', 0, 10), sought('B', 0, 10)];
+  it.each([
+    ['two requirements', searching(two, { 'A*A + B': 18, 'B*B + A': 8 })],
+    [
+      'two equations',
+      searching(
+        two,
+        { e1: 18, e2: 8 },
+        {
+          equations: [
+            { name: 'e1', expr: 'A*A + B' },
+            { name: 'e2', expr: 'B*B + A' },
+          ],
+        },
+      ),
+    ],
+    [
+      'one of each',
+      searching(two, { e1: 18, 'B*B + A': 8 }, { equations: [{ name: 'e1', expr: 'A*A + B' }] }),
+    ],
+  ])('finds two values that depend on each other, written as %s', (_, file) => {
+    const res = run(file);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.A).toBeCloseTo(4, 4);
+    expect(res.values.B).toBeCloseTo(2, 4);
+  });
+
+  it('takes the lower value and names the other one', () => {
+    const res = run(searching([sought('A', 0, 10)], { '(A - 3)*(A - 7)': 0 }));
+    expect(res.values.A).toBeCloseTo(3, 6);
+    expect(others(res)).toEqual(['7 meets (A - 3)*(A - 7) = 0 too. Narrow the range to take it.']);
+  });
+
+  it('names every other value', () => {
+    const y = { name: 'y', expr: '(A - 1.1)*(A - 3.2)*(A - 5.3)*(A - 7.4)' };
+    const res = run(searching([sought('A', 0, 10)], { y: 0 }, { equations: [y] }));
+    expect(res.values.A).toBeCloseTo(1.1, 4);
+    expect(others(res)).toEqual([
+      '3.2, 5.3 and 7.4 meet y too. Narrow the range to take one of them.',
+    ]);
+  });
+
+  it('takes the value at which another found value keeps to its range', () => {
+    const B = (min: number, max: number) =>
+      run(
+        searching([sought('A', 0, 10), sought('B', min, max)], { '(A - 3)*(A - 7)': 0, B: 'A*A' }),
+      );
+    // B is 9 at A = 3 and 49 at A = 7.
+    const res = B(20, 60);
+    expect(res.values.A).toBeCloseTo(7, 4);
+    expect(res.values.B).toBeCloseTo(49, 4);
+    expect(others(res)).toEqual([
+      '3 meets (A - 3)*(A - 7) = 0 too, but B is 9 there, and its range starts at 20.',
+    ]);
+    expect(B(5, 60).values.A).toBeCloseTo(3, 6);
+  });
+
+  it('finds the value beyond a jump at which the relation changes its sign', () => {
+    const jump = '(P > 0.45 ? 1 : -1)*(P - Q + 0.1)';
+    const res = run(searching([sought('P', 0, 1), sought('Q', 0, 1)], { 'P*Q': 0.4, [jump]: 0.4 }));
+    expect(res.values.P).toBeCloseTo(0.8, 6);
+    expect(res.values.Q).toBeCloseTo(0.5, 6);
+  });
+
+  it.each([
+    ['touches its target without crossing it', '(A - 4.1)^2', '0.0756'],
+    ['never reaches its target', '(A - 4.1)^2 + 1', '1.08'],
+  ])('finds nothing where the relation %s, and claims no proof', (_, expr, closest) => {
+    const res = run(searching([sought('A', 0, 10)], { [expr]: 0 }));
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(reason(res)).toEqual([
+      `The tool found no A that meets ${expr} = 0.`,
+      `It is closest at A = 4.38, where ${expr} is ${closest}.`,
+      'The tool read 17 values from 0 to 10, the range of A in the sheet.',
+    ]);
+  });
+});
+
+/** A transistor with its load resistor. The power in the transistor is highest at 18 µA, where the output is
+ *  at half the supply. So two currents give the same smaller power, and M1 leaves saturation at the higher
+ *  one where that power is small. */
+const loaded = (P1: number, m1: object = {}): FileSheet => ({
+  formatVersion: 3,
+  title: 'transistor with a load resistor',
+  params: [sought('I1', 2e-6, 3.5e-5, 'A')],
+  ports: ['in'],
+  imposed: { vdd: 1.8, in: 'find' },
+  transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, gm_id: 10, id: 'I1', ...m1 }],
+  elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 5e4 }],
+  equations: [{ name: 'P1', expr: 'V(out)*M1.id', unit: 'W' }],
+  required: { P1 },
+});
+
+describe('a current that a target meets twice', () => {
+  // I1*(1.8 V - 50 kΩ*I1) = P1
+  const currents = (P1: number): number[] =>
+    [-1, 1].map((sign) => (1.8 + sign * Math.sqrt(3.24 - 4 * 5e4 * P1)) / 1e5);
+
+  it('is the lower one, and its row names the other one', () => {
+    const res = run(loaded(1.2e-5));
+    expect(apart(res.values.I1, currents(1.2e-5)[0])).toBeLessThan(1e-5);
+    expect(others(res)).toEqual(['27.2\u00a0µA meets P1 too. Narrow the range to take it.']);
+  });
+
+  it('is named in the note of a block, which has no row beside it', () => {
+    const kid = { ...loaded(1.2e-5), ports: ['vdd'], imposed: { in: 'find' } } as FileSheet;
+    const res = run({
+      formatVersion: 3,
+      title: 'parent',
+      imposed: { vdd: 1.8 },
+      blocks: [{ name: 'a', ref: 'kid', ports: { vdd: 'vdd' } }],
+      sheets: [{ name: 'kid', sheet: kid }],
+    } as FileSheet);
+    expect(others(res)).toEqual([
+      'block "a": 27.2\u00a0µA meets P1 too. Narrow the range of I1 to take it.',
+    ]);
+  });
+
+  it('says why the other one would not do, where its transistor leaves saturation there', () => {
+    const res = run(loaded(4e-6));
+    expect(apart(res.values.I1, currents(4e-6)[0])).toBeLessThan(1e-5);
+    expect(others(res)).toEqual(['33.6\u00a0µA meets P1 too, but M1 is not in saturation there.']);
+  });
+
+  it('is the one at which the transistor is in the region that the sheet states', () => {
+    const res = run(loaded(4e-6, { region: 'triode' }));
+    expect(apart(res.values.I1, currents(4e-6)[1])).toBeLessThan(1e-5);
+    expect(others(res)).toEqual([
+      '2.38\u00a0µA meets P1 too, but M1 is not in the triode region there.',
+    ]);
+  });
+});
+
+describe('the typed range of a node voltage', () => {
+  const follower = (required: FileSheet['required'], min: number, max: number): FileSheet => ({
+    formatVersion: 3,
+    title: 'source follower',
+    params: [sought('V_b', min, max, 'V')],
+    imposed: { vdd: 1.8, in: 'V_b' },
+    required,
+    transistors: [{ ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, gm_id: 12 }],
+    elements: [{ name: 'is', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+  });
+  it('is searched where the sheet requires something of the node that holds the voltage', () => {
+    for (const name of ['V(in)', 'V_b']) {
+      const res = run(follower({ [`(${name} - 0.9)*(${name} - 1.3)`]: 0 }, 1.1, 1.5));
+      expect(res.values.V_b).toBeCloseTo(1.3, 6);
+      expect(others(res)).toEqual([]);
+    }
+  });
+
+  const supply = (over: Partial<FileSheet>): FileSheet => ({
+    formatVersion: 3,
+    title: 'supply to find',
+    params: [sought('V_s', 1, 1.7, 'V')],
+    imposed: { vdd: 'V_s', vb: 0.55 },
+    transistors: [
+      { ...wired('M1', 'n', 'vdd vdd out gnd'), L: 5e-7, gm_id: 12 },
+      { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7, id: 1e-5 },
+    ],
+    ...over,
+  });
+  it('of a supply is not limited by the voltage that a gate bias holds', () => {
+    const res = run(supply({ required: { 'V_s*V_s': 1.44 } }));
+    expect(res.values.V_s).toBeCloseTo(1.2, 6);
+  });
+  it('has to be stated for a supply, because nothing in the circuit limits it', () => {
+    const open = { name: 'V_s', owner: 'choice', value: 'find', unit: 'V' } as const;
+    const res = run(supply({ params: [open], required: { 'V(out)*V(out)': 0.1225 } }));
+    expect(reason(res)).toEqual([
+      'V_s has no range to search.',
+      'Give V_s a range, with its minimum below its maximum.',
+    ]);
+  });
+
+  const kid = (min: number, max: number): FileSheet => ({
+    ...follower({ 'V(out)': 0.4 }, min, max),
+    ports: ['vdd'],
+    imposed: { in: 'V_b' },
+    provides: ['V_b'],
+  });
+  it.each([
+    [0.3, 0.5, false],
+    [0.8, 1.5, true],
+  ])('in a block from %s to %s V reads as on the top sheet', (min, max, isFound) => {
+    const verdict = isFound ? 'feasible' : 'undetermined';
+    const top = run({ ...kid(min, max), ports: undefined, imposed: { vdd: 1.8, in: 'V_b' } });
+    const inside = run({
+      formatVersion: 3,
+      title: 'parent',
+      imposed: { vdd: 1.8 },
+      blocks: [{ name: 'a', ref: 'kid', ports: { vdd: 'vdd' } }],
+      sheets: [{ name: 'kid', sheet: kid(min, max) }],
+    } as FileSheet);
+    for (const res of [top, inside]) expect(res.verdict?.verdict).toBe(verdict);
+    expect(reason(top)).toEqual(
+      isFound
+        ? []
+        : ['V(out) = 0.4\u00a0V needs V_b = 1.05\u00a0V, but its range ends at 0.5\u00a0V.'],
+    );
+    expect(reason(inside)).toEqual(
+      isFound
+        ? []
+        : [
+            'V_b in block a is outside its range.',
+            'V(out) = 0.4\u00a0V needs V_b = 1.05\u00a0V in block a, but its range ends at 0.5\u00a0V.',
+          ],
+    );
+    expect(inside.values.a__V_b).toBeCloseTo(top.values.V_b, 6);
+  });
+});

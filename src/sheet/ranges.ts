@@ -4,6 +4,7 @@
 // the operating point. A param that is a length is searched over the lengths of its table. Pure; zero
 // DOM.
 
+import { nodeOfName } from '../expr';
 import type { Circuit } from './circuit';
 import { GROUND, deviceName, engineSolved, ranged, type SheetVar, type SolveRange } from './types';
 import { REF, flatCircuit } from './flat';
@@ -49,6 +50,8 @@ export interface Wiring {
   /** For a sheet from a file, which gives no range for a node: ground and the nodes that sources hold.
    *  They bound a node on a side where nothing nearer does. */
   readonly outer: readonly string[];
+  /** The nodes that sources hold and that a channel or a component is on. */
+  readonly drives: ReadonlySet<string>;
 }
 
 /** What a plan of the nodes says each node is at (Wiring.forms), and the nodes that each form is
@@ -130,7 +133,12 @@ export function wiringOf(
     if (Number.isFinite(v)) held.set(wire, v);
   }
   const outer = isOpen ? [GROUND, ...flat.levels.map(({ wire }) => wire)] : [];
-  return { wires, forms: (w) => forms.get(w) ?? [], held, outer };
+  const carries = new Set([
+    ...channels.flatMap(({ high, low }) => [high, low]),
+    ...flat.elements.flatMap(({ from, to }) => [from, to]),
+  ]);
+  const drives = new Set(outer.filter((w) => w !== GROUND && carries.has(w)));
+  return { wires, forms: (w) => forms.get(w) ?? [], held, outer, drives };
 }
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
@@ -199,22 +207,30 @@ export function readWiringRanges(
    *  others' current ranges (rule 3). */
   const bounds = (name: string, sw: SolvedWire, reach: ReadonlyMap<string, Reach>) => {
     const bound = (side: 'below' | 'above'): Bound => {
+      /** The voltage of a node, or the outer end of the range where it is another value to find. */
+      const reaches = (wire: string): number | undefined => {
+        const v = wire === GROUND ? 0 : fixed(wire);
+        if (v !== undefined) return v;
+        const [q] =
+          [...(wiring?.wires ?? [])].find(([q, x]) => q !== name && x.wires.includes(wire)) ?? [];
+        return q === undefined ? undefined : reach.get(q)?.[side === 'below' ? 0 : 1];
+      };
       const ns = sw[side];
       let best: { v: number; wire: string } | undefined;
       const isNearer = (v: number): boolean =>
         !best || (side === 'below' ? v > best.v : v < best.v);
       for (const n of ns) {
-        let v = fixed(n.wire);
-        if (v === undefined)
-          for (const [q, other] of wiring?.wires ?? [])
-            if (q !== name && other.wires.includes(n.wire)) {
-              v = reach.get(q)?.[side === 'below' ? 0 : 1];
-            }
+        const v = reaches(n.wire);
         if (v !== undefined && isNearer(v)) best = { v, wire: n.wire };
       }
       if (best) return best;
+      // A source takes the node that it holds past every other one. Only a node with nothing but gates
+      // on it lies between ground and the supply.
+      const on = nodeOfName(name) === undefined && sw.wires.find((w) => wiring?.drives.has(w));
+      if (on && !ns.length)
+        return { why: `a source holds ${wireName(on)}, and nothing joins it to a node ${side} it` };
       const outer = (wiring?.outer ?? []).flatMap((wire) => {
-        const v = wire === GROUND ? 0 : fixed(wire);
+        const v = reaches(wire);
         return v === undefined ? [] : [{ v, wire }];
       });
       if (outer.length)
@@ -370,18 +386,28 @@ function lengthsHeld(circuit: Circuit, devices: readonly Level[]): FoundRange {
   return { range: [lo, hi], from: 'table' };
 }
 
+/** How far beyond an end of its range a found value still counts as that end. */
+const FOUND_AT_END = 1e-4;
+
+/** The end of a typed range that a found value misses, if it misses one. A search ends beside its root, so a
+ *  value at an end of the range is inside. `rounding` is what more the value can be off by. */
+export function endMissed(
+  { min = -Infinity, max = Infinity }: { readonly min?: number; readonly max?: number },
+  x: number,
+  rounding = 0,
+): 'min' | 'max' | undefined {
+  const slack = (end: number, other: number): number =>
+    Math.max(rounding, FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0)));
+  return x > max + slack(max, min) ? 'max' : x < min - slack(min, max) ? 'min' : undefined;
+}
+
 /**
  * The range that a search of the param `p` runs over, and where it came from. The range that its author
- * types is searched first, and then, at the top of the tree, the one that is read for it. A search in
- * a block keeps to the range of its author. One whose author's range lies wholly outside the wiring's
- * is not searched (refuseOutside), and its note says why. `what` is what a message calls the param.
+ * types is searched first, and then the one that is read for it. One whose author's range lies wholly
+ * outside the wiring's is not searched (refuseOutside), and its note says why. `what` is what a message
+ * calls the param.
  */
-export function searchRangeOf(
-  p: SheetVar,
-  what: string,
-  read: FoundRange | undefined,
-  top: boolean,
-): SolveRange {
+export function searchRangeOf(p: SheetVar, what: string, read: FoundRange | undefined): SolveRange {
   const param = p.name;
   const span = ([lo, hi]: readonly [number, number]): string => rangeText(lo, hi, p.unit);
   const on = (read?.wires ?? []).map(wireName).join(' and ');
@@ -404,7 +430,7 @@ export function searchRangeOf(
   const author: [number, number] = [p.min as number, p.max as number];
   const own = { param, range: author, from: 'author' as const, author };
   const first = `${what} is searched in the author's range`;
-  if (!top || !read) return { ...own, note: first };
+  if (!read) return { ...own, note: first };
   const wires = read.wires ? { wires: read.wires } : {};
   if ('why' in read) {
     const { why } = read;
