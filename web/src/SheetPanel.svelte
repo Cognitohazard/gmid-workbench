@@ -3795,9 +3795,8 @@
     c: SheetBlockReport | undefined,
     within: readonly string[],
   ): readonly Line[] => {
-    // A block in a sized run carries a design verdict, one in a corner check that of a sized design;
-    // a block that was not calculated carries neither.
-    const v = c?.verdict ?? c?.sizedVerdict;
+    // A block that was not calculated has no verdict.
+    const v = c?.verdict;
     if (!v) {
       const own = c?.items?.find((i) => i.kind === 'sheet' && !i.path.length);
       return own && own.status !== 'ok' ? findingLines(describeItem(own, within)) : [];

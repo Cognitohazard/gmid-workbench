@@ -750,11 +750,10 @@ function resultOfSolution(
   const solved = solution.report.at('').res;
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
   // end is (endVerdict).
-  // Each block's own list is the run's list under its path, and its verdict is read from it: a
-  // design verdict where the run sizes it, the sized design's where the run holds the hardware.
+  // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (r: SheetResult): SheetResult => {
     const { items: other } = simplified ?? {};
-    const lists = blockLists(doc, r.items, r.blocks, opts.cornerCheck === true, other);
+    const lists = blockLists(doc, r.items, r.blocks, other);
     const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,

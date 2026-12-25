@@ -133,6 +133,7 @@ import {
   sweepable,
   treeCheckResults,
   voltsOf,
+  withEnds,
   withParams,
   withoutRange,
   validateSheet,
@@ -163,7 +164,7 @@ import {
   type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
-import { atPoint, sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
+import { sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
@@ -1464,14 +1465,15 @@ export function sweepAtCondition(
   opts: SweepOptions & { readonly base?: ConditionKey; readonly points?: number } = {},
 ): ConditionSweep {
   const base = opts.base ?? key;
+  const swept = withEnds(doc, param, opts.ends);
   const design = sameCondition(base, key) ? 'sized' : 'checked';
   const range = opts.range ?? 'not-checked';
   // A design sized at `base` is asked here at the points of one condition, never at its own.
   const whole = design === 'sized' && asksEveryPoint(doc, range);
-  const v = doc.params.find((p) => p.name === param);
+  const v = swept.params.find((p) => p.name === param);
   // Prepared once, at the stand-in value sweepOf validates with; each sample swaps in its own
   // sheet, which differs from it only in the swept value.
-  const prepared = prepareRun(sweepable(v) ? withParams(doc, { [param]: v.min }) : doc, refs);
+  const prepared = prepareRun(sweepable(v) ? withParams(swept, { [param]: v.min }) : swept, refs);
   const sample = (d: LinedSheet): SweepSample => {
     const runs = runSet(
       { ...prepared, doc: d },
@@ -1494,9 +1496,9 @@ export function sweepAtCondition(
     };
   };
   const resolve = projectingResolver(deviceOf, key, primaryDevice);
-  const fingers = loadedFingers(doc, param, undefined, resolve);
+  const fingers = loadedFingers(swept, param, undefined, resolve);
   const sweep = sweepOf(
-    range === 'checked' ? doc : withoutRange(doc),
+    range === 'checked' ? swept : withoutRange(swept),
     param,
     fingers ?? opts.points ?? SWEEP_POINTS,
     refs,
@@ -1636,7 +1638,7 @@ function runPrepared(
   const bound = tableWarnings(toRun, primary, resolve);
   const result: SheetResult = {
     ...(prepared.blockers.length
-      ? withCheck(toRun, evaluated, prepared.warnings, bound)
+      ? withCheck(toRun, evaluated, prepared.warnings, bound, held !== undefined)
       : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? [])),
     assumptions: [...prepared.assumptions],
   };
@@ -1782,11 +1784,10 @@ export function blockOver(
     const at = pointsOf([run]);
     return at.map((point, i) => {
       const report = blockIn(i === 0 ? result : result?.rangeEnds?.[i - 1], path);
-      const own = report?.verdict ? atPoint(report.verdict) : report?.sizedVerdict;
       return {
         at: point.at,
         ...(point.sized ? { sized: true } : {}),
-        ...(own ? { verdict: own } : {}),
+        ...(report?.verdict ? { verdict: report.verdict } : {}),
         report,
       };
     });

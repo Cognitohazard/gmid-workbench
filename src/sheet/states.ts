@@ -1052,7 +1052,7 @@ export interface RunPoint {
 
 /** The verdict of a sheet over the points of one run (runVerdict in items.ts). It lists each item
  *  once: at the design point where that point lists it, else at the first range end that does. */
-export type SheetVerdict = Verdict & VerdictOver<DesignVerdict, RunPoint>;
+export type SheetVerdict<V extends string = DesignVerdict> = Verdict<V> & VerdictOver<V, RunPoint>;
 
 /**
  * Why one sample of a sweep has no design to measure: the failed items that its verdict rests on

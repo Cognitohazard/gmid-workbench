@@ -67,9 +67,10 @@ words:
 For example, take a design that meets each requirement where it is sized and misses one at one end of
 its range. That end is non-compliant, the design point is compliant, and the sheet is non-compliant.
 
-A block has `verdict` where it is sized and `sizedVerdict` where its fixed sizes are checked.
-`blockOver` in `src/corners/index.ts` gives the verdict of one block over every point, by the same
-rule. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweeps)).
+A run that checks a sized design at another condition has its `verdict` in the words of one point,
+because those sizes are the only ones that it checks. A block has `verdict` too, in the same words.
+`blockOver` in `src/corners/index.ts` gives the verdict of one block over every point, by the rule of
+the sheet. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweeps)).
 
 The app evaluates a sheet with `runConditions`, so a script that calls it gets the words of the
 screen. That function evaluates nothing for a sheet that validation refuses, so there is no verdict,
@@ -175,9 +176,7 @@ const there = resultAt(sheet, device, corner, () => undefined, undefined, device
 there.values.GBW;
 ```
 
-The verdict of the corner is `there.designPoint.verdict`, which is the verdict of its cell. Do not read
-`there.verdict` for it, because that one uses the words for a whole design. It says `feasible` at a
-corner that is `compliant`.
+The verdict of the corner is `there.designPoint.verdict`, which is the verdict of its cell.
 
 Take the gm/ID of a transistor there from `there.values`, for example `M1__gm_id`. The gm/ID that you
 typed sized the transistor at the design point, and it is another one at the corner. `resultAt` gives
@@ -3798,6 +3797,17 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   lengths, currents and gate biases fixed, the operating point re-settled, exactly as a condition
   run holds it — so the curves are the sized design's margins there and its `verdicts` read
   `compliant` where that design complies. The result says which (`design: "sized" | "checked"`).
+
+**The ends of a sweep.** Pass `{ ends: { min, max } }` to `sweepSheet` or `sweepAtCondition` to give
+the two values that the sweep moves the parameter between. Without `ends`, they are the `min` and the
+`max` of the parameter. A typed value of a sheet in format version 3 has none, so give them for it. A
+sweep that has no samples says in `none` why:
+
+| `none` | Meaning |
+|-|-|
+| `no-value` | The sheet has no parameter with that name. |
+| `found` | The tool finds the value, so nobody sets it. |
+| `no-ends` | The parameter has no `min` below its `max`, and `ends` gives none. |
 
 **The words in `verdicts` say what was asked.** Give `range: 'checked'`, and each sample has the
 verdict of the sheet, over its design point and its range ends. A sheet that declares no operating

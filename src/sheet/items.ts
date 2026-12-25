@@ -103,7 +103,6 @@ import {
   type AtEnd,
   type Attributes,
   type RunPoint,
-  type SheetVerdict,
   type SizedVerdict,
   type Verdict,
   type NotReadData,
@@ -125,6 +124,8 @@ import {
   sizedVerdictOf,
   sheetVerdictOf,
   verdictOf,
+  worstOf,
+  type PointChecked,
 } from './verdict';
 
 /** What a list of items is about: a sheet, or a transistor. */
@@ -2343,18 +2344,15 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
 
 /**
  * Each block report of a run with its own list taken from the run's list (one list: a block's
- * card, its verdict and the sheet's list say the same), and its verdict formed from that list and
- * the block's own sheet. Where the block is designed (`held` false) the verdict is a design
- * verdict (`verdict`); in a corner check (a range end, a run that holds the design) it is
- * the sized design's verdict (`sizedVerdict`), formed as a range end's is. Neither where the block
- * was not calculated: its own sheet item is withheld. Nested blocks the same. `simplified` are the items of
- * the simplified circuit, where the run calculated one.
+ * card, its verdict and the sheet's list say the same), and its verdict at this point formed from
+ * that list and the block's own sheet. No verdict where the block was not calculated: its own sheet
+ * item is withheld. Nested blocks the same. `simplified` are the items of the simplified circuit, where
+ * the run calculated one.
  */
 export function blockLists(
   sheet: At | undefined,
   items: readonly Item[] | undefined,
   blocks: readonly SheetBlockReport[] | undefined,
-  held: boolean,
   simplified: readonly Item[] = [],
   path: readonly string[] = [],
 ): SheetBlockReport[] | undefined {
@@ -2374,15 +2372,13 @@ export function blockLists(
     );
     const member = sheet && placeOf(sheet).members.find((m) => m.name === b.name);
     const inside = member && belowOf(member);
-    const { verdict: _v, sizedVerdict: _h, ...rest } = b;
+    const { verdict: _v, ...rest } = b;
     const self = own.find(ownSheet);
     const verdict =
       !self || self.status === 'withheld'
         ? {}
-        : held
-          ? { sizedVerdict: sizedVerdictOf(own, unreadIn(inside, own)) }
-          : { verdict: verdictOf(own, unreadIn(inside, own), itemsWithin(simplified, at)) };
-    const below = blockLists(inside, items, b.blocks, held, simplified, at);
+        : { verdict: atPoint(verdictOf(own, unreadIn(inside, own), itemsWithin(simplified, at))) };
+    const below = blockLists(inside, items, b.blocks, simplified, at);
     // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
     // row of a transistor names the transistor, as its sheet does.
     const checks =
@@ -2422,7 +2418,7 @@ export function runVerdict(
   sheet: At | undefined,
   design: readonly Item[],
   { ends = [], simplified, held = false }: RunVerdictOptions = {},
-): { verdict?: SheetVerdict; designPoint?: Verdict<SizedVerdict> } {
+): Pick<SheetResult, 'verdict' | 'designPoint'> {
   const designPoint = held
     ? endVerdict(design, sheet)
     : atPoint(verdictOf(design, unreadIn(sheet, design), simplified));
@@ -2431,7 +2427,7 @@ export function runVerdict(
   // An end that waits for a borderline design point leaves the word to it.
   const isWaiting = (e: RangeEndReport): boolean =>
     designPoint?.verdict === 'borderline' && !!e.items && isNotCalculated(e.items);
-  const over = sheetVerdictOf<RunPoint>([
+  const points: PointChecked<RunPoint>[] = [
     { at: {}, sized: !held, ...(designPoint ? { verdict: designPoint } : {}) },
     ...ends
       .filter((e) => !isWaiting(e))
@@ -2439,7 +2435,8 @@ export function runVerdict(
         at: { rangeEnd: e.name },
         ...(e.verdict ? { verdict: e.verdict } : {}),
       })),
-  ]);
+  ];
+  const over = held ? worstOf(points) : sheetVerdictOf(points);
   if (!over) return {};
   const decides = new Set(over.decidedBy.map((p) => p.rangeEnd));
   const failed: Verdict['failed'][number][] = [

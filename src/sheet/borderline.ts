@@ -44,12 +44,12 @@ export function comparedWithTable(
   const rangeEnds = res.rangeEnds?.map((e) => {
     const items = e.verdict?.notCompared ? compared(e, e.name) : undefined;
     if (!items) return e;
-    const blocks = blockLists(sheet, items, e.blocks, true);
+    const blocks = blockLists(sheet, items, e.blocks);
     return { ...e, items, ...(blocks ? { blocks } : {}), verdict: endVerdict(items, sheet) };
   });
   if (!own && !rangeEnds?.some((e, i) => e !== res.rangeEnds![i])) return res;
   const items = own ?? res.items!;
-  const blocks = own ? blockLists(sheet, own, res.blocks, held, res.simplified?.items) : res.blocks;
+  const blocks = own ? blockLists(sheet, own, res.blocks, res.simplified?.items) : res.blocks;
   return {
     ...res,
     items,

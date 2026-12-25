@@ -52,6 +52,7 @@ import {
 } from '../sheet';
 import type {
   DesignVerdict,
+  SheetVerdict,
   DeviceResolver,
   NamedMargin,
   RangeEndReport,
@@ -1375,7 +1376,8 @@ export function pickTopology(
     });
   }
 
-  const said = refused.length ? undefined : res.verdict?.verdict;
+  // The search sizes a design at each point, so the verdict is that of a design.
+  const said = refused.length ? undefined : (res.verdict as SheetVerdict | undefined)?.verdict;
   const sheetVerdict = said && trialVerdict(said);
   const [worst, binding] = refused.length
     ? []

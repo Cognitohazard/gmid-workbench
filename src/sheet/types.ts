@@ -989,18 +989,47 @@ export function withFound<D extends ValueTree>(doc: D): D {
 export const ranged = (v: { min?: number; max?: number }): v is { min: number; max: number } =>
   Number.isFinite(v.min) && Number.isFinite(v.max) && (v.min as number) < (v.max as number);
 
+/** Why a sweep cannot move a value: the sheet has no value of that name, the engine finds the value, or
+ *  the value has no two ends to move between. */
+export type NoSweep = 'no-value' | 'found' | 'no-ends';
+
+type Swept = Partial<SheetVar> & { readonly open?: string };
+
+/** Why a sweep cannot move `v`, or undefined where it can (sweepable). A param that the engine solves is
+ *  not set by anyone, and its min/max are the range it is searched in, not slider bounds. So it is
+ *  excluded, except a length that the search only prefers short or long. */
+export function noSweepOf(v: Swept | undefined): NoSweep | undefined {
+  if (!v) return 'no-value';
+  if (v.solveFor || v.designConstraint || (v.open === 'find' && !v.prefer)) return 'found';
+  return ranged(v) ? undefined : 'no-ends';
+}
+
 /** True when a param is a finitely-bounded slider variable (sweepable). The ONE
  *  definition of a free, finitely-bounded variable — the sweep UIs and the sensitivity
- *  step-scaler both read it, so they can never disagree about what "bounded" means. A param
- *  that the engine solves is not set by anyone, and its min/max are the range it is searched in, not
- *  slider bounds. So it is excluded, except a length that the search only prefers short or long. */
-export function sweepable(
-  v: (Partial<SheetVar> & { readonly open?: string }) | undefined,
-): v is { min: number; max: number } {
-  const isSolved =
-    !!v && (!!v.solveFor || !!v.designConstraint || (v.open === 'find' && !v.prefer));
-  return !!v && !isSolved && ranged(v);
+ *  step-scaler both read it, so they can never disagree about what "bounded" means. */
+export const sweepable = (v: Swept | undefined): v is { min: number; max: number } => !noSweepOf(v);
+
+/** The two ends that a sweep moves a value between. */
+export interface SweepEnds {
+  readonly min: number;
+  readonly max: number;
 }
+
+/** The sheet with `ends` for the value `param`, in place of those that it has. Without `ends`, the sheet
+ *  as it is. */
+export const withEnds = <D extends { readonly params: readonly { readonly name: string }[] }>(
+  doc: D,
+  param: string,
+  ends: SweepEnds | undefined,
+): D =>
+  ends
+    ? {
+        ...doc,
+        params: doc.params.map((p) =>
+          p.name === param ? { ...p, min: ends.min, max: ends.max } : p,
+        ),
+      }
+    : doc;
 
 /**
  * A parent's override of its child's param `name`, as the child reads it: own keys only (so a
@@ -1587,15 +1616,11 @@ export interface SheetBlockReport {
   required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
-  /** The block's verdict where it is designed (the design point of a run that sizes it), read from
-   *  its own items and its own document as the sheet's is (verdictOf). Its items are the run's
-   *  list under the block's path (blockLists). Absent in a corner check of the block, and where
-   *  it was not calculated: its own sheet item is withheld. */
-  verdict?: Verdict;
-  /** The sized design's verdict of the block in a corner check (a range end, a run that
-   *  holds the design), formed as a range end's is (sizedVerdictOf). Exactly one of `verdict` and
-   *  `sizedVerdict` is present on a block that was calculated. */
-  sizedVerdict?: Verdict<SizedVerdict>;
+  /** The verdict of the block at this point, in the words of one point, read from its own items and
+   *  its own document. Its items are the run's list under the block's path (blockLists). Absent where
+   *  the block was not calculated: its own sheet item is withheld. blockOver gives the verdict of the
+   *  block over all points. */
+  verdict?: Verdict<SizedVerdict>;
   /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
    *  simplification: the declaration covering it (`read`; null where none does) and whether the
    *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
@@ -2169,8 +2194,10 @@ export interface SheetResult {
   items?: Item[];
   /** The verdict of the sheet over every point of this run, which are the design point and each range
    *  end (runVerdict): with the points that decide it, the failed items it rests on and the advisory
-   *  requirements that did not decide it. Absent where the engine calculated none of the points. */
-  verdict?: SheetVerdict;
+   *  requirements that did not decide it. A run that sizes the design has the words of a design. One
+   *  that checks a sized design at another condition has those of one point, and the worst of its
+   *  points decides. Absent where the engine calculated none of the points. */
+  verdict?: SheetVerdict | SheetVerdict<SizedVerdict>;
   /** The verdict of the design point alone, from `items`, as each range end has its own
    *  (RangeEndReport.verdict). Absent on a corner check whose list is one sheet item that is not
    *  ok. */
@@ -2827,7 +2854,7 @@ export interface SweepWindow {
  * A leaf sheet evaluated across a grid of one parameter's [min,max] range: the X samples, each
  * check's relative-margin curve, and the verdict at each point. The classic gm/ID
  * feasibility-region view — wherever every hard check's curve sits at or above zero, the design
- * meets every critical requirement. Empty (`x: []`) when the named parameter is not a finitely-bounded slider variable.
+ * meets every critical requirement. Empty (`x: []`) where the parameter cannot be swept (SheetSweep.none).
  */
 export interface SheetSweep {
   param: string;
@@ -2836,6 +2863,8 @@ export interface SheetSweep {
    *  as at the design point (SweepOptions.range). Not checked, each sample is the design point
    *  alone and its window is the design point's. */
   range: 'checked' | 'not-checked';
+  /** Why there is no sample. Present exactly where the parameter cannot be swept. */
+  none?: NoSweep;
   x: number[];
   checks: SheetSweepCheck[];
   /** Where the knob passes, its edges located between samples — present only when asked for (see
