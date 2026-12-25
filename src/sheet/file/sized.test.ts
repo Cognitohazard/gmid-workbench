@@ -12,50 +12,30 @@ import { readSheet } from './read';
 import { sizedDesign } from '../sized';
 import type { RangeEndReport, SheetResult } from '../types';
 
-const NODE_SEARCH = [
-  'otas/folded-cascode-ota',
-  'otas/gain-boosted-cascode-ota',
-  'otas/telescopic-cascode-ota',
-];
-
 describe('a library sheet at another condition and at its range ends', () => {
   const sheets = libraryEntries().map(({ path, doc }) => [path, doc] as const);
 
-  it.each(sheets.filter(([path]) => !NODE_SEARCH.includes(path)))(
-    'has the currents and voltages of the earlier format: %s',
-    (path, doc) => {
-      const [was, is] = [runs(doc), ofLibrary(path, doc)];
-      const far: string[] = [];
-      const compare = (at: string, a: SheetResult | RangeEndReport, b: typeof a): void => {
-        const [old, now] = [a, b].map((r) => sizesOf(r as SheetResult));
-        for (const [name, x] of old) {
-          const y =
-            now.get(name) ??
-            [...now].find(
-              ([n]) => !old.has(n) && n.split('.').slice(0, -1).join('.') === name,
-            )?.[1];
-          for (const q of ['W', 'L', 'id', 'vgs'] as const)
-            if (!(apart(x[q], y?.[q] as number) <= 1e-5))
-              far.push(`${at} ${name}.${q}: ${x[q]} is ${y?.[q]}`);
-        }
-      };
-      was.forEach((a, i) => {
-        const at = device.keys[i].corner;
-        compare(`${at}`, a, is[i]);
-        a.rangeEnds?.forEach((end, k) => compare(`${at} ${end.name}`, end, is[i].rangeEnds![k]));
-      });
-      expect(far).toEqual([]);
-    },
-  );
-
-  it.each(sheets.filter(([path]) => NODE_SEARCH.includes(path)))(
-    'names a node where several voltages depend on one another: %s',
-    (path, doc) => {
-      const [, ss] = ofLibrary(path, doc);
-      expect(ss.verdict?.verdict).toBe('undetermined');
-      expect(ss.warnings.find((w) => w.severity === 'error')!.message).toMatch(/V\(\w+\)/);
-    },
-  );
+  it.each(sheets)('has the currents and voltages of the earlier format: %s', (path, doc) => {
+    const [was, is] = [runs(doc), ofLibrary(path, doc)];
+    const far: string[] = [];
+    const compare = (at: string, a: SheetResult | RangeEndReport, b: typeof a): void => {
+      const [old, now] = [a, b].map((r) => sizesOf(r as SheetResult));
+      for (const [name, x] of old) {
+        const y =
+          now.get(name) ??
+          [...now].find(([n]) => !old.has(n) && n.split('.').slice(0, -1).join('.') === name)?.[1];
+        for (const q of ['W', 'L', 'id', 'vgs'] as const)
+          if (!(apart(x[q], y?.[q] as number) <= 1e-5))
+            far.push(`${at} ${name}.${q}: ${x[q]} is ${y?.[q]}`);
+      }
+    };
+    was.forEach((a, i) => {
+      const at = device.keys[i].corner;
+      compare(`${at}`, a, is[i]);
+      a.rangeEnds?.forEach((end, k) => compare(`${at} ${end.name}`, end, is[i].rangeEnds![k]));
+    });
+    expect(far).toEqual([]);
+  });
 });
 
 const warningsOf = (res: Pick<SheetResult, 'warnings'>, rule: string): string[] =>

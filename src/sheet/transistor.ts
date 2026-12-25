@@ -86,7 +86,7 @@ const atBias = (t: DeviceTable, steps: readonly (readonly [string, number])[]): 
 /** The table along the diode diagonal. Carries the fold's own clamp report along with the table,
  *  so a caller cannot hold one without the other. */
 const DIODE_FOLD = new WeakMap<DeviceTable, { table: DeviceTable; clamped: boolean }>();
-function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
+export function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
   let fold = DIODE_FOLD.get(t);
   if (!fold) {
     const f = diodeGrid(t.grid);

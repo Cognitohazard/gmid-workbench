@@ -40,6 +40,7 @@ import {
 } from './slopes';
 import { PER_BESIDE_ZERO, ratiosAtZero, stepFromZero, type RatioAtZero } from './zerovds';
 
+export { slopeAt } from './axis';
 export { gdsAtZero, stepFromZero } from './zerovds';
 export { WIDEST_SLOPE_STEP, type SlopeEnd } from './slopes';
 export {
@@ -377,6 +378,21 @@ class FineTable {
     const line = this.#line(name, outer);
     if (!line.done[f]) this.#fill(line, name, outer, f, f + 1);
     return line.out[f];
+  }
+
+  /** The same value for a caller that keeps it. The whole line then takes no memory. A line on the diagonal is
+   *  kept, because it takes far longer than any other. */
+  alone(name: string, outer: number, f: number): number {
+    return name.startsWith(DIAGONAL)
+      ? this.value(name, outer, f)
+      : this.#part(name, outer, f, f + 1)[0];
+  }
+
+  /** The logarithms of the column `name` at the stored points of the last axis, NaN where the value is not
+   *  above zero. */
+  logs(name: string, outer: number): Float64Array {
+    const { ln, v } = this.#along(name, outer, this.#last - 1, 0, this.#stored.shape[this.#last]);
+    return v.every((sign) => sign === 1) ? ln : ln.map((x, k) => (v[k] === 1 ? x : NaN));
   }
 
   /** The values of the line `name` at every point of the last axis. */
@@ -777,6 +793,12 @@ function fineOf(stored: Grid): FineTable {
     FINE.set(stored, fine);
     TABLES.add(new WeakRef(fine));
   }
+  countRead(fine);
+  return fine;
+}
+
+/** Counts a read of a table, and drops what the tables keep that were not read for a long time. */
+function countRead(fine: FineTable): void {
   reads++;
   // A shifted table reads the curves of the table without the shift too.
   for (let t: FineTable | undefined = fine; t; t = t.unshifted) t.lastRead = reads;
@@ -786,7 +808,6 @@ function fineOf(stored: Grid): FineTable {
       if (!table) TABLES.delete(ref);
       else if (reads - table.lastRead >= KEEP_READS) table.drop();
     }
-  return fine;
 }
 
 const STORED_READS = new WeakMap<Grid, readonly StoredRead[]>();
@@ -917,23 +938,23 @@ function sliceOf(o: Origin, cut: (axis: FineAxis) => Cut): Grid {
   return grid;
 }
 
-/** `key` at every point of a slice, in row-major order: along each fixed axis the straight line
- *  between the two points of the finer table around the coordinate. */
-function column(o: Origin, cuts: readonly Cut[], key: string): Float64Array {
-  const fine = fineOf(o.stored);
-  const { axes, step } = fine;
-  const last = axes.length - 1;
-  const size = cuts.reduce((n, c) => n * c.count, 1);
-  const out = new Float64Array(size);
+/** A point of a finer table that a read at fixed coordinates uses: an index over every axis but the last, the
+ *  index on the last axis, and a weight. */
+interface Corner {
+  readonly outer: number;
+  readonly f: number;
+  readonly w: number;
+}
 
-  // The corners of the fixed coordinates: an index over every axis but the last, the index on the
-  // last axis, and a weight.
-  let corners = [{ outer: 0, f: 0, w: 1 }];
+/** The points around the fixed coordinates `at`, two along each axis that `at` puts between two points. */
+function cornersAt({ axes, step }: FineTable, at: Readonly<Record<string, number>>): Corner[] {
+  let corners: Corner[] = [{ outer: 0, f: 0, w: 1 }];
+  const last = axes.length - 1;
   for (let d = 0; d <= last; d++) {
-    const x = o.at[axes[d].name];
+    const x = at[axes[d].name];
     if (x === undefined) continue;
     const { i, w } = locate(axes[d].values, x);
-    const split: typeof corners = [];
+    const split: Corner[] = [];
     for (const c of corners) {
       if (w < 1)
         split.push({ outer: c.outer + i * step[d], f: d === last ? i : c.f, w: c.w * (1 - w) });
@@ -946,7 +967,19 @@ function column(o: Origin, cuts: readonly Cut[], key: string): Float64Array {
     }
     corners = split;
   }
+  return corners;
+}
 
+/** `key` at every point of a slice, in row-major order: along each fixed axis the straight line
+ *  between the two points of the finer table around the coordinate. */
+function column(o: Origin, cuts: readonly Cut[], key: string): Float64Array {
+  const fine = fineOf(o.stored);
+  const { axes, step } = fine;
+  const last = axes.length - 1;
+  const size = cuts.reduce((n, c) => n * c.count, 1);
+  const out = new Float64Array(size);
+
+  const corners = cornersAt(fine, o.at);
   const line = o.diode ? DIAGONAL + key : key;
   // Row by row along the last axis: every row of a corner is one line of the finer table.
   const { from, count, of } = cuts[last];
@@ -1004,6 +1037,60 @@ export function fineGrid(
     while (to > from && values[to - 1] >= hi) to--;
     return { from, count: to - from + 1 };
   });
+}
+
+/** One axis of fineLines: its points, and the place of each stored point among them. */
+export interface PointAxis {
+  readonly name: string;
+  readonly values: Float64Array;
+  readonly storedAt: Int32Array;
+}
+
+/** One quantity of a fineGrid, for a caller that reads its points one after another. Only what is asked for is
+ *  calculated. `places` gives the place of each axis but the last. */
+export interface FineLines {
+  /** The axes of the grid, the last one at the end. */
+  readonly axes: readonly PointAxis[];
+  /** The value at one point of the last axis. It is not kept. */
+  readonly value: (places: readonly number[], last: number) => number;
+  /** The logarithms at the stored points of the last axis. Between two points along a fixed coordinate, it
+   *  gives those of both. The caller must not change them. A grid along V_DS = V_GS has none, because its
+   *  curve does not run through stored points alone. */
+  readonly logs: (places: readonly number[]) => readonly Float64Array[];
+}
+
+/** `key` in the fineGrid of `grid` at the `fixed` coordinates, as fineGrid(sliceGrid(grid, fixed)) has it. */
+export function fineLines(
+  grid: Grid,
+  fixed: Readonly<Record<string, number>>,
+  key: string,
+): FineLines {
+  const from = originOf(grid);
+  const at = { ...from.at };
+  for (const a of grid.axes) if (a.name in fixed) at[a.name] = fixed[a.name];
+  const fine = fineOf(from.stored);
+  const name = from.diode ? DIAGONAL + key : key;
+  const corners = cornersAt(fine, at);
+  const left = fine.axes.flatMap((a, d) =>
+    a.name in at || (from.diode && a.name === 'vds') ? [] : [d],
+  );
+  const steps = left.slice(0, -1).map((d) => fine.step[d]);
+  const outerOf = (places: readonly number[]): number =>
+    steps.reduce((sum, step, n) => sum + step * places[n], 0);
+  return {
+    axes: left.map((d) => fine.axes[d]),
+    value: (places, last) => {
+      countRead(fine);
+      const outer = outerOf(places);
+      return corners.reduce((sum, c) => sum + c.w * fine.alone(name, outer + c.outer, last), 0);
+    },
+    logs: (places) => {
+      if (from.diode) throw new Error('A grid along vds = vgs has no curve of its own.');
+      countRead(fine);
+      const outer = outerOf(places);
+      return corners.map((c) => fine.logs(key, outer + c.outer));
+    },
+  };
 }
 
 /**

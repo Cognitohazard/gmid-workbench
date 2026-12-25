@@ -3021,6 +3021,47 @@ and a relation that reads its parameter only through another member — one the 
 move while the others stand still — cannot be searched at all: pair each parameter with a relation
 it moves.
 
+#### Node voltages that follow from known sizes
+
+In format version 3, the engine finds node voltages together where each transistor around them has a known
+width and length. This is the case at a second condition, at an end of an operating range, and with typed
+widths. An example is the 5T OTA at a slow corner, where V(tail) and V(mir) are not known yet.
+
+Each of these voltages starts with the full range between the lowest and the highest voltage of the sources. The
+engine then removes each part of a range in which Kirchhoff's current law cannot hold:
+
+1. It takes a part of one range, for example the upper half of V(tail).
+2. It reads the smallest and the largest current of each transistor over this part and over the present ranges of
+   the other voltages. The current rises with V_GS and V_DS and falls with V_SB, so two points of the table give
+   both.
+3. If these currents cannot add up to zero at a node or around a group of nodes, this part holds no operating
+   point. The engine removes it.
+
+In the upper half of V(tail), the input pair carries less than the smallest current of the tail source, so this
+half goes. The engine repeats the steps until each range is narrow. Where the ranges stop shrinking, it halves
+the widest one and goes on with both halves. It starts from no guess, and no order of the voltages changes the
+result.
+
+In some tables, the current falls at a few points where it should rise, for example because of noise. The engine
+looks for such points in the table first. It takes them into account in the limits of the current.
+
+The engine uses an operating point that it finds in this way under three conditions:
+
+- It tried every part of the ranges, and exactly one operating point is left.
+- The relation of each of these voltages also holds in the calculation of the sheet. The two sides differ by
+  less than `solveTolRel` times the larger one (see [Solver settings](#solver-settings)).
+- No transistor has a declared simplification.
+
+An ideal current source can take a node beyond all the sources. So if no operating point has every node between
+the lowest and the highest source, the engine looks again. Each range is then wider at both ends, by the largest
+voltage in the tables, and each transistor has to stay inside its table. If exactly one operating point is left,
+the sheet has its numbers, and the check of the current source fails. An operating point does not count if it
+takes a voltage to find beyond the range that the nodes around it permit. The search of that voltage then gives
+the answer.
+
+In all other cases, the engine searches for the voltages one after another, as the sections before this one
+describe. It does this too for a voltage that waits for a different searched value, for example for a current.
+
 #### Solved parameters of a block
 
 A block is a part of the circuit like any other, so the sheet at the top searches for every solved
@@ -3512,6 +3553,8 @@ For a read between two stored points that are `h` apart, at the fraction `t` of 
   `vgs`.
 - One shift moves every quantity of every device on one table at once. So errors that cancel between
   matched transistors cancel in the estimate.
+- On a moved table, the node voltages change a little. The engine first looks for each of them near its known
+  value. Where it finds none there, it searches the full range.
 
 The table error of a result along one axis is its largest change over the shifts of that axis. The
 axes then add, and so do the tables, because the errors of an NMOS table and of a PMOS table need not be
