@@ -33,7 +33,7 @@ const TERMINAL: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
 const MAX_PASSES = 50;
 
 /** How much smaller than its size a change of a bound has to be to count as rounding. */
-const ROUNDING = 1e-12;
+const ROUNDING = 1e-8;
 
 const isOne = ([least, most]: Range): boolean => least === most;
 
@@ -51,12 +51,14 @@ export function boundsOf(sheet: LinedSheet): (id: string) => Range {
     const { kind, name } = partsOf(id);
     if (kind === 'device' && TERMINAL.has(name)) return false;
     const [lo, hi] = of(id);
-    const next: Range = [Math.max(lo, least), Math.min(hi, most)];
+    const next: [number, number] = [Math.max(lo, least), Math.min(hi, most)];
     // Two statements that contradict each other are a finding of their own.
     if (!(next[0] <= next[1])) return false;
     const isSame = (a: number, b: number): boolean =>
       a === b || (Number.isFinite(b) && Math.abs(a - b) <= ROUNDING * Math.abs(b));
-    if (isSame(next[0], lo) && isSame(next[1], hi)) return false;
+    if (isSame(next[0], lo)) next[0] = lo;
+    if (isSame(next[1], hi)) next[1] = hi;
+    if (next[0] === lo && next[1] === hi) return false;
     bounds.set(id, next);
     return true;
   };
