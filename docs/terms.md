@@ -541,7 +541,8 @@ and the engine never applies one by itself. The one simplification is
 ## Simplified circuit
 
 The simplified circuit is the full circuit read under the simplifications that the sheet declares.
-The engine solves it a second time, and the screen marks its values with ≈. See
+The engine solves it a second time, and the screen marks its values with ≈. A proof on it makes a sheet
+[infeasible](#infeasible) only where the full circuit has no design and no proof. See
 [A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
 
 ## Sized design

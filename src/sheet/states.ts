@@ -562,6 +562,8 @@ export interface OutsideRangeData {
   readonly node?: NodeBeyond;
   /** The error of the tables in that voltage, where the miss is smaller. The tables then do not decide. */
   readonly tableError?: MarginError;
+  /** The circuit that has the value, where it is not the full circuit (SearchData.circuit). */
+  readonly circuit?: 'simplified';
 }
 
 /** A node whose voltage lies outside the range that the transistors and current sources on it allow. */
@@ -602,6 +604,8 @@ export interface FailsData {
   /** The error of the margin, from the reads of the tables between their stored points (borderline.ts).
    *  Absent where it was not calculated. */
   readonly tableError?: MarginError;
+  /** The circuit that it is about, where that is not the full circuit (SearchData.circuit). */
+  readonly circuit?: 'simplified';
 }
 
 /** The table error of the margin of a requirement. */
@@ -819,9 +823,6 @@ const isUnfound = (c: Cause): boolean => {
 
 /**
  * The choices not yet ruled on, in one place, so that each is a change here alone:
- *  - `simplifiedProof`: what a proof on the simplified circuit — a search there that ends "no
- *    solution (proved)" — does to the verdict of a full circuit that has no design. Read in one
- *    place (withSimplifiedProof). It leaves the verdict undetermined until it is ruled.
  *  - `equationOnly`: the verdict of a sheet that sizes no device and solves nothing, where every
  *    item is ok. It has no design to be feasible; "feasible" stands until its word is ruled.
  *  - `unreadValue`: what a failed or withheld value that no requirement and no output reads
@@ -831,8 +832,7 @@ const isUnfound = (c: Cause): boolean => {
 export const OPEN_RULINGS: {
   readonly equationOnly: DesignVerdict;
   readonly unreadValue: 'undetermined' | 'not-calculated';
-  readonly simplifiedProof: 'undetermined' | 'infeasible';
-} = { equationOnly: 'feasible', unreadValue: 'undetermined', simplifiedProof: 'undetermined' };
+} = { equationOnly: 'feasible', unreadValue: 'undetermined' };
 
 /**
  * The cause of a search that found no solution in what it searched, from its data — where its
@@ -992,6 +992,9 @@ export interface Verdict<V extends string = DesignVerdict> extends Compared {
   readonly verdict: V;
   /** Each failed item the verdict rests on. */
   readonly failed: readonly AtEnd<ItemRef & { readonly cause: Cause }>[];
+  /** The circuit that `failed` is about, where it is not the full circuit. The simplified circuit has no
+   *  design, and the engine found none for the full circuit and proved nothing about it. */
+  readonly circuit?: 'simplified';
   /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
    *  undetermined. */
   readonly imposed?: readonly ItemRef[];
@@ -1092,7 +1095,7 @@ export const isOutsideRange = (
 
 /** Whether a value was found outside the range of its choice. The circuit has that value, so a reader may
  *  take its number and the design that rests on it. */
-const isFoundOutside = (c: Cause): boolean =>
+export const isFoundOutside = (c: Cause): boolean =>
   c.kind === 'outside-range' && c.data.value !== undefined;
 
 /** Whether a failed item has its number still in place, so that a reader may take it. A design that

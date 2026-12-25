@@ -1746,7 +1746,7 @@ describe('a range end behind a node whose voltage cannot be imposed', () => {
     const res = runSheet(doc, table, undefined, REFS);
     const end = res.rangeEnds?.[0];
     return end?.items?.[0]
-      ? describeItem(end.items[0], [], { end: end.name, design: res.items }).lines
+      ? describeItem(end.items[0], [], { end: end.name, design: res }).lines
       : [];
   };
 

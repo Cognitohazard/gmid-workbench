@@ -88,6 +88,7 @@ import {
   type Item,
   type Verdict,
 } from './states';
+import { isProof, ofSimplified } from './verdict';
 import { outsideMessage, refusedIn, structureMessage } from './describe';
 import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
@@ -730,7 +731,8 @@ function evaluateNode(
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the sized design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
-    const lists = blockLists(doc, r.items, r.blocks, opts.cornerCheck === true);
+    const { items: other } = simplified ?? {};
+    const lists = blockLists(doc, r.items, r.blocks, opts.cornerCheck === true, other);
     const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,
@@ -742,7 +744,6 @@ function evaluateNode(
       return { ...rest, ...runVerdict(doc, r.items ?? [], { held: true }) };
     }
     if (!simplified) return listed;
-    const { items: other } = simplified;
     return { ...listed, simplified, ...runVerdict(doc, r.items ?? [], { simplified: other }) };
   };
   const idealBiases = opts.cornerCheck
@@ -869,13 +870,12 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
   const { pass } = solution.report;
   const reads = readsOf(pass);
   const { res } = solution.report.at('');
-  const items = (res.items ?? []).filter(
-    (i) =>
-      (i.kind === 'search' &&
-        !(i.path.length === 0 && refused.includes(i.name)) &&
-        !unread.includes([...i.path, i.name].join(PATH_SEP))) ||
-      i.kind === 'device',
-  );
+  const isListed = (i: Item): boolean =>
+    (i.kind === 'search' &&
+      !(i.path.length === 0 && refused.includes(i.name)) &&
+      !unread.includes([...i.path, i.name].join(PATH_SEP))) ||
+    i.kind === 'device';
+  const items = (res.items ?? []).filter(isListed);
   const values = Object.fromEntries(
     Object.entries(solvedValuesIn(res)).filter(([n]) => !refused.includes(n)),
   );
@@ -924,7 +924,13 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
   const report: SimplifiedReport = {
     declared: [...reads.values()],
     outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
-    items,
+    items: (res.items ?? []).flatMap((i) =>
+      i.status === 'failed' && isProof(i.cause)
+        ? [{ ...i, cause: ofSimplified(i.cause) }]
+        : isListed(i)
+          ? [i]
+          : [],
+    ),
     values: found ? shown : {},
     ...(unread.length ? { undetermined: voltagesOf(circuit.graph, unread) } : {}),
     ...(unmet.length ? { unmet } : {}),

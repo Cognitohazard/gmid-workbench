@@ -2262,13 +2262,12 @@ export interface SimplificationRead {
  * were declared; nothing here changes it, and a solution here says nothing about the full circuit.
  *
  * `outcome` is whether every solved param of the tree that has a value on the simplified circuit was found
- * there. `items`
- * are that solve's search and device items, kept here so the result's own verdict rules never read
- * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
+ * there. `items` are that solve's search and device items, and each item that proves that this circuit has
+ * no design. A proof among them decides the verdict only
+ * where a search of the full circuit found nothing and proved nothing (verdictOf). `values` holds each
  * solved param found there, named as EvaluateOptions.imposed names it, and what the full circuit searches
- * for and this one gives without a search. `cost` reads each of the top
- * sheet's relations on the full circuit with every solved param held at those values: what the
- * simplification costs.
+ * for and this one gives without a search. `cost` reads each of the top sheet's relations on the full
+ * circuit with every solved param held at those values: what the simplification costs.
  */
 export interface SimplifiedReport {
   declared: SimplificationRead[];

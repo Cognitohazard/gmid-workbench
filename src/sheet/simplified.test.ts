@@ -17,8 +17,11 @@ import {
   sanitizeSheet,
   simplifiedText,
   standardProblems,
+  verdictReason,
   verdictText,
   solvedValuesIn,
+  stopClause,
+  stopOf,
   validateSheet,
   type Item,
   type SheetDoc,
@@ -39,8 +42,7 @@ import {
 import { resolvedSheet } from './resolve';
 import { runVerdict } from './items';
 import { linesOf } from './lines';
-import { noSolutionCause, OPEN_RULINGS } from './states';
-import { withSimplifiedProof } from './verdict';
+import { noSolutionCause } from './states';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
 
@@ -711,42 +713,44 @@ describe.each(DEVICES)(
         expect(standardProblems(l), lineText(l)).toEqual([]);
     });
 
-    it('reads a proof on the simplified circuit in one place, as the open ruling says', () => {
-      // A search that ends proved on the simplified circuit. On the full circuit it finds no solution
-      // and proves nothing.
-      const doc = withValues(atHalfMicron('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
-      const r = runSheet(doc, tableOf(), undefined, REFS);
+    it('takes a proof on the simplified circuit only where the full one has no design and no proof', () => {
+      const low = withValues(atHalfMicron('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
+      const own = runSheet(low, tableOf(), undefined, REFS).items!;
       const isTail = (i: Item): boolean => i.kind === 'search' && i.name === 'V_tail';
-      const proved = r.items!.find(isTail)!;
+      const proved = own.find(isTail)!;
       if (proved.status !== 'failed' || proved.cause.kind !== 'no-solution')
         throw new Error('no proof');
+      const designed = runSheet(fiveT(), tableOf(), undefined, REFS).items!;
+      for (const [doc, items] of [
+        [fiveT(), designed],
+        [low, own],
+      ] as const)
+        expect(runVerdict(linesOf(doc), items, { simplified: [proved] })).toEqual(
+          runVerdict(linesOf(doc), items),
+        );
+      // The same search with no proof on the full circuit.
       const { cause } = proved;
       const { direction: _shown, ...data } = cause.data;
       const open: Item = { ...proved, cause: noSolutionCause(data, true) };
-      const items = r.items!.map((i) => (isTail(i) ? open : i));
-      const before = runVerdict(linesOf(doc), items);
-      expect(before.verdict?.verdict).toBe('undetermined');
-      expect(OPEN_RULINGS.simplifiedProof).toBe('undetermined');
-      expect(runVerdict(linesOf(doc), items, { simplified: [proved] })).toEqual(before);
-      const ruling = OPEN_RULINGS as { simplifiedProof: 'undetermined' | 'infeasible' };
-      try {
-        ruling.simplifiedProof = 'infeasible';
-        expect(runVerdict(linesOf(doc), items, { simplified: [proved] }).verdict).toEqual({
-          verdict: 'infeasible',
-          decidedBy: [{}],
-          failed: [{ kind: 'search', path: [], name: 'V_tail', cause }],
-        });
-        // Where the full circuit proved there is no design, its proof stands.
-        const own = { verdict: 'infeasible' as const, failed: [] };
-        expect(withSimplifiedProof(own, items, [proved])).toBe(own);
-        // Where the full circuit has a design, it decides.
-        const designed = runSheet(fiveT(), tableOf(), undefined, REFS);
-        expect(runVerdict(linesOf(fiveT()), designed.items!, { simplified: [proved] })).toEqual(
-          runVerdict(linesOf(fiveT()), designed.items!),
-        );
-      } finally {
-        ruling.simplifiedProof = 'undetermined';
-      }
+      const verdict = (simplified: Item) =>
+        runVerdict(
+          linesOf(low),
+          own.map((i) => (isTail(i) ? open : i)),
+          { simplified: [simplified] },
+        ).verdict;
+      expect(verdict(proved)).toMatchObject({
+        verdict: 'infeasible',
+        circuit: 'simplified',
+        decidedBy: [{}],
+        failed: [{ kind: 'search', path: [], name: 'V_tail', cause }],
+      });
+      // A member of a set, searched while the others were held, proves nothing.
+      const member: Item = {
+        ...proved,
+        cause: { ...cause, data: { ...cause.data, set: [data, data] } },
+      };
+      expect(verdict(member)?.verdict).toBe('undetermined');
+      expect(verdict(open)?.verdict).toBe('undetermined');
     });
   },
 );
@@ -783,6 +787,66 @@ describe.each(DEVICES)(
     });
   },
 );
+
+describe('a full circuit with no solution found beside a simplified one that is proved to have none', () => {
+  /** The telescopic OTA with its inputs too low for the tail node. */
+  const low = withValues(sheet('otas/telescopic-cascode-ota.json'), { CM_dc: 0.3 });
+  const run = (d: SheetDoc): SheetResult => runSheet(d, table, undefined, REFS);
+  const ignored = (d: SheetDoc): SheetDoc => ({ ...d, simplifications: BARE });
+
+  it('is infeasible, and the result says which circuit is proved', () => {
+    const plain = run(low);
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    const r = run(ignored(low));
+    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(r.designPoint).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
+    const lines = verdictReason(r.verdict!, r.items);
+    expect(lineText(lines[0])).toBe(
+      'With drain effects ignored, no value of V_tail makes CM_in equal to CM_dc.',
+    );
+    expect(lines.slice(-2).map(lineText)).toEqual([
+      'Drain effects are ignored here.',
+      'With them, the tool found no design and no proof.',
+    ]);
+    for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
+    // A sweep names the reason in one clause.
+    const clause = stopClause(stopOf(r.verdict)!)!;
+    expect(lineText(clause)).toBe('with drain effects ignored, V_tail has no solution');
+    // The search of the full circuit keeps its own cause, which is no proof.
+    const apart = (x: SheetResult): string =>
+      fullOf({ ...x, verdict: undefined, designPoint: undefined });
+    expect(apart(r)).toBe(apart(plain));
+  });
+
+  it('is non-compliant where a critical requirement fails, because that speaks of the full circuit', () => {
+    const least = { id: 'least', kind: 'spec', lhs: 'CM_dc', op: '>=', rhs: '0.5' } as const;
+    const r = run(ignored({ ...low, checks: [...low.checks, least] }));
+    expect(r.verdict).toMatchObject({ verdict: 'non-compliant', failed: [{ name: 'least' }] });
+    expect(r.verdict?.circuit).toBeUndefined();
+  });
+
+  it.each<[string, (d: SheetDoc) => SheetDoc]>([
+    [
+      'a mistake in another line',
+      (d) => ({ ...d, equations: [...d.equations, { name: 'extra', expr: '2*(3' }] }),
+    ],
+    [
+      'an unknown name',
+      (d) => ({ ...d, equations: [...d.equations, { name: 'extra', expr: '2*nowhere' }] }),
+    ],
+    [
+      'a value left to set',
+      (d) => ({
+        ...d,
+        params: d.params.map((p) => (p.name === 'CL' ? ({ ...p, value: undefined } as never) : p)),
+      }),
+    ],
+  ])('stays undetermined with %s', (_what, change) => {
+    const r = run(ignored(change(low)));
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict?.circuit).toBeUndefined();
+  });
+});
 
 describe('a full circuit with no solution found beside a simplified one that has one', () => {
   it('shows both circuits apart where only the simplified one has a solution, and presents no simplified value as the design', () => {

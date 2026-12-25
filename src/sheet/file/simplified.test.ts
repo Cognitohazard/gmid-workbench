@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../../demo';
 import { ekvTable } from '../../demo/ekv.fixtures';
 import type { DeviceTable } from '../../types';
-import { lineText, simplifiedText, standardProblems } from '../describe';
+import { lineText, simplifiedText, standardProblems, verdictReason } from '../describe';
 import { solvedValuesIn } from '../index';
+import { runVerdict } from '../items';
 import { libraryEntries, table } from '../library.fixtures';
+import type { Item } from '../states';
 import { runTrial as runSheet } from '../trial.fixtures';
 import type { DeviceResolver } from '../circuit';
 import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
@@ -226,6 +228,69 @@ describe('drain effects ignored in some transistors', () => {
         some.includes(t.name) ? { ...t, simplifications: [as] } : t,
       ),
     });
+
+  it('is infeasible where the full circuit stops at a search, or at a transistor outside its table', () => {
+    const bias = libraryFile('beta-multiplier-bias');
+    const params = bias.params!.map((p) => (p.name === 'VDD' ? { ...p, value: 0.7 } : p));
+    const { r, plain } = both({ ...bias, params });
+    expect(plain.verdict).toMatchObject({
+      verdict: 'undetermined',
+      failed: [{ name: 'V(src)', cause: { kind: 'no-crossing' } }],
+    });
+    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(lineText(verdictReason(r.verdict!, r.items)[0]).replaceAll('\u00a0', ' ')).toBe(
+      'With drain effects ignored, V(dm2) = 20.9 mV, but node dm2 can take only 0.109 V to 0.7 V.',
+    );
+    const data = { device: 'm2', quantity: 'vds', asked: 2, held: [0, 1.8] } as const;
+    const items = plain.items!.map((i): Item =>
+      i.kind === 'search' && i.status === 'failed'
+        ? { ...i, kind: 'device', path: ['m2'], cause: { kind: 'outside-table', data } }
+        : i,
+    );
+    const { verdict } = runVerdict(undefined, items, { simplified: r.simplified!.items });
+    expect(verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+  });
+
+  it('is infeasible where only this circuit is proved to have no operating point', () => {
+    // The pair needs more than its input voltage. Its table ends at a V_DS of 0 V, and no region limits it.
+    const file = ota({
+      imposed: { vdd: 0.9, inp: 0.3, inn: 0.3, vb: 'find' },
+      transistors: ota().transistors!.map((m) => ({ ...m, region: 'none' })),
+    });
+    const { r, plain } = both(file);
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    const lines = verdictReason(r.verdict!, r.items);
+    expect(lineText(lines[0])).toBe(
+      'With drain effects ignored, no V(tail) meets V(tail) = V(inp) − V_GS of transistor M1.',
+    );
+    for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
+    // The verdict says what the tool found for the full circuit, so its section doesn't.
+    const full = /full circuit/;
+    expect(simplifiedText(r.simplified!).lines.filter((l) => full.test(l))).toHaveLength(2);
+    expect(simplifiedText(r.simplified!, { decides: true }).lines.join(' ')).not.toMatch(full);
+    const equations = [{ name: 'extra', expr: 'M9.id' }];
+    expect(both({ ...file, equations } as FileSheet).r.verdict?.verdict).toBe('undetermined');
+  });
+
+  it('is infeasible where a node of this circuit alone is outside the range that it can take', () => {
+    // With its body on its source, the pair gives V(tail) here without a search. The full circuit searches for
+    // it, and finds nothing in the part of its range where V_DS is above 0 V.
+    const on = (t: { name: string }) => (['M1', 'M2'].includes(t.name) ? { b: 'tail' } : {});
+    const { r, plain } = both(
+      ota({
+        imposed: { vdd: 0.9, inp: 0.5, inn: 0.5, vb: 'find' },
+        transistors: ota().transistors!.map((t) => ({ ...t, ...on(t), region: 'none' })),
+      }),
+    );
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    const lines = verdictReason(r.verdict!, r.items);
+    expect(lineText(lines[0]).replaceAll('\u00a0', ' ')).toBe(
+      'With drain effects ignored, V(tail) = −16.5 mV, but node tail can take only 0 V to 0.279 V.',
+    );
+    for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
+  });
 
   it('finds the voltage of a node wherever one current still depends on it', () => {
     for (let k = 1; k < 2 ** NAMES.length; k++) {

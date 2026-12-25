@@ -1245,7 +1245,9 @@ Two causes share the heading `did not settle`. Their first detail line tells the
 data keep the two keys, so a script can also tell them apart.
 
 Three causes can make a sheet infeasible where the design is sized. They are `no-solution`, `outside-range`
-with `proved` in its data, and `fails` with `currentSource.proved`, for a current source below 0 V.
+with `proved` in its data, and `fails` with `currentSource.proved`, for a current source below 0 V. Each of
+them can be about the simplified circuit, and `verdict.circuit` then says so
+(see [A declared simplification](#a-declared-simplification-simplifications)).
 A sheet is non-compliant where a critical check has `fails` at a point with a miss
 larger than its `tableError`, or where a search has `no-solution` at a checked point (`verdictOf` and `sheetVerdictOf` in `states.ts`). A sheet
 with a mistake in a line is undetermined even where a critical check has `fails`, because the values
@@ -3067,8 +3069,8 @@ Where a declaration covers a tree that solves something, a run of the sheet does
 
 Steps 1 and 3, and the start of step 2, are reported beside the result, as `simplified` on the sheet result (see
 `SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
-device items stay in that report and never join the result's own list; the verdict reads them in
-one place only, for a proof, as below. A
+device items stay in that report and never join the result's own list. The verdict reads them only for a
+proof, as described below. A
 solution on the simplified circuit says nothing about the full circuit: the five-transistor OTA on
 the realistic device at a common mode of 1.6 V has a tail node on the simplified circuit and none
 found on the full one. Held runs, range ends and runs that hold solved values solve no simplified
@@ -3076,9 +3078,20 @@ circuit.
 
 Where parameters that read each other do not settle on the full circuit, whether or not anything
 is declared, the result names each simplification under which the analysis finds them apart, so
-the designer can declare it. The engine applies none. A proof on the simplified circuit, a search
-that ends in "no solution (proved)", is read in one place for the verdict of a full circuit that
-has no design; until that is ruled, it leaves the verdict undetermined.
+the designer can declare it. The engine applies none.
+
+**A proof on the simplified circuit can decide the verdict.** Sometimes a search of the full circuit finds
+nothing and proves nothing, or a transistor is outside its table. The same sheet with drain effects ignored can
+still be proved to have no solution. An example is a telescopic OTA whose input voltage is too low for its tail
+node. The verdict is then `infeasible`. `verdict.circuit` is `simplified`, and `verdict.failed` holds the search of the simplified
+circuit with its proof. The items of the result keep the cause of the full circuit. The text of the verdict
+starts with "With drain effects ignored", and it ends with "Drain effects are ignored here. With them, the
+tool found no design and no proof."
+
+The full circuit decides wherever it has a design or a proof of its own. A critical requirement that fails
+decides too, and so does a borderline result. A mistake in a line, a value left to set, one statement too
+many, an imposed value or currents that do not balance leave the verdict undetermined, as they do without
+the declaration. A block that declares a simplification follows the same rule.
 
 Validation refuses a name that is not a simplification the engine evaluates (today only
 `no-channel-length-modulation`), so a declaration is never silently ignored; a typed drain voltage

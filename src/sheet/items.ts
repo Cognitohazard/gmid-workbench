@@ -119,7 +119,6 @@ import {
   sizedVerdictOf,
   sheetVerdictOf,
   verdictOf,
-  withSimplifiedProof,
 } from './verdict';
 
 /** What a list of items is about: a sheet, or a transistor. */
@@ -2341,13 +2340,15 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
  * the block's own sheet. Where the block is designed (`held` false) the verdict is a design
  * verdict (`verdict`); in a corner check (a range end, a run that holds the design) it is
  * the sized design's verdict (`sizedVerdict`), formed as a range end's is. Neither where the block
- * was not calculated: its own sheet item is withheld. Nested blocks the same.
+ * was not calculated: its own sheet item is withheld. Nested blocks the same. `simplified` are the items of
+ * the simplified circuit, where the run calculated one.
  */
 export function blockLists(
   sheet: At | undefined,
   items: readonly Item[] | undefined,
   blocks: readonly SheetBlockReport[] | undefined,
   held: boolean,
+  simplified: readonly Item[] = [],
   path: readonly string[] = [],
 ): SheetBlockReport[] | undefined {
   if (!blocks || !items) return blocks ? [...blocks] : undefined;
@@ -2373,8 +2374,8 @@ export function blockLists(
         ? {}
         : held
           ? { sizedVerdict: sizedVerdictOf(own, unreadIn(inside, own)) }
-          : { verdict: verdictOf(own, unreadIn(inside, own)) };
-    const below = blockLists(inside, items, b.blocks, held, at);
+          : { verdict: verdictOf(own, unreadIn(inside, own), itemsWithin(simplified, at)) };
+    const below = blockLists(inside, items, b.blocks, held, simplified, at);
     // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
     // row of a transistor names the transistor, as its sheet does.
     const checks =
@@ -2389,8 +2390,7 @@ export function blockLists(
 interface RunVerdictOptions {
   /** The range ends that the run was asked at. */
   readonly ends?: readonly RangeEndReport[];
-  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport):
-   *  read only where the full circuit has no design (withSimplifiedProof). */
+  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport). */
   readonly simplified?: readonly Item[] | undefined;
   /** The run holds a design that was sized elsewhere. */
   readonly held?: boolean;
@@ -2418,7 +2418,7 @@ export function runVerdict(
 ): { verdict?: SheetVerdict; designPoint?: Verdict<SizedVerdict> } {
   const designPoint = held
     ? endVerdict(design, sheet)
-    : atPoint(withSimplifiedProof(verdictOf(design, unreadIn(sheet, design)), design, simplified));
+    : atPoint(verdictOf(design, unreadIn(sheet, design), simplified));
   const at = <R extends ItemRef>(end: string, items: readonly R[] = []): AtEnd<R>[] =>
     items.map((i) => ({ ...i, end }));
   // An end that waits for a borderline design point leaves the word to it.
@@ -2459,6 +2459,7 @@ export function runVerdict(
       ...over,
       failed: onceEach(failed),
       ...(designPoint?.imposed ? { imposed: designPoint.imposed } : {}),
+      ...(designPoint?.circuit ? { circuit: designPoint.circuit } : {}),
       ...(missed.length ? { missed } : {}),
       ...(notCalculated.length ? { notCalculated } : {}),
     },
