@@ -32,7 +32,7 @@ import { docExpressions } from './sites';
 import { hasRange } from './relations';
 import {
   type CircuitGraph,
-  hasOpenWidth,
+  isSetByGm,
   treeOf,
   type Level,
   SheetTree,
@@ -544,7 +544,7 @@ export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = [])
   const sides = Object.entries(doc.required ?? {}).flat();
   // A requirement on a gm reads the gm/ID of the transistor too (openOf in structure.ts).
   const points = doc.transistors.flatMap((line) =>
-    hasOpenWidth(line) && sides.some((side) => side.trim() === joinProvide(line.name, 'gm'))
+    isSetByGm(line) && sides.some((side) => side.trim() === joinProvide(line.name, 'gm'))
       ? (line.states.gm_id?.written ?? [])
       : [],
   );

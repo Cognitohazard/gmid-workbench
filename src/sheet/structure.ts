@@ -884,9 +884,10 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
   };
 }
 
-/** Whether nothing states the width of a transistor, so that a needed gm sets its current or its gm/ID. */
-export const hasOpenWidth = ({ states, placed }: TransistorLine): boolean =>
-  !states.W && placed === undefined;
+/** Whether a needed gm sets the current or the gm/ID of a transistor: nothing states its width, or the gm that
+ *  gives its current already. */
+export const isSetByGm = ({ states, placed }: TransistorLine): boolean =>
+  !states.W && !states.gm && placed === undefined;
 
 /** The level whose names the line of a transistor uses for a quantity. */
 const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: string): Level =>
@@ -1205,7 +1206,7 @@ function openOf(
     const [gm] = [x, y].flatMap((s, i) => {
       const id = [left, right][i].binds[s.expr.trim()];
       const of = flat.devices.find(({ at }) => `d:${at.path}gm` === id);
-      return of && hasOpenWidth(of.line) ? [{ ...of, name: s.expr.trim(), is: [y, x][i] }] : [];
+      return of && isSetByGm(of.line) ? [{ ...of, name: s.expr.trim(), is: [y, x][i] }] : [];
     });
     if (voltage && said_) {
       const { a, b: low, form } = voltage;
