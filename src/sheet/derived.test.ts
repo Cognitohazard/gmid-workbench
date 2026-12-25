@@ -8,7 +8,8 @@ import { generateDemoDevice } from '../demo';
 import { evaluateSheet, runSheet, withParams, type RunOptions } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
-import { causeFits, sizedVerdictOf, isComplete, setOf, type Item } from './states';
+import { causeFits, isComplete, setOf, type Item } from './states';
+import { sizedVerdictOf } from './verdict';
 import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText } from './describe';
 import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -1745,7 +1746,7 @@ describe('a range end behind a node whose voltage cannot be imposed', () => {
     const res = runSheet(doc, table, undefined, REFS);
     const end = res.rangeEnds?.[0];
     return end?.items?.[0]
-      ? describeItem(end.items[0], [], { end: end.name, design: res.items }).lines
+      ? describeItem(end.items[0], [], { end: end.name, design: res }).lines
       : [];
   };
 

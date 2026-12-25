@@ -4470,7 +4470,7 @@ describe('givens region — the region a device must operate in', () => {
       {
         params,
         ports: ['g'],
-        elements: [{ kind: 'I', name: 'I1', between: ['gnd', 'g'], value: 10e-6 }],
+        elements: [{ kind: 'I', name: 'I1', between: ['gnd', 'g'], value: 10e-6, testbench: true }],
       },
     );
     for (const doc of [flagged, wired]) {

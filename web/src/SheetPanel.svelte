@@ -132,6 +132,7 @@
     MIN_WIDTH_CHECK_ID,
     REGION_CHECK_ID,
     millivoltText,
+    failedItem,
     findingLines,
     tellsFinding,
     unitsNotCheckedText,
@@ -139,6 +140,7 @@
     widthsOf,
     DEVICE_NAMES,
     holdWaitsOn,
+    simplifiedHint,
     parentSaysWhy,
     checkLabelOf,
     checkMarginText,
@@ -576,18 +578,21 @@
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
-  /** Whether the typed values alone prove that no design exists. No search can then succeed, so what one
-   *  says to change would not help. */
-  const provedByTyped = $derived.by(
+  /** Whether known values alone prove that no design exists. No search can then succeed, so what one says to
+   *  change would not help. */
+  const provedByKnown = $derived.by(
     () =>
       shownVerdict?.verdict === 'infeasible' &&
-      shownVerdict.failed.some(({ cause }) => cause.kind === 'outside-range'),
+      shownVerdict.failed.some(
+        ({ cause: c }) =>
+          c.kind === 'outside-range' || (c.kind === 'fails' && !!c.data.currentSource?.proved),
+      ),
   );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
    *  at a field or the mark ≈ of a value tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
-    (w.rule === 'sheet-solve' && provedByTyped) ||
+    (w.rule === 'sheet-solve' && provedByKnown) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (!!file && w.about?.kind === 'entry' && w.about.field === 'vds') ||
@@ -916,7 +921,7 @@
       calculatedRuns,
       ({ key }) =>
         (_, end) =>
-          errors.forVerdict({ key, ...(end ? { rangeEnd: end.name } : {}) }),
+          errors.forVerdict({ key, ...(end ? { rangeEnd: end } : {}) }),
     ),
   );
   /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
@@ -970,6 +975,9 @@
   const inputV = $derived(inputVoltage(cfg, refs));
   const inputRange = inputRangeHost({
     ...after,
+    // A verdict that waits for its table errors comes first.
+    paused: () =>
+      after.paused() || runs.some((r) => r.points.some((p) => p.verdict?.notCompared === true)),
     has: () => inputV !== undefined,
     sheet: () => sheetSlot,
     keys: () => runs.filter((r) => r.result).map((r) => r.key),
@@ -1394,7 +1402,7 @@
    *  A report stays while the next run is calculated, as the numbers do. */
   const simplifiedCircuit = $derived.by(() => {
     if (openItems || waiting || !result) return {};
-    if (result.simplified) return { report: result.simplified };
+    if (result.simplified) return { report: result.simplified, decides: !!result.verdict?.circuit };
     if (!answeredRun || !result.items) return {};
     return {
       noReport: result.items.some(({ kind }) => kind === 'search')
@@ -1487,7 +1495,8 @@
       // A hold with no number because of another failed item: that item's text is the reason.
       if (holdWaitsOn(f, v.failed)) continue;
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
-      const item = itemAt(list, f);
+      // The items are those of the full circuit, and a verdict on the simplified circuit has its own cause.
+      const item = v.circuit ? failedItem(f) : itemAt(list, f);
       if (said(f)) {
         if (item?.status === 'failed' && isDefaultRegion(item.cause))
           origins.push(...defaultRegionText(item, item.cause));
@@ -1499,12 +1508,14 @@
         continue;
       }
       // A requirement of this sheet that fails leads in one line, in its words and its display
-      // unit; the names a script reads open with its row's note.
+      // unit; the names a script reads open with its row's note. The check of a current source has no
+      // row, so its own text stands here.
       if (
         !f.path.length &&
         f.end === undefined &&
         item.status === 'failed' &&
         item.cause.kind === 'fails' &&
+        !item.cause.data.currentSource &&
         item.kind === 'requirement'
       ) {
         lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(rr.doc, item.name, x)));
@@ -1921,11 +1932,10 @@
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
     `${condText(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
-  /** The items of the run that sized the design: what a checked condition with no design to check
-   *  waits on. */
-  const sizedItems = $derived(runs.find((r) => r.design === 'sized')?.result?.items);
+  /** The run that sized the design: what a checked condition with no design to check waits on. */
+  const sizedRun = $derived(runs.find((r) => r.design === 'sized')?.result);
   /** Whether there is a sized design. Without one no number has a table error. */
-  const sizedDesign = $derived(!!sizedItems && hasDesign(sizedItems));
+  const sizedDesign = $derived(!!sizedRun?.items && hasDesign(sizedRun.items));
   /** Why a point does not comply or gives no answer, the first line first: at the condition shown a
    *  range end reads as its chip does, and every other point reads the core's text for it. */
   const pointLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] => {
@@ -1938,7 +1948,7 @@
       device: primary,
       doc: rr.doc,
       nameBinding: describeBinding,
-      base: sizedItems,
+      base: sizedRun,
     }).lines;
   };
   /** The corners with no answer, where they leave the verdict undetermined although the design has
@@ -3316,7 +3326,10 @@
     const own = result?.designPoint;
     // As segments for the dialog's quote, which marks the names in them. A reason that the panel
     // gives at a field is quoted from there.
-    const reasonLines = reasonOf(untoldAtField(own), result?.items);
+    const reasonLines = [
+      ...reasonOf(untoldAtField(own), result?.items),
+      ...(own ? simplifiedHint(own) : []),
+    ];
     const atFields = cfg.params.flatMap((p) => {
       const out = outsideFields.get(p.name);
       return out ? [{ field: paramLabel(p), html: outsideText(out, p) }] : [];
@@ -3585,9 +3598,7 @@
     // No length was found for the design, which the verdict says.
     if (!e.verdict && unfound) return [];
     if (!e.verdict)
-      return incompleteText(e.items ?? [], { end: e.name, design: result?.items }).flatMap(
-        findingLines,
-      );
+      return incompleteText(e.items ?? [], { end: e.name, design: result }).flatMap(findingLines);
     if (e.verdict.verdict === 'compliant') return [];
     return reasonOf(e.verdict, e.items);
   };
@@ -3779,10 +3790,11 @@
     }
     const lines: Line[] = [...verdictText(v, within)];
     for (const f of v.failed) {
-      const item = holdWaitsOn(f, v.failed) ? undefined : itemAt(c?.items, f);
+      const own = v.circuit ? failedItem(f) : itemAt(c?.items, f);
+      const item = holdWaitsOn(f, v.failed) ? undefined : own;
       if (item) lines.push(...findingLines(describeItem(item, within)));
     }
-    return distinct(lines);
+    return distinct([...lines, ...simplifiedHint(v)]);
   };
 
   // A solved param whose search did not land has no value: its item says so, and the field shows
@@ -4513,6 +4525,18 @@
         {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
             {mark}
           />{/each}
+        {#if shownVerdict?.circuit}
+          <!-- What the core says of such a verdict (simplifiedHint), with a link to the setting. -->
+          <p class="shint" data-simplified-hint>
+            Drain effects are {#if rows}<button
+                type="button"
+                class="lact"
+                onclick={() =>
+                  showRow(root?.querySelector<HTMLElement>('[data-simplified-circuit]'))}
+                >ignored here</button
+              >{:else}ignored here{/if}. With them, the tool found no design and no proof.
+          </p>
+        {/if}
         <!-- Everything past the lead — the search steps, a run that did not complete — is one
            click away, so the verdict stays a few lines and the controls follow it. -->
         <!-- A proof is complete, although the run is not. -->
@@ -7301,6 +7325,10 @@
   }
   .vw {
     font-weight: 650;
+  }
+  .shint {
+    margin: var(--s-1) 0 0;
+    color: var(--muted);
   }
   /* One value of the line, with its name and its place. The line breaks only at a dot, unless the value alone is longer than the line. */
   .lv {

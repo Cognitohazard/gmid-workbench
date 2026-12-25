@@ -29,6 +29,7 @@ import {
   upperFirst,
   pointedAt,
   quantityText,
+  simplifiedHint,
   standardProblems,
   t,
   verdictReason,
@@ -36,6 +37,7 @@ import {
   withheldClause,
   withinErrorClause,
   VERDICT_WORDS,
+  type DesignRun,
   type FindingText,
   type Line,
   findingLines,
@@ -318,7 +320,7 @@ function verdictLines(subject: string, v: Verdict<SizedVerdict>, where: Line): L
     case 'no-operating-point': {
       const first = v.failed[0];
       const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;
-      return line ? [t`${head}.`, line] : [t`${head}.`];
+      return [t`${head}.`, ...(line ? [line] : []), ...simplifiedHint(v)];
     }
     case 'borderline': {
       const hint = v.failed.map((f) => describe(failedItem(f)).fix).find((fix) => fix);
@@ -343,9 +345,9 @@ export interface PointPlace {
   readonly doc?: Pick<SheetDoc, 'params'>;
   /** How a device binding a block names is written (conditionIssueText); as stored without one. */
   readonly nameBinding?: BindingNamer;
-  /** The items of the run that sized the design, for why a checked point waits on it
-   *  (noDesignClause); without them, it is said to have no design. */
-  readonly base?: readonly Item[];
+  /** The run that sized the design, for why a checked point waits on it (noDesignClause); without it,
+   *  the design point is said to have no design. */
+  readonly base?: DesignRun;
 }
 
 /**
@@ -358,7 +360,7 @@ export interface PointPlace {
  * - A point with no verdict: that the engine did not calculate or run it, and why.
  */
 export function pointText(place: PointPlace): Said {
-  const { run, index, device, doc, nameBinding, base } = place;
+  const { run, index, device, doc, base } = place;
   const point: CompliancePoint | undefined = run.points[index];
   const notes = notesOf(device, [run.key]);
   if (!point) return { lines: [], notes: [] };
@@ -368,10 +370,7 @@ export function pointText(place: PointPlace): Said {
 
   if (index === 0 && run.design === 'sized') {
     if (!v)
-      return said([
-        t`The engine did not calculate the design at ${where}.`,
-        ...issueLines(run, device, nameBinding),
-      ]);
+      return said([t`The engine did not calculate the design at ${where}.`, ...issueLines(place)]);
     return said([
       t`The engine sized the design at ${where}.`,
       ...verdictLines('The design', v, t`there`),
@@ -385,7 +384,7 @@ export function pointText(place: PointPlace): Said {
         ? [
             t`The engine did not calculate the sized design at ${where}, because ${noDesignClause(base)}.`,
           ]
-        : issueLines(run, device, nameBinding),
+        : issueLines(place),
     );
   }
 
@@ -406,7 +405,7 @@ export function pointText(place: PointPlace): Said {
   return said(
     noDesignToCheck(run)
       ? [t`${ran}, because ${noDesignClause(base)}.`]
-      : [t`${ran}.`, ...issueLines(run, device, nameBinding)],
+      : [t`${ran}.`, ...issueLines(place)],
   );
 }
 
@@ -415,7 +414,7 @@ export function pointText(place: PointPlace): Said {
  *  where the end's own list says it. */
 function endClause(run: ConditionRun, index: number): Line | undefined {
   const own = run.result?.rangeEnds?.[index - 1]?.items;
-  const design = run.result?.items;
+  const design = run.result;
   const [only] = own ?? [];
   const reason =
     own?.length === 1 && only.status === 'withheld' && design
@@ -434,7 +433,7 @@ function endClause(run: ConditionRun, index: number): Line | undefined {
 /** The text of the items a range end's own list says are not there. */
 const endLines = (run: ConditionRun, index: number): Line[] => {
   const end = run.result?.rangeEnds?.[index - 1];
-  const design = run.result?.items;
+  const design = run.result;
   return incompleteText(end?.items ?? [], {
     end: end?.name,
     ...(design ? { design } : {}),
@@ -448,7 +447,7 @@ const endLines = (run: ConditionRun, index: number): Line[] => {
  * after it are its detail and its fix. Empty at a point that complies.
  */
 export function pointReason(place: PointPlace): Said {
-  const { run, index, device, nameBinding, base } = place;
+  const { run, index, device, base } = place;
   const v = run.points[index]?.verdict;
   const said = (lines: readonly Line[]): Said => ({
     lines: distinct(lines),
@@ -464,7 +463,7 @@ export function pointReason(place: PointPlace): Said {
     const clause = endClause(run, index);
     return said(clause ? [upperFirst(t`${clause}.`)] : endLines(run, index));
   }
-  return said(issueLines(run, device, nameBinding));
+  return said(issueLines(place));
 }
 
 /** Whether a condition was declined because the design was not evaluated where it is sized. */
@@ -621,7 +620,7 @@ export function conditionIssueText(
   issue: ConditionIssue,
   key: ConditionKey,
   device?: CharacterizedDevice,
-  design?: readonly Item[],
+  design?: DesignRun,
   nameBinding?: BindingNamer,
 ): Said {
   const where = conditionWords(device, key);
@@ -684,7 +683,7 @@ export function conditionIssueText(
         ? said([
             t`The engine did not run ${where}, because ${noDesignClause(design)}.`,
             ...issue.on.flatMap((r) => {
-              const i = design && pointedAt(r, design);
+              const i = pointedAt(r, design?.items);
               return i ? [designLine(i)] : [];
             }),
           ])
@@ -738,14 +737,10 @@ export function issueFindings(run: ConditionRun): FindingText[] {
 
 /** Every line of why a declined run was not run: the issues with a sentence of their own, then the
  *  items' own text. */
-function issueLines(
-  run: ConditionRun,
-  device?: CharacterizedDevice,
-  nameBinding?: BindingNamer,
-): Line[] {
+function issueLines({ run, device, nameBinding, base }: PointPlace): Line[] {
   if (run.state !== 'not-evaluated') return [];
   const own = run.issues.flatMap(
-    (i) => conditionIssueText(i, run.key, device, run.items, nameBinding).lines,
+    (i) => conditionIssueText(i, run.key, device, base, nameBinding).lines,
   );
   const refused = refusedItems(run);
   const items = refused.length

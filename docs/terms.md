@@ -320,9 +320,9 @@ imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](she
 ## Infeasible
 
 Infeasible is one of the five verdicts of a sheet. It is defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Two
-causes make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with a
-proof. At a corner, `no-solution` means that these sizes have no operating point there, and the sheet
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Three
+causes make a sheet infeasible where the design is sized: `no-solution`, `outside-range` with a
+proof, and `fails` for an ideal current source below 0 V. At a corner, `no-solution` means that these sizes have no operating point there, and the sheet
 is [non-compliant](#non-compliant). See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
@@ -426,8 +426,9 @@ quantity with a lower-case name and is not scaled to the sized width. A name tha
 ## Physical check
 
 A physical check is a critical check that must hold for the design to be physically possible, for
-example a saturation margin. The screen shows it in the group Physical limits. The sheet file writes
-the check kind `physical`. See [Check kinds](sheet-format.md#check-kinds).
+example a saturation margin, or at least 0 V across an ideal current source. The screen shows it in the
+group Physical limits. The sheet file writes the check kind `physical`. See
+[Check kinds](sheet-format.md#check-kinds).
 
 ## Physical range
 
@@ -540,7 +541,8 @@ and the engine never applies one by itself. The one simplification is
 ## Simplified circuit
 
 The simplified circuit is the full circuit read under the simplifications that the sheet declares.
-The engine solves it a second time, and the screen marks its values with ≈. See
+The engine solves it a second time, and the screen marks its values with ≈. A proof on it makes a sheet
+[infeasible](#infeasible) only where the full circuit has no design and no proof. See
 [A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
 
 ## Sized design

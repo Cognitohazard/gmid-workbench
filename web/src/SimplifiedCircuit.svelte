@@ -33,6 +33,7 @@
     values,
     report,
     noReport,
+    decides = false,
     field,
     below,
     onChange,
@@ -45,6 +46,8 @@
     report?: SimplifiedReport;
     /** Why the design on the screen has no such report. Absent while it is not calculated. */
     noReport?: string;
+    /** Whether the verdict rests on a proof in that report. */
+    decides?: boolean;
     field: Snippet<[FieldView, { onType: (text: string) => string | undefined }]>;
     /** The message under a field, by the id of the field. */
     below: Snippet<[string]>;
@@ -107,7 +110,7 @@
       (p) => pathId(p) === pathId(place) || free.some((f) => pathId(f) === pathId(p)),
     );
 
-  const text = $derived(report && simplifiedText(report, { rows: true }));
+  const text = $derived(report && simplifiedText(report, { rows: true, decides }));
   /** Each value of the simplified circuit, and then each voltage that has none there. */
   const found = $derived([
     ...Object.entries(report?.values ?? {}).map(([name, value]) => ({ name, value })),

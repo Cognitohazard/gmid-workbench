@@ -17,7 +17,9 @@
 
   let { report, result }: { report: SimplifiedReport; result: SheetResult } = $props();
 
-  const text = $derived(simplifiedText(report, { tables: true }));
+  const text = $derived(
+    simplifiedText(report, { tables: true, decides: !!result.verdict?.circuit }),
+  );
 
   const declaredText = $derived(declaredWords(report.declared));
 

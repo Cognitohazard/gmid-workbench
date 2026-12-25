@@ -499,7 +499,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
         check.transistor !== undefined
           ? escapeHtml(millivoltText(check.lhsValue))
           : valueText(row, check.lhsValue, at.key),
-      marginHtml: escapeHtml(marks.within?.margin ?? checkMarginText(check)),
+      // The voltage across a current source is its own margin.
+      marginHtml:
+        check.currentSource && !marks.within
+          ? ''
+          : escapeHtml(marks.within?.margin ?? checkMarginText(check)),
       status: checkMark(check.status, marks.within !== undefined) as 'pass',
       mark: marks.lhs,
       within: marks.within,

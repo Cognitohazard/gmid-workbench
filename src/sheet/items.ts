@@ -94,12 +94,6 @@ import {
   isImposed,
   isOutsideRange,
   pointerTo,
-  endEntryNotWellFormed,
-  atPoint,
-  sizedVerdictOf,
-  sheetVerdictOf,
-  verdictOf,
-  withSimplifiedProof,
   type AtEnd,
   type Attributes,
   type RunPoint,
@@ -119,6 +113,13 @@ import {
   type UnevaluableAt,
   type WithheldOn,
 } from './states';
+import {
+  endEntryNotWellFormed,
+  atPoint,
+  sizedVerdictOf,
+  sheetVerdictOf,
+  verdictOf,
+} from './verdict';
 
 /** What a list of items is about: a sheet, or a transistor. */
 type At = LinedSheet | TransistorLine;
@@ -555,6 +556,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     );
   }
   for (const name of calculated.keys()) list(name);
+  // The voltage of a node that the circuit cannot take. No entry declares it.
+  out.push(...written.filter((i) => isOutsideRange(i) && i.cause.data.node));
   // In the order of the file: the sheet, its params, its device and its equations, and then its parts
   // that are not supported.
   const names = [...params, { name: OWN_DEVICE }, ...equations].map((x) => x.name);
@@ -567,6 +570,12 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
           ? names.length
           : names.indexOf(i.name);
   out.sort((a, b) => rank(a) - rank(b));
+
+  // The current of a source decides which of its nodes has to be the higher one.
+  const currentOf = ({ currentSource }: SheetCheck): string[] => {
+    const e = isLine(at) ? undefined : at.elements?.find(({ name }) => name === currentSource);
+    return currentSource === undefined || !e ? [] : [String(e.value)];
+  };
 
   // The requirements: one item for each id, so a check written twice under one id is one item,
   // which the finding that the id is doubled reaches.
@@ -636,6 +645,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
               ? { unit: 'm', minWidth: true as const }
               : {
                   ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
+                  ...(r.currentSource !== undefined ? { currentSource: r.currentSource } : {}),
+                  ...(r.tableError !== undefined ? { tableError: r.tableError } : {}),
                   unit: checkUnit(placeOf(at), {
                     lhs,
                     rhs,
@@ -676,7 +687,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     out.push(
       added
         ? reading.onDevice(ref, cause)
-        : reading.noNumber(ref, check ? [check.lhs, check.rhs] : [], cause),
+        : reading.noNumber(ref, check ? [check.lhs, check.rhs, ...currentOf(check)] : [], cause),
     );
   }
 
@@ -1721,6 +1732,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
+  'sheet-source-voltage': 'never-an-error',
   'sheet-channel-capacitance': 'never-an-error',
   'sheet-node-capacitance': 'never-an-error',
   'sheet-flicker-slope': 'never-an-error',
@@ -2328,13 +2340,15 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
  * the block's own sheet. Where the block is designed (`held` false) the verdict is a design
  * verdict (`verdict`); in a corner check (a range end, a run that holds the design) it is
  * the sized design's verdict (`sizedVerdict`), formed as a range end's is. Neither where the block
- * was not calculated: its own sheet item is withheld. Nested blocks the same.
+ * was not calculated: its own sheet item is withheld. Nested blocks the same. `simplified` are the items of
+ * the simplified circuit, where the run calculated one.
  */
 export function blockLists(
   sheet: At | undefined,
   items: readonly Item[] | undefined,
   blocks: readonly SheetBlockReport[] | undefined,
   held: boolean,
+  simplified: readonly Item[] = [],
   path: readonly string[] = [],
 ): SheetBlockReport[] | undefined {
   if (!blocks || !items) return blocks ? [...blocks] : undefined;
@@ -2360,8 +2374,8 @@ export function blockLists(
         ? {}
         : held
           ? { sizedVerdict: sizedVerdictOf(own, unreadIn(inside, own)) }
-          : { verdict: verdictOf(own, unreadIn(inside, own)) };
-    const below = blockLists(inside, items, b.blocks, held, at);
+          : { verdict: verdictOf(own, unreadIn(inside, own), itemsWithin(simplified, at)) };
+    const below = blockLists(inside, items, b.blocks, held, simplified, at);
     // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
     // row of a transistor names the transistor, as its sheet does.
     const checks =
@@ -2376,8 +2390,7 @@ export function blockLists(
 interface RunVerdictOptions {
   /** The range ends that the run was asked at. */
   readonly ends?: readonly RangeEndReport[];
-  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport):
-   *  read only where the full circuit has no design (withSimplifiedProof). */
+  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport). */
   readonly simplified?: readonly Item[] | undefined;
   /** The run holds a design that was sized elsewhere. */
   readonly held?: boolean;
@@ -2405,7 +2418,7 @@ export function runVerdict(
 ): { verdict?: SheetVerdict; designPoint?: Verdict<SizedVerdict> } {
   const designPoint = held
     ? endVerdict(design, sheet)
-    : atPoint(withSimplifiedProof(verdictOf(design, unreadIn(sheet, design)), design, simplified));
+    : atPoint(verdictOf(design, unreadIn(sheet, design), simplified));
   const at = <R extends ItemRef>(end: string, items: readonly R[] = []): AtEnd<R>[] =>
     items.map((i) => ({ ...i, end }));
   // An end that waits for a borderline design point leaves the word to it.
@@ -2446,6 +2459,7 @@ export function runVerdict(
       ...over,
       failed: onceEach(failed),
       ...(designPoint?.imposed ? { imposed: designPoint.imposed } : {}),
+      ...(designPoint?.circuit ? { circuit: designPoint.circuit } : {}),
       ...(missed.length ? { missed } : {}),
       ...(notCalculated.length ? { notCalculated } : {}),
     },

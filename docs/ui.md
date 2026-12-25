@@ -132,7 +132,8 @@ lines apart, and they never mark a state.
 **Show a simplified circuit as a step toward the design, never as the design.** The engine solves
 the simplified circuit first, and then it starts the full circuit from that result. The values of
 the simplified circuit have their own colour (`--sim`, `--sim-tint`) and no status colour. They
-never enter a field, a check, a verdict or an export.
+never enter a field, a check, a verdict or an export. Only a proof on the simplified circuit can decide a
+verdict, and the line then names that circuit (see [the simplified circuit](#the-simplified-circuit)).
 
 **Say why a value is missing.** If a value depends on a structural problem in the sheet, the engine
 does not calculate it. The screen then shows "not calculated" and the reason. It never shows a
@@ -354,7 +355,7 @@ applies decides:
 
 | What the engine found | Badge | Line |
 | ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
-| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine |
+| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit) |
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
@@ -481,7 +482,8 @@ These rules hold for the row:
 - A check that compares the input voltage with an end of the range asked for has no row while it
   holds, because the bar shows the same. When it fails, its row shows.
 - A name with no room outside its bracket goes on a line above the bar.
-- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`).
+- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`). It
+  also comes after the verdict, where the verdict waits for the table error.
   After an edit the old range stays in grey, with no mark, until the new one is known.
 
 ### The table error
@@ -1905,6 +1907,12 @@ These rules hold:
   node src as leaves it.` No sentence repeats what the rows say.
 - Where the tool finds no value, the reason stands in place of the table. Where the sheet has nothing to
   search for, a grey sentence says so.
+- Sometimes the tool finds no design and no proof, but it proves that the circuit without drain effects has
+  no design. The badge then says `⊘ infeasible`, and the line starts with `With drain effects ignored`. A
+  grey sentence stands below the line, because the proof is about a circuit that the designer simplified:
+  `Drain effects are ignored here. With them, the tool found no design and no proof.` Its `ignored here` is a
+  link to this section. In a sheet of an earlier format it is plain text. The section then says nothing of the
+  full circuit, because the line gives what the tool found for it.
 
 In a sheet of an earlier format, the control that declares a simplification sits in the design column,
 after the spec. The simplified report (`SimplifiedReport.svelte`) is its own panel in the result column,
@@ -2351,9 +2359,15 @@ gives no number is told in the verdict, because the reason is an expression of t
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and
-not in the banner (`provedByTyped`). No search can succeed there, so what it says to change would not help.
+not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help.
 An infeasible design is proved, so its `why` does not say that the run is not complete. A value that is
 typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
+
+An ideal current source that needs less than 0 V across it has no row that shows this. So the line gives the
+reason itself, for example `The source iref would need less than 0 V across it.` Its `why` names the
+transistors that need the voltage, and what to raise. A calculated node voltage that the circuit cannot take
+is told in the same way, for example `V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.` A search that
+found no value then stands with the notes too.
 
 A sheet that is not imported gives its first error. An error of the netlist, of a key or of the
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error

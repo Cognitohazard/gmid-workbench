@@ -2,7 +2,7 @@
 // expected rows are worked by hand from Kirchhoff's current law.
 
 import { describe, expect, it } from 'vitest';
-import { balanceChanges, currentsAt, freeNode, nodeRules, type SlopeName } from './balances';
+import { balanceChanges, currentsAt, freeNodes, nodeRules, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import type { FlatCircuit } from './flat';
 import { atomPoly, canon, normalizeSrc, type Poly } from './linear';
@@ -65,12 +65,10 @@ describe('a node between the known voltages of a circuit', () => {
     { value = 1e-5, ports = [] }: { value?: number; ports?: string[] } = {},
   ): Record<string, string | undefined> => {
     const flat = flatOf(parts, ports);
-    const known = {
-      isKnown: (w: string) => ['gnd', 'vdd', 'in'].includes(w),
-      currentOf: () => (Number.isNaN(value) ? undefined : value),
-    };
+    const freeFrom = freeNodes(flat, () => (Number.isNaN(value) ? undefined : value));
+    const keeps = (w: string) => ['gnd', 'vdd', 'in'].includes(w) || undefined;
     const at = (side: 'below' | 'above'): string | undefined => {
-      const x = freeNode(flat, known, wire, side);
+      const x = freeFrom(wire, side, keeps);
       return x && [x.wire, x.source?.element.name ?? x.part ?? []].flat().join(' ');
     };
     return { below: at('below'), above: at('above') };

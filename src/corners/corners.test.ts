@@ -132,7 +132,7 @@ const key = (corner: string, temp = 27): ConditionKey => ({ corner, temp });
 /** Why the design has no passing verdict at one point of a run, as the lines a reader is shown.
  *  `base` is the run that sized the design. */
 const why = (run: ConditionRun, index = 0, base?: ConditionRun): string[] =>
-  pointReason({ run, index, base: base?.result?.items }).lines.map(lineText);
+  pointReason({ run, index, base: base?.result }).lines.map(lineText);
 /** The verdict beside each point: a design verdict at the centre of the condition the design is
  *  sized at, a sized-design verdict everywhere else. */
 const verdicts = (points: readonly CompliancePoint[]): (string | undefined)[] =>

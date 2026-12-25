@@ -23,7 +23,8 @@ import { runTrial as runSheet } from '../trial.fixtures';
 import { olderLdo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';
-import { isImposed, verdictOf, type Item } from '../states';
+import { isImposed, type Item } from '../states';
+import { verdictOf } from '../verdict';
 import { treeOf } from '../structure';
 import type { SheetResult } from '../types';
 import {
@@ -126,7 +127,7 @@ describe('a circuit with the choices of its designer and nothing more', () => {
       expect(back.values[v]).toBeCloseTo(res.values[v], 9);
   });
 
-  it('has no design where the tail has to be below ground, unless an ideal source is there', () => {
+  it('has no design where the tail has to be below ground, also with an ideal source there', () => {
     // With the inputs at 0.5 V, the pair needs its source at about -0.02 V.
     const low = { vdd: 1.4, inp: 0.5, inn: 0.5 };
     expect(calculated(ota({ imposed: { ...low, vb: 'find' } })).verdict?.verdict).toBe(
@@ -140,10 +141,9 @@ describe('a circuit with the choices of its designer and nothing more', () => {
         elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
       }),
     );
-    expect(ideal.verdict?.verdict).toBe('undetermined');
+    expect(ideal.verdict?.verdict).toBe('infeasible');
     expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
-      'Current source I0 can take node tail below the other nodes. A solution can then have V(tail) ' +
-        'outside the range that was searched.',
+      'Raise the gm/ID of M1. No V(tail) meets',
     );
   });
 

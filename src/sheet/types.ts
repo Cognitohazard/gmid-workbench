@@ -11,6 +11,7 @@ import type {
   SizedVerdict,
   Item,
   Law,
+  MarginError,
   RelationField,
   SampleStop,
   SheetVerdict,
@@ -19,6 +20,7 @@ import type {
   WithheldOn,
 } from './states';
 import type { Blocker, StructureFinding } from './gate';
+import type { ErrorSource } from './tableshift';
 import type { Place } from './lines';
 import {
   compileExpr,
@@ -558,6 +560,8 @@ export const REGIONS: ReadonlySet<string> = new Set<Region | 'none'>([
 export const REGION_CHECK_ID = 'region';
 /** The id of the check that a device is wide enough to be drawn (TableMeta.minWidth). */
 export const MIN_WIDTH_CHECK_ID = 'min-width';
+/** The id of the check of an ideal current source starts with this, and its name follows. */
+export const SOURCE_CHECK_ID = 'voltage across ';
 
 /**
  * The region a device must operate in, and whether the sheet left it to the default, which is
@@ -693,7 +697,15 @@ export interface SheetCheck {
   unit?: string;
   /** The unit both sides are shown in, when not their own (see SheetVar.displayUnit). */
   displayUnit?: string;
+  /** The ideal current source that this requirement is about. Every source of a sheet file has one: at
+   *  least 0 V across it. The two sides are the voltages of its nodes, for a positive current. */
+  currentSource?: string;
 }
+
+/** The check that an ideal current source has at least 0 V across it. */
+export type SourceCheck = SheetCheck & { readonly currentSource: string };
+
+export const isOfSource = (c: SheetCheck): c is SourceCheck => c.currentSource !== undefined;
 
 /**
  * A block this sheet composes. The child is either a full SheetDoc embedded
@@ -1871,21 +1883,70 @@ export interface CheckResult {
    *  by its path from the sheet that holds the check: the least of the transistors that it covers, or
    *  the first one whose headroom is not known. Both sides are voltages, as for a region. */
   transistor?: string;
+  /** This is the check that an ideal current source has at least 0 V across it (SheetCheck.currentSource).
+   *  Its sides are the voltages of two nodes. The one at the left has to be the higher one. */
+  currentSource?: SourceRead;
+  /** The error of the margin, where the evaluation itself compares the miss with it: that of a current
+   *  source whose voltage follows from typed values alone. Any other one is compared after the evaluation
+   *  (comparedWithTable). */
+  tableError?: MarginError;
+}
+
+/** A typed quantity that sets the V_GS of the transistor `part`. `first` is the path of the transistor that
+ *  states it, where `part` takes its sizes from another one. */
+export interface SetsGate {
+  readonly part: string;
+  readonly quantity: string;
+  readonly first?: string;
+}
+
+/** What the check of an ideal current source reads: its name, and more where it has less than 0 V. */
+export interface SourceRead {
+  readonly name: string;
+  /** Its current, where it is negative, so that it flows from the second node of the source to its first. */
+  readonly current?: number;
+  /** For a source that stands for a part outside the circuit, the node that it is on, with the range between the
+   *  supplies that the node has to stay in. */
+  readonly range?: NodeInRange;
+  /** Where each of the two nodes gets its voltage, in the order of the sides of the check. */
+  readonly nodes?: readonly VoltageFrom[];
+  /** The typed quantities that leave too little voltage for the source. */
+  readonly takes?: readonly SetsGate[];
+  /** The typed values alone give the two voltages at the design point, and the source misses 0 V by more than
+   *  the error of the tables. So no design exists. `source` is where most of that error comes from, where a
+   *  transistor behind the two voltages is read between two stored lengths. */
+  readonly proved?: { readonly source?: ErrorSource };
+}
+
+/** A node with its voltage and the range that it can take. An end is absent where nothing limits it. */
+export interface NodeInRange {
+  readonly node: string;
+  readonly volts: number;
+  readonly least?: number;
+  readonly most?: number;
+}
+
+/** The voltage of a node as the V_GS of transistors in series, from a node that has it in another way. */
+export interface VoltageFrom {
+  readonly node: string;
+  readonly volts: number;
+  readonly gates: readonly { readonly part: string; readonly vgs: number }[];
 }
 
 /** The margin of a check as text reads it: relative to its limit, and, for a check that compares
- *  the headroom of a transistor (`region`, `transistor`), also the margin in volts. */
+ *  the headroom of a transistor (`region`, `transistor`) or the voltage across a source (`currentSource`),
+ *  also the margin in volts. */
 export interface CheckMargin {
   marginPct: number;
   margin?: number;
   region?: Region;
   transistor?: string;
+  currentSource?: SourceRead;
 }
 
-/** The margin in volts of a check whose margin is read so, because both its sides are voltages of a
- *  transistor. */
+/** The margin in volts of a check whose margin is read so, because it is a voltage across a part. */
 export const voltsOf = (m: CheckMargin): number | undefined =>
-  m.region !== undefined || m.transistor !== undefined ? m.margin : undefined;
+  (m.region ?? m.transistor ?? m.currentSource) === undefined ? undefined : m.margin;
 
 /** A check by its tree key (treeCheckResults), with its margin. */
 export interface NamedMargin extends CheckMargin {
@@ -1897,6 +1958,7 @@ export const marginOf = (c: CheckMargin): CheckMargin => ({
   marginPct: c.marginPct,
   ...(c.region ? { region: c.region } : {}),
   ...(c.transistor !== undefined ? { transistor: c.transistor } : {}),
+  ...(c.currentSource !== undefined ? { currentSource: c.currentSource } : {}),
   ...(voltsOf(c) !== undefined ? { margin: c.margin } : {}),
 });
 
@@ -2200,13 +2262,12 @@ export interface SimplificationRead {
  * were declared; nothing here changes it, and a solution here says nothing about the full circuit.
  *
  * `outcome` is whether every solved param of the tree that has a value on the simplified circuit was found
- * there. `items`
- * are that solve's search and device items, kept here so the result's own verdict rules never read
- * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
+ * there. `items` are that solve's search and device items, and each item that proves that this circuit has
+ * no design. A proof among them decides the verdict only
+ * where a search of the full circuit found nothing and proved nothing (verdictOf). `values` holds each
  * solved param found there, named as EvaluateOptions.imposed names it, and what the full circuit searches
- * for and this one gives without a search. `cost` reads each of the top
- * sheet's relations on the full circuit with every solved param held at those values: what the
- * simplification costs.
+ * for and this one gives without a search. `cost` reads each of the top sheet's relations on the full
+ * circuit with every solved param held at those values: what the simplification costs.
  */
 export interface SimplifiedReport {
   declared: SimplificationRead[];

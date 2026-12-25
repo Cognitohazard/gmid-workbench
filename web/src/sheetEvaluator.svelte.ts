@@ -310,9 +310,11 @@ export class SheetEvaluator {
   }
 
   /** Give back the memory of the worker while there is nothing to run. The next job starts
-   *  another. */
+   *  another. Several callers share a worker, so it stops only after each of them had its turn to ask. */
   release(): void {
-    if (!this.#running && !this.#queue.size) this.#restart();
+    void tick().then(() => {
+      if (!this.#running && !this.#queue.size) this.#restart();
+    });
   }
 
   /** Stop all work, because the panel has been closed. */

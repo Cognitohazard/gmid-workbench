@@ -1,0 +1,499 @@
+// An ideal current source needs at least 0 V across it, in the direction of its current. The circuits are
+// sheet files on the synthetic device, whose gate needs 0.668 V at a gm/ID of 8 and an L of 0.5 µm.
+
+import { describe, expect, it } from 'vitest';
+import { generateDemoDevice } from '../demo';
+import type { DeviceTable } from '../types';
+import { lineText, parentSaysWhy, textOf } from './describe';
+import { evaluateLines } from './eval';
+import { sweepSheet } from './index';
+import { readSheet, type FileSheet } from './file';
+import { ota, wired } from './file/circuits.fixtures';
+import { file as atTwoConditions } from './file/sized.fixtures';
+import { table } from './library.fixtures';
+import type { Item } from './states';
+import type { SheetResult } from './types';
+
+const calculated = (f: object, on: DeviceTable = table): SheetResult =>
+  evaluateLines(readSheet(f as FileSheet).lines!, on, undefined, { rangePoint: 'none' });
+/** A table with two lengths shows nothing of the error between them. */
+const twoLengths = generateDemoDevice({
+  lengths: [5e-7, 1e-6],
+  vds: { min: 0, max: 1.8, step: 0.2 },
+  vsb: { min: 0, max: 0.9, step: 0.3 },
+});
+const source = (name: string, from: string, to: string, value: unknown, over: object = {}) => ({
+  name,
+  kind: 'I',
+  between: [from, to],
+  value,
+  ...over,
+});
+const verdictOf = (res: SheetResult): string | undefined => res.verdict?.verdict;
+const checkOf = (res: SheetResult, name: string) =>
+  res.checks.find((c) => c.currentSource?.name === name);
+
+/** The reason of the item with this name, line by line, and then its fix. */
+const said = (res: SheetResult, name: string): string[] => {
+  const item = res.items!.find((i) => i.name === name && i.status === 'failed')!;
+  return saidOf(item);
+};
+const saidOf = (item: Item): string[] => {
+  if (item.status !== 'failed') return [];
+  const { body, fix } = textOf(item.cause, item);
+  return [...body, ...(fix ? [fix] : [])].map((l) => lineText(l).replaceAll('\u00a0', ' '));
+};
+
+/** Two diodes in series under a source. */
+const stack = (vdd: number, over: object = {}) => ({
+  formatVersion: 3,
+  title: 'two diodes under a source',
+  ports: ['vdd', 'out'],
+  imposed: { vdd, out: 0.6 },
+  transistors: [
+    { ...wired('M1', 'n', 'g1 g1 gnd gnd'), L: 5e-7, gm_id: 8 },
+    { ...wired('M2', 'n', 'g2 g2 g1 gnd'), L: 5e-7, gm_id: 8 },
+  ],
+  elements: [source('iref', 'vdd', 'g2', 2e-5)],
+  ...over,
+});
+/** A source beside the stack, between two nodes with a typed voltage. */
+const beside = (from: string, to: string, value: number, over?: object) =>
+  calculated(
+    stack(1.8, { elements: [...stack(1.8).elements, source('i2', from, to, value, over)] }),
+  );
+
+/** One diode under a source. */
+const diode = (vdd: number, over: object) => ({
+  formatVersion: 3,
+  title: 'a diode under a source',
+  ports: ['vdd'],
+  imposed: { vdd },
+  transistors: [{ ...wired('M1', 'n', 'g1 g1 gnd gnd'), L: 5e-7, ...over }],
+  elements: [source('iref', 'vdd', 'g1', 2e-5)],
+});
+
+/** A PMOS follower with a typed width, whose source node is searched for. */
+const follower = (input: number, more: readonly object[] = []) => ({
+  formatVersion: 3,
+  title: 'a follower under a source',
+  ports: ['vdd', 'in', 'high'],
+  imposed: { vdd: 1.4, in: input, high: 1.38 },
+  transistors: [{ ...wired('M1', 'p', 'gnd in s s'), L: 5e-7, W: 1e-5 }],
+  elements: [source('ib', 'vdd', 's', 2e-5), ...more],
+});
+
+describe('the voltage across an ideal current source', () => {
+  it('is a physical limit of the sheet, which the design meets', () => {
+    const res = calculated(stack(1.8));
+    expect(verdictOf(res)).toBe('feasible');
+    const check = checkOf(res, 'iref')!;
+    expect(check).toMatchObject({ kind: 'physical', status: 'pass' });
+    expect(check.lhsValue).toBeCloseTo(1.8 - res.values['V(g2)'], 9);
+  });
+
+  it('makes the sheet infeasible below 0 V, and names what needs the voltage', () => {
+    const res = calculated(stack(1));
+    expect(verdictOf(res)).toBe('infeasible');
+    expect(said(res, 'voltage across iref')).toEqual([
+      'The source iref would need less than 0 V across it.',
+      'M1 needs a V_GS of 0.668 V, M2 needs a V_GS of 0.802 V and node vdd is at 1 V.',
+      'That is 0.47 V too little.',
+      'Raise the gm/ID of M1 or the gm/ID of M2.',
+    ]);
+    // Node g2 is above the supply for the same reason, which is told once.
+    expect(res.items!.filter((i) => i.status === 'failed')).toHaveLength(1);
+  });
+
+  it('counts in the direction of the current, also where the current is negative', () => {
+    const at = (from: string, to: string, value: number) => {
+      const res = beside(from, to, value);
+      return [verdictOf(res), checkOf(res, 'i2')?.status];
+    };
+    expect(at('vdd', 'out', 1e-5)).toEqual(['feasible', 'pass']);
+    expect(at('out', 'vdd', 1e-5)).toEqual(['infeasible', 'fail']);
+    expect(at('vdd', 'out', -1e-5)).toEqual(['infeasible', 'fail']);
+    expect(at('out', 'vdd', -1e-5)).toEqual(['feasible', 'pass']);
+    expect(said(beside('vdd', 'out', -1e-5), 'voltage across i2')[1]).toBe(
+      'Its current is −10 µA, so it flows the other way.',
+    );
+  });
+
+  it('says nothing about a source without a current', () => {
+    const res = beside('out', 'vdd', 0);
+    expect(verdictOf(res)).toBe('feasible');
+    expect(checkOf(res, 'i2')).toBeUndefined();
+  });
+
+  it('is 0 V where the two nodes are at one voltage, whatever the rounding leaves', () => {
+    // 1.2 less 0.9 less 0.3 leaves −5.6e-17 V.
+    const V = (name: string, value: number) => ({ name, owner: 'choice', value, unit: 'V' });
+    const res = calculated(
+      stack(1.8, {
+        ports: ['vdd', 'out', 'low'],
+        params: [V('Va', 1.2), V('Vb', 0.9), V('Vc', 0.3)],
+        imposed: { vdd: 1.8, out: 'Va - Vb - Vc', low: 0 },
+        elements: [...stack(1.8).elements, source('i2', 'out', 'low', 1e-5)],
+      }),
+    );
+    expect(res.values['V(out)']).toBeLessThan(0);
+    expect(checkOf(res, 'i2')!.status).toBe('pass');
+    expect(verdictOf(res)).toBe('feasible');
+  });
+
+  it('leaves the load of a test bench only the range between ground and the supply', () => {
+    // The load takes its current to the supply, which stands for a part outside the circuit.
+    const load = beside('out', 'vdd', 1e-5, { testbench: true });
+    expect(checkOf(load, 'i2')!.status).toBe('pass');
+    expect(verdictOf(load)).toBe('feasible');
+  });
+
+  it('has no upper limit for a test bench source in a sheet without a supply', () => {
+    // The input is at 0.3 V and the gate at 0.67 V. Nothing in the sheet says what the source can reach.
+    const mirror = (more: object) =>
+      calculated({
+        ...diode(0.3, { gm_id: 8 }),
+        elements: [source('iref', 'gnd', 'g1', 2e-5, { testbench: true })],
+        ...more,
+      });
+    expect(verdictOf(mirror({}))).toBe('feasible');
+    // A p-channel transistor has its body on the supply.
+    const p = { ...wired('M2', 'p', 'gnd vdd vdd vdd'), L: 5e-7, W: 1e-6 };
+    const withSupply = mirror({ transistors: [...diode(0.3, { gm_id: 8 }).transistors, p] });
+    expect(verdictOf(withSupply)).toBe('infeasible');
+    // The limit is the range of the node and not the voltage across the source.
+    expect(said(withSupply, 'voltage across iref')).toEqual([
+      'V(g1) = 0.668 V, but node g1 can take only 0 V to 0.3 V.',
+      'M1 needs a V_GS of 0.668 V.',
+      'Raise the gm/ID of M1.',
+    ]);
+  });
+
+  it('is in a sweep only where it has a limit', () => {
+    const swept = (end: string) => {
+      const params = [{ name: 'gmid', owner: 'choice', value: 8, range: { min: 8, max: 12 } }];
+      const elements = [source('iref', end, 'g1', 2e-5, { testbench: true })];
+      const f = { ...diode(1.8, { gm_id: 'gmid' }), params, elements };
+      return sweepSheet(readSheet(f as unknown as FileSheet).lines!, 'gmid', table, 3).checks;
+    };
+    expect(swept('vdd').map(({ id }) => id)).toEqual(['voltage across iref']);
+    expect(swept('gnd')).toEqual([]);
+  });
+
+  it('lets a test bench source take a node down to a negative supply', () => {
+    // The gate of the PMOS diode is at about −0.7 V, and the bodies of the NMOS are at −0.9 V.
+    const res = calculated({
+      formatVersion: 3,
+      title: 'a diode under ground',
+      ports: ['vss', 'out'],
+      imposed: { vss: -0.9, out: -0.3 },
+      transistors: [
+        { ...wired('M1', 'p', 'g1 g1 gnd gnd'), L: 5e-7, gm_id: 8 },
+        { ...wired('M2', 'n', 'out out vss vss'), L: 5e-7, W: 1e-6 },
+      ],
+      elements: [source('iref', 'g1', 'gnd', 2e-5, { testbench: true })],
+    });
+    expect(checkOf(res, 'iref')).toMatchObject({ status: 'pass' });
+    expect(res.values['V(g1)']).toBeLessThan(-0.5);
+  });
+
+  it('is checked in a block too, and the reason names the block', () => {
+    const { title, ...cell } = stack(1);
+    const res = calculated({
+      formatVersion: 3,
+      title: 'a sheet with a bias block',
+      ports: ['vdd', 'out'],
+      imposed: { vdd: 1, out: 0.6 },
+      blocks: [{ name: 'bias', ref: 'cell', ports: { vdd: 'vdd', out: 'out' } }],
+      sheets: [{ name: 'cell', sheet: { ...cell, title } }],
+    });
+    expect(verdictOf(res)).toBe('infeasible');
+    const [first, second] = said(res, 'voltage across iref');
+    expect(first).toBe('The source iref in block bias would need less than 0 V across it.');
+    expect(second).toMatch(
+      /^bias\.M1 needs a V_GS of 0\.668 V, .* and node bias\.vdd is at 1 V\.$/,
+    );
+    // The sheet above gives the whole reason, because a block of a sheet file has no place of its own for it.
+    expect(res.verdict!.failed.map((f) => parentSaysWhy(f))).toEqual([true]);
+  });
+
+  it('names the first copy of a block, whose typed value sets the sizes of the second one', () => {
+    const { ports: _, imposed: __, ...cell } = diode(1.4, { gm_id: 8 });
+    const res = calculated({
+      formatVersion: 3,
+      title: 'two copies of a bias block',
+      ports: ['a', 'b'],
+      imposed: { a: 1.4, b: 0.4 },
+      blocks: [
+        { name: 'x1', ref: 'cell', ports: { vdd: 'a' } },
+        { name: 'x2', placed: 'x1', ports: { vdd: 'b' } },
+      ],
+      sheets: [{ name: 'cell', sheet: { ...cell, ports: ['vdd'], imposed: {} } }],
+    });
+    expect(said(res, 'voltage across iref').slice(1)).toEqual([
+      'x2.M1 needs a V_GS of 0.668 V and node x2.vdd is at 0.4 V.',
+      'That is 0.268 V too little.',
+      'Raise the gm/ID of x1.M1.',
+    ]);
+  });
+
+  it('is not checked where nothing gives the voltage of a node, and a warning says so', () => {
+    const { imposed: _, ...open } = diode(1.8, { gm_id: 8 });
+    const res = calculated(open);
+    expect(res.checks.filter((c) => c.currentSource)).toEqual([]);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-source-voltage')).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message: 'V(vdd) has no value, so the voltage across iref is not checked',
+      }),
+    ]);
+  });
+
+  it('is borderline where it misses by less than the error of the table', () => {
+    // An L between two stored lengths, so the V_GS of 0.6655 V is read with an error of 10 mV.
+    const between = { gm_id: 8.1, L: 5.3e-7 };
+    const at = (vdd: number): SheetResult => calculated(diode(vdd, between));
+    expect(verdictOf(at(0.6654))).toBe('borderline');
+    expect(said(at(0.6654), 'voltage across iref')).toEqual([
+      'The source iref would need less than 0 V across it.',
+      'M1 needs a V_GS of 0.665 V and node vdd is at 0.665 V.',
+      'It misses by 68 µV, and the error of the tables there is up to 10 mV.',
+      'Simulate M1 at L = 530 nm to find out.',
+    ]);
+    // A larger miss is a proof. It still rests on a length that the table does not hold.
+    expect(verdictOf(at(0.6))).toBe('infeasible');
+    expect(said(at(0.6), 'voltage across iref').at(-1)).toBe(
+      'Raise the gm/ID of M1, or simulate M1 at L = 530 nm to find out.',
+    );
+  });
+
+  it('is non-compliant, and no proof, where the error of the table is not known', () => {
+    const res = calculated(diode(0.4, { gm_id: 8, L: 7e-7 }), twoLengths);
+    expect(checkOf(res, 'iref')!.status).toBe('fail');
+    expect(verdictOf(res)).toBe('non-compliant');
+  });
+
+  it('does not decide the verdict of a sheet with a statement too many', () => {
+    const res = calculated(stack(1, { required: { 'V(g2)': 0.9 } }));
+    expect(verdictOf(res)).toBe('undetermined');
+  });
+
+  it('makes a sized design non-compliant at another condition', () => {
+    // The second condition has less current at each voltage, so the diode needs a larger V_GS.
+    const [tt, ss] = atTwoConditions(diode(0.68, { gm_id: 8 }) as unknown as FileSheet);
+    expect(tt.checks.find((c) => c.currentSource)!.status).toBe('pass');
+    expect(ss.checks.find((c) => c.currentSource)!.status).toBe('fail');
+    expect(ss.verdict?.verdict).toBe('non-compliant');
+    // The sizes are fixed there, so the miss is no proof.
+    expect(ss.checks.find((c) => c.currentSource)!.currentSource!.proved).toBeUndefined();
+    expect(ss.verdict?.failed.map(({ cause }) => cause.kind)).toEqual(['fails']);
+  });
+});
+
+describe('a node that only a current source keeps below a supply', () => {
+  it('makes the sheet infeasible where the search has only one root', () => {
+    // The follower has its node at 1.34 V, and i2 takes current from there to a node at 1.38 V.
+    const res = calculated(follower(0.9, [source('i2', 's', 'high', 1e-6)]));
+    expect(checkOf(res, 'ib')!.status).toBe('pass');
+    expect(checkOf(res, 'i2')!.status).toBe('fail');
+    expect(verdictOf(res)).toBe('infeasible');
+  });
+
+  it('makes the sheet non-compliant where a value behind it can have a second root', () => {
+    // The gate can be at 0.8 V or at 0.9 V.
+    const { imposed, ...rest } = follower(0.9, [source('i2', 's', 'high', 1e-6)]);
+    const res = calculated({
+      ...rest,
+      imposed: { ...imposed, in: 'find' },
+      required: { '(V(in) - 0.8)*(V(in) - 0.9)': 0 },
+    });
+    expect(checkOf(res, 'i2')!.status).toBe('fail');
+    expect(verdictOf(res)).toBe('non-compliant');
+  });
+
+  const search = (res: SheetResult) => res.items!.find((i) => i.kind === 'search')!;
+
+  it('has no voltage past the supply, so the sheet is infeasible', () => {
+    expect(verdictOf(calculated(follower(0.9)))).toBe('feasible');
+    const res = calculated(follower(1.2));
+    expect(verdictOf(res)).toBe('infeasible');
+    expect(said(res, 'V(s)')).toEqual([
+      'The source ib would need less than 0 V across it.',
+      'At V(s) = 1.4 V, M1 needs a V_GS of 0.44 V and gets 0.2 V.',
+      'Raise the width of M1.',
+    ]);
+    // The warning of the sheet has what the search tried.
+    const warning = res.warnings.find((w) => w.rule === 'sheet-solve')!;
+    expect(warning.message).toContain('No V(s) meets V(s) = V(in) + V_GS of transistor M1.');
+  });
+
+  it('is undetermined for a pair of nodes that are searched for together', () => {
+    // V(tail) and V(out) depend on each other. How far V(tail) has to go below ground is not read.
+    const pair = (input: number) =>
+      calculated(
+        ota({
+          ports: ['vdd', 'inp', 'inn'],
+          imposed: { vdd: 1.4, inp: input, inn: input },
+          transistors: ota()
+            .transistors!.filter(({ name }) => name !== 'M5')
+            .map((t) =>
+              t.name === 'M1' ? { ...wired('M1', 'n', 'x inp tail gnd'), L: 5e-7, W: 1e-5 } : t,
+            ),
+          elements: [source('itail', 'tail', 'gnd', 2e-5)],
+        }),
+      );
+    expect(verdictOf(pair(0.45))).toBe('feasible');
+    expect(verdictOf(pair(0.4))).toBe('undetermined');
+  });
+
+  it('is not said of a source that holds the other end of the range', () => {
+    // The drain of M1 is at 0.5 V, so V(s) would have to be above it. The source holds the lower end.
+    const high = {
+      ...follower(0),
+      imposed: { vdd: 1.4, in: 1.4, high: 0.5 },
+      ports: ['vdd', 'in', 'high'],
+      transistors: [{ ...wired('M1', 'n', 'high in s s'), L: 5e-7, W: 1e-5 }],
+      elements: [source('ib', 's', 'gnd', 2e-5)],
+    };
+    const item = search(calculated(high));
+    expect(item.status).toBe('failed');
+    if (item.status === 'failed')
+      expect(textOf(item.cause, item).body.map(lineText).join(' ')).not.toMatch(/source ib/);
+  });
+});
+
+describe('a node whose voltage follows from other values', () => {
+  /** Two NMOS followers under a supply of 0.9 V, each with its current into a source. */
+  const followers = (over: object) =>
+    calculated({
+      formatVersion: 3,
+      title: 'two followers',
+      ports: ['vdd', 'in1', 'in2'],
+      imposed: { vdd: 0.9, in1: 'find', in2: 'find' },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in1 a gnd'), L: 5e-7, W: 1e-5 },
+        { ...wired('M2', 'n', 'vdd in2 b gnd'), L: 5e-7, W: 1e-5 },
+      ],
+      elements: [source('I1', 'a', 'gnd', 2e-5), source('I2', 'b', 'gnd', 2e-5)],
+      ...over,
+    });
+
+  it('makes the sheet infeasible beyond the range that the circuit leaves it', () => {
+    const res = followers({ required: { 'V(a)': 2, 'V(b)': 0.3 } });
+    expect(verdictOf(res)).toBe('infeasible');
+    expect(said(res, 'V(a)')).toEqual(['V(a) = 2 V, but node a can take only 0 V to 0.9 V.']);
+  });
+
+  it('is found also where two relations give the voltage together', () => {
+    // V(a) + 0.5*V(b) = 3 V and 2*V(b) = 0.2 V + 0.4*V(a) give V(a) = 2.68 V.
+    const res = followers({
+      equations: [
+        { name: 'p', expr: 'V(a) + 0.5*V(b)', unit: 'V' },
+        { name: 'q', expr: '2*V(b)', unit: 'V' },
+      ],
+      required: { p: 3, q: '0.2 + 0.4*V(a)' },
+    });
+    expect(verdictOf(res)).toBe('infeasible');
+    expect(said(res, 'V(a)')).toEqual(['V(a) = 2.68 V, but node a can take only 0 V to 0.9 V.']);
+  });
+
+  it('holds for a PMOS, whose source has to be the higher node', () => {
+    const at = (s: number) =>
+      calculated({
+        formatVersion: 3,
+        title: 'a PMOS follower',
+        ports: ['vdd', 'in', 'd'],
+        imposed: { vdd: 0.9, in: 'find', d: 0.5 },
+        transistors: [{ ...wired('M1', 'p', 'd in s vdd'), L: 5e-7, W: 1e-5 }],
+        elements: [source('ib', 'vdd', 's', 2e-5)],
+        required: { 'V(s)': s },
+      });
+    expect(verdictOf(at(0.8))).toBe('feasible');
+    expect(verdictOf(at(0.3))).toBe('infeasible');
+    expect(said(at(0.3), 'V(s)')).toEqual([
+      'V(s) = 0.3 V, but node s can take only 0.5 V to 0.9 V.',
+    ]);
+  });
+
+  it('is compared with the next node whose voltage is known', () => {
+    // The mirror load leaves too little for node x. It is above the tail, which has no value here, and the tail
+    // is above ground.
+    const res = calculated(ota({ imposed: { vdd: 0.6, inp: 0.9, inn: 0.9, vb: 'find' } }));
+    expect(verdictOf(res)).toBe('infeasible');
+    expect(said(res, 'V(x)')).toEqual([
+      'V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.',
+      'M3 needs a V_GS of 0.621 V and node vdd is at 0.6 V.',
+      'Raise the gm/ID of M3.',
+    ]);
+    expect(res.values['V(tail)']).toBeUndefined();
+  });
+
+  it('names one end where the supply is below what the node needs at least', () => {
+    // Node x is above V_GS of M1 and below the supply, which leaves nothing.
+    const res = calculated({
+      formatVersion: 3,
+      title: 'a cascode under a low supply',
+      ports: ['vdd', 'in', 'up'],
+      imposed: { vdd: 0.6, in: 'find', up: 'find' },
+      transistors: [
+        { ...wired('M1', 'n', 'a a gnd gnd'), L: 5e-7, gm_id: 8 },
+        { ...wired('M2', 'n', 'x in a gnd'), L: 5e-7, W: 1e-5 },
+        { ...wired('M3', 'p', 'x up vdd vdd'), L: 5e-7, W: 1e-5, id: 2e-5 },
+      ],
+      elements: [],
+      required: { 'V(x)': 0.9 },
+    });
+    expect(said(res, 'V(x)')[0]).toBe('V(x) = 0.9 V, but node x can take at most 0.6 V.');
+  });
+
+  it('is not proved where it misses by less than the error of the table', () => {
+    const stage = (vdd: number, on?: DeviceTable) =>
+      calculated(
+        {
+          formatVersion: 3,
+          title: 'an amplifier with a diode load',
+          ports: ['vdd', 'in'],
+          imposed: { vdd, in: 'find' },
+          transistors: [
+            { ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 1e-5 },
+            { ...wired('M2', 'p', 'out out vdd vdd'), L: 5.3e-7, gm_id: 8.1, id: 1e-5 },
+          ],
+          elements: [],
+        },
+        on,
+      );
+    // V_GS of M2 is 0.6655 V, read between two stored lengths with an error of 10 mV.
+    expect(verdictOf(stage(0.6))).toBe('infeasible');
+    expect(said(stage(0.6), 'V(out)').at(-1)).toBe(
+      'Raise the gm/ID of M2, or simulate M2 at L = 530 nm to find out.',
+    );
+    expect(verdictOf(stage(0.66))).toBe('undetermined');
+    expect(said(stage(0.66), 'V(out)')).toEqual([
+      'V(out) = −5.47 mV, but node out can take only 0 V to 0.66 V.',
+      'M2 needs a V_GS of 0.665 V and node vdd is at 0.66 V.',
+      'It misses by 5.5 mV, and the error of the tables there is up to 10 mV.',
+      'Simulate M2 at L = 530 nm to find out.',
+    ]);
+    // Without an error nothing is proved, whatever the miss.
+    expect(verdictOf(stage(0.4, twoLengths))).toBe('undetermined');
+  });
+});
+
+describe('a transistor between two typed voltages', () => {
+  it('makes the sheet infeasible where they would turn its current round', () => {
+    const res = calculated({
+      formatVersion: 3,
+      title: 'a transistor turned round',
+      ports: ['d', 'g', 's'],
+      imposed: { d: 0.5, g: 1.6, s: 0.8 },
+      transistors: [{ ...wired('M1', 'n', 'd g s gnd'), L: 5e-7, id: 1e-5 }],
+      elements: [],
+    });
+    expect(verdictOf(res)).toBe('infeasible');
+    const item = res.items!.find((i) => i.path[0] === 'M1' && i.status === 'failed')!;
+    expect(saidOf(item)).toEqual([
+      'V(d) = 0.5 V and V(s) = 0.8 V contradict each other, because M1 would need a V_DS of −0.3 V.',
+      'Change one of the two, or swap the drain and the source of M1.',
+    ]);
+  });
+});

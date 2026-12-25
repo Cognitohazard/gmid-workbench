@@ -18,7 +18,13 @@ import {
   type CheckStatus,
   type SheetDoc,
   type SizingReport,
+  type SourceCheck,
+  type SourceRead,
 } from './types';
+
+/** How far off a voltage can be that a sum of other voltages leaves [V]. For example, 1.2, 0.9 and 0.3 V
+ *  leave −5.6e-17 V. No design depends on so little. */
+export const VOLTAGE_ROUNDING = 1e-9;
 
 /** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
 const TINY = 1e-300;
@@ -52,6 +58,32 @@ export function sidesOf({ text, op }: Pick<CheckResult, 'text' | 'op'>): readonl
   return i < 0 ? [text, ''] : [text.slice(0, i), text.slice(i + op.length + 2)];
 }
 
+/** What is known about a current source that misses 0 V. */
+export type SourceMiss = Omit<SourceRead, 'name'> & Pick<CheckResult, 'tableError'>;
+
+/**
+ * The check that a current source has at least 0 V across it. `volts` is that voltage, undefined where it is
+ * not known yet, and `writes` is how the sheet writes it. `missOf` gives what is known about a source that
+ * misses 0 V. A source is ideal, so no voltage above 0 V is too narrow for it.
+ */
+export function sourceCheck(
+  { id, kind, op, currentSource: name }: SourceCheck,
+  writes: string,
+  volts: number | undefined,
+  missOf: (volts: number) => SourceMiss,
+): CheckResult {
+  const isZero = volts !== undefined && Math.abs(volts) <= VOLTAGE_ROUNDING;
+  const said = { id, kind, op, text: `${writes} ${op} 0`, currentSource: { name } };
+  const result = classify(said, isZero ? 0 : volts, 0, 0);
+  if (result.status !== 'fail') return result;
+  const { tableError, ...read } = missOf(result.margin);
+  return {
+    ...result,
+    currentSource: { name, ...read },
+    ...(tableError ? { tableError } : {}),
+  };
+}
+
 /** How far inside its limit a comparison is, and negative where it fails. A margin so small that
  *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec set by its own givens must not
  *  coin-flip on it. The verdict wants that margin, and a derivative wants `rawMargin`, the one before it. */
@@ -81,7 +113,15 @@ function signedMargin(
 function classify(
   check: Pick<
     CheckResult,
-    'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region' | 'minWidth' | 'transistor'
+    | 'id'
+    | 'kind'
+    | 'op'
+    | 'text'
+    | 'byDefault'
+    | 'region'
+    | 'minWidth'
+    | 'transistor'
+    | 'currentSource'
   >,
   lhs: number | undefined,
   rhs: number | undefined,

@@ -186,68 +186,86 @@ export interface FreeNode {
   readonly part?: string;
 }
 
+/** Finds the node that a circuit does not keep on one side of other nodes (freeNodes). */
+export type FreeFrom = (
+  wire: string,
+  side: 'below' | 'above',
+  /** Whether a node is one of those: true where it is, false where it is not and nothing is asked of the
+   *  nodes behind it, and undefined where the way goes on through it. */
+  keeps: (wire: string) => boolean | undefined,
+) => FreeNode | undefined;
+
 /**
- * Whether the circuit keeps the node `wire` below its known voltages (`above`) or above them (`below`):
- * undefined where it does, and otherwise the node that it does not keep there.
+ * Whether the circuit keeps the node `wire` below other nodes (`above`) or above them (`below`): undefined
+ * where it does, and otherwise the node that it does not keep there.
  *
  * Current passes a transistor from its higher node to its lower one. So a transistor that brings current
  * to a node keeps it below another node, and the same is asked of that node. Where only resistors bring
  * the current, the node lies below the highest node that they join it to. An ideal source that pushes
  * current into it can take it past that. A source with no known value counts for both sides.
+ *
+ * `holds` gives the node that a current source keeps the node `wire` below, or above, where it needs a
+ * voltage across it (sourceNodes). It then counts as a transistor does.
  */
-export function freeNode(
+export function freeNodes(
   flat: FlatCircuit,
-  { isKnown, currentOf }: { isKnown: (wire: string) => boolean; currentOf: SourceValue },
-  wire: string,
-  side: 'below' | 'above',
-): FreeNode | undefined {
+  currentOf: SourceValue,
+  holds: (source: FlatElement, wire: string) => string | undefined = () => undefined,
+): FreeFrom {
   const rules = nodeRules(flat, currentOf);
-  const way = side === 'above' ? 1 : -1;
-  const pushes = (c: NodeCurrent): boolean => {
-    if (!('element' in c) || c.element.element.kind === 'R') return false;
-    const value = c.element.element.kind === 'I' ? currentOf(c.element) : undefined;
-    return value === undefined || Math.sign(value) * c.into === way;
-  };
-  const found = new Map<string, FreeNode | undefined>();
-  const freeFrom = (start: string): FreeNode | undefined => {
-    if (!found.has(start) && !isKnown(start)) {
-      // A node that waits on itself is kept by nothing.
-      found.set(start, { wire: start });
-      found.set(start, look(start));
-    }
-    return found.get(start);
-  };
-  const look = (start: string): FreeNode | undefined => {
-    /** The nodes that resistors join to it, up to the first ones that something keeps. */
-    const joined = new Set([start]);
-    let isKept = false;
-    for (const w of joined) {
-      if (isKnown(w)) {
-        isKept = true;
-        continue;
+  return (wire, side, keeps) => {
+    const way = side === 'above' ? 1 : -1;
+    const pushes = (c: NodeCurrent): boolean => {
+      if (!('element' in c) || c.element.element.kind === 'R') return false;
+      const value = c.element.element.kind === 'I' ? currentOf(c.element) : undefined;
+      return value === undefined || Math.sign(value) * c.into === way;
+    };
+    const found = new Map<string, FreeNode | undefined>();
+    const freeFrom = (start: string): FreeNode | undefined => {
+      const isKept = keeps(start);
+      if (!found.has(start) && !isKept) {
+        // A node that waits on itself is kept by nothing.
+        found.set(start, { wire: start });
+        if (isKept === undefined) found.set(start, look(start));
       }
-      const { currents = [], rule } = rules.get(w) ?? {};
-      // A part that is not supported can bring any current, so no transistor keeps its node.
-      if (rule === 'part')
-        return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
-      const free = currents.flatMap((c) =>
-        'device' in c && c.into === way ? [freeFrom(c.on[c.end === 'd' ? 's' : 'd'])] : [],
-      );
-      if (free.includes(undefined)) {
-        isKept = true;
-        continue;
+      return found.get(start);
+    };
+    const look = (start: string): FreeNode | undefined => {
+      /** The nodes that resistors join to it, up to the first ones that something keeps. */
+      const joined = new Set([start]);
+      let isKept = false;
+      for (const w of joined) {
+        const own = keeps(w);
+        if (own === false) return { wire: w };
+        if (own) {
+          isKept = true;
+          continue;
+        }
+        const { currents = [], rule } = rules.get(w) ?? {};
+        // A part that is not supported can bring any current, so no transistor keeps its node.
+        if (rule === 'part')
+          return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
+        const beyond = currents.flatMap((c) => {
+          if ('device' in c) return c.into === way ? [c.on[c.end === 'd' ? 's' : 'd']] : [];
+          return (pushes(c) && holds(c.element, w)) || [];
+        });
+        const free = beyond.map(freeFrom);
+        if (free.includes(undefined)) {
+          isKept = true;
+          continue;
+        }
+        const source = currents.find((c) => pushes(c) && 'element' in c && !holds(c.element, w));
+        if (source && 'element' in source) return { wire: w, source: source.element };
+        if (free.length) return free[0];
+        if (rule === 'fed') return { wire: w };
+        for (const c of currents)
+          if ('element' in c && c.element.element.kind === 'R')
+            joined.add(c.element.from === w ? c.element.to : c.element.from);
       }
-      const source = currents.find(pushes);
-      if (source && 'element' in source) return { wire: w, source: source.element };
-      if (free.length) return free[0];
-      if (rule === 'fed') return { wire: w };
-      for (const c of currents)
-        if ('element' in c && c.element.element.kind === 'R')
-          joined.add(c.element.from === w ? c.element.to : c.element.from);
-    }
-    return isKept ? undefined : { wire: start };
+      return isKept ? undefined : { wire: start };
+    };
+    return freeFrom(wire);
   };
-  return freeFrom(wire);
 }
 
 /** The three slopes of the current of a transistor: with V_GS, with V_DS, and with V_SB, which lowers
