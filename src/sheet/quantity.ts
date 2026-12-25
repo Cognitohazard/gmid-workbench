@@ -92,17 +92,19 @@ export const sameMargin = (a: number, b: number): boolean =>
 
 /**
  * A check's relative margin (a fraction of its limit) as a signed percentage, as the mock writes
- * it: a true minus, and a space before the percent sign ("−59 %", "+30 %"). Whole percents, and,
- * under half a percent, the digits its first significant figure needs, so its sign and size read
- * true (−0.2 %, never −0 %; +0.1 %, never +0.10 %). Past MARGIN_PCT_CAP it reads "—", no
- * percentage; below a ten-thousandth of a percent, as "under" that. The one form a margin is
- * written in, by the engine's messages and by every reader; a netlist writes it in ASCII.
+ * it: a true minus, and a space before the percent sign ("−59 %", "+30 %"). Whole percents, and
+ * four significant digits from ten thousand percent up ("−33820 %"). Under half a percent, the
+ * digits its first significant figure needs, so its sign and size read true (−0.2 %, never −0 %;
+ * +0.1 %, never +0.10 %). Past MARGIN_PCT_CAP it reads "—", no percentage; below a ten-thousandth
+ * of a percent, as "under" that. The one form a margin is written in, by the engine's messages and
+ * by every reader; a netlist writes it in ASCII.
  */
 export function marginText(v: number): string {
   if (!Number.isFinite(v) || Math.abs(v) >= MARGIN_PCT_CAP) return '—';
   const p = v * 100;
   const sign = v >= 0 ? '+' : '−';
   const a = Math.abs(p);
+  if (a >= 1e4) return `${sign}${Number(a.toPrecision(4))}${UNIT_SPACE}%`;
   if (p === 0 || a >= 0.5) return `${sign}${a.toFixed(0)}${UNIT_SPACE}%`;
   if (a < 1e-4) return `${sign}<0.0001${UNIT_SPACE}%`;
   return `${sign}${Number(a.toFixed(-Math.floor(Math.log10(a))))}${UNIT_SPACE}%`;

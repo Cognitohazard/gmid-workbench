@@ -48,7 +48,9 @@ import {
 const sheet = (file: string) => libSheet(`mirrors-bias/${file}`);
 
 describe('tier-2 goldens: cascode current mirror', () => {
-  const doc = withParams(sheet('cascode-current-mirror.json'), { L: 1e-6 });
+  const doc = withParams(sheet('cascode-current-mirror.json'), {
+    ...{ L: 1e-6, L_c: 1e-6, gm_id_m: 8, gm_id_c: 8 },
+  });
   const res = runSheet(doc, table);
   // I_in 20 µA, K = 4, gm/ID 8 on both reference devices, L = L_c = 1 µm, output at
   // 1.1 V. The sheet's own device is the output cascode; the block `out` is the mirror device

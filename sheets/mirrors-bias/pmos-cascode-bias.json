@@ -31,7 +31,7 @@
     {
       "name": "L_base",
       "label": "L of base",
-      "value": 0.5e-6,
+      "value": 0.28e-6,
       "unit": "m",
       "role": "choice",
       "note": "length of the top diode"
@@ -39,7 +39,7 @@
     {
       "name": "gm_id_casc",
       "label": "gm/ID of casc",
-      "value": 18,
+      "value": 16,
       "unit": "1/V",
       "role": "choice",
       "note": "inversion level of the bottom device, the cascode's replica: a composing sheet passes its cascode's own"
@@ -47,7 +47,7 @@
     {
       "name": "L_casc",
       "label": "L of casc",
-      "value": 0.5e-6,
+      "value": 0.28e-6,
       "unit": "m",
       "role": "choice",
       "note": "length of the bottom device; a composing sheet passes its cascode's own"

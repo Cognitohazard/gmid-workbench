@@ -39,7 +39,7 @@
     {
       "name": "gm_id_casc",
       "label": "gm/ID of casc",
-      "value": 12,
+      "value": 18,
       "unit": "1/V",
       "role": "choice",
       "note": "inversion level of the top device, the cascode's replica: a composing sheet passes its cascode's own, so the cascode needs the replica's gate-source voltage above a source at the replica's body bias"
