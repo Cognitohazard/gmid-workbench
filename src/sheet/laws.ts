@@ -4,14 +4,14 @@
 
 import { currentsAt } from './balances';
 import { componentId } from './currents';
-import { prefixAt, REF, wireAt, type FlatCircuit } from './flat';
+import { flatCircuit, prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
 import { isLine } from './lines';
 import type { Law, RelationData } from './states';
 import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
 import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
 import { unitOfRelation } from './units';
-import type { VoltageStatement } from './voltages';
+import { nodeId, type VoltageStatement } from './voltages';
 
 export type LineLaw = Extract<Law, { kind: 'line' }>;
 
@@ -109,6 +109,34 @@ export function namesAt(level: Level): {
     part,
   };
 }
+
+/** The transistors whose V_GS give the voltage of the node `wire`, one after another from the node `from` to
+ *  it. Undefined where other values give it. */
+export function gatesTo(
+  tree: SheetTree,
+  wire: string,
+): { readonly from: string; readonly gates: readonly string[] } | undefined {
+  const by = relationsOf(tree.graph).get(nodeId(wire));
+  const left = new Set(by?.determines ? by.reads.filter((id) => GATE.test(id)).map(partOf) : []);
+  const on = flatCircuit(tree.levels.values()).devices.filter(({ name }) => left.has(name));
+  const gates: string[] = [];
+  let from = wire;
+  for (let isOn = true; isOn;) {
+    isOn = false;
+    for (const { name, wires } of on) {
+      const { g, s } = wires[0] ?? {};
+      if (!left.has(name) || (from !== g && from !== s)) continue;
+      from = from === g ? s : g;
+      gates.unshift(name);
+      left.delete(name);
+      isOn = true;
+    }
+  }
+  return gates.length && !left.size ? { from, gates } : undefined;
+}
+
+/** The unknown of the V_GS of a transistor in a block or in the sheet. */
+const GATE = /^d:.*\.vgs$/;
 
 /** What a value of a sheet file has to meet, by the path of its sheet and its name. */
 export function lawIn(tree: SheetTree, path: string, name: string): Law | undefined {

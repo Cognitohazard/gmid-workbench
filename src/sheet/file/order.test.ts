@@ -60,7 +60,7 @@ describe('a library sheet with its entries in another order, and with other name
       ...[...sizesOf(r as SheetResult)].flatMap(([n, s]) =>
         (['W', 'id', 'vgs'] as const).map((q) => [`${i} ${named(n)}.${q}`, s[q]] as const),
       ),
-      ...r.checks.map((c) => [`${i} ${c.id}`, c.lhsValue] as const),
+      ...r.checks.map((c) => [`${i} ${named(c.id)}`, c.lhsValue] as const),
     ]);
     const values = Object.entries(res.values).map(([n, x]) => [named(n), x] as const);
     return [new Map([...values, ...numbers]), all.map((r) => r.verdict?.verdict)];

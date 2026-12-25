@@ -576,18 +576,21 @@
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
-  /** Whether the typed values alone prove that no design exists. No search can then succeed, so what one
-   *  says to change would not help. */
-  const provedByTyped = $derived.by(
+  /** Whether known values alone prove that no design exists. No search can then succeed, so what one says to
+   *  change would not help. */
+  const provedByKnown = $derived.by(
     () =>
       shownVerdict?.verdict === 'infeasible' &&
-      shownVerdict.failed.some(({ cause }) => cause.kind === 'outside-range'),
+      shownVerdict.failed.some(
+        ({ cause: c }) =>
+          c.kind === 'outside-range' || (c.kind === 'fails' && !!c.data.currentSource?.proved),
+      ),
   );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
    *  at a field or the mark ≈ of a value tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
-    (w.rule === 'sheet-solve' && provedByTyped) ||
+    (w.rule === 'sheet-solve' && provedByKnown) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (!!file && w.about?.kind === 'entry' && w.about.field === 'vds') ||
@@ -1499,12 +1502,14 @@
         continue;
       }
       // A requirement of this sheet that fails leads in one line, in its words and its display
-      // unit; the names a script reads open with its row's note.
+      // unit; the names a script reads open with its row's note. The check of a current source has no
+      // row, so its own text stands here.
       if (
         !f.path.length &&
         f.end === undefined &&
         item.status === 'failed' &&
         item.cause.kind === 'fails' &&
+        !item.cause.data.currentSource &&
         item.kind === 'requirement'
       ) {
         lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(rr.doc, item.name, x)));

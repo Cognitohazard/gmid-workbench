@@ -449,7 +449,7 @@ describe('an equation that reads a typed value of a sized design', () => {
 });
 
 describe('a node that only an ideal source holds', () => {
-  it('is not shown to have no operating point where the source can take it below ground', () => {
+  it('has no operating point where the source would need less than 0 V across it', () => {
     // The follower is at 3 mV, and it needs more V_GS at the condition with less current.
     const [tt, ss] = file({
       formatVersion: 3,
@@ -462,10 +462,11 @@ describe('a node that only an ideal source holds', () => {
       checks: [],
     } as unknown as FileSheet);
     expect(tt.values['V(out)']).toBeCloseTo(0.003, 3);
-    expect(ss.verdict?.verdict).toBe('undetermined');
+    expect(ss.verdict?.verdict).toBe('non-compliant');
     expect(ss.items!.find((i) => i.kind === 'search')).toMatchObject({
       cause: {
-        data: { direction: { reason: { kind: 'free-node', wire: 'out', side: 'below' } } },
+        kind: 'no-solution',
+        data: { direction: { shown: true, currentSource: { name: 'I0' } } },
       },
     });
   });

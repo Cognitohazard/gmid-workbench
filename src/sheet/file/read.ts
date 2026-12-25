@@ -17,6 +17,7 @@ import type { QAWarning } from '../../types';
 import { countStatements } from '../count';
 import { setBy } from '../setters';
 import { statesWiring, wireOk } from '../flat';
+import { differenceText } from '../sources';
 import {
   isDrainOnSource,
   wiredDiode,
@@ -36,6 +37,7 @@ import {
   GROUND,
   MAX_BLOCK_DEPTH,
   PATH_SEP,
+  SOURCE_CHECK_ID,
   TERMINALS,
   childPath,
   isObject,
@@ -445,6 +447,14 @@ export function inParent(file: FileSheet): FileSheet {
   };
 }
 
+/** What every ideal current source needs: at least 0 V from the node that its current leaves to the node
+ *  where the current arrives. */
+function sourceCheck({ name, between: [from, to] }: SheetElement): SheetCheck {
+  const lhs = differenceText(from, to);
+  const id = SOURCE_CHECK_ID + name;
+  return { id, kind: 'physical', lhs, op: '>=', rhs: '0', unit: 'V', currentSource: name };
+}
+
 type PartList = (typeof LISTS_OF.part)[number];
 
 /** A part whose entry has a mistake, on the nodes that the entry names. `where` stands in for the name of
@@ -750,7 +760,10 @@ function linesOfFile(
       ...(circuit ? {} : { nodes: 'none' }),
       params: params.map((p) => valueLine(p, words.get(p.name))),
       equations: equations.flatMap((e) => line<SheetEquation, FileEquation>(e, IN_LINES.equation)),
-      checks: checks.flatMap(checkLine),
+      checks: [
+        ...checks.flatMap(checkLine),
+        ...parts.flatMap((e) => (e.kind === 'I' ? [sourceCheck(e)] : [])),
+      ],
       ...(levels.length ? { levels: Object.fromEntries(levels) } : {}),
       ...(toFind.length ? { toFind: toFind.map(([node]) => node) } : {}),
       ...(required.length ? { required: Object.fromEntries(required) } : {}),

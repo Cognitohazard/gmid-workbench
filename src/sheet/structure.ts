@@ -2593,11 +2593,20 @@ export const solvedReadBy = (graph: CircuitGraph, name: string): readonly string
 
 /** Everything that a relation of a graph follows from without a search: what it reads, and what the
  *  relations that determine those read. */
-export const restsOn = (graph: CircuitGraph, x: StructureRelation): Set<string> =>
+export const restsOn = (
+  graph: CircuitGraph,
+  x: { readonly reads: readonly string[] },
+): Set<string> =>
   reach(x.reads, (id) => {
     const by = relationsOf(graph).get(id);
     return by?.determines ? by.reads : undefined;
   });
+
+/** The values that are searched for among the unknowns `ids` and behind them. */
+export function searchedBehind(graph: CircuitGraph, ids: readonly string[]): string[] {
+  const behind = restsOn(graph, { reads: ids });
+  return graph.searched.flat().filter((name) => behind.has(`p:${name}`));
+}
 
 /** One line per report, the shape the library census pins: counts, the loops by size, and the
  *  sets in order with each loop's params joined by `+`. */

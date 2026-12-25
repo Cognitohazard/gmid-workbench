@@ -607,6 +607,55 @@ A diode-connected device has no region check, because its drain is its gate. Thi
 belongs to the engine wherever it adds the check, so validation refuses an authored check with that
 id on the same sheet.
 
+### The voltage across a current source
+
+An ideal current source stands for a circuit that is not drawn yet. Such a circuit takes current from a
+node only down to the voltage of the node where the current goes. So a sheet in format version 3 has a
+check for each current source in `elements`:
+
+```
+V(from) - V(to) >= 0
+```
+
+`from` is the node that the current leaves. If the value of the source is negative, the current flows the
+other way, and the two nodes change places. The check has the id `voltage across <name>` and the kind
+`physical`. A source that needs more than 0 V has a requirement of its own, for example
+`V(tail) >= 0.15`.
+
+- **At the design point**, a source below 0 V makes the sheet infeasible, because what the sheet states
+  contradicts itself. The reason names the transistors whose V_GS needs the voltage. For example, two
+  diode-connected transistors in series need 1.47 V under a supply of 1 V.
+- **A miss that is smaller than the error of the tables** makes the sheet borderline. The error is the one of
+  [a proof](#the-margin-of-a-proof), so a typed gm/ID keeps its value and the width moves.
+- **Where a value is searched for behind the voltage**, the sheet is infeasible only if the engine shows that
+  the search has one root. If the search can have a second root, the design is non-compliant.
+- **At another condition**, the sizes are fixed, so the design is non-compliant.
+- **A source of the test bench** (`"testbench": true`) that has one end at ground or at a typed voltage
+  stands for a part outside the circuit, such as a load, which can push current in. Its other node only has
+  to stay between the lowest and the highest supply. In a sheet without a supply above ground, a node that
+  such a source pulls up has no limit. A supply is a node with the body of a transistor and the drain of
+  none of that type.
+- **A source with 0 A** has no check. A difference of up to 1 nV counts as 0 V, because that much can
+  be left by rounding.
+- **A node without a voltage** gives the warning `sheet-source-voltage` in place of the check. An example
+  is a supply whose voltage the sheet does not state.
+
+### A node voltage that follows from other values
+
+Some node voltages need no search. For example, the gate of a diode-connected mirror load lies one V_GS below
+the supply. In a sheet in format version 3, the engine compares each of them with the range that the circuit
+allows the node. A transistor takes its current from its higher node to its lower one, and a current source
+needs at least 0 V across it. So each of them keeps the node on one side of the next one, up to a node with a
+known voltage.
+
+If the voltage is outside that range at the design point, the sheet is infeasible. For example,
+`V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V`. The reason names the transistors whose V_GS gives the
+voltage. The miss must be larger than the error of [a proof](#the-margin-of-a-proof). If a value that is
+searched for is behind the voltage, the engine must also show that the search has one root.
+
+A voltage in `imposed` has no such range, because an ideal source holds the node. If two imposed voltages would
+turn the current of a transistor round, the sheet is infeasible only where that current is known to flow.
+
 ### The smallest width (`min_width`)
 
 A process draws no channel below a smallest width. The table of a device states it in the header
@@ -1189,14 +1238,15 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
-| `outside-range` | outside its range | value, search, device | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. On a device, the typed values in `typed` contradict each other, because with them its current would be `proved`, which is negative. A sheet in format version 2 never has this cause. |
+| `outside-range` | outside its range | value, search, device | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. `node` in the data is for [the voltage of a node](#a-node-voltage-that-follows-from-other-values) that the circuit cannot take. On a device, the values in `typed` contradict each other, because with them `proved` is negative. That is its current in ampere, or its V_DS in volt while its current is known to flow. A sheet in format version 2 never has this cause. |
 | `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. `tableError` in its data is the error of its margin, where the engine calculated it. |
 
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
 data keep the two keys, so a script can also tell them apart.
 
-Two causes can make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with
-`proved` in its data. A sheet is non-compliant where a critical check has `fails` at a point with a miss
+Three causes can make a sheet infeasible where the design is sized. They are `no-solution`, `outside-range`
+with `proved` in its data, and `fails` with `currentSource.proved`, for a current source below 0 V.
+A sheet is non-compliant where a critical check has `fails` at a point with a miss
 larger than its `tableError`, or where a search has `no-solution` at a checked point (`verdictOf` and `sheetVerdictOf` in `states.ts`). A sheet
 with a mistake in a line is undetermined even where a critical check has `fails`, because the values
 are not those of the design in the sheet. An empty value is not a mistake. A search that fails as one member of a set proves
@@ -2763,9 +2813,10 @@ The proof has these conditions. Where one fails, the result names the first reas
 - The search is of one unknown or of a pair, in the top sheet. A set of three or more proves nothing.
 - The circuit keeps the node inside the range, on each side. A transistor does this, because its current passes
   from its higher node to its lower one. A resistor does it too, unless an ideal source pushes current past it. The
-  next node must be kept inside the range in the same way, up to a node with a known voltage. An example that
-  fails is a pair with an ideal current source from its tail to ground. Such a source can take the tail below
-  ground, where the engine does not search. This condition holds in a corner check too.
+  next node must be kept inside the range in the same way, up to a node with a known voltage. In format
+  version 3, an ideal current source keeps a node as a transistor does, because it needs at least 0 V
+  [across it](#the-voltage-across-a-current-source). In format version 2, it can take the tail of a pair
+  below ground, where the engine does not search. This condition holds in a corner check too.
 - The proof holds with the error of the tables. This condition holds in a corner check too. See
   [The margin of a proof](#the-margin-of-a-proof).
 

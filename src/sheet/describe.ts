@@ -35,6 +35,7 @@ import {
   BIAS_AXES,
   AXES_LOCATION,
   FORMAT_VERSION,
+  GROUND,
   MIN_WIDTH_CHECK_ID,
   OWN_DEVICE,
   PATH_SEP,
@@ -46,9 +47,12 @@ import {
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
+  type NodeInRange,
+  type SourceRead,
   type SolveRange,
   type TreeSizings,
   withDots,
+  type VoltageFrom,
 } from './types';
 import type {
   Attributes,
@@ -65,6 +69,7 @@ import type {
   LimitData,
   NotDeterminedData,
   NotReadData,
+  NodeBeyond,
   OutsideRangeData,
   TypedValue,
   OutsideTableData,
@@ -94,7 +99,7 @@ import { versionsRead } from './nodes';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { OnePointReason } from './onepoint';
-import type { ProofDirection, ProofReason } from './proof';
+import type { ProofDirection, ProofReason, TableErrorReason } from './proof';
 import type { StatementPlace } from './relations';
 import type { NoMeanings } from './structure';
 import type { CurrentReason, TableCheckRecord } from './tablecheck';
@@ -382,6 +387,8 @@ export interface FindingText {
    *  it is not. A reader that shows `fix` shows these lines before it. */
   readonly body: readonly Line[];
   readonly bodyLines: readonly string[];
+  /** What the tool tried, where the text gives the reason without it. A reader shows it apart. */
+  readonly tried?: readonly Line[];
 }
 
 /** The lines of a finding's text that advise a change. A finding that names its fix gives its text
@@ -407,10 +414,16 @@ const setting = (l: Line): Line => {
 export const findingLines = (f: FindingText): readonly Line[] =>
   f.fix ? [...f.body, f.fix] : f.segments;
 
-/** A finding as one paragraph: its lines, then the fix it names. */
-export const findingMessage = (f: FindingText): string => findingLines(f).map(lineText).join(' ');
+/** A finding as one paragraph: its lines, then the fix it names, then what the tool tried. */
+export const findingMessage = (f: FindingText): string =>
+  [...findingLines(f), ...(f.tried ?? [])].map(lineText).join(' ');
 
-const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
+const finding = (
+  name: string,
+  segments: readonly Line[],
+  fix?: Line,
+  tried?: readonly Line[],
+): FindingText => {
   const body = fix
     ? segments.filter((l) => !ADVICE.has(l) && lineText(l) !== lineText(fix))
     : segments;
@@ -421,6 +434,7 @@ const finding = (name: string, segments: readonly Line[], fix?: Line): FindingTe
     body,
     bodyLines: body.map(lineText),
     ...(fix ? { fix, fixText: lineText(fix) } : {}),
+    ...(tried ? { tried } : {}),
   };
 };
 
@@ -770,9 +784,7 @@ function nearlyEqualLines(
 
 /** The lines every failed search gives: what has no solution, the relation where its sides are
  *  expressions, where the engine searched, and what the two sides read at the ends. */
-function searchLines(
-  c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
-): Line[] {
+function searchLines(c: NotFoundCause): Line[] {
   const d = c.data;
   const { lhs, rhs } = sidesOf(d.relation);
   const { unit } = d.relation;
@@ -922,6 +934,7 @@ export function otherValueLines(
  *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
   if (d.typed) return [contradictionText(d.typed, d, ref)];
+  if (d.node) return beyondText(d, d.node, ref);
   const { value, unit, end, limit, law, proved = NaN } = d;
   const name = ref?.name ?? '';
   const isLow = end === 'min';
@@ -944,15 +957,47 @@ function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
   return [t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`];
 }
 
-/** That the typed values give a transistor a negative current: "M1.id = 20 µA and I_tail = 10 µA contradict
- *  each other, because M2 would need −10 µA." They have four digits, because two of them can differ by little. */
+/** That the voltage of a node lies where the circuit cannot take it, and what gives the node that voltage:
+ *  "V(mir) = −3.4 mV, but node mir can take only 0 V to 1.01 V." */
+function beyondText(
+  { limit, tableError }: OutsideRangeData,
+  node: NodeBeyond,
+  ref?: ItemRef,
+): Line[] {
+  const { volts, from } = node;
+  const miss = quantityText(Math.abs(volts - limit), 'V', 2);
+  return [
+    canTakeLine(node, t`${nm(ref?.name ?? '', ref)}`),
+    ...(from.gates.length ? needsLines([from], ref) : []),
+    ...(tableError ? [missLine(miss, quantityText(tableError.error, 'V', 2))] : []),
+  ];
+}
+
+/** That a node lies past an end of the range that it can take. `name` is its voltage. */
+function canTakeLine({ node, volts, least, most }: NodeInRange, name: Line): Line {
+  const limit = (most !== undefined && volts > most ? most : least) ?? NaN;
+  const [low, high] = [least, most].map((v) => quantityText(v ?? NaN, 'V'));
+  // A supply can be so low that no voltage is left. The end that this one misses says enough.
+  const isRange = least !== undefined && most !== undefined && least <= most;
+  const end = limit === most ? t`at most ${high}` : t`at least ${low}`;
+  const range = isRange ? t`only ${low} to ${high}` : end;
+  return t`${name} = ${apartText(volts, limit, 'V')}, but node ${nm(node)} can take ${range}.`;
+}
+
+/** That the typed values give a transistor a negative current or a negative V_DS: "M1.id = 20 µA and
+ *  I_tail = 10 µA contradict each other, because M2 would need −10 µA." They have four digits, because two of
+ *  them can differ by little. */
 function contradictionText(
   typed: readonly TypedValue[],
   { proved = NaN, unit }: OutsideRangeData,
   ref?: ItemRef,
 ): Line {
   const values = typed.map((x) => t`${nm(x.name)} = ${quantityText(x.value, x.unit, 4)}`);
-  return t`${andLines(values)} contradict each other, because ${transistorOf(ref)} would need ${quantityText(proved, unit)}.`;
+  const part = t`${transistorOf(ref)}`;
+  const needs = t`${unit === 'V' ? 'a V_DS of ' : ''}${quantityText(proved, unit)}`;
+  return values.length > 1
+    ? t`${andLines(values)} contradict each other, because ${part} would need ${needs}.`
+    : t`${values[0]} is not possible, because ${part} would need ${needs}.`;
 }
 
 /** The transistor that an item is about, by its path from the top sheet. */
@@ -1054,9 +1099,10 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
 
 /** What the designer can change where no value of a sheet file is found, and undefined where the reason
  *  names no one change. */
-function fileFix(d: SearchData & NoSolutionRead, law: Law): Line | undefined {
+function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
   if (d.ended.kind === 'flat' || d.ended.kind === 'hold-flat') return undefined;
-  if (d.direction?.shown) return hintOf(d.direction.source);
+  if (d.direction?.shown)
+    return smallerGates(d.direction.currentSource?.takes, [], d.direction.source, ref);
   // A value inside the range that comes closest says that a wider one is no help.
   if (d.stage === 'sheet')
     return d.ends.includes(closestPoint(law, d))
@@ -1122,11 +1168,39 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
   ];
 }
 
+/** The current source that alone keeps a node within its range where a search misses. */
+const currentSourceOf = (d: ProofDirection | undefined): SourceRead | undefined =>
+  d?.shown
+    ? d.currentSource
+    : d?.reason.kind === 'table-error'
+      ? d.reason.currentSource
+      : undefined;
+
+/** The lines about a search that only a current source stops. Its own text says that and leaves them out. */
+function triedLines(f: Finding): Line[] | undefined {
+  if (f.kind !== 'no-solution' && f.kind !== 'no-crossing') return undefined;
+  const { relation, direction } = f.data;
+  return relation.law && currentSourceOf(direction) ? searchedText(f, relation.law) : undefined;
+}
+
+type NotFoundCause = Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>;
+
 /** Why no value was found for an unknown of a sheet file. */
-function notFoundText(
-  c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
-  law: Law,
-): Line[] {
+function notFoundText(c: NotFoundCause, law: Law, ref?: ItemRef): Line[] {
+  const d = c.data;
+  const source = currentSourceOf(d.direction);
+  if (!source) return searchedText(c, law);
+  const { x, lhs, rhs } = d.ends[closestEnd(law, d)];
+  const reason = d.direction?.shown === false ? d.direction.reason : undefined;
+  return [
+    ...sourceLines({ name: source.name }, ref),
+    t`At ${unknownName(d)} = ${quantityText(x, d.unit)}, ${offText(law, lhs, rhs)}.`,
+    ...(reason?.kind === 'table-error' ? tableErrorLines(d, reason) : []),
+  ];
+}
+
+/** What a search that found no value tried, and how close it came. */
+function searchedText(c: NotFoundCause, law: Law): Line[] {
   const d = c.data;
   const U = unknownName(d);
   const { verb, what } = taskOf(law, d);
@@ -1192,18 +1266,15 @@ const proofQuantity = (q: string): string =>
 const checkLine = (c: TableCheckRecord): Line =>
   t`${upperFirst(partName(c.device))} was checked at every table point in its drain-current range, and between them.`;
 
-type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
-
 /** That the tables do not decide a miss, because their own error can be as large, and which transistors
  *  are read between two stored lengths. */
 function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] {
   const { miss, error, gap, lengths } = r;
   const by = offByText(relation, miss);
-  const off = error === undefined ? t`can be as large` : t`is up to ${offByText(relation, error)}`;
   return [
     gap?.why === 'no-result'
       ? t`It misses by ${by}, but the tool found no value for the error of the tables there.`
-      : t`It misses by ${by}, and the error of the tables there ${off}.`,
+      : missLine(by, error === undefined ? undefined : offByText(relation, error)),
     ...noErrorLines(gap),
     ...groupsOf(lengths).map(([[{ at, points }], devices]) => {
       const [l, a, b] = [at, ...points].map((x) => quantityText(x, 'm'));
@@ -1215,6 +1286,12 @@ function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] 
     }),
   ];
 }
+
+/** How far something misses, beside the error of the tables there. */
+const missLine = (by: string, error: string | undefined): Line =>
+  error === undefined
+    ? t`It misses by ${by}, and the error of the tables there can be as large.`
+    : t`It misses by ${by}, and the error of the tables there is up to ${error}.`;
 
 /** How far a relation misses. A relation that is a ratio has it on the logarithm of that ratio. */
 function offByText(relation: SearchData['relation'], by: number): string {
@@ -1469,12 +1546,9 @@ function nestedLines(d: SearchData): Line[] {
   ];
 }
 
-function noSolutionText(
-  c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
-  ref?: ItemRef,
-): Line[] {
+function noSolutionText(c: NotFoundCause, ref?: ItemRef): Line[] {
   const d = c.data;
-  if (d.relation.law) return notFoundText(c, d.relation.law);
+  if (d.relation.law) return notFoundText(c, d.relation.law, ref);
   const { lhs, rhs } = sidesOf(d.relation);
   const U = unknownName(d);
   const e = d.ended;
@@ -3494,6 +3568,24 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
       ...(isBorderline(d) ? marginLine(d) : []),
     ];
   }
+  if (d.currentSource) {
+    const { range, nodes = [] } = d.currentSource;
+    const missing = quantityText(-d.margin, 'V', isBorderline(d) ? 2 : undefined);
+    const error = quantityText(d.tableError?.error ?? 0, 'V', 2);
+    const miss = isBorderline(d) ? [missLine(missing, error)] : [];
+    if (!range)
+      return [
+        ...sourceLines(d.currentSource, ref),
+        ...(miss.length ? miss : [t`That is ${missing} too little.`]),
+      ];
+    const node = nameIn(range.node, ref);
+    const gates = nodes.filter((from) => from.gates.length);
+    return [
+      canTakeLine({ ...range, node }, t`${nm(nodeVoltageName(node))}`),
+      ...needsLines(gates, ref),
+      ...miss,
+    ];
+  }
   const check: Line = ref ? itemName(ref) : t`the check`;
   const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side of ${check}`;
   return [
@@ -3503,12 +3595,70 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
   ];
 }
 
+/** A current source, with the block that it is in. */
+const sourceName = (name: string, ref?: ItemRef): Line =>
+  t`The source ${nm(name, ref)}${ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``}`;
+
+/** That a current source would need less than 0 V across it, and what sets the voltages of its two nodes. */
+function sourceLines({ name, current, nodes = [] }: SourceRead, ref?: ItemRef): Line[] {
+  return [
+    t`${sourceName(name, ref)} would need less than 0 V across it.`,
+    ...(current === undefined
+      ? []
+      : [t`Its current is ${quantityText(current, 'A')}, so it flows the other way.`]),
+    ...needsLines(nodes, ref),
+  ];
+}
+
+/** What sets the voltages of some nodes: "M1 needs a V_GS of 0.668 V and node vdd is at 1 V." */
+function needsLines(nodes: readonly VoltageFrom[], ref?: ItemRef): Line[] {
+  const needs = nodes.flatMap(({ gates }) =>
+    gates.map((g) => t`${gateOf(g.part, nodes, ref)} needs a V_GS of ${quantityText(g.vgs, 'V')}`),
+  );
+  const at = new Map(nodes.map(({ node, volts }) => [node, volts]));
+  at.delete(GROUND);
+  const known = [...at].map(
+    ([node, v]) => t`node ${nm(nameIn(node, ref))} is at ${quantityText(v, 'V')}`,
+  );
+  const all = [...needs, ...known];
+  return all.length ? [t`${capitalized(andLines(all))}.`] : [];
+}
+
+/** What makes the V_GS smaller that take a voltage too far: a larger value of what the lines of the
+ *  transistors state. With a transistor between two stored lengths, a simulation of it can say more than the
+ *  tables. */
+function smallerGates(
+  takes: SourceRead['takes'] = [],
+  nodes: readonly VoltageFrom[],
+  source?: ErrorSource,
+  ref?: ItemRef,
+): Line | undefined {
+  if (!takes.length) return hintOf(source);
+  const of = new Map(
+    takes.map(({ part, quantity, first }) => [
+      first ?? part,
+      t`the ${quantityWords(quantity).one} of ${first ? nm(first) : gateOf(part, nodes, ref)}`,
+    ]),
+  );
+  const hint = source ? t`, or ${simulateHint(source)}` : t``;
+  return t`Raise ${[...of.values()].reduce((a, b) => t`${a} or ${b}`)}${hint}.`;
+}
+
+/** A name in the block that `ref` is about, with the path of that block before it. */
+const nameIn = (name: string, ref?: ItemRef): string => [...(ref?.path ?? []), name].join(PATH_SEP);
+
+/** A transistor of the sheet that `ref` is about, told apart from a node of the same name. */
+function gateOf(part: string, nodes: readonly VoltageFrom[], ref?: ItemRef): Line {
+  const name = nameIn(part, ref);
+  return nodes.some(({ node }) => node === part) ? partName(name) : t`${nm(name)}`;
+}
+
 /** Every text a reader sees for one finding, from its kind and data alone, and the item it is
  *  about where the caller has it. */
 export function textOf(f: Finding, ref?: ItemRef): FindingText {
   const fix = fixOf(f, ref);
   const name = isWithinTableError(f) ? VERDICT_WORDS.borderline : CAUSE_NAMES[f.kind];
-  return finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix));
+  return finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix), triedLines(f));
 }
 
 function linesOf(c: Cause, ref?: ItemRef): Line[] {
@@ -3579,7 +3729,9 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return undefined;
     // The designer chooses between the range and the statement that gives the value.
     case 'outside-range': {
-      const { typed } = c.data;
+      const { typed, node, tableError } = c.data;
+      if (tableError) return hintOf(tableError.source);
+      if (node) return smallerGates(node.takes, [node.from], node.source, ref);
       return (
         typed &&
         t`Change one of ${typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`
@@ -3589,6 +3741,10 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     // sheet does not state is the engine's default, so its fix says where the sheet states one.
     case 'fails':
       if (isBorderline(c.data)) return hintOf(c.data.tableError?.source);
+      if (c.data.currentSource) {
+        const { takes, nodes = [], proved } = c.data.currentSource;
+        return smallerGates(takes, nodes, proved?.source, ref);
+      }
       return c.data.regionByDefault ? defaultRegionFix(checkedPart(ref)) : undefined;
     case 'not-read':
       return notReadFix(c.data);
@@ -3618,13 +3774,10 @@ function widerTable(
  *  typed is widened or moved; a length the table does not hold needs a table that holds it. The
  *  wiring's range, where the circuit can put the wire nowhere else, names no change, and nor does
  *  a search proved to have no solution. */
-function searchFix(
-  c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
-  ref?: ItemRef,
-): Line | undefined {
+function searchFix(c: NotFoundCause, ref?: ItemRef): Line | undefined {
   const d = c.data;
   const U = unknownName(d);
-  if (d.relation.law) return fileFix(d, d.relation.law);
+  if (d.relation.law) return fileFix(d, d.relation.law, ref);
   if (d.ended.kind === 'flat')
     return t`Change ${relationName(d)} so that ${U} changes the difference between its two sides.`;
   // A hold that reads its unknown too weakly to settle it: no one change is named by the data.
@@ -4026,7 +4179,7 @@ export function withheldClause(r: WithheldOn): Line {
       return t`the statement on ${n} is false`;
     case 'outside-range':
       return r.kind === 'device'
-        ? t`the typed values give ${n} a negative current`
+        ? t`typed values contradict each other at ${n}`
         : t`${n} is outside its range`;
     case 'fails':
       return t`${n} fails`;
@@ -4295,18 +4448,20 @@ function imposedText(r: ItemRef, a: Extract<Attributes, { kind: 'imposed' }>): F
 }
 
 /** Whether the sheet at `within` says in full why an item in it failed. A block has an input that the sheet
- *  gives no number, and the reason is an expression of that sheet. Or typed values contradict each other,
- *  and they can be anywhere from the top sheet down. */
+ *  gives no number, and the reason is an expression of that sheet. Or typed values contradict each other or
+ *  leave a current source too little voltage, and they can be anywhere from the top sheet down. */
 export const parentSaysWhy = (
   f: ItemRef & { readonly cause: Cause },
   within: readonly string[] = [],
 ): boolean =>
   f.cause.kind === 'outside-range'
     ? !within.length && !!f.cause.data.typed
-    : f.kind === 'sheet' &&
-      f.path.length === within.length + 1 &&
-      f.cause.kind === 'cannot-evaluate' &&
-      !!f.cause.data.inputs?.length;
+    : f.cause.kind === 'fails'
+      ? !within.length && !!f.cause.data.currentSource
+      : f.kind === 'sheet' &&
+        f.path.length === within.length + 1 &&
+        f.cause.kind === 'cannot-evaluate' &&
+        !!f.cause.data.inputs?.length;
 
 /** Why a check is not calculated, for a row that names the check already: the lines of its item
  *  without the check's name, from "Not calculated, because". */

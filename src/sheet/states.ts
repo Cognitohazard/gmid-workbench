@@ -4,7 +4,16 @@
 // these in one place (describe.ts), never written by the code that produces them.
 
 import type { AxisGap, EntryProblem, NetlistAbout, NetlistProblem, OutsideTable } from '../types';
-import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './types';
+import type {
+  CheckKind,
+  CheckOp,
+  Region,
+  SizingReport,
+  SolveRange,
+  NodeInRange,
+  SourceRead,
+  VoltageFrom,
+} from './types';
 import type { ProofDirection } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -546,9 +555,23 @@ export interface OutsideRangeData {
    *  Kirchhoff's current law alone show it (boundsOf), so no design has a value in the range. Absent
    *  where they don't. */
   readonly proved?: number;
-  /** For a transistor, whose current is never negative: the typed values that contradict each other,
-   *  because with them `proved`, its current, is negative. */
+  /** For a transistor, whose current is never negative: the values that contradict each other, because with
+   *  them `proved` is negative. That is its current, or its V_DS where its current is known to flow. */
   readonly typed?: readonly TypedValue[];
+  /** The voltage of a node that follows from other values, and that the circuit cannot take. */
+  readonly node?: NodeBeyond;
+  /** The error of the tables in that voltage, where the miss is smaller. The tables then do not decide. */
+  readonly tableError?: MarginError;
+}
+
+/** A node whose voltage lies outside the range that the transistors and current sources on it allow. */
+export interface NodeBeyond extends NodeInRange {
+  readonly from: VoltageFrom;
+  /** The typed quantities that take the voltage of the node past the limit, each with its transistor. */
+  readonly takes?: SourceRead['takes'];
+  /** Where most of the error of the tables comes from, where a transistor behind the voltage is read between
+   *  two stored lengths. */
+  readonly source?: ErrorSource;
 }
 
 /** A requirement that does not hold: its two sides, the margin, and whether it is hard. */
@@ -573,6 +596,9 @@ export interface FailsData {
   /** The check is a least headroom: its left side is the headroom of this transistor, by its path from
    *  the sheet that holds the check, and its right side the limit, both in volts. */
   readonly transistor?: string;
+  /** The check is that an ideal current source has at least 0 V across it: its left side is the voltage of
+   *  the node that has to be the higher one, its right side that of the other node. */
+  readonly currentSource?: SourceRead;
   /** The error of the margin, from the reads of the tables between their stored points (borderline.ts).
    *  Absent where it was not calculated. */
   readonly tableError?: MarginError;
@@ -1053,11 +1079,12 @@ export function stopOf(v: Verdict<DesignVerdict | SizedVerdict> | undefined): Sa
 }
 
 /** Whether a failed item misses by less than the error of the table, so that the table cannot tell whether it
- *  holds: a requirement, or a proof that a search has no solution. Where a part of the error is not known, a
+ *  holds: a requirement, the voltage of a node beyond its range, or a proof that a search has no solution. Where a part of the error is not known, a
  *  requirement is compared with the rest, and a proof is not compared. A designer can check a requirement
  *  with one simulation, and no simulation checks a proof. */
 export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return Math.abs(c.data.margin) < (c.data.tableError?.error ?? 0);
+  if (c.kind === 'outside-range') return !!c.data.tableError;
   if (c.kind !== 'no-crossing' || setOf(c) || c.data.direction?.shown !== false) return false;
   const { reason } = c.data.direction;
   return reason.kind === 'table-error' && !reason.gap;
@@ -1067,7 +1094,8 @@ export function isWithinTableError(c: Cause): boolean {
 export function sourceOfMiss({ failed }: Pick<Verdict<string>, 'failed'>): ErrorSource | undefined {
   for (const { cause: c } of failed) {
     if (!isWithinTableError(c)) continue;
-    if (c.kind === 'fails' && c.data.tableError?.source) return c.data.tableError.source;
+    if ((c.kind === 'fails' || c.kind === 'outside-range') && c.data.tableError?.source)
+      return c.data.tableError.source;
     const why = c.kind === 'no-crossing' && c.data.direction;
     if (why && !why.shown && why.reason.kind === 'table-error' && why.reason.source)
       return why.reason.source;
@@ -1076,8 +1104,12 @@ export function sourceOfMiss({ failed }: Pick<Verdict<string>, 'failed'>): Error
 }
 
 /** Whether a value misses the range of its choice. */
-export const isOutsideRange = (i: Item): boolean =>
-  i.status === 'failed' && i.cause.kind === 'outside-range';
+export const isOutsideRange = (
+  i: Item,
+): i is Item & {
+  readonly status: 'failed';
+  readonly cause: Extract<Cause, { kind: 'outside-range' }>;
+} => i.status === 'failed' && i.cause.kind === 'outside-range';
 
 /** Whether a value was found outside the range of its choice. The circuit has that value, so a reader may
  *  take its number and the design that rests on it. */
@@ -1200,8 +1232,8 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * the run imposed at a given value instead of solving, which the verdict names in `imposed`. The other is
  * for a node whose currents do not balance, and for a line with a mistake (isOtherDesign).
  * The five rules are:
- *  1. a search failed with "no solution (proved)", or it is proved that a choice cannot be in its range:
- *     infeasible (at a checked point, no operating point);
+ *  1. a search failed with "no solution (proved)", or it is proved that a choice cannot be in its range or
+ *     that a current source has less than 0 V: infeasible (at a checked point, no operating point);
  *  2. a critical requirement or a physical limit failed with "fails", by more than the error of the table or
  *     not compared with it: non-compliant;
  *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
@@ -1293,15 +1325,17 @@ const otherDesignRule: VerdictRule = (_items, failed) => {
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
  *  even proved. */
 const provedRule: VerdictRule = (_items, failed) => {
-  // Nothing that is still to set or to load can bring a value back into its range. One statement too many
-  // can be the one that keeps it out.
+  // Nothing that is still to set or to load can bring a value back into its range, or give a current source
+  // the voltage that known values take from it. One statement too many can be the one that does this.
   const isContradicted = failed.some(
     ({ cause: c }) =>
       (c.kind === 'not-read' && !c.data.device) ||
       (c.kind === 'not-determined' && !!c.data.structure?.some((f) => f.why === 'many')),
   );
   const beyond = failed.filter(
-    ({ cause: c }) => c.kind === 'outside-range' && c.data.proved !== undefined,
+    ({ cause: c }) =>
+      (c.kind === 'outside-range' && c.data.proved !== undefined) ||
+      (c.kind === 'fails' && c.data.currentSource?.proved),
   );
   if (beyond.length && !isContradicted) return { verdict: 'infeasible', failed: beyond };
   // Another proof rests on the sheet as written, its wiring among it: where the sheet itself is not read
@@ -1481,6 +1515,8 @@ export const failsCause = (r: {
   regionByDefault?: true;
   minWidth?: true;
   transistor?: string;
+  currentSource?: SourceRead;
+  tableError?: MarginError;
 }): Cause => ({
   kind: 'fails',
   data: {
@@ -1490,6 +1526,8 @@ export const failsCause = (r: {
     ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
     ...(r.minWidth ? { minWidth: true as const } : {}),
     ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
+    ...(r.currentSource !== undefined ? { currentSource: r.currentSource } : {}),
+    ...(r.tableError !== undefined ? { tableError: r.tableError } : {}),
     lhs: r.lhsValue,
     rhs: r.rhsValue,
     margin: r.margin,
