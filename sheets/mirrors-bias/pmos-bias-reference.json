@@ -61,5 +61,6 @@
   "formatVersion": 2,
   "nodes": { "d": "vb", "g": "vb", "s": "vdd", "b": "vdd" },
   "elements": [{ "name": "iref", "kind": "I", "between": ["vb", "gnd"], "value": "I_ref" }],
+  "levels": { "vdd": "VDD" },
   "ports": ["vdd", "vb"]
 }

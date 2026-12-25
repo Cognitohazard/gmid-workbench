@@ -11,6 +11,7 @@ import {
   normalizeSrc,
   parseExpr,
   rankOf,
+  reducedBy,
   selectorRoot,
   type Poly,
 } from './linear';
@@ -141,6 +142,14 @@ describe('the rank count', () => {
   it('takes no multiple of a row for what rounding leaves of its pivot', () => {
     const rows = [poly({ a: 1, b: 0.1 }), poly({ b: 1, c: 1 }), poly({ a: 3, b: 0.3 })];
     expect(rankOf(rows).sums).toEqual([{ row: 2, of: [0] }]);
+  });
+
+  it('leaves the same of two forms that the rows make equal, without what rounding leaves', () => {
+    const rows = rankOf([poly({ x: 0.1, y: 0.3, z: -1 }), poly({ y: 1, w: -1 })]);
+    const left = (form: Record<string, number>): string => canon(reducedBy(poly(form), rows));
+    expect(left({ x: 0.1, w: 0.3 })).toBe(left({ z: 1 }));
+    expect(left({ x: 0.3, y: 0.9, z: -3 })).toBe(canon(poly({})));
+    expect(left({ x: 1 })).not.toBe(left({ z: 1 }));
   });
 
   it('compares a coefficient with those of its own atom, because each has a unit of its own', () => {

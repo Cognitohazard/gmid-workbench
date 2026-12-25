@@ -5,44 +5,62 @@
 import { scalarScope } from '../../expr';
 import { currentsAt, flowsOneWay, type NodeCurrent } from '../balances';
 import { flatCircuit, portsOf, REF, type FlatElement } from '../flat';
-import { valueIn } from '../forms';
-import { add, type Poly } from '../linear';
-import { isVoltage } from '../plan';
+import { formsOf, signsOf, valueIn } from '../forms';
+import { add, atomPoly, canon, linearForm, rankOf, reducedBy, type Poly } from '../linear';
 import type { SheetTree } from '../structure';
 import { GROUND, PROVIDE_SEP } from '../types';
+import { nodeId, statementsOf } from '../voltages';
 import { nodeVoltage } from './names';
+
+const isZero = (node: string): boolean => node === REF || node === GROUND;
 
 /** V(a) - V(b), without a node that is at zero. */
 function difference(a: string, b: string): string {
-  const zero = (node: string): boolean => node === REF || node === GROUND;
-  if (zero(a)) return `-${nodeVoltage(b)}`;
-  return zero(b) ? nodeVoltage(a) : nodeVoltage(a, b);
+  if (isZero(a)) return `-${nodeVoltage(b)}`;
+  return isZero(b) ? nodeVoltage(a) : nodeVoltage(a, b);
 }
 
 /**
  * The values of a sheet that are the voltage of one of its nodes, or of one above another, each with
  * the expression that reads it from the nodes. An old sheet types such a value, or searches for it,
- * and states the voltages of its transistors with it.
+ * and states the voltages of its transistors with it. Those statements are linear equations, so a value
+ * is such a voltage where that follows from them.
  */
 export function nodeValues(tree: SheetTree, names: readonly string[]): Map<string, string> {
-  const found = new Map<string, string>();
-  const plan = tree.nodes;
-  if (!plan || !names.length) return found;
-  const wanted = new Set(names);
-  const say = (a: string, b: string, form: Poly): void => {
-    if (form.size !== 1 || a === b || [a, b].some((node) => node.includes(PROVIDE_SEP))) return;
-    const [[name, sign]] = form;
-    if (!wanted.has(name) || found.has(name) || plan.ids.get(name) !== `p:${name}`) return;
-    if (sign === 1) found.set(name, difference(a, b));
-    else if (sign === -1) found.set(name, difference(b, a));
-  };
-  const givers = [...plan.givers.values()];
-  for (const { wire, root, form } of givers) say(wire, root, form);
-  for (const s of [...givers.flatMap(({ by }) => (by ? [by] : [])), ...plan.left.filter(isVoltage)])
-    say(s.a, s.b, s.form);
-  for (const x of givers)
-    for (const y of givers) if (x.root === y.root) say(x.wire, y.wire, add(x.form, y.form, -1));
-  return found;
+  const flat = flatCircuit(tree.levels.values());
+  const statements = statementsOf(flat, formsOf(tree), new Map(), ({ line }) => ({
+    ...signsOf(line.polarity, { axis: 1 }),
+    // The lines state a voltage of a p-channel transistor as a positive number (asFileLines).
+    axis: undefined,
+  }));
+  const volts = (wire: string): Poly => (wire === REF ? new Map() : atomPoly(nodeId(wire)));
+  const across = (a: string, b: string): Poly => add(volts(a), volts(b), -1);
+  const said = rankOf(statements.map(({ a, b, form }) => add(across(a, b), linearForm(form), -1)));
+  const nodes = [...new Set(statements.flatMap(({ a, b }) => [a, b]))].filter(
+    (node) => !node.includes(PROVIDE_SEP) && !isZero(node),
+  );
+  const pairs = [
+    ...nodes.map((node) => [node, REF]),
+    ...statements
+      .map(({ a, b }) => [a, b])
+      .filter(([a, b]) => a !== b && nodes.includes(a) && nodes.includes(b)),
+    ...nodes.flatMap((a, i) => nodes.slice(i + 1).map((b) => [a, b])),
+  ];
+  const by = new Map<string, string>();
+  for (const [a, b] of pairs)
+    for (const [x, y] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const form = canon(reducedBy(across(x, y), said));
+      if (!by.has(form)) by.set(form, difference(x, y));
+    }
+  return new Map(
+    names.flatMap((name) => {
+      const is = by.get(canon(reducedBy(atomPoly(name), said)));
+      return is === undefined ? [] : [[name, is]];
+    }),
+  );
 }
 
 /**
@@ -75,28 +93,6 @@ export function heldBySource(tree: SheetTree, typed: readonly string[]): Set<str
 /** How many parts bring direct current to a node or take it from there. A node of gates has none. */
 export const currentCount = (tree: SheetTree, node: string): number =>
   currentsAt(flatCircuit(tree.levels.values())).get(node)?.length ?? 0;
-
-/**
- * The pairs among `nodes` that are the same node of two equal halves, such as the two outputs of a fully
- * differential amplifier. The same parts are at both: the transistors there have a placement on each.
- */
-export function equalHalves(tree: SheetTree, nodes: readonly string[]): [string, string][] {
-  const currents = currentsAt(flatCircuit(tree.levels.values()));
-  const partOf = (c: NodeCurrent): string =>
-    'device' in c
-      ? `${c.device.at.path} ${c.end}`
-      : `${c.element.element.kind} ${c.element.element.value} ${c.into}`;
-  const partsAt = (node: string): string => (currents.get(node) ?? []).map(partOf).sort().join();
-  const isOnTransistor = (node: string): boolean =>
-    !!currents.get(node)?.some((c) => 'device' in c);
-  const pairs: [string, string][] = [];
-  for (const node of nodes.filter(isOnTransistor)) {
-    if (pairs.some((pair) => pair.includes(node))) continue;
-    const others = nodes.filter((x) => x !== node && partsAt(x) === partsAt(node));
-    if (others.length === 1) pairs.push([node, others[0]]);
-  }
-  return pairs;
-}
 
 /**
  * The port that a feedback loop outside the sheet drives, for each node that a loop keeps at its voltage.
