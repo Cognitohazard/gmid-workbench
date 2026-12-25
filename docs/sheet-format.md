@@ -1235,6 +1235,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `no-solution` | no solution (proved) | search | The search covered the whole physical range of a node voltage, and the engine showed that no part of it holds a solution. |
 | `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
 | `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
+| `no-point` | no solution found | search | In a circuit with fixed sizes, no values of several node voltages together satisfy Kirchhoff's current law. The error of the tables was not compared, so this is no proof. See [Node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes). |
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
@@ -2760,8 +2761,9 @@ searched, where the range came from (`wiring` or `author`, above), what the sear
 (`no-crossing` — no sign change and neither end within tolerance; `step`; `undetermined` — the
 relation does not single the parameter out) and whether both ends read the design, or
 `{ kind: "not-settled", unknowns, why }`, where `why` is `budget`, `probes`, `unevaluable`,
-`member` (one member of a set failed where the others stood), `sweeps`, `verification` or
-`malformed` (the declarations cannot be solved as written). A `hold` that does not hold where the
+`member` (one member of a set failed where the others stood), `sweeps`, `no-point` (no values of the set
+together satisfy Kirchhoff's current law), `verification` or `malformed` (the declarations cannot be solved as
+written). A `hold` that does not hold where the
 design is sized — it does not evaluate, or a current balance does not read zero — is
 `{ kind: "declaration-false", param }`: no search failed, the declaration is false there. Each
 failure carries its `message`, the same words as the error. `solve` is absent on a run with nothing
@@ -2783,7 +2785,7 @@ withholds what it reads from the block, as following from the block.
 Which parameters a failure names, by outcome: `no-solution` — the parameter searched;
 `not-settled` with `malformed` — the parameters whose declaration cannot be solved as written, or
 whose author's range lies outside the wiring's; any other `not-settled` — the parameters it names
-(the whole set for `member` and `sweeps`, only those read out of tolerance for `verification`).
+(the whole set for `member`, `sweeps` and `no-point`, only those read out of tolerance for `verification`).
 `declaration-false` names none: no search failed, and every value was found; a `hold` that reads a
 parameter not found records no imposed value.
 
@@ -3027,8 +3029,12 @@ In format version 3, the engine finds node voltages together where each transist
 width and length. This is the case at a second condition, at an end of an operating range, and with typed
 widths. An example is the 5T OTA at a slow corner, where V(tail) and V(mir) are not known yet.
 
-Each of these voltages starts with the full range between the lowest and the highest voltage of the sources. The
-engine then removes each part of a range in which Kirchhoff's current law cannot hold:
+Each of these voltages starts with the full range between the lowest and the highest voltage of the sources. A
+node that only gates connect to can lie beyond the sources, because no current keeps it between them. An example
+is the input of an OTA that a feedback loop moves. Its range is wider at both ends, by the largest voltage in
+the tables.
+
+The engine then removes each part of a range in which Kirchhoff's current law cannot hold:
 
 1. It takes a part of one range, for example the upper half of V(tail).
 2. It reads the smallest and the largest current of each transistor over this part and over the present ranges of
@@ -3056,8 +3062,15 @@ An ideal current source can take a node beyond all the sources. So if no operati
 the lowest and the highest source, the engine looks again. Each range is then wider at both ends, by the largest
 voltage in the tables, and each transistor has to stay inside its table. If exactly one operating point is left,
 the sheet has its numbers, and the check of the current source fails. An operating point does not count if it
-takes a voltage to find beyond the range that the nodes around it permit. The search of that voltage then gives
-the answer.
+takes a voltage to find beyond the range that the nodes around it permit. A single voltage then keeps its search,
+which gives the answer. Where several voltages have only this operating point, the reason names the voltage that
+lies beyond its range, and gives its value there.
+
+If the engine removes every part of the ranges, the circuit has no operating point on these tables. The engine
+then takes each group of voltages that depend on one another by itself. A group that has an operating point keeps
+it. Where several voltages have none together, all of them fail with the cause `no-point`, and the engine does
+not search for them. A single voltage without a solution keeps its search, which can prove that there is none.
+The verdict is undetermined, because the error of the tables is not compared here.
 
 In all other cases, the engine searches for the voltages one after another, as the sections before this one
 describe. It does this too for a voltage that waits for a different searched value, for example for a current.

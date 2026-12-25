@@ -2481,11 +2481,19 @@ export interface OtherValue {
  *  - `member`: one member of a set of params that depend on each other failed with the others
  *    where they stood, which says nothing about the set;
  *  - `sweeps`: such a set was still moving after the fixed number of sweeps;
+ *  - `no-point`: in a circuit with fixed sizes, no values of the set satisfy Kirchhoff's current law;
  *  - `verification`: read from the final evaluation, a relation was outside its tolerance;
  *  - `malformed`: the declarations cannot be solved as written (see constraintProblem).
  */
 export type NotSettledWhy =
-  'budget' | 'probes' | 'unevaluable' | 'member' | 'sweeps' | 'verification' | 'malformed';
+  | 'budget'
+  | 'probes'
+  | 'unevaluable'
+  | 'member'
+  | 'sweeps'
+  | 'no-point'
+  | 'verification'
+  | 'malformed';
 
 const isSolveFailure = (o: SolveOutcome | undefined): o is SolveFailure =>
   o !== undefined && o.kind !== 'settled';

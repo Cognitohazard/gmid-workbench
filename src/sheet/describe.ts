@@ -64,6 +64,7 @@ import type {
   CauseName,
   DesignVerdict,
   DidNotSettleData,
+  NoPointData,
   FailsData,
   SizedVerdict,
   Item,
@@ -332,6 +333,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'no-solution': 'no solution (proved)',
   'no-crossing': 'no solution found (not proved)',
   'none-in-range': 'no solution in the stated range',
+  'no-point': 'no solution found',
   'did-not-settle': 'did not settle',
   limit: 'did not settle',
   'statement-false': 'statement is false',
@@ -1667,6 +1669,40 @@ const declareWords = (name: string): string =>
 
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** That no operating point was found, for the line that starts with the word of the verdict. Undefined where the
+ *  verdict rests on something else too. */
+export function noPointLine(v: Verdict<string>): Line | undefined {
+  const causes = v.failed.map(({ cause }) => cause);
+  const point = causes.find((c) => c.kind === 'no-point');
+  if (!point || !v.failed.every((f) => f.kind === 'search' && f.cause.kind !== 'outside-range'))
+    return undefined;
+  const { held = [] } = point.data;
+  const [one] = held;
+  if (held.length !== 1 || !one.by) return t`no operating point found`;
+  const [by, name] = [one.by, one.name].map((unknown) => unknownName({ path: one.path, unknown }));
+  return t`no ${by} found for ${name} = ${quantityText(one.value, 'V')}`;
+}
+
+/** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
+ *  than the names of all of them. */
+function noPointText({ members, range, held = [], othersFound }: NoPointData): Line[] {
+  const names = members.slice(0, 3).map(unknownName);
+  if (members.length > 3) names.push(t`${String(members.length - 3)} more`);
+  const values = held.map(
+    ({ path, name, value }) =>
+      t`${unknownName({ path, unknown: name })} at ${quantityText(value, 'V')}`,
+  );
+  const [low, high] = range.map((v) => quantityText(v, 'V'));
+  return [
+    held.length
+      ? t`KCL has no solution with ${andLines(values)}.`
+      : t`KCL has no solution for ${andLines(names)} together.`,
+    t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
+    ...(othersFound ? [t`The other nodes have their voltages.`] : []),
+    t`The error of the tables may still allow a solution. The tool does not check this yet.`,
+  ];
+}
 
 function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
   const names = andLines(d.members.map(unknownName));
@@ -3713,6 +3749,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
     case 'no-crossing':
     case 'none-in-range':
       return noSolutionText(c, ref);
+    case 'no-point':
+      return noPointText(c.data);
     case 'did-not-settle':
       return didNotSettleText(c.data, ref);
     case 'limit':
@@ -3759,6 +3797,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     }
     case 'statement-false':
     case 'not-supported':
+    case 'no-point':
       return undefined;
     // The designer chooses between the range and the statement that gives the value.
     case 'outside-range': {
@@ -4204,6 +4243,8 @@ export function withheldClause(r: WithheldOn): Line {
       return t`the engine found no solution for ${n}`;
     case 'none-in-range':
       return t`${n} has no solution in its search range`;
+    case 'no-point':
+      return t`the tool found no solution for ${n}`;
     case 'did-not-settle':
       return t`${n} did not settle`;
     case 'limit':

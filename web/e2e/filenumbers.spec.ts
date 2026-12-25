@@ -305,6 +305,31 @@ test('a search without a result names the voltage that has no value', async ({ p
   await expect(row('node.tail')).toBeInViewport();
 });
 
+test('a circuit without an operating point says so, and names its voltages', async ({ page }) => {
+  // Two small transistors in series cannot carry 1 mA at any voltage.
+  const [M1, M2] = OTA.transistors.map((t) => ({ ...t, L: 5e-7, W: 1e-6, gm_id: undefined }));
+  const stack = {
+    ...{ formatVersion: 3, title: 'Two in series', params: [] },
+    ports: ['vdd', 'vin', 'vb', 'out'],
+    imposed: { vdd: 1.8, vin: 0.7, vb: 1.2 },
+    transistors: [
+      { ...M1, d: 'x', g: 'vin', s: 'gnd' },
+      { ...M2, d: 'out', g: 'vb', s: 'x' },
+    ],
+    elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-3 }],
+  };
+  const tables = [table(N), table(N, slow), table(P), table(P, slow)];
+  const { line, panel, design } = await open(page, stack, tables);
+  await expect(line).toContainText('Undetermined at tt · no operating point found');
+  await panel.getByText('why', { exact: true }).first().click();
+  await expect(panel).toContainText('KCL has no solution for V(x) and V(out) together.');
+  await expect(panel).toContainText('The tool went through every value from 0 V to 1.8 V.');
+
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  const corner = design.locator('table').getByRole('row').nth(1);
+  await expect(corner).toContainText('no operating point found');
+});
+
 test('the corners of a range stand below the equations, with the voltages found there', async ({
   page,
 }) => {
