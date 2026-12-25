@@ -14,6 +14,8 @@ Draws the schematic of a SPICE or CDL netlist, and prints a report as JSON.
                      that no other circuit calls.
   --nmos <model>     This model is an n-channel transistor. You can repeat the option.
   --pmos <model>     This model is a p-channel transistor. You can repeat the option.
+  --sizes            Writes the size of each part under its name: W/L of a transistor in µm
+                     and its number of copies, or the value of a component.
   --no-symmetry      Matched transistors can stand off the axis of their amplifier, where
                      that makes the lines shorter.
   --no-gate-lines    No line runs through a transistor to join the gates of a row.
@@ -38,6 +40,7 @@ function askedBy(args: string[]): Asked | undefined {
       circuit: { type: 'string' },
       nmos: { type: 'string', multiple: true, default: [] },
       pmos: { type: 'string', multiple: true, default: [] },
+      sizes: { type: 'boolean', default: false },
       'no-symmetry': { type: 'boolean', default: false },
       'no-gate-lines': { type: 'boolean', default: false },
       help: { type: 'boolean' },
@@ -55,6 +58,7 @@ function askedBy(args: string[]): Asked | undefined {
       ...values.nmos.map((model) => [model, 'n'] as const),
       ...values.pmos.map((model) => [model, 'p'] as const),
     ]),
+    sizes: values.sizes,
     style: { symmetry: !values['no-symmetry'], gateLines: !values['no-gate-lines'] },
   };
 }

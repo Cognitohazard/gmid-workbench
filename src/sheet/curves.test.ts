@@ -9,7 +9,8 @@ import { namedResults, resolveSheetRefs, runSheet, sweepSheet, withParams } from
 import { gapGroups, lineText, stopClause } from './describe';
 import { noValueOn } from './items';
 import { loadLibrary, table, REFS } from './library.fixtures';
-import type { SheetDoc } from './types';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -18,32 +19,34 @@ const dev = generateDemoDevice({
 
 /** One device at a drain voltage `VD`, with an equation that reads the device (`gain`) and one
  *  that reads only params (`room`). */
-const device: SheetDoc = {
-  title: 'one device',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [
-    { name: 'VD', value: 0.6, unit: 'V', min: 0.2, max: 1.5, role: 'choice', class: 'independent' },
-    { name: 'gm_id', value: 12, min: 6, max: 18, role: 'choice' },
-    { name: 'VDD', value: 1.8, unit: 'V' },
-  ],
-  givens: { L: '0.5u', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: '0' },
-  equations: [
-    { name: 'gain', expr: 'gm/gds', unit: 'V/V' },
-    { name: 'room', expr: 'VDD - VD', unit: 'V' },
-  ],
-  checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'gain', op: '>=', rhs: '10' }],
-};
+const device = linesOfFile(
+  oneTransistor(
+    { L: 0.5e-6, gm_id: 'gm_id', id: 20e-6, vds: 'VD', vsb: 0 },
+    {
+      params: [
+        { name: 'VD', owner: 'choice', value: 0.6, unit: 'V', range: { min: 0.2, max: 1.5 } },
+        { name: 'gm_id', owner: 'choice', value: 12, range: { min: 6, max: 18 } },
+        { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' },
+      ],
+      equations: [
+        { name: 'gain', expr: 'M1.gm/M1.gds', unit: 'V/V' },
+        { name: 'room', expr: 'VDD - VD', unit: 'V' },
+      ],
+      checks: [{ id: 'gain-spec', kind: 'critical', lhs: 'gain', op: '>=', rhs: 10 }],
+    },
+  ),
+);
 
 describe('a one-parameter sweep', () => {
   const sw = sweepSheet(device, 'VD', dev, 14);
 
   it('keeps every equation of the sheet, in order, with its unit, one value per sample', () => {
-    expect(sw.values.map((c) => [c.name, c.unit])).toEqual([
+    expect(sw.values.slice(0, 2).map((c) => [c.name, c.unit])).toEqual([
       ['gain', 'V/V'],
       ['room', 'V'],
     ]);
+    // Then come the values of the transistor.
+    expect(sw.values.slice(2).every((c) => c.name.startsWith('M1__'))).toBe(true);
     for (const c of sw.values) expect(c.y).toHaveLength(sw.x.length);
   });
 
@@ -73,7 +76,7 @@ describe('a one-parameter sweep', () => {
 describe('a map of two choices', () => {
   it('keeps a result that the problem does not touch at a design beyond the table, and no other', () => {
     const map = choiceMap(['gm_id', 'VD'], device, dev);
-    expect(map.results.map((r) => [r.name, r.unit])).toEqual([
+    expect(map.results.slice(0, 2).map((r) => [r.name, r.unit])).toEqual([
       ['gain', 'V/V'],
       ['room', 'V'],
     ]);
@@ -186,7 +189,7 @@ describe('a corner sweep names why a sample has no design', () => {
   });
   const [both] = groupDevices([at('tt'), at('ss')]);
   const ss = { corner: 'ss', temp: 27 };
-  const sweep = (doc: SheetDoc) =>
+  const sweep = (doc: LinedSheet) =>
     sweepAtCondition(doc, 'VD', both, ss, () => undefined, undefined, {
       base: { corner: 'tt', temp: 27 },
       points: 14,
@@ -202,15 +205,13 @@ describe('a corner sweep names why a sample has no design', () => {
     expect(past.length).toBeGreaterThan(0);
     for (const i of past) {
       expect(sw.stops[i]?.unsized).toBe(true);
-      expect(lineText(stopClause(sw.stops[i]!)!)).toBe(
-        'the device of this sheet is outside its table',
-      );
+      expect(lineText(stopClause(sw.stops[i]!)!)).toBe('transistor M1 is outside its table');
     }
     expect(sw.stops.slice(0, past[0]).every((s) => s === null)).toBe(true);
   });
 
   it('where validation refuses the sheet, as a sweep at the base condition does', () => {
-    const doc: SheetDoc = { ...device, checks: [...device.checks, ...device.checks] };
+    const doc = { ...device, checks: [...device.checks, ...device.checks] };
     const plain = sweepSheet(doc, 'VD', dev, 14);
     const sw = sweep(doc);
     sw.stops.forEach((s, i) => {
@@ -221,56 +222,38 @@ describe('a corner sweep names why a sample has no design', () => {
 });
 
 describe('what leaves a value of a block inside a block without a number', () => {
-  const givens = (id: string) => ({ L: '0.5u', id, gm_id: '10', vds: '0.5' });
-  const part = (over: Partial<SheetDoc>): SheetDoc => ({
-    title: 'part',
-    polarity: 'n',
-    formatVersion: 2,
-    nodes: 'none',
-    params: [],
-    equations: [],
-    checks: [],
-    ...over,
+  const states = (id: string) => ({ L: 0.5e-6, id, gm_id: 10, vds: 0.5 });
+  const inner = oneTransistor(states('1e-5*q/q'), {
+    params: [{ name: 'q', owner: 'spec', value: 1 }],
+    provides: ['M1.gm'],
+  });
+  const outer = oneTransistor(states('1e-5*w/w'), {
+    params: [
+      { name: 'w', owner: 'spec', value: 1 },
+      { name: 'x', owner: 'spec', value: 1 },
+    ],
+    provides: ['in.M1.gm', 'M1.gm'],
+    blocks: [{ name: 'in', ref: 'inner', params: { q: 'x' } }],
+    sheets: [{ name: 'inner', sheet: inner }],
   });
   /** `a` holds a transistor and the block `in`; a zero for either leaves its drain current without
    *  a number. */
-  const nested = (outer: number, inner: number): SheetDoc =>
-    part({
-      blocks: [
-        {
-          name: 'a',
-          params: { w: String(outer), x: String(inner) },
-          doc: part({
-            params: [
-              { name: 'w', value: 1 },
-              { name: 'x', value: 1 },
-            ],
-            givens: givens('10u*w/w'),
-            provides: ['in__gm', 'gm'],
-            blocks: [
-              {
-                name: 'in',
-                params: { q: 'x' },
-                doc: part({
-                  params: [{ name: 'q', value: 1 }],
-                  givens: givens('10u*q/q'),
-                  provides: ['gm'],
-                }),
-              },
-            ],
-          }),
-        },
-      ],
+  const nested = (w: number, x: number): LinedSheet =>
+    linesOfFile({
+      formatVersion: 3,
+      title: 'nested',
+      blocks: [{ name: 'a', ref: 'outer', params: { w, x } }],
+      sheets: [{ name: 'outer', sheet: outer }],
     });
-  const on = (doc: SheetDoc, name: string) => {
+  const on = (doc: LinedSheet, name: string) => {
     const res = runSheet(doc, dev);
     const why = noValueOn(res.items ?? [], name);
     return why && [...why.path, why.kind].join('.');
   };
 
   it('is the transistor of the inner block, not the one around it', () => {
-    expect(on(nested(1, 0), 'a__in__gm')).toBe('a.in.device');
-    expect(on(nested(0, 0), 'a__in__gm')).toBe('a.in.device');
-    expect(on(nested(0, 1), 'a__gm')).toBe('a.device');
+    expect(on(nested(1, 0), 'a__in__M1__gm')).toBe('a.in.M1.device');
+    expect(on(nested(0, 0), 'a__in__M1__gm')).toBe('a.in.M1.device');
+    expect(on(nested(0, 1), 'a__M1__gm')).toBe('a.M1.device');
   });
 });

@@ -2,6 +2,7 @@ import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
 import { runSheet, withParams, type SheetDoc } from '../sheet';
+import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
@@ -581,17 +582,16 @@ group('why a point has no verdict that passes', () => {
   });
 
   it('counts a corner as undetermined where an equation reads a name that nothing defines', () => {
-    const doc: SheetDoc = {
-      title: 'one device',
-      nodes: 'none',
-      description: '',
-      polarity: 'n',
-      formatVersion: 2,
-      params: [{ name: 'V', value: 0.5, unit: 'V', class: 'independent' }],
-      givens: { L: '0.5u', id: '10u', gm_id: '10', vds: 'V' },
-      equations: [{ name: 'bw', expr: 'gm/nosuch' }],
-      checks: [{ id: 'gm-floor', kind: 'spec', lhs: 'gm', op: '>=', rhs: '1u' }],
-    };
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: '0.5u', id: '10u', gm_id: 10, vds: 'V' },
+        {
+          params: [{ name: 'V', owner: 'spec', value: 0.5, unit: 'V' }],
+          equations: [{ name: 'bw', expr: 'M1.gm/nosuch' }],
+          checks: [{ id: 'gm-floor', kind: 'critical', lhs: 'M1.gm', op: '>=', rhs: '1u' }],
+        },
+      ),
+    );
     const runs = runConditions(doc, device, [tt, ss], noDevices, undefined, tt);
     expect(runs.map((r) => r.points[0].verdict?.verdict)).toEqual(['undetermined', 'undetermined']);
     const agg = aggregateConditionRuns(runs);

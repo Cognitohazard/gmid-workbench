@@ -7,6 +7,10 @@
 // stored point. The change of a design evaluated on the shifted table estimates the error of its
 // results. It is an estimate and not a bound: the error can be larger.
 //
+// That says how smooth a curve is at the stored points. Along the length, a compact model can have a
+// kink at a stored length, and then its bend between two of them leaves no trace at either. So a proof
+// takes further shifts, which go as far as the curves on both sides of the interval allow.
+//
 // This file says which point is left out and which share of its miss counts. The curves are drawn,
 // and moved, in index.ts.
 
@@ -17,7 +21,14 @@ import { axisRead, locate, type AxisRead } from './axis';
  *  (`near`) or of the other end (`far`), or the straight line between the two ends in place of the
  *  curve (`straight`). Near and far count from zero, so a table stored with signs and the same table
  *  stored as magnitudes are shifted alike. */
-export type ShiftBy = 'near' | 'far' | 'straight';
+export type MarkShift = 'near' | 'far' | 'straight';
+
+/** What a proof takes besides. Along the length, the straight line through the two stored points below
+ *  the interval (`below`) or above it (`above`) goes on into it, or the curve keeps the value of the
+ *  stored point at its `lower` or its `upper` end. */
+export type ProofShift = 'below' | 'above' | 'lower' | 'upper';
+
+export type ShiftBy = MarkShift | ProofShift;
 
 /** One shift of a table: every curve along `axis`, moved in the same way. */
 export interface Shift {
@@ -78,8 +89,11 @@ export interface Between {
   /** The two stored points around it. */
   readonly points: readonly [number, number];
   /** The shifts that move the read there. */
-  readonly shifts: readonly ShiftBy[];
-  /** Why none does: the axis has only two points, or the coordinate is below the first step of vds. */
+  readonly shifts: readonly MarkShift[];
+  /** The further shifts that a proof takes. */
+  readonly forProof: readonly ProofShift[];
+  /** Why `shifts` is empty: the axis has only two points, or the coordinate is below the first step of
+   *  vds. */
   readonly without?: 'two-points' | 'first-step';
 }
 
@@ -93,9 +107,25 @@ export function betweenPoints(axis: Axis, x: number): Between | undefined {
   const { i, w } = locate(values, x);
   if (w < 1e-9 || w > 1 - 1e-9) return undefined;
   const points = [values[i], values[i + 1]] as const;
-  if (values.length === 2) return { points, shifts: [], without: 'two-points' };
-  if (atZeroVds(axis, i)) return { points, shifts: [], without: 'first-step' };
-  const shifts: ShiftBy[] = (['near', 'far'] as const).filter((by) => leftOut(axis, i, by));
-  if (!SMOOTH.has(name)) shifts.push('straight');
-  return shifts.length ? { points, shifts } : undefined;
+  if (values.length === 2) return { points, shifts: [], forProof: [], without: 'two-points' };
+  if (atZeroVds(axis, i)) return { points, shifts: [], forProof: [], without: 'first-step' };
+  const shifts: MarkShift[] = (['near', 'far'] as const).filter((by) => leftOut(axis, i, by));
+  if (SMOOTH.has(name)) return shifts.length ? { points, shifts, forProof: [] } : undefined;
+  const beside: ProofShift[] = [
+    ...(i > 0 ? (['below'] as const) : []),
+    ...(i + 2 < values.length ? (['above'] as const) : []),
+  ];
+  return { points, shifts: [...shifts, 'straight'], forProof: [...beside, 'lower', 'upper'] };
 }
+
+/** Each interval of `axis` that the coordinates from `a` to `b` go through, as betweenPoints reads it. */
+export function betweenAlong(axis: Axis, a: number, b: number): Between[] {
+  const at = a === b ? [a] : middlesOf(axis.values, Math.min(a, b), Math.max(a, b));
+  return at.flatMap((x) => betweenPoints(axis, x) ?? []);
+}
+
+/** The middle of each interval between stored points that holds a part of the range from `lo` to `hi`. */
+const middlesOf = (values: Float64Array, lo: number, hi: number): number[] =>
+  Array.from(values.subarray(1), (v, i) => [values[i], v] as const)
+    .filter(([from, to]) => from < hi && to > lo)
+    .map(([from, to]) => (from + to) / 2);

@@ -180,6 +180,11 @@ export type SpecName = (typeof SPEC_FIELDS)[number]['name'];
 type TargetField = Extract<(typeof SPEC_FIELDS)[number], { readonly critical: boolean }>;
 export type TargetName = TargetField['name'];
 
+/** The names of the fields that state where the circuit has to work, and not what it has to reach. */
+const CONDITIONS: ReadonlySet<string> = new Set(
+  SPEC_FIELDS.filter((f) => !('critical' in f)).map((f) => f.name),
+);
+
 /** Which targets are critical, as the designer marks them. One that is absent is as its field
  *  starts (SpecField.critical). */
 export type CriticalTargets = Partial<Record<TargetName, boolean>>;
@@ -706,7 +711,9 @@ export function requirementOf(
  * The targets of a sheet, those that `fields` give before the sheet's own. A target of the sheet's
  * own is a requirement whose right side reads only parameters that the sheet takes as given (role
  * `spec`), for example `linrange >= linrange_target`. A requirement with a fixed limit, such as a
- * loop gain that stays below 1, is a rule of the circuit and not a target.
+ * loop gain that stays below 1, is a rule of the circuit and not a target. One whose right side reads
+ * only conditions (SpecField.critical), such as `CM_in >= CM_lo`, is a limit: it says where the
+ * circuit has to work.
  */
 function targetsOf(
   doc: Sheet,
@@ -724,7 +731,7 @@ function targetsOf(
     if (!c || c.kind === 'physical' || c.op === '==' || typed.some((t) => t.check === c))
       return false;
     const reads = namesOf(c.rhs);
-    return reads.length > 0 && reads.every((n) => given.has(n));
+    return reads.every((n) => given.has(n)) && reads.some((n) => !CONDITIONS.has(n));
   });
   return [...typed, ...own.map((check) => ({ check }))];
 }

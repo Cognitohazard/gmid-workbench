@@ -385,6 +385,28 @@ describe('the sentences of a proof', () => {
         { kind: 'free-node', name: 'V_s', wire: 'out', side, source: { name: 'V0', kind: 'V' } },
         { kind: 'free-node', name: 'V_s', wire: 'out', side, part: 'Q1' },
       ]),
+      ...(
+        [
+          { error: 0.02 },
+          {},
+          { gap: { why: 'two-points', axis: 'vsb', table: 'nfet', devices: ['inr'] } },
+          { gap: { why: 'first-step', axis: 'vds', step: 0.05, devices: ['givens'] } },
+          { gap: { why: 'no-result', axis: 'l' } },
+        ] as const
+      ).flatMap((more): ProofReason[] => [
+        { kind: 'table-error', miss: 0.01, lengths: [], ...more },
+        {
+          kind: 'table-error',
+          miss: 0.01,
+          lengths: ['ld', 'ldr'].map((device) => ({
+            device,
+            axis: 'l',
+            at: 6e-7,
+            points: [5e-7, 1e-6],
+          })),
+          ...more,
+        },
+      ]),
       { kind: 'inner-range', name: 'k' },
       { kind: 'group', members: ['V_s', 'V_x', 'V_y'] },
       { kind: 'earlier', name: 'V_x' },

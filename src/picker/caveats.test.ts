@@ -3,8 +3,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, withoutColumns } from '../demo';
-import { EXAMPLES } from '../sheet/examples';
-import { runSheet, type SheetDoc } from '../sheet';
+import { runSheet } from '../sheet';
+import { wired } from '../sheet/file/circuits.fixtures';
+import { linesOfFile, m1Of, oneTransistor } from '../sheet/file/file.fixtures';
 import type { DeviceTable } from '../types';
 import { pickTopology, runCaveats } from './index';
 import { libraryEntries, REFS, table as nTable } from '../sheet/library.fixtures';
@@ -16,43 +17,54 @@ const lessDeclared: DeviceTable = {
   ...withoutColumns(declared, ['gamma', 'gmb']),
   meta: { ...declared.meta, temp: undefined, filled: ['temp'] },
 };
-const entry = { path: 'stages/single-nmos', doc: EXAMPLES[0] };
+/** One transistor on its nodes, with a noise figure. */
+const single = linesOfFile({
+  formatVersion: 3,
+  title: 'one transistor',
+  params: [{ name: 'I', owner: 'choice', value: 2e-5, unit: 'A', range: { min: 2e-6, max: 1e-4 } }],
+  ports: ['in', 'out'],
+  imposed: { in: 'find', out: 0.6 },
+  transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, id: 'I', gm_id: 12 }],
+  equations: [{ name: 'noise', expr: 'M1.vnth', unit: 'V/sqrt(Hz)' }],
+  checks: [{ id: 'gain', kind: 'critical', lhs: 'M1.gm_gds', op: '>=', rhs: 10 }],
+});
+const entry = { path: 'stages/single-nmos', doc: single };
 
 describe('runCaveats', () => {
   it('owes nothing on a run whose devices read every figure by its definition', () => {
-    expect(runCaveats(runSheet(EXAMPLES[0], declared))).toEqual({
+    expect(runCaveats(runSheet(single, declared))).toEqual({
       sentences: [],
       items: 0,
     });
   });
 
   it('names the devices whose noise falls back or rests on an assumed temperature', () => {
-    expect(runCaveats(runSheet(EXAMPLES[0], lessDeclared))).toEqual({
+    expect(runCaveats(runSheet(single, lessDeclared))).toEqual({
       sentences: [
-        "noise: measured · no gmb column: gamma, svth_m, vnth_m · at 27\u00a0°C (assumed) — this sheet's own device",
+        'noise: measured · no gmb column: gamma, svth_m, vnth_m · at 27\u00a0°C (assumed) — "M1"',
       ],
       items: 1,
     });
   });
 
   it('names a body bias left at its default only where no netlist gives it', () => {
-    // The example with its body bias not stated, on a table that sweeps it. Its nodes give the voltage
-    // between source and body. Without them, the sizing takes the default, which is an assumption.
-    const { vsb: _vsb, ...givens } = EXAMPLES[0].givens!;
-    const doc: SheetDoc = { ...EXAMPLES[0], givens };
+    // On nodes, the voltage between source and body follows from them. Without nodes, the sizing takes
+    // the default, which is an assumption.
     const table = generateDemoDevice({
       vds: { min: 0, max: 1.2, step: 0.05 },
       vsb: { min: 0, max: 0.9, step: 0.3 },
     });
-    const wired = runSheet(doc, table);
-    expect(wired.sizing?.ok).toBe(true);
-    expect(wired.sizing?.assumed).toBeUndefined();
-    expect(runCaveats(wired)).toEqual({ sentences: [], items: 0 });
-    const { nodes: _nodes, levels: _levels, elements: _elements, ports: _ports, ...rest } = doc;
-    const bare = runSheet({ ...rest, nodes: 'none' }, table);
-    expect(bare.sizing?.assumed).toEqual(['vsb']);
+    const onNodes = runSheet(single, table);
+    expect(m1Of(onNodes).sizing?.ok).toBe(true);
+    expect(m1Of(onNodes).sizing?.assumed).toBeUndefined();
+    expect(runCaveats(onNodes)).toEqual({ sentences: [], items: 0 });
+    const bare = runSheet(
+      linesOfFile(oneTransistor({ L: 5e-7, id: 2e-5, gm_id: 12, vds: 0.6 })),
+      table,
+    );
+    expect(m1Of(bare).sizing?.assumed).toEqual(['vsb']);
     expect(runCaveats(bare)).toEqual({
-      sentences: ["vsb left at its default: this sheet's own device"],
+      sentences: ['vsb left at its default: "M1"'],
       items: 1,
     });
   });
@@ -65,7 +77,7 @@ describe('pickTopology carries the run’s caveats', () => {
     expect(plain.caveatItems).toBeUndefined();
     const c = pickTopology({}, entry, lessDeclared, undefined, { evalBudget: 4 });
     expect(c.verdict).toBe(plain.verdict);
-    const expected = runCaveats(runSheet(EXAMPLES[0], lessDeclared));
+    const expected = runCaveats(runSheet(single, lessDeclared));
     expect(c.caveats).toEqual(expected.sentences);
     expect(c.caveatItems).toBe(expected.items);
   });
@@ -98,7 +110,7 @@ describe('a design sized on a table of the other polarity says so', () => {
   });
 
   it('owes nothing on a sheet whose blocks are all of the table’s polarity', () => {
-    const c = runCaveats(runSheet(EXAMPLES[0], declared));
+    const c = runCaveats(runSheet(single, declared));
     expect(c.sentences.some((s) => s.includes('polarity'))).toBe(false);
   });
 });

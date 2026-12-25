@@ -9,9 +9,10 @@ import type { DeviceTable } from '../types';
 import { balanceChanges, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import { flatCircuit, type FlatCircuit } from './flat';
-import { REFS, loadLibrary, notACircuit, sheet, table } from './library.fixtures';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { atomPoly, factorsOf, normalizeSrc, type Poly } from './linear';
-import { linesOf } from './lines';
+import { linesOf, type LinedSheet } from './lines';
 import { atMostOnePoint, type OnePoint, type SizedCircuit } from './onepoint';
 import { resolveSheetRefs } from './resolve';
 import { treeOf } from './structure';
@@ -39,8 +40,9 @@ const sized = (
 
 const reasonOf = (r: OnePoint) => (r.shown ? 'shown' : r.reason);
 
+const flatLines = (lines: LinedSheet): FlatCircuit => flatCircuit(treeOf(lines).levels.values());
 const flatSheet = (doc: SheetDoc): FlatCircuit =>
-  flatCircuit(treeOf(linesOf(resolveSheetRefs(doc, REFS).doc)).levels.values());
+  flatLines(linesOf(resolveSheetRefs(doc, REFS).doc));
 
 /** For each library circuit, the nodes that a source holds, and what is stated about the voltages of
  *  other nodes, as expressions that are zero. A stage on its own needs a source on its gate. */
@@ -144,15 +146,8 @@ describe('the library circuits', () => {
   it('are each driven here, and a sheet that is not a circuit has no netlist', () => {
     const paths = loadLibrary().map(({ file }) => file.replace(/\.json$/, ''));
     expect(paths.filter((p) => !DRIVEN[p])).toEqual([]);
-    const alone = notACircuit({
-      title: 'one device in no circuit',
-      polarity: 'n',
-      params: [],
-      givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: '0.6' },
-      equations: [],
-      checks: [],
-    });
-    expect(reasonOf(atMostOnePoint(sized(flatSheet(alone), ['vdd'])))).toEqual({
+    const alone = linesOfFile(oneTransistor({ L: 5e-7, id: 1e-5, gm_id: 12, vds: 0.6 }));
+    expect(reasonOf(atMostOnePoint(sized(flatLines(alone), ['vdd'])))).toEqual({
       kind: 'no-netlist',
       devices: [],
     });

@@ -5,27 +5,29 @@
 import { describe, expect, it } from 'vitest';
 import { table } from './library.fixtures';
 import { bindingCheck, limitingCheck, runSheet, tightestRequirement } from './index';
-import type { SheetDoc } from './types';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
 
-/** A device whose gain check passes, beside a check with an operator the engine does not know: its
- *  sides give numbers and a negative margin, but the engine does not read it. */
-const doc = {
-  title: 'Gain beside a check that is not read',
-  formatVersion: 2,
-  nodes: 'none',
-  polarity: 'n',
-  params: [
-    { name: 'L', value: 5e-7, min: 1.8e-7, max: 2e-6 },
-    { name: 'gm_id', value: 12, min: 6, max: 18 },
-  ],
-  // No region requirement, so the two checks below are all there is to read.
-  givens: { L: 'L', gm_id: 'gm_id', id: '2e-5', vds: '0.5', region: 'none' },
-  equations: [{ name: 'A', expr: 'gm_gds' }],
-  checks: [
-    { id: 'odd', kind: 'spec', lhs: 'A', op: '=>', rhs: '1000' },
-    { id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: '10' },
-  ],
-} as unknown as SheetDoc;
+const known = linesOfFile(
+  oneTransistor(
+    // No region requirement, so the two checks below are all there is to read.
+    { L: 5e-7, gm_id: 12, id: 2e-5, vds: 0.5, region: 'none' },
+    {
+      equations: [{ name: 'A', expr: 'M1.gm_gds' }],
+      checks: [
+        { id: 'odd', kind: 'critical', lhs: 'A', op: '>=', rhs: 1000 },
+        { id: 'gain', kind: 'critical', lhs: 'A', op: '>=', rhs: 10 },
+      ],
+    },
+  ),
+);
+/** A transistor whose gain check passes, beside a check with an operator the engine does not know: its
+ *  sides give numbers and a negative margin, but the engine does not read it. The reader of a file
+ *  refuses such a check, and a program can still give it to the calculation. */
+const doc: LinedSheet = {
+  ...known,
+  checks: known.checks.map((c) => (c.id === 'odd' ? { ...c, op: '=>' as never } : c)),
+};
 
 describe('a check whose margin may not be read', () => {
   const res = runSheet(doc, table);

@@ -29,22 +29,23 @@ const VALUE = ' data-value=""';
 
 type Anchor = 'start' | 'middle' | 'end';
 /** A text whose letters stand around the height `y`. The name of a part is bold, and a small text is
- *  grey. A value is a small text that is empty here. It has a line of its own, or stands after the name
- *  where that `hasValue`. */
+ *  grey. A value is a small text that a page can fill. It has a line of its own, or stands after the name
+ *  as `value`. */
 function text(
   x: number,
   y: number,
   s: string,
   anchor: Anchor,
   as?: keyof typeof LOOK | 'value',
-  hasValue = false,
+  value?: string,
 ): string {
   const size = as === 'small' || as === 'value' ? SMALL : TEXT;
   const at = `x="${round(x)}" y="${round(y + size * 0.35)}"`;
   const look = as === 'value' ? LOOK.small + VALUE : as ? LOOK[as] : '';
-  const after = hasValue
-    ? `<tspan dx="${SPACE}" font-size="${SMALL}" font-weight="400"${LOOK.small}${VALUE}></tspan>`
-    : '';
+  const after =
+    value !== undefined
+      ? `<tspan dx="${SPACE}" font-size="${SMALL}" font-weight="400"${LOOK.small}${VALUE}>${escaped(value)}</tspan>`
+      : '';
   return `<text ${at} font-size="${size}" text-anchor="${anchor}" ${FILLED}${look}>${escaped(s)}${after}</text>`;
 }
 const round = (x: number): number => Math.round(x * 100) / 100;
@@ -91,7 +92,10 @@ function partOf(p: PlacedPart): string {
   out += '</g>';
   if (isTied(part))
     out += `<path d="M${x + side} ${y}H${x}V${y + (part.body === part.lower ? 1 : -1)}"/>`;
-  if (turned) return group(out + text(x, y - 2, name, 'middle', 'name', !!part.room));
+  if (turned)
+    return group(
+      out + text(x, y - 2, name, 'middle', 'name', part.room ? (part.value ?? '') : undefined),
+    );
   const [at, anchor] =
     part.gate === undefined
       ? ([x + 1.7, 'start'] as const)
@@ -139,7 +143,7 @@ export function svgOf(d: Drawing, { step = 10, page = false }: PictureOptions = 
     const x1 = anchor === 'start' ? x : x - longOf(node, room);
     const x2 = x1 + longOf(node, room);
     const around = area({ x1: x1 - 0.4, x2: x2 + 0.4, y1: y - 0.8, y2: y + 0.8 });
-    const name = text(x, y, node, anchor, undefined, room > 0);
+    const name = text(x, y, node, anchor, undefined, room ? '' : undefined);
     return `<g data-node="${escaped(node)}">${around}${name}</g>`;
   };
   const roomOf = (node: string): number | undefined => d.rooms?.[node];

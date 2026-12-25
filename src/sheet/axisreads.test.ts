@@ -3,6 +3,7 @@ import { generateDemoDevice } from '../demo';
 import { axisSpan, onSpan, typedAxisReads } from './axisreads';
 import { readSheet } from './file';
 import { sheet, REFS } from './library.fixtures';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { resolveSheetRefs } from './resolve';
 import type { SheetDoc } from './types';
@@ -63,7 +64,25 @@ describe('typedAxisReads', () => {
     ]);
   });
 
-  it('reads the sheet’s own givens, and skips a solved param and an expression', () => {
+  it('reads what a transistor without nodes states, and skips an expression', () => {
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: 'Lx', gm_id: 12, id: '10u', vds: ' VD ', vsb: '0*VD' },
+        {
+          params: [
+            { name: 'Lx', owner: 'choice', value: 5e-7, unit: 'm' },
+            { name: 'VD', owner: 'spec', value: 0.6, unit: 'V' },
+          ],
+        },
+      ),
+    );
+    expect(typedAxisReads(doc)).toEqual([
+      { param: 'Lx', path: ['M1'], axis: 'l' },
+      { param: 'VD', path: ['M1'], axis: 'vds' },
+    ]);
+  });
+
+  it('reads the sheet’s own givens, and skips a solved param', () => {
     const doc: SheetDoc = {
       title: 'one device',
       params: [

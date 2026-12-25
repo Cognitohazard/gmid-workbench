@@ -1,0 +1,305 @@
+// A proof that no design exists needs a margin for the error of the tables. These cases use tables with a
+// known threshold voltage at each length, so what a read between two lengths can be off by follows from the
+// thresholds alone.
+
+import { describe, expect, it } from 'vitest';
+import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { sizeDevice } from '../device';
+import { makeGrid } from '../grid';
+import { sliceGrid } from '../read';
+import type { DeviceTable } from '../types';
+import { UNIT_SPACE } from '../units';
+import { fixOf, lineText, standardProblems, textOf } from './describe';
+import { evaluateLines } from './eval';
+import { ota, wired } from './file/circuits.fixtures';
+import { readSheet, type FileSheet } from './file';
+import { follower } from './followers.fixtures';
+import { evaluateSheet, runSheet, withParams } from './index';
+import { heldDocument } from './lines.fixtures';
+import { REFS, sheet, shortTable } from './library.fixtures';
+import { withinTableError } from './proofmargin';
+import type { Cause } from './states';
+import { shiftsOfProof, type DeviceSpan, type TableShift } from './tableshift';
+import type { SheetDoc, SheetResult } from './types';
+
+const VDS = { min: 0, max: 1.5, step: 0.1 };
+const VSB = { min: 0, max: 0.9, step: 0.1 };
+
+/** A device whose lengths differ in nothing but the threshold voltage: `raised` [V] at each length [m], in
+ *  steps of 10 mV. */
+function thresholds(raised: readonly (readonly [number, number])[]): DeviceTable {
+  const wide = generateDemoDevice({
+    lengths: [5e-7],
+    vds: VDS,
+    vsb: VSB,
+    vgs: { min: -0.3, max: 1.5, step: 0.01 },
+  });
+  const [, vds, vsb, vgs] = wide.grid.axes;
+  // The table keeps gate voltages from 0 V to 1.2 V.
+  const kept = 121;
+  const first = 30;
+  const rows = vds.values.length * vsb.values.length;
+  const quantities = new Map(
+    [...wide.grid.quantities].flatMap(([name, column]) => {
+      if (wide.grid.axes.some((a) => a.name === name)) return [];
+      const out = new Float64Array(raised.length * rows * kept);
+      raised.forEach(([, by], l) => {
+        for (let r = 0; r < rows; r++) {
+          const from = r * vgs.values.length + first - Math.round(by / 0.01);
+          out.set(column.subarray(from, from + kept), (l * rows + r) * kept);
+        }
+      });
+      return [[name, out] as const];
+    }),
+  );
+  const axes = [
+    { name: 'l', values: Float64Array.from(raised, ([l]) => l) },
+    vds,
+    vsb,
+    { name: 'vgs', values: Float64Array.from({ length: kept }, (_, i) => i * 0.01) },
+  ];
+  return { ...wide, grid: makeGrid(axes, quantities) };
+}
+
+const LENGTHS = [1.8e-7, 5e-7, 1e-6, 2e-6] as const;
+const flat = thresholds(LENGTHS.map((l) => [l, 0]));
+/** The threshold falls by 100 mV up to 0.5 µm and stays there: a kink at a stored length. */
+const kinked = thresholds(LENGTHS.map((l, i) => [l, i ? 0 : 0.1]));
+
+/** The gate-source voltage of the follower with its source at 0 V, where it needs the lowest gate. */
+const NEEDED = sizeDevice({
+  table: { ...flat, grid: sliceGrid(flat.grid, { vds: 0.9, vsb: 0 }) },
+  L: 5e-7,
+  W: 1e-5,
+  id: 2e-5,
+}).vgs;
+
+/** The follower in the earlier format and as a file, with its gate at `gate` and a length of `L`. */
+const earlier = (gate: number, L: number, t: DeviceTable): SheetResult =>
+  runSheet(withParams(follower(gate), { L_m: L }), t);
+const asFile = (gate: number, L: number, t: DeviceTable): SheetResult => {
+  const file = {
+    formatVersion: 3,
+    title: 'Follower',
+    params: [],
+    ports: ['vdd', 'in', 'vb'],
+    imposed: { vdd: 0.9, in: gate, vb: 0.7 },
+    transistors: [
+      { ...wired('M1', 'n', 'vdd in out gnd'), L, W: 1e-5 },
+      { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7, id: 2e-5 },
+    ],
+    equations: [],
+    checks: [],
+  } as unknown as FileSheet;
+  return evaluateLines(readSheet(file).lines!, t, undefined, { rangePoint: 'none' });
+};
+const FORMATS = [
+  ['a sheet of the earlier format', earlier],
+  ['a sheet file', asFile],
+] as const;
+
+/** Why the search of the source voltage found nothing. */
+function causeOf(r: SheetResult): Cause {
+  const item = r.items?.find((i) => i.kind === 'search' && i.status === 'failed');
+  if (item?.status !== 'failed') throw new Error('no failed search');
+  return item.cause;
+}
+const openedBy = (c: Cause): unknown =>
+  c.kind === 'no-crossing' && c.data.direction?.shown === false && c.data.direction.reason;
+
+describe.each(FORMATS)('a length between two stored ones, on %s', (_, run) => {
+  it('is infeasible where the gate misses by more than the curves beside it allow', () => {
+    // From 0.18 µm to 0.5 µm the threshold falls by 100 mV. The same slope puts it another 62.5 mV
+    // lower at 0.7 µm.
+    expect(run(NEEDED - 0.075, 7e-7, kinked).verdict?.verdict).toBe('infeasible');
+    const near = run(NEEDED - 0.05, 7e-7, kinked);
+    expect(near.verdict?.verdict).toBe('undetermined');
+    expect(openedBy(causeOf(near))).toMatchObject({
+      kind: 'table-error',
+      miss: expect.closeTo(0.05, 3) as number,
+    });
+  });
+
+  it('has a design there, where the table holds that length', () => {
+    const held = thresholds(
+      [...LENGTHS.map((l, i) => [l, i ? 0 : 0.1] as const), [7e-7, -0.06]].sort(
+        (a, b) => a[0] - b[0],
+      ) as [number, number][],
+    );
+    const r = run(NEEDED - 0.05, 7e-7, held);
+    expect(r.items?.filter((i) => i.kind === 'search' && i.status === 'failed')).toEqual([]);
+  });
+
+  it('is infeasible with a small miss where the lengths around it are alike', () => {
+    expect(run(NEEDED - 0.005, 7e-7, flat).verdict?.verdict).toBe('infeasible');
+  });
+
+  it('is infeasible with a small miss at a stored length', () => {
+    expect(run(NEEDED - 0.005, 5e-7, kinked).verdict?.verdict).toBe('infeasible');
+  });
+});
+
+it('a proof stays where the shift takes most of the range of a node away', () => {
+  // The mirror needs so much of 0.65 V that the tail node has little room. On the shifted tables it needs up
+  // to 100 mV more. The gates at 0.9 V miss by 336 mV.
+  const transistors = ota().transistors!.map((t) =>
+    t.name === 'M3' || t.name === 'M4' ? { ...t, L: 7e-7 } : t,
+  );
+  const file = ota({ transistors, imposed: { vdd: 0.65, inp: 0.9, inn: 0.9, vb: 'find' } });
+  const r = evaluateLines(readSheet(file).lines!, kinked, undefined, { rangePoint: 'none' });
+  expect(r.verdict?.verdict).toBe('infeasible');
+});
+
+describe('a corner check', () => {
+  it('has the same margin', () => {
+    // The hardware of a follower that has an operating point, asked with a lower gate.
+    const at = (gate: number): SheetDoc => withParams(follower(gate), { L_m: 7e-7 });
+    const base = evaluateSheet(at(0.6), kinked, undefined);
+    const point = (gate: number) =>
+      evaluateSheet(heldDocument(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
+        .designPoint?.verdict;
+    expect(point(NEEDED - 0.1)).toBe('no-operating-point');
+    expect(point(NEEDED - 0.04)).toBe('undetermined');
+  });
+});
+
+it('a proof keeps the region of a transistor that its relation does not read', () => {
+  // The tail node of the pair is at most 0.9 V, so the gates take at most 1.56 V. With the tail node below
+  // 50 mV, the pair needs drain-source voltages beyond the table. The tail transistor is out of saturation
+  // there, so no design has the node there.
+  const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+    CM_dc: 1.7,
+    gm_id_in: 18,
+    V_out_dc: 0.9,
+  });
+  const r = runSheet(doc, shortTable, undefined, REFS);
+  expect(r.verdict?.verdict).toBe('infeasible');
+  const item = r.items?.find((i) => i.kind === 'search' && i.name === 'V_tail');
+  expect(item?.status === 'failed' && item.cause).toMatchObject({
+    kind: 'no-solution',
+    data: { direction: { shown: true, outside: [{ device: 'tail' }] } },
+  });
+});
+
+describe('the message of a miss that the table does not decide', () => {
+  it.each([
+    ['a sheet of the earlier format', earlier, 'The device of this sheet'],
+    ['a sheet file', asFile, 'Transistor M1'],
+  ])('says by how much it misses, and which length to simulate, on %s', (_, run, name) => {
+    const c = causeOf(run(NEEDED - 0.05, 7e-7, kinked));
+    const { segments, lines } = textOf(c);
+    segments.forEach((s, k) => {
+      if (!lines[k].startsWith('The constraint of'))
+        expect(standardProblems(s), lines[k]).toEqual([]);
+    });
+    expect(lines.slice(-2).map((l) => l.replaceAll(UNIT_SPACE, ' '))).toEqual([
+      'It misses by 50 mV, and the error of the tables there can be as large.',
+      `${name} has an L of 700 nm, between the stored 500 nm and 1 µm.`,
+    ]);
+    expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
+      'Load a table that holds a length of 700 nm.',
+    );
+  });
+});
+
+describe('what a proof has to hold with', () => {
+  const nmos = generateDemoDevice({ vds: VDS, vsb: VSB });
+  const pmos = signedMirrorDemo(nmos);
+  const span = (
+    table: DeviceTable,
+    at: Record<string, number>,
+    to: Record<string, number> = {},
+  ): DeviceSpan => ({
+    device: 'M1',
+    table,
+    closest: (axis) => at[axis],
+    other: (axis) => to[axis] ?? at[axis],
+  });
+  const on = { l: 7e-7, vds: 0.5, vsb: 0.1, vgs: 0.6 };
+  const names = (shifts: readonly TableShift[]): string[] =>
+    shifts.map(({ shift }) => `${shift.axis} ${shift.by}`);
+
+  it('has the shifts of each interval on the way, and only those', () => {
+    expect(shiftsOfProof([span(nmos, { ...on, l: 5e-7 })])).toEqual({ axes: [], lengths: [] });
+    const { axes, lengths, gap } = shiftsOfProof([span(nmos, on, { ...on, vds: 0.62 })]);
+    expect(axes.map(names)).toEqual([
+      ['l near', 'l far', 'l straight', 'l below', 'l above', 'l lower', 'l upper'],
+      ['vds near', 'vds far'],
+    ]);
+    expect(lengths).toEqual([{ device: 'M1', axis: 'l', at: 7e-7, points: [5e-7, 1e-6] }]);
+    expect(gap).toBeUndefined();
+  });
+
+  it('shifts an NMOS table and a PMOS table apart', () => {
+    const { axes } = shiftsOfProof([span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })]);
+    expect(axes.map((a) => a[0].table)).toEqual([nmos, pmos]);
+    // An error of 20 mV of one and an error of 20 mV of the other add up, though one shift of both cancels.
+    const again = ({ table, shift }: TableShift): number =>
+      shift.by === 'straight' ? 0.03 + (table === nmos ? 0.02 : -0.02) : 0.03;
+    const devices = [span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })];
+    expect(withinTableError(0.03, devices, again)).toMatchObject({
+      kind: 'table-error',
+      miss: 0.03,
+      error: expect.closeTo(0.04, 12) as number,
+    });
+    expect(withinTableError(0.03, devices.slice(0, 1), again)).toBeUndefined();
+  });
+
+  it('takes the largest change along an axis, and adds the axes', () => {
+    const by: Record<string, number> = {
+      'l below': -0.03,
+      'l upper': 0.02,
+      'vds near': 0.01,
+      'vds far': -0.02,
+    };
+    const again = ({ shift }: TableShift): number => miss + (by[`${shift.axis} ${shift.by}`] ?? 0);
+    const devices = [span(nmos, { ...on, vds: 0.52 })];
+    let miss = 0.0501;
+    expect(withinTableError(miss, devices, again)).toBeUndefined();
+    miss = 0.0499;
+    expect(withinTableError(miss, devices, again)?.kind).toBe('table-error');
+    // The same below zero.
+    miss = -0.0501;
+    expect(withinTableError(miss, devices, again)).toBeUndefined();
+  });
+
+  it('says whether the proof fails on a shifted table or has no number there', () => {
+    const devices = [span(nmos, on)];
+    const upper = (moved: 'unproved' | undefined) =>
+      withinTableError(1, devices, ({ shift }) => (shift.by === 'upper' ? moved : 1));
+    expect(upper('unproved')).toEqual({
+      kind: 'table-error',
+      miss: 1,
+      lengths: [{ device: 'M1', axis: 'l', at: 7e-7, points: [5e-7, 1e-6] }],
+    });
+    expect(upper(undefined)).toMatchObject({ miss: 1, gap: { why: 'no-result', axis: 'l' } });
+  });
+
+  it('proves nothing from a read below the first stored drain-source voltage', () => {
+    const first = { why: 'first-step', axis: 'vds', step: 0.1, devices: ['M1'] };
+    expect(shiftsOfProof([span(nmos, { ...on, vds: 0.02 })]).gap).toEqual(first);
+    expect(shiftsOfProof([span(pmos, { ...on, vgs: -0.6, vds: -0.02 })]).gap).toEqual({
+      ...first,
+      step: -0.1,
+    });
+    // A search stops within its tolerance of 0 V, where the table has a point.
+    for (const vds of [0, 1e-6])
+      expect(shiftsOfProof([span(nmos, { ...on, vds })]).gap).toBeUndefined();
+    expect(shiftsOfProof([span(pmos, { ...on, vgs: -0.6, vds: -1e-6 })]).gap).toBeUndefined();
+    // The end of the range that is further from a solution can lie there.
+    expect(shiftsOfProof([span(nmos, on, { ...on, vds: 0.02 })]).gap).toBeUndefined();
+  });
+
+  it('proves nothing from a table with two points of an axis', () => {
+    const two = generateDemoDevice({ vds: VDS, vsb: { min: 0, max: 0.9, step: 0.9 } });
+    const gap = { why: 'two-points', axis: 'vsb', table: 'nmos_demo', devices: ['M1'] };
+    const open = shiftsOfProof([span(two, on)]);
+    expect(open.gap).toEqual(gap);
+    expect(withinTableError(1, [span(two, on)], () => 1)).toMatchObject({
+      kind: 'table-error',
+      gap,
+    });
+    // At one of the two points, there is nothing to estimate.
+    expect(shiftsOfProof([span(two, { ...on, vsb: 0 })]).gap).toBeUndefined();
+  });
+});

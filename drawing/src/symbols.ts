@@ -174,7 +174,7 @@ export const SPACE = 0.5;
 export const longOf = (name: string, room = 0): number =>
   name.length * LETTER + (room && SPACE + room * SMALL);
 
-/** A line of text at a part. Without a text it is the room for a value. */
+/** A line of text at a part. A value without a text is the room for it. */
 interface TextLine {
   readonly as: 'name' | 'small' | 'value';
   readonly text?: string;
@@ -196,7 +196,7 @@ export function textsOf(p: DrawnPart): TextLine[] {
     ...(small === undefined
       ? []
       : [{ as: 'small', text: small, long: small.length * SMALL } as const]),
-    ...(p.room ? [{ as: 'value', long: p.room * SMALL } as const] : []),
+    ...(p.room ? [{ as: 'value', text: p.value, long: p.room * SMALL } as const] : []),
   ];
 }
 

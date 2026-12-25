@@ -2,7 +2,10 @@
 // OTA that is built from blocks and carries one of them, and an amplifier that can be calculated.
 
 import { readFileSync } from 'node:fs';
+import type { LinedSheet } from '../lines';
+import type { SheetBlockReport, SheetResult } from '../types';
 import type { FileSheet } from './form';
+import { readSheet } from './read';
 
 const textOf = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8');
@@ -51,6 +54,30 @@ export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}):
     checks: [{ id: 'gain', kind: 'critical', lhs: 'A0', op: '>=', rhs: 15 }],
     ...over,
   }) as FileSheet;
+
+/** What the calculation reads of a sheet file. A key that is undefined is left out, as in the text of a
+ *  file. A sheet that can't be calculated as it is written is a mistake of the test. */
+export function linesOfFile(file: FileSheet): LinedSheet {
+  const { lines, findings, notYet, notInFile } = readSheet(JSON.parse(JSON.stringify(file)));
+  const wrong = [
+    ...[...findings, ...notYet].map((f) => `${f.location}: ${f.message}`),
+    ...notInFile.map((f) => `${f.location}: The sheet of this block is not in the file.`),
+  ];
+  if (!lines || wrong.length) throw new Error(wrong.join('\n'));
+  return lines;
+}
+
+/** A sheet of one transistor M1 that has no nodes, so it states its voltages. */
+export const oneTransistor = (states: object, over: Partial<FileSheet> = {}): FileSheet => ({
+  formatVersion: 3,
+  title: 'one transistor',
+  transistors: [{ name: 'M1', type: 'n', ...states }],
+  ...over,
+});
+
+/** What a run says of the transistor M1 of its sheet. */
+export const m1Of = (res: Pick<SheetResult, 'blocks'>): SheetBlockReport =>
+  res.blocks!.find((b) => b.name === 'M1')!;
 
 /** Numbers between 0 and 1 that are the same in each run. */
 export function numbersFrom(seed: number): () => number {

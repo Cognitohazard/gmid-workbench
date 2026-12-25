@@ -13,20 +13,23 @@ import { describe, it, expect } from 'vitest';
 import {
   libraryEntries,
   loadLibrary,
-  notACircuit,
   sheet,
   table,
   va,
   REFS,
   VGS_GMID10_L05,
 } from '../sheet/library.fixtures';
+import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
+import { olderForm } from '../sheet/lines.fixtures';
 import { generateDemoDevice, withoutColumns } from '../demo';
 import {
   runSheet,
   bindingCheck,
   resolvedSheet,
+  sheetFile,
   validateSheet,
   withParams,
+  type LinedSheet,
   type SheetDoc,
   type SheetRefEntry,
   type SheetVar,
@@ -47,6 +50,10 @@ import {
   type PickerCandidate,
   type PickerSpec,
 } from './index';
+
+/** A sheet of values and requirements alone, with nothing to size. */
+const valuesOnly = (over: Partial<sheetFile.FileSheet>): LinedSheet =>
+  linesOfFile({ formatVersion: 3, title: 'values', ...over });
 
 // The searchable set, read through the core's own curation predicate rather than restated here:
 // the amplifier and buffer classes, minus the composable leaf with no supply branch and the
@@ -186,6 +193,26 @@ describe('the requirement of a target', () => {
     expect(rules).toEqual(['multistage/two-stage-cascode-comp-ota loop-gain-peak']);
   });
 
+  it('is not a requirement that reads only conditions, which stays as the sheet states it', () => {
+    const doc = valuesOnly({
+      params: [
+        { name: 'CM_lo', owner: 'spec', value: 0.9, unit: 'V' },
+        { name: 'CM_in', owner: 'spec', value: 1.1, unit: 'V' },
+        { name: 'swing_target', owner: 'spec', value: 0.3, unit: 'V' },
+      ],
+      checks: [
+        { id: 'cm', kind: 'critical', lhs: 'CM_in', op: '>=', rhs: 'CM_lo' },
+        { id: 'swing', kind: 'critical', lhs: 'CM_in', op: '>=', rhs: 'CM_lo + swing_target' },
+      ],
+    });
+    // Nobody asked for the swing of the sheet, so it is advisory. A limit with a condition still
+    // rejects a design.
+    expect(markTargets(doc, []).checks.map((c) => [c.id, c.kind])).toEqual([
+      ['cm', 'spec'],
+      ['swing', 'advisory'],
+    ]);
+  });
+
   it('takes the mark of the designer over the kind in the sheet', () => {
     const ota = sheet('otas/five-transistor-ota.json');
     const kinds = (d: SheetDoc) => Object.fromEntries(d.checks.map((c) => [c.id, c.kind]));
@@ -246,22 +273,22 @@ describe('spec application', () => {
   // picker takes any SheetDoc.
   const minimal = (param: SheetVar): SheetRefEntry => ({
     path: 'synthetic/probe',
-    doc: {
+    doc: olderForm({
       title: 'probe',
       polarity: 'n',
       params: [param],
       equations: [],
       checks: [],
-    },
+    }),
   });
   const ignoredReason = (param: SheetVar): string =>
     pickTopology({ CL: 1e-12 }, minimal(param), table, undefined, { refs: REFS }).specIgnored[0]
       .reason;
 
   it('refuses a spec name a sheet declares as an implementation choice', () => {
-    expect(ignoredReason({ name: 'CL', value: 2e-12, unit: 'F', role: 'choice' })).toContain(
-      'implementation choice',
-    );
+    const doc = valuesOnly({ params: [{ name: 'CL', owner: 'choice', value: 2e-12, unit: 'F' }] });
+    const c = pickTopology({ CL: 1e-12 }, { path: 'synthetic/probe', doc }, table);
+    expect(c.specIgnored[0].reason).toContain('implementation choice');
   });
 
   // Distinct from the above on purpose: an undeclared role is the sheet saying nothing, and
@@ -548,23 +575,24 @@ describe('the search', () => {
   it('asks the design that it found at the range ends, and names the end of the worst margin', () => {
     // It needs k >= 4.5 and starts at 2, so it is infeasible until the scan raises k. Its worst
     // margin at the design point grows with k to the top of the slider, where the range end, which
-    // caps k at `Lim_lo`, leaves the least room.
-    const doc = (Lim_lo?: number): SheetDoc => ({
-      title: 'ranged',
-      polarity: 'n',
-      params: [
-        { name: 'Lim', value: 100, role: 'spec' },
-        { name: 'Lim_lo', value: Lim_lo ?? 10, role: 'spec' },
-        { name: 'k', value: 2, min: 1, max: 9, role: 'choice' },
-      ],
-      equations: [],
-      checks: [
-        { id: 'need', kind: 'spec', lhs: 'k', op: '>=', rhs: '4.5' },
-        { id: 'cap', kind: 'physical', lhs: 'k', op: '<=', rhs: 'Lim' },
-      ],
-      ...(Lim_lo === undefined ? {} : { operatingRange: [{ name: 'lo', set: { Lim: 'Lim_lo' } }] }),
-    });
-    const at = (d: SheetDoc) => pickTopology({}, { path: 'synthetic/ranged', doc: d }, table);
+    // caps k at `lowest`, leaves the least room.
+    const doc = (lowest?: number): LinedSheet =>
+      valuesOnly({
+        params: [
+          {
+            name: 'CM_hi',
+            owner: 'spec',
+            value: 100,
+            ...(lowest === undefined ? {} : { operatingRange: { min: lowest } }),
+          },
+          { name: 'k', owner: 'choice', value: 2, range: { min: 1, max: 9 } },
+        ],
+        checks: [
+          { id: 'need', kind: 'critical', lhs: 'k', op: '>=', rhs: 4.5 },
+          { id: 'cap', kind: 'critical', lhs: 'k', op: '<=', rhs: 'CM_hi' },
+        ],
+      });
+    const at = (d: LinedSheet) => pickTopology({}, { path: 'synthetic/ranged', doc: d }, table);
     // At k = 9 the margins are (9 - 4.5)/4.5 = 100 % and (100 - 9)/100 = 91 %.
     const alone = at(doc());
     expect(alone).toMatchObject({ verdict: 'closed', knobs: { k: 9 } });
@@ -574,41 +602,40 @@ describe('the search', () => {
     expect(ranged).toMatchObject({ verdict: 'closed', knobs: { k: 9 } });
     expect(ranged.worstMargin).toMatchObject({
       id: 'cap',
-      place: 'Lim\u00a0=\u00a010, range end lo',
+      place: 'CM_hi\u00a0=\u00a010',
     });
     expect(ranged.worstMargin?.marginPct).toBeCloseTo(0.1, 12);
-    // The check of the ends is one evaluation at the design point and one at the end.
-    expect(ranged.evals).toBe(alone.evals + 2);
+    // The check of the ends is one evaluation at the design point and one at each end.
+    expect(ranged.evals).toBe(alone.evals + 3);
     // A cap of 8 fails there, and no current is there to raise. The row names the end.
     const failing = at(doc(8));
     expect(failing).toMatchObject({ verdict: 'did-not-close', sheetVerdict: 'non-compliant' });
     expect(failing.bindingCheck).toMatchObject({
       id: 'cap',
-      place: 'Lim\u00a0=\u00a08, range end lo',
+      place: 'CM_hi\u00a0=\u00a08',
     });
     expect(failing.cause).toBe(
-      'At Lim\u00a0=\u00a08, range end lo, cap fails: it is 9, and at most 8 is required.',
+      'At CM_hi\u00a0=\u00a08, cap fails: it is 9, and at most 8 is required.',
     );
   });
 
   describe('the last step, on a design whose current pays for its bandwidth', () => {
     // GBW is k times the current, and the range end takes `loss` of it away. The current starts at
     // 10 uA and its slider goes from 1 uA to `max`.
-    const doc = (loss: number, max = 40e-6, start = 10e-6): SheetDoc => ({
+    const file = (loss: number, max = 40e-6, start = 10e-6): sheetFile.FileSheet => ({
+      formatVersion: 3,
       title: 'current',
-      polarity: 'n',
       params: [
-        { name: 'GBW_target', value: 5e6, unit: 'Hz', role: 'spec' },
-        { name: 'I', value: start, min: 1e-6, max, unit: 'A', role: 'choice' },
-        { name: 'k', value: 1e12 },
-        { name: 'share', value: 1 },
-        { name: 'share_lo', value: 1 - loss },
+        { name: 'GBW_target', owner: 'spec', value: 5e6, unit: 'Hz' },
+        { name: 'I', owner: 'choice', value: start, unit: 'A', range: { min: 1e-6, max } },
+        { name: 'k', owner: 'spec', value: 1e12 },
+        { name: 'share', owner: 'spec', value: 1, operatingRange: { min: 1 - loss } },
       ],
       equations: [{ name: 'GBW', expr: 'k*I*share', unit: 'Hz' }],
-      checks: [{ id: 'gbw-spec', kind: 'spec', lhs: 'GBW', op: '>=', rhs: 'GBW_target' }],
-      operatingRange: [{ name: 'lo', set: { share: 'share_lo' } }],
+      checks: [{ id: 'gbw-spec', kind: 'critical', lhs: 'GBW', op: '>=', rhs: 'GBW_target' }],
     });
-    const at = (d: SheetDoc, GBW_target: number, opts: { evalBudget?: number } = {}) =>
+    const doc = (...of: Parameters<typeof file>): LinedSheet => linesOfFile(file(...of));
+    const at = (d: LinedSheet, GBW_target: number, opts: { evalBudget?: number } = {}) =>
       pickTopology({ GBW_target }, { path: 'synthetic/current', doc: d }, table, undefined, opts);
 
     it('lowers the current until the target is just met at the range end', () => {
@@ -619,11 +646,11 @@ describe('the search', () => {
       expect(c.knobs.I).toBeLessThan(1.03 * 6.25e-6);
       expect(c.worstMargin).toMatchObject({
         id: 'gbw-spec',
-        place: 'share\u00a0=\u00a00.8, range end lo',
+        place: 'share\u00a0=\u00a00.8',
       });
       // One screening evaluation, then the ends once, the lowest current and six halvings, each at
-      // two points.
-      expect(c.evals).toBe(1 + 2 * 8);
+      // three points.
+      expect(c.evals).toBe(1 + 3 * 8);
     });
 
     it('raises the current where the design that it found fails at the range end', () => {
@@ -640,39 +667,45 @@ describe('the search', () => {
       expect(c.knobs).toEqual({});
       expect(c.sheetVerdict).toBe('non-compliant');
       expect(c.cause).toBe(
-        'At share\u00a0=\u00a00.8, range end lo, gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is ' +
+        'At share\u00a0=\u00a00.8, gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is ' +
           'required.',
       );
       expect(c.budgetExhausted).toBe(false);
     });
 
     it('stops raising the current where that no longer makes the worst miss smaller', () => {
-      // The tail has 152 mV at the end and needs 155 mV, at every current.
-      const tail = (d: SheetDoc): SheetDoc => ({
-        ...d,
-        params: [...d.params, { name: 'V_tail', value: 0.19, unit: 'V' }],
+      // The tail has 0.152 V at the end and needs 0.155 V, at every current.
+      const f = file(0.2);
+      const tail = linesOfFile({
+        ...f,
+        params: [...f.params!, { name: 'V_tail', owner: 'spec', value: 0.19, unit: 'V' }],
         checks: [
-          ...d.checks,
-          { id: 'tail', kind: 'physical', lhs: 'V_tail*share', op: '>=', rhs: '0.155', unit: 'V' },
+          ...f.checks!,
+          {
+            id: 'tail',
+            kind: 'critical',
+            lhs: 'V_tail*share',
+            op: '>=',
+            rhs: 0.155,
+          },
         ],
       });
       const cause =
-        'At share\u00a0=\u00a00.8, range end lo, tail fails: it is 152\u00a0mV, and at least ' +
-        '155\u00a0mV is required.';
+        'At share\u00a0=\u00a00.8, tail fails: it is 0.152, and at least 0.155 is required.';
       // It is the only miss, so the first larger current ends the step.
-      const alone = at(tail(doc(0.2)), 5e6);
+      const alone = at(tail, 5e6);
       expect(alone).toMatchObject({ verdict: 'did-not-close', budgetExhausted: false, cause });
-      expect(alone.evals).toBe(1 + 2 * 2);
+      expect(alone.evals).toBe(1 + 3 * 2);
       // At 9 MHz the bandwidth misses by more, so the current goes up until the tail is the worst
       // miss, and once more.
-      const both = at(tail(doc(0.2)), 9e6);
+      const both = at(tail, 9e6);
       expect(both).toMatchObject({ verdict: 'did-not-close', budgetExhausted: false });
-      expect(both.evals).toBe(1 + 2 * 4);
+      expect(both.evals).toBe(1 + 3 * 4);
     });
 
     it('keeps the lowest current that passed where the limit ends the last step', () => {
-      // Six evaluations end the step after two of the six halvings.
-      const c = at(doc(0.2), 5e6, { evalBudget: 9 });
+      // Twelve evaluations end the step after two of the six halvings.
+      const c = at(doc(0.2), 5e6, { evalBudget: 13 });
       expect(c).toMatchObject({ verdict: 'closed', budgetExhausted: true, limit: 'evaluations' });
       expect(c.knobs.I).toBeGreaterThan(6.25e-6);
       expect(c.knobs.I).toBeLessThan(10e-6);
@@ -682,7 +715,7 @@ describe('the search', () => {
       const c = at(doc(0.2), 9e6, { evalBudget: 3 });
       expect(c).toMatchObject({ verdict: 'did-not-close', limit: 'evaluations' });
       expect(c.cause).toBe(
-        'The search stopped at its limit of 3 evaluations. At share\u00a0=\u00a00.8, range end lo, ' +
+        'The search stopped at its limit of 3 evaluations. At share\u00a0=\u00a00.8, ' +
           'gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is required. Raise its limit in the ' +
           'solver settings.',
       );
@@ -692,14 +725,14 @@ describe('the search', () => {
   it('still refuses a sheet whose operating range does not validate', () => {
     // The search leaves the range out until its last step, but a sheet with a structurally broken
     // range is a broken sheet: it must not come back closed because the search set that part aside.
-    const doc: SheetDoc = {
+    const doc = olderForm({
       title: 'broken-range',
       polarity: 'n',
       params: [{ name: 'k', value: 5, min: 1, max: 9, role: 'choice' }],
       equations: [],
       checks: [{ id: 'floor', kind: 'spec', lhs: 'k', op: '>=', rhs: '1' }],
       operatingRange: [{ name: 'bad@name', set: { k: '2' } }],
-    };
+    } as SheetDoc);
     const c = pickTopology({}, { path: 'synthetic/broken-range', doc }, table);
     expect(c.verdict).not.toBe('closed');
     expect(c.cause).toContain('bad@name');
@@ -770,13 +803,13 @@ describe('the search', () => {
   // A requirement that gives no number leaves the verdict undetermined, and no check fails. The
   // cause is then why the requirement gives none, never a verdict the engine did not reach.
   it('gives the reason of an undetermined sheet with no failing check', () => {
-    const doc: SheetDoc = {
+    const doc = sheetFile.readSheet({
+      formatVersion: 3,
       title: 'undefined-name',
-      polarity: 'n',
-      params: [{ name: 'k', value: 1, min: 0, max: 9, role: 'choice' }],
+      params: [{ name: 'k', owner: 'choice', value: 1, range: { min: 0, max: 9 } }],
       equations: [{ name: 'y', expr: '2*k' }],
-      checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'nope', op: '>=', rhs: '1' }],
-    };
+      checks: [{ id: 'gain-spec', kind: 'critical', lhs: 'nope', op: '>=', rhs: 1 }],
+    }).lines!;
     const c = pickTopology({}, { path: 'synthetic/undefined-name', doc }, table, undefined, {});
     expect(c.sheetVerdict).toBe('undetermined');
     expect(c.bindingCheck).toBeUndefined();
@@ -820,13 +853,10 @@ describe('the search', () => {
       {},
       {
         path: 'synthetic/knobless',
-        doc: {
-          title: 'knobless',
-          polarity: 'n',
-          params: [{ name: 'A', value: 1, unit: 'V', role: 'spec' }],
-          equations: [],
-          checks: [{ id: 'impossible', kind: 'spec', lhs: 'A', op: '<=', rhs: '0.02' }],
-        },
+        doc: valuesOnly({
+          params: [{ name: 'A', owner: 'spec', value: 1, unit: 'V' }],
+          checks: [{ id: 'impossible', kind: 'critical', lhs: 'A', op: '<=', rhs: 0.02 }],
+        }),
       },
       table,
       undefined,
@@ -841,13 +871,10 @@ describe('the search', () => {
 
   // A miss smaller than the digits shown would read as two equal numbers.
   it('adds the margin where both sides of a failing requirement print the same', () => {
-    const doc: SheetDoc = {
-      title: 'near',
-      polarity: 'n',
-      params: [{ name: 'A', value: 0.99998, role: 'spec' }],
-      equations: [],
-      checks: [{ id: 'c1', kind: 'spec', lhs: 'A', op: '>=', rhs: '1' }],
-    };
+    const doc = valuesOnly({
+      params: [{ name: 'A', owner: 'spec', value: 0.99998 }],
+      checks: [{ id: 'c1', kind: 'critical', lhs: 'A', op: '>=', rhs: 1 }],
+    });
     const c = pickTopology({}, { path: 'synthetic/near', doc }, table, undefined, {});
     expect(c.cause).toContain('c1 fails: it is 1, and at least 1 is required. The margin is ');
     expect(c.cause).toMatch(/The margin is \u22120\.002\u00a0%\./);
@@ -905,25 +932,25 @@ describe('the search', () => {
   // check failed on a design with that device missing. So nothing is searched, and the failing
   // check is not offered as what binds.
   it('does not search a sheet whose device the table cannot answer for', () => {
-    const doc: SheetDoc = notACircuit({
-      title: 'source above the body',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6, unit: 'm' },
-        { name: 'I', value: 20e-6, unit: 'A', min: 5e-6, max: 80e-6, role: 'choice' },
-        { name: 'V_s', value: 0.3, unit: 'V', class: 'independent' },
-      ],
-      givens: { L: 'L', id: 'I', gm_id: '12', vds: '0.6', vsb: 'V_s' },
-      equations: [],
-      checks: [{ id: 'budget', kind: 'spec', lhs: 'I', op: '<=', rhs: '10e-6' }],
-    });
+    const doc = linesOfFile(
+      oneTransistor(
+        { L: 5e-7, id: 'I', gm_id: 12, vds: 0.6, vsb: 0.3 },
+        {
+          title: 'source above the body',
+          params: [
+            { name: 'I', owner: 'choice', value: 2e-5, unit: 'A', range: { min: 5e-6, max: 8e-5 } },
+          ],
+          checks: [{ id: 'budget', kind: 'critical', lhs: 'I', op: '<=', rhs: 1e-5 }],
+        },
+      ),
+    );
     const noBody = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
     const c = pickTopology({}, { path: 'synthetic/refused', doc }, noBody, undefined, {});
     expect(c.verdict).toBe('could-not-be-searched');
     // Refused before any point was reported: the engine has no verdict to give on one.
     expect(c.sheetVerdict).toBeUndefined();
     expect(c.cause).toMatch(
-      /^The device of this sheet cannot be sized\. .* asks for a source-body voltage of 0\.3\u00a0V\./,
+      /^Transistor M1 cannot be sized\. .* asks for a source-body voltage of 0\.3\u00a0V\./,
     );
     expect(c.cause).not.toContain('budget is ');
     expect(c.bindingCheck).toBeUndefined();

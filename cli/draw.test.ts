@@ -29,11 +29,13 @@ describe('the command that draws a netlist', () => {
 
   it('writes the picture and prints the report', () => {
     const { status, stdout, stderr } = draw(
-      ...['amp.sp', 'amp.svg', '--nmos', 'modn', '--no-symmetry', '--no-gate-lines'],
+      ...['amp.sp', 'amp.svg', '--nmos', 'modn', '--no-symmetry', '--no-gate-lines', '--sizes'],
     );
     expect([status, stderr]).toEqual([0, '']);
     expect(JSON.parse(stdout)).toMatchObject({ circuit: 'amp', untyped: [], faults: [] });
-    expect(readFileSync(join(dir, 'amp.svg'), 'utf8')).toMatch(/^<svg .*data-part="M1".*<\/svg>$/);
+    const picture = readFileSync(join(dir, 'amp.svg'), 'utf8');
+    expect(picture).toMatch(/^<svg .*data-part="M1".*<\/svg>$/);
+    expect(picture).toContain('>1k<');
   });
 
   it('writes no picture where there is nothing to draw, and says why', () => {

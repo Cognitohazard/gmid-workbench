@@ -37,7 +37,15 @@ import {
 } from './slopes';
 
 export { WIDEST_SLOPE_STEP, type SlopeEnd } from './slopes';
-export { betweenPoints, type Between, type Shift, type ShiftBy } from './shift';
+export {
+  betweenAlong,
+  betweenPoints,
+  type Between,
+  type MarkShift,
+  type ProofShift,
+  type Shift,
+  type ShiftBy,
+} from './shift';
 
 /** How many pieces an interval between two stored points is divided into, by axis: at most `most`,
  *  and no more than bring the widest interval of the axis down to pieces of `width` (V). Straight
@@ -257,7 +265,7 @@ class FineTable {
     const by = shift?.by;
     const moved = stored.axes[this.#shifted];
     this.#leftOut =
-      moved && by && by !== 'straight'
+      moved && (by === 'near' || by === 'far')
         ? Array.from(moved.values.subarray(1), (_, i) => leftOut(moved, i, by))
         : [];
     this.#last = this.axes.length - 1;
@@ -452,22 +460,41 @@ class FineTable {
   ): void {
     const { i, t } = r;
     const y = (p: Points, q: number): number => (logs ? p.ln[q] : valueOf(p, q));
+    const [y0, y1] = [y(near[2]!, at), y(near[3]!, at + apart)];
     const now = y(out, k);
+    const shift = this.#shift!.by;
     let by: number;
-    if (this.#shift!.by === 'straight')
-      by = (1 - t) * y(near[2]!, at) + t * y(near[3]!, at + apart) - now;
-    else {
-      const left = this.#leftOut[i];
-      if (!left) return;
-      const miss = this.#miss(
-        name,
-        left,
-        near.slice(left.j - i),
-        at + (left.j - i) * apart,
-        apart,
-        logs,
-      );
-      by = miss * left.share * 4 * t * (1 - t);
+    switch (shift) {
+      case 'straight':
+        by = (1 - t) * y0 + t * y1 - now;
+        break;
+      case 'lower':
+        by = y0 - now;
+        break;
+      case 'upper':
+        by = y1 - now;
+        break;
+      case 'below':
+        if (!near[1]) return;
+        by = y0 + ((y0 - y(near[1], at - apart)) / r.below) * t * r.width - now;
+        break;
+      case 'above':
+        if (!near[4]) return;
+        by = y1 - ((y(near[4], at + 2 * apart) - y1) / r.above) * (1 - t) * r.width - now;
+        break;
+      default: {
+        const left = this.#leftOut[i];
+        if (!left) return;
+        const miss = this.#miss(
+          name,
+          left,
+          near.slice(left.j - i),
+          at + (left.j - i) * apart,
+          apart,
+          logs,
+        );
+        by = miss * left.share * 4 * t * (1 - t);
+      }
     }
     // Where the table lacks a value the miss needs, there is nothing to move by.
     if (by !== by) return;
@@ -549,9 +576,10 @@ const FINE = new WeakMap<Grid, FineTable>();
 /** Every table that a read has used. */
 const TABLES = new Set<WeakRef<FineTable>>();
 /** A table keeps its curves and lines until this many reads in a row use other tables only. The tables
- *  that one design reads in turn therefore all keep theirs, however many they are, and those of
- *  another condition go. */
-const KEEP_READS = 5_000;
+ *  that one design reads in turn then keep theirs for the next design, and those of another condition
+ *  go. A design shown to be infeasible needs the most: its proof is repeated on each shifted table, so up
+ *  to 20 000 reads lie between two uses of a table. */
+const KEEP_READS = 20_000;
 let reads = 0;
 function fineOf(stored: Grid): FineTable {
   let fine = FINE.get(stored);

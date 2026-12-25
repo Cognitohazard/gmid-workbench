@@ -8,30 +8,59 @@ import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { structureGates } from './gate';
-import { linesOf } from './lines';
+import type { FileParam, FileSheet } from './file';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
 import { analyzeStructure, treeOf } from './structure';
-import { heldDocument, heldShape } from './lines.fixtures';
+import { heldDocument, heldShape, olderForm } from './lines.fixtures';
 import { resolvedSheet } from './resolve';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
 
 const item = (res: SheetResult, name: string): Item | undefined =>
   res.items?.find((i) => i.name === name && !i.path.length);
+/** The item of the transistor M1. */
+const deviceItem = (res: SheetResult): Item | undefined =>
+  res.items?.find((i) => i.kind === 'device' && i.path.join() === 'M1');
 const sheetItem = (res: SheetResult): Item | undefined =>
   res.items?.find((i) => i.kind === 'sheet' && !i.path.length);
 
+type Equations = FileSheet['equations'];
 /** A sheet of one typed param `a` and the equations and checks given. */
-const algebra = (equations: SheetDoc['equations'], checks: SheetDoc['checks'] = []): SheetDoc => ({
+const algebraFile = (equations: Equations, checks: FileSheet['checks'] = []): FileSheet => ({
+  formatVersion: 3,
   title: 'algebra',
-  polarity: 'n',
-  params: [{ name: 'a', value: 1 }],
+  params: [{ name: 'a', owner: 'choice', value: 1 }],
   equations,
   checks,
 });
+const algebra = (equations: Equations, checks?: FileSheet['checks']): LinedSheet =>
+  linesOfFile(algebraFile(equations, checks));
 
-/** A sheet that sizes one device at a typed current and gm/ID, with the equations given. */
-const sized = (equations: SheetDoc['equations'], params: SheetDoc['params'] = []): SheetDoc =>
-  ({
+const B: FileParam = { name: 'b', owner: 'choice', value: 2 };
+const STATES = { L: 0.5e-6, id: 1e-6, gm_id: 10 };
+/** A sheet that sizes one transistor M1 at a typed current and gm/ID, with the equations given. */
+const sized = (equations: Equations, params: FileParam[] = []): LinedSheet =>
+  linesOfFile(oneTransistor({ ...STATES, vds: 0.6 }, { params: [B, ...params], equations }));
+
+/** The same transistor on nodes, and a value V to find that is required to be a name that nothing
+ *  defines. */
+const unknown: FileSheet = {
+  formatVersion: 3,
+  title: 'unknown',
+  params: [B, { name: 'V', owner: 'choice', value: 'find', range: { min: 0, max: 1 } }],
+  imposed: { d: 0.6, g: 'find' },
+  transistors: [{ name: 'M1', type: 'n', d: 'd', g: 'g', s: 'gnd', b: 'gnd', ...STATES }],
+  required: { V: 'nope' },
+  equations: [{ name: 'vv', expr: 'V*2' }],
+};
+
+/** The older form of `algebra`. */
+const olderAlgebra = (equations: SheetDoc['equations'], params: SheetDoc['params']): SheetDoc =>
+  olderForm({ title: 'algebra', polarity: 'n', params, equations, checks: [] });
+/** The older form of `sized`, whose transistor is the sheet's own. */
+const olderSized = (equations: SheetDoc['equations'], params: SheetDoc['params'] = []): SheetDoc =>
+  olderForm({
     title: 'sized',
     polarity: 'n',
     formatVersion: 2,
@@ -40,7 +69,7 @@ const sized = (equations: SheetDoc['equations'], params: SheetDoc['params'] = []
     givens: { L: '0.5e-6', id: '1e-6', gm_id: '10', vds: '0.6' },
     equations,
     checks: [],
-  }) as SheetDoc;
+  });
 
 describe('the structure gate', () => {
   it('withholds an equation that reads a name nothing defines, and what reads it, and evaluates the rest', () => {
@@ -52,8 +81,8 @@ describe('the structure gate', () => {
           { name: 'z', expr: 'a*3' },
         ],
         [
-          { id: 'cz', kind: 'spec', lhs: 'z', op: '>=', rhs: '1' },
-          { id: 'cy', kind: 'spec', lhs: 'y', op: '>=', rhs: '1' },
+          { id: 'cz', kind: 'critical', lhs: 'z', op: '>=', rhs: 1 },
+          { id: 'cy', kind: 'critical', lhs: 'y', op: '>=', rhs: 1 },
         ],
       ),
     );
@@ -103,7 +132,7 @@ describe('the structure gate', () => {
       passthrough: new Set(['xcol']),
     };
     const doc = sized([
-      { name: 'x2', expr: 'xcol*b' },
+      { name: 'x2', expr: 'M1.xcol*b' },
       { name: 'bb', expr: 'b*2' },
     ]);
     const on = runSheet(doc, carrying);
@@ -115,10 +144,10 @@ describe('the structure gate', () => {
     expect(off.verdict?.verdict).toBe('undetermined');
     expect(item(off, 'x2')).toMatchObject({
       status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'unresolved', names: ['xcol'] } },
+      cause: { kind: 'not-determined', data: { why: 'unresolved', names: ['M1__xcol'] } },
     });
     expect(off.values.bb).toBe(4);
-    expect(item(off, 'givens')?.status).toBe('ok');
+    expect(deviceItem(off)?.status).toBe('ok');
   });
 
   it('reads a column under the name the sizing gives it, and no other', () => {
@@ -137,10 +166,14 @@ describe('the structure gate', () => {
       },
       passthrough: new Set(['k', 'xcol']),
     };
-    const affixed = runSheet(sized([{ name: 'kk', expr: 'table__k*b' }]), withK);
+    const affixed = runSheet(olderSized([{ name: 'kk', expr: 'table__k*b' }]), withK);
     expect(affixed.structure).toBeUndefined();
     expect(Number.isFinite(affixed.values.kk)).toBe(true);
-    const notAffixed = runSheet(sized([{ name: 'xx', expr: 'table__xcol*b' }]), withK);
+    // A sheet file reads it under the same name, as a quantity of the transistor.
+    const ofM1 = runSheet(sized([{ name: 'kk', expr: 'M1.table.k*b' }]), withK);
+    expect(ofM1.structure).toBeUndefined();
+    expect(ofM1.values.kk).toBe(affixed.values.kk);
+    const notAffixed = runSheet(olderSized([{ name: 'xx', expr: 'table__xcol*b' }]), withK);
     expect(item(notAffixed, 'xx')).toMatchObject({
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'unresolved', names: ['table__xcol'] } },
@@ -159,12 +192,21 @@ describe('the structure gate', () => {
       },
       passthrough: new Set(['xcol']),
     };
-    const res = runSheet(
-      sized([{ name: 'both', expr: 'table__xcol*xcol' }], [{ name: 'xcol', value: 3 }]),
+    const own = runSheet(
+      olderSized([{ name: 'both', expr: 'table__xcol*xcol' }], [{ name: 'xcol', value: 3 }]),
       carrying,
     );
-    expect(res.structure).toBeUndefined();
-    expect(Number.isFinite(res.values.both)).toBe(true);
+    expect(own.structure).toBeUndefined();
+    expect(Number.isFinite(own.values.both)).toBe(true);
+    const ofM1 = runSheet(
+      sized(
+        [{ name: 'both', expr: 'M1.xcol*xcol' }],
+        [{ name: 'xcol', owner: 'choice', value: 3 }],
+      ),
+      carrying,
+    );
+    expect(ofM1.structure).toBeUndefined();
+    expect(ofM1.values.both).toBe(own.values.both);
   });
 
   it('withholds equations that define each other, naming the loop', () => {
@@ -195,24 +237,22 @@ describe('the structure gate', () => {
   it('withholds a solved param whose relation reads a name nothing defines, before any search', () => {
     // V would be searched against a relation nothing evaluates; it is not determined instead, and
     // nothing is searched. The device and the rest are evaluated.
-    const res = runSheet(
-      sized(
-        [{ name: 'vv', expr: 'V*2' }],
-        [{ name: 'V', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'V', rhs: 'nope' } }],
-      ),
-      table,
-    );
+    const res = runSheet(linesOfFile(unknown), table);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(sheetItem(res)).toMatchObject({
       status: 'failed',
       cause: {
         kind: 'not-determined',
-        data: { why: 'unresolved', names: ['V'], structure: [{ names: ['nope'] }] },
+        data: {
+          why: 'unresolved',
+          names: ['V'],
+          structure: [{ names: ['nope'] }, { why: 'pick', names: ['V'] }],
+        },
       },
     });
     expect(item(res, 'V')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });
     expect(item(res, 'vv')?.status).toBe('withheld');
-    expect(item(res, 'givens')?.status).toBe('ok');
+    expect(deviceItem(res)?.status).toBe('ok');
     expect(res.values.b).toBe(2);
     expect(res.solve?.kind).toBe('not-settled');
   });
@@ -220,19 +260,22 @@ describe('the structure gate', () => {
   it('reads the same at a range end, whose evaluation is gated on its own', () => {
     // The problem is confined to an equation: the design stands, so the end is run, and its
     // evaluation finds the same problem.
-    const doc = {
-      ...sized([
-        { name: 'ghost', expr: 'nope*2' },
-        { name: 'bb', expr: 'b*2' },
-      ]),
-      params: [{ name: 'b', value: 2, min: 1, max: 3, class: 'independent' as const }],
-      checks: [{ id: 'c', kind: 'spec' as const, lhs: 'bb', op: '>=' as const, rhs: '1' }],
-      operatingRange: [{ name: 'hi', set: { b: '3' } }],
-    } as SheetDoc;
+    const doc = linesOfFile(
+      oneTransistor(
+        { ...STATES, vds: 0.6 },
+        {
+          params: [{ name: 'b', owner: 'spec', value: 2, operatingRange: { max: 3 } }],
+          equations: [
+            { name: 'ghost', expr: 'nope*2' },
+            { name: 'bb', expr: 'b*2' },
+          ],
+          checks: [{ id: 'c', kind: 'critical', lhs: 'bb', op: '>=', rhs: 1 }],
+        },
+      ),
+    );
     const res = evaluateSheet(doc, table);
     expect(res.verdict?.verdict).toBe('undetermined');
-    const [end] = res.rangeEnds ?? [];
-    expect(end.name).toBe('hi');
+    const end = res.rangeEnds!.find((e) => e.name === 'b=hi')!;
     expect(end.verdict?.verdict).toBe('undetermined');
     expect(end.items?.find((i) => i.name === 'ghost')).toMatchObject({
       status: 'failed',
@@ -242,42 +285,35 @@ describe('the structure gate', () => {
   });
 
   it('is the root of what follows from it, and no block is blamed for it', () => {
-    const doc = sized(
-      [{ name: 'vv', expr: 'V*2' }],
-      [{ name: 'V', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'V', rhs: 'nope' } }],
-    );
-    const res = runSheet(doc, table);
+    const res = runSheet(linesOfFile(unknown), table);
     const root = res.warnings.find((w) => w.rule === 'sheet-solve');
     expect(root?.cause).toBeUndefined();
     expect(res.warnings.some((w) => /block whose outputs/.test(w.message))).toBe(false);
-    // In a block, the block is the cause of what its parent cannot read, and its own finding has
-    // no cause.
-    const parent = {
+    // The voltages and the open values of all blocks are found together. So the problem is one of the
+    // whole design, and the finding names the block.
+    const parent = linesOfFile({
+      formatVersion: 3,
       title: 'parent',
-      polarity: 'n',
-      params: [],
-      blocks: [{ name: 'kid', doc: { ...doc, provides: ['vv'] } }],
-      equations: [{ name: 'y', expr: 'kid__vv*2' }],
-      checks: [],
-    } as SheetDoc;
+      blocks: [{ name: 'kid', ref: 'kid', ports: {} }],
+      sheets: [{ name: 'kid', sheet: { ...unknown, provides: ['vv'] } }],
+      equations: [{ name: 'y', expr: 'kid.vv*2' }],
+    });
     const up = runSheet(parent, table);
-    expect(up.warnings.find((w) => w.rule === 'sheet-solve')?.cause).toBeUndefined();
-    expect(up.withheld?.kid__vv).toBe('kid');
+    const said = up.warnings.filter((w) => w.severity === 'error');
+    expect(said.map((w) => w.cause)).toEqual([undefined]);
+    expect(said[0].message).toMatch(/^Nothing defines nope, which V of kid reads\./);
+    expect(up.withheld).toMatchObject({ kid__vv: '', y: '' });
   });
 
   it("withholds in the parent what a block's gate withholds, on that block", () => {
-    const kid = {
-      ...algebra([{ name: 'x', expr: 'a + nope' }]),
-      provides: ['x'],
-    };
-    const parent: SheetDoc = {
+    const kid = { ...algebraFile([{ name: 'x', expr: 'a + nope' }]), provides: ['x'] };
+    const parent = linesOfFile({
+      formatVersion: 3,
       title: 'parent',
-      polarity: 'n',
-      params: [],
-      blocks: [{ name: 'kid', doc: kid }],
-      equations: [{ name: 'y', expr: 'kid__x*2' }],
-      checks: [],
-    };
+      blocks: [{ name: 'kid', ref: 'kid' }],
+      sheets: [{ name: 'kid', sheet: kid }],
+      equations: [{ name: 'y', expr: 'kid.x*2' }],
+    });
     const res = evaluateSheet(parent);
     expect(res.withheld?.kid__x).toBe('kid');
     expect(item(res, 'y')?.status).toBe('withheld');
@@ -290,16 +326,18 @@ describe('the structure gate', () => {
   it('keeps its finding on the equations it is about beside a failure of something else', () => {
     // The sheet's own item fails for a half-written constraint on Z; the loop p, q is still the
     // loop's, and fixing Z would not fix it.
-    const res = evaluateSheet({
-      ...algebra([
-        { name: 'p', expr: 'q + 1' },
-        { name: 'q', expr: 'p*2' },
-      ]),
-      params: [
-        { name: 'a', value: 1 },
-        { name: 'Z', value: 0, min: 0, max: 1, designConstraint: { lhs: 'Z' } as never },
-      ],
-    });
+    const res = evaluateSheet(
+      olderAlgebra(
+        [
+          { name: 'p', expr: 'q + 1' },
+          { name: 'q', expr: 'p*2' },
+        ],
+        [
+          { name: 'a', value: 1 },
+          { name: 'Z', value: 0, min: 0, max: 1, designConstraint: { lhs: 'Z' } as never },
+        ],
+      ),
+    );
     expect(sheetItem(res)?.status).toBe('failed');
     for (const n of ['p', 'q'])
       expect(item(res, n)).toMatchObject({
@@ -312,7 +350,7 @@ describe('the structure gate', () => {
     // With gm/ID fixed, the gate-source voltage does not depend on the current: the relation of I
     // reads the device, which validation's whole-device reading takes to read I, but no quantity
     // it reads moves with I. Nothing determines I.
-    const doc = {
+    const doc = olderForm({
       title: 'current',
       polarity: 'n',
       formatVersion: 2,
@@ -329,7 +367,7 @@ describe('the structure gate', () => {
       givens: { L: '1e-6', gm_id: '12', id: 'I', vds: '0.9' },
       equations: [],
       checks: [],
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table);
     expect(res.verdict?.verdict).toBe('undetermined');
     // The finding is on the item of I, and no search of I ran.
@@ -359,16 +397,13 @@ describe('the structure gate', () => {
   });
 
   it('leaves to validation a relation that does not read its param, and reports it once', () => {
-    const doc: SheetDoc = {
-      title: 'not read',
-      polarity: 'n',
-      params: [
+    const doc = olderAlgebra(
+      [],
+      [
         { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
         { name: 'q', value: 1 },
       ],
-      equations: [],
-      checks: [],
-    };
+    );
     const res = runSheet(doc);
     expect(res.structure).toBeUndefined();
     // Every error is about x, and there is exactly one: validation's refusal, which the solve
@@ -425,13 +460,13 @@ describe('the structure gate', () => {
     // full circuit keeps its starting values, and the param is refused once, by the full circuit.
     const ota = sheet('otas/telescopic-cascode-ota.json');
     const simplified = { ...ota, simplifications: ['no-channel-length-modulation'] } as SheetDoc;
-    const withZz: SheetDoc = {
+    const withZz: SheetDoc = olderForm({
       ...simplified,
       params: [
         ...simplified.params,
         { name: 'zz', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'VDD', rhs: '2' } },
       ],
-    };
+    });
     const base = runSheet(simplified, table, undefined, REFS);
     const res = runSheet(withZz, table, undefined, REFS);
     expect(base.simplified?.outcome).toBe('found');
@@ -454,29 +489,22 @@ describe('the structure gate', () => {
   });
 
   it('takes an imposed param as a value: what reads it is evaluated', () => {
-    const doc = (equations: SheetDoc['equations']): SheetDoc => ({
-      title: 'imposed',
-      polarity: 'n',
-      params: [
-        { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X + nope', rhs: '1' } },
-      ],
-      equations,
-      checks: [],
-    });
-    const direct = evaluateSheet(doc([{ name: 'y', expr: 'X*2' }]), undefined, undefined, {
-      imposed: { X: 3 },
+    const doc = (equations: Equations): LinedSheet =>
+      linesOfFile({ ...unknown, required: { V: 0.5 }, equations });
+    const direct = evaluateSheet(doc([{ name: 'y', expr: 'V*2' }]), table, undefined, {
+      imposed: { V: 3 },
     });
     expect(direct.values.y).toBe(6);
     expect(direct.withheld).toBeUndefined();
     expect(direct.structure).toBeUndefined();
     const through = evaluateSheet(
       doc([
-        { name: 'z', expr: 'X + 1' },
+        { name: 'z', expr: 'V + 1' },
         { name: 'y', expr: 'z*2' },
       ]),
+      table,
       undefined,
-      undefined,
-      { imposed: { X: 3 } },
+      { imposed: { V: 3 } },
     );
     expect(through.values.y).toBe(8);
     expect(through.withheld).toBeUndefined();
@@ -487,7 +515,7 @@ describe('the structure gate', () => {
     // gm/ID the device is placed by; held, the device keeps its width and current, its voltage no
     // longer reads gm/ID, and nothing determines G there. Validation reads the sheet as written,
     // where G is determined, so the gate reports it at the end.
-    const doc = {
+    const doc = olderForm({
       title: 'held only',
       polarity: 'n',
       formatVersion: 2,
@@ -500,7 +528,7 @@ describe('the structure gate', () => {
       equations: [{ name: 'gg', expr: 'G*2' }],
       checks: [],
       operatingRange: [{ name: 'hi', set: { b: '1' } }],
-    } as unknown as SheetDoc;
+    } as unknown as SheetDoc);
     const res = runSheet(doc, table);
     expect(res.designPoint?.verdict).toBe('compliant');
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -524,13 +552,11 @@ describe('the structure gate', () => {
 
   it('withholds what reads an unknown that something outside the graph leaves without a value', () => {
     const { graph } = treeOf(
-      linesOf(
-        algebra([
-          { name: 'x', expr: 'a + 1' },
-          { name: 'y', expr: 'x*2' },
-          { name: 'z', expr: 'a*3' },
-        ]),
-      ),
+      algebra([
+        { name: 'x', expr: 'a + 1' },
+        { name: 'y', expr: 'x*2' },
+        { name: 'z', expr: 'a*3' },
+      ]),
     );
     const from = { level: 'bias.', name: 'Q1' };
     const { levels, withheld } = structureGates(graph, { without: new Map([['e:x', from]]) });

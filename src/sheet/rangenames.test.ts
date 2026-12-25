@@ -2,22 +2,46 @@
 // claimed range it is — never the end's bare name alone.
 
 import { describe, expect, it } from 'vitest';
+import { linesOfFile } from './file/file.fixtures';
 import { REFS, sheet, table } from './library.fixtures';
+import { olderForm } from './lines.fixtures';
 import { namingRangeEnds, rangeEndNames, runSheet, type SheetDoc } from './index';
 
-const doc = (ends: SheetDoc['operatingRange']): SheetDoc => ({
-  title: 't',
-  polarity: 'n',
-  params: [
-    { name: 'CM_dc', value: 1.2, unit: 'V' },
-    { name: 'CM_lo', value: 0.9, unit: 'V' },
-    { name: 'CM_hi', value: 1.5, unit: 'V' },
-    { name: 'V_n', value: 0.3, unit: 'V', solveFor: 'CM_dc', min: 0, max: 1 },
-  ],
-  equations: [],
-  checks: [],
-  operatingRange: ends,
-});
+/** A sheet of the older form, which names each end of its range and can set several values at one. */
+const doc = (ends: SheetDoc['operatingRange']): SheetDoc =>
+  olderForm({
+    title: 't',
+    polarity: 'n',
+    params: [
+      { name: 'CM_dc', value: 1.2, unit: 'V' },
+      { name: 'CM_lo', value: 0.9, unit: 'V' },
+      { name: 'CM_hi', value: 1.5, unit: 'V' },
+      { name: 'V_n', value: 0.3, unit: 'V', solveFor: 'CM_dc', min: 0, max: 1 },
+    ],
+    equations: [],
+    checks: [],
+    operatingRange: ends,
+  });
+/** The names of the corners of two ranges, the first one from `min` to `max`. */
+const corners = (min: number | string, max: number | string): string[] => [
+  ...rangeEndNames(
+    linesOfFile({
+      formatVersion: 3,
+      title: 't',
+      params: [
+        { name: 'CM_dc', owner: 'spec', value: 1.2, unit: 'V', operatingRange: { min, max } },
+        {
+          name: 'VDD',
+          owner: 'spec',
+          value: 1.5,
+          unit: 'V',
+          operatingRange: { min: 1.4, max: 1.6 },
+        },
+        { name: 'margin', owner: 'spec', value: 0.2, unit: 'V' },
+      ],
+    }),
+  ).values(),
+];
 
 describe('rangeEndNames', () => {
   it('names each end by the value it fixes and which end of the range it is', () => {
@@ -77,21 +101,18 @@ describe('rangeEndNames', () => {
   });
 
   it('names a corner by its values, and adds which end only where two would read the same', () => {
-    const axes = (lo: string, hi: string): SheetDoc => ({
-      ...doc([]),
-      operatingAxes: [
-        { param: 'CM_dc', lo, hi },
-        { param: 'CM_hi', lo: '1.4', hi: '1.6' },
-      ],
-    });
-    const apart = [...rangeEndNames(axes('0.9', '1.3')).values()];
-    expect(apart).toContain('CM_dc\u00a0=\u00a0900\u00a0mV, CM_hi\u00a0=\u00a01.4\u00a0V');
-    expect(new Set(apart).size).toBe(apart.length);
-    const same = [...rangeEndNames(axes('0.9', '0.9')).values()];
+    const apart = corners(0.9, 1.3);
+    expect(apart).toContain('CM_dc\u00a0=\u00a0900\u00a0mV, VDD\u00a0=\u00a01.4\u00a0V');
+    expect(new Set(apart).size).toBe(4);
+    const same = corners(0.9, 0.9);
     expect(same).toContain(
-      'CM_dc\u00a0=\u00a0900\u00a0mV, CM_hi\u00a0=\u00a01.4\u00a0V (low CM_dc, low CM_hi)',
+      'CM_dc\u00a0=\u00a0900\u00a0mV, VDD\u00a0=\u00a01.4\u00a0V (low CM_dc, low VDD)',
     );
-    expect(new Set(same).size).toBe(same.length);
+    expect(new Set(same).size).toBe(4);
+  });
+
+  it('quotes an end that an expression gives, until a run resolves it', () => {
+    expect(corners('VDD - margin', 1.5)[0]).toMatch(/^CM_dc\u00a0=\u00a0VDD - margin, VDD/);
   });
 
   it('names a library sheet’s ends from its run, and says where an end a message quotes is', () => {
