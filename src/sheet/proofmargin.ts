@@ -86,14 +86,18 @@ export function withinTableError(
   return isOpen ? { open: { ...open, error, source } } : { source };
 }
 
-/** The transistor whose own line gives its length, among several with one length, and the first of them where
- *  none does: a transistor can take the length of another one, or of a value of the sheet. */
-export const withOwnLength = (tree: SheetTree, devices: readonly string[]): string =>
-  devices.find((device) => {
+/** The transistor whose own line gives its length, among several with one length, and the first of them by
+ *  name where none does: a transistor can take the length of another one, or of a value of the sheet. The
+ *  order of the entries in the sheet does not count. */
+export const withOwnLength = (tree: SheetTree, devices: readonly string[]): string => {
+  const byName = [...devices].sort();
+  const own = byName.find((device) => {
     const lv = tree.levels.get(device === OWN_DEVICE ? '' : device + PATH_SEP);
     const source = lv && lengthSource(tree, lv);
     return source && source.at === lv.parent && source.param === `${lv.line!.name}.L`;
-  }) ?? devices[0];
+  });
+  return own ?? byName[0];
+};
 
 /** Where the device at `path` is read along an axis of its table, if it has a result in `pass`. A device
  *  that waits for its current has an operating point and no size. */

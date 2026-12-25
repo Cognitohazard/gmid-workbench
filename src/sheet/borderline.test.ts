@@ -150,6 +150,7 @@ describe('the hint', () => {
       linesOfFile({
         formatVersion: 3,
         title: 'transistors side by side',
+        params: [{ name: 'L_all', owner: 'choice', value: 7e-7, unit: 'm' }],
         transistors: own.map((o, i) => ({ name: `M${i + 1}`, type: 'n', ...states, ...o })),
         equations: [{ name: 'I', expr: own.map((_, i) => `M${i + 1}.id`).join(' + '), unit: 'A' }],
         checks: [atMost(limit)],
@@ -163,6 +164,12 @@ describe('the hint', () => {
   it('names the transistor whose length the sheet writes', () => {
     expect(hint({ L: 'M2.L' }, {})).toBe('Simulate M2 at L = 700 nm to find out.');
     expect(hint({}, { L: 'M1.L' })).toBe('Simulate M1 at L = 700 nm to find out.');
+  });
+
+  it('names the same transistor for any order of the entries, where a value of the sheet gives the length', () => {
+    const [m1, m2] = ['M1', 'M2'].map((name) => ({ name, L: 'L_all' }));
+    expect(hint(m1, m2)).toBe('Simulate M1 at L = 700 nm to find out.');
+    expect(hint(m2, m1)).toBe(hint(m1, m2));
   });
 
   it('names the length that gives most of the error, and the design where none does', () => {
