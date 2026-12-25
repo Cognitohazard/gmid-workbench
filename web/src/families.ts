@@ -59,6 +59,8 @@ export interface Bench {
   /** The device of the active table — the primary of every sheet panel on the dashboard. */
   readonly primary: CharacterizedDevice | undefined;
   readonly options: readonly DeviceOption[];
+  /** Another text whenever a calculation can read something else: the active device, which a sheet that
+   *  names no device reads, a device, or the values of a table. */
   readonly revision: string;
   readonly designate: (deviceUid: string, key: ConditionKey) => void;
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
