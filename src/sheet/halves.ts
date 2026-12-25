@@ -138,6 +138,11 @@ function sameOf(
   return same;
 }
 
+/** The node that takes the place of each node when two equal halves of a circuit are exchanged. A node
+ *  that both halves share isn't in it. */
+export const equalNodes = (flat: FlatCircuit): ReadonlyMap<string, string> =>
+  new Map(exchangesOf(flat).flatMap(({ nodes }) => [...nodes]));
+
 /**
  * The statements of a circuit with each two equal halves as one, and what each unknown of the other half
  * is. Two halves are equal where exchanging them gives the same circuit again, and where what the sheet

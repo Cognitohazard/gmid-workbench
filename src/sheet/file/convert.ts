@@ -30,7 +30,8 @@ import {
   type LinedSheet,
   type TransistorLine,
 } from '../lines';
-import { statesWiring } from '../flat';
+import { flatCircuit, statesWiring } from '../flat';
+import { equalNodes } from '../halves';
 import { sanitizeSheet, sheetRefusal } from '../load';
 import { resolveSheetRefs, type SheetRefHit, type SheetRefIndex } from '../resolve';
 import { treeOf, type SheetTree } from '../structure';
@@ -76,7 +77,7 @@ import {
   type FileTransistor,
 } from './form';
 import { meanVoltage, nodeVoltage, withJoinedNames, withNames, withSizes } from './names';
-import { currentCount, equalHalves, heldBySource, loopPorts, nodeValues } from './nodevoltages';
+import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
 import { withNewNames, type OldNames, type Renamed } from './oldnames';
 import { readSheet } from './read';
 
@@ -548,14 +549,16 @@ class Conversion {
       byBench.includes(node) || (bySource.has(node) && this.typed(expr));
     const others = levels.filter((level) => !isImposed(level));
     const typed = new Map(others);
-    const pairs = equalHalves(this.tree, [...typed.keys()]).filter(
-      ([a, b]) => typed.get(a) === typed.get(b),
-    );
+    const equal = equalNodes(flatCircuit(this.tree.levels.values()));
+    const done = new Set<string>();
     return {
       imposed: levels.filter(isImposed),
       required: others.flatMap(([node, expr]): [string[], string][] => {
-        const pair = pairs.find((nodes) => nodes.includes(node)) ?? [node];
-        return pair[0] === node ? [[pair, expr]] : [];
+        if (done.has(node)) return [];
+        const other = equal.get(node);
+        if (other === undefined || typed.get(other) !== expr) return [[[node], expr]];
+        done.add(other);
+        return [[[node, other], expr]];
       }),
     };
   }

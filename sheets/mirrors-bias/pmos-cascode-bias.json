@@ -117,5 +117,6 @@
   "formatVersion": 2,
   "nodes": { "d": "vc", "g": "vc", "s": "m", "b": "vdd" },
   "elements": [{ "name": "icb", "kind": "I", "between": ["vc", "gnd"], "value": "I_cb" }],
+  "levels": { "vdd": "VDD" },
   "ports": ["vdd", "vc"]
 }

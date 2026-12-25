@@ -77,28 +77,6 @@ export const currentCount = (tree: SheetTree, node: string): number =>
   currentsAt(flatCircuit(tree.levels.values())).get(node)?.length ?? 0;
 
 /**
- * The pairs among `nodes` that are the same node of two equal halves, such as the two outputs of a fully
- * differential amplifier. The same parts are at both: the transistors there have a placement on each.
- */
-export function equalHalves(tree: SheetTree, nodes: readonly string[]): [string, string][] {
-  const currents = currentsAt(flatCircuit(tree.levels.values()));
-  const partOf = (c: NodeCurrent): string =>
-    'device' in c
-      ? `${c.device.at.path} ${c.end}`
-      : `${c.element.element.kind} ${c.element.element.value} ${c.into}`;
-  const partsAt = (node: string): string => (currents.get(node) ?? []).map(partOf).sort().join();
-  const isOnTransistor = (node: string): boolean =>
-    !!currents.get(node)?.some((c) => 'device' in c);
-  const pairs: [string, string][] = [];
-  for (const node of nodes.filter(isOnTransistor)) {
-    if (pairs.some((pair) => pair.includes(node))) continue;
-    const others = nodes.filter((x) => x !== node && partsAt(x) === partsAt(node));
-    if (others.length === 1) pairs.push([node, others[0]]);
-  }
-  return pairs;
-}
-
-/**
  * The port that a feedback loop outside the sheet drives, for each node that a loop keeps at its voltage.
  * `loops` has the node of each loop, or the two outputs whose mean it keeps. `imposed` has the nodes that
  * a source holds, and `stated` the ports that the sheet names.

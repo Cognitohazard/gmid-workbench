@@ -15,33 +15,23 @@ import { writeSheet } from './write';
 
 const entries = libraryEntries();
 
-interface InLibrary {
-  /** What is missing. */
-  readonly notSet?: string[];
-  /** The input that a loop drives, for each node that keeps its voltage at each condition. */
-  readonly loops?: Record<string, string>;
-}
-
-/** The library sheets that don't state something, or that keep the voltage of an inner node or an output. */
-const LIBRARY: Readonly<Record<string, InLibrary>> = {
-  'applications/ldo-pass-device-error-amp': { loops: { out: 'vg' } },
-  'mirrors-bias/pmos-bias-diode': { notSet: ['V(vdd)'] },
-  'mirrors-bias/pmos-bias-reference': { notSet: ['V(vdd)'] },
-  'mirrors-bias/pmos-cascode-bias': { notSet: ['V(vdd)'] },
-  'multistage/class-ab-output-monticelli': { loops: { out: 'gn' } },
-  'multistage/fd-telescopic-ota': { loops: { outn: 'vbp', outp: 'vbp' } },
-  'multistage/fd-two-stage-ota': { loops: { outp: 'vbp', outn: 'vbp' } },
-  'multistage/two-stage-cascode-comp-ota': { loops: { out: 'vinn' } },
-  'multistage/two-stage-miller-ota': { loops: { out: 'vinn' } },
-  'otas/current-mirror-ota': { loops: { out: 'vinn' } },
-  'otas/five-transistor-ota': { loops: { out: 'vinn' } },
-  'otas/folded-cascode-ota': { loops: { out: 'vinn' } },
-  'otas/gain-boosted-cascode-ota': { loops: { out: 'vinn', a: 'vgn', b: 'vgp' } },
-  'otas/inverter-based-ota': { loops: { out: 'in' } },
-  'otas/telescopic-cascode-ota': { loops: { out: 'vinn' } },
-  'stages/cascode-cs-amp': { loops: { out: 'vbp' } },
-  'stages/cmos-inverter-amp': { loops: { out: 'in' } },
-  'stages/cs-amp-current-source-load': { loops: { out: 'in' } },
+/** The input that a loop drives, for each node of a library sheet that keeps its voltage at each condition. */
+const LOOPS: Readonly<Record<string, Record<string, string>>> = {
+  'applications/ldo-pass-device-error-amp': { out: 'vg' },
+  'multistage/class-ab-output-monticelli': { out: 'gn' },
+  'multistage/fd-telescopic-ota': { outn: 'vbp', outp: 'vbp' },
+  'multistage/fd-two-stage-ota': { outp: 'vbp', outn: 'vbp' },
+  'multistage/two-stage-cascode-comp-ota': { out: 'vinn' },
+  'multistage/two-stage-miller-ota': { out: 'vinn' },
+  'otas/current-mirror-ota': { out: 'vinn' },
+  'otas/five-transistor-ota': { out: 'vinn' },
+  'otas/folded-cascode-ota': { out: 'vinn' },
+  'otas/gain-boosted-cascode-ota': { out: 'vinn', a: 'vgn', b: 'vgp' },
+  'otas/inverter-based-ota': { out: 'in' },
+  'otas/telescopic-cascode-ota': { out: 'vinn' },
+  'stages/cascode-cs-amp': { out: 'vbp' },
+  'stages/cmos-inverter-amp': { out: 'in' },
+  'stages/cs-amp-current-source-load': { out: 'in' },
 };
 
 const converted = (path: string) =>
@@ -68,10 +58,8 @@ describe('the sheets of the library', () => {
     expect(read.findings).toEqual([]);
     expect(writeSheet(read.file!)).toBe(text);
 
-    const { notSet = [], loops } = LIBRARY[path] ?? {};
-    expect(file!.feedback).toEqual(loops);
-    const own = report.toSet.filter((t) => t.sheet === undefined);
-    expect(own).toEqual(notSet.map((what) => ({ what, why: 'not set' })));
+    expect(file!.feedback).toEqual(LOOPS[path]);
+    expect(report.toSet).toEqual([]);
     const said = JSON.stringify(file, (key, value: unknown) =>
       ['description', 'note', 'justification'].includes(key) ? undefined : value,
     );
@@ -437,6 +425,27 @@ describe('the node voltages that a sheet types', () => {
       const { file } = halves('1');
       expect(file.required).toEqual({ 'V(outp)': 'V_out', 'V(outn)': 1 });
       expect(file.feedback).toEqual({ outp: 'vinn', outn: 'vinp' });
+    });
+
+    it('stay apart where a transistor below the outputs differs', () => {
+      const under = (gm_id: string) => {
+        const both = (block: ReturnType<typeof on>, d: string, s: string) => ({
+          ...block,
+          nodes: [block.nodes, { ...block.nodes, d, s }],
+        });
+        const point = { gm_id: '10', id: 'I_d', vds: undefined };
+        const cascodes = both(on('casc', 'outn vcn x', 'n', point), 'outp', 'y');
+        const loads = both(on('load', 'outn vbp vdd', 'p', point), 'outp', 'vdd');
+        const pair = [
+          on('m', 'x vinp tail', 'n', point),
+          on('m2', 'y vinn tail', 'n', { ...point, gm_id }),
+        ];
+        const tail = on('tail', 'tail vbn gnd', 'n', point, 'm__id + m2__id');
+        const levels = { vdd: '1.8', vbn: '0.6', vcn: '1.2', outp: 'V_out', outn: 'V_out' };
+        const ports = ['vinp', 'vinn', 'vbn', 'vbp'];
+        return circuit([...pair, cascodes, loads, tail], { ports, levels }).file.required;
+      };
+      expect(under('12')).toEqual({ 'V(outp)': 'V_out', 'V(outn)': 'V_out' });
     });
 
     it('have no loop where no gate moves both the same way', () => {
