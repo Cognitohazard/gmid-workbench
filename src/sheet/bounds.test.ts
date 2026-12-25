@@ -74,6 +74,63 @@ describe('the bounds that Kirchhoff’s current law gives', () => {
   });
 });
 
+describe('the rounding of the bounds', () => {
+  const typed = (file: FileSheet, ids: Record<string, number | string>): object[] =>
+    (file.transistors as { name: string }[]).map((t) =>
+      ids[t.name] === undefined ? t : { ...t, id: ids[t.name] },
+    );
+  const without = (list: object[], name: string, key: string): object[] =>
+    list.map((t) =>
+      'name' in t && t.name === name
+        ? Object.fromEntries(Object.entries(t).filter(([k]) => k !== key))
+        : t,
+    );
+  const outcomeOf = (file: FileSheet) => {
+    const by = { rangePoint: 'none' as const, settings };
+    const { verdict } = evaluateLines(readSheet(file).lines!, table, undefined, by);
+    return {
+      verdict: verdict!.verdict,
+      outside: verdict!.failed.filter(({ cause }) => cause.kind === 'outside-range'),
+    };
+  };
+
+  // Read the other way round, the loop makes an error larger by one million in each pass.
+  it.each([1e-3, 3e-6, 1e-6])('does not grow in a branch with %s of the tail current', (share) => {
+    // E1 has no gm/ID yet.
+    const branch = { ...wired('E1', 'n', 'vdd ve tail gnd'), L: 5e-7, id: `${share}*I_tail` };
+    const file = {
+      ...ota(),
+      params: [{ ...find('I_tail'), range: { min: 1e-6, max: 1e-3 } }],
+      imposed: { ...ota().imposed!, ve: 'find', inn: 'find' },
+      transistors: [...typed(ota(), { M1: 1e-5, M2: 1e-5 }), branch],
+      required: {},
+    } as unknown as FileSheet;
+    expect(bounds(file)('p:I_tail')[0] / 2e-5).toBeCloseTo(1, 2);
+    expect(outcomeOf(file)).toEqual({ verdict: 'undetermined', outside: [] });
+  });
+
+  // M3 without a gm/ID leaves the sheet unfinished, and only the typed currents say something then.
+  it.each([
+    { rest: 0, isFinished: true },
+    { rest: 0, isFinished: false },
+    { rest: 1e-9, isFinished: true },
+    { rest: 1e-9, isFinished: false },
+  ])('puts a current below zero only by more than that: $rest A', ({ rest, isFinished }) => {
+    const currents = typed(ota(), { M1: 1e-5, M2: 2e-5, M5: 3e-5 - rest });
+    const file = {
+      ...ota(),
+      params: [{ ...find('I_b'), range: { min: 0 } }],
+      imposed: { ...ota().imposed!, inn: 'find' },
+      transistors: isFinished ? currents : without(currents, 'M3', 'gm_id'),
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'tail'], value: 'I_b' }],
+      required: {},
+    } as unknown as FileSheet;
+    const { verdict, outside } = outcomeOf(file);
+    expect(outside).toHaveLength(rest ? 1 : 0);
+    expect(verdict === 'infeasible').toBe(rest > 0);
+  });
+});
+
 describe('an empty value', () => {
   const spec = (name: string, value?: number) => ({ name, owner: 'spec', value });
 

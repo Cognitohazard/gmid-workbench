@@ -1240,9 +1240,11 @@ export class Report {
       const { name, unit, range } = p;
       if (!range || !p.open || own(imposed, path + name) !== undefined) return [];
       const { min = -Infinity, max = Infinity } = range;
-      // A search ends beside its root, and a value at an end of the range is inside.
+      // A search ends beside its root, and a value at an end of the range is inside. A current that others
+      // leave has their rounding.
+      const rounding = unit === 'A' ? CURRENT_ROUNDING * this.largestCurrent : 0;
       const slack = (end: number, other: number): number =>
-        FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
+        Math.max(rounding, FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0)));
       const isBelow = (x: number): boolean => x < min - slack(min, max);
       const isAbove = (x: number): boolean => x > max + slack(max, min);
       const value = own(res.values, name);
@@ -1258,6 +1260,18 @@ export class Report {
       return [{ ref, cause: { kind: 'outside-range', data } }];
     });
   }
+
+  /** The largest current of the circuit [A]. */
+  private get largestCurrent(): number {
+    const { order } = this.pass.of;
+    return (this.ownLargest ??= [...order.cell.keys()].reduce((most, id) => {
+      const { kind, name } = partsOf(id);
+      const isCurrent = kind === 'component' || (kind === 'device' && name === 'id');
+      const size = isCurrent ? Math.abs(this.value(id) ?? 0) : 0;
+      return size > most && Number.isFinite(size) ? size : most;
+    }, 0));
+  }
+  private ownLargest?: number;
 
   /** What the typed values of the sheet file and Kirchhoff's current law alone say about a value. */
   private get bounds(): ReturnType<typeof boundsOf> {
@@ -1737,6 +1751,10 @@ const BALANCE_TOL_REL = 1e-6;
 
 /** How far beyond an end of its range a found value still counts as that end. */
 const FOUND_AT_END = 1e-4;
+
+/** How far off a current can be that a balance of other currents leaves, as a fraction of the largest
+ *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
+const CURRENT_ROUNDING = 1e-9;
 
 /** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
  *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and
