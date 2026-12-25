@@ -8,14 +8,17 @@ import {
   displayConversion,
   formatDisplay,
   formatQuantity,
-  marginText,
-  millivoltText,
+  sharePercentText,
+  addToTable,
+  lineText,
+  shortNumber,
   tableErrorShare,
+  withinTexts,
   type ReadBetween,
-  type Region,
   type Shift,
   type TableError,
   type TableErrorGap,
+  type WithinError,
 } from '@gmid/mostab-core';
 import { axisUnit, escapeHtml } from './labels';
 
@@ -24,16 +27,6 @@ export interface Written {
   readonly unit?: string;
   readonly display?: string;
 }
-
-/** At most two significant digits, and none past `decimals`, unless that leaves only zeros. */
-function shortNumber(x: number, decimals: number): number {
-  const two = Number(x.toPrecision(2));
-  return Number(two.toFixed(decimals)) || Number(x.toPrecision(1));
-}
-
-/** A share of a value in percent. A value has four figures, so its last digit is at most 0.1 % of
- *  it, and the percentage goes no finer than that. */
-const percent = (share: number): string => `${shortNumber(share * 100, 1)}${UNIT_SPACE}%`;
 
 /** The error in dB of a number that is written in dB, whichever unit the sheet calculates it in. */
 function inDb(value: number, error: TableError, { unit, display }: Written): number | undefined {
@@ -54,52 +47,16 @@ export function errorText(value: number, error: TableError, as: Written): string
   if (db !== undefined) return `${shortNumber(db, 2)}${UNIT_SPACE}dB`;
   if (overValue(value, error, as))
     return formatDisplay(Number(error.error.toPrecision(2)), as.unit, as.display, false, true);
-  return percent(tableErrorShare(value, error, as.unit));
+  return sharePercentText(tableErrorShare(value, error, as.unit));
 }
 
 /** The error in full, for the first line of a reason: `0.1 dB, or 1.1 %`. */
 const errorInFull = (value: number, error: TableError, as: Written): string => {
   const text = errorText(value, error, as);
   if (inDb(value, error, as) !== undefined)
-    return `${text}, or ${percent(tableErrorShare(value, error, as.unit))}`;
+    return `${text}, or ${sharePercentText(tableErrorShare(value, error, as.unit))}`;
   return overValue(value, error, as) ? `${text}, which is larger than the value` : text;
 };
-
-/** A margin that is smaller than its table error, and that error. */
-export interface WithinError {
-  /** The margin, and its limit, in the unit of the check. */
-  readonly margin: number;
-  readonly limit: number;
-  readonly error: TableError;
-  readonly unit?: string;
-  /** The region that the check requires of a transistor. Its margin reads in millivolts. */
-  readonly region?: Region;
-}
-
-/** The two as a row writes them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the margin of a
- *  region check, with the digits that keep the margin the smaller of them. Against a limit of 0
- *  there is no percentage, so both are in their own unit. */
-export function withinTexts({ margin, limit, error, unit, region }: WithinError): {
-  margin: string;
-  error: string;
-} {
-  if (limit === 0 && !region) {
-    const text = (v: number): string =>
-      formatDisplay(Number(v.toPrecision(2)), unit, undefined, false, true);
-    return { margin: text(margin), error: text(error.error) };
-  }
-  const [m, e] = [margin, error.error].map((v) => (region ? v * 1e3 : (v / Math.abs(limit)) * 100));
-  const read = (t: string): number => Math.abs(parseFloat(t.replace('−', '-')));
-  const plain = region ? millivoltText(margin, true) : marginText(margin / Math.abs(limit));
-  const short = region ? millivoltText(error.error) : percent(e / 100);
-  if (read(plain) < read(short)) return { margin: plain, error: short };
-  let digits = 2;
-  while (digits < 6 && Number(Math.abs(m).toPrecision(digits)) >= Number(e.toPrecision(digits)))
-    digits++;
-  const text = (v: number): string =>
-    `${Number(v.toPrecision(digits))}${UNIT_SPACE}${region ? 'mV' : '%'}`;
-  return { margin: `${m < 0 ? '−' : '+'}${text(Math.abs(m))}`, error: text(e) };
-}
 
 /** An axis in words. The length reads as a word, and a voltage as its symbol. */
 const AXIS_WORDS: Readonly<Record<string, string>> = {
@@ -146,28 +103,18 @@ export function sourceLines(
     : alone
       ? `reading ${axis === 'l' ? 'the length' : word} at ${axisText(device.at, axis)}, between table points at ${range}`
       : `${devicesWord([device.device])}, whose ${word} of ${axisText(device.at, axis)} is between table points at ${range}`;
-  // A length between two stored ones may not help, because a model changes at certain lengths. The
-  // length that a device uses always does.
-  const lengths = device
-    ? [device.at]
-    : [...new Set(reads.filter((r) => r.axis === axis).map((r) => r.at))].sort((a, b) => a - b);
-  const add =
-    axis === 'l'
-      ? lengths.length === 1
-        ? `Add a length of ${axisText(lengths[0], axis)} to the table.`
-        : `Add the lengths ${andWords(lengths.map((l) => axisText(l, axis)))} to the table.`
-      : device
-        ? `Add a ${word} step between ${range} to the table.`
-        : `Add ${word} steps to the table.`;
-  return [`Most of it comes from ${from}.`, add];
+  const add = lineText(addToTable(axis, device ? [device] : reads.filter((r) => r.axis === axis)));
+  return [`Most of it comes from ${from}.`, `${add.charAt(0).toUpperCase()}${add.slice(1)}.`];
 }
 
 /** What the estimate is, under each reason. What it keeps decides which numbers have an error: a
  *  sheet keeps its widths, and a transistor sized in the Viewer keeps what is typed. `alone` is for that one. */
-export const estimateLine = (alone = false): string =>
-  `The estimate keeps ${alone ? 'the two values you set' : 'every width'}, leaves out a stored ` +
-  'point, reads it from its neighbours and scales the difference to the table spacing. The real ' +
-  'error can be smaller or larger.';
+export const estimateLine = ({ isWide }: TableError, alone = false): string =>
+  `The estimate keeps ${alone ? 'the two values you set' : 'every width'}, ` +
+  (isWide
+    ? 'reads the table between its points in several ways and adds the largest change along each axis.'
+    : 'leaves out a stored point, reads it from its neighbours and scales the difference to the table spacing.') +
+  ' The real error can be smaller or larger.';
 
 /** What an estimate leaves out, as a note. Undefined for a point with no estimate at all, which has
  *  no number to describe. `alone` is for one transistor that has no name. */
@@ -199,29 +146,33 @@ export interface ReasonOf extends Written {
   readonly error: TableError;
   /** The margin, where the mark says that the table can't decide the check, and where that margin
    *  was read when it is not at the point of the number. */
-  readonly within?: WithinError & { readonly where?: string };
+  readonly within?: WithinError & { readonly error: TableError; readonly where?: string };
   readonly reads: readonly ReadBetween[];
-  readonly gaps: readonly TableErrorGap[];
   readonly device?: ReadBetween;
   readonly alone?: boolean;
 }
+
+/** What stands before an error that is only a part, because one of its trial evaluations gave no result. */
+const atLeast = ({ gaps }: TableError): string =>
+  gaps?.some((g) => g.why === 'no-result') ? 'at least ' : '';
 
 /** The reason of a mark, line by line, as safe HTML. */
 export function reasonHtml(r: ReasonOf): string[] {
   const { within } = r;
   const lines = [
-    `The estimated table error of ${r.what} is ${escapeHtml(errorInFull(r.value, r.error, r))}.`,
+    `The estimated table error of ${r.what} is ${atLeast(r.error)}${escapeHtml(errorInFull(r.value, r.error, r))}.`,
   ];
   if (within) {
     const t = withinTexts(within);
     lines.push(
       typeset(
-        `The margin${within.where ? ` at ${within.where}` : ''} is ${t.margin}, and its table error is ${t.error}.`,
+        `The margin${within.where ? ` at ${within.where}` : ''} is ${t.margin}, and its table error is ${atLeast(within.error)}${t.error}.`,
       ),
     );
   }
   const { most } = within ? within.error : r.error;
   if (most) lines.push(...sourceLines(most, r.reads, r.device, r.alone).map(typeset));
-  lines.push(...r.gaps.flatMap((g) => gapText(g, r.alone) ?? []).map(typeset));
-  return lines;
+  const gaps = [...(r.error.gaps ?? []), ...(within?.error.gaps ?? [])];
+  const left = new Set(gaps.flatMap((g) => gapText(g, r.alone) ?? []));
+  return [...lines, ...[...left].map(typeset)];
 }

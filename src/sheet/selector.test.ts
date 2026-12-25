@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
 import { atHalfMicron, REFS, loadLibrary, table, twoWayVgs } from './library.fixtures';
-import { evaluateSheet, runSheet } from './index';
+import { evaluateSheet } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { describe as describeItem, lineText, verdictText } from './describe';
 import type { DeviceTable } from '../types';
 import { olderForm } from './lines.fixtures';

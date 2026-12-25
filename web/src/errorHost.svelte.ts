@@ -14,6 +14,7 @@
 import {
   conditionKeyId,
   hasDesign,
+  noErrors,
   sameCondition,
   tableErrorMarked,
   tableErrorMarks,
@@ -24,22 +25,19 @@ import {
   type PointTableErrors,
   type ReadBetween,
   type SheetRefIndex,
+  type TableError,
   type TableErrorOf,
+  type WithinError,
+  withinTexts,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import {
-  errorText,
-  estimateLine,
-  reasonHtml,
-  withinTexts,
-  type WithinError,
-  type Written,
-} from './errortext';
+import { errorText, estimateLine, reasonHtml, type Written } from './errortext';
 import type { Bench } from './families';
 import type { JobOf, SheetEvaluator } from './sheetEvaluator.svelte';
 
-/** An answered run whose errors are wanted, with what it was asked on. A new object is a new
+/** An answered run whose errors are wanted, with what it was asked on. Its verdicts are the ones before the
+ *  errors are known. A new object is a new
  *  question, and the errors of the one before are dropped. */
 export interface ErrorQuestion {
   readonly bench: Bench;
@@ -127,6 +125,9 @@ export interface ErrorHost {
   readonly state: ErrorState;
   /** Whether the errors of one point are known. */
   has(point: ErrorPoint): boolean;
+  /** What the verdict of a point takes: its errors, or none where the calculation of them failed. Undefined
+   *  while they are not known yet. */
+  forVerdict(point: ErrorPoint): PointTableErrors | undefined;
   /** How many conditions have all their errors, and how many there are. */
   readonly progress: { readonly ready: number; readonly of: number };
   readonly failed: string | undefined;
@@ -168,15 +169,21 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     const q = question;
     if (!q) return [];
     const sized = q.runs.find((r) => sameCondition(r.key, baseOf(q)))?.result?.items;
-    if (!sized || !hasDesign(sized)) return [];
+    if (!sized) return [];
+    const isWhole = hasDesign(sized);
     const first = o.first();
     const isFirst = (r: ConditionRun): boolean => !!first && sameCondition(r.key, first);
     const runs = q.runs.filter((r) => r.result);
-    return [...runs.filter(isFirst), ...runs.filter((r) => !isFirst(r))].flatMap((r) =>
-      (r.points.length > 1 ? (['centre', 'ends'] as const) : (['centre'] as const)).map(
-        (points): Part => ({ key: r.key, points, id: `${conditionKeyId(r.key)} ${points}` }),
-      ),
-    );
+    return [...runs.filter(isFirst), ...runs.filter((r) => !isFirst(r))].flatMap((r) => {
+      // Without a whole design, only a point whose verdict waits for its errors has some.
+      const isAsked = (p: ConditionRun['points'][number]): boolean =>
+        isWhole || p.verdict?.notCompared === true;
+      const [centre, ...ends] = r.points;
+      return [
+        ...(isAsked(centre) ? (['centre'] as const) : []),
+        ...(ends.some(isAsked) ? (['ends'] as const) : []),
+      ].map((points): Part => ({ key: r.key, points, id: `${conditionKeyId(r.key)} ${points}` }));
+    });
   });
   const state = $derived.by((): ErrorState => {
     if (!parts.length) return 'none';
@@ -273,8 +280,8 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
 
   function mark(
     place: string,
-    m: Marked & { value: number; asked: Asked; error: { readonly error: number } },
-    within?: WithinError & { readonly where?: string },
+    m: Marked & { value: number; asked: Asked; error: TableError },
+    within?: WithinError & { readonly error: TableError; readonly where?: string },
   ): ErrorMark {
     return {
       text: `±\u00a0${errorText(m.value, m.error, m)}`,
@@ -288,10 +295,9 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
           ...m,
           within,
           reads: m.asked.errors.reads,
-          gaps: m.asked.errors.gaps,
           device: now?.devices.get(askedId(m.asked)) ?? undefined,
         }),
-      estimate: estimateLine(),
+      estimate: estimateLine(within?.error ?? m.error),
     };
   }
 
@@ -309,6 +315,8 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
       return points;
     },
     has: (point) => errorsAt(point) !== undefined,
+    forVerdict: (point) =>
+      errorsAt(point) ?? (now?.failed === undefined ? undefined : noErrors('no-answer')),
     value(place, point, name, value, as) {
       const errors = errorsAt(point);
       const error = errors && Object.hasOwn(errors.values, name) ? errors.values[name] : undefined;
@@ -339,6 +347,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
             error: margin,
             unit: as.unit,
             ...(check.region ? { region: check.region } : {}),
+            ...(check.transistor === undefined ? {} : { transistor: check.transistor }),
             ...(elsewhere ? { where: o.pointName(worst.key, worst.rangeEnd) } : {}),
           }
         : undefined;

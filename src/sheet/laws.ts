@@ -7,7 +7,7 @@ import { componentId } from './currents';
 import { prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
 import { isLine } from './lines';
-import type { Law } from './states';
+import type { Law, RelationData } from './states';
 import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
 import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
 import { unitOfRelation } from './units';
@@ -163,3 +163,7 @@ function withUnit(tree: SheetTree, law: LineLaw): LineLaw {
 
 /** A name of a sheet file, such as `M1.gm`. */
 const NAMES = /(?<![\w.])[A-Za-z_][\w.]*/g;
+
+/** Whether a relation compares two currents, or two expressions of a line, by their ratio. */
+export const isRatio = ({ law, rhs }: Pick<RelationData, 'law' | 'rhs'>): boolean =>
+  law?.kind === 'line' ? !!law.isRatio : law?.kind === 'currents' && rhs === '1';

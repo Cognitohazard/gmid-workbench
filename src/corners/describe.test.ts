@@ -75,6 +75,7 @@ const counts = (
     compliant: 0,
     nonCompliant: 0,
     noOperatingPoint: 0,
+    borderline: 0,
     undetermined: 0,
     notCalculated: 0,
     ...c,
@@ -85,6 +86,7 @@ const counts = (
       full.compliant +
       full.nonCompliant +
       full.noOperatingPoint +
+      full.borderline +
       full.undetermined +
       full.notCalculated,
   };

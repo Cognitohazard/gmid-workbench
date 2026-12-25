@@ -10,7 +10,8 @@ import type { SheetDoc, SheetRefIndex, SheetResult } from '../sheet';
 import type { LinedSheet } from '../sheet/lines';
 import type { SizedVerdict } from '../sheet/states';
 import { marginOf, rangePoints, type NamedMargin } from '../sheet/types';
-import { evaluateHeld, heldAt, type HeldOptions } from './held';
+import { evaluateHeld } from '../sheet/held';
+import { heldAt, type HeldOptions } from './held';
 import {
   missedChecks,
   pointCheck,

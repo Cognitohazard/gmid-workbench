@@ -3,21 +3,20 @@
   // sized netlist (core `spiceText`) for the simulator that the designer chooses, with the verdict in
   // its header comment, and offers Copy and Download. For a process that the tool has no data of, a row
   // asks for lines of a netlist that runs. The export writes a netlist only for a design the engine
-  // found — feasible, or non-compliant with the verdict stated — and otherwise refuses, quoting the
+  // found, with its verdict stated, and otherwise refuses, quoting the
   // engine's reason as the sheet panel shows it. Nothing leaves the machine: Download saves a file the
   // browser makes here.
   import { tick } from 'svelte';
   import {
     SIMULATORS,
     spiceText,
-    VERDICT_WORDS,
     type Line,
     type NetlistDevice,
     type Simulator,
     type SizedNetlist,
     type SpiceTextOptions,
   } from '@gmid/mostab-core';
-  import { lookOf, type AnyVerdict } from './verdict';
+  import { lookOf, wordOf, type ShownVerdict } from './verdict';
   import { disabledWhy } from './disabled';
   import { copyText, download } from './export';
   import {
@@ -49,7 +48,7 @@
     title: string;
     /** The verdict the panel shows for the run the netlist is written from; undefined where there
      *  was no run. */
-    verdict: AnyVerdict | undefined;
+    verdict: ShownVerdict | undefined;
     /** The sized netlist, where one can be written. */
     net: SizedNetlist | undefined;
     /** How it is written: model names, the condition, the verdict's reason. */
@@ -226,7 +225,8 @@
 >
   {#snippet head()}
     {#if verdict}<span class="vchip {look.cls}" data-spice-verdict={verdict}
-        ><span aria-hidden="true">{look.glyph}</span> {VERDICT_WORDS[verdict]}</span
+        ><span class:nearglyph={verdict === 'borderline'} aria-hidden="true">{look.glyph}</span>
+        {wordOf(verdict)}</span
       >{/if}
   {/snippet}
   {#if refusal}

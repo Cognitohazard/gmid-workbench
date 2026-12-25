@@ -7,7 +7,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
 import { linesOfFile, sought } from './file/file.fixtures';
-import { runSheet } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { REFS, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { DEFAULT_SETTINGS } from './settings';

@@ -9,6 +9,7 @@ import type { ProofDirection } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './structure';
+import type { ErrorSource, TableError } from './tableshift';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
@@ -569,6 +570,15 @@ export interface FailsData {
   /** The check is a least headroom: its left side is the headroom of this transistor, by its path from
    *  the sheet that holds the check, and its right side the limit, both in volts. */
   readonly transistor?: string;
+  /** The error of the margin, from the reads of the tables between their stored points (borderline.ts).
+   *  Absent where it was not calculated. */
+  readonly tableError?: MarginError;
+}
+
+/** The table error of the margin of a requirement. */
+export interface MarginError extends TableError {
+  /** Where most of it comes from, on the first requirement that a borderline verdict names. */
+  readonly source?: ErrorSource;
 }
 
 /** The closed list of causes, each with its data. */
@@ -952,17 +962,25 @@ export function withoutSet(c: Cause): Cause {
 
 /** The verdict of a sheet, over every point where it is checked (sheetVerdictOf), and of a block
  *  where it is sized. */
-export type DesignVerdict = 'infeasible' | 'non-compliant' | 'feasible' | 'undetermined';
+export type DesignVerdict =
+  'infeasible' | 'non-compliant' | 'feasible' | 'borderline' | 'undetermined';
 /** The verdict of one point: the design point, a range end, another process condition. */
-export type SizedVerdict = 'no-operating-point' | 'non-compliant' | 'compliant' | 'undetermined';
+export type SizedVerdict =
+  'no-operating-point' | 'non-compliant' | 'compliant' | 'borderline' | 'undetermined';
+
+/** The word of a point that is one of many trials, such as a sample of a sweep. Its requirements are not
+ *  compared with the error of the table, so none of them reads borderline there. A proof that misses by less
+ *  than that error leaves the point open. */
+export const trialVerdict = <V extends string>(v: V): Exclude<V, 'borderline'> | 'undetermined' =>
+  v === 'borderline' ? 'undetermined' : (v as Exclude<V, 'borderline'>);
 
 /** An item with the name of the range end it is read at (`end`), where it is not one of the design
  *  point's list. */
 export type AtEnd<R extends ItemRef = ItemRef> = R & { readonly end?: string };
 
-/** A verdict, with the failed items it rests on: for an infeasible or non-compliant one, the items
- *  that decide it; for an undetermined one, every failed item. */
-export interface Verdict<V extends string = DesignVerdict> {
+/** A verdict, with the failed items it rests on: for an infeasible, non-compliant or borderline one, the
+ *  items that decide it; for an undetermined one, every failed item that can be more than borderline. */
+export interface Verdict<V extends string = DesignVerdict> extends Compared {
   readonly verdict: V;
   /** Each failed item the verdict rests on. */
   readonly failed: readonly AtEnd<ItemRef & { readonly cause: Cause }>[];
@@ -981,8 +999,16 @@ export type MissedRequirement = AtEnd<
   ItemRef & { readonly cause: Extract<Cause, { kind: 'fails' }> }
 >;
 
+/** Whether a verdict can still change once the misses of its requirements are compared with the error of the
+ *  table. */
+export interface Compared {
+  /** The verdict is non-compliant, and no miss that decides it was compared yet. It can still become
+   *  borderline, or undetermined. */
+  readonly notCompared?: true;
+}
+
 /** One verdict over several points, with the points that decide it: none where every one complies. */
-export interface VerdictOver<V extends string, P> {
+export interface VerdictOver<V extends string, P> extends Compared {
   readonly verdict: V;
   readonly decidedBy: readonly P[];
 }
@@ -998,8 +1024,8 @@ export type SheetVerdict = Verdict & VerdictOver<DesignVerdict, RunPoint>;
 
 /**
  * Why one sample of a sweep has no design to measure: the failed items that its verdict rests on
- * (Verdict.failed), where that verdict is undetermined, infeasible or no operating point. Its text is
- * stopClause's and stopLines' (./describe.ts).
+ * (Verdict.failed), where that verdict is undetermined, infeasible or no operating point, or borderline by a
+ * proof. Its text is stopClause's and stopLines' (./describe.ts).
  */
 export interface SampleStop {
   readonly failed: Verdict['failed'];
@@ -1010,14 +1036,41 @@ export interface SampleStop {
 
 /** Why a sample whose verdict is `v` has no design to measure; null where it has one. A sheet with
  *  no operating point at a range end is non-compliant with no requirement that fails, so it has the
- *  items that prove it. */
-export const stopOf = (v: Verdict<DesignVerdict | SizedVerdict> | undefined): SampleStop | null =>
-  v?.verdict === 'undetermined' ||
-  v?.verdict === 'infeasible' ||
-  v?.verdict === 'no-operating-point' ||
-  (v?.verdict === 'non-compliant' && v.failed[0] && !v.failed.some((f) => f.cause.kind === 'fails'))
-    ? { failed: v.failed }
-    : null;
+ *  items that prove it. A borderline requirement has a design, and a borderline proof has none. */
+export function stopOf(v: Verdict<DesignVerdict | SizedVerdict> | undefined): SampleStop | null {
+  if (!v) return null;
+  const fails = v.failed.filter((f) => f.cause.kind === 'fails').length;
+  const stops =
+    v.verdict === 'undetermined' ||
+    v.verdict === 'infeasible' ||
+    v.verdict === 'no-operating-point' ||
+    (v.verdict === 'borderline' && fails < v.failed.length) ||
+    (v.verdict === 'non-compliant' && v.failed.length > 0 && !fails);
+  return stops ? { failed: v.failed } : null;
+}
+
+/** Whether a failed item misses by less than the error of the table, so that the table cannot tell whether it
+ *  holds: a requirement, or a proof that a search has no solution. Where a part of the error is not known, a
+ *  requirement is compared with the rest, and a proof is not compared. A designer can check a requirement
+ *  with one simulation, and no simulation checks a proof. */
+export function isWithinTableError(c: Cause): boolean {
+  if (c.kind === 'fails') return Math.abs(c.data.margin) < (c.data.tableError?.error ?? 0);
+  if (c.kind !== 'no-crossing' || setOf(c) || c.data.direction?.shown !== false) return false;
+  const { reason } = c.data.direction;
+  return reason.kind === 'table-error' && !reason.gap;
+}
+
+/** Where most of the error comes from that leaves a borderline verdict open, for the first miss that names it. */
+export function sourceOfMiss({ failed }: Pick<Verdict<string>, 'failed'>): ErrorSource | undefined {
+  for (const { cause: c } of failed) {
+    if (!isWithinTableError(c)) continue;
+    if (c.kind === 'fails' && c.data.tableError?.source) return c.data.tableError.source;
+    const why = c.kind === 'no-crossing' && c.data.direction;
+    if (why && !why.shown && why.reason.kind === 'table-error' && why.reason.source)
+      return why.reason.source;
+  }
+  return undefined;
+}
 
 /** Whether a value misses the range of its choice. */
 export const isOutsideRange = (i: Item): boolean =>
@@ -1143,13 +1196,16 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * give undetermined, because the point evaluated is not a solution of the sheet. One is for an item that
  * the run imposed at a given value instead of solving, which the verdict names in `imposed`. The other is
  * for a node whose currents do not balance, and for a line with a mistake (isOtherDesign).
- * The four rules are:
+ * The five rules are:
  *  1. a search failed with "no solution (proved)", or it is proved that a choice cannot be in its range:
  *     infeasible (at a checked point, no operating point);
- *  2. a critical requirement or a physical limit failed with "fails": non-compliant;
+ *  2. a critical requirement or a physical limit failed with "fails", by more than the error of the table or
+ *     not compared with it: non-compliant;
  *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
  *     search reads OPEN_RULINGS.equationOnly;
- *  4. otherwise: undetermined, with each failed item and its cause.
+ *  4. every failed item misses by less than the error of the table (isWithinTableError), and nothing else is
+ *     withheld than what waits for them: borderline;
+ *  5. otherwise: undetermined, with each other failed item and its cause.
  * A part that is not supported fails, so the verdict is undetermined where rules 1 and 2 decide
  * nothing. Those two read only numbers that do not follow from the part.
  * No rule reads an item that decides nothing (decidesNothing): an advisory requirement that fails or
@@ -1162,7 +1218,8 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
 export function verdictOf(items: readonly Item[], unread: ReadonlySet<string> = NONE): Verdict {
   const counted = items.filter((i) => !decidesNothing(i) && !onlyNotCalculated(i, unread));
   const failed = failedItems(counted);
-  let v: Verdict = { verdict: 'undetermined', failed };
+  const open = failed.filter((f) => !isWithinTableError(f.cause));
+  let v: Verdict = { verdict: 'undetermined', failed: open.length ? open : failed };
   for (const rule of VERDICT_RULES) {
     const by = rule(counted, failed);
     if (!by) continue;
@@ -1254,8 +1311,14 @@ const provedRule: VerdictRule = (_items, failed) => {
 
 /** Rule 2. */
 const failsRule: VerdictRule = (_items, failed) => {
-  const fails = failed.filter((f) => f.cause.kind === 'fails');
-  return fails.length ? { verdict: 'non-compliant', failed: fails } : undefined;
+  const fails = failed.filter((f) => f.cause.kind === 'fails' && !isWithinTableError(f.cause));
+  if (!fails.length) return undefined;
+  const isCompared = fails.some((f) => f.cause.kind === 'fails' && f.cause.data.tableError);
+  return {
+    verdict: 'non-compliant',
+    failed: fails,
+    ...(isCompared ? {} : { notCompared: true as const }),
+  };
 };
 
 /** Rule 3. */
@@ -1269,7 +1332,20 @@ const okRule: VerdictRule = (items, failed) =>
       }
     : undefined;
 
-/** The rules in the order they apply; rule 4, undetermined, is what none of them decides. The
+/** Rule 4. */
+const borderlineRule: VerdictRule = (items, failed) => {
+  const isAmong = (o: ItemRef): boolean =>
+    failed.some(
+      (f) => f.kind === o.kind && f.name === o.name && f.path.join('.') === o.path.join('.'),
+    );
+  return failed.length &&
+    failed.every((f) => isWithinTableError(f.cause)) &&
+    items.every((i) => i.status !== 'withheld' || i.on.every((o) => !o.frame && isAmong(o)))
+    ? { verdict: 'borderline', failed }
+    : undefined;
+};
+
+/** The rules in the order they apply; rule 5, undetermined, is what none of them decides. The
  *  imposed rule comes first: whether an imposed value or a failing hard requirement decides first is an
  *  open ruling, and this order is the one line that holds it. */
 const VERDICT_RULES: readonly VerdictRule[] = [
@@ -1278,6 +1354,7 @@ const VERDICT_RULES: readonly VerdictRule[] = [
   provedRule,
   failsRule,
   okRule,
+  borderlineRule,
 ];
 
 /**
@@ -1309,6 +1386,7 @@ export function atPoint(v: Verdict): Verdict<SizedVerdict> {
     infeasible: 'no-operating-point',
     'non-compliant': 'non-compliant',
     feasible: 'compliant',
+    borderline: 'borderline',
     undetermined: 'undetermined',
   };
   return { ...v, verdict: word[v.verdict] };
@@ -1327,11 +1405,11 @@ export interface PointChecked<P> {
    *  design exists. At every other point only the sizes of one design were checked. */
   readonly sized?: boolean;
   /** Absent where the engine did not calculate the point. */
-  readonly verdict?: { readonly verdict: SizedVerdict };
+  readonly verdict?: Compared & { readonly verdict: SizedVerdict };
 }
 
 /** The verdicts of a point that decide over several points, the first that any point has. */
-const DECIDING = ['non-compliant', 'no-operating-point', 'undetermined'] as const;
+const DECIDING = ['non-compliant', 'no-operating-point', 'undetermined', 'borderline'] as const;
 
 /**
  * The worst of several points of one design, in the words of one point (DECIDING). A point that the
@@ -1344,7 +1422,16 @@ export function worstOf<P>(
   if (!points.some((p) => p.verdict)) return undefined;
   for (const verdict of DECIDING) {
     const by = points.filter((p) => (p.verdict?.verdict ?? 'undetermined') === verdict);
-    if (by.length) return { verdict, decidedBy: by.map((p) => p.at) };
+    if (!by.length) continue;
+    // A point where the engine proved that there is no operating point decides as much.
+    const isOpen =
+      by.every((p) => p.verdict?.notCompared) &&
+      !points.some((p) => p.verdict?.verdict === 'no-operating-point');
+    return {
+      verdict,
+      decidedBy: by.map((p) => p.at),
+      ...(isOpen ? { notCompared: true as const } : {}),
+    };
   }
   return { verdict: 'compliant', decidedBy: [] };
 }
@@ -1357,7 +1444,8 @@ export function worstOf<P>(
  *  3. the engine proved that the sized design has no operating point at a point: non-compliant,
  *     because a design with other sizes can have one there;
  *  4. a point is undetermined, or the engine did not calculate it: undetermined;
- *  5. otherwise: feasible.
+ *  5. a point is borderline: borderline;
+ *  6. otherwise: feasible.
  * Absent where the engine calculated no point.
  */
 export function sheetVerdictOf<P>(
@@ -1370,6 +1458,7 @@ export function sheetVerdictOf<P>(
     'non-compliant': 'non-compliant',
     'no-operating-point': 'non-compliant',
     undetermined: 'undetermined',
+    borderline: 'borderline',
     compliant: 'feasible',
   };
   return worst && { ...worst, verdict: word[worst.verdict] };

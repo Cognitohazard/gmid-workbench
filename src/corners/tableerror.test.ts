@@ -201,7 +201,8 @@ describe('the table error of a value', () => {
       p.name === 'VB' ? { ...p, class: 'assumed' as const } : p,
     );
     const [centre, low] = tableErrors(assumed, deviceOn(coarse), TT, none);
-    expect(centre.values.id).toEqual(errorsOf(device()).values.M1__id);
+    const { error, most } = errorsOf(device()).values.M1__id;
+    expect(centre.values.id).toEqual({ error, most: { ...most, devices: ['givens'] } });
     expect(centre.gaps).toEqual([]);
     expect(low.gaps).toEqual([{ why: 'no-answer' }]);
   });
@@ -256,7 +257,8 @@ describe('a case with no estimate', () => {
     );
     const { gaps, values } = errorsOf(doc);
     expect(gaps).toEqual([{ why: 'no-result', axis: 'vsb' }]);
-    expect(values.M1__vgs).toEqual({ error: 0 });
+    // The shift that gives a result says how large the error is at least.
+    expect(values.M1__vgs).toEqual({ error: 0, gaps });
   });
 
   it('is named where the sheet has no sized design', () => {

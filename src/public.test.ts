@@ -122,6 +122,10 @@ const CALLS: Record<string, () => unknown> = {
   withOverrides: () => core.withOverrides(file, { L_in: 1e-6 }, REFS),
   withParams: () => core.withParams(doc, { L_in: 1e-6 }),
   withPreferred: () => core.withPreferred(doc, 'L_in', 'min'),
+  withTableErrors: () => {
+    const runs = core.runConditions(doc, device, [key], none, REFS, key, { trial: true });
+    return core.withTableErrors(doc, runs, () => () => core.noErrors('no-answer'));
+  },
   withoutRange: () => core.withoutRange(doc),
   // These take the sheet after another argument.
   inWordsOfCause: () => core.inWordsOfCause(res.warnings[0], doc),

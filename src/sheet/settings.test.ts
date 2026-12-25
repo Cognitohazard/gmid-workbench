@@ -12,7 +12,6 @@ import { withParams, type SheetDoc } from './types';
 import {
   changedSettings,
   DEFAULT_SETTINGS,
-  runSheet,
   SETTING_KEYS,
   SETTINGS_LIMITS,
   settingsFrom,
@@ -21,6 +20,7 @@ import {
   sweepSheet,
   type Settings,
 } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 
 const with_ = (over: Partial<Settings>): { settings: Settings } => ({
   settings: { ...DEFAULT_SETTINGS, ...over },

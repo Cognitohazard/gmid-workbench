@@ -10,6 +10,7 @@
     MARKS,
     lineValue,
     type FileRows,
+    type RequirementPoint,
     type RequirementResult,
     type RequirementRow,
   } from './filerows';
@@ -65,10 +66,14 @@
 
   const lineId = (row: RequirementRow): string => `${idOf(row.path)}.line`;
 
+  /** Whether a point misses a requirement: not, by less than its table error, or by more. */
+  const missOf = ({ status }: RequirementPoint): number =>
+    status === 'fail' ? 2 : status === 'borderline' ? 1 : 0;
+
   /** The point that decides about a requirement. A requirement that fails only away from the design point
    *  shows the point where it is worst, so no cross stands beside a value that is good. */
   function shownPoint({ atDesign, worst }: RequirementResult) {
-    const isElsewhere = worst?.status === 'fail' && atDesign.status !== 'fail';
+    const isElsewhere = worst !== undefined && missOf(worst) > missOf(atDesign);
     return { point: isElsewhere ? worst : atDesign, isElsewhere };
   }
 </script>
@@ -135,7 +140,10 @@
               : lineValue(row.of, row.waitsFor, value)}
           /></span
         >
-        <span class="margin" class:neg={shown?.point.status === 'fail'}
+        <span
+          class="margin"
+          class:neg={shown?.point.status === 'fail'}
+          class:near={shown?.point.status === 'borderline'}
           >{@html shown?.point.marginHtml ?? ''}</span
         >
         {#if row.kind}
@@ -162,8 +170,11 @@
             ></span
           >
         {:else if result?.worst}
-          <span class="note" class:neg={result.worst.status === 'fail'} data-worst
-            >worst {@html result.worst.marginHtml} at {@html result.worst.whereHtml}</span
+          <span
+            class="note"
+            class:neg={result.worst.status === 'fail'}
+            class:near={result.worst.status === 'borderline'}
+            data-worst>worst {@html result.worst.marginHtml} at {@html result.worst.whereHtml}</span
           >
         {/if}
         {#if shown?.point.within}
@@ -262,6 +273,10 @@
   .margin.neg,
   .note.neg {
     color: var(--fail);
+  }
+  .margin.near,
+  .note.near {
+    color: var(--near);
   }
   .reason {
     grid-column: 2 / -1;

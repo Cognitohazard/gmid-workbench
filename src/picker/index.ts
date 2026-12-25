@@ -17,7 +17,7 @@ import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
 import { endMeasured, type RunChecks } from '../sheet/readable';
-import { isComplete } from '../sheet/states';
+import { isComplete, trialVerdict } from '../sheet/states';
 import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
 import { checkMarginText, sameMargin } from '../sheet/quantity';
@@ -555,12 +555,12 @@ function causeOf(
   if (at && !b && said.text) {
     const word = res.rangeEnds?.find((e) => e.name === end)?.verdict?.verdict;
     const has = word === 'no-operating-point' ? 'the design has' : 'the design is';
-    said.text = `${at}, ${has} ${VERDICT_WORDS[word ?? 'not-calculated']}. ${said.text}`;
+    said.text = `${at}, ${has} ${VERDICT_WORDS[trialVerdict(word ?? 'not-calculated')]}. ${said.text}`;
   }
   const cause =
     said.text ||
     (res.warnings.find((x) => x.severity === 'error')?.message ??
-      `The verdict is ${VERDICT_WORDS[v?.verdict ?? 'not-calculated']}.`);
+      `The verdict is ${VERDICT_WORDS[trialVerdict(v?.verdict ?? 'not-calculated')]}.`);
   const fix = said.fix ? undefined : stop?.fix;
   return [
     stop?.why,
@@ -1020,7 +1020,7 @@ function repair(
     }
     if (!afford(meter, 1)) return starved();
     doc = withParams(doc, { [move.name]: move.x });
-    res = runSheet(doc, table, resolveDevice, refs, { settings });
+    res = runSheet(doc, table, resolveDevice, refs, { settings, trial: true });
     meter.evals += 1;
     score = scoreResult(res);
     tried.clear();
@@ -1289,7 +1289,8 @@ export function pickTopology(
   const movedIn = ({ params }: Sheet): readonly SheetVar[] =>
     params.filter((p) => Number.isFinite(p.value) && p.value !== defaults.get(p.name));
 
-  const run = (d: Sheet): SheetResult => runSheet(d, table, resolveDevice, refs, { settings });
+  const run = (d: Sheet): SheetResult =>
+    runSheet(d, table, resolveDevice, refs, { settings, trial: true });
   const res0 = run(start);
   meter.evals += 1;
 
@@ -1374,7 +1375,8 @@ export function pickTopology(
     });
   }
 
-  const sheetVerdict = refused.length ? undefined : res.verdict?.verdict;
+  const said = refused.length ? undefined : res.verdict?.verdict;
+  const sheetVerdict = said && trialVerdict(said);
   const [worst, binding] = refused.length
     ? []
     : [limitingCheck, bindingCheck].map((of) => placed(worstOver(res, of), doc, res));

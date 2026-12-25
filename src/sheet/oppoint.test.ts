@@ -3,7 +3,8 @@
 // delivers.
 import { describe, it, expect } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
-import { runSheet, operatingPointOf, withParams } from './index';
+import { operatingPointOf, withParams } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { loadLibrary, table, REFS } from './library.fixtures';
 
 const fiveT = loadLibrary().find((s) => s.file === 'otas/five-transistor-ota.json')!.doc;
