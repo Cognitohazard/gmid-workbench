@@ -8,6 +8,7 @@
 // analytic model of the sheet: the derivative is finite differences over the same evaluation
 // the badge shows. Pure, deterministic, never throws.
 
+import { nodeVoltageName } from '../expr';
 import { fingerChoices } from './fingers';
 import type { DeviceTable, OutsideTable } from '../types';
 import {
@@ -15,6 +16,8 @@ import {
   outsideIn,
   RANGE_END_SEP,
   engineSolved,
+  GROUND,
+  joinProvide,
   OWN_DEVICE,
   sweepable,
   treeCheckResults,
@@ -35,7 +38,12 @@ import type { DeviceResolver } from './circuit';
 import { evaluateLines } from './eval';
 import type { Settings } from './settings';
 import { validateSheet } from './validate';
-import { asLines, membersOf, type LinedSheet } from './lines';
+import { nodesIn } from './flat';
+import { asLines, isLine, membersOf, namesProvided, type LinedSheet } from './lines';
+import { expressionSites } from './sites';
+import { treeOf } from './structure';
+import { unitOfRelation } from './units';
+import { nodeId } from './voltages';
 import { openedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
@@ -370,24 +378,74 @@ function relative(
   return (slope * knob) / base;
 }
 
-/** The named results of a sheet, in the order it writes them: its equations, its solved params,
- *  then each composed block's provided values as the parent reads them (`amp__gain`). */
+/** A result of a sheet by its name, with its unit where the sheet or the quantity states one. */
+export interface NamedResult {
+  readonly name: string;
+  readonly unit?: string;
+}
+
+/** What the row of a transistor shows of it. */
+const OF_TRANSISTOR = ['gm_id', 'W', 'id', 'vgs', 'vds'] as const;
+
+/**
+ * The results of the parts of a sheet file. First each node voltage that the sheet does not impose. Then
+ * for each transistor its bias, its width and its current, with each other quantity that an equation or a
+ * requirement reads. For a block, its equations that the sheet can read, and what the sheet reads of the
+ * parts inside it. A transistor of a file gives every quantity that it has, so the list of all of them
+ * would hide the ones that count.
+ */
+function resultsOfParts(doc: LinedSheet): string[] {
+  const { levels = {}, required = {} } = doc;
+  const tree = treeOf(doc);
+  const namesIn = (exprs: readonly string[]): Set<string> =>
+    new Set(exprs.flatMap((expr) => [...tree.meanings(expr, '').keys()]));
+  const sites = expressionSites(doc);
+  const read = namesIn(sites.flatMap((s) => s.exprs));
+  const inResults = namesIn([
+    ...sites.flatMap((s) => (s.equation || s.requirement ? s.exprs : [])),
+    ...Object.entries(required).flat(),
+  ]);
+  // A node that nothing gives a voltage, such as the far side of an ideal current source, has no result.
+  const calculated = new Set(tree.graph.unknowns.map((x) => x.id));
+  const nodes = [...nodesIn(doc)].filter(
+    (node) => node !== GROUND && !Object.hasOwn(levels, node) && calculated.has(nodeId(node)),
+  );
+  const parts = [...doc.transistors.filter((t) => t.name !== ''), ...doc.blocks];
+  return [
+    ...nodes.map(nodeVoltageName),
+    ...parts.flatMap((m) => {
+      const given = new Set(namesProvided(m));
+      const own = isLine(m) ? OF_TRANSISTOR : (m.doc?.equations ?? []).map((e) => e.name);
+      const names = [
+        ...own.map((name) => joinProvide(m.name, name)),
+        ...(isLine(m) ? inResults : read),
+      ];
+      return [...new Set(names)].filter((name) => given.has(name));
+    }),
+  ];
+}
+
+/** The named results of a sheet, in the order it writes them: its equations, the values that the tool
+ *  finds, then the results of its parts. In a sheet file those are resultsOfParts. In a sheet of the
+ *  earlier form they are each composed block's provided values as the parent reads them (`amp__gain`), as
+ *  far as `base` has them. */
 export function namedResults(
   from: SheetDoc | LinedSheet,
-  base: SheetResult,
-): { name: string; unit?: string }[] {
+  base: Pick<SheetResult, 'values'>,
+): NamedResult[] {
   const doc = asLines(from);
-  const out: { name: string; unit?: string }[] = [];
-  for (const e of doc.equations ?? []) out.push({ name: e.name, unit: e.unit });
-  for (const p of doc.params) if (engineSolved(p)) out.push({ name: p.name, unit: p.unit });
-  const seen = new Set(out.map((o) => o.name));
-  for (const b of membersOf(doc))
-    for (const key of Object.keys(base.values))
-      if (key.startsWith(`${b.name}__`) && !seen.has(key)) {
-        seen.add(key);
-        out.push({ name: key });
-      }
-  return out;
+  const own = [...(doc.equations ?? []), ...doc.params.filter(engineSolved)];
+  const ofParts = doc.fromFile
+    ? resultsOfParts(doc)
+    : membersOf(doc).flatMap((m) =>
+        Object.keys(base.values).filter((key) => key.startsWith(joinProvide(m.name, ''))),
+      );
+  const names = new Set([...own.map((x) => x.name), ...ofParts]);
+  const stated = new Map(own.map((x) => [x.name, x.unit]));
+  return [...names].map((name) => {
+    const unit = stated.get(name) ?? unitOfRelation(doc, name);
+    return unit === undefined ? { name } : { name, unit };
+  });
 }
 
 /** One named result's record from the base run and the probes taken (see SheetSensitivityResult). */

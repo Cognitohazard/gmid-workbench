@@ -557,8 +557,8 @@ export function sweepOf(
   const complete: boolean[] = [];
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
-  // One curve per named result (namedResults): the sheet's equations and solved values from the
-  // start, and each value a block provides from the first sample that holds it, a gap before.
+  // One curve per named result (namedResults). In a sheet of the earlier form, each value a block
+  // provides is there from the first sample that holds it, a gap before.
   const curves = new Map<string, SweepCurve>();
   const addNamed = (res: SheetResult, filled: number): void => {
     for (const { name, unit } of namedResults(r.doc, res))

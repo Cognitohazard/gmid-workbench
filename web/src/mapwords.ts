@@ -21,7 +21,6 @@ import {
   formatAxisTicks,
   formatDisplay,
   formatPlainTicks,
-  isPureNumberUnit,
   limitName,
   limitPlace,
   lineText,
@@ -36,6 +35,7 @@ import {
   type Limit,
   type SheetVar,
 } from '@gmid/mostab-core';
+import { resultText, takesNoPrefix } from './labels';
 import { ticksOf, type PlotAxis } from './mapshape';
 
 export interface MapWords extends FindWords {
@@ -227,7 +227,7 @@ export function placeText(
     said,
     ...(area === undefined ? [] : [areaText(area)]),
     ...(shown
-      ? [`${shown.name} ${value == null ? WITHHELD_NAME : colourText(value, shown, w)}`]
+      ? [`${resultText(shown.name)} ${value == null ? WITHHELD_NAME : colourText(value, shown, w)}`]
       : []),
   ].join(' · ');
 }
@@ -268,7 +268,7 @@ export function axisWords(
   const [a, b] = shown ? [shown.to(lo), shown.to(hi)] : [lo, hi];
   const place = (v: number): number => axis.at(shown ? shown.from(v) : v);
   const values = ticksOf(a, b, scale === 'log' && shown?.unit !== 'dB', place, room);
-  const plain = shown !== undefined || isPureNumberUnit(p?.unit) || p?.unit?.startsWith('1/');
+  const plain = shown !== undefined || takesNoPrefix(p?.unit);
   const texts = (plain ? formatPlainTicks(values) : formatAxisTicks(values)).map((s) => s ?? '');
   // Every tick has the prefix of the largest one, which the title carries with the unit.
   const last = texts[texts.length - 1] ?? '';

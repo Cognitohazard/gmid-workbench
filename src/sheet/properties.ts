@@ -19,7 +19,6 @@ import { incompleteReason, outsideMessage } from './describe';
 import {
   childPath,
   devicesIn,
-  engineSolved,
   OWN_DEVICE,
   outsideIn,
   solvedValuesIn,
@@ -132,8 +131,7 @@ export function devicePropertySensitivities(
   const refused: { name: string; why: string }[] = [];
   const results: string[] = [];
   for (const { name } of namedResults(r.doc, base)) {
-    const p = r.doc.params.find((q) => q.name === name);
-    if (p && engineSolved(p))
+    if (Object.hasOwn(imposed, name))
       refused.push({
         name,
         why: `${name} is a solved value, which this view holds; it does not show how it moves.`,
