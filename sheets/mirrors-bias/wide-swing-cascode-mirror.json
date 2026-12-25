@@ -45,7 +45,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1.35e-6,
+      "value": 1.4e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",

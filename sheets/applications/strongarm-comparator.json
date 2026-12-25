@@ -62,7 +62,7 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 6e-7,
+      "value": 7e-7,
       "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",

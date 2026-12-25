@@ -195,20 +195,20 @@ describe('tier5 goldens: StrongARM comparator', () => {
 
 describe('tier5 goldens: Preamp + latch comparator', () => {
   const res = runSheet(loadSheet('preamp-latch-comparator.json'), table);
-  // Defaults: I_pre 60 uA at gm/ID 19, L 0.8 um, R_L 22 kohm, C_p 50 fF, VDD 1.8 V. The outputs
+  // Defaults: I_pre 60 uA at gm/ID 19.5, L 0.7 um, R_L 22 kohm, C_p 50 fF, VDD 1.8 V. The outputs
   // sit one resistor drop below the supply, at 0.48 V, and the pair has what is left above its tail.
-  const gm = 6e-5 * 19;
-  const ro = (VA_PER_L * 0.8e-6 + (1.8 - 6e-5 * 2.2e4) - res.values.V_tail) / 6e-5;
+  const gm = 6e-5 * 19.5;
+  const ro = (VA_PER_L * 0.7e-6 + (1.8 - 6e-5 * 2.2e4) - res.values.V_tail) / 6e-5;
   const Rout = 1 / (1 / 2.2e4 + 1 / ro);
 
   it('sizes the preamp and reports gm and gm/ID exactly', () => {
     expect(res.sizing?.ok).toBe(true);
     expect(relErr(res.values.gm, gm)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 19)).toBeLessThan(1e-9);
+    expect(relErr(res.values.gm_id, 19.5)).toBeLessThan(1e-9);
   });
 
   it('gain and recovery delay both track the same output resistance', () => {
-    // 0.8 um lies between two lengths of the table, so the output resistance is an interpolated one.
+    // 0.7 um lies between two lengths of the test table, so the output resistance is an interpolated one.
     expect(relErr(res.values.A_pre, gm * Rout)).toBeLessThan(2e-3);
     expect(relErr(res.values.tau_pre, Rout * 5e-14)).toBeLessThan(2e-3);
   });

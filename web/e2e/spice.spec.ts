@@ -252,7 +252,7 @@ test('netlist export: a table of any process states its cards and its models, an
   const values = await page
     .locator('.sheet:visible input')
     .evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
-  expect(values).toEqual(expect.arrayContaining(['500 n', '1 µ', '600 n']));
+  expect(values).toEqual(expect.arrayContaining(['500 n', '1 µ', '700 n']));
 
   // Both lines stand in the details of the table.
   await expect(await deviceDetails(page)).toContainText(".lib '/pdk/top.l' tt");

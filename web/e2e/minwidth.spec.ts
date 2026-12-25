@@ -60,7 +60,7 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
   const row = sp.locator('.srules [data-check$="min-width"]');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText(
-    /✗\s*smallest width\s*126\.4\u00a0nm \/ 420\u00a0nm\s*−70\u00a0%/,
+    /✗\s*smallest width\s*142\.9\u00a0nm \/ 420\u00a0nm\s*−66\u00a0%/,
   );
   await expect(sp.locator('[data-check-sub="min-width"]')).toHaveText(
     /^\s*W ≥ smallest width of the table\s*$/,
@@ -71,28 +71,28 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
     .evaluateAll((rows) => rows.map((r) => r.getAttribute('data-check')));
   expect(order.indexOf('min-width')).toBe(order.indexOf('region') + 1);
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /Non-compliant at tt\s+✗\s*smallest width\s*126\.4\u00a0nm \/ 420\u00a0nm −70\u00a0%/,
+    /Non-compliant at tt\s+✗\s*smallest width\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%/,
   );
 
   // The row opens the width of every transistor, the narrowest first.
   await row.getByRole('button', { name: 'smallest width' }).click();
   const list = sp.locator('[data-widths] [data-width]');
   await expect(list).toHaveText([
-    /this sheet’s device\s*126\.4\u00a0nm\s*420\u00a0nm/,
-    /ref\s*505\.8\u00a0nm\s*420\u00a0nm/,
+    /this sheet’s device\s*142\.9\u00a0nm\s*420\u00a0nm/,
+    /ref\s*571\.6\u00a0nm\s*420\u00a0nm/,
   ]);
   await sp.screenshot({ path: `${SCREENS}/smallest-width-list.png` });
 
   // The width is the same at every corner, so another corner gives its name and no values.
   await sp.getByRole('button', { name: /^all conditions/ }).click();
   await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
-    /smallest width −70\u00a0%/,
+    /smallest width −66\u00a0%/,
   );
   await expect(sp.locator('[data-corner-row^="ss"] .ccd')).toHaveText(
     /^\s*smallest width, the same at every corner\s*$/,
   );
   await expect(sp.locator('[data-verdict-sentence] .slead')).toHaveText(
-    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width\s*126\.4\u00a0nm \/ 420\u00a0nm −70\u00a0%\s*$/,
+    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*$/,
   );
   await sheetTab(sp, 'details');
   await expect(sp.locator('[data-widths-note]')).toHaveCount(0);
