@@ -43,6 +43,13 @@ describe.each(circuits)('$name', ({ circuit }) => {
   it('is the same drawing each time', () => {
     expect(drawCircuit(circuit)).toEqual(drawing);
   });
+
+  it('keeps each part at its place where one of them gets another name', () => {
+    const [first, ...others] = circuit.parts;
+    const parts = [{ ...first, name: 'z'.repeat(first.name.length) }, ...others];
+    const places = (d: Drawing): unknown[] => d.parts.map(({ x, y, side }) => [x, y, side]);
+    expect(places(drawCircuit({ ...circuit, parts }))).toEqual(places(drawing));
+  });
 });
 
 // Parts that find no row in their gap go to a free place, and long names have no room of their own there.

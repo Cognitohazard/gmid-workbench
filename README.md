@@ -89,7 +89,7 @@ npm run build      # writes dist/draw.mjs
 node dist/draw.mjs amp.spice amp.svg
 ```
 
-`dist/draw.mjs` is one file. It runs with Node 20 or later on any machine, and it needs no network, no sizes and no process.
+`dist/draw.mjs` is one file. It runs with Node 20 or later on any machine, and it needs no network, no sizes and no process. The order of the lines in the netlist does not change the picture.
 
 The command prints a report as JSON:
 
