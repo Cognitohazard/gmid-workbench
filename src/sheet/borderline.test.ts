@@ -360,19 +360,39 @@ describe('a table with two stored V_SB', () => {
 
 describe('a proof that compares two currents', () => {
   /** M1 with its gate at `gate`, and a typed current of 10 µA into the same node. */
-  const against = (gate: number): SheetResult =>
+  const against = (gate: number, table = coarse, low?: number): SheetResult =>
     run(
       linesOfFile({
         formatVersion: 3,
         title: 'two currents',
+        params: [
+          {
+            name: 'V',
+            owner: 'spec',
+            value: 1.2,
+            ...(low ? { operatingRange: { min: low } } : {}),
+          },
+        ],
         ports: ['vdd', 'a'],
-        imposed: { vdd: 1.2, a: gate, b: 'find' },
+        imposed: { vdd: 'V', a: gate, b: 'find' },
         transistors: [
           { ...wired('M1', 'n', 'out a gnd gnd'), L: 7e-7, W: 1e-5 },
           { ...wired('M2', 'p', 'out b vdd vdd'), L: 5e-7, gm_id: 10, id: 1e-5 },
         ],
       } as unknown as FileSheet),
+      table,
     );
+  /** The gate at which M1 carries the current with the whole supply across it. */
+  const limit = (() => {
+    let [lo, hi] = [0.2, 0.6];
+    const carries = (VG: number) => currentOf(coarse, { W: 1e-5, VG, VD: 1.2, VB: 0 }).id;
+    for (let k = 0; k < 40; k++) {
+      const mid = (lo + hi) / 2;
+      if (carries(mid) > 1e-5) hi = mid;
+      else lo = mid;
+    }
+    return lo;
+  })();
   const causeOf = (r: SheetResult): Cause =>
     r.items!.flatMap((i) => (i.kind === 'search' && i.status === 'failed' ? [i.cause] : []))[0];
 
@@ -383,15 +403,7 @@ describe('a proof that compares two currents', () => {
   });
 
   it('is borderline where they miss by a small part of themselves', () => {
-    // The gate at which M1 carries the current with the whole supply across it.
-    let [lo, hi] = [0.2, 0.6];
-    const carries = (VG: number) => currentOf(coarse, { W: 1e-5, VG, VD: 1.2, VB: 0 }).id;
-    for (let k = 0; k < 40; k++) {
-      const mid = (lo + hi) / 2;
-      if (carries(mid) > 1e-5) hi = mid;
-      else lo = mid;
-    }
-    const r = against(lo - 0.002);
+    const r = against(limit - 0.002);
     expect(r.verdict?.verdict).toBe('borderline');
     const item = r.items!.find((i) => i.kind === 'search' && i.status === 'failed')!;
     const lines = findingLines(textOfItem(item)).map(plain);
@@ -399,6 +411,18 @@ describe('a proof that compares two currents', () => {
     expect(lines.find((l) => l.startsWith('It misses by'))).toMatch(
       /^It misses by [\d.]+ %, (and|but) /,
     );
+  });
+
+  it('is undetermined where the error is not known', () => {
+    // A table with two lengths shows nothing of the error between them.
+    const two = generateDemoDevice({ lengths: [5e-7, 1e-6], ...VOLTAGES });
+    expect(against(0.05, two).verdict?.verdict).toBe('undetermined');
+  });
+
+  it('decides the sheet where the ends of a range wait for it', () => {
+    const r = against(limit - 0.002, coarse, 1.1);
+    expect(r.rangeEnds!.every((e) => !e.verdict)).toBe(true);
+    expect(r.verdict?.verdict).toBe('borderline');
   });
 });
 
