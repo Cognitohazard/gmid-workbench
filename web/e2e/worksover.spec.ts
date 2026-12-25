@@ -156,6 +156,22 @@ test('Stop keeps the ranges that are found, and the button goes on from there', 
   await expect(cell('CL')).toBeFocused();
 });
 
+test('a voltage that the tool finds has no range and no button', async ({ page }) => {
+  const [M1] = STAGE.transistors;
+  const { outside, row, ends, find } = await open(page, {
+    ...STAGE,
+    imposed: { vdd: 'VDD', in: 'find' },
+    transistors: [{ ...M1, gm_id: 12 }],
+  });
+  await expect(find).toHaveCount(1);
+  await find.click();
+  await ends('VDD');
+  await ends('CL');
+  await expect(row('imposed.in')).toBeVisible();
+  await expect(outside.locator('[data-works-over]')).toHaveCount(2);
+  await expect(find).toHaveCount(0);
+});
+
 test('an end without an answer beyond it opens the reason', async ({ page }) => {
   // Without these requirements, the input goes up until the output has no operating point.
   const [M1] = STAGE.transistors;
