@@ -155,7 +155,7 @@ describe('a current that a target meets twice', () => {
       });
       const design = holdDesign(lines, runSheet(lines, table), table, () => table, undefined);
       expect(evaluatePartly(design, {}).values.x).toBeGreaterThan(0);
-      const { values } = errorsAt(design, {});
+      const { values } = errorsAt(design, { set: {} });
       return { I1: values.I1.error, x: values.x.error, r: values.r.error };
     };
     const one = errorOf('x - r');

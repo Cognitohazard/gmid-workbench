@@ -15,11 +15,7 @@ import {
   hasDesign,
   isComplete,
   pointerTo,
-  sheetVerdictOf,
-  sizedVerdictOf,
   noSolutionCause,
-  verdictOf,
-  worstOf,
   type CannotEvaluateData,
   type NotReadData,
   type NoCrossingData,
@@ -33,6 +29,7 @@ import {
   type Verdict,
   type WithheldOn,
 } from './states';
+import { sheetVerdictOf, sizedVerdictOf, verdictOf, worstOf } from './verdict';
 import {
   CAUSE_NAMES,
   causeMessage,

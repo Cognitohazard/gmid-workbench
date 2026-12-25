@@ -482,7 +482,8 @@ These rules hold for the row:
 - A check that compares the input voltage with an end of the range asked for has no row while it
   holds, because the bar shows the same. When it fails, its row shows.
 - A name with no room outside its bracket goes on a line above the bar.
-- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`).
+- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`). It
+  also comes after the verdict, where the verdict waits for the table error.
   After an edit the old range stays in grey, with no mark, until the new one is known.
 
 ### The table error
@@ -2358,9 +2359,15 @@ gives no number is told in the verdict, because the reason is an expression of t
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and
-not in the banner (`provedByTyped`). No search can succeed there, so what it says to change would not help.
+not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help.
 An infeasible design is proved, so its `why` does not say that the run is not complete. A value that is
 typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
+
+An ideal current source that needs less than 0 V across it has no row that shows this. So the line gives the
+reason itself, for example `The source iref would need less than 0 V across it.` Its `why` names the
+transistors that need the voltage, and what to raise. A calculated node voltage that the circuit cannot take
+is told in the same way, for example `V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.` A search that
+found no value then stands with the notes too.
 
 A sheet that is not imported gives its first error. An error of the netlist, of a key or of the
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error

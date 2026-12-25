@@ -24,6 +24,7 @@ import {
   type SolveFailure,
   type OtherValue,
   type SheetVar,
+  type SourceRead,
 } from './types';
 import {
   circuitGraph,
@@ -31,6 +32,7 @@ import {
   relationsOf,
   restsOn,
   searchPlan,
+  searchedBehind,
   sheetOf,
   solvedReadBy,
   type SearchInside,
@@ -47,9 +49,10 @@ import {
   type Reading,
 } from './calculate';
 import type { Asked, Circuit } from './circuit';
-import { freeNode } from './balances';
+import { freeNodes } from './balances';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
+import { freeNodesWithSources, vgsBy, type SourceNodes } from './sources';
 import { nodeId } from './voltages';
 import {
   Report,
@@ -69,6 +72,7 @@ import {
   noSolutionCause,
   type Cause,
   type ItemRef,
+  type Law,
   type RelationData,
   type RelationField,
   type SearchData,
@@ -103,7 +107,9 @@ import {
   onShiftedTable,
   withinTableError,
   withOwnLength,
+  type ProofMargin,
 } from './proofmargin';
+import { slopesAt, stepped } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
@@ -118,9 +124,10 @@ export interface SolveOptions {
    *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
   imposed?: Readonly<Record<string, number>>;
-  /** Where the same design has its node voltages on almost the same tables, by the paths of `imposed`. A
-   *  search looks there first (NEAR), so it finds the same root and takes a third of the evaluations. */
-  near?: ReadonlyMap<string, number>;
+  /** The solved values of the same design on almost the same tables, keyed as `imposed`. The params are found
+   *  beside them without a search (nearby). Where that does not succeed, the search of a node voltage looks
+   *  there first (NEAR), so it finds the same root and takes a third of the evaluations. */
+  near?: Readonly<Record<string, number>>;
   /** One small-signal property of one device taken `factor` times larger, everything else about
    *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
    *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
@@ -451,7 +458,9 @@ function proofOf(
   // A range that the wiring does not give proves nothing, whatever is shown of it.
   if (!proof?.shown || ctx.run.isShifted || read.data.range.from !== 'wiring') return proof;
   const { open, source } = marginOf(ctx, u, how.nest, proof, read.data.relation);
-  return open ? { shown: false, reason: open } : { ...proof, ...(source ? { source } : {}) };
+  if (!open) return { ...proof, ...(source ? { source } : {}) };
+  const { currentSource } = proof;
+  return { shown: false, reason: { ...open, ...(currentSource ? { currentSource } : {}) } };
 }
 
 /**
@@ -478,15 +487,21 @@ function proofOnTable(
     return not({ kind: 'group', members: [u.p.name, ...also.map((o) => o.p.name)] });
   if (nest && nest.range.from !== 'wiring') return not({ kind: 'inner-range', name: nest.p.name });
   if (inside) return not({ kind: 'block-search', name: [...namesIn(inside.steps)][0] });
+  const currentSource = heldBySource(ctx, u, data.relation.law);
+  const bySource = currentSource ? { currentSource } : {};
   if (ctx.run.options.cornerCheck) {
     if (!endsRead) return undefined;
     if (nest) return not({ kind: 'circuit' });
     const free = freeNodeOf(ctx, u);
     if (free) return not(free);
-    return aboutFull(ctx, sizedProofOf(ctx, u, ctx.searchedEnds.get(u.id) as SearchedEnds));
+    const proof = sizedProofOf(ctx, u, ctx.searchedEnds.get(u.id) as SearchedEnds);
+    return aboutFull(ctx, proof.shown ? { ...proof, ...bySource } : proof);
   }
   const { why, parts } = nest ? readParts(ctx, u, nest, nest.range.range) : partsIn(ctx, u);
   if (why) return not(why);
+  // How far the inner node of a pair has to go beyond a source is not read, so nothing compares it with the
+  // error of the tables.
+  if (nest && freeNodeOf(ctx, nest, false)) return not({ kind: 'circuit' });
   const open = parts.filter((p) => p.roots !== 0);
   if (open.length) return not(reasonOf(open));
   const [way, ...others] = new Set(parts.map((p) => p.way));
@@ -498,6 +513,7 @@ function proofOnTable(
     ...(way && !others.length ? { way: way > 0 ? 'rising' : 'falling' } : {}),
     ...(outside.length ? { outside } : {}),
     ...(nest ? { nested: { inner: nest.p.name } } : {}),
+    ...bySource,
     checks: [],
   });
 }
@@ -514,7 +530,7 @@ function marginOf(
   const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
   const [closest, other] =
     Math.abs(lo.g as number) <= Math.abs(hi.g as number) ? [lo, hi] : [hi, lo];
-  const devices = devicesBehind(ctx.run.circuit, `p:${u.id}`, closest.pass, other.pass);
+  const devices = devicesBehind(ctx.run.circuit, [`p:${u.id}`], closest.pass, other.pass);
   // A part of the proof can be that a transistor is outside its region, which the relation need not read.
   const regions = outside.map(({ device }) => device && device + PATH_SEP);
   // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
@@ -556,7 +572,7 @@ function missOnShifted(
   { closest, other, regions }: { closest: number; other: number; regions: readonly string[] },
 ): number | 'unproved' | undefined {
   const circuit = onShiftedTable(run.circuit, shift);
-  const gates = onlyBehind(circuit, run.gates, `p:${id}`, regions);
+  const gates = onlyBehind(circuit, run.gates, [`p:${id}`], regions);
   const { ctx, steps } = openSolve({ ...run, circuit, gates, isShifted: true });
   const refused = ctx.failed.length;
   const at = steps.findIndex(({ names }) => names.includes(id));
@@ -593,19 +609,51 @@ function missOnShifted(
   return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : 'unproved';
 }
 
-/** The gates of a circuit that calculate only what the unknown `id` and the transistors at the paths `also`
+/** What the error of the tables says of the voltage from the second of two nodes to the first, `volts` in
+ *  `pass` and below zero. Undefined where a value that is searched for is behind it and can have a second
+ *  root, because another design can then have another voltage. */
+function marginBetween(
+  ctx: SolveContext,
+  pass: Pass,
+  nodes: SourceNodes,
+  volts: number,
+): ProofMargin | undefined {
+  const { run } = ctx;
+  const { circuit } = run;
+  const ids = nodes.flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
+  const searched = searchedBehind(circuit.graph, ids);
+  if (searched.some((name) => !rootOf(ctx, name))) return undefined;
+  return withinTableError(
+    volts,
+    devicesBehind(circuit, ids, pass, pass),
+    (shift) => {
+      const moved = onShiftedTable(circuit, shift);
+      const gates = onlyBehind(moved, run.gates, ids);
+      const { ctx: on, steps } = openSolve({ ...run, circuit: moved, gates, isShifted: true });
+      const again = searched.length ? runSteps(on, steps) : evaluate(on);
+      if (searched.some((name) => !rootOf(on, name))) return 'unproved';
+      const voltageOf = (w: string): number =>
+        w === GROUND ? 0 : (again.values[again.of.order.cell.get(nodeId(w)) as number] ?? NaN);
+      const moves = voltageOf(nodes[0]) - voltageOf(nodes[1]);
+      return Number.isFinite(moves) ? moves : undefined;
+    },
+    (of) => withOwnLength(circuit.tree, of),
+  );
+}
+
+/** The gates of a circuit that calculate only what the unknowns `of` and the transistors at the paths `also`
  *  rest on. A transistor is calculated as a whole, so all that it reads is among it, even where the unknown
  *  reads only its typed current. */
 function onlyBehind(
   { graph, levels }: Circuit,
   gates: StructureGates,
-  id: string,
-  also: readonly string[],
+  of: readonly string[],
+  also: readonly string[] = [],
 ): StructureGates {
-  let behind = behindOf(graph, id, also);
+  let behind = behindOf(graph, of, also);
   for (let known = -1; known < behind.devices.size;) {
     known = behind.devices.size;
-    behind = behindOf(graph, id, [...also, ...behind.devices]);
+    behind = behindOf(graph, of, [...also, ...behind.devices]);
   }
   const isBehind = (x: string): boolean => {
     const { kind, path } = partsOf(x);
@@ -615,7 +663,7 @@ function onlyBehind(
     line ? [`d:${path}W`, `d:${path}vgs`] : [],
   );
   const rest = [...relationsOf(graph).keys(), ...read].filter((x) => !isBehind(x));
-  const from: Origin = { level: '', name: id };
+  const from: Origin = { level: '', name: of[0] };
   return {
     ...gates,
     withheld: new Map([...rest.map((x) => [x, from] as const), ...gates.withheld]),
@@ -648,6 +696,20 @@ function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
     if (read(x, 'at')) read(x, 'bad');
   }
   return s.inward({ at, bad })?.[0].at;
+}
+
+/** The current source that alone keeps a searched node within its range, where the relation of the search is
+ *  closest to zero at that end. Past the other end, the relation is further from zero. If the relation is the
+ *  V_GS of a transistor, that one needs too much, and its line states what sets it. */
+function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | undefined {
+  const free = freeNodeOf(ctx, u, false);
+  if (free?.source?.kind !== 'I' || freeNodeOf(ctx, u)) return undefined;
+  const { lo, hi } = ctx.searchedEnds.get(u.id) ?? {};
+  const [low, high] = [lo, hi].map((end) => Math.abs(end?.g ?? Infinity));
+  if ((low <= high ? 'below' : 'above') !== free.side) return undefined;
+  const part = law?.kind === 'gate' ? law.part : undefined;
+  const takes = part ? vgsBy(part, ctx.run.circuit.tree.levels.get(`${part}${PATH_SEP}`)) : [];
+  return { name: free.source.name, ...(takes.length ? { takes } : {}) };
 }
 
 /** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
@@ -696,24 +758,31 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
 }
 
 /** The node that lets the voltage `u` pass an end of the range that its wiring gives, if there is one: the
- *  circuit does not keep it below, or above, every voltage that is known (freeNode). That is the same on
+ *  circuit does not keep it below, or above, every voltage that is known (freeNodes). That is the same on
  *  a shifted table, where most of the circuit is left out. */
 function freeNodeOf(
   ctx: SolveContext,
   { p, range: { wires = [], wiring } }: Unknown,
-): ProofReason | undefined {
+  sourcesHold = !!ctx.run.circuit.tree.isFromFile,
+): Extract<ProofReason, { kind: 'free-node' }> | undefined {
   if (!wiring || ctx.run.isShifted) return undefined;
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
   const flat = flatCircuit(levels.values());
   const currentOf = (e: FlatElement): number | undefined => stillValue(pass, componentId(e));
   const [lo, hi] = wiring.range;
+  const voltageOf = (w: string): number | undefined =>
+    w === GROUND ? 0 : stillValue(pass, nodeId(w));
+  const freeFrom = sourcesHold
+    ? freeNodesWithSources(flat, currentOf, voltageOf)
+    : freeNodes(flat, currentOf);
   for (const side of ['below', 'above'] as const) {
-    const isKnown = (w: string): boolean => {
-      const v = w === GROUND ? 0 : stillValue(pass, nodeId(w));
-      return v !== undefined && (side === 'below' ? v >= lo - AT_END : v <= hi + AT_END);
+    const keeps = (w: string): true | undefined => {
+      const v = voltageOf(w);
+      if (v === undefined) return undefined;
+      return (side === 'below' ? v >= lo - AT_END : v <= hi + AT_END) || undefined;
     };
-    const free = wires.map((w) => freeNode(flat, { isKnown, currentOf }, w, side));
+    const free = wires.map((w) => freeFrom(w, side, keeps));
     const [at] = free;
     if (!at || free.includes(undefined)) continue;
     const { wire, source, part } = at;
@@ -879,7 +948,7 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
   if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
-  const near = ctx.run.options.near?.get(u.id);
+  const near = ctx.run.options.near?.[u.id];
   if (near !== undefined) {
     const [lo, hi] = u.range.range;
     const at = { lo: Math.max(lo, near - NEAR), hi: Math.min(hi, near + NEAR) };
@@ -2564,6 +2633,43 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
   return last ?? evaluate(ctx);
 }
 
+/** The slope of the relation of each solved param at the values of a design, for all tables that are read a
+ *  little differently. */
+const SLOPES = new WeakMap<Readonly<Record<string, number>>, readonly number[]>();
+
+/** Finds the solved params beside the values that they have on almost the same tables (SolveOptions.near), in
+ *  steps along the slope of the relation of each (step.ts). Undefined where the steps don't reach a solution
+ *  there, and the params are then searched for. */
+function nearby(ctx: SolveContext): Pass | undefined {
+  const { options, settings } = ctx.run;
+  const { near } = options;
+  const all = [...ctx.unknowns.values()];
+  if (!near || !all.length || !all.every((u) => u.id in near)) return undefined;
+  const known = all.map((u) => near[u.id]);
+  const placed = (values: readonly number[]): Record<string, number> =>
+    Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
+  let pass: Pass | undefined;
+  const misses = (values: readonly number[]): readonly number[] | undefined => {
+    const now = (pass = evaluate(ctx, placed(values)));
+    const at = all.map((u) => relationAt(now, u) ?? NaN);
+    return at.every(Number.isFinite) ? at : undefined;
+  };
+  const tolerance = (x: number, i: number): number => tolAt(all[i], x, settings.solveTolRel);
+  const slopes = SLOPES.get(near) ?? slopesAt(known, misses, tolerance);
+  if (!slopes) return undefined;
+  SLOPES.set(near, slopes);
+  const found = stepped(known, misses, slopes, tolerance);
+  const isInside = (x: number, i: number): boolean => {
+    const [lo, hi] = all[i].range.range;
+    return x >= lo && x <= hi;
+  };
+  if (!found?.every(isInside)) return undefined;
+  Object.assign(ctx.at, placed(found));
+  Object.assign(ctx.slope, placed(slopes.map(Math.abs)));
+  ctx.seeded.clear();
+  return pass;
+}
+
 /** What is found again at one trial of a search (SearchStep.inside), and the circuit as it leaves it. It
  *  works on a copy of where the solve stands: only the trial the search lands on is kept (land). */
 function runInside(given: SolveContext, inside: SearchInside): { ctx: SolveContext; pass: Pass } {
@@ -2770,7 +2876,7 @@ export function solveTree(run: Run): Solution {
   const { ctx, steps, levels, start } = openSolve(run);
   const { unknowns } = ctx;
 
-  let pass = runSteps(ctx, steps);
+  let pass = nearby(ctx) ?? runSteps(ctx, steps);
   // Every param that landed is read again: one whose relation reads a value a later search moved is
   // off its tolerance, and is not found. Where a search failed, one that reads a param not found
   // gives no number here, and withholdReaders withholds it.
@@ -2796,7 +2902,10 @@ export function solveTree(run: Run): Solution {
   };
   if (ctx.unfound.size) pass = without();
   while (refuseBeyondWires(ctx, pass)) pass = without();
-  const report = new Report(pass, ctx);
+  const report = new Report(pass, {
+    ...ctx,
+    marginBetween: (...of) => marginBetween(ctx, ...of),
+  });
   return {
     report,
     ...(start ? { start } : {}),

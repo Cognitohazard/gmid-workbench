@@ -94,11 +94,6 @@ import {
   isImposed,
   isOutsideRange,
   pointerTo,
-  endEntryNotWellFormed,
-  atPoint,
-  sizedVerdictOf,
-  sheetVerdictOf,
-  verdictOf,
   type AtEnd,
   type Attributes,
   type RunPoint,
@@ -118,6 +113,13 @@ import {
   type UnevaluableAt,
   type WithheldOn,
 } from './states';
+import {
+  endEntryNotWellFormed,
+  atPoint,
+  sizedVerdictOf,
+  sheetVerdictOf,
+  verdictOf,
+} from './verdict';
 
 /** What a list of items is about: a sheet, or a transistor. */
 type At = LinedSheet | TransistorLine;
@@ -554,6 +556,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     );
   }
   for (const name of calculated.keys()) list(name);
+  // The voltage of a node that the circuit cannot take. No entry declares it.
+  out.push(...written.filter((i) => isOutsideRange(i) && i.cause.data.node));
   // In the order of the file: the sheet, its params, its device and its equations, and then its parts
   // that are not supported.
   const names = [...params, { name: OWN_DEVICE }, ...equations].map((x) => x.name);
@@ -566,6 +570,12 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
           ? names.length
           : names.indexOf(i.name);
   out.sort((a, b) => rank(a) - rank(b));
+
+  // The current of a source decides which of its nodes has to be the higher one.
+  const currentOf = ({ currentSource }: SheetCheck): string[] => {
+    const e = isLine(at) ? undefined : at.elements?.find(({ name }) => name === currentSource);
+    return currentSource === undefined || !e ? [] : [String(e.value)];
+  };
 
   // The requirements: one item for each id, so a check written twice under one id is one item,
   // which the finding that the id is doubled reaches.
@@ -635,6 +645,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
               ? { unit: 'm', minWidth: true as const }
               : {
                   ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
+                  ...(r.currentSource !== undefined ? { currentSource: r.currentSource } : {}),
+                  ...(r.tableError !== undefined ? { tableError: r.tableError } : {}),
                   unit: checkUnit(placeOf(at), {
                     lhs,
                     rhs,
@@ -675,7 +687,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     out.push(
       added
         ? reading.onDevice(ref, cause)
-        : reading.noNumber(ref, check ? [check.lhs, check.rhs] : [], cause),
+        : reading.noNumber(ref, check ? [check.lhs, check.rhs, ...currentOf(check)] : [], cause),
     );
   }
 
@@ -1720,6 +1732,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
+  'sheet-source-voltage': 'never-an-error',
   'sheet-channel-capacitance': 'never-an-error',
   'sheet-node-capacitance': 'never-an-error',
   'sheet-flicker-slope': 'never-an-error',

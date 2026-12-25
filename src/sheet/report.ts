@@ -7,17 +7,26 @@
 import { namesOf, nodeOfName, nodeVoltageName } from '../expr';
 import { idOf, partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
-import { nodesIn, statedAt as firstPlaced } from './flat';
+import { flatCircuit, nodesIn, statedAt as firstPlaced, type FlatElement } from './flat';
+import { componentId } from './currents';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
-import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
+import {
+  addedChecks,
+  evalCheck,
+  headroomAt,
+  headroomCheck,
+  sourceCheck,
+  VOLTAGE_ROUNDING,
+  type SourceMiss,
+} from './checks';
 import { asStated, providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { boundsOf, type Bounds } from './bounds';
 import { lineText, otherValueLines, structureMessage, textOf } from './describe';
-import { lawBehind } from './laws';
+import { gatesTo, lawBehind, namesAt } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
 import { isOfPoint } from './relations';
@@ -57,7 +66,16 @@ import {
   type TransistorLine,
   isBeforeSizing,
 } from './lines';
-import { capacitanceId } from './voltages';
+import { capacitanceId, nodeId } from './voltages';
+import type { ProofMargin } from './proofmargin';
+import {
+  differenceText,
+  loadOn,
+  nodesBeyond,
+  sourceNodes,
+  vgsBy,
+  type SourceNodes,
+} from './sources';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
 import { quantityText, rangeText } from './quantity';
@@ -66,18 +84,21 @@ import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
 import type { Settings } from './settings';
-import type { Cause, Item, ItemRef, WithheldOn } from './states';
+import type { Cause, Item, ItemRef, NodeBeyond, WithheldOn } from './states';
 import { assumedLevelRefusal } from './coverage';
 import {
   DEVICE_NAMES,
+  GROUND,
   OWN_DEVICE,
   PATH_SEP,
+  childPath,
   deviceName,
   engineSolved,
   failedParams,
   finds,
   holds,
   isConstantName,
+  isOfSource,
   joinProvide,
   prefixBlockPath,
   blockMessage,
@@ -94,8 +115,10 @@ import {
   type SheetVar,
   type SizingReport,
   type SolveFailure,
+  type SourceCheck,
   type SolveRange,
   type Unsearched,
+  type VoltageFrom,
 } from './types';
 import type { Sized } from './transistor';
 
@@ -185,6 +208,13 @@ export interface Standing {
   /** The other values that a search found for a param (SolveRange.others). */
   readonly others: ReadonlyMap<string, readonly OtherValue[]>;
   readonly settings: Settings;
+  /** What the error of the tables says of a voltage between two nodes that is `volts`, below zero, in every
+   *  design that the sheet allows. Undefined where another design can have another voltage (marginBetween). */
+  readonly marginBetween?: (
+    pass: Pass,
+    nodes: SourceNodes,
+    volts: number,
+  ) => ProofMargin | undefined;
 }
 
 /** The block of `path` that is not evaluated: the first of the path that the circuit does not have. */
@@ -647,7 +677,12 @@ export class Report {
     const scope = sheetScope(this.pass.of.circuit.tree, level, values);
     const warn = (w: QAWarning): void => say(w, names);
     if (!isLine(at))
-      for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
+      for (const c of at.checks) {
+        const result = isOfSource(c)
+          ? this.sourceCheck(level, c, warn)
+          : evalCheck(c, values, scope, warn, nearMiss);
+        if (result) checks.push(result);
+      }
     if (place.line) checks.push(...addedChecks(place.line, table, this.placedAt(path), nearMiss));
     for (const least of leastHeadroomsOf(at)) {
       const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
@@ -702,6 +737,106 @@ export class Report {
         about: { kind: 'netlist', problem: 'not-finite', devices: [name], value: written },
       });
     }
+  }
+
+  /** The check of a current source at the current that it has. Undefined where nothing limits it
+   *  (sourceNodes), and where nothing in the sheets gives the voltage of one of its nodes, which is then
+   *  said. */
+  private sourceCheck(
+    { path }: CircuitLevel,
+    check: SourceCheck,
+    warn: (w: QAWarning) => void,
+  ): CheckResult | undefined {
+    const { order, circuit } = this.pass.of;
+    const { tree } = circuit;
+    const flat = flatCircuit(tree.levels.values());
+    const source = flat.elements.find(
+      ({ sheet, element }) => childPath(sheet.inst, element.name) === path + check.currentSource,
+    );
+    if (!source) return undefined;
+    const voltageOf = (w: string): number | undefined => (w === GROUND ? 0 : this.value(nodeId(w)));
+    const current = this.value(componentId(source));
+    if (current !== undefined && Math.abs(current) <= this.roundingOf('A')) return undefined;
+    // Without a number for its current, the check waits for it.
+    const nodes = sourceNodes(flat, source, current ?? 1, voltageOf);
+    if (!nodes) return undefined;
+    const { node } = namesAt(tree.levels.get(path) ?? tree.top);
+    const [high, low] = nodes.map((w) => (w === GROUND ? w : node(w)));
+    const open = nodes.find((w) => w !== GROUND && !order.cell.has(nodeId(w)));
+    if (open !== undefined) {
+      warn({
+        rule: 'sheet-source-voltage',
+        severity: 'warning',
+        message: `V(${node(open)}) has no value, so the voltage across ${check.currentSource} is not checked`,
+        location: check.currentSource,
+      });
+      return undefined;
+    }
+    const [upper, lower] = nodes.map(voltageOf);
+    const isKnown = current !== undefined && upper !== undefined && lower !== undefined;
+    const load = loadOn(flat, source, current ?? 1, voltageOf);
+    const range = load && {
+      node: node(load.node),
+      volts: voltageOf(load.node) ?? NaN,
+      least: voltageOf(load.lowest),
+      most: load.highest === undefined ? undefined : voltageOf(load.highest),
+    };
+    return sourceCheck(
+      check,
+      differenceText(high, low),
+      isKnown ? upper - lower : undefined,
+      (volts) => ({
+        ...(current !== undefined && current < 0 ? { current } : {}),
+        ...(range ? { range } : {}),
+        ...this.missOf(path, nodes, volts),
+      }),
+    );
+  }
+
+  /** Why a current source between `nodes` has `volts` across it, less than 0 V, and whether no design exists
+   *  because of it. */
+  private missOf(path: string, nodes: SourceNodes, volts: number): SourceMiss {
+    const [high, low] = nodes;
+    const { top } = this.pass.of.circuit;
+    const [upper, lower] = [this.voltageFrom(path, high), this.voltageFrom(path, low)];
+    const takes = [...(upper.isLower ? upper.takes : []), ...(lower.isLower ? [] : lower.takes)];
+    const found = { nodes: [upper.from, lower.from], ...(takes.length ? { takes } : {}) };
+    // At another condition the sizes are fixed, so nothing there says that no design exists.
+    const isDesign = !isLine(top.at) && !top.at.sized;
+    const margin = isDesign && this.on.marginBetween?.(this.pass, nodes, volts);
+    if (!margin) return found;
+    const { open, source } = margin;
+    if (!open) return { ...found, proved: source ? { source } : {} };
+    // Where nothing shows the error, the number decides, as for each other requirement.
+    const { error, gap, source: by } = open;
+    if (error === undefined || gap) return found;
+    return { ...found, tableError: { error, ...(by ? { source: by } : {}) } };
+  }
+
+  /** Where the node `wire` gets its voltage, as the sheet at `path` names it, whether it lies below the node
+   *  that it gets it from, and the typed quantities of the transistors between the two. */
+  private voltageFrom(path: string, wire: string) {
+    const { tree } = this.pass.of.circuit;
+    const { node, part } = namesAt(tree.levels.get(path) ?? tree.top);
+    const stack = gatesTo(tree, wire);
+    const gates = (stack?.gates ?? []).map((g) => ({
+      part: part(g),
+      vgs: this.value(`d:${g}${PATH_SEP}vgs`) ?? NaN,
+    }));
+    const sum = gates.reduce((all, { vgs }) => all + Math.abs(vgs), 0);
+    const [here, there] = [wire, stack?.from ?? wire].map((w) => this.voltageOf(w) ?? NaN);
+    // V_GS of transistors that work against each other are no stack.
+    const isStack = Math.abs(Math.abs(here - there) - sum) <= VOLTAGE_ROUNDING;
+    const start = isStack && stack ? stack.from : wire;
+    const from: VoltageFrom = {
+      node: start === GROUND ? GROUND : node(start),
+      volts: isStack ? there : here,
+      gates: isStack ? gates : [],
+    };
+    const takes = from.gates.flatMap((g) =>
+      vgsBy(g.part, tree.levels.get(`${path}${g.part}${PATH_SEP}`)),
+    );
+    return { from, isLower: here < from.volts, takes };
   }
 
   /** The value of an expression, with a finding that says why where it has none. A second placement reads
@@ -1294,13 +1429,17 @@ export class Report {
     const { circuit, held } = this.pass.of;
     const { at: top } = circuit.top;
     if (isLine(top) || !top.fromFile || top.sized) return [];
-    if (isLine(at)) return this.isSized(level) ? [] : this.negativeCurrent(path, top);
+    if (isLine(at))
+      return this.isSized(level)
+        ? []
+        : (this.negativeCurrent(path, top) ?? this.negativeDrain(path, top));
     const { imposed = {} } = held;
-    return place.params.flatMap((p): OutsideRange[] => {
+    const choices = place.params.flatMap((p): OutsideRange[] => {
       const { name, unit, range } = p;
       if (!range || !p.open || own(imposed, path + name) !== undefined) return [];
-      // A current that others leave has their rounding.
-      const rounding = unit === 'A' ? CURRENT_ROUNDING * this.largestCurrent : 0;
+      // A search ends beside its root, and a value at an end of the range is inside. A value that others
+      // leave has their rounding.
+      const rounding = this.roundingOf(unit);
       const missed = (x: number): 'min' | 'max' | undefined => endMissed(range, x, rounding);
       const value = own(res.values, name);
       if (value !== undefined && !missed(value)) return [];
@@ -1315,6 +1454,14 @@ export class Report {
       const data = { value, unit, end, limit, law, proved };
       return [{ ref, cause: { kind: 'outside-range', data } }];
     });
+    // A line that the reader left out can say that a current flows both ways.
+    return path === '' && !top.leftOut ? [...choices, ...this.beyondWiring()] : choices;
+  }
+
+  /** How far off a value of this unit can be that a sum of others leaves. */
+  private roundingOf(unit: string | undefined): number {
+    if (unit === 'V') return VOLTAGE_ROUNDING;
+    return unit === 'A' ? CURRENT_ROUNDING * this.largestCurrent : 0;
   }
 
   /** The largest current of the circuit [A]. */
@@ -1331,13 +1478,88 @@ export class Report {
 
   /** That the typed values contradict each other, on the transistor that would need a negative current. A
    *  line that the reader left out can say that its current flows both ways. */
-  private negativeCurrent(path: string, { leftOut }: LinedSheet): OutsideRange[] {
+  private negativeCurrent(path: string, { leftOut }: LinedSheet): OutsideRange[] | undefined {
     const { contradiction: found } = leftOut ? {} : this.bounds;
-    if (found?.path !== path) return [];
+    if (found?.path !== path) return undefined;
     const { most: proved, typed } = found;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
     const data = { unit: 'A', end: 'min', limit: 0, proved, typed } as const;
     return [{ ref, cause: { kind: 'outside-range', data } }];
+  }
+
+  /** The same for a transistor between two typed voltages that would give it a negative V_DS. A node whose
+   *  voltage follows from other values is compared with its wiring (beyondWiring). */
+  private negativeDrain(path: string, { leftOut }: LinedSheet): OutsideRange[] {
+    const { tree } = this.pass.of.circuit;
+    const ends = tree.endsOf(`d:${path}vds`);
+    const [high, low] = (ends ?? []).map((w) => this.voltageOf(w));
+    if (!ends?.every((w) => this.isTyped(w)) || high === undefined || low === undefined) return [];
+    const volts = high - low;
+    if (volts >= -VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
+    const margin = this.on.marginBetween?.(this.pass, ends, volts);
+    if (!margin || margin.open) return [];
+    const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
+    const typed = ends.flatMap((w, i) =>
+      w === GROUND ? [] : [{ name: `V(${node(w)})`, value: [high, low][i], unit: 'V' }],
+    );
+    const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
+    const data = { unit: 'V', end: 'min', limit: 0, proved: volts, typed } as const;
+    return [{ ref, cause: { kind: 'outside-range', data } }];
+  }
+
+  /** That the voltage of a node follows from other values and lies where the circuit cannot take it, for the
+   *  node that is the furthest out (nodesBeyond). */
+  private beyondWiring(): OutsideRange[] {
+    const { order, circuit } = this.pass.of;
+    const flat = flatCircuit(circuit.tree.levels.values());
+    const currentOf = (e: FlatElement): number | undefined => this.value(componentId(e));
+    const wires = [...order.cell.keys()].flatMap((id) =>
+      id.startsWith('n:') ? [id.slice(2)] : [],
+    );
+    const known = new Map(
+      [GROUND, ...wires].flatMap((w) => {
+        const volts = this.voltageOf(w);
+        return volts === undefined ? [] : [[w, volts] as const];
+      }),
+    );
+    for (const { wire, volts, side, limit, least, most } of nodesBeyond(flat, currentOf, known)) {
+      const isHigh = side === 'above';
+      const miss = isHigh ? limit.volts - volts : volts - limit.volts;
+      const ends = isHigh ? ([limit.wire, wire] as const) : ([wire, limit.wire] as const);
+      const margin = this.on.marginBetween?.(this.pass, ends, miss);
+      if (!margin) continue;
+      const { open, source } = margin;
+      if (open && (open.error === undefined || open.gap)) continue;
+      const { from, isLower, takes } = this.voltageFrom('', wire);
+      const node: NodeBeyond = {
+        node: namesAt(circuit.tree.top).node(wire),
+        volts,
+        ...(least ? { least: least.volts } : {}),
+        ...(most ? { most: most.volts } : {}),
+        from,
+        ...(takes.length && isLower !== isHigh ? { takes } : {}),
+        ...(source && !open ? { source } : {}),
+      };
+      const said =
+        open?.error === undefined
+          ? { proved: volts }
+          : { tableError: { error: open.error, ...(open.source ? { source: open.source } : {}) } };
+      const end = isHigh ? 'max' : 'min';
+      const ref: ItemRef = { kind: 'value', path: [], name: nodeVoltageName(node.node) };
+      const data = { unit: 'V', end, limit: limit.volts, node, ...said } as const;
+      return [{ ref, cause: { kind: 'outside-range', data } }];
+    }
+    return [];
+  }
+
+  private voltageOf(wire: string): number | undefined {
+    return wire === GROUND ? 0 : this.value(nodeId(wire));
+  }
+
+  /** Whether the sheet types the voltage of a node, so that an ideal voltage source holds it. */
+  private isTyped(wire: string): boolean {
+    const { levels } = flatCircuit(this.pass.of.circuit.tree.levels.values());
+    return wire === GROUND || levels.some((l) => l.wire === wire);
   }
 
   /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. The

@@ -7,6 +7,7 @@ import {
   MIN_WIDTH_CHECK_ID,
   PATH_SEP,
   RANGE_END_SEP,
+  SOURCE_CHECK_ID,
   engineChecks,
   indexTreeResults,
   isHardCheck,
@@ -164,6 +165,7 @@ export {
   type SheetRefIndex,
 } from './resolve';
 export * from './states';
+export * from './verdict';
 export * from './describe';
 export * from './sensitivity';
 export * from './properties';
@@ -366,6 +368,13 @@ function collectTreeChecks(
     const below = belowOf(u);
     if (below) collectTreeChecks(below, `${prefix}${u.name}.`, into);
   }
+}
+
+/** Whether a check, by its tree key, has no result where nothing gives it a limit: the smallest width without
+ *  one in the table, and a current source that nothing limits (sourceNodes). */
+function isAbsentWithoutLimit(id: string): boolean {
+  const own = id.split(PATH_SEP).at(-1) as string;
+  return own === MIN_WIDTH_CHECK_ID || own.startsWith(SOURCE_CHECK_ID);
 }
 
 /**
@@ -654,9 +663,7 @@ export function sweepOf(
     x: [...x],
     // A width is checked only where the table gives a smallest width, which the document does not say.
     checks: [
-      ...checks.filter(
-        (c) => withResult.has(c.id) || c.id.split(PATH_SEP).at(-1) !== MIN_WIDTH_CHECK_ID,
-      ),
+      ...checks.filter(({ id }) => withResult.has(id) || !isAbsentWithoutLimit(id)),
       ...rangeEndChecks,
     ],
     complete,

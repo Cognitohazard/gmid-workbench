@@ -30,7 +30,7 @@ import {
   twoWayVgs,
 } from './library.fixtures';
 import { aggregateConditionRuns, groupDevices, runConditions } from '../corners';
-import { sizedVerdictOf } from './states';
+import { sizedVerdictOf } from './verdict';
 import {
   NO_ANSWER_NOTE,
   evaluateSheet,

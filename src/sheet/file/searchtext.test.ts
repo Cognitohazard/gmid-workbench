@@ -91,8 +91,6 @@ describe('the reason for a value that is not found', () => {
       ) as string,
       'It searched from 0 V to 1.8 V, all that node out can take.',
       'Above 1.5 V, V_DS of transistor M1 is past the end of its table.',
-      'Current source I1 can take node out above the other nodes.',
-      'A solution can then have V(out) outside the range that was searched.',
       'Change a size or a current at node out.',
     ]);
     expect(reasonOf(run(loaded(0.2, 1e-3)))[1]).toMatch('over 1000 times as much');

@@ -1,7 +1,7 @@
 // The fifth verdict: a design that misses by less than the error of the table. The error of the current of one
 // transistor at typed voltages follows by hand from single reads of the same table with one shift.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConditionKey, DeviceTable } from '../types';
 import { withCondition } from '../condition';
 import {
@@ -19,6 +19,7 @@ import { tableErrors } from '../corners/tableerror';
 import { generateDemoDevice } from '../demo';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { UNIT_SPACE } from '../units';
+import { Calculation } from './calculate';
 import {
   describe as textOfItem,
   findingLines,
@@ -30,7 +31,7 @@ import {
 } from './describe';
 import type { FileSheet } from './file';
 import { ota, wired } from './file/circuits.fixtures';
-import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import { linesOfFile, oneTransistor, searching, sought } from './file/file.fixtures';
 import { evaluatePartly, holdDesign } from './held';
 import { runSheet, type SheetResult } from './index';
 import { sizedNetlist, spiceText } from './spice';
@@ -241,7 +242,7 @@ describe('a result whose errors come later', () => {
     const options = { runs: first };
     const errors = tableErrors(sheet, devices, TT, none, undefined, TT, options);
     const errorsOf = (rangeEnd?: string) => errors.find((e) => e.rangeEnd === rangeEnd);
-    return [first, withTableErrors(sheet, first, () => (_, end) => errorsOf(end?.name))];
+    return [first, withTableErrors(sheet, first, () => (_, end) => errorsOf(end))];
   };
 
   it('reads as one that is compared at once', () => {
@@ -460,8 +461,7 @@ it('one number has one error, in its row, in its requirement and in its equation
   expect(r.verdict?.verdict).toBe('borderline');
   const { values, checks } = errorsAt(
     holdDesign(sheet, r, coarse, () => undefined, undefined),
-    {},
-    r.items,
+    { ...r, set: {} },
   );
   const { error } = failsOf(r.items!.find(failsOf)!)!.tableError!;
   expect(error).toBeGreaterThan(0);
@@ -475,18 +475,30 @@ it('one number has one error, in its row, in its requirement and in its equation
 it('a design is calculated alike from voltages that are near and from voltages that are far off', () => {
   const sheet = gainAbove(0);
   const design = holdDesign(sheet, run(sheet), coarse, () => undefined, undefined);
-  const nodes = (near?: ReadonlyMap<string, number>) => {
+  const nodes = (near?: Readonly<Record<string, number>>) => {
     const { values } = evaluatePartly(design, {}, undefined, near);
     return ['V(tail)', 'V(out)'].map((name) => values[name]);
   };
   const [tail, out] = nodes();
   for (const by of [0.001, 0.3]) {
-    const near = new Map([
-      ['V(tail)', tail + by],
-      ['V(out)', out - by],
-    ]);
-    const [t, o] = nodes(near);
+    const [t, o] = nodes({ 'V(tail)': tail + by, 'V(out)': out - by });
     expect(t).toBeCloseTo(tail, 5);
     expect(o).toBeCloseTo(out, 5);
   }
+});
+
+it('a value that is known on almost the same table is followed and not searched for', () => {
+  const sheet = linesOfFile(searching([sought('x', 0, 20)], { 'x*x - 9': 0 }));
+  const design = holdDesign(sheet, run(sheet), coarse, () => undefined, undefined);
+  const calculated = vi.spyOn(Calculation.prototype, 'run');
+  const count = (near?: Readonly<Record<string, number>>): number => {
+    calculated.mockClear();
+    expect(evaluatePartly(design, {}, undefined, near).values.x).toBeCloseTo(3, 4);
+    return calculated.mock.calls.length;
+  };
+  const searched = count();
+  expect(count({ x: 3.003 })).toBeLessThan(searched / 2);
+  // It moves by at most 2 % of its range, so a value further off is searched for.
+  expect(count({ x: 3.5 })).toBeGreaterThanOrEqual(searched);
+  calculated.mockRestore();
 });

@@ -6,6 +6,10 @@ import type { Range } from './span';
 import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
 import type { TableCheckRecord } from './tablecheck';
+import type { SourceRead } from './types';
+
+/** That the error of the table leaves a proof open. */
+export type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
 
 /** Why a search is not a proof. Each carries what a sentence about it needs. */
 export type ProofReason =
@@ -39,6 +43,8 @@ export type ProofReason =
       readonly lengths: readonly ReadBetween[];
       /** Where most of the error comes from. */
       readonly source?: ErrorSource;
+      /** The current source that alone keeps the node at the end of the range where the relation misses. */
+      readonly currentSource?: SourceRead;
     }
   /** For the outer search of a pair, `name` is the inner value, and the wiring gives it no range. */
   | { readonly kind: 'inner-range'; readonly name: string }
@@ -89,5 +95,8 @@ export type ProofDirection =
       /** Where most of the error of the tables comes from, where a transistor behind the proof is read between
        *  two stored lengths. The relation misses by more than that error. */
       readonly source?: ErrorSource;
+      /** The current source that would need less than 0 V across it past the end where the relation is closest
+       *  to zero. Nothing else keeps the node within the range there. */
+      readonly currentSource?: SourceRead;
     }
   | { readonly shown: false; readonly reason: ProofReason };

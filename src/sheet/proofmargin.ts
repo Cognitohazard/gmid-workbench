@@ -12,7 +12,7 @@ import { partsOf, reach, relationsOf, type SheetTree } from './structure';
 import { blockPath, OWN_DEVICE, PATH_SEP } from './types';
 import type { Pass } from './calculate';
 import type { Circuit } from './circuit';
-import type { ProofReason } from './proof';
+import type { TableErrorReason } from './proof';
 import { lengthSource } from './setters';
 import {
   errorOver,
@@ -29,9 +29,9 @@ import {
 } from './tableshift';
 
 /** What the error of the tables says of a proof. */
-interface ProofMargin {
+export interface ProofMargin {
   /** Why it leaves the proof open. Absent where the proof holds with it. */
-  readonly open?: ProofReason;
+  readonly open?: TableErrorReason;
   /** Where most of the error comes from, where a transistor behind the proof is read between two stored
    *  lengths. */
   readonly source?: ErrorSource;
@@ -111,11 +111,11 @@ export const coordinateOf = (
     .map((report) => readAt(report, axis))
     .find(Number.isFinite);
 
-/** What the unknown `id` and the devices at the paths `also` rest on, they themselves among it, and every
+/** What the unknowns `of` and the devices at the paths `also` rest on, they themselves among it, and every
  *  device that a quantity of it belongs to. */
 export function behindOf(
   graph: CircuitGraph,
-  id: string,
+  of: readonly string[],
   also: readonly string[] = [],
 ): { readonly ids: ReadonlySet<string>; readonly devices: ReadonlySet<string> } {
   const relations = relationsOf(graph);
@@ -123,7 +123,7 @@ export function behindOf(
     const { kind, path } = partsOf(x);
     return kind === 'device' && also.includes(path);
   });
-  const ids = reach([id, ...ofDevices], (x) => relations.get(x)?.reads);
+  const ids = reach([...of, ...ofDevices], (x) => relations.get(x)?.reads);
   const parts = [...ids].map(partsOf);
   return {
     ids,
@@ -131,15 +131,15 @@ export function behindOf(
   };
 }
 
-/** The devices that the relation of the unknown `id` rests on, between a calculation at the end of the
+/** The devices that the unknowns `of` rest on, between a calculation at the end of the
  *  searched range where the relation is `closest` to zero and one at the `other` end. */
 export const devicesBehind = (
   { graph, levels }: Circuit,
-  id: string,
+  of: readonly string[],
   closest: Pass,
   other: Pass,
 ): DeviceSpan[] =>
-  [...behindOf(graph, id).devices].flatMap((path) => {
+  [...behindOf(graph, of).devices].flatMap((path) => {
     const table = levels.get(path)?.table;
     const at = (pass: Pass) => (axis: string) => coordinateOf(pass, path, axis);
     return table

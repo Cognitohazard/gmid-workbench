@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { DRAIN_BY_EQUATION, loadDemo, loadSheetFile, pickSheet, addSheet } from './helpers';
+import { N, table } from './circuit';
+import { DRAIN_BY_EQUATION, loadDemo, loadSheetFile, open, pickSheet, addSheet } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
@@ -198,4 +199,37 @@ test('a device whose sheet states no region: the verdict says that saturation is
   // The check of the sheet's own device has a row, and its note says the same.
   await sheet.locator('[data-note-toggle="region"]').click();
   await expect(sheet.locator('[data-note="region"]')).toContainText('The sheet states no region');
+});
+
+// The check of an ideal current source has no row, so the line under the badge says what it is about.
+test('a current source below 0 V: the verdict says so, and its reason names the transistors', async ({
+  page,
+}) => {
+  const diode = (name: string, d: string, s: string) => {
+    return { name, type: 'n', d, g: d, s, b: 'gnd', L: 5e-7, gm_id: 8 };
+  };
+  const stack = {
+    formatVersion: 3,
+    title: 'Two diodes in series',
+    ports: ['vdd'],
+    imposed: { vdd: 1.8 },
+    transistors: [diode('M1', 'g1', 'gnd'), diode('M2', 'g2', 'g1')],
+    elements: [{ name: 'iref', kind: 'I', between: ['vdd', 'g2'], value: 2e-5 }],
+  };
+  const { panel, line, type } = await open(page, stack, [table(N)]);
+  const badge = panel.locator('[data-feasibility]');
+  await expect(badge).toHaveAttribute('data-verdict', 'feasible');
+  // A source with enough voltage is not told.
+  await expect(panel).not.toContainText('across');
+
+  await type('V(vdd)', '1');
+  await expect(badge).toHaveAttribute('data-verdict', 'infeasible');
+  await expect(line).toHaveText(
+    /^Infeasible\sat\stt:\sThe\ssource\siref\swould\sneed\sless\sthan\s0\sV\sacross\sit\.\s+why$/,
+    { useInnerText: true },
+  );
+  await panel.locator('[data-verdict-reason] summary').first().click();
+  const reason = panel.locator('[data-verdict-reason]');
+  await expect(reason).toContainText(/M1\sneeds\sa\sV_GS\sof/);
+  await expect(reason).toContainText(/Raise\sthe\s.*\sof\sM1\sor\sthe\s.*\sof\sM2/);
 });

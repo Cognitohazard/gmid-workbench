@@ -31,7 +31,9 @@ import {
   devicesIn,
   PATH_SEP,
   PROVIDE_SEP,
+  solvedValuesIn,
   type CheckResult,
+  type RangeEndReport,
   type SheetBlockReport,
   type SheetResult,
 } from './types';
@@ -126,25 +128,31 @@ const sideName = (path: string, side: string): string =>
       .replaceAll(PROVIDE_SEP, PATH_SEP),
   );
 
-/** The calculation of a held design at one point, with the devices on the tables that it is given. */
-const solveAt =
-  (design: HeldDesign, set: Readonly<Record<string, number>>) =>
-  (tables?: Tables, near?: ReadonlyMap<string, number>): SheetResult =>
-    evaluatePartly(design, set, tables, near);
+/** The point of a design that errors are calculated at, with what the run that is checked gave there: a
+ *  RangeEndReport, or a SheetResult with no value set for its design point. */
+export interface PointRun extends Pick<RangeEndReport, 'set' | 'items' | 'blocks'> {
+  readonly solved?: Readonly<Record<string, number>>;
+}
+
+/** The result of a held design at one point, and its calculation with the devices on almost the same tables.
+ *  The solved values of the run are known, so each calculation starts beside them. */
+function solvedAt(
+  design: HeldDesign,
+  point: PointRun,
+): { readonly stored: SheetResult; readonly solve: (tables: Tables) => SheetResult } {
+  const stored = evaluatePartly(design, point.set, undefined, solvedValuesIn(point));
+  const near = solvedValuesIn(stored);
+  return { stored, solve: (tables) => evaluatePartly(design, point.set, tables, near) };
+}
 
 /**
- * The table errors of a held design with the values in `set`. `items` is the list of the run that is checked
- * at this point, and says which requirements fail there. Where one of them does, a run with a search that
- * failed has the errors of the numbers that it gives.
+ * The table errors of a held design at one point. The items of the point say which requirements fail there.
+ * Where one of them does, a run with a search that failed has the errors of the numbers that it gives.
  */
-export function errorsAt(
-  design: HeldDesign,
-  set: Readonly<Record<string, number>>,
-  items: readonly Item[] = [],
-): PointTableErrors {
+export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors {
+  const { items = [] } = point;
   const compared = comparedIn(items);
-  const solve = solveAt(design, set);
-  const stored = solve();
+  const { stored, solve } = solvedAt(design, point);
   const { values, checks } = numbersIn(stored);
   const isJudged = [...compared.checks].some((key) => checks.has(key));
   if (!isJudged && !(design.complete && answered(stored))) return NO_ANSWER;
@@ -154,7 +162,7 @@ export function errorsAt(
     devices,
     runs: [...(isJudged ? verdict : marks)].map((by) => ({
       by,
-      numbers: numbersIn(solve((_, t) => (t === table ? shifted(t, { axis, by }) : t), values)),
+      numbers: numbersIn(solve((_, t) => (t === table ? shifted(t, { axis, by }) : t))),
     })),
   }));
   const marked = judged.map((a, i) => ({
@@ -210,7 +218,7 @@ export function errorsAt(
     Math.abs(failsOf(i)!.margin) < (errors.checks[checkKey(i)]?.margin.error ?? 0);
   const source =
     first && [first, ...others].every(isOpen)
-      ? sourceOfMargin(design, set, checkKey(first), errors)
+      ? sourceOfMargin(design, point, checkKey(first), errors)
       : undefined;
   return source ? { ...errors, source } : errors;
 }
@@ -243,13 +251,11 @@ export const errorOf = ({ values, checks }: PointTableErrors, of: TableErrorOf):
  *  design gives no number on it. */
 export function changeWith(
   design: HeldDesign,
-  set: Readonly<Record<string, number>>,
+  point: PointRun,
   of: TableErrorOf,
   shift: MostShift,
 ): (devices: readonly string[]) => number {
-  const solve = solveAt(design, set);
-  const stored = solve();
-  const { values: near } = numbersIn(stored);
+  const { stored, solve } = solvedAt(design, point);
   const read = (res: SheetResult): number => {
     const { values, checks } = numbersIn(res);
     if ('value' in of) return values.get(of.value) ?? NaN;
@@ -259,14 +265,14 @@ export function changeWith(
   const from = read(stored);
   const moved = (devices: readonly string[], device: string, table: DeviceTable): DeviceTable =>
     devices.includes(device) ? shifted(table, shift) : table;
-  return (devices) => read(solve((device, table) => moved(devices, device, table), near)) - from;
+  return (devices) => read(solve((device, table) => moved(devices, device, table))) - from;
 }
 
 /** Where most of the error of a requirement comes from: undefined where its error is 0. The design is calculated
  *  again only where transistors of several lengths are read between two stored ones. */
 function sourceOfMargin(
   design: HeldDesign,
-  set: Readonly<Record<string, number>>,
+  point: PointRun,
   check: string,
   errors: PointTableErrors,
 ): ErrorSource | undefined {
@@ -275,7 +281,7 @@ function sourceOfMargin(
   if (!most) return undefined;
   let change: ReturnType<typeof changeWith> | undefined;
   const alone = (devices: readonly string[]): number =>
-    (change ??= changeWith(design, set, of, most))(devices);
+    (change ??= changeWith(design, point, of, most))(devices);
   const ownLength = (devices: readonly string[]): string =>
     withOwnLength(treeOf(design.written), devices);
   const source = sourceOf(most, errors.reads, () => alone(most.devices), alone, ownLength);
