@@ -345,7 +345,7 @@ describe('an equation that reads a typed value of a sized design', () => {
     });
     expect(others).toEqual([]);
     expect(message).toMatch(
-      /^gm_m reads gm_id_m, which is 10\s1[/]V, but M3[.]gm_id is \d[.]\d+\s1[/]V at this point[.] Write M3[.]gm_id in gm_m to use the value of the circuit[.]$/,
+      /^gm_m reads gm_id_m, which is 10\s[/]V, but M3[.]gm_id is \d[.]\d+\s[/]V at this point[.] Write M3[.]gm_id in gm_m to use the value of the circuit[.]$/,
     );
   });
 

@@ -423,25 +423,49 @@ test.describe('on a phone', () => {
   });
 });
 
-test('a range that a typed current contradicts is named with both statements', async ({ page }) => {
-  const [M1, M2, M3, M4, , M5] = OTA.transistors;
+/** The OTA with the current of M1 typed at 20 µA, and the tail current `I_tail` for M5. */
+const withTail = (I_tail: object, M2: object = OTA.transistors[1]) => {
+  const [M1, , M3, M4, , M5] = OTA.transistors;
   const { id: _id, W: _W, ...tail } = M5 as Record<string, unknown>;
-  const range = { min: 1e-6, max: 1e-5 };
-  const { line, row } = await open(page, {
+  return {
     ...whole(),
     params: [
       ...whole().params.filter((p) => p.name !== 'IB'),
-      { name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range },
+      { name: 'I_tail', owner: 'choice', unit: 'A', ...I_tail },
     ],
     ports: ['vdd', 'out', 'vinp', 'vinn', 'vb'],
     imposed: { vdd: 'VDD', vinp: 'V_vinp', vinn: 'V_vinp', vb: 'find' },
     transistors: [{ ...M1, id: 2e-5 }, M2, M3, M4, { ...tail, g: 'vb', gm_id: 10, id: 'I_tail' }],
     elements: OTA.elements.filter((e) => e.name !== 'IB'),
-  } as { title: string });
+  } as { title: string };
+};
+
+test('a range that a typed current contradicts is named with both statements', async ({ page }) => {
+  const range = { min: 1e-6, max: 1e-5 };
+  const { line, row } = await open(page, withTail({ value: 'find', range }));
   await expect(line).toHaveText(
-    /^\s*Infeasible at tt: M1\.id = 20\sµA needs .* = 40\sµA, but its range ends at 10\sµA\./,
+    /^\s*Infeasible at tt: ID of M1 = 20\sµA needs ID of M5 = 40\sµA, but its range ends at 10\sµA\./,
   );
   await expect(row('transistors.4').locator('.value.id .number')).toHaveText(/^40\sµA$/);
+});
+
+test('two typed currents that contradict each other are named with the transistor', async ({
+  page,
+}) => {
+  const { W: _, ...M2 } = OTA.transistors[1] as Record<string, unknown>;
+  const { line, row } = await open(page, withTail({ value: 1e-5 }, M2));
+  await expect(line).toHaveText(
+    /^\s*Infeasible at tt: ID of M1 = 20\sµA and ID of M5 = 10\sµA contradict each other, because M2 would need −10\sµA\./,
+  );
+  // The search of V(out) fails too, and what it says to change would not help.
+  await expect(page.locator('.sheet [data-warnings]')).toHaveCount(0);
+  await expect(row('transistors.1').locator('.value.id .number')).toHaveCount(0);
+  await line.getByText('why', { exact: true }).click();
+  await expect(line).toContainText(
+    'Change one of the two, or swap the drain and the source of M2.',
+  );
+  // The verdict is proved, so no line says that the run is not complete.
+  await expect(line.locator('[data-not-evaluated]')).toHaveCount(0);
 });
 
 test('a value found outside its range keeps its number, and the line gives both', async ({

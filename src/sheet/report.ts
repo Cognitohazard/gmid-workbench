@@ -14,8 +14,8 @@ import { valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
-import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
-import { boundsOf } from './bounds';
+import { asStated, providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
+import { boundsOf, type Bounds } from './bounds';
 import { lineText, structureMessage, textOf } from './describe';
 import { lawBehind } from './laws';
 import { levelPrefix } from './depends';
@@ -1229,12 +1229,14 @@ export class Report {
 
   /** Each choice of a sheet file that is found outside the values that the designer accepts for it
    *  (SheetVar.range), or that the typed values keep out of them although no value was found. At another
-   *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. */
+   *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. And
+   *  a transistor without a size, where the typed values would give it a negative current. */
   private outsideRange(level: CircuitLevel, res: SheetResult): OutsideRange[] {
     const { at, path, place } = level;
     const { circuit, held } = this.pass.of;
     const { at: top } = circuit.top;
-    if (isLine(at) || !at.fromFile || isLine(top) || top.sized) return [];
+    if (isLine(top) || !top.fromFile || top.sized) return [];
+    if (isLine(at)) return this.isSized(level) ? [] : this.negativeCurrent(path, top);
     const { imposed = {} } = held;
     return place.params.flatMap((p): OutsideRange[] => {
       const { name, unit, range } = p;
@@ -1249,7 +1251,7 @@ export class Report {
       const isAbove = (x: number): boolean => x > max + slack(max, min);
       const value = own(res.values, name);
       if (value !== undefined && !isBelow(value) && !isAbove(value)) return [];
-      const [least, most] = this.bounds(`p:${path}${name}`);
+      const [least, most] = this.bounds.of(`p:${path}${name}`);
       const proved = isAbove(least) ? least : isBelow(most) ? most : undefined;
       const x = value ?? proved;
       if (x === undefined) return [];
@@ -1273,11 +1275,25 @@ export class Report {
   }
   private ownLargest?: number;
 
-  /** What the typed values of the sheet file and Kirchhoff's current law alone say about a value. */
-  private get bounds(): ReturnType<typeof boundsOf> {
-    return (this.ownBounds ??= boundsOf(this.pass.of.circuit.top.at as LinedSheet));
+  /** That the typed values contradict each other, on the transistor that would need a negative current. A
+   *  line that the reader left out can say that its current flows both ways. */
+  private negativeCurrent(path: string, { leftOut }: LinedSheet): OutsideRange[] {
+    const { contradiction: found } = leftOut ? {} : this.bounds;
+    if (found?.path !== path) return [];
+    const { most: proved, typed } = found;
+    const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
+    const data = { unit: 'A', end: 'min', limit: 0, proved, typed } as const;
+    return [{ ref, cause: { kind: 'outside-range', data } }];
   }
-  private ownBounds?: ReturnType<typeof boundsOf>;
+
+  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. The
+   *  tree has the sheet as the file states it. The circuit has the expressions of the searches too. */
+  private get bounds(): Bounds {
+    const { at } = this.pass.of.circuit.tree.top;
+    const rounding = CURRENT_ROUNDING * this.largestCurrent;
+    return (this.ownBounds ??= boundsOf(asStated(at as LinedSheet), rounding));
+  }
+  private ownBounds?: Bounds;
 
   /** A level's result with its held expressions, its items and its verdict, and each param that the
    *  run imposes at a given value named on it, because its relation was not read. */

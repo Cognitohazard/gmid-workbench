@@ -730,6 +730,10 @@ export function fileRows(
     fieldFor: (name) => fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' })),
     itemFor(name) {
       const node = sheetFile.nodeOfVoltage(name);
+      // What is typed in the row of a transistor, such as `M1.id`.
+      const [part, key] = name.split('.');
+      const typed = fields.at(pathOf(file, { sheet: '', list: 'transistors', name: part, key }));
+      if (typed) return itemFor(file, typed);
       return node === undefined
         ? itemOf(file, fields, { sheet: '', list: 'params', name, key: 'value' })
         : { nameHtml: voltageHtml(node), to: idOf(['node', node]) };

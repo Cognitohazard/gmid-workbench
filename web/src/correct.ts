@@ -1,9 +1,9 @@
 // The words at the field of a typed value that a run found outside the table of a transistor
 // (typedOutside): what was typed, and what the table has.
 
-import { UNIT_SPACE, formatQuantity, quantityText, type TypedOutside } from '@gmid/mostab-core';
+import { UNIT_SPACE, quantityText, type TypedOutside } from '@gmid/mostab-core';
 import { valueText } from './eng';
-import { qLabel } from './labels';
+import { qLabel, valueWithUnit } from './labels';
 
 /** The message under the field, as safe HTML: "L is 0.5 m. The table has 150 nm to 2 µm." `at` names
  *  what the range follows from, where it is not the whole table: "At this L the table has 1.1 to 29.5."
@@ -14,7 +14,7 @@ export function outsideText(
 ): string {
   const plain = !!displayUnit || at !== undefined;
   const text = (x: number): string =>
-    plain ? valueText(x, unit, displayUnit) : formatQuantity(x, unit ?? '');
+    plain ? valueText(x, unit, displayUnit) : valueWithUnit(x, unit ?? '');
   const name = o.quantity === 'l' ? 'L' : qLabel(o.quantity);
   // A length of 0.5 m keeps the digits that were typed, because the missing prefix is what is wrong.
   const typed = plain ? text(o.value) : quantityText(o.value, unit);

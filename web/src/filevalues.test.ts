@@ -477,7 +477,7 @@ describe('a sheet file with something missing', () => {
       [
         [
           "gm/ID of M1",
-          "gm/ID is 45 1/V. At this L the table has 2.586 to 29.74 1/V.",
+          "gm/ID is 45 /V. At this L the table has 2.586 to 29.74 /V.",
         ],
         [
           "V* of M1",

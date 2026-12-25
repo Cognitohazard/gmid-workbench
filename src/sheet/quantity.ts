@@ -2,15 +2,19 @@
 // reader sees engineering notation with the unit and never the float the engine computed.
 
 import { MARGIN_SNAP_REL } from '../constants';
-import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
+import { UNIT_SPACE, formatQuantity, plainNumber, spellUnit, withMinus } from '../units';
 import { voltsOf, type CheckMargin } from './types';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
  *  joined to the unit. A value from a tenth up to one reads without a prefix (0.45 V, not
  *  450 mV), a ratio of like units takes no prefix, and a pure number from a thousandth up to ten
- *  thousand reads as itself. */
+ *  thousand reads as itself. A number in `1/V` reads `15 /V`, and it has no prefix. */
 export const quantityText = (x: number, unit?: string, digits = 3): string =>
-  withMinus(quantityDigits(x, unit, digits));
+  withMinus(
+    unit?.startsWith('1/')
+      ? `${plainNumber(x, digits)}${UNIT_SPACE}/${spellUnit(unit.slice(2))}`
+      : quantityDigits(x, unit && (spellUnit(unit) || unit), digits),
+  );
 
 const quantityDigits = (x: number, unit: string | undefined, digits: number): string => {
   const a = Math.abs(Number(x.toPrecision(digits)));

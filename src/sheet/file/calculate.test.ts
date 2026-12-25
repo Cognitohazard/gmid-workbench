@@ -11,6 +11,7 @@ import {
   lineText,
   placeLine,
   rowReason,
+  standardProblems,
   textOf,
   verdictReason,
   verdictText,
@@ -21,7 +22,7 @@ import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';
-import { isImposed, verdictOf } from '../states';
+import { isImposed, verdictOf, type Item } from '../states';
 import { treeOf } from '../structure';
 import type { SheetResult } from '../types';
 import {
@@ -33,6 +34,7 @@ import {
   wired,
   withoutMirrorBias,
 } from './circuits.fixtures';
+import { BOTH_WAYS } from './form';
 import type { FileChoice, FileParam, FileSheet, FileSized, FileSpec, FileTransistor } from './form';
 import { readSheet, readText } from './read';
 
@@ -993,6 +995,158 @@ describe('a value that is found outside the range of its choice', () => {
     expect(verdictReason(found.verdict!, found.items).map(lineText)).toEqual([
       'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA in block a, but its range ends at 10\u00a0µA.',
     ]);
+  });
+});
+
+describe('typed currents that contradict each other', () => {
+  const typed = (value?: number) => [
+    { name: 'I_tail', owner: 'choice', unit: 'A', ...(value === undefined ? {} : { value }) },
+  ];
+  /** The transistors, where the width of M2 follows from its current. */
+  const own = (ota().transistors as FileSized[]).map((t) => {
+    const { W: _, ...rest } = t;
+    return t.name === 'M2' ? rest : t;
+  });
+  /** The OTA with a tail current and the current of M1, and what else changes. */
+  const pair = (I_tail: number | undefined, id: number, over: object = {}): FileSheet =>
+    ota({ params: typed(I_tail), transistors: own, required: { 'M1.id': id }, ...over });
+  /** The items that are outside their range. */
+  const outside = (items: readonly Item[]) =>
+    items.flatMap((i) => (i.status === 'failed' && i.cause.kind === 'outside-range' ? [i] : []));
+  /** The verdict, with its reason and what to change. */
+  const said = (file: FileSheet): string[] => {
+    const { verdict, items } = calculated(file);
+    const reason = verdictReason(verdict!, items);
+    return [verdict!.verdict, ...reason.map((x) => lineText(x).replace(/\u00a0/g, ' '))];
+  };
+  /** The OTA with the drain and the source of M2 swapped. The resistor lets a current into its node. */
+  const swapped = (more: object = {}) => ({
+    transistors: own.map((t) =>
+      t.name === 'M2' ? { ...t, ...wired('M2', 'n', 'tail inn out gnd'), ...more } : t,
+    ),
+    elements: [{ name: 'R_L', kind: 'R', between: ['out', 'gnd'], value: 1e6 }],
+  });
+  const fix = 'Change one of the two, or swap the drain and the source of M2.';
+
+  it('are infeasible, and the reason names them and the transistor', () => {
+    const reason =
+      'M1.id = 20 µA and I_tail = 10 µA contradict each other, because M2 would need −10 µA.';
+    expect(said(pair(1e-5, 2e-5))).toEqual(['infeasible', reason, fix]);
+    expect(standardProblems(reason)).toEqual([]);
+    expect(standardProblems(fix)).toEqual([]);
+  });
+
+  it('are named by the gm and the gm/ID that give a current', () => {
+    expect(said(pair(1e-5, 0, { required: { 'M1.gm': 3e-4 } }))).toEqual([
+      'infeasible',
+      'M1.gm = 300 µS, M1.gm_id = 15 /V and I_tail = 10 µA contradict each other, ' +
+        'because M2 would need −10 µA.',
+      'Change one of them, or swap the drain and the source of M2.',
+    ]);
+  });
+
+  it('are infeasible where a transistor is drawn with its drain and source swapped', () => {
+    expect(said(pair(1e-5, 5e-6, swapped()))).toEqual([
+      'infeasible',
+      'M1.id = 5 µA and I_tail = 10 µA contradict each other, because M2 would need −5 µA.',
+      fix,
+    ]);
+    // A transistor whose current may flow both ways has no such limit.
+    const bothWays = pair(1e-5, 5e-6, swapped({ [BOTH_WAYS]: true }));
+    expect(said(bothWays)).toEqual([
+      'undetermined',
+      'The tool does not calculate with bidirectional of transistor M2 yet.',
+    ]);
+    expect(outside(calculated(bothWays).items!)).toEqual([]);
+  });
+
+  it('name the block that has them', () => {
+    const block = { ...pair(undefined, 2e-5), ports: [...ota().ports!, 'out'] };
+    const ports = { vdd: 'vdd', inp: 'inp', inn: 'inn', vb: 'vb', out: 'out' };
+    const around = {
+      formatVersion: 3,
+      title: 'one OTA',
+      ports: ['vdd', 'inp', 'inn'],
+      imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, vb: 'find' },
+      params: [{ name: 'I_b', owner: 'spec', value: 1e-5, unit: 'A' }],
+      blocks: [{ name: 'amp', ref: 'ota', ports, params: { I_tail: 'I_b' } }],
+      sheets: [{ name: 'ota', sheet: { ...block, imposed: { vb: 'find' } } }],
+    } as unknown as FileSheet;
+    expect(said(around)).toEqual([
+      'infeasible',
+      'amp.M1.id = 20 µA and I_b = 10 µA contradict each other, because amp.M2 would need −10 µA.',
+      'Change one of the two, or swap the drain and the source of amp.M2.',
+    ]);
+  });
+
+  it('include the current of a resistor between typed voltages', () => {
+    const file = pair(undefined, 2e-5, {
+      params: [],
+      required: { 'M1.id': 2e-5, 'V(tail)': 0.2 },
+      // V(tail) gives the gate-source voltage of M1, so M1 has no gm/ID.
+      transistors: own.flatMap((t) => {
+        const { gm_id: _, ...rest } = t;
+        return t.name === 'M5' ? [] : [t.name === 'M1' ? rest : t];
+      }),
+      ports: ['vdd', 'inp', 'inn'],
+      imposed: { vdd: 1.8, inp: 0.9, inn: 0.9 },
+      elements: [{ name: 'R_t', kind: 'R', between: ['tail', 'gnd'], value: 2e4 }],
+    });
+    expect(said(file)).toEqual([
+      'infeasible',
+      'M1.id = 20 µA, R_t = 20 kΩ and V(tail) = 0.2 V contradict each other, because M2 would need −10 µA.',
+      'Change one of them, or swap the drain and the source of M2.',
+    ]);
+  });
+
+  it.each<[string, FileSheet, string]>([
+    ['the tail current is large enough', pair(2e-5, 1e-5), 'feasible'],
+    ['the tail current is empty', pair(undefined, 2e-5), 'undetermined'],
+    [
+      'each side has a typed current',
+      pair(1e-5, 0, { required: { 'M1.id': 5e-6, 'M2.id': 6e-6 } }),
+      'undetermined',
+    ],
+  ])('is not the reason where %s', (_, file, verdict) => {
+    const { verdict: is, items } = calculated(file);
+    expect(is?.verdict).toBe(verdict);
+    expect(outside(items!)).toEqual([]);
+  });
+
+  it('count from the smallest current that is not rounding', () => {
+    expect(said(pair(2e-5, 2.00001e-5))).toEqual([
+      'infeasible',
+      'M1.id = 20 µA and I_tail = 20 µA contradict each other, because M2 would need −100 pA.',
+      fix,
+    ]);
+  });
+
+  it('decide nothing where another line has a mistake', () => {
+    const file = pair(1e-5, 2e-5, { equations: [{ name: 'e', expr: '2*nope' }] });
+    expect(said(file)[0]).toBe('undetermined');
+  });
+
+  it('decide it before a requirement that fails', () => {
+    const checks = [{ id: 'high', lhs: 'I_tail', op: '>=', rhs: '1', kind: 'critical' }];
+    expect(said(pair(1e-5, 2e-5, { checks }))[0]).toBe('infeasible');
+  });
+
+  it('leave the value of a current whose rest is zero', () => {
+    const branch = (name: string, value: string | number) =>
+      ({ name, kind: 'I', between: ['x', 'gnd'], value }) as const;
+    const range = { min: 0 };
+    const file = {
+      formatVersion: 3,
+      title: 'currents of one node',
+      ports: ['vdd'],
+      imposed: { vdd: 1.8 },
+      params: [{ name: 'I_b', owner: 'choice', value: 'find', unit: 'A', range }],
+      transistors: [{ ...wired('M1', 'p', 'x x vdd vdd'), L: 5e-7, gm_id: 15, id: 3e-5 }],
+      elements: [branch('I1', 1e-5), branch('I2', 2e-5), branch('I3', 'I_b')],
+    } as unknown as FileSheet;
+    const { verdict, items } = calculated(file);
+    expect(verdict?.verdict).not.toBe('infeasible');
+    expect(outside(items!)).toEqual([]);
   });
 });
 

@@ -2237,6 +2237,12 @@ verdict line has no `why`, so the banner holds every finding. An item inside a b
 on the card of that block, so its finding stays in the banner. A block with an input that the sheet
 gives no number is told in the verdict, because the reason is an expression of the sheet.
 
+Typed values that contradict each other are told in full under the line of the top sheet, because they
+can be in different blocks. A search that found no value then stands with the notes under `Details`, and
+not in the banner (`provedByTyped`). No search can succeed there, so what it says to change would not help.
+An infeasible design is proved, so its `why` does not say that the run is not complete. A value that is
+typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
+
 A sheet that is not imported gives its first error. An error of the netlist, of a key or of the
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error
 (`inWordsOfCause` in `src/sheet/items.ts`).
