@@ -40,6 +40,7 @@ import {
   factorText,
   fieldAt,
   fieldsOf,
+  isDrainHeld,
   ownName,
   resultsOf,
   unitsIn,
@@ -368,6 +369,7 @@ function withOwnVoltage(file: FileSheet, nodes: readonly string[]): FileSheet {
  *  or an expression, such as that of an equation. */
 function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
   const [list, index, key] = path;
+  if (isDrainHeld(path)) return withDrainHeld(file, path, text);
   const param = path.slice(0, 2);
   const isChoice = list === 'params' && at(file, [list, index, 'owner']) === 'choice';
   const name = String(at(file, [list, index, 'name']));
@@ -406,6 +408,19 @@ function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet 
   // A value that the design must work over is given, so the tool has no range to look for it in.
   const { range: _, ...given } = number;
   return withEntry(next, param, { ...given, owner: 'spec' });
+}
+
+/** The sheet in which a simplification holds V_DS at a typed value. V_DS is a size here, so a number loses
+ *  its sign. Without a text, the simplification holds V_DS at V_GS. */
+function withDrainHeld(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
+  const entry = path.slice(0, -1);
+  const said = at(file, entry);
+  const name = typeof said === 'string' ? said : at(said, ['name']);
+  if (text.trim() === '') return withEntry(file, entry, name);
+  const typed = readTyped(text, unitsOfNumber(file, path));
+  if ('refused' in typed) return typed;
+  const vds = 'value' in typed ? Math.abs(typed.value) : typed.expression;
+  return withEntry(file, entry, { name, vds });
 }
 
 /** Adds an entry to a list, at its end or before the entry `index`. A number in a field of it gets a

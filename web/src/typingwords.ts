@@ -49,6 +49,7 @@ const TEXT: Readonly<Record<Mistake['kind'], (word: string) => string>> = {
   },
   part: (name) => `${name.split('.')[0]} needs a quantity, such as ${name}.`,
   'not-number': (text) => `${text} is not a number.`,
+  'not-typed': (name) => `The tool calculates ${name}, so only a typed value can stand here.`,
   loop: (names) => names && `${names}.`,
 };
 

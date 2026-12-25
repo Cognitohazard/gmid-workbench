@@ -17,6 +17,7 @@ import {
   untie,
   type Change,
 } from './change';
+import { at } from './entries';
 import { EXAMPLES, example, numbersFrom } from './file.fixtures';
 import type { FileParam, FileSheet, FileSized } from './form';
 import { readSheet } from './read';
@@ -437,6 +438,25 @@ describe('typing a value', () => {
     expect(renamed.found!.values).toEqual({ gm_id_M5: 13, 'V(vinp)': 0.6 });
     // A value that only `found` still names is not read, so it goes with its field.
     expect(made(typeValue(file, gmId, '')).params).toBeUndefined();
+  });
+
+  it('holds V_DS of the simplified circuit at a size, and at V_GS without one', () => {
+    const name = 'no-channel-length-modulation';
+    const ignored = sheet({ transistors: [M1, { ...M2, simplifications: [name] }] });
+    const path = ['transistors', 1, 'simplifications', 0, 'vds'];
+    const held = (text: string, file = ignored): unknown =>
+      at(made(typeValue(file, path, text)), path.slice(0, 3));
+    expect(held('600m')).toEqual([{ name, vds: 0.6 }]);
+    // The table of a p-channel transistor has negative voltages, and a size has no sign.
+    expect(held('-0.6 V')).toEqual([{ name, vds: 0.6 }]);
+    expect(held('VDD/2')).toEqual([{ name, vds: 'VDD/2' }]);
+    expect(held('', made(typeValue(ignored, path, '0.6')))).toEqual([name]);
+    expect(refused(typeValue(ignored, path, '3 A'))).toBe('3 A is not a number in V.');
+    expect(made(typeValue(sheet({ simplifications: [name] }), path.slice(2), '0.3'))).toMatchObject(
+      {
+        simplifications: [{ name, vds: 0.3 }],
+      },
+    );
   });
 
   it('takes the headroom as a voltage, and the text of an equation as it is', () => {

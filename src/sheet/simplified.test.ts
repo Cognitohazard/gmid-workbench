@@ -204,7 +204,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       expect(share, name).toBeLessThan(simple ? 0.008 : 0.002);
     }
     expect(simplifiedText(r.simplified!).lines).toContain(
-      'On the simplified circuit, each transistor has its drain at 0.9\u00a0V.',
+      'On the simplified circuit, each transistor has its drain 0.9\u00a0V from its source.',
     );
   });
 
@@ -304,7 +304,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(held.simplified).toBeUndefined();
     expect(held.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
     expect(simplifiedText(r.simplified!).lines).toContain(
-      'On the simplified circuit, each transistor in block tail and below has its drain at 0.7\u00a0V.',
+      'On the simplified circuit, each transistor in block tail and below has its drain 0.7\u00a0V from its source.',
     );
     // Set from a solved value, the drain voltage would move with the search: refused.
     const moving = validateSheet(withVx('V_tail')).filter((w) => w.rule === 'sheet-simplification');
@@ -337,7 +337,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(lines).toContain(
       `At V_tail = 0\u00a0V, transistor in asks for a drain-source voltage of ${simple ? '0.825\u00a0V' : '1.42\u00a0V'}.`,
     );
-    expect(lines).toContain('Type the drain voltage in the simplification.');
+    expect(lines).toContain('Type a V_DS in that range.');
     for (const l of simplifiedText(r.simplified!).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
     expect(lines[lines.length - 1]).toBe('The full circuit is solved apart from this.');
@@ -391,7 +391,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
     expect(r.simplified!.outcome).toBe('found');
     expect(simplifiedText(r.simplified!).lines).toContain(
-      'At these values the full circuit holds each relation of this sheet to its tolerance.',
+      'The full circuit meets its equations at these values too.',
     );
   });
 
@@ -885,7 +885,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
     expect(failing(r)).toEqual(failing(plain));
     const lines = simplifiedText(r.simplified!).lines;
     expect(lines).toContain(
-      'The simplified values were not used, since the full circuit cannot size transistor in at them.',
+      'The full circuit cannot size in and inr at these values, so its search did not start from them.',
     );
     expect(lines).toContain(
       'On the full circuit, each member of a group was kept at the middle of its range until found.',
@@ -924,12 +924,8 @@ describe('the full circuit held at the simplified values, where its wiring allow
       ['inr', 'vds'],
     ]);
     const lines = simplifiedText(s).lines;
-    expect(lines).not.toContain(
-      'At these values the full circuit holds each relation of this sheet to its tolerance.',
-    );
-    expect(lines).toContain(
-      'At these values the full circuit cannot size transistor in, and no relation that reads it has a cost.',
-    );
+    expect(lines).not.toContain('The full circuit meets its equations at these values too.');
+    expect(lines).toContain('At these values the full circuit cannot size transistor in.');
     expect(lines).toContain('Transistor in asks for a drain-source voltage of 1.3\u00a0V.');
   });
 });
@@ -975,7 +971,7 @@ describe('a solved value near zero on the simplified circuit', () => {
     expect(s.start?.from).toEqual(['I']);
     expect(s.unread).toBeUndefined();
     expect(simplifiedText(s).lines).toContain(
-      'At these values the full circuit holds each relation of this sheet to its tolerance.',
+      'The full circuit meets its equations at these values too.',
     );
     expect(r.values.I).toBeCloseTo(5e-10, 11);
     expect((r.values.inv as number) * (r.values.I as number)).toBeCloseTo(1, 9);

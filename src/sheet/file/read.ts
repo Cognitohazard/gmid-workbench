@@ -293,9 +293,10 @@ const STATED: ReadonlySet<string> = new Set(['L', FINGERS, ...GIVENS_KEYS]);
 
 const DESCRIBED = { label: APART, note: APART } as const;
 
+/** A simplification that types no drain voltage is its name alone. */
 const simplifications = (list: readonly FileSimplification[]): object => ({
   simplifications: list.map((s) =>
-    typeof s === 'string' || s.vds === undefined ? s : { ...s, vds: said(s.vds) },
+    typeof s === 'string' ? s : s.vds === undefined ? s.name : { ...s, vds: said(s.vds) },
   ),
 });
 
