@@ -3,7 +3,7 @@
 
 import { conditionKeyOf } from '../condition';
 import type { PointProbe } from '../corners';
-import { SAME_LENGTH, sameLength } from '../corners/lengths';
+import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../corners/lengths';
 import type { AnyTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
 import { chainOf } from '../sheet/depends';
@@ -241,11 +241,6 @@ function gmIdsOf(
   return at?.sizing?.gmIds;
 }
 
-/** The lengths that a table stores, shortest first. */
-const lengthsIn = (t: AnyTable): readonly number[] => [
-  ...(t.grid.axes.find((a) => a.name === 'l')?.values ?? []),
-];
-
 /** What the table of a transistor says of the lengths that a search tries. */
 interface TableRead {
   readonly table: TableOf;
@@ -283,7 +278,7 @@ function lengthsOf(probe: PointProbe, p: SheetVar, beside: Values): FindRange | 
     return { why: 'no-length', ...(without ? { empty: without.table } : {}) };
   const direct = all.filter(({ own, lengths }) => lengths.every((l) => sameLength(own(l) ?? 0, l)));
   const candidates = distinctLengths(direct.flatMap(({ lengths }) => lengths));
-  const common = candidates.filter((l) => direct.every(({ holds }) => holds(l)));
+  const common = sharedLengths([candidates, ...direct.map(({ lengths }) => lengths)]);
   if (!common.length) return { why: 'no-length', apart: apartIn(direct, candidates) };
   /** The tables that don't store what follows from some of the lengths. */
   const followers = (of: readonly number[]): TableOf[] =>
