@@ -50,14 +50,8 @@ import {
   treeCheckResults,
   type DeviceNodes,
 } from '../sheet/types';
-import {
-  answered,
-  circuitOf,
-  evaluateHeld,
-  heldAt,
-  type HeldDesign,
-  type HeldOptions,
-} from './held';
+import { answered, circuitOf, evaluateHeld, type HeldDesign } from '../sheet/held';
+import { heldAt, type HeldOptions } from './held';
 import type { CharacterizedDevice, DeviceLookup } from './index';
 
 /** What a transistor needs above V_DSAT: its critical least headroom [V]. Absent where the sheet asks

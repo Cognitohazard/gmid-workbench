@@ -2,7 +2,14 @@
 // reader sees engineering notation with the unit and never the float the engine computed.
 
 import { MARGIN_SNAP_REL } from '../constants';
-import { UNIT_SPACE, formatQuantity, plainNumber, spellUnit, withMinus } from '../units';
+import {
+  UNIT_SPACE,
+  formatDisplay,
+  formatQuantity,
+  plainNumber,
+  spellUnit,
+  withMinus,
+} from '../units';
 import { voltsOf, type CheckMargin } from './types';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
@@ -151,3 +158,49 @@ export function checkMarginText(m: CheckMargin): string {
  *  where an SI prefix on a percent would read as a unit. */
 export const percentText = (pct: number): string =>
   pct !== 0 && Math.abs(pct) < 1e-3 ? 'under 0.001%' : `${quantityText(pct)}%`;
+
+/** At most two significant digits, and none past `decimals`, unless that leaves only zeros. */
+export function shortNumber(x: number, decimals: number): number {
+  const two = Number(x.toPrecision(2));
+  return Number(two.toFixed(decimals)) || Number(x.toPrecision(1));
+}
+
+/** A share of a value in percent. A value has four figures, so its last digit is at most 0.1 % of
+ *  it, and the percentage goes no finer than that. */
+export const sharePercentText = (share: number): string =>
+  `${shortNumber(share * 100, 1)}${UNIT_SPACE}%`;
+
+/** A margin that is smaller than its table error, and that error. */
+export interface WithinError extends Pick<CheckMargin, 'region' | 'transistor'> {
+  /** The margin, and its limit, in the unit of the check. */
+  readonly margin: number;
+  readonly limit: number;
+  readonly error: { readonly error: number };
+  readonly unit?: string;
+}
+
+/** The two as a reader sees them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the headroom of a
+ *  transistor, with the digits that keep the margin the smaller of them. Against a limit of 0
+ *  there is no percentage, so both are in their own unit. */
+export function withinTexts(of: WithinError): { margin: string; error: string } {
+  const { margin, limit, error, unit } = of;
+  const isVolts = voltsOf({ ...of, marginPct: NaN }) !== undefined;
+  if (limit === 0 && !isVolts) {
+    const text = (v: number): string =>
+      formatDisplay(Number(v.toPrecision(2)), unit, undefined, false, true);
+    return { margin: text(margin), error: text(error.error) };
+  }
+  const [m, e] = [margin, error.error].map((v) =>
+    isVolts ? v * 1e3 : (v / Math.abs(limit)) * 100,
+  );
+  const read = (t: string): number => Math.abs(parseFloat(t.replace('−', '-')));
+  const plain = isVolts ? millivoltText(margin, true) : marginText(margin / Math.abs(limit));
+  const short = isVolts ? millivoltText(error.error) : sharePercentText(e / 100);
+  if (read(plain) < read(short)) return { margin: plain, error: short };
+  let digits = 2;
+  while (digits < 6 && Number(Math.abs(m).toPrecision(digits)) >= Number(e.toPrecision(digits)))
+    digits++;
+  const text = (v: number): string =>
+    `${Number(v.toPrecision(digits))}${UNIT_SPACE}${isVolts ? 'mV' : '%'}`;
+  return { margin: `${m < 0 ? '−' : '+'}${text(Math.abs(m))}`, error: text(e) };
+}

@@ -153,6 +153,7 @@ import {
 import {
   atPoint,
   hasDesign,
+  isWithinTableError,
   sheetVerdictOf,
   stopOf,
   worstOf,
@@ -167,7 +168,9 @@ import {
   type UnresolvedDevice,
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
+import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
+import { holdDesign, type HeldDesign } from '../sheet/held';
 import { openedSheet } from '../sheet/resolve';
 import { unwalkedReport } from '../sheet/wiring';
 import { evaluateLines, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
@@ -1085,15 +1088,8 @@ export function runCondition(
   refs?: SheetRefIndex,
   opts: RunOptions = {},
 ): ConditionRun {
-  return runPrepared(
-    prepareRun(doc, refs),
-    primaryDevice,
-    key,
-    deviceOf,
-    undefined,
-    opts.settings,
-    opts.operatingPoint === true,
-  );
+  const [run] = runConditions(doc, primaryDevice, [key], deviceOf, refs, undefined, opts);
+  return run;
 }
 
 /**
@@ -1126,16 +1122,63 @@ export function runConditions(
   base?: ConditionKey,
   opts: RunOptions = {},
 ): ConditionRun[] {
-  return runSet(
-    prepareRun(doc, refs),
+  const { settings } = opts;
+  const prepared = prepareRun(doc, refs);
+  const runs = runSet(
+    prepared,
     primaryDevice,
     keys,
     deviceOf,
     base,
-    opts.settings,
+    settings,
     opts.operatingPoint === true,
   );
+  const sized = runs.find((r) => r.design === 'sized')?.result;
+  if (opts.trial || !sized) return runs;
+  return withTableErrors(prepared.doc, runs, ({ key }) =>
+    errorsOfDesign(() => designAt(prepared.doc, sized, primaryDevice, key, deviceOf, settings)),
+  );
 }
+
+/** The runs of a sheet with the misses of their requirements compared with the error of the table
+ *  (comparedWithTable), and the verdict that each point then has. `doc` is the sheet with its references
+ *  resolved. The same list where no verdict waits for an error. */
+export function withTableErrors(
+  doc: SheetDoc | LinedSheet,
+  runs: ConditionRun[],
+  errorsOf: (run: ConditionRun) => ErrorsOfPoint,
+): ConditionRun[] {
+  if (!runs.some((r) => r.points.some((p) => p.verdict?.notCompared))) return runs;
+  const sheet = openedSheet(doc).doc;
+  return runs.map((run) => {
+    if (!run.result) return run;
+    const isHeld = run.design === 'checked';
+    const result = comparedWithTable(sheet, run.result, isHeld, errorsOf(run));
+    if (result === run.result) return run;
+    const points = run.points.map((p, i) => {
+      const verdict = i === 0 ? result.designPoint : result.rangeEnds?.[i - 1]?.verdict;
+      return verdict ? { ...p, verdict } : p;
+    });
+    return { ...run, result, points };
+  });
+}
+
+/** The design that the run `sized` gave a resolved sheet, held at a condition. */
+export const designAt = (
+  sheet: LinedSheet,
+  sized: SheetResult,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+  settings: Settings | undefined,
+): HeldDesign =>
+  holdDesign(
+    sheet,
+    sized,
+    valuesOf(tableAt(primaryDevice, key, fingerOf(withFingers(sheet)))),
+    projectingResolver(deviceOf, key, primaryDevice),
+    settings,
+  );
 
 /** runConditions on a sheet already prepared — the one place a design is sized at one condition
  *  and held at the others, shared by the condition runs and the held sweep (sweepAtCondition). */
@@ -1719,8 +1762,9 @@ const pointsOf = (runs: readonly ConditionRun[]): PointChecked<PointAt>[] =>
 
 /** The verdict of one condition: the worst of its own points, in the words of one point (worstOf).
  *  Absent where the engine calculated none of them. */
-export const conditionVerdict = (run: ConditionRun): SizedVerdict | undefined =>
-  worstOf(pointsOf([run]))?.verdict;
+export const conditionVerdict = (
+  run: ConditionRun,
+): VerdictOver<SizedVerdict, PointAt> | undefined => worstOf(pointsOf([run]));
 
 /** One block of the design over the points of a set of runs. */
 export interface BlockOver extends VerdictOver<DesignVerdict, PointAt> {
@@ -1783,6 +1827,7 @@ export interface ConditionAggregate {
     readonly compliant: number;
     readonly nonCompliant: number;
     readonly noOperatingPoint: number;
+    readonly borderline: number;
     readonly undetermined: number;
     readonly notCalculated: number;
     readonly total: number;
@@ -1847,6 +1892,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
     compliant: 0,
     nonCompliant: 0,
     noOperatingPoint: 0,
+    borderline: 0,
     undetermined: 0,
     notCalculated: 0,
     total: 0,
@@ -1855,6 +1901,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
     compliant: 'compliant',
     'non-compliant': 'nonCompliant',
     'no-operating-point': 'noOperatingPoint',
+    borderline: 'borderline',
     undetermined: 'undetermined',
   } as const;
   const points = pointsOf(unique);
@@ -1934,7 +1981,7 @@ export function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
 }
 
 /** The verdicts that say what the design is at a point, so that its numbers may be read there. */
-const MEASURED: ReadonlySet<SizedVerdict> = new Set(['compliant', 'non-compliant']);
+const MEASURED: ReadonlySet<SizedVerdict> = new Set(['compliant', 'non-compliant', 'borderline']);
 
 /** A point whose checks were measured, with the evaluation that measured it. */
 interface MeasuredPoint {
@@ -1944,7 +1991,7 @@ interface MeasuredPoint {
 }
 
 /** One point of a run, where its checks were measured. A point counts where its verdict says what
- *  the design is there (compliant or non-compliant) and its run is complete (isComplete,
+ *  the design is there (compliant, non-compliant or borderline) and its run is complete (isComplete,
  *  incompleteOn): elsewhere its outcomes were read somewhere other than the point asked about, or
  *  not at all. */
 function measuredAt(run: ConditionRun, index: number): MeasuredPoint | undefined {
@@ -1954,6 +2001,23 @@ function measuredAt(run: ConditionRun, index: number): MeasuredPoint | undefined
   const at = index === 0 ? run.result : run.result?.rangeEnds?.[index - 1];
   if (!at?.items || !isComplete(at)) return undefined;
   return { run, point, at: readChecks(at, at.items) };
+}
+
+/** The critical requirements that a point misses by less than the error of the table, by their tree keys. */
+function nearMisses(
+  { result }: ConditionRun,
+  { rangeEnd }: CompliancePoint,
+): ReadonlyMap<string, MissedRequirement> {
+  const at = rangeEnd === undefined ? result : result?.rangeEnds?.find((e) => e.name === rangeEnd);
+  return new Map(
+    (at?.items ?? []).flatMap((i) => {
+      const cause = i.kind === 'requirement' && i.status === 'failed' ? i.cause : undefined;
+      if (cause?.kind !== 'fails' || !cause.data.hard || !isWithinTableError(cause)) return [];
+      return [
+        [[...i.path, i.name].join(PATH_SEP), { kind: i.kind, path: i.path, name: i.name, cause }],
+      ];
+    }),
+  );
 }
 
 /** Every point of `runs` whose checks were measured, in run order, the centre before the range
@@ -1988,7 +2052,8 @@ function readChecks(
 /**
  * The check that decides one point of a run: the worst failing hard check there, else the one
  * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
- * comparison. A width is the same at every point, so one that is too small is named away from the
+ * comparison. A miss that is smaller than the error of the table decides only where no other is larger
+ * than its own. A width is the same at every point, so one that is too small is named away from the
  * design's own point only where nothing else fails, and one that can be drawn is never named. Read
  * only where the point's checks were measured — the same points the aggregate's tightest margin is
  * read over — so `undefined` at a point not calculated, one that is undetermined or has no
@@ -2000,7 +2065,12 @@ export function pointCheck(run: ConditionRun, index: number): NamedMargin | unde
   if (!m) return undefined;
   const others = withoutWidths(m.at);
   const own = run.design === 'sized' && index === 0;
-  const c = (own ? undefined : bindingCheck(others)) ?? bindingCheck(m.at) ?? limitingCheck(others);
+  const near = m.point.verdict?.verdict === 'non-compliant' ? nearMisses(run, m.point) : undefined;
+  const decides = (id: string): boolean => !near?.has(id);
+  const c =
+    (own ? undefined : bindingCheck(others, decides)) ??
+    bindingCheck(m.at, decides) ??
+    limitingCheck(others);
   return c && { ...c, marginPct: clampMargin(c.marginPct) };
 }
 
@@ -2033,17 +2103,22 @@ export interface MissedCheck {
 
 /**
  * Every check that a design misses, over every point of `runs` whose verdict says what the design is
- * there. The one to name first is at the front: a critical one comes before an advisory one, a miss
+ * there. The one to name first is at the front: a critical one comes before an advisory one, one that
+ * misses by more than the error of the table before one that misses by less, a miss
  * at the design point before a miss at a corner, and then the largest relative miss first. An
  * advisory requirement that gives no number, and fails nowhere, comes last. Each check is listed
- * once: at the design point where it is missed there, else at the point where it fails worst. A
+ * once: at the point where it is named first by the same order. A
  * critical check with no number is not a miss: it leaves the verdict undetermined, and the verdict
  * gives its reason.
  */
 export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
   const unique = uniqueRuns(runs);
   const home = unique.find((r) => r.design === 'sized') ?? unique[0];
-  const rank = (m: MissedCheck): number => (!m.fails ? 2 : m.critical ? 0 : 1);
+  const rank = ({ fails, critical }: MissedCheck): number => {
+    if (!fails) return 3;
+    if (!critical) return 2;
+    return isWithinTableError({ kind: 'fails', data: fails }) ? 1 : 0;
+  };
   const margin = (m: MissedCheck): number => clampMargin(m.fails?.marginPct ?? 0);
   const sooner = (a: MissedCheck, b: MissedCheck): number =>
     rank(a) - rank(b) || Number(b.atDesign) - Number(a.atDesign) || margin(a) - margin(b);
@@ -2057,7 +2132,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
         critical: boolean,
         fails?: MissedCheck['fails'],
       ): void => {
-        const id = [...path, name].join('.');
+        const id = [...path, name].join(PATH_SEP);
         const m: MissedCheck = {
           ref: { kind, path, name },
           critical,
@@ -2073,6 +2148,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
       };
       for (const f of v.failed)
         if (f.kind === 'requirement' && f.cause.kind === 'fails') add(f, true, f.cause.data);
+      for (const f of nearMisses(run, point).values()) add(f, true, f.cause.data);
       for (const m of v.missed ?? []) add(m, false, m.cause.data);
       for (const n of v.notCalculated ?? []) add(n, false);
     }
@@ -2109,17 +2185,22 @@ const tightness = (m: CheckMargin): number => voltsOf(m) ?? m.marginPct;
  * is listed, whatever its kind: the question is where THIS check is tightest, not whether it
  * gates. The margin is relative to the limit, and in volts for a check that compares the headroom of a
  * transistor (voltsOf). A point where the check could not be computed (`na`) is not a reading of it. Ties go to
- * the earlier point, in run order and the centre before the range ends. Keyed by tree key.
+ * the earlier point, in run order and the centre before the range ends. A point where a critical requirement
+ * misses by more than the error of the table comes before one where it misses by less. Keyed by tree key.
  */
 export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, CheckWorstPoint> {
   const worst = new Map<string, CheckWorstPoint>();
-  for (const { run, point, at } of measuredPoints(uniqueRuns(runs)))
+  const ranks = new Map<string, number>();
+  for (const { run, point, at } of measuredPoints(uniqueRuns(runs))) {
+    const near = nearMisses(run, point);
     for (const [id, c] of treeCheckResults({ checks: at.checks, blocks: at.blocks })) {
       if (c.status === 'na' || !Number.isFinite(c.marginPct)) continue;
       const marginPct = clampMargin(c.marginPct);
       const seen = worst.get(id);
       const now = { ...marginOf(c), marginPct };
-      if (seen && tightness(seen) <= tightness(now)) continue;
+      const rank = c.status === 'fail' && !near.has(id) ? 0 : 1;
+      if (seen && (ranks.get(id)! - rank || tightness(seen) - tightness(now)) <= 0) continue;
+      ranks.set(id, rank);
       worst.set(id, {
         id,
         kind: c.kind,
@@ -2129,6 +2210,7 @@ export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, Ch
         ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
       });
     }
+  }
   return worst;
 }
 

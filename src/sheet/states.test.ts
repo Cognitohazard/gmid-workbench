@@ -372,6 +372,14 @@ group('the verdict over several points of one design', () => {
     });
   });
 
+  it('lets a borderline point decide only where every other one complies', () => {
+    const word = (sized: SizedVerdict, end: SizedVerdict) =>
+      sheetVerdictOf(over(sized, end))?.verdict;
+    expect(word('compliant', 'borderline')).toBe('borderline');
+    expect(word('borderline', 'undetermined')).toBe('undetermined');
+    expect(word('borderline', 'no-operating-point')).toBe('non-compliant');
+  });
+
   it('gives no verdict where the engine calculated no point', () => {
     expect(sheetVerdictOf([])).toBeUndefined();
     expect(sheetVerdictOf(over(undefined, undefined))).toBeUndefined();

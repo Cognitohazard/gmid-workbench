@@ -25,6 +25,7 @@ import {
   type SheetResult,
   type SizedTransistor,
   sheetFile,
+  trialVerdict,
 } from '@gmid/mostab-core';
 import { limitHtml } from './differences';
 import { differenceText, rangeText } from './eng';
@@ -132,6 +133,12 @@ export function countedDesign(
   return { counted, rows: fileRows(counted) };
 }
 
+/** The verdict of a design beside another one, whose misses are not compared with the error of the table. */
+function verdictOf(runs: readonly ConditionRun[]): Design['verdict'] {
+  const v = aggregateConditionRuns(runs).verdict?.verdict;
+  return v && trialVerdict(v);
+}
+
 /** A design with what its calculation gives. `primary` is the device that names the conditions. */
 export function calculatedDesign(
   { counted, rows }: Pick<Design, 'counted' | 'rows'>,
@@ -140,11 +147,7 @@ export function calculatedDesign(
 ): Design {
   const run = runs.find((r) => r.design === 'sized') ?? runs[0];
   const result = run?.result;
-  const verdict = openEntries(rows)
-    ? 'undetermined'
-    : runs.length
-      ? aggregateConditionRuns(runs).verdict?.verdict
-      : undefined;
+  const verdict = openEntries(rows) ? 'undetermined' : runs.length ? verdictOf(runs) : undefined;
   if (!result) return { counted, rows, runs, verdict };
   const ends = rangeEndNames(counted.lines, result.rangeEnds ?? []);
   return {

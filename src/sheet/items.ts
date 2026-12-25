@@ -73,6 +73,7 @@ import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } fro
 import { expressionProblem, problemAt, unitsNotChecked, type ExpressionProblem } from './units';
 import { widthsNotChecked } from './widths';
 import { fallbacksBehind } from './calculated';
+import { sidesOf } from './checks';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -613,7 +614,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       continue;
     }
     if (r.status === 'fail') {
-      const [lhs, op, rhs] = splitCheckText(r.text, r.op);
+      const [lhs, rhs] = sidesOf(r);
       const added = engineCheck(r.id, line);
       const required = added === REGION_CHECK_ID ? regionRequirement(line) : undefined;
       out.push({
@@ -623,7 +624,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         status: 'failed',
         cause: failsCause({
           ...r,
-          text: { lhs, op, rhs },
+          text: { lhs, op: r.op, rhs },
           // The check of a region requirement compares two voltages of the device.
           ...(required && isRegion(required.region)
             ? {
@@ -1148,15 +1149,6 @@ function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 
     if (inside && inside.status === 'failed') return pointerTo(inside);
   }
   return o.frame !== undefined ? o : { ...ref, cause: o.cause };
-}
-
-/** A check's two sides as the sheet writes them, read back from its text. */
-function splitCheckText(
-  text: string,
-  op: '>=' | '<=' | '==',
-): [string, '>=' | '<=' | '==', string] {
-  const i = text.indexOf(` ${op} `);
-  return i < 0 ? [text, op, ''] : [text.slice(0, i), op, text.slice(i + op.length + 2)];
 }
 
 /** What an expression that gives no number reads (readerOf). */
@@ -2416,12 +2408,17 @@ export function runVerdict(
     : atPoint(withSimplifiedProof(verdictOf(design, unreadIn(sheet, design)), design, simplified));
   const at = <R extends ItemRef>(end: string, items: readonly R[] = []): AtEnd<R>[] =>
     items.map((i) => ({ ...i, end }));
+  // An end that waits for a borderline design point leaves the word to it.
+  const isWaiting = (e: RangeEndReport): boolean =>
+    designPoint?.verdict === 'borderline' && !!e.items && isNotCalculated(e.items);
   const over = sheetVerdictOf<RunPoint>([
     { at: {}, sized: !held, ...(designPoint ? { verdict: designPoint } : {}) },
-    ...ends.map((e) => ({
-      at: { rangeEnd: e.name },
-      ...(e.verdict ? { verdict: e.verdict } : {}),
-    })),
+    ...ends
+      .filter((e) => !isWaiting(e))
+      .map((e) => ({
+        at: { rangeEnd: e.name },
+        ...(e.verdict ? { verdict: e.verdict } : {}),
+      })),
   ]);
   if (!over) return {};
   const decides = new Set(over.decidedBy.map((p) => p.rangeEnd));

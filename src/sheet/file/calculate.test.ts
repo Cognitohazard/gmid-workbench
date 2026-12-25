@@ -19,7 +19,7 @@ import {
   waitsText,
 } from '../describe';
 import { evaluateLines } from '../eval';
-import { runSheet } from '../index';
+import { runTrial as runSheet } from '../trial.fixtures';
 import { olderLdo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import { noValueText } from '../items';

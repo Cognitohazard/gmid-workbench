@@ -5,7 +5,8 @@
 
 import { olderForm } from './lines.fixtures';
 import { describe, it, expect } from 'vitest';
-import { resolveSheetRefs, runSheet, validateSheet } from './index';
+import { resolveSheetRefs, validateSheet } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import {
   sizedNetlist,
   spiceElement,

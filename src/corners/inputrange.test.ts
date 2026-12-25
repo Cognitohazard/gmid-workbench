@@ -5,11 +5,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   groupDevices,
-  runConditions,
   type CharacterizedDevice,
   type ConditionKey,
   type DeviceLookup,
 } from './index';
+import { runTrials as runConditions } from './trial.fixtures';
 import { inputRanges, inputVoltage, type InputEnd, type InputRange } from './inputrange';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { treeCheckResults, type SheetDoc } from '../sheet';

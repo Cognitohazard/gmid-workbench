@@ -8,7 +8,7 @@
 // results. It is an estimate and not a bound: the error can be larger.
 //
 // That says how smooth a curve is at the stored points. Along the length, a compact model can have a
-// kink at a stored length, and then its bend between two of them leaves no trace at either. So a proof
+// kink at a stored length, and then its bend between two of them leaves no trace at either. So a verdict
 // takes further shifts, which go as far as the curves on both sides of the interval allow.
 //
 // This file says which point is left out and which share of its miss counts. The curves are drawn,
@@ -23,12 +23,13 @@ import { axisRead, locate, type AxisRead } from './axis';
  *  stored as magnitudes are shifted alike. */
 export type MarkShift = 'near' | 'far' | 'straight';
 
-/** What a proof takes besides. Along the length, the straight line through the two stored points below
+/** What a verdict takes besides. Along the length, the straight line through the two stored points below
  *  the interval (`below`) or above it (`above`) goes on into it, or the curve keeps the value of the
- *  stored point at its `lower` or its `upper` end. */
-export type ProofShift = 'below' | 'above' | 'lower' | 'upper';
+ *  stored point at its `lower` or its `upper` end. Those two also show the error between the only two
+ *  stored points of vsb, because a quantity moves one way along it. */
+export type VerdictShift = 'below' | 'above' | 'lower' | 'upper';
 
-export type ShiftBy = MarkShift | ProofShift;
+export type ShiftBy = MarkShift | VerdictShift;
 
 /** One shift of a table: every curve along `axis`, moved in the same way. */
 export interface Shift {
@@ -97,8 +98,8 @@ export interface Between {
   readonly points: readonly [number, number];
   /** The shifts that move the read there. */
   readonly shifts: readonly MarkShift[];
-  /** The further shifts that a proof takes. */
-  readonly forProof: readonly ProofShift[];
+  /** The further shifts that a verdict takes. */
+  readonly forVerdict: readonly VerdictShift[];
   /** Why `shifts` is empty: the axis has only two points, or the coordinate is below the first step of
    *  vds and no shift estimates its error (`fromZero`). */
   readonly without?: 'two-points' | 'first-step';
@@ -115,18 +116,24 @@ export function betweenPoints(axis: Axis, x: number, fromZero = false): Between 
   const { i, w } = locate(values, x);
   if (w < 1e-9 || w > 1 - 1e-9) return undefined;
   const points = [values[i], values[i + 1]] as const;
-  if (values.length === 2) return { points, shifts: [], forProof: [], without: 'two-points' };
+  if (values.length === 2)
+    return {
+      points,
+      shifts: [],
+      forVerdict: name === 'vsb' ? ['lower', 'upper'] : [],
+      without: 'two-points',
+    };
   if (noStart(axis, i, fromZero))
-    return { points, shifts: [], forProof: [], without: 'first-step' };
+    return { points, shifts: [], forVerdict: [], without: 'first-step' };
   const shifts: MarkShift[] = (['near', 'far'] as const).filter((by) =>
     leftOut(axis, i, by, fromZero),
   );
-  if (SMOOTH.has(name)) return shifts.length ? { points, shifts, forProof: [] } : undefined;
-  const beside: ProofShift[] = [
+  if (SMOOTH.has(name)) return shifts.length ? { points, shifts, forVerdict: [] } : undefined;
+  const beside: VerdictShift[] = [
     ...(i > 0 ? (['below'] as const) : []),
     ...(i + 2 < values.length ? (['above'] as const) : []),
   ];
-  return { points, shifts: [...shifts, 'straight'], forProof: [...beside, 'lower', 'upper'] };
+  return { points, shifts: [...shifts, 'straight'], forVerdict: [...beside, 'lower', 'upper'] };
 }
 
 /** Each interval of `axis` that the coordinates from `a` to `b` go through, as betweenPoints reads it. */

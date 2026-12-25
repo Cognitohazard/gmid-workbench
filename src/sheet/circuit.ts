@@ -86,6 +86,9 @@ export type DeviceResolver = ((id: string, finger?: number) => DeviceTable | und
   /** The device of the sheet, where it is loaded with the tables of each finger width. The table that
    *  the caller gives beside the resolver is only the one of the sheet's own finger width. */
   readonly own?: OwnDevice;
+  /** That a design was sized on these tables, so no channel type is compared with them again. A transistor
+   *  that names no device takes the table of the sheet, whatever its type. */
+  readonly wasSized?: true;
   /** Where the caller gives the sheet no table of its own device, why (see UnresolvedDevice): the
    *  sizing then names that device and the fix, rather than that there is no device. */
   readonly ownDevice?: {

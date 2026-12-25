@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { differencesIn } from '../../netlist/compare';
 import { circuitOf, compareWith } from '../../netlist/compare.fixtures';
-import { runSheet } from '../index';
+import { runTrial as runSheet } from '../trial.fixtures';
 import { REFS, libraryEntries, table } from '../library.fixtures';
 import {
   sizedNetlist,

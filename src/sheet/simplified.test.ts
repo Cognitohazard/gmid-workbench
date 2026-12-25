@@ -12,7 +12,6 @@ import type { DeviceTable } from '../types';
 import {
   evaluateSheet,
   firstSimplification,
-  runSheet,
   describe as describeItem,
   lineText,
   sanitizeSheet,
@@ -26,6 +25,7 @@ import {
   type SheetResult,
   type SheetSimplification,
 } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import {
   atHalfMicron,
   loadLibrary,

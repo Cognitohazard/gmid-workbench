@@ -259,6 +259,6 @@ describe('a block of the design, over every point', () => {
 
   it('leaves the condition with the worst of its points', () => {
     expect(runs[0].points[0].verdict?.verdict).toBe('compliant');
-    expect(conditionVerdict(runs[0])).toBe('non-compliant');
+    expect(conditionVerdict(runs[0])?.verdict).toBe('non-compliant');
   });
 });
