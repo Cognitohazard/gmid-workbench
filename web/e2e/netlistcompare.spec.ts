@@ -29,8 +29,8 @@ const ota = (
     `XM2 ${bias} ${bias} ${vss} ${vss} ${n} L=0.5 W=8 nf=16 mult=1 m=1`,
     `XM3 net2 ${inp} net1 ${vss} ${n} L=1 W=12 nf=24 mult=1 m=1`,
     `XM4 ${out} ${inn} net1 ${vss} ${n} L=1 W=12 nf=24 mult=1 m=1`,
-    `XM5 net2 net2 ${vdd} ${vdd} ${p} L=0.6 W=6 nf=12 mult=1 m=1`,
-    `XM6 ${out} net2 ${vdd} ${vdd} ${p} L=0.6 W=6 nf=12 mult=1 m=1`,
+    `XM5 net2 net2 ${vdd} ${vdd} ${p} L=0.7 W=6 nf=12 mult=1 m=1`,
+    `XM6 ${out} net2 ${vdd} ${vdd} ${p} L=0.7 W=6 nf=12 mult=1 m=1`,
     '.ends',
     '.end',
   ]

@@ -34,7 +34,7 @@
     {
       "name": "gm_id_pre",
       "label": "gm/ID of pre",
-      "value": 19,
+      "value": 19.5,
       "min": 6,
       "max": 20,
       "unit": "1/V",
@@ -44,7 +44,7 @@
     {
       "name": "L_pre",
       "label": "L of pre",
-      "value": 8e-7,
+      "value": 7e-7,
       "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",

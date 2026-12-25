@@ -59,19 +59,18 @@ test('the choices are ranked by how far they move a requirement, and a click on 
   expect(others).toContain('gain · the design point');
   for (const title of others) expect(title).toMatch(/ · the design point$/);
 
-  // The offset moves most with the gm/ID of the input pair. The tail current alone sets no gain, so
-  // it is last by the gain, and its change reads 0.00.
+  // The offset moves most with the gm/ID of the input pair, and that change has its sign. The tail
+  // current alone sets no gain, so it is last by the gain, and its change reads 0.00.
   const size = (text: string) => Math.abs(Number(text.replace('\u2212', '-')));
-  for (const [id, last] of [
-    ['gain-spec', /^0\.00$/],
-    ['offset-spec', /^[+\u2212]/],
-  ] as const) {
+  for (const id of ['gain-spec', 'offset-spec']) {
     const head = sp.locator(`th[data-column="${id}"] button`);
     await head.click();
     await expect(head).toHaveAttribute('aria-pressed', 'true');
-    const sizes = (await sp.locator(`[data-change="${id}"]`).allInnerTexts()).map(size);
+    const changes = sp.locator(`[data-change="${id}"]`);
+    const sizes = (await changes.allInnerTexts()).map(size);
     expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
-    await expect(sp.locator(`[data-change="${id}"]`).last()).toHaveText(last);
+    await expect(changes.first()).toHaveText(/^[+\u2212]/);
+    if (id === 'gain-spec') await expect(changes.last()).toHaveText('0.00');
   }
   expect((await order(sp))[0]).toBe('gm_id_in');
   expect(errors).toEqual([]);
