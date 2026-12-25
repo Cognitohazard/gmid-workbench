@@ -25,6 +25,7 @@ import {
 } from './types';
 import {
   circuitGraph,
+  partsOf,
   relationsOf,
   restsOn,
   searchPlan,
@@ -92,6 +93,14 @@ import {
   type Part,
   type PartsAsked,
 } from './stretches';
+import {
+  behindOf,
+  coordinateOf,
+  devicesBehind,
+  onShiftedTable,
+  withinTableError,
+} from './proofmargin';
+import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import { readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
 
@@ -132,6 +141,8 @@ export interface Run {
    *  other members of a group are held at while one is searched; each search still brackets its
    *  own range and takes no starting value. A block's params start at the middle. */
   readonly start?: Readonly<Record<string, number>>;
+  /** The run repeats a proof of another one on a shifted table (missOnShifted). */
+  readonly isShifted?: true;
 }
 
 /** The simplifications a document declares on itself, by name: the ones its findings must not ask
@@ -420,14 +431,31 @@ interface SearchedEnds {
 
 /**
  * Whether a search that found no crossing proves that there is no solution, or the first reason that it
- * does not. The search must cover the whole range that the wiring allows, and find one value alone or,
- * with `nest`, the outer one of a pair. The verdict is noSolutionCause's.
+ * does not. The verdict is noSolutionCause's. What the table shows has to hold with the error of the table
+ * too.
+ */
+function proofOf(
+  ctx: SolveContext,
+  u: Unknown,
+  how: How,
+  read: { data: SearchData; endsRead: boolean },
+): ProofDirection | undefined {
+  const proof = proofOnTable(ctx, u, how, read);
+  // A range that the wiring does not give proves nothing, whatever is shown of it.
+  if (!proof?.shown || ctx.run.isShifted || read.data.range.from !== 'wiring') return proof;
+  const reason = marginOf(ctx, u, how.nest, proof);
+  return reason ? { shown: false, reason } : proof;
+}
+
+/**
+ * The same on the table as it is. The search must cover the whole range that the wiring allows, and find
+ * one value alone or, with `nest`, the outer one of a pair.
  *
  * At the design point, the range is divided into parts (rootParts), and each must hold no root. At fixed
  * sizes, the relation must move one way across the range (sizedProofOf), and both ends must have been
  * read (`endsRead`).
  */
-function proofOf(
+function proofOnTable(
   ctx: SolveContext,
   u: Unknown,
   { also, nest, inside }: How,
@@ -465,6 +493,116 @@ function proofOf(
     ...(nest ? { nested: { inner: nest.p.name } } : {}),
     checks: [],
   });
+}
+
+/** What the error of the tables says of the proof of the search of `u`: undefined where it holds with it. */
+function marginOf(
+  ctx: SolveContext,
+  u: Unknown,
+  nest: Unknown | undefined,
+  { outside = [] }: Extract<ProofDirection, { shown: true }>,
+): ProofReason | undefined {
+  const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
+  const [closest, other] =
+    Math.abs(lo.g as number) <= Math.abs(hi.g as number) ? [lo, hi] : [hi, lo];
+  const devices = devicesBehind(ctx.run.circuit, `p:${u.id}`, closest.pass, other.pass);
+  // A part of the proof can be that a transistor is outside its region, which the relation need not read.
+  const regions = outside.map(({ device }) => device && device + PATH_SEP);
+  return withinTableError(closest.g as number, devices, (shift) =>
+    missOnShifted(ctx, u, nest, shift, { closest: closest.x, other: other.x, regions }),
+  );
+}
+
+/**
+ * How far the relation of `u` is from zero at the end of its range where the search came closest to it, in
+ * the same proof with one table shifted, or undefined where it is not proved there. What the search rests
+ * on is found first, because it moves with the table too. The proof makes the relation go one way or keep
+ * its sign from there on, so the other end is not looked for: a point between the two stands for it.
+ */
+function missOnShifted(
+  { run }: SolveContext,
+  { id }: Unknown,
+  nest: Unknown | undefined,
+  shift: TableShift,
+  { closest, other, regions }: { closest: number; other: number; regions: readonly string[] },
+): number | undefined {
+  const circuit = onShiftedTable(run.circuit, shift);
+  const gates = onlyBehind(circuit, run.gates, `p:${id}`, regions);
+  const { ctx, steps } = openSolve({ ...run, circuit, gates, isShifted: true });
+  const refused = ctx.failed.length;
+  const at = steps.findIndex(({ names }) => names.includes(id));
+  if (at > 0) runSteps(ctx, steps.slice(0, at));
+  if (ctx.failed.length > refused) return undefined;
+  const open = ctx.unknowns.get(id);
+  const inner = nest && ctx.unknowns.get(nest.id);
+  // A transistor that the shift puts beyond its table leaves nothing to search.
+  if (!open || (nest && !inner)) return undefined;
+  // A range on the sheet picks a root, and says nothing about the values outside it.
+  const [lowest, highest] = open.range.range;
+  const u = { ...open, lo: lowest, hi: highest };
+  const how: How = { also: [], ...(inner ? { nest: inner } : {}) };
+  const s = searcher(ctx, u, how);
+  const within = s.probe((closest + other) / 2);
+  const bound = s.probe(closest < other ? u.lo : u.hi);
+  if (!bound || within?.g === undefined) return undefined;
+  const end = bound.g === undefined ? besideEdge(s, { at: within, bad: bound }) : bound;
+  if (end?.g === undefined || end.g > 0 !== within.g > 0) return undefined;
+  const [lo, hi] = closest < other ? [end, within] : [within, end];
+  const endsRead = end === bound && [lo, hi].every((e) => !offTable(e.pass, u.path));
+  ctx.searchedEnds.set(id, { u, lo, hi, endsRead, alone: !nest });
+  return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : undefined;
+}
+
+/** The gates of a circuit that calculate only what the unknown `id` and the transistors at the paths `also`
+ *  rest on, and each transistor of which that is a part as a whole. */
+function onlyBehind(
+  { graph, levels }: Circuit,
+  gates: StructureGates,
+  id: string,
+  also: readonly string[],
+): StructureGates {
+  const behind = behindOf(graph, id, also);
+  const isBehind = (x: string): boolean => {
+    const { kind, path } = partsOf(x);
+    return behind.ids.has(x) || (kind === 'device' && behind.devices.has(path));
+  };
+  const read = [...levels].flatMap(([path, { line }]) =>
+    line ? [`d:${path}W`, `d:${path}vgs`] : [],
+  );
+  const rest = [...relationsOf(graph).keys(), ...read].filter((x) => !isBehind(x));
+  const from: Origin = { level: '', name: id };
+  return {
+    ...gates,
+    withheld: new Map([...rest.map((x) => [x, from] as const), ...gates.withheld]),
+  };
+}
+
+/**
+ * The last point before a relation stops giving a number between a point where it does and one where it
+ * does not, within the tolerance of the search. Most often a voltage of a transistor passes the end of its
+ * table there. It moves in proportion to the searched voltage, so a straight line says where. The halving
+ * of a search (Searcher.inward) goes on where the line is wrong.
+ */
+function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
+  /** Reads the relation beside `x`, on the side of `at` or on the other one. */
+  const read = (x: number, side: 'at' | 'bad'): boolean => {
+    const half = (Math.sign(at.x - bad.x) * s.tol(x)) / 2;
+    const p = s.probe(side === 'at' ? x + half : x - half);
+    if (p?.g === undefined) bad = p ?? bad;
+    else at = p;
+    return p?.g !== undefined;
+  };
+  // At the end of the range itself, V_DS can be 0, where a table has no gm/ID.
+  if (read(bad.x, 'at')) return at;
+  const out = outsideOf(bad.stopped());
+  const path = out?.device === OWN_DEVICE ? '' : `${out?.device}${PATH_SEP}`;
+  const from = out && coordinateOf(at.pass, path, out.quantity.toLowerCase());
+  if (out && from !== undefined) {
+    const held = out.asked < out.held[0] ? out.held[0] : out.held[1];
+    const x = at.x + ((bad.x - at.x) * (held - from)) / (out.asked - from);
+    if (read(x, 'at')) read(x, 'bad');
+  }
+  return s.inward({ at, bad })?.[0].at;
 }
 
 /** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
@@ -513,12 +651,13 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
 }
 
 /** The node that lets the voltage `u` pass an end of the range that its wiring gives, if there is one: the
- *  circuit does not keep it below, or above, every voltage that is known (freeNode). */
+ *  circuit does not keep it below, or above, every voltage that is known (freeNode). That is the same on
+ *  a shifted table, where most of the circuit is left out. */
 function freeNodeOf(
   ctx: SolveContext,
   { p, range: { wires = [], wiring } }: Unknown,
 ): ProofReason | undefined {
-  if (!wiring) return undefined;
+  if (!wiring || ctx.run.isShifted) return undefined;
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
   const flat = flatCircuit(levels.values());
@@ -2333,31 +2472,17 @@ export function calculationOf(
   });
 }
 
-/**
- * Finds every solved param of a circuit: every param of a sheet or of a block that carries a
- * `designConstraint` (a `hold` becomes one in a corner check) or a `solveFor`. One whose relation says
- * what it equals is calculated with everything else (see calculate in structure.ts). Each other one
- * has a relation that must read zero and a range the author states, and, on the top sheet, where it
- * is a wire's level, the range the wiring puts its wire in (searchRangeOf). It is found by
- * one-unknown searches: the author's range first, then the rest of the wiring's (searchStaged,
- * searchWith). An author's range wholly outside the wiring's is refused before anything is searched.
- *
- * There is one list of searches for the circuit, because a block is a part of it like any other:
- * which value is found before which follows from what reads what, not from the sheet that holds it.
- * The params are grouped by the structural analysis into sets that read each other, in the order
- * their relations read each other (searchPlan, runSteps): a device is read one quantity at a time, so
- * a relation that reads a device's gate voltage does not thereby read its current.
- *
- * The values a search starts from never come from the document: before anything is searched, every
- * searched param is placed at the middle of its range. So no stored value reaches any calculation of
- * the solve, and the answer is the same whatever the panel was showing.
- *
- * Settled is reported only after verification: every searched param's relation, read from the
- * calculation that is returned, within its tolerance — each param within its own tolerance of its
- * root (tolAt), by the slope its search read. That calculation has every searched param at its final
- * value; a relation a missed dependency left behind would show here.
- */
-export function solveTree(run: Run): Solution {
+/** A circuit that is ready to be solved: its solved params with their ranges and the values they start from,
+ *  and the searches in the order in which each reads only what is known. */
+interface OpenSolve {
+  readonly ctx: SolveContext;
+  readonly steps: readonly SearchStep[];
+  /** Each sheet of the tree. */
+  readonly levels: readonly { readonly path: string; readonly doc: LinedSheet }[];
+  readonly start?: ReturnType<typeof startInWiring>;
+}
+
+function openSolve(run: Run): OpenSolve {
   const { circuit, gates, options, settings } = run;
   const sheets = new Map<string, OpenSheet>();
   const unknowns = new Map<string, Unknown>();
@@ -2444,12 +2569,42 @@ export function solveTree(run: Run): Solution {
     inside?.steps.forEach(markTogether);
   };
   steps.forEach(markTogether);
+  return { ctx, steps, levels, ...(start ? { start } : {}) };
+}
+
+/**
+ * Finds every solved param of a circuit: every param of a sheet or of a block that carries a
+ * `designConstraint` (a `hold` becomes one in a corner check) or a `solveFor`. One whose relation says
+ * what it equals is calculated with everything else (see calculate in structure.ts). Each other one
+ * has a relation that must read zero and a range the author states, and, on the top sheet, where it
+ * is a wire's level, the range the wiring puts its wire in (searchRangeOf). It is found by
+ * one-unknown searches: the author's range first, then the rest of the wiring's (searchStaged,
+ * searchWith). An author's range wholly outside the wiring's is refused before anything is searched.
+ *
+ * There is one list of searches for the circuit, because a block is a part of it like any other:
+ * which value is found before which follows from what reads what, not from the sheet that holds it.
+ * The params are grouped by the structural analysis into sets that read each other, in the order
+ * their relations read each other (searchPlan, runSteps): a device is read one quantity at a time, so
+ * a relation that reads a device's gate voltage does not thereby read its current.
+ *
+ * The values a search starts from never come from the document: before anything is searched, every
+ * searched param is placed at the middle of its range. So no stored value reaches any calculation of
+ * the solve, and the answer is the same whatever the panel was showing.
+ *
+ * Settled is reported only after verification: every searched param's relation, read from the
+ * calculation that is returned, within its tolerance — each param within its own tolerance of its
+ * root (tolAt), by the slope its search read. That calculation has every searched param at its final
+ * value; a relation a missed dependency left behind would show here.
+ */
+export function solveTree(run: Run): Solution {
+  const { ctx, steps, levels, start } = openSolve(run);
+  const { unknowns } = ctx;
 
   let pass = runSteps(ctx, steps);
   // Every param that landed is read again: one whose relation reads a value a later search moved is
   // off its tolerance, and is not found. Where a search failed, one that reads a param not found
   // gives no number here, and withholdReaders withholds it.
-  const { solveTolRel } = settings;
+  const { solveTolRel } = run.settings;
   const off = [...unknowns.values()].filter(
     (u) =>
       !ctx.unfound.has(u.id) &&

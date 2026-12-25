@@ -2,18 +2,14 @@
 // the stored points of their tables.
 //
 // The sized design is held, as a corner check holds it, and evaluated on tables whose reads are
-// shifted along one axis at a time (read/shift.ts). The change of a result is its error from that
-// axis. One shift moves every quantity of every device together, so errors that cancel in the
-// circuit cancel here too. It is an estimate: the real error can be smaller or larger.
+// shifted (sheet/tableshift.ts).
 //
 // The estimate only adds to a result. It never changes a number, a check or a verdict.
 //
 // Pure; zero DOM.
 
 import type { ConditionKey, DeviceTable } from '../types';
-import { betweenPoints, shiftedGrid, type Shift, type ShiftBy } from '../read';
 import {
-  MARGIN_SNAP_REL,
   OWN_DEVICE,
   devicesIn,
   rangeEndFinished,
@@ -24,10 +20,21 @@ import {
   type SheetDoc,
   type SheetRefIndex,
   type SheetResult,
-  type SizingReport,
 } from '../sheet';
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
+import {
+  errorOver,
+  readAt,
+  readsOf,
+  runShifts,
+  shifted,
+  type DeviceRead,
+  type ReadBetween,
+  type ShiftedRun,
+  type TableError,
+  type TableErrorGap,
+} from '../sheet/tableshift';
 import { childPath } from '../sheet/types';
 import {
   answered,
@@ -39,16 +46,6 @@ import {
 } from './held';
 import type { CharacterizedDevice, ConditionRun, DeviceLookup } from './index';
 
-/** The table error of one number. */
-export interface TableError {
-  /** The estimate, in the unit of the number, at least 0. A change that is rounding noise
-   *  (MARGIN_SNAP_REL) counts as 0. */
-  readonly error: number;
-  /** The axis that gives most of it, and the shift of that axis that does. Absent where the error
-   *  is 0. */
-  readonly most?: Shift;
-}
-
 /** The table error of a check: of each side, and of the margin between them. The margin has its own
  *  error, because the errors of the two sides can cancel or add. */
 export interface CheckTableError {
@@ -56,40 +53,6 @@ export interface CheckTableError {
   readonly rhs: TableError;
   readonly margin: TableError;
 }
-
-/** A device read between two stored points of an axis of its table. */
-export interface ReadBetween {
-  /** The block path of the device, or `givens` for the sheet's own. */
-  readonly device: string;
-  readonly axis: string;
-  readonly at: number;
-  /** The two stored points around it. */
-  readonly points: readonly [number, number];
-}
-
-/** What the table error of a point leaves out, and why. */
-export type TableErrorGap =
-  /** The sheet has no sized design, so there is no number to estimate the error of. */
-  | { readonly why: 'no-design' }
-  /** The point has no answer: the sized design was not evaluated there, or gave no result. */
-  | { readonly why: 'no-answer' }
-  /** The axis of this table has two stored points, and the estimate needs three. */
-  | {
-      readonly why: 'two-points';
-      readonly axis: string;
-      readonly table: string;
-      readonly devices: readonly string[];
-    }
-  /** These devices are read between vds = 0 and the first stored point after it, `step`. The
-   *  estimate was not tested there. */
-  | {
-      readonly why: 'first-step';
-      readonly axis: string;
-      readonly step: number;
-      readonly devices: readonly string[];
-    }
-  /** The sized design gives no result on a table shifted along this axis. */
-  | { readonly why: 'no-result'; readonly axis: string };
 
 /** The table errors at one point of a condition: its centre, or one end of the operating range. */
 export interface PointTableErrors {
@@ -113,26 +76,6 @@ export interface TableErrorOptions extends HeldOptions {
 
 // --- the shifted design ---------------------------------------------------------------------------
 
-/** The coordinate a sized device is read at along each axis of its table. */
-function readAt(s: SizingReport, axis: string): number | undefined {
-  if (axis === 'l') return s.L;
-  if (axis === 'vgs') return s.vgs;
-  // A diode-connected device is read where its drain voltage is its gate voltage.
-  return s.bias?.[axis] ?? (axis === 'vds' ? s.vgs : undefined);
-}
-
-/** A table with each shift it has been read with. One table object per shift, so that what the
- *  engine keeps for a table serves every estimate that reads it. */
-const SHIFTED = new WeakMap<DeviceTable, Map<string, DeviceTable>>();
-function shifted(table: DeviceTable, shift: Shift): DeviceTable {
-  let by = SHIFTED.get(table);
-  if (!by) SHIFTED.set(table, (by = new Map()));
-  const name = `${shift.axis} ${shift.by}`;
-  let out = by.get(name);
-  if (!out) by.set(name, (out = { ...table, grid: shiftedGrid(table.grid, shift) }));
-  return out;
-}
-
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
 function numbersOf(res: SheetResult): Map<string, number> {
   const out = new Map<string, number>();
@@ -155,105 +98,6 @@ function numbersOf(res: SheetResult): Map<string, number> {
 /** The two sides and the margin of every check of one evaluation that gave numbers. */
 const marginsOf = (res: SheetResult): Map<string, CheckResult> =>
   new Map([...treeCheckResults(res)].filter(([, c]) => Number.isFinite(c.rawMargin)));
-
-/** The numbers of the design on tables with one shift. */
-interface ShiftedRun {
-  readonly shift: Shift;
-  readonly values: ReadonlyMap<string, number>;
-  readonly checks: ReadonlyMap<string, CheckResult>;
-}
-
-/** The error of one number, from its change in each run: its largest change along each axis, and the
- *  axes add. `axes` has the runs of each axis, and `scale` is the size the number is taken from. */
-function errorOver(
-  axes: readonly (readonly ShiftedRun[])[],
-  change: (run: ShiftedRun) => number,
-  scale: number,
-): TableError {
-  let error = 0;
-  let most: { readonly shift: Shift; readonly by: number } | undefined;
-  for (const runs of axes) {
-    const [first, ...rest] = runs.map((r) => ({ shift: r.shift, by: Math.abs(change(r)) }));
-    const largest = rest.reduce((a, b) => (b.by > a.by ? b : a), first);
-    error += largest.by;
-    if (!most || largest.by > most.by) most = largest;
-  }
-  return most && error > MARGIN_SNAP_REL * scale ? { error, most: most.shift } : { error: 0 };
-}
-
-/** A device that is read from its table: its block path, and its coordinate along each axis. */
-interface DeviceRead {
-  readonly device: string;
-  readonly table: DeviceTable | undefined;
-  readonly at: (axis: string) => number | undefined;
-}
-
-/** Where devices are read between stored points, the shifts that move those reads, by axis, and the
- *  reads that no shift moves. */
-function readsOf(devices: readonly DeviceRead[]): {
-  readonly reads: readonly ReadBetween[];
-  readonly shifts: ReadonlyMap<string, ReadonlySet<ShiftBy>>;
-  readonly gaps: readonly TableErrorGap[];
-} {
-  const reads: ReadBetween[] = [];
-  const shifts = new Map<string, Set<ShiftBy>>();
-  // One gap for each table and axis, or each first step, with every device it is about.
-  const gaps = new Map<string, TableErrorGap & { devices: string[] }>();
-  const add = (name: string, gap: TableErrorGap & { devices: string[] }): void => {
-    const known = gaps.get(name);
-    if (known) known.devices.push(...gap.devices);
-    else gaps.set(name, gap);
-  };
-  for (const { device, table, at: coordinate } of devices) {
-    for (const { name: axis, values } of table?.grid.axes ?? []) {
-      const at = coordinate(axis);
-      const between = at === undefined ? undefined : betweenPoints({ name: axis, values }, at);
-      if (!between) continue;
-      const { points, without } = between;
-      reads.push({ device, axis, at: at!, points });
-      if (between.shifts.length)
-        shifts.set(axis, new Set([...(shifts.get(axis) ?? []), ...between.shifts]));
-      const id = table!.id.device;
-      if (without === 'two-points')
-        add(`${axis} ${id}`, { why: without, axis, table: id, devices: [device] });
-      if (without === 'first-step') {
-        const step = points[0] === 0 ? points[1] : points[0];
-        add(`${axis} ${step}`, { why: without, axis, step, devices: [device] });
-      }
-    }
-  }
-  return { reads, shifts, gaps: [...gaps.values()] };
-}
-
-/** The numbers of each shift, by axis, and the axes along which a shifted table lacks some of them.
- *  `run` evaluates the design with one shift. */
-function runShifts(
-  shifts: ReadonlyMap<string, ReadonlySet<ShiftBy>>,
-  stored: Pick<ShiftedRun, 'values' | 'checks'>,
-  run: (shift: Shift) => Pick<ShiftedRun, 'values' | 'checks'> | undefined,
-): { readonly axes: readonly (readonly ShiftedRun[])[]; readonly gaps: readonly TableErrorGap[] } {
-  const axes: ShiftedRun[][] = [];
-  const gaps: TableErrorGap[] = [];
-  for (const [axis, moves] of shifts) {
-    const runs = [...moves].flatMap((by): ShiftedRun[] => {
-      const shift = { axis, by };
-      const numbers = run(shift);
-      return numbers ? [{ shift, ...numbers }] : [];
-    });
-    // A run that lacks one of the numbers gives no change for it, and the axis is then left out as
-    // a whole: a part of its error would read as all of it.
-    const whole =
-      runs.length === moves.size &&
-      runs.every(
-        (r) =>
-          [...stored.values.keys()].every((name) => r.values.has(name)) &&
-          [...stored.checks.keys()].every((id) => r.checks.has(id)),
-      );
-    if (whole) axes.push(runs);
-    else gaps.push({ why: 'no-result', axis });
-  }
-  return { axes, gaps };
-}
 
 /** The error of each value, by name. */
 const valueErrors = (

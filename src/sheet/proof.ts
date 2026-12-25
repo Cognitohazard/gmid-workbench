@@ -3,6 +3,7 @@
 
 import type { OnePointReason } from './onepoint';
 import type { Range } from './span';
+import type { ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
 import type { TableCheckRecord } from './tablecheck';
 
@@ -24,6 +25,17 @@ export type ProofReason =
       readonly side: 'below' | 'above';
       readonly source?: { readonly name: string; readonly kind: 'I' | 'V' };
       readonly part?: string;
+    }
+  /** The relation has no root on the table as it is, but the error of the table can give it one. It misses
+   *  zero by `miss` where it is closest, and `error` is how far that can be off. Without `error`, it is not
+   *  proved on a table that is shifted within its error, or `gap` says why nothing shows the error. `lengths`
+   *  has the transistors that are read between two stored lengths. */
+  | {
+      readonly kind: 'table-error';
+      readonly miss: number;
+      readonly error?: number;
+      readonly gap?: TableErrorGap;
+      readonly lengths: readonly ReadBetween[];
     }
   /** For the outer search of a pair, `name` is the inner value, and the wiring gives it no range. */
   | { readonly kind: 'inner-range'; readonly name: string }

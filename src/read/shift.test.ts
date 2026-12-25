@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { betweenPoints, interpolate, shiftedGrid, sliceGrid, type ShiftBy } from './index';
+import {
+  betweenAlong,
+  betweenPoints,
+  interpolate,
+  shiftedGrid,
+  sliceGrid,
+  type ShiftBy,
+} from './index';
 import { axisRead, curveAt } from './axis';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { makeGrid } from '../grid';
@@ -63,6 +70,24 @@ describe('a shifted read', () => {
     expect(moved(at, 'l', 'far', 3) / (missOf(l, y, 2) * (2 / 4))).toBeCloseTo(1, 9);
     const straight = interpolate(shiftedGrid(at, { axis: 'l', by: 'straight' }), { l: 3 }).f;
     expect(straight / Math.sqrt(h(2) * h(4))).toBeCloseTo(1, 12);
+  });
+
+  it('goes on from the curve beside the interval, or stays at one of its ends, for a proof', () => {
+    const l = [1, 2, 4, 6, 9];
+    const y = l.map((v) => 5 - 1.3 * Math.log(v) + 0.2 * Math.sin(v));
+    const at = line('l', l, (v) => Math.exp(y[l.indexOf(v)]));
+    const read = (by: ShiftBy, x: number): number =>
+      Math.log(interpolate(shiftedGrid(at, { axis: 'l', by }), { l: x }).f);
+    // Between 2 and 4, at a quarter of the way.
+    expect(read('below', 2.5)).toBeCloseTo(y[1] + (0.5 * (y[1] - y[0])) / 1, 12);
+    expect(read('above', 2.5)).toBeCloseTo(y[2] - (1.5 * (y[3] - y[2])) / 2, 12);
+    expect(read('lower', 2.5)).toBeCloseTo(y[1], 12);
+    expect(read('upper', 2.5)).toBeCloseTo(y[2], 12);
+    for (const by of ['below', 'above', 'lower', 'upper'] as const)
+      for (const v of l) expect(read(by, v)).toBeCloseTo(y[l.indexOf(v)], 12);
+    // The first interval has no curve below it, and the last one has none above it.
+    expect(read('below', 1.5)).toBe(Math.log(interpolate(at, { l: 1.5 }).f));
+    expect(read('above', 7)).toBe(Math.log(interpolate(at, { l: 7 }).f));
   });
 
   it('moves a column that changes sign by its value, and not by its logarithm', () => {
@@ -153,11 +178,33 @@ describe('a shifted read', () => {
 describe('betweenPoints', () => {
   it('names the shifts that move a read, and the two stored points around it', () => {
     const vsb = ax('vsb', [0, 0.3, 0.6, 0.9]);
-    expect(betweenPoints(vsb, 0.4)).toEqual({ points: [0.3, 0.6], shifts: ['near', 'far'] });
-    expect(betweenPoints(vsb, 0.1)).toEqual({ points: [0, 0.3], shifts: ['far'] });
-    expect(betweenPoints(vsb, 0.8)).toEqual({ points: [0.6, 0.9], shifts: ['near'] });
+    const at = (x: number) => betweenPoints(vsb, x);
+    expect(at(0.4)).toEqual({ points: [0.3, 0.6], shifts: ['near', 'far'], forProof: [] });
+    expect(at(0.1)).toEqual({ points: [0, 0.3], shifts: ['far'], forProof: [] });
+    expect(at(0.8)).toEqual({ points: [0.6, 0.9], shifts: ['near'], forProof: [] });
     const l = ax('l', [1e-7, 2e-7, 5e-7, 1e-6]);
-    expect(betweenPoints(l, 3e-7)?.shifts).toEqual(['near', 'far', 'straight']);
+    expect(betweenPoints(l, 3e-7)).toEqual({
+      points: [2e-7, 5e-7],
+      shifts: ['near', 'far', 'straight'],
+      forProof: ['below', 'above', 'lower', 'upper'],
+    });
+    // The first length has no curve below it, and the last one has none above it.
+    expect(betweenPoints(l, 1.5e-7)?.forProof).toEqual(['above', 'lower', 'upper']);
+    expect(betweenPoints(l, 8e-7)?.forProof).toEqual(['below', 'lower', 'upper']);
+  });
+
+  it('names each interval that a range goes through', () => {
+    const vds = ax('vds', [0, 0.1, 0.2, 0.3, 0.4]);
+    const points = (a: number, b: number) => betweenAlong(vds, a, b).map((x) => x.points);
+    expect(points(0.15, 0.32)).toEqual([
+      [0.1, 0.2],
+      [0.2, 0.3],
+      [0.3, 0.4],
+    ]);
+    expect(points(0.32, 0.15)).toEqual(points(0.15, 0.32));
+    // A range that ends on a stored point has nothing of the interval after it.
+    expect(points(0.15, 0.2)).toEqual([[0.1, 0.2]]);
+    expect(points(0.2, 0.2)).toEqual([]);
   });
 
   it('counts near and far from zero on an axis stored with signs', () => {
@@ -174,8 +221,8 @@ describe('betweenPoints', () => {
 
   it('says why no shift moves a read between two stored points', () => {
     const two = betweenPoints(ax('vsb', [0, 0.5]), 0.1);
-    expect(two).toEqual({ points: [0, 0.5], shifts: [], without: 'two-points' });
-    const first = { points: [0, 0.025], shifts: [], without: 'first-step' };
+    expect(two).toEqual({ points: [0, 0.5], shifts: [], forProof: [], without: 'two-points' });
+    const first = { points: [0, 0.025], shifts: [], forProof: [], without: 'first-step' };
     expect(betweenPoints(ax('vds', [0, 0.025, 0.05]), 0.01)).toEqual(first);
     expect(betweenPoints(ax('vds', [-0.05, -0.025, 0]), -0.01)?.without).toBe('first-step');
     // With three points, each interval has the one point that both its sides reach.
