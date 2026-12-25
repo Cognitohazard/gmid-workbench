@@ -9,6 +9,7 @@
 import { nodeVoltageName, type ExprNode } from '../expr';
 import type { NetlistAbout } from '../types';
 import { lineText, placeLine } from './describe';
+import { paramLabelOf } from './labels';
 import {
   originOfPart,
   type Counted,
@@ -19,6 +20,7 @@ import {
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
+import { setBy } from './setters';
 import {
   Relations,
   graphOf,
@@ -84,6 +86,8 @@ export interface StatementCount {
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
+  /** The names of the lengths of the sheet itself among them. */
+  readonly lengths: readonly string[];
   /** The values to find that only a search can give, and that have no range to search. A range has both of
    *  its ends. */
   readonly noRange: readonly StatementPlace[];
@@ -136,7 +140,13 @@ function countOf(
 
   // The tool finds each of these values, so one counts as set where no statement gives it.
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
-  const finds = all.finds();
+  const isTop = marked.some(({ lv }) => !lv.parent);
+  const lengths = new Set(isTop ? [...setBy(sheet, 'L').keys()].map((name) => `p:${name}`) : []);
+  // Where a statement gives one of two values, the length is the one to pick, because the search from the
+  // requirements finds a length.
+  const lengthsFirst = (a: Relation, b: Relation): number =>
+    Number(lengths.has(b.reads[0])) - Number(lengths.has(a.reads[0]));
+  const finds = all.finds().sort(lengthsFirst);
   const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds, ...unread];
   const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
@@ -180,6 +190,7 @@ function countOf(
       oneWay: [...all.oneWay.values()],
       found,
       choices,
+      lengths: choices ? unpicked.flatMap(({ id, at }) => (lengths.has(id) ? at.name : [])) : [],
       noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
       open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
@@ -251,9 +262,13 @@ type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted }
 /** What the count of a sheet finds, for the gate of its calculation. */
 export function countedIn(sheet: LinedSheet): CountedSheet {
   const { count, blockers } = countOf(sheet);
-  const { unread, tooMany, left, oneWay, found, choices, open, withheld } = count;
+  const { unread, tooMany, left, oneWay, found, choices, lengths, open, withheld } = count;
   // A value that is still to set can be what gives one of these, so they come after it.
-  const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
+  const picked = choices && !left.length ? found.filter((x) => !x.setBy).map((x) => x.at) : [];
+  const isLength = (at: StatementPlace): boolean =>
+    !at.sheet && at.list === 'params' && lengths.includes(at.name);
+  const others = picked.filter((at) => !isLength(at));
+  const openLengths = picked.filter(isLength);
   const findings = [
     ...unread.map(({ at, names }) => ({
       why: 'unresolved' as const,
@@ -270,7 +285,16 @@ export function countedIn(sheet: LinedSheet): CountedSheet {
     })),
     ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
     ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
-    ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
+    ...(others.length ? [{ why: 'pick' as const, ...saidIn(others) }] : []),
+    // The search for a length finds one, so only several of them are a problem.
+    ...(openLengths.length > 1
+      ? [
+          {
+            ...{ why: 'pick' as const, areLengths: true as const, ...saidIn(openLengths) },
+            names: openLengths.map(({ name }) => paramLabelOf(sheet, name)),
+          },
+        ]
+      : []),
   ];
   // What follows from several parts waits on the first of them.
   const without = new Map([...withheld].map(([id, [part]]) => [id, originOfPart(part)]));

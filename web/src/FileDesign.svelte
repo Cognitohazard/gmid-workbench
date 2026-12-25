@@ -69,6 +69,8 @@
     values = NO_VALUES,
     effects,
     reach,
+    searched,
+    isWaiting = false,
   }: {
     host: FileHost;
     rows: FileRows;
@@ -100,6 +102,11 @@
       /** Why no range can be calculated now. */
       readonly notReady: string;
     };
+    /** What stands under the field of a value that the search finds, by the name of the value. */
+    searched?: Snippet<[string]>;
+    /** Whether the numbers are those before the last change, because a search still runs. They are grey
+     *  then, with no mark of pass or fail. */
+    isWaiting?: boolean;
   } = $props();
 
   type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';
@@ -451,7 +458,7 @@
             class="link"
             onclick={() => onGo(by.to)}>{@html inWords(by)}</button
           >{/if}{note.by ? ' ' : ''}{note.says}</span
-      >{/if}</span
+      >{:else if view.param !== undefined}{@render searched?.(view.param)}{/if}</span
   >
 {/snippet}
 
@@ -704,7 +711,13 @@
   {/if}
 {/snippet}
 
-<div class="design" class:wide={isInVoltages} data-file-design bind:this={design}>
+<div
+  class="design"
+  class:wide={isInVoltages}
+  class:waiting={isWaiting}
+  data-file-design
+  bind:this={design}
+>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
@@ -1021,6 +1034,19 @@
       display: block;
       min-width: 0;
     }
+  }
+
+  .waiting {
+    --ok: var(--muted);
+    --near: var(--muted);
+    --fail: var(--muted);
+    --fail-tint: var(--tint);
+  }
+  .waiting :global(:is(.number, .text .value)) {
+    color: var(--muted);
+  }
+  .waiting :global(.requirement .g) {
+    visibility: hidden;
   }
 
   h3 {

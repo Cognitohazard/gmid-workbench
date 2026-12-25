@@ -625,6 +625,20 @@ A field has one of three states, and one function decides it for every group (`s
   the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
   says so.
 
+One length can be left to the requirements. [The search](#a-length-found-from-the-requirements) finds the
+shortest length at which they pass, or the longest where the sheet has the goal `{ "max": "L_in" }`. It
+starts by itself, as for a sheet without a circuit, and these rules hold:
+
+- Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
+  its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
+  again`. After a reload it reads `found`, because the file holds the length and not its reason.
+- If no length passes, the line under the title names the requirements that conflict. Its `why` gives the
+  lengths that each of them needs, and what to change.
+- The numbers are grey until the length is found, with no mark of pass or fail.
+- `Undo` takes back what you typed, and passes over what the search found.
+- Two open lengths stay open. The line under the title counts them, and `why` says that the tool can find
+  only one of them.
+
 Blue means only what is left to set. A field that you opened yourself and that the design can do without
 is plain. An empty supply that no result needs says `no result needs it`.
 

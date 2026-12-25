@@ -38,6 +38,7 @@ export {
   type FileCheck,
   type FileElement,
   type FileEquation,
+  type FileFound,
   type FileParam,
   type FilePlaced,
   type FileSheet,

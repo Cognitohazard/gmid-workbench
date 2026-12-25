@@ -9,7 +9,8 @@
 // typed values a run found outside their tables (typedOutside).
 
 import type { OutsideTable, AnyTable } from '../types';
-import { chainOf, setterOf, statedBy } from './depends';
+import { chainOf } from './depends';
+import { setterOf, statedBy } from './setters';
 import { devicesOf } from './devices';
 import { fingerOf, withFingers } from './fingers';
 import { asLines, type LinedSheet } from './lines';

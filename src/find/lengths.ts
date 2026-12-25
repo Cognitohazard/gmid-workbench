@@ -88,7 +88,8 @@ export interface LengthsSearch {
  * searched with the ones before it at the value found for them, and the ones after it at the value
  * typed. Each is asked about at the points runConditions checks: the design is sized at `base`, and
  * held at the ends of its operating range and at the other conditions of `keys`. The result is not
- * written on the sheet (withFindResult). Pure; never throws.
+ * written on the sheet (withFindResult). Pure. It throws only for a document in a format that is not read
+ * here (foundFor).
  */
 export function searchLengths(
   doc: SheetDoc | LinedSheet,
@@ -99,13 +100,13 @@ export function searchLengths(
   base?: ConditionKey,
   opts: FindOptions = {},
 ): LengthsSearch {
+  const inputs = foundFor(doc, primaryDevice, keys, deviceOf, refs, base, opts);
   const probe = pointProbe(doc, primaryDevice, keys, deviceOf, refs, base, opts);
   const order = findOrderOf(doc);
   const values: Record<string, number> = Object.fromEntries(
     doc.params.filter(finds).map((p) => [p.name, p.value]),
   );
   const readings = new Readings(probe, middleOf(probe, doc.params.filter(finds)));
-  const inputs = foundFor(doc, primaryDevice, keys, deviceOf, refs, base, opts);
   const searches: ((reasons: boolean) => LengthFound)[] = [];
   const lengths: LengthFound[] = [];
   let missing: string | undefined;

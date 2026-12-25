@@ -2222,6 +2222,7 @@ function structureFix(f: StructureFinding): Line {
     case 'one-way':
       return netlistFix(f.netlist!, [])!;
     case 'pick':
+      if (f.areLengths) return f.names.length > 2 ? t`Type the others.` : t`Type the other.`;
       return f.names.length > 1
         ? t`Give each of them a value, or a statement that sets it.`
         : t`Give it a value, or a statement that sets it.`;
@@ -2319,6 +2320,7 @@ function structureLines(p: StructureFinding): Line[] {
       case 'one-way':
         return upperFirst(t`${oneWayClause(p.netlist!)}.`);
       case 'pick':
+        if (p.areLengths) return t`${names} are open, and the tool can find only one of them.`;
         return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
     }
   })();

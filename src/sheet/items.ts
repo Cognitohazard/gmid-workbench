@@ -44,7 +44,8 @@ import {
   type Origin,
   type StructureFinding,
 } from './gate';
-import { chainOf, setterOf } from './depends';
+import { chainOf } from './depends';
+import { setterOf } from './setters';
 import {
   asLines,
   assignments,

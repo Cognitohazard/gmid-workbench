@@ -54,6 +54,104 @@ test('a cell names the empty field that it waits for', async ({ page }) => {
   await expect(row('equations.2')).toContainText('19.07');
 });
 
+test('a length that is left to the tool is found from the requirements', async ({ page }) => {
+  const { line, row, field, type, design } = await open(page, whole({ gain: 17 }));
+  const length = field('L of M3');
+  const under = row('transistors.2').locator('[data-found]');
+  await expect(line).toContainText('Feasible at tt');
+
+  await type('L of M3', 'find');
+  await expect(under).toHaveText('Av sets it');
+  await expect(length).toHaveValue('385 n');
+  await expect(row('transistors.2').locator('.value.W .number')).toHaveText('197.2 nm');
+  await expect(row('checks.1')).toContainText('+0.3 %');
+  await expect(line).toContainText('Feasible at tt');
+  await expect(line).not.toContainText('open');
+
+  // An edit makes the length out of date, and the search runs again.
+  await type('Av', '25');
+  await expect(length).toHaveValue('425 n');
+  await expect(under).toHaveText('Av sets it');
+  await under.getByRole('button', { name: 'Av' }).click();
+  await expect(row('checks.1')).toHaveClass(/sflash/);
+
+  // Undo takes back what was typed, and not what the search found.
+  const undo = design.locator('[data-file-undo]');
+  await undo.click();
+  await expect(field('Av')).toHaveValue('24.61');
+  await expect(length).toHaveValue('385 n');
+  await undo.click();
+  await expect(length).toHaveValue('500 n');
+  await expect(under).toHaveCount(0);
+
+  // A reload keeps a found length, and starts no search.
+  await type('L of M3', 'find');
+  await expect(length).toHaveValue('385 n');
+  await expect(line).toContainText('Feasible at tt');
+  await page.reload();
+  await expect(length).toHaveValue('385 n');
+  await expect(line).toContainText('Feasible at tt');
+  await expect(under).toHaveText('found');
+
+  // A typed number takes its place.
+  await type('L of M3', '600n');
+  await expect(row('checks.1')).toContainText('26.22 dB');
+  await expect(under).toHaveCount(0);
+
+  // The search finds only one length.
+  await type('L of M3', 'find');
+  await type('L of M1', 'find');
+  await expect(line).toContainText('Undetermined at tt · 2 choices open: L of M1, M3');
+  await line.getByText('why').click();
+  await expect(line).toContainText(
+    'L of M1 and L of M3 are open, and the tool can find only one of them.',
+  );
+});
+
+test('where no length passes, the reason gives what each requirement needs', async ({ page }) => {
+  const sheet = whole({ gain: 17 });
+  const narrow = { id: 'w3', label: 'W3', kind: 'critical', lhs: 'M3.W', op: '<=', rhs: '150n' };
+  const { line, row, type } = await open(page, { ...sheet, checks: [...sheet.checks, narrow] });
+  await type('L of M3', 'find');
+  await expect(row('transistors.2').locator('[data-found]')).toHaveText('Av and W3 conflict');
+  await expect(line).toContainText('no tried L of M3 meets both Av and W3.');
+  await line.getByText('why').click();
+  await expect(line).toContainText('Av needs');
+  await expect(line).toContainText('Change one of these two requirements, or another choice.');
+});
+
+test('while a length is searched, the numbers have no verdict, and the search can be stopped', async ({
+  page,
+}) => {
+  const params = whole({ gain: 11.6 }).params.map((p) =>
+    p.name === 'V_vinp' ? { ...p, operatingRange: { min: 1, max: 1.2 } } : p,
+  );
+  const { line, row, field, type, panel } = await open(page, whole({ params }), [
+    table(N),
+    table(P),
+    { ...table(N, slow), name: 'slow-n.csv' },
+    { ...table(P, slow), name: 'slow-p.csv' },
+  ]);
+  await panel.getByRole('button', { name: /all conditions/ }).click();
+  await expect(line).toContainText('Feasible at 2 of 2 conditions');
+  const under = row('transistors.2').locator('[data-found]');
+
+  await type('L of M3', 'find');
+  await expect(line).toHaveText(
+    'Finding the shortest L of M3. The numbers below are at 500 nm, the length you typed.',
+  );
+  await expect(field('L of M3')).toHaveValue('500 n');
+  await expect(row('checks.1').locator('.g')).toBeHidden();
+  await under.getByRole('button', { name: 'stop' }).click();
+  await expect(under).toHaveText('out of date · find again');
+  await expect(line).toContainText('was not found, because the search stopped.');
+  await expect(row('checks.1').locator('.g')).toBeVisible();
+  await under.getByRole('button', { name: 'find again' }).click();
+  // Each trial is calculated at six corners.
+  await expect(under).toHaveText('Av sets it', { timeout: 30_000 });
+  await expect(line).toContainText('Feasible at 2 of 2 conditions');
+});
+
 test('an equation that adds volts and amperes keeps its number and the verdict', async ({
   page,
 }) => {
