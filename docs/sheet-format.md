@@ -2809,7 +2809,14 @@ The proof has these conditions. Where one fails, the result names the first reas
 - Each expression between the unknown and the relation is continuous. A comparison or a condition can jump,
   so it stops the proof.
 - Each transistor stays in its table over the stretch, and its gate voltage moves one way with the quantity that
-  sizes it.
+  sizes it. It can pass its table at two ends:
+  - V_GS can pass the end where the current is smallest. The engine then takes the current as more than zero and
+    at most twice its value at that end. The factor of two covers the error of the table, which is about 25 mV
+    of V_GS. This needs a table whose gm/ID at that end is at least half of its peak. A smaller gm/ID can come
+    from a leakage current, which does not fall with V_GS.
+  - V_SB can pass the largest one of the table where gm/ID is stated. Because of the body effect, the transistor
+    then needs a larger V_GS than at the end of the table. The proof uses nothing else of it. The table has to
+    hold the gm/ID at its largest V_SB.
 - Every unknown that the relation reads from an earlier search is a node voltage that is itself shown to have one
   root in the range that the wiring gives.
 - The search is of one unknown or of a pair, in the top sheet. A set of three or more proves nothing.

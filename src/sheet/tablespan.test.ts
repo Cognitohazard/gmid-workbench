@@ -1,7 +1,7 @@
 // What the table of a transistor gives over a stretch, against what the engine reads at points of it.
 
 import { describe, expect, it } from 'vitest';
-import { withColumns } from '../demo';
+import { signedMirrorDemo, withColumns } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { lookup, lookupByGmId, lookupByQuantity } from '../lookup';
@@ -9,6 +9,7 @@ import { diodeGrid, sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import { table as simpleTable } from './library.fixtures';
 import { NoSpan, hasOneSign, type Range, type Span } from './span';
+import { cutTable } from './stretches.fixtures';
 import { tableSpans, type TableSpanReason, type Transistor } from './tablespan';
 
 const DEVICES: [string, () => DeviceTable][] = [
@@ -147,8 +148,9 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
 
   it('is refused where the table does not reach', () => {
     const [top] = t.grid.axes.find((a) => a.name === 'vsb')!.values.slice(-1);
+    const past = { vds: still(0.6), vsb: moving(0, top + 0.3) };
     expect(
-      reasonOf(() => spans(t, { bias: { vds: still(0.6), vsb: moving(0, top + 0.3) } })),
+      reasonOf(() => spans(t, { by: { quantity: 'id_w', at: still(5) }, bias: past })),
     ).toEqual({
       kind: 'table-reach',
       device: 'M1',
@@ -158,7 +160,9 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
     });
     // A voltage that does not move is not read at the end of the table either.
     expect(
-      reasonOf(() => spans(t, { bias: { vds: moving(0.5, 0.6), vsb: still(top + 0.3) } })),
+      reasonOf(() =>
+        spans(t, { bias: { vds: moving(0.5, 0.6), vsb: still(top + 0.3) } }).at('gds'),
+      ),
     ).toMatchObject({ kind: 'table-reach', axis: 'vsb', asked: [top + 0.3, top + 0.3] });
     expect(reasonOf(() => spans(t, { by: { quantity: 'gm_id', at: still(80) } }))).toMatchObject({
       kind: 'table-reach',
@@ -166,6 +170,97 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
       asked: [80, 80],
     });
     expect(reasonOf(() => spans(t, { L: 5e-6 }))).toMatchObject({ kind: 'table-reach', axis: 'l' });
+  });
+
+  it.each([false, true])(
+    'has bounds of the current below the lowest V_GS (signed: %s)',
+    (signed) => {
+      const [whole, sign] = signed ? [signedMirrorDemo(t), -1] : [t, 1];
+      const cut = cutTable(whole, 'vgs', (v) => v >= 0.2 - 1e-9);
+      const read = (at: Range, of = cut) => {
+        const value = signed ? ([-at[1], -at[0]] as const) : at;
+        const bias = { vds: still(sign * 0.6), vsb: still(0.2) };
+        return spans(of, { by: { quantity: 'vgs', at: { value, slope: [1, 1] } }, bias });
+      };
+      const current = (vgs: number): number =>
+        lookup(whole, { l: L, vds: sign * 0.6, vsb: 0.2, vgs: sign * vgs }).values.id;
+      const last = current(0.2);
+      // Below the table: above zero, and at most twice the current at its lowest V_GS.
+      const below = read([0.02, 0.15]).at('id');
+      expect(below.value[0]).toBeGreaterThan(0);
+      expect(below.value[1] / last).toBeCloseTo(2, 9);
+      expect(hasOneSign(below.slope)).toBe(false);
+      // On both sides of its lowest V_GS: up to the greatest current of the table there.
+      const across = read([0.15, 0.4]).at('id');
+      expect(across.value[0]).toBe(below.value[0]);
+      expect(across.value[1] / current(0.4)).toBeCloseTo(1, 9);
+      for (const vgs of [0.02, 0.1, 0.15]) {
+        expect(current(vgs)).toBeGreaterThan(below.value[0]);
+        expect(current(vgs)).toBeLessThan(below.value[1]);
+      }
+      // The table says nothing of another quantity there, and nothing above its greatest V_GS.
+      const [gmBelow, idAbove] = [
+        () => read([0.02, 0.15]).at('gm'),
+        () => read([1.7, 1.9]).at('id'),
+      ];
+      for (const refused of [gmBelow, idAbove])
+        expect(reasonOf(refused)).toMatchObject({ kind: 'table-reach', axis: 'vgs' });
+      // Where a leakage current adds to it, gm/ID falls again below its peak.
+      const leaking = withColumns(cut, {
+        id: cut.grid.quantities.get('id')!.map((i) => i + Math.sign(i || 1) * 3 * Math.abs(last)),
+      });
+      expect(reasonOf(() => read([0.02, 0.15], leaking).at('id'))).toMatchObject({
+        kind: 'table-reach',
+        axis: 'vgs',
+      });
+    },
+  );
+
+  it.each([false, true])(
+    'has a least V_GS at a stated gm/ID above the largest V_SB (signed: %s)',
+    (signed) => {
+      const [whole, sign] = signed ? [signedMirrorDemo(t), -1] : [t, 1];
+      const cut = cutTable(whole, 'vsb', (v) => v <= 0.5 + 1e-9);
+      const read = (vsb: Range, gmId = 15) =>
+        spans(cut, {
+          by: { quantity: 'gm_id', at: still(gmId) },
+          bias: { vds: signed ? moving(-0.7, -0.5) : moving(0.5, 0.7), vsb: moving(...vsb) },
+        });
+      const gate = (vsb: number, vds: number): number =>
+        sign * lookupByGmId(engineTable(whole, { vds: sign * vds, vsb }), 15, L).values.vgs;
+      const least = (at: Range): number => {
+        const { value, slope } = read(at).at('vgs');
+        expect(hasOneSign(slope)).toBe(false);
+        expect(value[signed ? 0 : 1]).toBe(sign * Infinity);
+        return sign * value[signed ? 1 : 0];
+      };
+      // Above the table: the smallest one at its largest V_SB, over the stretch of V_DS.
+      const above = least([0.6, 0.8]);
+      const atEnd = Math.min(gate(0.5, 0.5), gate(0.5, 0.7));
+      expect(above).toBeLessThan(atEnd + 1e-9);
+      expect(above).toBeGreaterThan(atEnd - 2e-3);
+      // On both sides of its largest V_SB: from the smallest one of the table there.
+      const across = least([0.3, 0.8]);
+      const inside = Math.min(gate(0.3, 0.5), gate(0.3, 0.7));
+      expect(across).toBeLessThan(inside + 1e-9);
+      expect(across).toBeGreaterThan(inside - 2e-3);
+      for (const vsb of [0.55, 0.7, 0.8]) expect(gate(vsb, 0.6)).toBeGreaterThan(above);
+      // Nothing is known of another quantity there, nor of a V_SB below the table.
+      const reach = { kind: 'table-reach', axis: 'vsb' };
+      expect(reasonOf(() => read([0.6, 0.8]).at('gds'))).toMatchObject(reach);
+      expect(reasonOf(() => read([-0.2, 0.3]))).toMatchObject(reach);
+      // Where no V_GS gives the gm/ID at the largest V_SB, nothing says how large it is above.
+      expect(reasonOf(() => read([0.6, 0.8], 80))).toMatchObject({ axis: 'gm_id' });
+    },
+  );
+
+  it('has no bounds past the table for a diode-connected transistor, whose V_DS moves with V_GS', () => {
+    const by = { quantity: 'vgs', at: moving(-0.1, 0.2) } as const;
+    const low = () => spans(t, { diode: true, by, bias: { vsb: still(0.2) } }).at('id');
+    expect(reasonOf(low)).toMatchObject({ kind: 'table-reach', axis: 'vgs' });
+    const cut = cutTable(t, 'vsb', (v) => v <= 0.5 + 1e-9);
+    const high = () => spans(cut, { diode: true, bias: { vsb: moving(0.3, 0.8) } }).at('vgs');
+    expect(reasonOf(high)).toMatchObject({ kind: 'table-reach', axis: 'vsb' });
   });
 
   it('has no slope of a quantity that nothing gives', () => {

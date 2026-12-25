@@ -618,6 +618,17 @@ const sidesOf = (r: { lhs: string; rhs: string }): { lhs: Line; rhs: Line } =>
     ? { lhs: nameText(r.lhs), rhs: nameText(r.rhs) }
     : { lhs: t`the left side`, rhs: t`the right side` };
 
+/** What a proof takes of a transistor past an end of its table. Both lines are right too for a p-channel
+ *  transistor, whose table can have negative voltages. */
+const pastTableLines = (p?: Extract<ProofDirection, { shown: true }>): Line[] =>
+  (p?.past ?? []).map(({ device, axis, end, side }) => {
+    const [part, at] = [partName(device), quantityText(end, 'V')];
+    const past = side === 'above' ? 'Above' : 'Below';
+    return axis === 'vgs'
+      ? t`${past} V_GS = ${at}, the current only falls, so ${part} has at most twice its current there.`
+      : t`${past} V_SB = ${at}, the body effect only adds to the V_GS that ${part} needs for its gm/ID.`;
+  });
+
 /** Why a relation has no root in the range searched: the parts where a transistor is outside its region,
  *  and what the left side minus the right side does in the others. */
 function noRootLines(
@@ -1222,8 +1233,8 @@ function searchedText(c: NotFoundCause, law: Law): Line[] {
     lines.push(
       t`The difference changes its sign at ${U} = ${quantityText(d.ended.at.x, d.unit)} without reaching zero.`,
     );
-  if (c.kind === 'no-solution')
-    lines.push(...noRootLines(d, d.direction?.shown ? d.direction : undefined));
+  const proof = d.direction?.shown ? d.direction : undefined;
+  if (c.kind === 'no-solution') lines.push(...pastTableLines(proof), ...noRootLines(d, proof));
   // What the circuit or the table leaves open is for the designer to know. Any other gap in a proof is not.
   else if (
     d.direction?.shown === false &&
@@ -1580,7 +1591,8 @@ function noSolutionText(c: NotFoundCause, ref?: ItemRef): Line[] {
       t`${lhs} jumps past ${rhs} at ${U} = ${quantityText(e.at.x, d.unit)} without reaching it.`,
     );
   if (c.kind === 'no-solution') {
-    lines.push(...noRootLines(d, d.direction?.shown ? d.direction : undefined));
+    const proof = d.direction?.shown ? d.direction : undefined;
+    lines.push(...pastTableLines(proof), ...noRootLines(d, proof));
     if (d.direction?.shown) {
       if (d.direction.nested)
         lines.push(

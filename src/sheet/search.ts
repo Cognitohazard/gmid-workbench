@@ -508,10 +508,12 @@ function proofOnTable(
   const outside = parts.flatMap(({ at, outside: device }) =>
     device === undefined ? [] : [{ device, at }],
   );
+  const past = new Map(parts.flatMap(({ past: p }) => (p ? [[p.device, p] as const] : [])));
   return aboutFull(ctx, {
     shown: true,
     ...(way && !others.length ? { way: way > 0 ? 'rising' : 'falling' } : {}),
     ...(outside.length ? { outside } : {}),
+    ...(past.size ? { past: [...past.values()] } : {}),
     ...(nest ? { nested: { inner: nest.p.name } } : {}),
     ...bySource,
     checks: [],

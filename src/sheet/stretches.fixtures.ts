@@ -1,6 +1,9 @@
 // A check of what a stretch of a searched value says (stretches.ts), against the circuit calculated at
-// random points of random stretches. Outside the vitest glob, and not exported from the package.
+// random points of random stretches, and a part of a table to try it on. Outside the vitest glob, and not
+// exported from the package.
 
+import { makeGrid } from '../grid';
+import type { DeviceTable } from '../types';
 import type { Pass } from './calculate';
 import { NoSpan, type Range, type Span } from './span';
 import { SpanPass } from './stretches';
@@ -54,6 +57,8 @@ export function outsideSpans(
       const ys = passes.map((p) => p.values[cell]);
       // The calculation reads what a line states where the line states it, and not here.
       if (ys.every((y) => y === undefined) && /[:.](L|vds|vsb)$/.test(id)) continue;
+      // A transistor past an end of its table is not calculated, and a stretch still has bounds for it.
+      if (over.past && ys.some((y) => y === undefined)) continue;
       const where = `${name} ${id} ${at.join('..')}`;
       if (!ys.every((y) => y !== undefined)) {
         failed.push(`${where}: no value`);
@@ -75,4 +80,15 @@ export function outsideSpans(
     }
   }
   return { failed, held };
+}
+
+/** The part of a table where the voltage `axis` has the magnitudes that `keeps` says. */
+export function cutTable(t: DeviceTable, axis: string, keeps: (v: number) => boolean): DeviceTable {
+  const { axes, quantities } = t.grid;
+  const along = quantities.get(axis)!;
+  const kept = <T extends { filter: Float64Array['filter'] }>(y: T, at: Float64Array) =>
+    y.filter((_, i) => keeps(Math.abs(at[i])));
+  const cut = axes.map((a) => (a.name === axis ? { ...a, values: kept(a.values, a.values) } : a));
+  const columns = [...quantities].map(([q, y]) => [q, kept(y, along)] as const);
+  return { ...t, grid: makeGrid(cut, new Map(columns)) };
 }

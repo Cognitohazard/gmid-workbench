@@ -2182,18 +2182,24 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
     }
   });
 
-  it('is undetermined where an end of that search reads a device beyond its table', () => {
+  it('is a proof where the body voltage passes its table at an end of that search', () => {
     // On `t` the body bias stops at 0.9 V, so at the top of the wiring's range `m` is asked
-    // beyond the table: it is not sized there, the search steps in, and finding no crossing in
-    // what is left says nothing about the stretch it could not read.
+    // beyond the table: it is not sized there, and the search steps in. With a stated gm/ID its
+    // gate-source voltage is larger above 0.9 V than there, so the rest holds no solution either.
     const r = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), t);
-    expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: false });
+    expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: true });
     expect(errors(r)[0]).toContain(
       'The range node x can take is from 0\u00a0V to 1.8\u00a0V. Above 0.9\u00a0V, transistor m is outside ' +
         'its table.',
     );
-    expect(r.verdict?.verdict).toBe('undetermined');
-    // The other end too: a table whose drain sweep stops at 1.2 V has no `m` at V_x = 0.
+    expect(errors(r)[0]).toContain(
+      'Above V_SB = 0.9\u00a0V, the body effect only adds to the V_GS that transistor m needs for its gm/ID.',
+    );
+    expect(r.verdict?.verdict).toBe('infeasible');
+  });
+
+  it('is undetermined where the drain voltage passes its table at an end of that search', () => {
+    // A table whose drain sweep stops at 1.2 V has no `m` at V_x = 0, and nothing is known beyond it.
     const short = generateDemoDevice({
       vds: { min: 0, max: 1.2, step: 0.05 },
       vsb: { min: 0, max: 1.8, step: 0.05 },
