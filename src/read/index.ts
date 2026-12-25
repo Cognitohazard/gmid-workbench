@@ -40,7 +40,7 @@ import {
 } from './slopes';
 import { PER_BESIDE_ZERO, ratiosAtZero, stepFromZero, type RatioAtZero } from './zerovds';
 
-export { stepFromZero } from './zerovds';
+export { gdsAtZero, stepFromZero } from './zerovds';
 export { WIDEST_SLOPE_STEP, type SlopeEnd } from './slopes';
 export {
   betweenAlong,

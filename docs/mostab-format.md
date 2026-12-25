@@ -435,6 +435,10 @@ importer's QA pass warns (it never edits data) when:
 - `gds` does not fall at any step of `vds` at a length (rule `gds-never-falls`, as information).
   In a real transistor it falls, so the column is probably wrong, or it comes from a simple model
   with a constant `gds`;
+- the `gds` stored at `vds` = 0 does not fit the current at the next `vds` (rule `gds-at-zero`). The
+  current starts at 0 there with the slope `gds`, so at the next `vds` it is at most `gds` times that
+  voltage. The tool then reads the whole table below that `vds` without `gds`, and a current there is
+  less exact. The finding names the first stored point that does not fit;
 - the stored `sth` gives a noise factor γ outside [0.01, 100] at the table's full-drive point
   (the shortest length, the largest |`vgs`| and |`vds`|, `vsb` = 0) — a unit error, since real
   devices span about 0.2 to 10 there (rule `noise-factor`). γ is the `gamma` definition above,

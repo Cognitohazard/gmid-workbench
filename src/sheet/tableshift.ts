@@ -251,8 +251,8 @@ export function shiftsOfProof(devices: readonly DeviceSpan[]): ProofShifts {
 }
 
 /** The widest step from vds = 0 to the next stored vds [V] that a proof may read across. With 25 mV, the
- *  error of a gate-source voltage there is at most 0.6 mV. With 50 mV, the estimate can be 9 mV less than
- *  the error. */
+ *  estimate of a gate-source voltage there is at most 1 mV less than its error, as above the first step.
+ *  With 50 mV, it can be 9 mV less. */
 const PROOF_STEP = 0.03;
 
 /** Up to here [V], vds counts as 0: a search that comes to the edge of a table stops within its tolerance

@@ -8,6 +8,7 @@
 
 import { UT } from '../constants';
 import { strides } from '../grid';
+import { parabolaThrough, towardsInversion } from './slopes';
 import type { Grid } from '../types';
 
 /** Each quantity whose curve along vds is drawn beside vds = 0 through its value per unit of another
@@ -40,36 +41,56 @@ function besideZero({ axes, shape }: Grid) {
   };
 }
 
-const STEP_FROM_ZERO = new WeakMap<Grid, number>();
+/** What the stored gds at vds = 0 says of the current at the next stored vds. */
+export interface GdsAtZero {
+  /** The next stored vds [V], as the table has it. */
+  readonly next: number;
+  /** From a point at vds = 0 to the same point at the next vds. */
+  readonly toNext: number;
+  /** The number of points at vds = 0 that carry a current at the next vds. */
+  readonly points: number;
+  /** Those of them whose gds does not fit that current. */
+  readonly misfits: readonly number[];
+}
+
+const GDS_AT_ZERO = new WeakMap<Grid, GdsAtZero | null>();
 
 /**
- * The step from vds = 0 to the next stored vds [V], where a stored grid holds what the curves across it
- * start from, and undefined where it does not. It needs a sweep of vgs, and at each point at vds = 0 a gds
- * that the current follows up to the next stored vds. The channel conducts less as vds grows, so the
- * current there is at most gds times vds. It is least in weak inversion, where it is
- * gds·UT·(1 - exp(-vds/UT)). A gds in another unit, or a model with a current at vds = 0, is far outside of
- * the two limits. A point that carries no current at the next vds has nothing to follow.
+ * How the gds of a stored grid at vds = 0 fits its current at the next stored vds. Undefined for a grid with no
+ * such points, no gds or no sweep of vgs. The channel conducts less as vds grows, so the current there is at
+ * most gds times vds. It is least in weak inversion, where it is gds·UT·(1 - exp(-vds/UT)). A gds in another
+ * unit, or a model with a current at vds = 0, is far outside of the two limits.
  */
-export function stepFromZero(grid: Grid): number | undefined {
-  const known = STEP_FROM_ZERO.get(grid);
-  if (known !== undefined) return known || undefined;
+export function gdsAtZero(grid: Grid): GdsAtZero | undefined {
+  let known = GDS_AT_ZERO.get(grid);
+  if (known === undefined) GDS_AT_ZERO.set(grid, (known = fitOf(grid) ?? null));
+  return known ?? undefined;
+}
+
+function fitOf(grid: Grid): GdsAtZero | undefined {
   const beside = besideZero(grid);
   const id = grid.quantities.get('id');
   const gds = grid.quantities.get('gds');
-  let step = 0;
-  if (beside && id && gds) {
-    const { isZero, toNext, next } = beside;
-    const v = Math.abs(next);
-    const [least, most] = [(UT * (1 - Math.exp(-v / UT))) / 2, v * 1.1];
-    const holds = gds.every((g, at) => {
-      if (!isZero(at) || id[at + toNext] === 0) return true;
-      const followed = Math.abs(id[at + toNext]) / g;
-      return followed >= least && followed <= most;
-    });
-    if (holds) step = v;
-  }
-  STEP_FROM_ZERO.set(grid, step);
-  return step || undefined;
+  if (!beside || !id || !gds) return undefined;
+  const { isZero, toNext, next } = beside;
+  const v = Math.abs(next);
+  const [least, most] = [(UT * (1 - Math.exp(-v / UT))) / 2, v * 1.1];
+  let points = 0;
+  const misfits: number[] = [];
+  gds.forEach((g, at) => {
+    if (!isZero(at) || id[at + toNext] === 0) return;
+    points++;
+    const followed = Math.abs(id[at + toNext]) / g;
+    if (!(followed >= least && followed <= most)) misfits.push(at);
+  });
+  return { next, toNext, points, misfits };
+}
+
+/** The step from vds = 0 to the next stored vds [V], where a stored grid holds what the curves across it start
+ *  from: a gds at vds = 0 that fits the current at each point. Undefined where it does not. */
+export function stepFromZero(grid: Grid): number | undefined {
+  const fit = gdsAtZero(grid);
+  return fit && !fit.misfits.length ? Math.abs(fit.next) : undefined;
 }
 
 /** What the ratio of a quantity to its unit in PER_BESIDE_ZERO comes to at vds = 0, at the stored point
@@ -89,11 +110,14 @@ export function ratiosAtZero(grid: Grid): RatioAtZero {
     const k = Math.floor(at / stepVgs) % vgs.length;
     const mid = Math.min(Math.max(k, 1), vgs.length - 2);
     const y = (i: number): number => Math.log(gds[at + (i - k) * stepVgs]);
-    const [ha, hb] = [vgs[mid] - vgs[mid - 1], vgs[mid + 1] - vgs[mid]];
-    const [da, db] = [(y(mid) - y(mid - 1)) / ha, (y(mid + 1) - y(mid)) / hb];
-    const slope = (hb * da + ha * db + 2 * (db - da) * (vgs[k] - vgs[mid])) / (ha + hb);
-    // A table of a PMOS with signs has its strong inversion at the lowest vgs, and gm is a magnitude.
+    const { slope, second } = parabolaThrough(
+      [y(mid - 1), y(mid), y(mid + 1)],
+      vgs[mid] - vgs[mid - 1],
+      vgs[mid + 1] - vgs[mid],
+    );
+    // gm is a magnitude, so the slope is along the magnitude of vgs.
     const first = next - k * stepVgs;
-    return id[first] > id[first + (vgs.length - 1) * stepVgs] ? -slope : slope;
+    const way = towardsInversion(id[first], id[first + (vgs.length - 1) * stepVgs]);
+    return way * (slope + second * (vgs[k] - vgs[mid]));
   };
 }
