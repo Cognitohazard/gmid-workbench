@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import { sizeDevice } from '../device';
 import { makeGrid } from '../grid';
 import { sliceGrid } from '../read';
@@ -288,6 +289,24 @@ describe('what a proof has to hold with', () => {
     expect(shiftsOfProof([span(pmos, { ...on, vgs: -0.6, vds: -1e-6 })]).gap).toBeUndefined();
     // The end of the range that is further from a solution can lie there.
     expect(shiftsOfProof([span(nmos, on, { ...on, vds: 0.02 })]).gap).toBeUndefined();
+  });
+
+  it('counts there where the table stores a gds at 0 V and a first step of up to 30 mV', () => {
+    const at = (step: number): DeviceSpan =>
+      span(
+        generateEkvDevice({
+          lengths: [5e-7, 1e-6],
+          vds: { min: 0, max: 0.8, step },
+          vsb: { min: 0, max: 0.6, step: 0.1 },
+          vgs: { min: 0.4, max: 0.8, step: 0.1 },
+        }),
+        { l: 5e-7, vds: 0.01, vsb: 0.1, vgs: 0.6 },
+      );
+    const near = shiftsOfProof([at(0.025)]);
+    expect(near.gap).toBeUndefined();
+    expect(near.axes.map(names)).toEqual([['vds far']]);
+    const gap = { why: 'first-step', axis: 'vds', step: 0.05, devices: ['M1'] };
+    expect(shiftsOfProof([at(0.05)]).gap).toEqual(gap);
   });
 
   it('proves nothing from a table with two points of an axis', () => {

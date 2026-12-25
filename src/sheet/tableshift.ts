@@ -13,6 +13,7 @@ import {
   betweenAlong,
   betweenPoints,
   shiftedGrid,
+  stepFromZero,
   type Between,
   type Shift,
   type ShiftBy,
@@ -135,7 +136,10 @@ export function readsOf(devices: readonly DeviceRead[]): {
   for (const { device, table, at: coordinate } of devices) {
     for (const { name: axis, values } of table?.grid.axes ?? []) {
       const at = coordinate(axis);
-      const between = at === undefined ? undefined : betweenPoints({ name: axis, values }, at);
+      const between =
+        at === undefined
+          ? undefined
+          : betweenPoints({ name: axis, values }, at, stepFromZero(table!.grid) !== undefined);
       if (!between) continue;
       const { points, without } = between;
       reads.push({ device, axis, at: at!, points });
@@ -217,18 +221,19 @@ export function shiftsOfProof(devices: readonly DeviceSpan[]): ProofShifts {
   for (const { device, table, closest, other } of devices) {
     let ofTable = moves.get(table);
     if (!ofTable) moves.set(table, (ofTable = new Map()));
+    const fromZero = (stepFromZero(table.grid) ?? Infinity) <= PROOF_STEP;
     for (const axis of table.grid.axes) {
       const { name, values } = axis;
       const at = closest(name);
       // Away from the closest end, V_DS moves the relation by more than the error of the first step does.
-      const near = at === undefined ? undefined : betweenPoints(axis, at);
+      const near = at === undefined ? undefined : betweenPoints(axis, at, fromZero);
       if (near?.without === 'first-step' && Math.abs(at!) > AT_ZERO)
         gap ??= { why: 'first-step', axis: name, step: stepOf(near), devices: [device] };
       // A length stays, and a device with no result at an end can be anywhere in its table on the way.
       const to = name === 'l' ? at : other(name);
       const [a, b] =
         at === undefined || to === undefined ? [values[0], values[values.length - 1]] : [at, to];
-      for (const { points, shifts, forProof, without } of betweenAlong(axis, a, b)) {
+      for (const { points, shifts, forProof, without } of betweenAlong(axis, a, b, fromZero)) {
         if (without === 'two-points')
           gap ??= { why: without, axis: name, table: table.id.device, devices: [device] };
         if (name === 'l') lengths.push({ device, axis: name, at: a, points });
@@ -244,6 +249,11 @@ export function shiftsOfProof(devices: readonly DeviceSpan[]): ProofShifts {
     ...(gap ? { gap } : {}),
   };
 }
+
+/** The widest step from vds = 0 to the next stored vds [V] that a proof may read across. With 25 mV, the
+ *  error of a gate-source voltage there is at most 0.6 mV. With 50 mV, the estimate can be 9 mV less than
+ *  the error. */
+const PROOF_STEP = 0.03;
 
 /** Up to here [V], vds counts as 0: a search that comes to the edge of a table stops within its tolerance
  *  of it. */

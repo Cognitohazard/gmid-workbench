@@ -3344,6 +3344,9 @@ For a read between two stored points that are `h` apart, at the fraction `t` of 
 - A curve is drawn on the logarithm of a quantity, and its miss is taken there too. Where the column
   changes sign, both are on the value. `gm` and `gds` are drawn through `gm/id` and `gds/gm`, so
   each of these ratios has a miss of its own.
+- Between 0 V and the first stored `vds`, the current has no logarithm. Its curve there starts with the slope
+  that the stored `gds` at 0 V gives it, and `gm/id` starts from the slope of the logarithm of that `gds` along
+  `vgs`.
 - One shift moves every quantity of every device at once, so errors that cancel in the circuit
   cancel in the estimate.
 
@@ -3377,7 +3380,8 @@ more shifts along the length:
 
 Some reads have no estimate, so a proof that rests on them does not count. One is a read between the two points
 of an axis that has no others. The other is a read between 0 V and the first stored `vds` after it, at the end of
-the range where the relation is closest to zero.
+the range where the relation is closest to zero. That one counts where the step is 30 mV or less and the table
+stores a `gds` at 0 V that agrees with its current. The curves then start from this `gds`.
 
 A shifted table can also leave the relation without a number, for example where a transistor is then outside its
 table. The proof does not count there either, and the result says that the tool found no value for the error.
@@ -3445,7 +3449,7 @@ An error that is left out is never written as zero. `gaps` names each case, with
 | `why` | Meaning |
 |-|-|
 | `two-points` | The `axis` of this `table` has two stored points, and the estimate needs three. The errors leave out that axis for these `devices`. |
-| `first-step` | These `devices` have a drain-source voltage between 0 and the first stored point (`step`). The estimate was not tested there, so the errors leave out `vds` for them. |
+| `first-step` | These `devices` have a drain-source voltage between 0 and the first stored point (`step`), and the table stores no `gds` at 0 V that agrees with its current. The errors leave out `vds` for them. |
 | `no-result` | The sized design gives no result on a table shifted along this `axis`. The errors leave out that axis. |
 | `no-answer` | The point is undetermined or not calculated, so there is no number to estimate the error of. |
 | `no-design` | The sheet has no sized design. |
