@@ -11,7 +11,7 @@ import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
 import { fixOf, lineText, standardProblems, textOf } from './describe';
 import { evaluateLines } from './eval';
-import { wired } from './file/circuits.fixtures';
+import { ota, wired } from './file/circuits.fixtures';
 import { readSheet, type FileSheet } from './file';
 import { follower } from './followers.fixtures';
 import { evaluateSheet, runSheet, withParams } from './index';
@@ -139,6 +139,17 @@ describe.each(FORMATS)('a length between two stored ones, on %s', (_, run) => {
   });
 });
 
+it('a proof stays where the shift takes most of the range of a node away', () => {
+  // The mirror needs so much of 0.65 V that the tail node has little room. On the shifted tables it needs up
+  // to 100 mV more. The gates at 0.9 V miss by 336 mV.
+  const transistors = ota().transistors!.map((t) =>
+    t.name === 'M3' || t.name === 'M4' ? { ...t, L: 7e-7 } : t,
+  );
+  const file = ota({ transistors, imposed: { vdd: 0.65, inp: 0.9, inn: 0.9, vb: 'find' } });
+  const r = evaluateLines(readSheet(file).lines!, kinked, undefined, { rangePoint: 'none' });
+  expect(r.verdict?.verdict).toBe('infeasible');
+});
+
 describe('a corner check', () => {
   it('has the same margin', () => {
     // The hardware of a follower that has an operating point, asked with a lower gate.
@@ -247,12 +258,21 @@ describe('what a proof has to hold with', () => {
     expect(withinTableError(miss, devices, again)).toBeUndefined();
     miss = 0.0499;
     expect(withinTableError(miss, devices, again)?.kind).toBe('table-error');
-    // The same below zero, and where the proof fails on one of the tables.
+    // The same below zero.
     miss = -0.0501;
     expect(withinTableError(miss, devices, again)).toBeUndefined();
-    expect(
-      withinTableError(1, devices, (s) => (s.shift.by === 'upper' ? undefined : again(s))),
-    ).toMatchObject({ kind: 'table-error', miss: 1 });
+  });
+
+  it('says whether the proof fails on a shifted table or has no number there', () => {
+    const devices = [span(nmos, on)];
+    const upper = (moved: 'unproved' | undefined) =>
+      withinTableError(1, devices, ({ shift }) => (shift.by === 'upper' ? moved : 1));
+    expect(upper('unproved')).toEqual({
+      kind: 'table-error',
+      miss: 1,
+      lengths: [{ device: 'M1', axis: 'l', at: 7e-7, points: [5e-7, 1e-6] }],
+    });
+    expect(upper(undefined)).toMatchObject({ miss: 1, gap: { why: 'no-result', axis: 'l' } });
   });
 
   it('proves nothing from a read below the first stored drain-source voltage', () => {
