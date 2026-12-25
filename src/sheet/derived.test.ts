@@ -641,7 +641,9 @@ describe('the texts of a search that stopped short, and of a block in its own li
     const lines = s ? describeItem(s).lines : [];
     expect(lines).toContain('The range node tail can take is from 0\u00a0V to 0.95\u00a0V.');
     expect(lines).toContain('Above 0.523\u00a0V, transistor in is outside its table.');
-    expect(lines).toContain('CM_in is 0.567\u00a0V at the low end and 1.2\u00a0V at 0.523\u00a0V.');
+    expect(lines).toContain(
+      'CM_in is 0.513\u00a0V at the low end and 1.14\u00a0V at 0.523\u00a0V.',
+    );
     expect(lines.some((l) => /full physical range|the high end|engine searched it/.test(l))).toBe(
       false,
     );
@@ -1959,7 +1961,7 @@ describe('a block read in its own list names its transistor as its parent does',
     expect(describeItem(device as Item, ['ref_casc']).lines).toEqual([
       'Transistor ref_casc cannot be sized.',
       'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-      'The sheet asks for a source-body voltage of 0.686\u00a0V.',
+      'The sheet asks for a source-body voltage of 0.585\u00a0V.',
     ]);
     expect(lineTexts(verdictText(block!.verdict!, ['ref_casc']))).toEqual([
       'The verdict is undetermined, because transistor ref_casc cannot be sized.',

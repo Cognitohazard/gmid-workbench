@@ -1216,52 +1216,54 @@ describe('tier4 goldens: Flipped voltage follower', () => {
 describe('tier4 goldens: Fully differential telescopic OTA', () => {
   const doc = sheet('fd-telescopic-ota');
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: the bias reference programmed to I_tail = 40 µA at gm/ID 8, the tail device on its
-  // gate with its drain on the tail node V_s; gm/ID in 12, casc/load 8, all L 0.5 µm; V_out 0.95,
-  // VDD 1.8, and the input common mode CM_dc 0.95 V. The tail node is solved so the pair's gate
-  // sits at CM_dc; the node is the pair's source and its body bias, so
-  //   V_s = (0.95 − vgs(12))/1.2 = (0.95 − 0.567023)/1.2 = 0.319148 V.
+  // Defaults: the bias reference programmed to I_tail = 40 µA at gm/ID 12, the tail device on its
+  // gate with its drain on the tail node V_s; gm/ID in 16 at 1 µm; cascodes 12 and load 8, both at
+  // 0.5 µm like the tail; V_out 0.95, VDD 1.8, and the input common mode CM_dc 0.95 V. The tail node
+  // is solved so the pair's gate sits at CM_dc; the node is the pair's source and its body bias, so
+  //   V_s = (0.95 − vgs(16))/1.2
   // Each side carries half of what the tail delivers:
-  //   tail device  (2.5 + 0.319148)/(2.5 + 0.668042) = 0.889871, so each side carries 17.797 µA
-  // The cascode gates are drawn bias branches, each a stacked replica with 5 µA of its own: the
-  // NMOS one a 2 µm diode at gm/ID 17.5 with a 2 µm device at the cascodes' gm/ID 8 on it, the PMOS
-  // one a 0.5 µm diode at gm/ID 24 hanging from the supply with a device at gm/ID 8 under it. The
-  // nodes under the cascodes are solved under those gates and read from the result:
-  //   V_a  the NMOS cascode at gm/ID 8 hangs under the stack's top: (gate − vgs(8))/1.2
-  //   V_b  the PMOS cascode is the PMOS stack's lower device exactly — the same inversion level,
-  //        length and current density — so its source sits where that device's does, one
-  //        top-diode drop below the supply: 1.8 − vgs(24)
+  //   tail device  (2.5 + V_s)/(2.5 + vgs(12))
+  // The cascode gates are drawn bias branches, each with 5 µA of its own. The NMOS one is a stacked
+  // replica: a 2 µm diode at gm/ID 17.5 with a 2 µm device at the cascodes' gm/ID 12 on it. The PMOS
+  // one is a single 2 µm diode at gm/ID 3.5 under the supply. The nodes under the cascodes are solved
+  // under those gates and read from the result:
+  //   V_a  the NMOS cascode at gm/ID 12 hangs under the stack's top: (gate − vgs(12))/1.2
+  //   V_b  the PMOS cascode at gm/ID 12 sits on the diode's gate, with its body at the supply:
+  //        gate = V_b − vgs(12) − 0.2·(1.8 − V_b), so V_b = (gate + vgs(12) + 0.36)/1.2
   const va = VA_PER_L * 0.5e-6;
   const I_TAIL = 40e-6;
-  const V_S = sourceNodeUnder(0.95, VGS_GMID12_L05);
-  const iSide = (I_TAIL / 2) * ((va + V_S) / (va + VGS_GMID8_L05));
-  const gmIn = 12 * iSide;
+  const L_IN = 1e-6;
+  const V_S = sourceNodeUnder(0.95, vgsAtGmId(16, L_IN));
+  const iSide = (I_TAIL / 2) * ((va + V_S) / (va + VGS_GMID12_L05));
+  const gmIn = 16 * iSide;
   const baseN = vgsAtGmId(17.5, 2e-6);
-  const GATE_N = baseN + vgsAtGmId(8, 2e-6) + BODY_FACTOR * baseN;
-  const V_A_CF = sourceNodeUnder(GATE_N, VGS_GMID8_L05);
-  const V_B_CF = 1.8 - vgsAtGmId(24);
+  const GATE_N = baseN + vgsAtGmId(12, 2e-6) + BODY_FACTOR * baseN;
+  const V_A_CF = sourceNodeUnder(GATE_N, VGS_GMID12_L05);
+  const GATE_P = 1.8 - vgsAtGmId(3.5, 2e-6);
+  const V_B_CF = (GATE_P + VGS_GMID12_L05 + BODY_FACTOR * 1.8) / (1 + BODY_FACTOR);
   const V_A = res.values.V_a;
   const V_B = res.values.V_b;
-  // Every device in a side carries the same current. Each cascode, at gm/ID 8, passes on what the ro
-  // of the device under it leaves: 96.4 % of the input device's current on the NMOS side and 96.6 %
-  // of the load's on the PMOS side.
+  // Every device in a side carries the same current. Each cascode, at gm/ID 12, passes on what the ro
+  // of the device under it leaves.
   const ro = (vds: number): number => 1 / gdsOf(iSide, 0.5e-6, vds);
-  const kA = cascodeShare(ro(0.95 - V_A), 8 * iSide, ro(V_A - V_S));
-  const kB = cascodeShare(ro(V_B - 0.95), 8 * iSide, ro(1.8 - V_B));
+  const roIn = 1 / gdsOf(iSide, L_IN, V_A - V_S);
+  const kA = cascodeShare(ro(0.95 - V_A), 12 * iSide, roIn);
+  const kB = cascodeShare(ro(V_B - 0.95), 12 * iSide, ro(1.8 - V_B));
 
   it('the cascode gates are drawn bias branches, and the nodes under them follow the branches', () => {
     expect(relErr(res.values.cbn__V_c, GATE_N)).toBeLessThan(1e-3);
     expect(relErr(V_A, V_A_CF)).toBeLessThan(2e-3);
     expect(relErr(V_B, V_B_CF)).toBeLessThan(1e-3);
     expect(V_A + res.values.cascn__vgs).toBeCloseTo(res.values.cbn__V_c, 6);
-    expect(V_B - res.values.cascp__vgs).toBeCloseTo(res.values.cbp__V_c, 6);
+    expect(relErr(res.values.cbp__V_b, GATE_P)).toBeLessThan(1e-3);
+    expect(V_B - res.values.cascp__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
     // Nothing holds either gate; the loads' gate is the common-mode loop's, which the sheet does
     // not draw, so it alone stays a port.
     expect(res.holdValues).toBeUndefined();
     expect(doc.ports).toEqual(['vbp']);
     for (const wire of ['vcn', 'vcp']) expect([wire, wire in doc.levels!]).toEqual([wire, false]);
     expect(
-      res.blocks!.find((b) => b.name === 'cbp')!.checks.find((c) => c.id === 'stack-fits')!.status,
+      res.blocks!.find((b) => b.name === 'cbn')!.checks.find((c) => c.id === 'stack-fits')!.status,
     ).toBe('pass');
   });
 
@@ -1299,9 +1301,9 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
 
   it('the cascoded gain matches k_a·gm_in·(Rdown ∥ Rup) from the branch closed forms', () => {
     // The current cancels out of the gain. Each branch is the cascode's ro times 1 + (gm + gmb)·ro of the device under it, plus that ro, with the
-    // cascodes at gm/ID 8 and gmb = 0.2·gm.
-    const rDown = cascodeRout(ro(0.95 - V_A), 8 * iSide, ro(V_A - V_S));
-    const rUp = cascodeRout(ro(V_B - 0.95), 8 * iSide, ro(1.8 - V_B));
+    // cascodes at gm/ID 12 and gmb = 0.2·gm.
+    const rDown = cascodeRout(ro(0.95 - V_A), 12 * iSide, roIn);
+    const rUp = cascodeRout(ro(V_B - 0.95), 12 * iSide, ro(1.8 - V_B));
     expect(relErr(res.values.Rdown, rDown)).toBeLessThan(1e-2);
     expect(relErr(res.values.Rup, rUp)).toBeLessThan(1e-2);
     expect(relErr(res.values.k_a, kA)).toBeLessThan(1e-3);
@@ -1336,7 +1338,7 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
   });
 
   it('the supply-current line item is what the tail delivers plus the CMFB budget', () => {
-    // 35.595 µA + 10 µA. The reference branch is shared bias and is not counted.
+    // 37.357 µA + 10 µA. The reference branch is shared bias and is not counted.
     expect(relErr(res.values.I_q, 2 * iSide + 10e-6)).toBeLessThan(1e-3);
     expect(relErr(res.values.I_q, res.values.tail__id + 10e-6)).toBeLessThan(1e-12);
   });
@@ -1345,9 +1347,9 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     // Each device's thermal density is sqrt(4kTγ·(gm + gmb))/gm, which with the demo's
     // gmb = 0.2·gm is sqrt(4kTγ·1.2/gm). A load's noise current reaches the output through the PMOS
     // cascode at k_b, and the signal through the NMOS one at k_a, so it is referred to the input by
-    // r·gm_load/gm_in with r = k_b/k_a = 1.002. The two sides together give
+    // r·gm_load/gm_in with r = k_b/k_a = 0.990. The two sides together give
     // 2·4kTγ·1.2/gm_in·(1 + r²·gm_load/gm_in). The load runs at gm/ID 8 on the side's current
-    // against the pair's 12, so the loads raise the pair's own density by sqrt(1 + 2/3) = 1.29.
+    // against the pair's 16, so the loads raise the pair's own density by about sqrt(1 + 1/2) = 1.22.
     const r = kB / kA;
     const gmLoad = 8 * iSide;
     const vn = Math.sqrt(2 * (vnthM(gmIn) ** 2 + (vnthM(gmLoad) * r * (gmLoad / gmIn)) ** 2));
@@ -1363,14 +1365,15 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     // The load term follows the load: at a lower gm/ID its gm, and its share, both fall.
     const quiet = runSheet(withParams(doc, { gm_id_load: 4 }), table, undefined, REFS);
     expect(
-      relErr(quiet.values.vn_in, Math.SQRT2 * vnthM(gmIn) * Math.sqrt(1 + (r ** 2 * 4) / 12)),
+      relErr(quiet.values.vn_in, Math.SQRT2 * vnthM(gmIn) * Math.sqrt(1 + (r ** 2 * 4) / 16)),
     ).toBeLessThan(1e-3);
   });
 
   it('differential swing is twice the range left after four cascode vdsat drops', () => {
-    const v12 = vdsatDemo(VGS_GMID12_L05, 0.5e-6); // input pair, gm/ID 12
-    const v8 = vdsatDemo(VGS_GMID8_L05, 0.5e-6); // cascodes + load, gm/ID 8
-    const swing = 2 * (1.8 - v12 - 3 * v8 - 0.3);
+    const v16 = vdsatDemo(vgsAtGmId(16, L_IN), L_IN); // input pair, gm/ID 16 at 1 µm
+    const v12 = vdsatDemo(VGS_GMID12_L05, 0.5e-6); // cascodes, gm/ID 12
+    const v8 = vdsatDemo(VGS_GMID8_L05, 0.5e-6); // load, gm/ID 8
+    const swing = 2 * (1.8 - v16 - 2 * v12 - v8 - 0.3);
     expect(relErr(res.values.swing_diff, swing)).toBeLessThan(1e-2);
   });
 
@@ -1388,9 +1391,9 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
       expect([name, c.kind, c.status]).toEqual([name, 'physical', 'pass']);
       expect([name, relErr(c.lhsValue!, vds) < 1e-9]).toEqual([name, true]);
     }
-    // A common mode of 0.83 V leaves the tail node (0.83 − 0.567023)/1.2 = 0.219 V, short of the
-    // tail device's 0.293 V saturation voltage.
-    const low = runSheet(withParams(doc, { CM_dc: 0.83 }), table, undefined, REFS);
+    // A common mode of 0.72 V leaves the tail node (0.72 − vgs(16))/1.2 = 0.173 V, short of the
+    // tail device's 0.192 V saturation voltage.
+    const low = runSheet(withParams(doc, { CM_dc: 0.72 }), table, undefined, REFS);
     expect(hardFailsIn(low)).toContain('tail.region');
   });
 });

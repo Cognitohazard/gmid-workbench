@@ -138,10 +138,11 @@ Why these bands:
 
 ### What the last run established
 
-ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every sheet at its
-defaults (no range end, no other corner). All 45 library sheets produced a deck and converged. 451
-of the 453 figures compared are within their band, and 44 sheets have every figure within band. Half
-of the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.4 %.
+ngspice-42; models of sky130A as built by open_pdks `97d0844`, and tables made from the build
+`c6d73a35`; tt corner, 27 °C; every sheet at its defaults (no range end, no other corner). All 45
+library sheets produced a deck and converged. 449 of the 451 figures compared are within their band,
+and 44 sheets have every figure within band. Half of the figures compared as a ratio agree within
+0.01 %, and nine in ten agree within 0.4 %.
 
 The switched-capacitor settling sheet draws its input device and three capacitors. Its feedback
 factor `beta` reads the gate capacitance of that device. A deck of the device alone holds it at the
@@ -179,7 +180,7 @@ writes the circuit those decks were written for.
 | `mirrors-bias/wide-swing-cascode-mirror` | 12/12 | — | — | — |
 | `mirrors-bias/widlar-current-source` | 6/6 | — | — | — |
 | `multistage/class-ab-output-monticelli` | 5/5 | gn, gp | — | — |
-| `multistage/fd-telescopic-ota` | 30/30 | vbp | — | — |
+| `multistage/fd-telescopic-ota` | 28/28 | vbp | — | — |
 | `multistage/fd-two-stage-ota` | 23/23 | vbp | — | — |
 | `multistage/flipped-voltage-follower` | 6/6 | — | — | — |
 | `multistage/rail-to-rail-input-stage` | 11/11 | — | fn1, fn2, fp1, fp2 | — |
@@ -231,12 +232,6 @@ Within band but worth knowing:
   nodes by 1.5 mV, and the second stage's current by 1.8 %. With an ideal common-mode loop on `vbp`
   (`[cmfb]`) those currents and voltages agree to the digits shown, and `vbp` settles within 0.1 mV
   of the sheet's value.
-- **Two levels the sheets solve leave a current source almost no headroom or none, and the
-  simulation agrees with both.** The cascode current mirror's reference stack needs 1.792 V under a
-  1.8 V supply, so 8 mV is left for its reference current source. The fully differential telescopic
-  OTA's PMOS cascode bias puts its gate wire `vcp` at −52 mV, so its current sink would sit below
-  ground (its own `cbp.stack-fits` check fails). An ideal current element goes there; a transistor
-  would not.
 - **The source-degenerated common-source stage's `vn_in`** counts the degeneration
   resistor's noise as `4·k·T·R_s`, where the degenerated differential pair counts it with the factor
   ((gm + gmb)/gm)² that the body effect gives it.

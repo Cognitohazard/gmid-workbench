@@ -203,7 +203,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 5e-9,
       unit: 'V*m',
       role: 'spec',
-      note: 'Pelgrom A_VT of a matched pair (~5\u00a0mV*um); from the PDK',
+      note: 'Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process',
     },
     {
       name: 'abeta',
@@ -211,7 +211,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 1e-8,
       unit: 'm',
       role: 'spec',
-      note: 'Pelgrom A_beta of a matched pair (~1%*um); from the PDK',
+      note: 'Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process',
     },
     { name: 'vstar_floor', label: 'V* floor', value: 0.12, unit: 'V', role: 'spec' },
     {

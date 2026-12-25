@@ -868,12 +868,12 @@ describe('sheet library: the cascode bias lines are drawn', () => {
   };
 
   it('the NMOS cascode bias alone is a diode with a device at the cascode level stacked on it', () => {
-    // Defaults: 5 µA, the bottom diode at gm/ID 16 and the top device at 12, both 0.5 µm. The
+    // Defaults: 5 µA, the bottom diode at gm/ID 16 and the top device at 18, both 0.5 µm. The
     // bottom diode sits at vgs(16) along the diagonal; the top device stands on it, so it needs
-    // vgs(12) plus BODY_FACTOR times that drop; the gate wire is the sum.
+    // vgs(18) plus BODY_FACTOR times that drop; the gate wire is the sum.
     const { doc, res } = alone('nmos-cascode-bias');
     const base = vgsAtGmId(16);
-    const top = vgsAtGmId(12) + BODY_FACTOR * base;
+    const top = vgsAtGmId(18) + BODY_FACTOR * base;
     expect(res.verdict?.verdict).toBe('feasible');
     expect(relErr(res.values.base__vgs, base)).toBeLessThan(1e-3);
     expect(res.sizing!.bias!.vsb).toBe(res.values.base__vgs);
@@ -883,7 +883,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     // One programmed current, carried by both: the top device reads the bottom diode's.
     expect(res.values.base__id).toBe(5e-6);
     expect(res.values.id).toBe(res.values.base__id);
-    expect(relErr(res.values.gm, 12 * 5e-6)).toBeLessThan(1e-9);
+    expect(relErr(res.values.gm, 18 * 5e-6)).toBeLessThan(1e-9);
     expect(res.checks.find((c) => c.id === 'stack-fits')!.status).toBe('pass');
     expect(doc.nodes).toEqual({ d: 'vc', g: 'vc', s: 'm', b: 'gnd' });
     expect(doc.elements).toEqual([
@@ -894,15 +894,15 @@ describe('sheet library: the cascode bias lines are drawn', () => {
   });
 
   it('the PMOS cascode bias alone is its mirror image, hanging from the supply', () => {
-    // Defaults: 5 µA, both devices at gm/ID 18 and 0.5 µm. The gate wire sits the top diode's drop
+    // Defaults: 5 µA, the top diode at gm/ID 18 and the bottom device at 16, both 0.28 µm. The gate wire sits the top diode's drop
     // and the bottom device's gate-source voltage, body effect included, below the supply. The
     // demo table serves both polarities, so the drops are the NMOS closed forms.
     const { doc, res } = alone('pmos-cascode-bias');
-    const base = vgsAtGmId(18);
-    const bottom = base + BODY_FACTOR * base;
+    const base = vgsAtGmId(18, 0.28e-6);
+    const bottom = vgsAtGmId(16, 0.28e-6) + BODY_FACTOR * base;
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.sizing!.bias!.vsb).toBe(Math.abs(res.values.base__vgs));
-    expect(relErr(res.values.V_c, 1.8 - base - bottom)).toBeLessThan(1e-3);
+    expect(relErr(1.8 - res.values.V_c, base + bottom)).toBeLessThan(1e-3);
     expect(res.values.id).toBe(5e-6);
     expect(res.checks.find((c) => c.id === 'stack-fits')!.status).toBe('pass');
     expect(doc.nodes).toEqual({ d: 'vc', g: 'vc', s: 'm', b: 'vdd' });
@@ -974,7 +974,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     'mirrors-bias/wide-swing-cascode-mirror.json': [['cb', 'vb', 'vbias', 'cb__vgs', ['vds_lo']]],
     'multistage/fd-telescopic-ota.json': [
       ['cbn', 'vc', 'vcn', 'cbn__V_c', ['V_a']],
-      ['cbp', 'vc', 'vcp', 'cbp__V_c', ['V_b']],
+      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V_b']],
     ],
     'otas/folded-cascode-ota.json': [
       ['cbn', 'vb', 'vcn', 'cbn__vgs', ['V_c', 'V_c_r']],

@@ -59,11 +59,11 @@ export function sheet(path: string): SheetDoc {
 }
 
 /** The sizes at which the tests work out their numbers for three OTA sheets. The shipped sizes
- *  follow the offset target of each sheet, so they can change while these numbers stay. */
+ *  follow the targets of each sheet on silicon, so they can change while these numbers stay. */
 const HALF_MICRON = {
   'otas/five-transistor-ota.json': { gm_id_in: 12, gm_id_ld: 8, L_in: 0.5e-6, L_ld: 0.5e-6 },
   'otas/differential-pair-tail.json': { gm_id_in: 12, L_in: 0.5e-6 },
-  'otas/telescopic-cascode-ota.json': { gm_id_in: 14, L_in: 0.5e-6 },
+  'otas/telescopic-cascode-ota.json': { gm_id_in: 14, gm_id_casc: 10, L_in: 0.5e-6 },
 } as const;
 
 /** One of those three sheets at its half-micron sizes. */
