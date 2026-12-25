@@ -559,20 +559,16 @@ group('the result of a corner check', () => {
     expect(res.designPoint).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
   });
 
-  it('gives each block of a corner check the sized design’s verdict, and the design run the design’s', () => {
+  it('gives each block the word of its point, where it is sized and where it is checked', () => {
     const doc = withoutRange(stage());
     const base = evaluateSheet(doc, table, undefined);
     const res = evaluateSheet(cornerCheckDoc(doc, base).doc, table, undefined, {
       cornerCheck: true,
     });
     expect(res.blocks?.length).toBeGreaterThan(0);
-    for (const b of res.blocks ?? []) {
-      expect(b.verdict, b.name).toBeUndefined();
-      expect(b.sizedVerdict?.verdict, b.name).toBe('compliant');
-    }
-    for (const b of base.blocks ?? []) {
-      expect(b.sizedVerdict, b.name).toBeUndefined();
-      expect(b.verdict?.verdict, b.name).toBe('feasible');
-    }
+    for (const run of [res, base])
+      for (const b of run.blocks ?? []) expect(b.verdict?.verdict, b.name).toBe('compliant');
+    // The run that checks the sized design has the word of its point too, and not that of a design.
+    expect([base.verdict?.verdict, res.verdict?.verdict]).toEqual(['feasible', 'compliant']);
   });
 });

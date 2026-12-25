@@ -72,7 +72,8 @@ describe('what stays and what moves in a sized design', () => {
       );
       more.forEach((r, i) => {
         expect(r.values.x).toBeGreaterThan(0);
-        expect([r.verdict?.verdict, plain[i].verdict?.verdict]).toEqual(['feasible', 'feasible']);
+        const passes = i ? 'compliant' : 'feasible';
+        expect([r.verdict?.verdict, plain[i].verdict?.verdict]).toEqual([passes, passes]);
         [r, ...r.rangeEnds!].forEach((at, k) => {
           const was = [plain[i], ...plain[i].rangeEnds!][k];
           expect(at.checks[0].lhsValue).toBeCloseTo(was.checks[0].lhsValue, 5);
@@ -442,7 +443,7 @@ describe('a node that only an ideal source holds', () => {
       checks: [],
     } as unknown as FileSheet);
     expect(tt.values['V(out)']).toBeCloseTo(0.003, 3);
-    expect(ss.verdict?.verdict).toBe('non-compliant');
+    expect(ss.verdict?.verdict).toBe('no-operating-point');
     expect(ss.items!.find((i) => i.kind === 'search')).toMatchObject({
       cause: {
         kind: 'no-solution',

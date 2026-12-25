@@ -257,10 +257,11 @@ export function withCheck(
   res: SheetResult,
   pre: readonly QAWarning[],
   bound: readonly QAWarning[],
+  held = false,
 ): SheetResult {
-  const { items, ...verdicts } = judged(sheet, res, pre);
+  const { items, ...verdicts } = judged(sheet, res, pre, held);
   // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(sheet, items, res.blocks, false, res.simplified?.items);
+  const blocks = blockLists(sheet, items, res.blocks, res.simplified?.items);
   return {
     ...withValidation([...pre, ...bound], res, sheet, items),
     ...verdicts,
@@ -273,7 +274,12 @@ export function withCheck(
  *  leave: what a script reads from runSheet, and what a sample of a sweep reads. */
 type Judged = Pick<SheetResult, 'verdict' | 'designPoint' | 'rangeEnds'> & { items: Item[] };
 
-function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]): Judged {
+function judged(
+  sheet: LinedSheet,
+  res: SheetResult,
+  pre: readonly QAWarning[],
+  held = false,
+): Judged {
   // Each finding is on the entry it names: a finding about one range end on the sheet item of that
   // end's own list, which an end that was not run has too. A finding about the operating axes is
   // about every corner they span.
@@ -313,7 +319,7 @@ function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]):
       sheet,
       'validation',
     );
-    const blocks = blockLists(sheet, list, e.blocks, true);
+    const blocks = blockLists(sheet, list, e.blocks);
     // An end refused on its own entry is not run: it carries nothing its run evaluated, no set
     // values, no checks, no landing and no verdict.
     if (own.length)
@@ -332,7 +338,7 @@ function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]):
   return {
     items,
     ...(rangeEnds ? { rangeEnds } : {}),
-    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items }),
+    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
   };
 }
 

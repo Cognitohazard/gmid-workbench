@@ -163,7 +163,7 @@ import {
   type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
-import { atPoint, sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
+import { sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
@@ -1636,7 +1636,7 @@ function runPrepared(
   const bound = tableWarnings(toRun, primary, resolve);
   const result: SheetResult = {
     ...(prepared.blockers.length
-      ? withCheck(toRun, evaluated, prepared.warnings, bound)
+      ? withCheck(toRun, evaluated, prepared.warnings, bound, held !== undefined)
       : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? [])),
     assumptions: [...prepared.assumptions],
   };
@@ -1782,11 +1782,10 @@ export function blockOver(
     const at = pointsOf([run]);
     return at.map((point, i) => {
       const report = blockIn(i === 0 ? result : result?.rangeEnds?.[i - 1], path);
-      const own = report?.verdict ? atPoint(report.verdict) : report?.sizedVerdict;
       return {
         at: point.at,
         ...(point.sized ? { sized: true } : {}),
-        ...(own ? { verdict: own } : {}),
+        ...(report?.verdict ? { verdict: report.verdict } : {}),
         report,
       };
     });

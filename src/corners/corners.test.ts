@@ -1695,7 +1695,7 @@ describe('runCondition', () => {
         '0.3\u00a0V. The sheet asks for a source-body voltage of 0\u00a0V. Load a table that holds ' +
         'a source-body voltage of 0\u00a0V.',
     );
-    expect(ss.result?.blocks?.[0].sizedVerdict?.verdict).toBe('undetermined');
+    expect(ss.result?.blocks?.[0].verdict?.verdict).toBe('undetermined');
     expect(aggregateConditionRuns(runs).checkedPoints).toEqual(
       checked({ compliant: 1, undetermined: 1 }),
     );

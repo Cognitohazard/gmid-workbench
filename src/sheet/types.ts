@@ -1587,15 +1587,11 @@ export interface SheetBlockReport {
   required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
-  /** The block's verdict where it is designed (the design point of a run that sizes it), read from
-   *  its own items and its own document as the sheet's is (verdictOf). Its items are the run's
-   *  list under the block's path (blockLists). Absent in a corner check of the block, and where
-   *  it was not calculated: its own sheet item is withheld. */
-  verdict?: Verdict;
-  /** The sized design's verdict of the block in a corner check (a range end, a run that
-   *  holds the design), formed as a range end's is (sizedVerdictOf). Exactly one of `verdict` and
-   *  `sizedVerdict` is present on a block that was calculated. */
-  sizedVerdict?: Verdict<SizedVerdict>;
+  /** The verdict of the block at this point, in the words of one point, read from its own items and
+   *  its own document. Its items are the run's list under the block's path (blockLists). Absent where
+   *  the block was not calculated: its own sheet item is withheld. blockOver gives the verdict of the
+   *  block over all points. */
+  verdict?: Verdict<SizedVerdict>;
   /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
    *  simplification: the declaration covering it (`read`; null where none does) and whether the
    *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
@@ -2169,8 +2165,10 @@ export interface SheetResult {
   items?: Item[];
   /** The verdict of the sheet over every point of this run, which are the design point and each range
    *  end (runVerdict): with the points that decide it, the failed items it rests on and the advisory
-   *  requirements that did not decide it. Absent where the engine calculated none of the points. */
-  verdict?: SheetVerdict;
+   *  requirements that did not decide it. A run that sizes the design has the words of a design. One
+   *  that checks a sized design at another condition has those of one point, and the worst of its
+   *  points decides. Absent where the engine calculated none of the points. */
+  verdict?: SheetVerdict | SheetVerdict<SizedVerdict>;
   /** The verdict of the design point alone, from `items`, as each range end has its own
    *  (RangeEndReport.verdict). Absent on a corner check whose list is one sheet item that is not
    *  ok. */
