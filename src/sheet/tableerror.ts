@@ -134,15 +134,20 @@ export interface PointRun extends Pick<RangeEndReport, 'set' | 'items' | 'blocks
   readonly solved?: Readonly<Record<string, number>>;
 }
 
+/** The solved values that a run searched for and did not find, by their paths. */
+const notFoundIn = ({ items = [] }: Pick<SheetResult, 'items'>): string[] =>
+  items.flatMap((i) => (i.kind === 'search' && i.status !== 'ok' ? [checkKey(i)] : []));
+
 /** The result of a held design at one point, and its calculation with the devices on almost the same tables.
  *  The solved values of the run are known, so each calculation starts beside them. */
 function solvedAt(
   design: HeldDesign,
   point: PointRun,
 ): { readonly stored: SheetResult; readonly solve: (tables: Tables) => SheetResult } {
-  const stored = evaluatePartly(design, point.set, undefined, solvedValuesIn(point));
-  const near = solvedValuesIn(stored);
-  return { stored, solve: (tables) => evaluatePartly(design, point.set, tables, near) };
+  const { set } = point;
+  const stored = evaluatePartly(design, set, undefined, solvedValuesIn(point), notFoundIn(point));
+  const [near, notFound] = [solvedValuesIn(stored), notFoundIn(stored)];
+  return { stored, solve: (tables) => evaluatePartly(design, set, tables, near, notFound) };
 }
 
 /**

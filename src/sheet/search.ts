@@ -113,6 +113,7 @@ import { slopesAt, stepped } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
+import { onlyPoint, sizedVoltages } from './sizedvoltages';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
@@ -133,6 +134,9 @@ export interface SolveOptions {
    *  finds the same root and takes a third of the evaluations. No other solution is looked for
    *  (chosenSolution). */
   near?: Readonly<Record<string, number>>;
+  /** The params, keyed as `near`, for which a run of the same design on almost the same tables found no value.
+   *  They are not searched for, because no number of that run can be compared with one that rests on them. */
+  notFound?: readonly string[];
   /** One small-signal property of one device taken `factor` times larger, everything else about
    *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
    *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
@@ -637,7 +641,7 @@ function marginBetween(
       const moved = onShiftedTable(circuit, shift);
       const gates = onlyBehind(moved, run.gates, ids);
       const { ctx: on, steps } = openSolve({ ...run, circuit: moved, gates, isShifted: true });
-      const again = searched.length ? runSteps(on, steps) : evaluate(on);
+      const again = searched.length ? runSteps(on, findFromSizes(on, steps)) : evaluate(on);
       if (searched.some((name) => !rootOf(on, name))) return 'unproved';
       const voltageOf = (w: string): number =>
         w === GROUND ? 0 : (again.values[again.of.order.cell.get(nodeId(w)) as number] ?? NaN);
@@ -837,6 +841,8 @@ function knownBefore(
 
 /** The range that holds the only root of the search of `name` at the design point (knownBefore). */
 function rootOf(ctx: SolveContext, name: string): Range | undefined {
+  const only = ctx.fromSizes.get(name);
+  if (only) return only;
   const rec = ctx.searchedEnds.get(name);
   // One root in a range that the sheet states says nothing about a root outside it.
   if (!rec?.alone || rec.u.range.from !== 'wiring') return undefined;
@@ -1171,7 +1177,8 @@ function outsideOfRegion(
   nest: Unknown | undefined,
   { x, inner, pass }: Landed & { readonly pass: Pass },
 ): string | undefined {
-  const found = new Map([...ctx.searchedEnds.keys()].map((id) => [id, ctx.at[id]]));
+  const before = [...ctx.searchedEnds.keys(), ...ctx.fromSizes.keys()];
+  const found = new Map(before.map((id) => [id, ctx.at[id]]));
   for (const id of ctx.unfound.keys()) found.delete(id);
   found.set(u.id, x);
   if (nest && inner) found.set(nest.id, inner.x);
@@ -1211,6 +1218,9 @@ interface SolveContext extends Standing {
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
    *  that relation is taken from where it is read again (tolOf). */
   readonly slope: Record<string, number>;
+  /** The narrow range of each voltage that follows from known sizes (findFromSizes). It holds the only value
+   *  that the voltage can have. */
+  readonly fromSizes: Map<string, Range>;
   /** The most repetitions a set of the top sheet's own params took to settle (settle); 0 where it
    *  has none. */
   sweeps: number;
@@ -2165,6 +2175,15 @@ function holdsAt(
   return g !== undefined && Math.abs(g) <= tolOf(u, pass, slope, tolRel);
 }
 
+/** The largest part of an unknown's relation: the larger one of its sides or, for a sum that has to be zero,
+ *  the largest of its terms. */
+export function largestIn(pass: Pass, u: Pick<Unknown, 'id'>): number {
+  const { lhs = 0, rhs = 0 } = relationSides(pass, u);
+  const at = pass.of.order.sides.get(u.id);
+  const terms = rhs === 0 && at ? [...at.lhs.cells.values()].map((c) => pass.values[c] ?? 0) : [];
+  return Math.max(...[lhs, rhs, ...terms].map(Math.abs));
+}
+
 /** A param where its search landed: its value and its slope, and those of every param found with it
  *  at each trial, where they landed at the last one. */
 function land(ctx: SolveContext, u: Unknown, { x, slope, inside }: Landed): void {
@@ -2696,7 +2715,7 @@ const SLOPES = new WeakMap<Readonly<Record<string, number>>, readonly number[]>(
 function nearby(ctx: SolveContext): Pass | undefined {
   const { options, settings } = ctx.run;
   const { near, cornerCheck } = options;
-  const all = [...ctx.unknowns.values()];
+  const all = [...ctx.unknowns.values()].filter((u) => !ctx.unfound.has(u.id));
   if (!near || !cornerCheck || !all.length || !all.every((u) => u.id in near)) return undefined;
   const known = all.map((u) => near[u.id]);
   const placed = (values: readonly number[]): Record<string, number> =>
@@ -2845,6 +2864,7 @@ function openSolve(run: Run): OpenSolve {
     pairs: new Map(),
     others: new Map(),
     slope: {},
+    fromSizes: new Map(),
     sweeps: 0,
     searchedEnds: new Map(),
     parts: new Map(),
@@ -2917,6 +2937,45 @@ function openSolve(run: Run): OpenSolve {
 }
 
 /**
+ * Finds the voltages that follow from known sizes, all at once (sizedvoltages.ts), and returns the searches
+ * that are left. It is used where these sizes give exactly one operating point and every relation of these
+ * voltages holds there. The voltages are searched for one after another in all other cases.
+ */
+function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonly SearchStep[] {
+  const { circuit } = ctx.run;
+  const { solveTolRel } = ctx.settings;
+  if (!circuit.tree.isFromFile) return steps;
+  const names = [...namesIn(steps)].filter((name) => !ctx.unfound.has(name));
+  const found = sizedVoltages(circuit, names);
+  let point = onlyPoint(found);
+  if (found?.isAll && !found.points.length) {
+    // An ideal current source can take a node beyond the other sources. The sheet then has numbers, and the
+    // check of the source fails. For a voltage that is searched for, the search says that it lies beyond its range.
+    const beyond = onlyPoint(sizedVoltages(circuit, names, true));
+    const isPermitted = [...(beyond ?? [])].every(([name, { low, high }]) => {
+      const wires = ctx.unknowns.get(name)!.permits;
+      return !wires || (high >= wires[0] && low <= wires[1]);
+    });
+    if (isPermitted) point = beyond;
+  }
+  if (!point) return steps;
+  const values = Object.fromEntries([...point].map(([name, { at }]) => [name, at]));
+  const pass = evaluate(ctx, { ...ctx.at, ...values });
+  const all = [...point.keys()].map((name) => ctx.unknowns.get(name)!);
+  /** The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead. */
+  const tolerance = (u: Unknown): number => solveTolRel * largestIn(pass, u);
+  if (!all.every((u) => Math.abs(relationAt(pass, u) ?? Infinity) <= tolerance(u))) return steps;
+  Object.assign(ctx.at, values);
+  for (const u of all) {
+    const { low, high } = point.get(u.id)!;
+    ctx.fromSizes.set(u.id, [low, high]);
+    ctx.seeded.delete(u.id);
+    ctx.slope[u.id] = tolerance(u) / tolAt(u, values[u.id], solveTolRel);
+  }
+  return steps.filter((step) => [...namesIn([step])].some((name) => !point.has(name)));
+}
+
+/**
  * Finds every solved param of a circuit: every param of a sheet or of a block that carries a
  * `designConstraint` (a `hold` becomes one in a corner check) or a `solveFor`. One whose relation says
  * what it equals is calculated with everything else (see calculate in structure.ts). Each other one
@@ -2943,8 +3002,12 @@ function openSolve(run: Run): OpenSolve {
 export function solveTree(run: Run): Solution {
   const { ctx, steps, levels, start } = openSolve(run);
   const { unknowns } = ctx;
+  for (const id of run.options.notFound ?? []) {
+    const u = unknowns.get(id);
+    if (u) ctx.unfound.set(id, { level: u.path, name: u.p.name });
+  }
 
-  let pass = nearby(ctx) ?? runSteps(ctx, steps);
+  let pass = nearby(ctx) ?? runSteps(ctx, findFromSizes(ctx, steps));
   // Every param that landed is read again: one whose relation reads a value a later search moved is
   // off its tolerance, and is not found. Where a search failed, one that reads a param not found
   // gives no number here, and withholdReaders withholds it.

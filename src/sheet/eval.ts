@@ -138,6 +138,7 @@ import {
   declaresSimplification,
   unknownOf,
   tolAt,
+  largestIn,
   relationSides,
   tolOf,
   type Solution,
@@ -990,8 +991,7 @@ function unmetIn(
     const at = order.sides.get(id);
     const { lhs, rhs } = relationSides(pass, { id });
     if (!at || lhs === undefined || rhs === undefined) return [];
-    const parts = rhs === 0 ? [...at.lhs.cells.values()].map((c) => pass.values[c] ?? 0) : [rhs];
-    const largest = Math.max(...[lhs, ...parts].map(Math.abs));
+    const largest = largestIn(pass, { id });
     const path = id.split(PATH_SEP);
     const name = path.pop() as string;
     const law = lawIn(circuit.tree, id.slice(0, -name.length), name);
