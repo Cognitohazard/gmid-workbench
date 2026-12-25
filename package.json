@@ -19,11 +19,11 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p drawing",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p drawing && tsc -p cli",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build": "node scripts/build-core.mjs",
-    "lint": "eslint src drawing/src web/src web/e2e",
+    "build": "node scripts/build-core.mjs && node scripts/build-draw.mjs",
+    "lint": "eslint src cli drawing/src web/src web/e2e",
     "structure": "node scripts/structure.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

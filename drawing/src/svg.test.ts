@@ -24,9 +24,8 @@ describe('the picture', () => {
   it('is the one in the README', async () => {
     const { parts, ports } =
       CIRCUITS['a bandgap with an amplifier that is not known, and a switch of an unknown type'];
-    const svg = svgOf(drawCircuit(circuitOf(parts, ports)));
-    const onWhite = svg.replace('<svg ', '<svg style="background:#fff;color:#1b1f24" ');
-    await expect(onWhite).toMatchFileSnapshot('../pictures/bandgap.svg');
+    const svg = svgOf(drawCircuit(circuitOf(parts, ports)), { page: true });
+    await expect(svg).toMatchFileSnapshot('../pictures/bandgap.svg');
   });
 
   it('turns a diode so that it points to its cathode', () => {

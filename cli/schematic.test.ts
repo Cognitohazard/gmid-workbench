@@ -1,0 +1,92 @@
+// The schematic of a netlist, and the report beside it.
+
+import { describe, expect, it } from 'vitest';
+import { schematicOf } from './schematic';
+
+const OTA = `.subckt ota inp inn out vdd vss ib
+M1 a inp t vss modn W=2u L=0.2u
+M2 out inn t vss modn W=2u L=0.2u
+M3 a a vdd vdd pch_lvt W=4u L=0.2u
+M4 out a vdd vdd pch_lvt W=4u L=0.2u
+M5 t ib vss vss modn W=2u L=0.4u
+.ends`;
+
+/** Whether the symbol of a part has an arrow, which only a transistor of a known type has. */
+const hasArrow = (svg: string, name: string): boolean =>
+  svg.split(`<g data-part="${name}">`)[1].split('</g>')[0].includes('fill="currentColor"');
+
+describe('the schematic of a netlist', () => {
+  it('has each part, and the report has the types that are open', () => {
+    const { svg, report, problem } = schematicOf(OTA);
+    expect(problem).toBeUndefined();
+    for (const name of ['M1', 'M2', 'M3', 'M4', 'M5'])
+      expect(svg).toContain(`<g data-part="${name}">`);
+    expect(hasArrow(svg!, 'M1')).toBe(false);
+    expect(hasArrow(svg!, 'M3')).toBe(true);
+    expect(report.circuit).toBe('ota');
+    expect(report.untyped).toEqual([
+      { model: 'modn', parts: ['M1', 'M2', 'M5'] },
+      { model: 'pch_lvt', guess: 'p', parts: ['M3', 'M4'] },
+    ]);
+    expect([report.notes, report.unread, report.faults]).toEqual([[], [], []]);
+  });
+
+  it('takes the type of a model from the caller, in any letter case', () => {
+    const { svg, report } = schematicOf(OTA, { types: { MODN: 'n', pch_lvt: 'p' } });
+    expect(hasArrow(svg!, 'M1')).toBe(true);
+    expect(report.untyped).toEqual([]);
+  });
+
+  it('is that of the circuit that the caller names', () => {
+    const text = `${OTA}\n.subckt buffer in out vdd vss ib\nX1 in out out vdd vss ib ota\n.ends`;
+    expect(schematicOf(text).svg).toContain('<g data-part="X1.M1">');
+    expect(schematicOf(text, { circuit: 'ota' }).svg).toContain('<g data-part="M1">');
+  });
+
+  it('is missing where the caller names a circuit or a model that the netlist does not have', () => {
+    const circuit = schematicOf(OTA, { circuit: 'otx' });
+    expect(circuit.svg).toBeUndefined();
+    expect(circuit.problem).toContain('no circuit otx');
+    expect(circuit.report.circuits.map((c) => c.name)).toEqual(['ota']);
+    const model = schematicOf(OTA, { types: { modx: 'n' } });
+    expect(model.svg).toBeUndefined();
+    expect(model.problem).toContain('no transistor of the model modx');
+  });
+
+  it('is missing where nothing can be read, and the report has the reason', () => {
+    const { svg, report, problem } = schematicOf('simulator lang=spectre\nM1 (a b c d) nch w=1u');
+    expect(svg).toBeUndefined();
+    expect(problem).toContain('no part to draw');
+    expect(report.unread[0].reason).toContain('Spectre');
+  });
+
+  it('leaves out a line that cannot be read, and the report has the line', () => {
+    const { svg, report } = schematicOf(OTA.replace('.ends', 'M6 out ib vss\n.ends'));
+    expect(svg).not.toContain('<g data-part="M6">');
+    expect(report.unread).toEqual([
+      { line: 7, text: 'M6 out ib vss', reason: 'M6 needs four nodes and a model.' },
+    ]);
+  });
+
+  it('reads the CDL of a schematic editor', () => {
+    const { report, svg } = schematicOf(`*.BIPOLAR
+*.SCALE METER
+*.GLOBAL vdd!
++        gnd!
+.SUBCKT stage in out
+*.PININFO in:I out:O
+MM0 net1 in gnd! gnd! nch W=4u L=500n M=2 $X=100 $Y=200
+MM1 net1 net1 vdd! vdd! pch W=4u L=500n M=2
+CC0 net1 out 1p $[mimcap] $SUB=gnd!
+RR0 out gnd! 2K $[rnpoly] $W=1u $L=20u
+QQ0 gnd! gnd! out pnp5 M=1 $EA=2.5e-11
+.ENDS
+.SUBCKT top IN OUT<0>
+XI0 IN OUT<0> / stage
+.ENDS`);
+    for (const name of ['MM0', 'MM1', 'CC0', 'RR0', 'QQ0'])
+      expect(svg).toContain(`<g data-part="XI0.${name}">`);
+    expect(report.circuit).toBe('top');
+    expect([report.notes, report.unread, report.faults]).toEqual([[], [], []]);
+  });
+});

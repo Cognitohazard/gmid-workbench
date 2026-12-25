@@ -1,5 +1,5 @@
-// A drawing as SVG text, for a file or a page. It takes the colour of the text around it, so it can stand
-// on a light or a dark ground. Pure; zero DOM.
+// A drawing as SVG text. In a web page it takes the colour of the text around it, so it can stand on a
+// light or a dark ground. As a file of its own it has a white page. Pure; zero DOM.
 
 import type { Drawing } from '.';
 import type { Line } from './route';
@@ -15,6 +15,9 @@ const JUMP = 0.5;
 
 const escaped = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/** The colour of the lines and the names on a white page. */
+const INK = '#1b1f24';
 
 /** The attributes of a filled area, and those of a name and a small text. They stand on each element,
  *  because a style sheet inside an SVG would change the page around it too. */
@@ -101,8 +104,15 @@ function partOf(p: PlacedPart): string {
 /** The heights of one, two and three lines of text at a part. */
 const HEIGHTS = [[0], [-0.7, 0.8], [-1.4, 0, 1.4]] as const;
 
-/** The picture of a drawing. One step of its grid is `step` pixels. */
-export function svgOf(d: Drawing, step = 10): string {
+export interface PictureOptions {
+  /** How many pixels one step of the grid is, 10 where it is not given. */
+  readonly step?: number;
+  /** Whether the drawing stands dark on a white page, as a file that a person opens by itself needs. */
+  readonly page?: boolean;
+}
+
+/** The picture of a drawing. */
+export function svgOf(d: Drawing, { step = 10, page = false }: PictureOptions = {}): string {
   const over = new Map<number, number[]>();
   for (const { x, y } of d.crossings) over.set(y, [...(over.get(y) ?? []), x]);
   const pathOf = ({ x1, y1, x2, y2 }: Line): string => {
@@ -145,10 +155,13 @@ export function svgOf(d: Drawing, step = 10): string {
   // The name of a rail can be longer than a small drawing is wide.
   const ends = d.rails.map(({ node, x1 }) => x1 + longOf(node, roomOf(node)) - d.left);
   const [w, h] = [Math.ceil(Math.max(d.width, ...ends)) + 2, d.height + 4];
+  const [x, y] = [d.left - 1, d.top - 2];
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${d.left - 1} ${d.top - 2} ${w} ${h}" ` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" ` +
     `width="${w * step}" height="${h * step}" font-family="sans-serif" font-weight="400" ` +
-    'fill="none" stroke="currentColor" stroke-width=".15" stroke-linecap="round" stroke-linejoin="round">' +
+    `${page ? `color="${INK}" ` : ''}fill="none" stroke="currentColor" stroke-width=".15" ` +
+    'stroke-linecap="round" stroke-linejoin="round">' +
+    (page ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="none"/>` : '') +
     [...nodes].map(linesOf).join('') +
     d.parts.map(partOf).join('') +
     labels.join('') +

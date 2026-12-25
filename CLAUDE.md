@@ -22,10 +22,10 @@ The repository has three packages:
 
 Core (run from the repository root):
 
-- `npm test` — Vitest, the numeric and golden tests. Run it after each change to `src/` or `drawing/`.
-- `npm run typecheck` — `tsc --noEmit` on the core and on `drawing/`
-- `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it.
-- `npm run lint` — ESLint on `src/`, `drawing/src/`, `web/src/` and `web/e2e/`
+- `npm test` — Vitest, the numeric and golden tests. Run it after each change to `src/`, `drawing/` or `cli/`.
+- `npm run typecheck` — `tsc --noEmit` on the core, on `drawing/` and on `cli/`
+- `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it. It also writes `dist/draw.mjs`, the command that draws a netlist (`scripts/build-draw.mjs`).
+- `npm run lint` — ESLint on `src/`, `cli/`, `drawing/src/`, `web/src/` and `web/e2e/`
 - `npm run format:check` — Prettier check. `npm run format` fixes the format.
 - `npm run structure` — refuses an import from a higher layer, a new circle of imports, and code that nothing uses
 
@@ -59,6 +59,8 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
 `drawing/src/` takes a circuit as a plain list of parts and ports. It gives the places of the parts, the lines of each node, and the dots, ports and names, on one grid. `parts.ts` and `matched.ts` hold rules about circuits that the core reads too: which way current passes a transistor, which node is a supply, which resistors carry no direct current, and which transistors are drawn to match. A change to one of these rules can alter a result of the core.
+
+`cli/` is the command that draws a netlist. `schematic.ts` joins the netlist reader and the drawing and is pure, and `draw.ts` reads the arguments and the files.
 
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
 
