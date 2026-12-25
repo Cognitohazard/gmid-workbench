@@ -25,7 +25,9 @@
 <script lang="ts">
   // The plot of the map of two choices. The clear part has a fill, and each of its edges has the colour
   // of the requirement that sets it, with a label that says what fails beyond it. What is not
-  // calculated yet is hatched. The shapes and the places of the labels come from mapshape.ts.
+  // calculated yet is hatched. The shapes and the places of the labels come from mapshape.ts. Where a
+  // choice is a length, dots or thin lines mark the designs at lengths that the tables store, because
+  // only those rest on simulated data.
   //
   // The plot is SVG, and not a chart behind the ChartAdapter, because uPlot draws curves against one
   // axis and this plot is made of areas and labelled edges. A pointer move draws only the cross and its
@@ -46,13 +48,16 @@
     pathOf,
     plotAxis,
     readOver,
+    storedMarks,
     type EdgeGroup,
+    type PlotAxis,
   } from './mapshape';
   import {
     CLEAR_NAME,
     axisWords,
     cornerText,
     failWords,
+    storedName,
     inSheetOrder,
     type FailWords,
     type MapWords,
@@ -137,6 +142,9 @@
   const shape = $derived(
     across && up ? mapShape(map, across, up, width, height) : { clear: [], edges: [], open: [] },
   );
+  const stored = $derived(across && up ? storedMarks(map, across, up) : undefined);
+  /** The radius of a dot [px]. */
+  const dotSize = $derived(Math.min(Math.max(width / 200, 2), 3));
   const clearPath = $derived(shape.clear.map((a) => pathOf(a, true)).join(''));
   const xAxis = $derived(across && axisWords(map.x, params[0], words, across, 2.25 * type.rem));
   const yAxis = $derived(up && axisWords(map.y, params[1], words, up, 1.5 * type.rem));
@@ -203,12 +211,17 @@
   }
 
   const placed = $derived.by(() => {
-    const boxes: LabelBox[] = spots.map(({ px }) => ({
-      x0: px.x - 8,
-      x1: px.x + 8,
-      y0: px.y - 8,
-      y1: px.y + 8,
-    }));
+    const boxOf = (line: readonly Dot[], pad: number): LabelBox => ({
+      x0: Math.min(...line.map((d) => d.x)) - pad,
+      x1: Math.max(...line.map((d) => d.x)) + pad,
+      y0: Math.min(...line.map((d) => d.y)) - pad,
+      y1: Math.max(...line.map((d) => d.y)) + pad,
+    });
+    const boxes: LabelBox[] = [
+      ...spots.map(({ px }) => boxOf([px], 8)),
+      ...(stored?.dots ?? []).map((d) => boxOf([d], dotSize + 1)),
+      ...(stored?.lines ?? []).map((l) => boxOf(l, 1)),
+    ];
     const crowd = {
       width,
       height,
@@ -277,19 +290,23 @@
 
   /** How near an edge or a mark the pointer has to be [px]. */
   const NEAR = 7;
-  const snap = ({ grid, searched }: ChoiceMap['x'], v: number): number => {
-    const round = grid
-      ? Number((Math.round(v / grid) * grid).toPrecision(12))
-      : Number(v.toPrecision(3));
-    return searched ? Math.min(Math.max(round, searched.lo), searched.hi) : round;
+  /** The value of a choice that the pointer means, and its place: the nearest length of the table, or
+   *  the value there with three digits. */
+  const snap = ({ searched }: ChoiceMap['x'], axis: PlotAxis, px: number) => {
+    if (searched?.lengths) {
+      const away = (l: number): number => Math.abs(axis.at(l) - px);
+      const v = searched.lengths.reduce((a, l) => (away(l) < away(a) ? l : a));
+      return { v, px: axis.at(v) };
+    }
+    const v = Number(axis.value(px).toPrecision(3));
+    return { v: searched ? Math.min(Math.max(v, searched.lo), searched.hi) : v, px };
   };
   function placeAt(px: Dot): Pointed | undefined {
     if (!across || !up) return undefined;
     const mark = spots.find((m) => Math.hypot(m.px.x - px.x, m.px.y - px.y) < NEAR);
-    const [x, y] = mark
-      ? [mark.x, mark.y]
-      : [snap(map.x, across.value(px.x)), snap(map.y, up.value(px.y))];
-    return { kind: 'place', x, y, px };
+    if (mark) return { kind: 'place', x: mark.x, y: mark.y, px: stored ? mark.px : px };
+    const [x, y] = [snap(map.x, across, px.x), snap(map.y, up, px.y)];
+    return { kind: 'place', x: x.v, y: y.v, px: { x: x.px, y: y.px } };
   }
   function under(px: Dot): Pointed | undefined {
     if (spots.some((m) => Math.hypot(m.px.x - px.x, m.px.y - px.y) < NEAR)) return placeAt(px);
@@ -311,16 +328,30 @@
   };
   /** An arrow key moves the place by this part of the plot. */
   const STEP = 1 / 50;
+  /** The place one step from `px` along a side of the plot of `size` pixels: the next length, or a part
+   *  of the plot. */
+  function stepped(
+    { searched }: ChoiceMap['x'],
+    axis: PlotAxis,
+    px: number,
+    way: number,
+    size: number,
+  ): number {
+    if (!way) return px;
+    if (!searched?.lengths) return Math.min(Math.max(px + way * STEP * size, 0), size);
+    const next = searched.lengths.map((l) => axis.at(l)).filter((l) => way * (l - px) > 0.5);
+    return next.length ? next.reduce((a, b) => (way * (b - a) < 0 ? b : a)) : px;
+  }
   function key(e: KeyboardEvent): void {
     if (e.key === 'Escape') return onPoint(undefined);
     const step = STEPS[e.key];
-    if (!step) return;
+    if (!step || !across || !up) return;
     e.preventDefault();
     const from = pointed?.px ?? spots[0]?.px ?? { x: width / 2, y: height / 2 };
     onPoint(
       placeAt({
-        x: Math.min(Math.max(from.x + step.x * STEP * width, 0), width),
-        y: Math.min(Math.max(from.y + step.y * STEP * height, 0), height),
+        x: stepped(map.x, across, from.x, step.x, width),
+        y: stepped(map.y, up, from.y, step.y, height),
       }),
     );
   }
@@ -361,6 +392,9 @@
       {/if}
       {#each xAxis?.ticks ?? [] as t (t.at)}<path class="grid" d="M{t.at},0V{height}" />{/each}
       {#each yAxis?.ticks ?? [] as t (t.at)}<path class="grid" d="M0,{t.at}H{width}" />{/each}
+      {#each stored?.lines ?? [] as l, k (k)}
+        <path data-map-line class="stored" class:coloured={colour} d={pathOf(l)} />
+      {/each}
       {#if colour}
         <path class="halo" d={shape.edges.map((e) => pathOf(e.line)).join('')} />
       {/if}
@@ -370,6 +404,9 @@
         {/each}
       {/each}
       <path class="axis" d="M0,0V{height}H{width}" />
+      {#each stored?.dots ?? [] as d, k (k)}
+        <circle data-map-dot class="dot" cx={d.x} cy={d.y} r={dotSize} />
+      {/each}
       {#each spots.toReversed() as m (m.kind)}
         <g data-map-mark={m.kind} transform="translate({m.px.x} {m.px.y})"
           ><MapMark kind={m.kind} /></g
@@ -407,6 +444,16 @@
         if (!(e.relatedTarget as Element | null)?.closest('[data-map-tip]')) onPoint(undefined);
       }}
     ></button>
+    {#if stored && shape.clear.length}
+      <span class="key" data-map-key
+        ><svg width="8" height="12" aria-hidden="true"
+          >{#if stored.dots.length}<circle class="dot" cx="4" cy="6" r="3" />{:else}<path
+              class="stored"
+              d={map.rowsOf === 'x' ? 'M4,0V12' : 'M0,6H8'}
+            />{/if}</svg
+        >{storedName(stored.dots.length > 0, placed.name !== undefined)}</span
+      >
+    {/if}
     {#if placed.name}
       <span
         class="name"
@@ -448,14 +495,20 @@
     {/if}
   </div>
   {#each xAxis?.ticks ?? [] as t (t.at)}
-    <span class="tick x" data-tick="x" style:left="{LEFT + t.at}px" style:top="{TOP + height + 6}px"
-      >{t.text}</span
-    >
+    {#if t.text}<span
+        class="tick x"
+        data-tick="x"
+        style:left="{LEFT + t.at}px"
+        style:top="{TOP + height + 6}px">{t.text}</span
+      >{/if}
   {/each}
   {#each yAxis?.ticks ?? [] as t (t.at)}
-    <span class="tick y" data-tick="y" style:left="{LEFT - 8}px" style:top="{TOP + t.at}px"
-      >{t.text}</span
-    >
+    {#if t.text}<span
+        class="tick y"
+        data-tick="y"
+        style:left="{LEFT - 8}px"
+        style:top="{TOP + t.at}px">{t.text}</span
+      >{/if}
   {/each}
   <span class="title x" data-axis-title="x">{xAxis?.title}</span>
 </div>
@@ -508,6 +561,20 @@
     stroke: var(--field-edge);
     stroke-width: 1.4;
     stroke-opacity: 0.6;
+  }
+  .dot {
+    fill: var(--ink);
+    stroke: var(--bg);
+    stroke-width: 1;
+  }
+  .stored {
+    stroke: var(--ink);
+    stroke-opacity: 0.45;
+    stroke-width: 1.5;
+  }
+  .stored.coloured {
+    stroke: var(--bg);
+    stroke-opacity: 0.8;
   }
   .grid {
     stroke: var(--ink);
@@ -578,6 +645,18 @@
     font: var(--t-note);
     font-size: calc(0.71875rem * var(--text-scale));
     color: var(--muted);
+  }
+  .key {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 0.375rem);
+    display: flex;
+    gap: var(--s-1);
+    align-items: center;
+    white-space: nowrap;
+  }
+  .key svg {
+    position: static;
   }
   .name {
     font-weight: 650;

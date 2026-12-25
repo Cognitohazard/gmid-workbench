@@ -197,12 +197,6 @@ A diode connection puts the gate of a device on its drain node. The engine reads
 device where `vds` equals `vgs`. The sheet file writes `diode: true` or puts `g` and `d` on one
 node. See [Naming the nodes](sheet-format.md#naming-the-nodes-nodes).
 
-## Drawing grid
-
-The drawing grid is the step that a channel length can be drawn in, for example 5 nm. A
-[found length](#found-length) is a whole number of these steps. The table file writes it as
-`drawing_grid`. See [Metadata](mostab-format.md#metadata-lines).
-
 ## Equation-only sheet
 
 An equation-only sheet is a sheet with no netlist. Its givens alone state the voltages of each
@@ -252,7 +246,7 @@ requirement, a typed voltage or the goal of the design then sets it. The sheet f
 ## Found length
 
 A found length is a channel length that the app searches from the requirements of the sheet, at the end
-that the designer prefers. The screen offers `shortest` and `longest` beside each length, and the sheet
+that the designer prefers. It is always a length that the device table stores. The screen offers `shortest` and `longest` beside each length, and the sheet
 file writes `"prefer": "min"` or `"prefer": "max"` on the parameter. See
 [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer).
 
@@ -503,7 +497,8 @@ The residual of a loop of the netlist is how far its voltage statements miss, in
 
 Room is how far two choices of a design can move at the same time, in any combination, before a
 critical requirement fails. The scripting value is a ratio. A ratio of 1.15 means that each value can go
-up by 15 % and down by 13 %, and the screen writes the smaller one, `±13 %`. See
+up by 15 % and down by 13 %, and the screen writes the smaller one, `±13 %`. A length counts up to the
+last one in the table that passes. See
 [The map of two choices](sheet-format.md#the-map-of-two-choices).
 
 ## Scale

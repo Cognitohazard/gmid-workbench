@@ -9,6 +9,7 @@
     lengthText,
     paramLabelOf,
     WITHHELD_NAME,
+    type FeasibleRange,
     type Limit,
     type LinedSheet,
     type SheetDoc,
@@ -49,7 +50,9 @@
     checks: readonly { readonly id: string; readonly name: string; readonly title: string }[];
     /** The value of a choice in the design on the screen, found or typed. */
     valueOf: (p: SheetVar) => number;
-    limitOf: (l: Limit) => LimitWords;
+    /** A requirement that ends a range, in words. `next` is the length beyond that end, where the choice
+     *  is a length. */
+    limitOf: (l: Limit, next?: number) => LimitWords;
     /** Why a choice gives no change, in the words of the sheet. */
     whyText: (why: string) => string;
     /** Why no range can be calculated now. */
@@ -93,8 +96,9 @@
   });
 </script>
 
-{#snippet limit(side: 'low' | 'high', l: Limit | undefined)}
-  {#if l}<LimitName words={limitOf(l)} {side} />{/if}
+{#snippet limit(side: 'low' | 'high', l: Limit | undefined, range: FeasibleRange | undefined)}
+  {@const next = range?.searched?.lengths && range.ends?.[side === 'low' ? 0 : 1].fails}
+  {#if l}<LimitName words={limitOf(l, next)} {side} />{/if}
 {/snippet}
 
 <div class="choices" data-choices>
@@ -180,7 +184,7 @@
                 /></span
               ></td
             >
-            <td class="low">{@render limit('low', low)}</td>
+            <td class="low">{@render limit('low', low, range)}</td>
             <td class="track"
               ><FeasibleBar
                 spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
@@ -192,7 +196,7 @@
                 onAsk={() => host.find([name])}
               /></td
             >
-            <td class="high">{@render limit('high', high)}</td>
+            <td class="high">{@render limit('high', high, range)}</td>
             <td
               class="m range"
               class:quiet={!range?.ends && range?.none?.why !== 'conflict'}

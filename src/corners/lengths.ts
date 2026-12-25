@@ -42,12 +42,18 @@ export interface LengthBetween extends StoredAround {
   }[];
 }
 
+/** Two numbers are the same length where they are this close, as a part of the length. One length can
+ *  differ in its last digits between two files. */
+export const SAME_LENGTH = 1e-6;
+export const sameLength = (a: number, b: number): boolean => Math.abs(a - b) <= SAME_LENGTH * b;
+
 const lengthsOf = (table: AnyTable) => table.grid.axes.find(({ name }) => name === 'l');
 
 /** Whether `table` is read between two of its lengths at `length`. */
 const isBetween = (table: AnyTable, length: number): boolean => {
   const axis = lengthsOf(table);
-  return axis !== undefined && betweenPoints(axis, length) !== undefined;
+  if (!axis || betweenPoints(axis, length) === undefined) return false;
+  return !axis.values.some((l) => sameLength(length, l));
 };
 
 /** The nearest lengths around `length` that each of `tables` stores. Undefined where no table is read
@@ -58,10 +64,7 @@ export function storedAround(
 ): StoredAround | undefined {
   if (!tables.some((t) => isBetween(t, length))) return undefined;
   const [first, ...others] = [...new Set(tables)].map((t) => [...(lengthsOf(t)?.values ?? [])]);
-  // One length can differ in the last digit between two files.
-  const shared = first.filter((l) =>
-    others.every((ls) => ls.some((x) => Math.abs(x - l) <= 1e-9 * l)),
-  );
+  const shared = first.filter((l) => others.every((ls) => ls.some((x) => sameLength(x, l))));
   const below = shared.filter((l) => l < length).at(-1);
   const above = shared.find((l) => l > length);
   return { ...(below === undefined ? {} : { below }), ...(above === undefined ? {} : { above }) };

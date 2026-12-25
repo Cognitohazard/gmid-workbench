@@ -2371,9 +2371,18 @@ The search is outside the engine (`src/find/`). It types a trial length, and the
 complete design with it. These rules hold:
 
 - **The lengths.** The search tries the lengths that the tables store, one after the other from the
-  preferred end. It stops at the first one that passes. Then it closes in between that length and the
-  last one that failed, until the two are one step of the drawing grid apart. The tables give the
-  grid (`drawing_grid`). Where none does, the step is 5 nm, and the result says so.
+  preferred end. It returns the first one that passes. It never returns a length between two stored ones,
+  because the tables have no data there. Every table that reads the length has to store it, at every
+  selected condition. A length that follows from it, such as `2*L_in`, has to be stored too. Where this
+  leaves out lengths of the range, the result says which transistor is the reason (`range.leftOut`).
+- **A length that is worth a simulation.** A length between the found one and the next stored one could
+  pass too. The result then names it in `between`, apart from the found length. `between.simulate` holds
+  every length to simulate for it, for example 310 nm for the input pair and 620 nm for a tail with the
+  length `2*L_in`. Each requirement that fails at the next length has a margin there and a margin at the
+  found length. A straight line through the two, over the logarithm of the length, says where the
+  requirement could just hold. The strictest one gives the length. It is named only where it is at least
+  5 % away from the found one. Where no stored length passes, `between` can name a length between two of
+  them in the same way.
 - **What passes.** Each critical requirement with one limit must pass at each checked point. The points
   are the design point and the ends of the operating range, at each selected condition. The design is
   sized at the base condition and held at the others. An advisory requirement and an equality (`==`) do
@@ -2386,14 +2395,14 @@ complete design with it. These rules hold:
   for it. It does not go back to an earlier length.
 
 The search steps through the stored lengths because a requirement does not always move one way with
-the length. On a measured table, the gain can pass, fail and pass again. A stretch that passes can
-also lie completely between two stored lengths, and the search can miss it. So the result says that
-the length passes, and that a requirement fails one grid step before it. It never says that the length
-is the shortest or the longest possible.
+the length. On a measured table, the gain can pass, fail and pass again. So the result says that the
+length passes, and that a requirement fails at the next length of the table. It never says that the
+length is the shortest or the longest possible, because nobody simulated the lengths between.
 
-If no length passes, the parameter has no value. Everything that reads it is withheld, and the verdict
-is undetermined. The item of the parameter has the cause `not-determined`. The result of the search
-names the two requirements that conflict, or the one that fails at every length tried.
+If no stored length passes, the parameter has no value. Everything that reads it is withheld, and the
+verdict is undetermined. The item of the parameter has the cause `not-determined`. The result of the
+search names the two requirements that conflict, or the one that fails at every length. Where the tables
+have no length to try, it says which table lacks them, or which lengths lie next to the typed range.
 
 The found length is stored as `found`, and every evaluation reads it: a sweep, the Picker, the
 feasible range of another choice and a parent sheet. None of them runs the search again, so each keeps the length
@@ -2432,7 +2441,8 @@ length also finds this range, and these rules hold:
 - **An end.** The search starts at the present value and goes to both sides. Where a requirement fails,
   it closes in on the value where that requirement just holds. The complete design is then checked at
   that value, at every checked point. When a different requirement fails there, the search goes on from
-  that one. A length ends on the drawing grid, and any other choice to four digits.
+  that one. A length ends at a stored length, and any other choice to four digits. A typed length between
+  two stored ones counts too.
 - **What passes.** A value passes only where the verdict at every checked point is feasible or compliant.
   So every critical requirement counts, also an equality (`==`) and a requirement that this choice does
   not move. A found length leaves those two to the verdict instead.
@@ -2464,8 +2474,8 @@ requirement that fails beyond it, with the checked point where it fails first (`
 ### The map of two choices
 
 The map of two choices says where every critical requirement passes when both choices move and the others
-stay as they are. For example, L of the input pair can go from 370 nm to 2 µm, but at 500 nm the L of the
-load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rules hold:
+stay as they are. For example, L of the input pair can be 1, 1.4 or 2 µm. At 1 µm the load needs an L of
+500 nm or more, and at 1.4 µm an L of 400 nm is enough. `choiceMap` calculates it, and these rules hold:
 
 - **What is checked.** Each design is checked at every condition and at every end of the operating range
   that the call names, as `runConditions` checks them. It passes on the same terms as a value of a
@@ -2475,28 +2485,31 @@ load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rule
   moves the range of the other.
 - **A row.** A row is one value of the first choice, with every stretch of the second one that passes.
   Each end of a stretch is the last value at which the complete design was checked and passes. It names the
-  requirement that fails one step beyond it.
-- **More rows.** Where a stretch does not go on in the next row, rows are added between the two. They stop
-  when they are one step of the drawing grid apart for a length, or 1 % for any other choice. More
-  rows follow on both sides of the smallest gate area.
-- **The row through your design.** The last row goes through the design on the sheet, unless it is on a row
-  already or outside the values of the map. An edge is not calculated between two rows, so this row says on
-  which side of an edge the design is. The other rows do not depend on the typed values of the two
-  choices. More rows follow beside this one only where it has another stretch or the smallest gate area.
+  requirement that fails one step beyond it. With one length on the map, each row is one stored length, on
+  whichever side the length stands. `rowsOf` says which choice the rows are values of.
+- **More rows.** Where a stretch does not go on in the next row, rows are added between the two, until they
+  are 1 % apart. More rows follow on both sides of the smallest gate area. The rows of a length are the
+  stored lengths and no others.
+- **The row through your design.** Without a length on the map, the last row goes through the design on the
+  sheet, unless it is on a row already or outside the values of the map. An edge is not calculated between
+  two rows, so this row says on which side of an edge the design is. The other rows do not depend on the
+  typed values of the two choices. More rows follow beside this one only where it has another stretch or
+  the smallest gate area. With a length on the map, the length that you typed is a row or an end of a
+  stretch like a stored one, so the feasible part takes it in where the design passes.
 - **Designs.** The map names the design on the sheet, the one with the smallest gate area that was found,
-  and the one with the most [room](terms.md#room). The gate area is the sum of W times L over every placed
-  transistor. A design where a transistor has no size has no gate area.
+  and the one with the most [room](terms.md#room). The last two have a stored length. The gate area is the
+  sum of W times L over every placed transistor. A design where a transistor has no size has no gate area.
 
 ```js
 const map = choiceMap(['L_in', 'L_ld'], doc, device, keys, deviceOf, refs, base);
-for (const { x, pieces } of map.rows)
-  for (const { ends: [lo, hi] } of pieces) console.log(x, lo.at, lo.by?.id, hi.at, hi.by?.id);
+for (const { at, pieces } of map.rows)
+  for (const { ends: [lo, hi] } of pieces) console.log(at, lo.at, lo.by?.id, hi.at, hi.by?.id);
 console.log(map.smallest?.x, map.smallest?.y, map.smallest?.area);
 ```
 
-Between two rows, the feasible part is read from the rows and is not calculated. Along a row, the search
-can miss a short stretch, as for the feasible range. An edge therefore never proves that no design exists
-beyond it. `pairs` holds every design that was calculated, with the gate area and the named results of the
+Between two rows, the feasible part is read from the rows and is not calculated. The same holds between two
+stored lengths, so the app marks the designs at the stored ones. Along a row, the search can miss a short
+stretch, as for the feasible range. An edge therefore never proves that no design exists beyond it. `pairs` holds every design that was calculated, with the gate area and the named results of the
 sheet. `onRow` receives the map so far, first with no rows and then after each row.
 
 ### Three ranges

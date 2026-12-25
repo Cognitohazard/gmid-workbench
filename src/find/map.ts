@@ -1,7 +1,10 @@
 // The map of two choices: for each value of the first, the stretches of the second at which every hard
 // requirement passes, and what fails beyond each end of them. The other choices stay as they are. Each
 // row is one search over the second choice (ChoiceSearch), so an edge is a value at which the complete
-// design was checked. Pure; zero DOM.
+// design was checked. Where only the second is a length, the rows are values of the second instead: a
+// length has only the values that the tables store, and the other choice can then have any value along
+// each of them. The length that the sheet has now is one more value, so that the map shows on which side
+// of an edge the design is, but the designs that the map names have stored lengths. Pure; zero DOM.
 
 import {
   groupDevices,
@@ -24,7 +27,15 @@ import {
 } from '../sheet';
 import type { ConditionKey, DeviceTable } from '../types';
 import { gateArea } from './goal';
-import { middle, placeFor, searchedIn, type Place, type SearchedRange, type Steps } from './places';
+import {
+  middle,
+  placeFor,
+  searchedIn,
+  withLength,
+  type Place,
+  type SearchedRange,
+  type Steps,
+} from './places';
 import { Readings, type DesignState, type Values } from './readings';
 import type { Limit, NoValue } from './result';
 import { ClearPart, joined, readsOn, type Span } from './room';
@@ -35,8 +46,6 @@ export interface MapAxis {
   readonly name: string;
   /** The values that were searched. Absent where nothing gives the choice a range. */
   readonly searched?: SearchedRange;
-  /** The step that a length can be drawn in, where the choice is one [m]. */
-  readonly grid?: number;
   /** Why the range holds no value. */
   readonly none?: NoValue;
 }
@@ -51,19 +60,18 @@ export interface MapEnd {
   readonly beyond?: number;
 }
 
-/** A stretch of the second choice that passes at one value of the first. */
+/** A stretch of one choice that passes at one value of the other. */
 export interface MapPiece {
   readonly ends: readonly [MapEnd, MapEnd];
   /** Where the stretch does not go on in the row before it or in the row after it: what fails there in
-   *  the middle of the stretch, and the value of the first choice (`beyond`). Known once the map is
-   *  finished. */
+   *  the middle of the stretch, and the value of that row (`beyond`). Known once the map is finished. */
   readonly sides: readonly [MapEnd | undefined, MapEnd | undefined];
 }
 
-/** The second choice at one value of the first: the stretches that pass, the lowest first, or why no
- *  value that was tried passes. */
+/** One choice at one value of the other (ChoiceMap.rowsOf): the stretches that pass, the lowest first,
+ *  or why no value that was tried passes. */
 export interface MapRow {
-  readonly x: number;
+  readonly at: number;
   readonly pieces: readonly MapPiece[];
   readonly none?: NoValue;
 }
@@ -101,14 +109,16 @@ export interface MapResult {
 export interface ChoiceMap {
   readonly x: MapAxis;
   readonly y: MapAxis;
-  /** The rows, the lowest value of the first choice first. */
+  /** The choice that has one value in each row. The stretches of a row are values of the other one. */
+  readonly rowsOf: 'x' | 'y';
+  /** The rows, the lowest value first. */
   readonly rows: readonly MapRow[];
   /** How many more rows are known to be needed. Zero where the map is finished. */
   readonly rowsLeft: number;
   /** Every design that was calculated. */
   readonly pairs: readonly MapPair[];
   /** The named results of the sheet, in the order of MapPair.values, each with its smallest and its
-   *  largest value over the pairs where nothing fails. */
+   *  largest value over the pairs that pass or are open. */
   readonly results: readonly MapResult[];
   /** The smallest and the largest gate area of the same pairs [m²]. */
   readonly area?: Span;
@@ -125,8 +135,8 @@ export interface MapOptions extends Pick<RunOptions, 'settings'> {
   readonly onRow?: (map: ChoiceMap) => void;
 }
 
-/** Two rows this part of their value apart are close enough to say where the first choice ends, unless
- *  it is a length, and to compare their gate areas. */
+/** Two rows this part of their value apart are close enough to say where the clear part ends, and to
+ *  compare their gate areas. */
 const FINE = 0.01;
 /** How much less room is tried where a corner of it fails. */
 const LESS_ROOM = 0.9;
@@ -145,21 +155,39 @@ function placesOf(
 
 const axisOf = (name: string, place: Place | NoValue | undefined): MapAxis => ({
   name,
-  ...(!place
-    ? {}
-    : 'why' in place
-      ? { none: place }
-      : { searched: searchedIn(place), ...(place.length ? { grid: place.length.grid } : {}) }),
+  ...(!place ? {} : 'why' in place ? { none: place } : { searched: searchedIn(place) }),
 });
 
-/** The clear part of a map, where both choices are above zero, so that a ratio of them has a meaning. */
-function clearPartOf({ x, y, rows }: Pick<ChoiceMap, 'x' | 'y' | 'rows'>): ClearPart | undefined {
-  const [across, up] = [x.searched, y.searched];
-  if (!across || !up || !(across.lo > 0) || !(up.lo > 0)) return undefined;
+/** What the rows of a map say, with where each choice was searched. */
+type MapRows = Pick<ChoiceMap, 'x' | 'y' | 'rowsOf' | 'rows'>;
+
+/** Two values or two axes of a map, the one that has one value in each row first. The same call gives
+ *  back the first choice first. */
+export const inRowOrder = <T>(
+  rowsOf: ChoiceMap['rowsOf'],
+  [x, y]: readonly [T, T],
+): readonly [T, T] => (rowsOf === 'x' ? [x, y] : [y, x]);
+
+/** Whether the map can name a value of a choice: any value, and of a length one that the tables store. */
+const isNamed = ({ lengths }: SearchedRange, v: number): boolean => lengths?.includes(v) ?? true;
+
+/** The stretches of a row, each from the first to the last value that the map can name. */
+const namedSpans = ({ pieces }: MapRow, along: SearchedRange): Span[] =>
+  pieces.map(spanOf).flatMap(([lo, hi]): Span[] => {
+    const own = along.lengths?.filter((l) => l >= lo && l <= hi) ?? [lo, hi];
+    return own.length ? [[own[0], own[own.length - 1]]] : [];
+  });
+
+/** The clear part of a map, where both choices are above zero, so that a ratio of them has a meaning.
+ *  Its first value is the one of the rows. A length counts up to the last stored one that passes. */
+function clearPartOf({ x, y, rowsOf, rows }: MapRows): ClearPart | undefined {
+  const [over, along] = inRowOrder(rowsOf, [x.searched, y.searched]);
+  if (!over || !along || !(over.lo > 0) || !(along.lo > 0)) return undefined;
+  const named = rows.filter((r) => isNamed(over, r.at));
   return new ClearPart(
-    rows.map((r) => ({ x: r.x, pieces: r.pieces.map(spanOf) })),
-    readsOn(across.scale),
-    readsOn(up.scale),
+    named.map((r) => ({ x: r.at, pieces: namedSpans(r, along) })),
+    readsOn(over.scale),
+    readsOn(along.scale),
   );
 }
 
@@ -167,14 +195,12 @@ function clearPartOf({ x, y, rows }: Pick<ChoiceMap, 'x' | 'y' | 'rows'>): Clear
  *  before a requirement fails: 1.14 is 14 % up and down. It is read from the rows of `map`, so it is 1
  *  where the design is not in the clear part. Undefined where a value is not above zero, and outside the
  *  map. */
-export function roomAt(
-  map: Pick<ChoiceMap, 'x' | 'y' | 'rows'>,
-  x: number,
-  y: number,
-): number | undefined {
+export function roomAt(map: MapRows, x: number, y: number): number | undefined {
   const inside = ({ searched }: MapAxis, v: number): boolean =>
     searched !== undefined && v >= searched.lo && v <= searched.hi;
-  return inside(map.x, x) && inside(map.y, y) ? clearPartOf(map)?.around(x, y) : undefined;
+  return inside(map.x, x) && inside(map.y, y)
+    ? clearPartOf(map)?.around(...inRowOrder(map.rowsOf, [x, y]))
+    : undefined;
 }
 
 /** Whether the map can move a param: a choice, or any other param with a range that a sweep walks. */
@@ -187,7 +213,8 @@ const movable = (doc: LinedSheet, name: string): SheetVar | undefined => {
  * The map of the choices `names` of `doc`, the first one across. Each row is one value of the first
  * choice, with every stretch of the second at which each hard requirement passes at every point that
  * runConditions checks. The rows are the values that the feasible range of the first choice tries, and
- * more of them where the clear part begins or ends. Then come the smallest gate area and the design
+ * more of them where the clear part begins or ends. With one length on the map, each row is one length
+ * (ChoiceMap.rowsOf), and the typed length has a row too. Then come the smallest gate area and the design
  * with the most room. A single table stands for a device with one condition. Without `keys`, every
  * condition of the device is checked. Pure; never throws.
  */
@@ -211,23 +238,30 @@ export function choiceMap(
     return {
       x: axisOf(names[0], px),
       y: axisOf(names[1], py),
+      rowsOf: 'x',
       rows: [],
       rowsLeft: 0,
       pairs: [],
       results: [],
     };
-  return new Mapping(probe, [x, y], [px, py], onRow).run();
+  const rowsOf = py.length && !px.length ? 'y' : 'x';
+  return new Mapping(
+    probe,
+    rowsOf,
+    inRowOrder(rowsOf, [x, y]),
+    inRowOrder(rowsOf, [px, py]),
+    onRow,
+  ).run();
 }
 
 /** Two rows next to each other, by their places, that need another one between them. */
 interface Gap {
   readonly lo: number;
   readonly hi: number;
-  /** Halve it down to one step of the drawing grid. */
-  readonly toTheStep: boolean;
 }
 
-/** An end of a stretch of the row with the index `i`, and the gate area there. */
+/** An end of a stretch of the row with the index `i`, and the gate area there. The first of its two
+ *  values is the one of the row. */
 interface RowEnd {
   readonly i: number;
   readonly x: number;
@@ -235,7 +269,8 @@ interface RowEnd {
   readonly area: number;
 }
 
-/** The work of one map. */
+/** The work of one map. Here the first choice, with the values `x`, is the one that has one value in each
+ *  row. What it gives back has the two in the order that the map was asked in. */
 class Mapping {
   /** What the design point of each design that was calculated gives, by its two values. */
   readonly #designs = new Map<string, Pick<MapPair, 'area' | 'values'>>();
@@ -246,17 +281,22 @@ class Mapping {
   /** The rows by their place, each with how many points decided when it was made. */
   readonly #rows = new Map<number, { readonly row: MapRow; readonly decided: number }>();
   #typed: MapDesign | undefined;
-  /** The place of the row through the design that the sheet has. */
-  #through: number | undefined;
+  /** The place of the row through the design that the sheet has, where the rows are no lengths. */
+  readonly #through: number | undefined;
 
   constructor(
     private readonly probe: PointProbe,
+    private readonly rowsOf: ChoiceMap['rowsOf'],
     private readonly params: readonly [SheetVar, SheetVar],
     private readonly places: readonly [Place, Place],
     private readonly onRow: MapOptions['onRow'],
   ) {
-    [this.#xs, this.#ys] = [places[0].steps, places[1].steps];
-    const inTheMiddle = this.#set(middle(this.#xs), middle(this.#ys));
+    // The middle does not follow the typed values, so they don't decide what is asked first.
+    const inTheMiddle = this.#set(middle(places[0].steps), middle(places[1].steps));
+    const typed = params.map((p) => p.value);
+    const onMap = places.every((p, i) => holds(p, typed[i]));
+    [this.#xs, this.#ys] = places.map((p, i) => (onMap ? withLength(p, typed[i]) : p).steps);
+    if (onMap && !places[0].length) this.#through = this.#xs.at(typed[0]);
     this.#readings = new Readings(probe, inTheMiddle, (values, point, { run: { result } }) => {
       if (point !== 0 || !result) return;
       const area = gateArea(probe.doc, result);
@@ -282,13 +322,12 @@ class Mapping {
 
   run(): ChoiceMap {
     const [x, y] = this.params.map((p) => p.value);
-    if (this.places.every((p, i) => holds(p, [x, y][i]))) this.#through = this.#xs.at(x);
     this.onRow?.(this.#map());
     if (Number.isFinite(x) && Number.isFinite(y)) this.#typed = this.#design(x, y);
     // Outwards from the design that the sheet has, so its surroundings come first.
     const { to } = readsOn(this.places[0].scale);
     const { stops, value } = this.#xs;
-    const from = to(Number.isFinite(x) ? x : middle(this.#xs));
+    const from = to(Number.isFinite(x) ? x : middle(this.places[0].steps));
     const apart = (n: number): number => Math.abs(to(value(n)) - from);
     for (const n of [...stops].sort((a, b) => apart(a) - apart(b))) this.#add(n);
     this.#closeGaps();
@@ -348,9 +387,9 @@ class Mapping {
     };
     const row: MapRow =
       'why' in got
-        ? { x, pieces: [], none: got }
+        ? { at: x, pieces: [], none: got }
         : {
-            x,
+            at: x,
             pieces: got.map(([lo, hi]) => ({
               ends: [end(lo, -1), end(hi, 1)],
               sides: [undefined, undefined],
@@ -376,14 +415,13 @@ class Mapping {
 
   /** The end of a stretch with the smallest gate area. */
   #best(rows: readonly { readonly row: MapRow }[]): RowEnd | undefined {
+    const [over, along] = this.places.map(searchedIn);
     return rows
-      .flatMap(({ row: { x, pieces } }, i) =>
-        pieces.flatMap(({ ends }) =>
-          ends.flatMap(({ at: y }) => {
-            const area = this.#designs.get(this.#key(this.#set(x, y)))?.area;
-            return area === undefined ? [] : [{ i, x, y, area }];
-          }),
-        ),
+      .flatMap(({ row }, i) =>
+        (isNamed(over, row.at) ? namedSpans(row, along).flat() : []).flatMap((y): RowEnd[] => {
+          const area = this.#designs.get(this.#key(this.#set(row.at, y)))?.area;
+          return area === undefined ? [] : [{ i, x: row.at, y, area }];
+        }),
       )
       .reduce<RowEnd | undefined>((a, b) => (a && a.area <= b.area ? a : b), undefined);
   }
@@ -396,28 +434,27 @@ class Mapping {
    *  not go on in the other, and then on both sides of the smallest gate area. */
   #gaps(): Gap[] {
     const rows = this.#sorted();
-    const next = (i: number, toTheStep: boolean): Gap[] =>
-      rows[i] && rows[i + 1] ? [{ lo: rows[i].n, hi: rows[i + 1].n, toTheStep }] : [];
-    const toTheStep = this.places[0].length !== undefined;
+    const next = (i: number): Gap[] =>
+      rows[i] && rows[i + 1] ? [{ lo: rows[i].n, hi: rows[i + 1].n }] : [];
     const sides = rows.flatMap((r, i) =>
-      rows[i + 1] && !alike(r.row, rows[i + 1].row) ? next(i, toTheStep) : [],
+      rows[i + 1] && !alike(r.row, rows[i + 1].row) ? next(i) : [],
     );
     const best = this.#best(rows);
     // The wider one first, so that the search closes in on the smallest gate area from both sides.
     const beside = (best ? [best.i - 1, best.i] : [])
-      .flatMap((i) => next(i, false))
+      .flatMap((i) => next(i))
       .sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
     return [...sides, ...beside].filter((g) => this.#between(g) !== undefined);
   }
 
   /** The place in the middle of a gap, or none where its two rows are close enough. */
-  #between({ lo, hi, toTheStep }: Gap): number | undefined {
+  #between({ lo, hi }: Gap): number | undefined {
     const { value, at, ratios, stops } = this.#xs;
     const [a, b] = [value(lo), value(hi)];
     const size = ratios ? a : value(stops[stops.length - 1]) - value(stops[0]);
     // The row through the design can have a place between two whole numbers.
     const [first, last] = [Math.floor(lo) + 1, Math.ceil(hi) - 1];
-    if (last < first || (!toTheStep && b - a <= FINE * size)) return undefined;
+    if (last < first || b - a <= FINE * size) return undefined;
     const { to, from } = readsOn(this.places[0].scale);
     return Math.min(Math.max(Math.round(at(from((to(a) + to(b)) / 2))), first), last);
   }
@@ -448,11 +485,14 @@ class Mapping {
       n,
       this.probe.points.map((_, p) => p),
     );
-    return { ...this.#pair(this.#set(x, y)), ...(by ? { by: search.limit(by, n) } : {}) };
+    // The place of a typed value gives it back with the noise of a calculation, and it was tried so.
+    const tried = this.#set(x, this.#ys.value(n));
+    return { ...this.#pair(tried), ...(by ? { by: search.limit(by, n) } : {}) };
   }
 
   #pair(values: Values): Omit<MapPair, 'state'> {
-    const [x, y] = this.params.map((p) => values[p.name]);
+    const [over, along] = this.params.map((p) => values[p.name]);
+    const [x, y] = inRowOrder(this.rowsOf, [over, along]);
     return { x, y, ...(this.#designs.get(this.#key(values)) ?? { values: [] }) };
   }
 
@@ -460,15 +500,19 @@ class Mapping {
     this.#readings.tried().map(({ values, state }) => ({ ...this.#pair(values), state }));
 
   /** The design with the most room. The rows give it, and its four corners are then asked at every
-   *  point: it has the room at which all of them pass. */
+   *  point: it has the room at which all of them pass. With a length on the map, the rows are enough. They
+   *  hold every stored length, and a corner could lie between two of them. */
   #roomiest(clear: ClearPart): MapDesign | undefined {
-    const most = clear.most();
+    const [xs, ys] = this.places.map((p) => p.length?.stored);
+    const most = clear.most(xs, ys);
     if (!most) return undefined;
     const snap = (steps: Steps, v: number): number => steps.value(Math.round(steps.at(v)));
     const [x, y] = [snap(this.#xs, most.x), snap(this.#ys, most.y)];
     const design = this.#design(x, y);
     if (design.by) return undefined;
-    for (let k = clear.around(x, y); k > 1 + FINE / 10; k = 1 + (k - 1) * LESS_ROOM) {
+    const room = clear.around(x, y);
+    if (xs || ys) return { ...design, room };
+    for (let k = room; k > 1 + FINE / 10; k = 1 + (k - 1) * LESS_ROOM) {
       const pass = [x / k, x * k].every((cx) =>
         [y / k, y * k].every((cy) => !this.#design(cx, cy).by),
       );
@@ -477,9 +521,10 @@ class Mapping {
     return undefined;
   }
 
-  #axes(): Pick<ChoiceMap, 'x' | 'y'> {
-    const [x, y] = this.places.map((p, i) => axisOf(this.params[i].name, p));
-    return { x, y };
+  #axes(): Pick<ChoiceMap, 'x' | 'y' | 'rowsOf'> {
+    const [over, along] = this.places.map((p, i) => axisOf(this.params[i].name, p));
+    const [x, y] = inRowOrder(this.rowsOf, [over, along]);
+    return { x, y, rowsOf: this.rowsOf };
   }
 
   /** The map so far, with what ends each stretch to its sides once it is `finished`. */
@@ -494,7 +539,7 @@ class Mapping {
     });
     const drawn = finished ? rows.map(withSides) : rows;
     const pairs = this.#pairs();
-    const clear = pairs.filter((p) => p.state !== 'fails');
+    const clear = pairs.filter((p) => p.state === 'passes' || p.state === 'open');
     const span = (values: readonly (number | null | undefined)[]): { span?: Span } => {
       const given = values.filter((v) => typeof v === 'number');
       if (!given.length) return {};
@@ -521,9 +566,9 @@ class Mapping {
     if (!next || joined([own], next.pieces.map(spanOf)).length) return undefined;
     const { to, from } = readsOn(this.places[1].scale);
     const n = Math.round(this.#ys.at(from((to(own[0]) + to(own[1])) / 2)));
-    const search = this.#searchAt(next.x);
+    const search = this.#searchAt(next.at);
     const by = search.worst(n);
-    return by && { at: this.#ys.value(n), by: search.limit(by, n), beyond: next.x };
+    return by && { at: this.#ys.value(n), by: search.limit(by, n), beyond: next.at };
   }
 }
 

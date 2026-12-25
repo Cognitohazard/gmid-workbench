@@ -43,12 +43,12 @@ test('a length is found from the requirements, with its reasons, and typed again
 
   await list(sp, 'L_ld').selectOption('min');
   await expect(line(sp, 'L_ld')).toHaveText('offset sets it · was\u00a0700\u00a0nm · ▸ why');
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
   await expect(value(sp, 'L_ld')).not.toBeEditable();
-  // The offset just holds at the end of the range where it is tightest. The input headroom is
+  // The offset holds at the end of the range where it is tightest. The input headroom is
   // advisory here, so it can fail at the found length, and the headline names it.
   await expect(sp.locator('[data-check-sub="offset-spec"] [data-worst-at]')).toHaveText(
-    /^worst \+1\u00a0% at tt, CM_dc\u00a0=\u00a01\.35\u00a0V$/,
+    /^worst \+6\u00a0% at tt, CM_dc\u00a0=\u00a01\.35\u00a0V$/,
   );
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
     /✗ input headroom [\d.]+\u00a0mV \/ 100\u00a0mV at CM_dc\s=\s1\.35\u00a0V, advisory/,
@@ -60,41 +60,47 @@ test('a length is found from the requirements, with its reasons, and typed again
   const why = sp.locator('[data-length-why="L_ld"]');
   await expect(why).toContainText('L of ld · shortest preferred · shared by ldr and ld');
   await expect(why.locator('[data-found-lines]')).toContainText(
-    '465\u00a0nm passes every critical requirement.',
+    '500\u00a0nm passes every critical requirement.',
   );
   await expect(why.locator('[data-found-lines]')).toContainText(
-    'One 5\u00a0nm step shorter, the offset fails at CM_dc = 1.35\u00a0V.',
+    'At 180\u00a0nm, the next length in the table, the offset fails at the design point.',
   );
   await expect(why.locator('[data-allowed-row]')).toContainText([
-    'from 465\u00a0nm',
-    'from 335\u00a0nm',
+    'from 500\u00a0nm',
+    'from 500\u00a0nm',
   ]);
   await expect(why.locator('[data-allowed-row]')).toContainText(['offset', 'gain']);
   await expect(why.locator('[data-tried]')).toHaveText(['✗', '✓', '✓', '✓']);
+  // Nobody calculated the lengths from 180 to 500 nm, so that piece of the bar is hatched.
+  const spans = why.locator('[data-length-bar] [data-span]');
+  await expect(spans).toHaveCount(2);
+  await expect(spans.first()).toHaveAttribute('data-span', 'open');
+  await expect(spans.last()).toHaveAttribute('data-span', 'allowed');
 
   // A range is what the designer accepts. The table's own ends stand in its empty fields.
   const from = why.locator('[data-range-end="min"]');
   await expect(from).toHaveAttribute('placeholder', '180 n');
   await from.fill('600n');
   await from.press('Enter');
-  await expect(line(sp, 'L_ld')).toContainText('your range sets it · was\u00a0465\u00a0nm');
-  await expect(value(sp, 'L_ld')).toHaveValue('600 n');
-  // A range past the table holds no length, so there is no bar of it.
+  await expect(line(sp, 'L_ld')).toContainText('your range sets it · was\u00a0500\u00a0nm');
+  await expect(value(sp, 'L_ld')).toHaveValue('1 µ');
+  // A range without a length of the table names the nearest ones, and there is no bar of it.
   await from.fill('5u');
   await from.press('Enter');
   await expect(value(sp, 'L_ld')).toHaveValue('none');
   await expect(why.locator('[data-found-lines]')).toContainText(
-    'Type a range between 180\u00a0nm and 2\u00a0µm.',
+    'The table has no length of 5\u00a0µm or more.',
   );
+  await expect(why.locator('[data-found-lines]')).toContainText('The nearest one is 2\u00a0µm.');
   await expect(why.locator('[data-length-bar]')).toHaveCount(0);
   await from.fill('');
   await from.press('Enter');
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
 
   // Typed again, the number stays and is the designer's to edit.
   await list(sp, 'L_ld').selectOption('');
   await expect(line(sp, 'L_ld')).toHaveCount(0);
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
   await expect(value(sp, 'L_ld')).toBeEditable();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   expect(errors).toEqual([]);
@@ -106,7 +112,7 @@ test('while a length is searched the numbers carry no verdict, and a stopped sea
   const sp = await ota(page);
   const verdict = sp.locator('[data-feasibility]');
   await list(sp, 'L_ld').selectOption('min');
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
   await expect(verdict).toHaveAttribute('data-verdict', 'feasible');
 
   // A slider that is held starts no search: the design at the last length follows it.
@@ -116,7 +122,7 @@ test('while a length is searched the numbers carry no verdict, and a stopped sea
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await expect(sp.locator('[data-finding]')).toHaveText(
-    'Release the slider to find the shortest L of ld. The numbers below are at 465\u00a0nm, the length before your edit.',
+    'Release the slider to find the shortest L of ld. The numbers below are at 500\u00a0nm, the length before your edit.',
   );
   await expect(verdict).toHaveAttribute('data-verdict', 'not-calculated');
   await expect(sp.locator('[data-compliance]')).toHaveCount(0);
@@ -137,9 +143,9 @@ test('while a length is searched the numbers carry no verdict, and a stopped sea
     stop.click();
   });
   await expect(line(sp, 'L_ld')).toHaveText('out of date · find again');
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
   await expect(sp.locator('[data-out-of-date]')).toHaveText(
-    'The shortest L of ld was not found, because the search stopped. The design is at 465\u00a0nm, the length before your edit.',
+    'The shortest L of ld was not found, because the search stopped. The design is at 500\u00a0nm, the length before your edit.',
   );
   // The verdict is then the one of the design at that length.
   await expect(verdict).not.toHaveAttribute('data-verdict', 'not-calculated');
@@ -154,13 +160,13 @@ test('while a length is searched the numbers carry no verdict, and a stopped sea
 test('a found length is kept with the sheet, and opening it starts no search', async ({ page }) => {
   const sp = await ota(page);
   await list(sp, 'L_ld').selectOption('min');
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
   await expect(line(sp, 'L_ld')).toContainText('offset sets it');
   await page.waitForTimeout(500); // the bench is stored after a pause
 
   await page.reload();
   await loadDemoPair(page);
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
   await expect(line(sp, 'L_ld')).toHaveText('found · ▸ why');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
 
@@ -179,7 +185,7 @@ test('where no length passes, the design is undetermined and the reasons say wha
 
   await expect(value(sp, 'L_ld')).toHaveValue('none');
   await expect(sp.locator('[data-verdict-sentence]')).toHaveText(
-    'Undetermined at tt: offset fails at every tried L of ld.',
+    'Undetermined at tt: offset fails at every L of ld in the table.',
   );
   await expect(line(sp, 'L_ld')).toHaveText('offset fails at every length · ▸ why');
   await expect(sp.locator('[data-check-sub="gain-spec"]')).toContainText(
@@ -205,13 +211,13 @@ test('two lengths are found one after the other, in the order the designer sets'
   await list(sp, 'L_in').selectOption('min');
   await expect(line(sp, 'L_ld')).toHaveText(/^1st · /);
   await expect(line(sp, 'L_in')).toHaveText(/^2nd · .* why$/);
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
 
   // The first is found with the second at the length typed for it.
   await sp.locator('[data-length-toggle="L_ld"]').click();
   const why = sp.locator('[data-length-why="L_ld"]');
   await expect(why.locator('[data-found-lines]')).toContainText(
-    'With L of in at 1\u00a0µm, 465\u00a0nm passes every critical requirement.',
+    'With L of in at 1\u00a0µm, 500\u00a0nm passes every critical requirement.',
   );
   await expect(why.locator('[data-find-start="L_in"]')).toHaveValue('1 µ');
 
@@ -246,7 +252,7 @@ test('two lengths are found one after the other, in the order the designer sets'
     'Not calculated, because no L of ld was found.',
   );
   await type(sp, 'vos_target', '30m');
-  await expect(value(sp, 'L_ld')).toHaveValue('465 n');
+  await expect(value(sp, 'L_ld')).toHaveValue('500 n');
 
   await why.locator('[data-find-place]').selectOption('1');
   await expect(line(sp, 'L_in')).toHaveText(/^1st · .* why$/);
@@ -260,13 +266,13 @@ test('a sweep says at which found length it is', async ({ page }) => {
   await expect(line(sp, 'L_ld')).toContainText('offset sets it');
   const kept = sp.locator('[data-kept-lengths]:visible');
   const stays =
-    'L of ld stays at 465\u00a0nm here, the length found for the design as set. After an edit, it is found again.';
+    'L of ld stays at 500\u00a0nm here, the length found for the design as set. After an edit, it is found again.';
 
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('I_tail');
   await expect(kept).toHaveText(stays, { timeout: 30_000 });
   await expect(sp.locator('[data-sweep-window]')).toContainText(
-    /^With L of ld at 465\u00a0nm, the sheet meets every critical requirement at its design values for /,
+    /^With L of ld at 500\u00a0nm, the sheet meets every critical requirement at its design values for /,
   );
   // A sweep of the length itself keeps no length.
   await sp.locator('.swsel select').selectOption('L_ld');

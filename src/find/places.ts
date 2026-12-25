@@ -1,31 +1,26 @@
 // Where a choice is searched: the two ends of its range, the values between them that are tried, and
 // the scale that every value a search can give lies on. Pure; zero DOM.
 
+import { conditionKeyOf } from '../condition';
 import type { PointProbe } from '../corners';
+import { SAME_LENGTH, sameLength } from '../corners/lengths';
 import type { AnyTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
 import { chainOf } from '../sheet/depends';
-import { setBy } from '../sheet/setters';
+import { lengthsFrom, setBy } from '../sheet/setters';
 import { fingerChoices } from '../sheet/fingers';
 import type { Values } from './readings';
-import type { NoValue } from './result';
-
-/** The step a length can be drawn in where no table gives one [m]. */
-export const DEFAULT_DRAWING_GRID = 5e-9;
+import type { NoValue, TableOf, Unshared } from './result';
 
 /** Where the search looked. */
 export interface FindRange {
-  /** The shortest and the longest length it can return: inside the range the sheet accepts and the
-   *  lengths the tables hold, on the drawing grid. */
-  readonly lo: number;
-  readonly hi: number;
-  /** The lengths it steps through, shortest first: `lo`, the lengths the tables store, and `hi`. */
+  /** The lengths that every table it reads holds, inside the range that the sheet accepts, shortest
+   *  first. A search returns no other length, because a table says nothing of the ones between. */
   readonly stored: readonly number[];
   /** The shortest and the longest length that every table it reads holds. */
   readonly table: readonly [number, number];
-  readonly grid: number;
-  /** No table gives the drawing grid, so it is DEFAULT_DRAWING_GRID. */
-  readonly gridAssumed?: true;
+  /** What keeps out the other lengths of the tables. Absent where every length in the range is tried. */
+  readonly leftOut?: Unshared;
 }
 
 /** The values that a search can give one choice, each with a whole number as its place, so that two
@@ -75,6 +70,29 @@ const digitScale: Scale = {
   },
 };
 
+/** The values of a list, lowest first, each with its index as its place. */
+function listScale(list: readonly number[]): Scale {
+  const last = list.length - 1;
+  // The two values around the place, or the two next to it outside the list.
+  const from = (i: number): number => Math.min(Math.max(i, 0), Math.max(last - 1, 0));
+  const step = (i: number): number => (last ? list[i + 1] - list[i] : list[0]);
+  return {
+    ratios: true,
+    at: (x) => {
+      const near = list.findIndex((v) => sameLength(x, v));
+      if (near >= 0) return near;
+      const i = from(list.findIndex((v) => v > x) - 1);
+      const k = x > list[last] ? from(last) : i;
+      return k + (x - list[k]) / step(k);
+    },
+    value: (n) => {
+      if (Number.isInteger(n) && n >= 0 && n <= last) return list[n];
+      const k = from(Math.floor(n));
+      return clean(list[k] + (n - k) * step(k));
+    },
+  };
+}
+
 /** What gives an end of the range that a choice is searched in: the range that the designer accepts,
  *  what the tables hold, or the range that a sweep of the choice walks (`min` and `max`). */
 export type EndSource = 'range' | 'table' | 'sweep';
@@ -87,6 +105,8 @@ export interface SearchedRange {
   /** How a designer reads the values between the ends: a length, a current and any range of a decade
    *  or more in equal ratios, and gm/ID in equal steps. */
   readonly scale: 'log' | 'linear';
+  /** The only values that it can have, where the choice is a length: the lengths of the tables [m]. */
+  readonly lengths?: readonly number[];
 }
 
 /** The same with the values that are tried. */
@@ -167,13 +187,11 @@ export function placeFor(
   const devices = (quantity: 'L' | 'gm_id') =>
     (setBy(probe.doc, quantity).get(p.name) ?? []).map(chainOf);
 
-  const lengths = devices('L');
-  if (lengths.length) {
-    const length = lengthsOf([...new Set(lengths.flatMap((c) => probe.tables(c)))], p.range);
+  if (devices('L').length) {
+    const length = lengthsOf(probe, p, at);
     if ('why' in length) return length;
-    const scale = evenScale(length.grid, true);
     return {
-      steps: { ...scale, stops: length.stored.map((l) => Math.round(scale.at(l))) },
+      steps: { ...listScale(length.stored), stops: length.stored.map((_, i) => i) },
       ends: inside(length.table, 'table').ends,
       scale: 'log',
       length,
@@ -223,44 +241,145 @@ function gmIdsOf(
   return at?.sizing?.gmIds;
 }
 
-/** The lengths that the search steps through: those every table stores between the ends of what the
- *  sheet accepts, on the drawing grid. */
-function lengthsOf(tables: readonly AnyTable[], accepts: SheetVar['range']): FindRange | NoValue {
-  const axes = tables.map((t) => [...(t.grid.axes.find((a) => a.name === 'l')?.values ?? [])]);
-  if (!axes.length || axes.some((a) => !a.length)) return { why: 'no-length' };
-  const table = [
-    Math.max(...axes.map((a) => a[0])),
-    Math.min(...axes.map((a) => a[a.length - 1])),
-  ] as const;
-  // Where the tables give different grids, the coarsest one is drawn in all of them.
-  const given = tables.flatMap((t) => t.meta.drawingGrid ?? []);
-  const grid = given.length ? Math.max(...given) : DEFAULT_DRAWING_GRID;
-  // A stored length is the product of a decimal number and a power of ten, so a step is reached to
-  // within the rounding noise.
-  const steps = (l: number): number => Number((l / grid).toPrecision(12));
-  const lo = Math.ceil(steps(Math.max(table[0], accepts?.min ?? 0)));
-  const hi = Math.floor(steps(Math.min(table[1], accepts?.max ?? Infinity)));
-  if (!(lo <= hi)) return { why: 'no-length', table };
-  const inside = axes.flat().map((l) => Math.round(steps(l)));
-  const stored = [...new Set([lo, ...inside.filter((n) => n > lo && n < hi), hi])]
-    .sort((a, b) => a - b)
-    .map((n) => Number((n * grid).toPrecision(12)));
-  return {
-    lo: stored[0],
-    hi: stored[stored.length - 1],
-    stored,
-    table,
-    grid,
-    ...(given.length ? {} : { gridAssumed: true as const }),
-  };
+/** The lengths that a table stores, shortest first. */
+const lengthsIn = (t: AnyTable): readonly number[] => [
+  ...(t.grid.axes.find((a) => a.name === 'l')?.values ?? []),
+];
+
+/** What the table of a transistor says of the lengths that a search tries. */
+interface TableRead {
+  readonly table: TableOf;
+  readonly values: AnyTable;
+  readonly lengths: readonly number[];
+  /** The length that its transistor has where the searched one is `l`. Undefined where it follows from a
+   *  calculated value too. */
+  readonly own: (l: number) => number | undefined;
+  /** Whether it stores that length. One that follows from a calculated value is no choice, so it can lie
+   *  between two stored ones. */
+  readonly holds: (l: number) => boolean;
 }
 
-export const searchedIn = ({ steps: { stops, value }, ends, scale }: Place): SearchedRange => ({
+/** The tables of each transistor whose length is the length `p` or follows from it. */
+const readsOf = (probe: PointProbe, p: SheetVar, beside: Values): TableRead[] =>
+  lengthsFrom(probe.doc, p.name).flatMap(({ of, at }) => {
+    const path = chainOf(of).map((m) => m.name);
+    return probe.tables(chainOf(of)).map((values): TableRead => {
+      const lengths = lengthsIn(values);
+      const own = (l: number): number | undefined => at({ ...beside, [p.name]: l });
+      const holds = (l: number): boolean => {
+        const x = own(l);
+        return x === undefined || lengths.some((y) => sameLength(x, y));
+      };
+      return { table: { path, key: conditionKeyOf(values.id) }, values, lengths, own, holds };
+    });
+  });
+
+/** The lengths that a search of the length `p` tries: each one that every table stores, inside what the
+ *  sheet accepts. A length that follows from it, such as `2*L_in`, is stored too. */
+function lengthsOf(probe: PointProbe, p: SheetVar, beside: Values): FindRange | NoValue {
+  const all = readsOf(probe, p, beside);
+  const without = all.find(({ lengths }) => !lengths.length);
+  if (!all.length || without)
+    return { why: 'no-length', ...(without ? { empty: without.table } : {}) };
+  const direct = all.filter(({ own, lengths }) => lengths.every((l) => sameLength(own(l) ?? 0, l)));
+  const candidates = distinctLengths(direct.flatMap(({ lengths }) => lengths));
+  const common = candidates.filter((l) => direct.every(({ holds }) => holds(l)));
+  if (!common.length) return { why: 'no-length', apart: apartIn(direct, candidates) };
+  /** The tables that don't store what follows from some of the lengths. */
+  const followers = (of: readonly number[]): TableOf[] =>
+    all.filter(({ holds }) => !of.every(holds)).map((r) => r.table);
+  const shared = common.filter((l) => all.every(({ holds }) => holds(l)));
+  if (!shared.length) {
+    const alone = all.filter(({ holds }) => !common.some(holds)).map((r) => r.table);
+    return { why: 'no-length', follow: alone.length ? alone : followers(common) };
+  }
+  const table = [shared[0], shared[shared.length - 1]] as const;
+  const { min = 0, max = Infinity } = p.range ?? {};
+  const [first, last] = [min * (1 - SAME_LENGTH), max * (1 + SAME_LENGTH)];
+  const accepted = (of: readonly number[]): number[] => of.filter((l) => l >= first && l <= last);
+  const follow = followers(accepted(common));
+  const left: Unshared = {
+    ...(accepted(candidates).length > accepted(common).length
+      ? { apart: distinctTables(direct).map((r) => r.table) }
+      : {}),
+    ...(follow.length ? { follow } : {}),
+  };
+  const leftOut = left.apart || left.follow ? { leftOut: left } : {};
+  const stored = accepted(shared);
+  if (stored.length) return { stored, table, ...leftOut };
+  const around = [shared.filter((l) => l < first).pop(), shared.find((l) => l > last)];
+  return { why: 'no-length', around: around.flatMap((l) => l ?? []), ...leftOut };
+}
+
+/** Each table once, with the first transistor that reads it. */
+const distinctTables = (reads: readonly TableRead[]): TableRead[] =>
+  reads.filter((r, i) => reads.findIndex(({ values }) => values === r.values) === i);
+
+/** A transistor, by the names of the blocks down to it, with a length. */
+export interface TransistorLength {
+  readonly path: readonly string[];
+  readonly length: number;
+}
+
+/** The lengths to simulate before the length `p` can be `l`: each one that a transistor then has and that
+ *  a table of it does not store. One simulation is enough for all the transistors that read one table, so
+ *  the first one names it. */
+export function toSimulate(
+  probe: PointProbe,
+  p: SheetVar,
+  beside: Values,
+  l: number,
+): TransistorLength[] {
+  const out: TransistorLength[] = [];
+  const named: { readonly values: AnyTable; readonly length: number }[] = [];
+  for (const { table, values, own, holds } of readsOf(probe, p, beside)) {
+    const length = clean(own(l) ?? l);
+    if (holds(l) || named.some((n) => n.values === values && sameLength(n.length, length)))
+      continue;
+    named.push({ values, length });
+    const { path } = table;
+    if (!out.some((o) => o.path.join() === path.join() && sameLength(o.length, length)))
+      out.push({ path, length });
+  }
+  return out;
+}
+
+/** The lengths of a list once each, shortest first. */
+const distinctLengths = (list: readonly number[]): number[] =>
+  [...list]
+    .sort((a, b) => a - b)
+    .map(clean)
+    .filter((l, i, sorted) => i === 0 || !sameLength(sorted[i - 1], l));
+
+/** The tables that have no length in common: two of them where two are enough, and else all. */
+function apartIn(reads: readonly TableRead[], candidates: readonly number[]): TableOf[] {
+  const meet = (some: readonly TableRead[]): boolean =>
+    candidates.some((l) => some.every(({ holds }) => holds(l)));
+  for (const [i, a] of reads.entries())
+    for (const b of reads.slice(i + 1)) if (!meet([a, b])) return [a.table, b.table];
+  return reads.map(({ table }) => table);
+}
+
+export const searchedIn = ({
+  steps: { stops, value },
+  ends,
+  scale,
+  length,
+}: Place): SearchedRange => ({
   lo: value(stops[0]),
   hi: value(stops[stops.length - 1]),
   ends,
   scale,
+  ...(length ? { lengths: length.stored } : {}),
 });
+
+/** The same place, where a length that the sheet has now is one of the values that are tried, although
+ *  the tables do not store it. */
+export const withLength = (place: Place, length: number): Place => {
+  if (!place.length || place.length.stored.some((l) => sameLength(length, l))) return place;
+  const tried = [...place.length.stored, length].sort((a, b) => a - b);
+  return { ...place, steps: { ...listScale(tried), stops: tried.map((_, i) => i) } };
+};
 
 /** The value in the middle of the ones that are tried. */
 export const middle = ({ stops, value }: Steps): number => value(stops[stops.length >> 1]);

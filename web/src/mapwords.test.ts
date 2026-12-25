@@ -22,6 +22,7 @@ import {
   areaText,
   axisWords,
   colourText,
+  estimatedText,
   cornerText,
   comparedText,
   edgeText,
@@ -175,8 +176,34 @@ describe('the whole map', () => {
       r.pieces.flatMap((p) => p.ends.flatMap((e) => (e.by ? [e.by] : []))),
     );
     const said = spokenMap(map, by, choices, words);
-    expect(said).toMatch(/^length \d.* to 1\.5\u00a0µm, gmid [\d.]+ to 20, limited by .*gain/);
+    expect(said).toBe('length 500\u00a0nm to 1\u00a0µm, gmid 8 to 20, limited by gain');
     expect(noneText(map, words)).toBeUndefined();
+    // The rows are the lengths also where the length stands up the plot, and one length is named once.
+    const { x, y } = map;
+    const [row] = map.rows.filter((r) => r.pieces.length);
+    const turned = { ...map, x: y, y: x, rowsOf: 'y', rows: [row] } as const;
+    expect(spokenMap(turned, [], [choices[1], choices[0]], words)).toBe(
+      'gmid 13.34 to 20, length 500\u00a0nm',
+    );
+  });
+
+  it('says that a design between two lengths of the table is estimated', () => {
+    const { searched: y } = mapOf().x;
+    const both = { ...mapOf(), y: { name: 'L_x', searched: y } };
+    expect(estimatedText(both, { x: 1e-6, y: 0.5e-6 })).toBeUndefined();
+    expect(estimatedText(both, { x: 0.46e-6, y: 1e-6 })).toBe(
+      '460\u00a0nm is not in the table, so your design is estimated.',
+    );
+    expect(estimatedText(both, { x: 0.46e-6, y: 1.2e-6 })).toBe(
+      '460\u00a0nm and 1.2\u00a0µm are not in the table, so your design is estimated.',
+    );
+    // Two equal lengths are one length.
+    expect(estimatedText(both, { x: 0.7e-6, y: 0.7e-6 })).toBe(
+      '700\u00a0nm is not in the table, so your design is estimated.',
+    );
+    // A design beside the map has no mark on it.
+    expect(estimatedText(both, { x: 3e-6, y: 1e-6 })).toBeUndefined();
+    expect(estimatedText(mapOf(), { x: 1e-6, y: 12.3 })).toBeUndefined();
   });
 
   it('names the requirement that fails everywhere where no pair passes', () => {
@@ -200,6 +227,11 @@ describe('the whole map', () => {
       ),
     );
     expect(noneText(map, words)).toBe('none found · no range is given for gmid');
+    const range = { min: 0.6e-6, max: 0.9e-6 };
+    const between = mapOf(amp({ params: [target, { ...length, range } as typeof gmid, gmid] }));
+    expect(noneText(between, words)).toBe(
+      'none found · the table has no length in the range of length',
+    );
   });
 });
 
@@ -222,6 +254,27 @@ describe('the axis of a choice', () => {
     expect(title).toBe('length, µm');
     expect(ticks.map((t) => t.text)).toContain('1');
     for (const t of ticks) expect(t.text).toMatch(/^[\d.]+$/);
+  });
+  it('has a line at each length of the table, with a number where there is room', () => {
+    const lengths = [150, 165, 180, 220, 250, 280, 400, 500, 560, 700, 1000, 1400, 2000].map((nm) =>
+      Number((nm * 1e-9).toPrecision(12)),
+    );
+    const range = { ...searched(lengths[0], lengths[12], 'log'), lengths };
+    const wordsAt = (width: number, room: number) =>
+      axisWords(
+        { name: 'L_x', searched: range },
+        doc.params[1],
+        words,
+        plotAxis(range, width),
+        room,
+      );
+    const { title, ticks } = wordsAt(590, 36);
+    expect(title).toBe('length, µm');
+    expect(ticks).toHaveLength(13);
+    const shown = (list: typeof ticks): string => list.flatMap((t) => t.text || []).join(' ');
+    expect(shown(ticks)).toBe('0.15 0.18 0.22 0.28 0.4 0.5 0.7 1 1.4 2');
+    // The two ends stay where little fits.
+    expect(shown(wordsAt(120, 36).ticks)).toBe('0.15 0.4 2');
   });
   it('reads in the unit of the field, with round values there', () => {
     const range = searched(10, 100, 'log');

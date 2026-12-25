@@ -1,11 +1,12 @@
 // The map of two choices as shapes on its plot: the clear part, the edges with the requirement that
 // each one belongs to, and the places of the words. The rows of the map give calculated values, and the
-// shapes between two rows are read from them. The plot is in pixels, with its origin at the top left.
-// No DOM.
+// shapes between two rows are read from them. A map with a length also has marks at the designs with
+// lengths that the tables store. The plot is in pixels, with its origin at the top left. No DOM.
 
 import {
   axisRead,
   curveAt,
+  inRowOrder,
   joined,
   readsOn,
   type ChoiceMap,
@@ -55,8 +56,9 @@ export interface Edge {
   readonly id: string;
   readonly line: Line;
   readonly ends: readonly EdgeEnd[];
-  /** The side of the line where the requirement fails, where no clear part shows it. */
-  readonly fails?: 'above' | 'below';
+  /** The way from the line to where the requirement fails, one pixel long, where no clear part shows
+   *  it. */
+  readonly fails?: Dot;
 }
 
 /** A stretch of a row, or a part of one, with what ends it on each side. */
@@ -69,13 +71,56 @@ interface Post {
 const spanOf = ({ ends: [lo, hi] }: MapPiece): Span => [lo.at, hi.at];
 const spansOf = (row: MapRow): Span[] => row.pieces.map(spanOf);
 
+/** The plot turned so that its rows stand side by side from the left (ChoiceMap.rowsOf). The shapes are
+ *  made there, and `place` brings them back. */
+interface Turned {
+  readonly width: number;
+  readonly height: number;
+  /** The place of a row from the left. */
+  readonly over: (row: number) => number;
+  /** The place of a value of a row. */
+  readonly at: (row: number, v: number) => Dot;
+  /** The same two values as those of the map. */
+  readonly pair: (row: number, v: number) => EdgeEnd['beyond'];
+  readonly place: (turned: Dot) => Dot;
+  /** The way to the higher values along a row, one pixel long on the plot. */
+  readonly higher: Dot;
+}
+
+const turnedBy = (
+  rowsOf: ChoiceMap['rowsOf'],
+  across: PlotAxis,
+  up: PlotAxis,
+  width: number,
+  height: number,
+): Turned =>
+  rowsOf === 'x'
+    ? {
+        width,
+        height,
+        over: across.at,
+        at: (row, v) => ({ x: across.at(row), y: up.at(v) }),
+        pair: (row, v) => ({ x: row, y: v }),
+        place: (d) => d,
+        higher: { x: 0, y: -1 },
+      }
+    : {
+        width: height,
+        height: width,
+        over: (row) => height - up.at(row),
+        at: (row, v) => ({ x: height - up.at(row), y: across.at(v) }),
+        pair: (row, v) => ({ x: v, y: row }),
+        place: ({ x, y }) => ({ x: y, y: height - x }),
+        higher: { x: 1, y: 0 },
+      };
+
 /** The clear part as strips, each a stretch that goes on from one row to the next. Where a stretch goes
  *  on in several, or several in one, each part is a strip of its own between the two rows. */
 function stripsOf(rows: readonly MapRow[]): Post[][] {
   const post = (row: MapRow, k: number, span: Span): Post => {
     const [lo, hi] = row.pieces[k].ends;
     return {
-      x: row.x,
+      x: row.at,
       span,
       by: [span[0] === lo.at ? lo : undefined, span[1] === hi.at ? hi : undefined],
     };
@@ -130,11 +175,13 @@ export function smooth(dots: Line): Line {
 const half = (a: Dot, b: Dot): Dot => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 /** One side of a strip: its line, and the edges on it. The line is smooth while one requirement sets
- *  it, and straight from the last value of one requirement to the first of the next. */
+ *  it, and straight from the last value of one requirement to the first of the next. It is `straight`
+ *  everywhere where its values are the lengths of a list. */
 function sideOf(
   posts: readonly Post[],
   k: 0 | 1,
-  at: (x: number, y: number) => Dot,
+  { at, pair }: Turned,
+  straight: boolean,
 ): { line: Line; edges: Edge[] } {
   const ends = posts.map(({ x, span, by }) => {
     const { by: limit, beyond } = by[k] ?? {};
@@ -143,7 +190,7 @@ function sideOf(
       id: limit && (limit.id ?? ''),
       end:
         limit && beyond !== undefined
-          ? { at: at(x, span[k]), by: limit, beyond: { x, y: beyond } }
+          ? { at: at(x, span[k]), by: limit, beyond: pair(x, beyond) }
           : undefined,
     };
   });
@@ -154,7 +201,8 @@ function sideOf(
     while (j + 1 < ends.length && ends[j + 1].id === ends[i].id) j++;
     const run = ends.slice(i, j + 1);
     const { id } = ends[i];
-    const curve = id === undefined ? run.map((e) => e.dot) : smooth(run.map((e) => e.dot));
+    const dots = run.map((e) => e.dot);
+    const curve = id === undefined || straight ? dots : smooth(dots);
     line.push(...curve);
     if (id !== undefined) {
       // Up to the middle of the way to the next requirement, or to the end of the range.
@@ -191,43 +239,90 @@ const box = (x0: number, y0: number, x1: number, y1: number): Line => [
 ];
 
 export function mapShape(
-  { rows, rowsLeft, y }: Pick<ChoiceMap, 'rows' | 'rowsLeft' | 'y'>,
+  { rows, rowsLeft, rowsOf, x, y }: Omit<ChoiceMap, 'pairs' | 'results'>,
   across: PlotAxis,
   up: PlotAxis,
   width: number,
   height: number,
 ): MapShape {
-  const at = (x: number, v: number): Dot => ({ x: across.at(x), y: up.at(v) });
+  const turned = turnedBy(rowsOf, across, up, width, height);
+  const { at, place, pair } = turned;
+  const [, along] = inRowOrder(rowsOf, [x.searched, y.searched]);
+  const straight = along?.lengths !== undefined;
   const clear: Line[] = [];
   const edges: Edge[] = [];
   for (const strip of stripsOf(rows)) {
-    const [low, high] = [sideOf(strip, 0, at), sideOf(strip, 1, at)];
+    const [low, high] = [sideOf(strip, 0, turned, straight), sideOf(strip, 1, turned, straight)];
     clear.push([...low.line, ...high.line.toReversed()]);
     edges.push(...low.edges, ...high.edges);
   }
   // Where a stretch does not go on in the next row, it ends at its last calculated value.
-  for (const { x, pieces } of rows)
+  for (const { at: row, pieces } of rows)
     for (const { ends, sides } of pieces)
       for (const side of sides)
         if (side?.by && side.beyond !== undefined)
           edges.push({
             id: side.by.id ?? '',
-            line: ends.map((e) => at(x, e.at)),
-            ends: [{ at: at(x, side.at), by: side.by, beyond: { x: side.beyond, y: side.at } }],
+            line: ends.map((e) => at(row, e.at)),
+            ends: [{ at: at(row, side.at), by: side.by, beyond: pair(side.beyond, side.at) }],
           });
-  if (!rows.some((r) => r.pieces.length)) edges.push(...crossing(rows, at));
-  return { clear, edges, open: rowsLeft ? openParts(rows, y, across, width, height) : [] };
+  if (!rows.some((r) => r.pieces.length)) edges.push(...crossing(rows, turned));
+  const placed = (line: Line): Line => line.map(place);
+  return {
+    clear: clear.map(placed),
+    edges: edges.map((e) => ({
+      ...e,
+      line: placed(e.line),
+      ends: e.ends.map((end) => ({ ...end, at: place(end.at) })),
+    })),
+    open: rowsLeft ? openParts(rows, turned).map(placed) : [],
+  };
+}
+
+/** The designs of a map that have only lengths of the tables. */
+export interface StoredMarks {
+  /** With two lengths: the crossings that pass. */
+  readonly dots: readonly Dot[];
+  /** With one length: what passes along each of its values. */
+  readonly lines: readonly Line[];
+}
+
+/** Undefined where no choice of the map is a length. */
+export function storedMarks(
+  { rows, rowsOf, x, y }: Pick<ChoiceMap, 'rows' | 'rowsOf' | 'x' | 'y'>,
+  across: PlotAxis,
+  up: PlotAxis,
+): StoredMarks | undefined {
+  const [over, along] = inRowOrder(rowsOf, [x.searched?.lengths, y.searched?.lengths]);
+  if (!over) return undefined;
+  const at = (row: number, v: number): Dot => {
+    const [a, b] = inRowOrder(rowsOf, [row, v]);
+    return { x: across.at(a), y: up.at(b) };
+  };
+  const stored = rows
+    .filter((r) => over.includes(r.at))
+    .flatMap((r) => spansOf(r).map((span) => ({ row: r.at, span })));
+  return along
+    ? {
+        dots: stored.flatMap(({ row, span: [lo, hi] }) =>
+          along.filter((l) => l >= lo && l <= hi).map((l) => at(row, l)),
+        ),
+        lines: [],
+      }
+    : { dots: [], lines: stored.map(({ row, span }) => span.map((v) => at(row, v))) };
 }
 
 /** Two requirements that leave no value between them, over the rows where they do: the last value that
  *  each one allows. */
-function crossing(rows: readonly MapRow[], at: (x: number, y: number) => Dot): Edge[] {
+function crossing(rows: readonly MapRow[], { at, pair, higher }: Turned): Edge[] {
+  const lower = { x: -higher.x, y: -higher.y };
+
   const out: (Omit<Edge, 'line'> & { last: number; dots: Dot[]; ends: EdgeEnd[] })[] = [];
-  rows.forEach(({ x, none }, i) => {
+  rows.forEach(({ at: x, none }, i) => {
     if (none?.why !== 'conflict') return;
     for (const [by, value, fails] of [
-      [none.near, none.near.from, 'below'],
-      [none.far, none.far.to, 'above'],
+      [none.near, none.near.from, lower],
+      [none.far, none.far.to, higher],
     ] as const) {
       if (value === undefined) continue;
       const id = by.id ?? '';
@@ -235,7 +330,7 @@ function crossing(rows: readonly MapRow[], at: (x: number, y: number) => Dot): E
       if (!run) out.push((run = { id, fails, last: i, dots: [], ends: [] }));
       run.last = i;
       run.dots.push(at(x, value));
-      run.ends.push({ at: at(x, value), by, beyond: { x, y: value } });
+      run.ends.push({ at: at(x, value), by, beyond: pair(x, value) });
     }
   });
   return out.filter((r) => r.dots.length > 1).map((r) => ({ ...r, line: smooth(r.dots) }));
@@ -244,15 +339,9 @@ function crossing(rows: readonly MapRow[], at: (x: number, y: number) => Dot): E
 /** The parts of an unfinished map with no row: before the first one, after the last one, and between two
  *  rows where a stretch of one does not go on in the other, because more rows are calculated there. The
  *  clear part that does go on between them is not left out. */
-function openParts(
-  rows: readonly MapRow[],
-  { searched }: ChoiceMap['y'],
-  across: PlotAxis,
-  width: number,
-  height: number,
-): Line[] {
-  if (!rows.length || !searched) return [box(0, 0, width, height)];
-  const [first, last] = [across.at(rows[0].x), across.at(rows[rows.length - 1].x)];
+function openParts(rows: readonly MapRow[], { over, width, height }: Turned): Line[] {
+  if (!rows.length) return [box(0, 0, width, height)];
+  const [first, last] = [over(rows[0].at), over(rows[rows.length - 1].at)];
   const out: Line[] = [];
   if (first > 0.5) out.push(box(0, 0, first, height));
   if (last < width - 0.5) out.push(box(last, 0, width, height));
@@ -262,7 +351,7 @@ function openParts(
     const goesOn = [a, b].every((own, side) =>
       own.every((_, k) => joins.some((j) => j.pieces[side] === k)),
     );
-    if (!goesOn) out.push(box(across.at(rows[i].x), 0, across.at(row.x), height));
+    if (!goesOn) out.push(box(over(rows[i].at), 0, over(row.at), height));
   });
   return out;
 }
@@ -455,7 +544,7 @@ export function besideEdge(
           });
           const place = from(reach + away);
           const passes = fails
-            ? from(2).y < at.y !== (fails === 'above')
+            ? side * (across.x * fails.x + across.y * fails.y) <= 0
             : inside(crowd.clear, from(2));
           if (passes || past(place, line, crowd.lines)) continue;
           if (free(place, size, crowd, paths, false)) best = { at: place, form, cost };
@@ -496,17 +585,21 @@ export function inClearPart(size: Sizes[number], crowd: Crowd): Dot | undefined 
  * the result of a pair. Undefined where the map holds none.
  */
 export function readOver(
-  { rows, pairs, x, y }: Pick<ChoiceMap, 'rows' | 'pairs' | 'x' | 'y'>,
+  { rows, rowsOf, pairs, x, y }: Pick<ChoiceMap, 'rows' | 'rowsOf' | 'pairs' | 'x' | 'y'>,
   of: (pair: ChoiceMap['pairs'][number]) => number | null | undefined,
 ): (x: number, y: number) => number | undefined {
-  const [across, up] = [x, y].map((a) => readsOn(a.searched?.scale ?? 'linear').to);
+  const [over, along] = inRowOrder(rowsOf, [x, y]).map(
+    (a) => readsOn(a.searched?.scale ?? 'linear').to,
+  );
   const lines = rows.map((row) => ({
-    x: across(row.x),
-    spans: spansOf(row).map(([lo, hi]): Span => [up(lo), up(hi)]),
+    x: over(row.at),
+    spans: spansOf(row).map(([lo, hi]): Span => [along(lo), along(hi)]),
     dots: pairs
       .flatMap((p) => {
-        const v = p.x === row.x && p.state !== 'fails' ? of(p) : undefined;
-        return typeof v === 'number' ? [{ x: up(p.y), y: v }] : [];
+        const passes = p.state === 'passes' || p.state === 'open';
+        const [at, value] = inRowOrder(rowsOf, [p.x, p.y]);
+        const v = at === row.at && passes ? of(p) : undefined;
+        return typeof v === 'number' ? [{ x: along(value), y: v }] : [];
       })
       .sort((a, b) => a.x - b.x),
   }));
@@ -518,7 +611,8 @@ export function readOver(
   };
   const joins = lines.slice(1).map((l, i) => joined(lines[i].spans, l.spans));
   return (px, py) => {
-    const [u, v] = [across(px), up(py)];
+    const [row, value] = inRowOrder(rowsOf, [px, py]);
+    const [u, v] = [over(row), along(value)];
     const k = lines.findIndex((l) => l.x >= u);
     const [b, a] = [lines[Math.max(k, 0)], lines[Math.max(k - 1, 0)]];
     if (!a || !b || k < 0) return undefined;

@@ -2,13 +2,14 @@
 // complete design with the choice typed. Pure; zero DOM.
 
 export * from './result';
-export { DEFAULT_DRAWING_GRID, type EndSource, type FindRange, type SearchedRange } from './places';
+export { type EndSource, type FindRange, type SearchedRange } from './places';
 export * from './inputs';
 export * from './lengths';
 export { feasibleRange, searchedRanges, type FeasibleRange, type RangeEnd } from './range';
 export { worksOver, type WorksOver } from './worksover';
 export {
   choiceMap,
+  inRowOrder,
   roomAt,
   type ChoiceMap,
   type MapAxis,

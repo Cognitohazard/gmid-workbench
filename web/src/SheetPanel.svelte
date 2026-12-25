@@ -24,10 +24,12 @@
     findableLengths,
     finds,
     lengthText,
-    foundLines,
+    claimLines,
+    hintLine,
     noLengthClause,
     ordinal,
     setByText,
+    simulateClause,
     withFindPlace,
     withFindResult,
     withFound,
@@ -1492,6 +1494,13 @@
       : lengths.order.flatMap((n) => lengths.of(n) ?? []).find((l) => l.none !== undefined),
   );
   const unfoundText = $derived(unfound && lineText(noLengthClause(unfound, findWords)));
+  /** Which length is worth a simulation beside one that was found. Where none was found, the line of the
+   *  verdict says it. */
+  const lengthHint = (name: string): string | undefined => {
+    const found = lengths.state === 'found' ? lengths.of(name) : undefined;
+    const line = found?.value === undefined ? undefined : hintLine(found);
+    return line && lineText(line);
+  };
   /** The lengths given to the search, in the order they are found. */
   const givenLengths = $derived(
     lengths.order.flatMap((n) => cfg.params.find((p) => p.name === n && finds(p)) ?? []),
@@ -1568,13 +1577,15 @@
   const reasonLines = $derived.by((): readonly Line[] => {
     if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined') {
       const { none } = unfound;
+      if (file) {
+        const why = claimLines(unfound, findWords);
+        for (const l of why) DETAIL.add(l);
+        const simulate = simulateClause(unfound);
+        const lead = simulate ? `${unfoundText} · ${lineText(simulate)}` : `${unfoundText}.`;
+        return [[{ kind: 'text', text: lead }], ...why];
+      }
       // A sheet without a circuit has all of its reasons at the length itself.
-      const why = file
-        ? foundLines(unfound, findWords)
-        : none.why === 'no-answer'
-          ? (none.by.reason ?? [])
-          : [];
-      if (file) for (const l of why) DETAIL.add(l);
+      const why = none.why === 'no-answer' ? (none.by.reason ?? []) : [];
       return [[{ kind: 'text', text: `${unfoundText}.` }], ...why];
     }
     const { items, rangeEnds } = homeRun?.result ?? {};
@@ -2438,8 +2449,9 @@
   };
   const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
-   *  fails first. A sheet with a circuit shows the number of a target and not its name. */
-  const limitWords = (l: Limit): LimitWords => {
+   *  fails first. A sheet with a circuit shows the number of a target and not its name. `next` is the
+   *  length beyond the limit, where the choice is a length. */
+  const limitWords = (l: Limit, next?: number): LimitWords => {
     const check = l.id === undefined ? undefined : mapWords.checks.get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
@@ -2451,7 +2463,13 @@
           )?.replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
-      title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
+      title: [
+        ...(relation ? [relation] : []),
+        ...(next === undefined
+          ? []
+          : [`${l.id === undefined ? '' : 'fails '}at ${lengthText(next)}`]),
+        lineText(limitPlace(l, findWords)),
+      ].join(' · '),
       open: openLimit(l),
       reason: l.reason?.map(lineText),
     };
@@ -5790,6 +5808,7 @@
           after={openItems ? undefined : belowEquations}
           tools={onKept && keepAndCompare}
           searched={searchedNote}
+          hintOf={lengthHint}
           isWaiting={waiting}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>

@@ -60,17 +60,17 @@ test('a length that is left to the tool is found from the requirements', async (
   const under = row('transistors.2').locator('[data-found]');
   await expect(line).toContainText('Feasible at tt');
 
+  await type('L of M3', '180n');
+  await expect(line).toContainText('Non-compliant at tt');
   await type('L of M3', 'find');
   await expect(under).toHaveText('Av sets it');
-  await expect(length).toHaveValue('385 n');
-  await expect(row('transistors.2').locator('.value.W .number')).toHaveText('197.2 nm');
-  await expect(row('checks.1')).toContainText('+0.3 %');
+  await expect(length).toHaveValue('500 n');
   await expect(line).toContainText('Feasible at tt');
   await expect(line).not.toContainText('open');
 
   // An edit makes the length out of date, and the search runs again.
-  await type('Av', '25');
-  await expect(length).toHaveValue('425 n');
+  await type('Av', '27');
+  await expect(length).toHaveValue('1 µ');
   await expect(under).toHaveText('Av sets it');
   await under.getByRole('button', { name: 'Av' }).click();
   await expect(row('checks.1')).toHaveClass(/sflash/);
@@ -79,17 +79,17 @@ test('a length that is left to the tool is found from the requirements', async (
   const undo = design.locator('[data-file-undo]');
   await undo.click();
   await expect(field('Av')).toHaveValue('24.61');
-  await expect(length).toHaveValue('385 n');
-  await undo.click();
   await expect(length).toHaveValue('500 n');
+  await undo.click();
+  await expect(length).toHaveValue('180 n');
   await expect(under).toHaveCount(0);
 
   // A reload keeps a found length, and starts no search.
   await type('L of M3', 'find');
-  await expect(length).toHaveValue('385 n');
+  await expect(length).toHaveValue('500 n');
   await expect(line).toContainText('Feasible at tt');
   await page.reload();
-  await expect(length).toHaveValue('385 n');
+  await expect(length).toHaveValue('500 n');
   await expect(line).toContainText('Feasible at tt');
   await expect(under).toHaveText('found');
 
@@ -108,16 +108,40 @@ test('a length that is left to the tool is found from the requirements', async (
   );
 });
 
-test('where no length passes, the reason gives what each requirement needs', async ({ page }) => {
+test('where no length passes, the line names one to simulate, or two requirements that conflict', async ({
+  page,
+}) => {
   const sheet = whole({ gain: 17 });
-  const narrow = { id: 'w3', label: 'W3', kind: 'critical', lhs: 'M3.W', op: '<=', rhs: '150n' };
+  const narrow = { id: 'w3', label: 'W3', kind: 'critical', lhs: 'M3.W', op: '<=', rhs: '250n' };
   const { line, row, type } = await open(page, { ...sheet, checks: [...sheet.checks, narrow] });
   await type('L of M3', 'find');
   await expect(row('transistors.2').locator('[data-found]')).toHaveText('Av and W3 conflict');
-  await expect(line).toContainText('no tried L of M3 meets both Av and W3.');
+  // M4 reads the same table as M3, so one of them is enough to name it.
+  await expect(line).toContainText(
+    'no L of M3 in the table meets both Av and W3 · simulate M3 at L = 390 nm to find out',
+  );
   await line.getByText('why').click();
-  await expect(line).toContainText('Av needs');
+  await expect(line).toContainText(
+    'Av fails at 180 nm, and W3 fails at 500 nm, the next length in the table.',
+  );
   await expect(line).toContainText('Change one of these two requirements, or another choice.');
+
+  // With less width no length between the two can pass.
+  await type('W3', '150n');
+  await expect(line).toContainText('no L of M3 in the table meets both Av and W3.');
+  await expect(line).not.toContainText('simulate');
+});
+
+test('a range without a length of the table names the two nearest ones', async ({ page }) => {
+  const params = whole({ gain: 17 }).params.map((p) =>
+    p.name === 'L_M3' ? { ...p, value: 'find', range: { min: 2e-7, max: 4e-7 } } : p,
+  );
+  const { line, row } = await open(page, whole({ params }));
+  await expect(row('transistors.2').locator('[data-found]')).toHaveText('no length in your range');
+  await line.getByText('why').click();
+  await expect(line).toContainText(
+    'The table has no length between 200 and 400 nm. The nearest ones are 180 nm and 500 nm.',
+  );
 });
 
 test('while a length is searched, the numbers have no verdict, and the search can be stopped', async ({
