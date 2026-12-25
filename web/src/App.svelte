@@ -1076,13 +1076,29 @@
       }
     | { kind: 'failed'; name: string; error: string };
 
+  /** Read and parse one file. */
+  async function stage(file: File): Promise<Staged> {
+    const { name } = file;
+    try {
+      if (/\.json$/i.test(name)) return { kind: 'sheet', name, text: await file.text() };
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = importMostab(bytes, { filename: name, dimensions });
+      if (!result.ok)
+        return { kind: 'failed', name, error: result.errors.map((e) => e.message).join(' ') };
+      const { tables, warnings } = result.dataset;
+      return { kind: 'tables', name, tables, warnings };
+    } catch (e) {
+      return { kind: 'failed', name, error: (e as Error).message };
+    }
+  }
+
   /**
    * Import a selection (file picker or drop): a .json is a design sheet for the library
    * (sanitized + persisted by sheetlib); anything else is a mostab CSV device table — a
    * multi-corner export is several files, since one file carries one table.
    *
    * One selection is ONE transaction. Every file is read and parsed first, mutating nothing;
-   * the supersede token is checked once, immediately before a single commit; and a superseded
+   * the supersede token is checked after each file, before a single commit; and a superseded
    * batch is discarded whole. That is what keeps "last selected wins" meaning what it says —
    * committing file by file would let a stale batch leave half a bench behind, with a load
    * order that depends on which read finished first.
@@ -1096,35 +1112,13 @@
     const stored = keepNext;
     const importedAt = Date.now();
     const seq = ++importSeq;
-    // Read in parallel, reassembled in selection order: load order is part of the grouping
-    // contract, and completion order is not an order at all.
-    const staged: Staged[] = await Promise.all(
-      batch.map(async (file): Promise<Staged> => {
-        try {
-          if (/\.json$/i.test(file.name))
-            return { kind: 'sheet', name: file.name, text: await file.text() };
-          const result = importMostab(new Uint8Array(await file.arrayBuffer()), {
-            filename: file.name,
-            dimensions,
-          });
-          return result.ok
-            ? {
-                kind: 'tables',
-                name: file.name,
-                tables: result.dataset.tables,
-                warnings: result.dataset.warnings,
-              }
-            : {
-                kind: 'failed',
-                name: file.name,
-                error: result.errors.map((e) => e.message).join(' '),
-              };
-        } catch (e) {
-          return { kind: 'failed', name: file.name, error: (e as Error).message };
-        }
-      }),
-    );
-    if (seq !== importSeq) return; // superseded: the whole batch is discarded, nothing committed
+    // One file after another, so that memory holds the bytes and the text of one file at a time.
+    // The selection order is the load order, which is part of the grouping contract.
+    const staged: Staged[] = [];
+    for (const file of batch) {
+      staged.push(await stage(file));
+      if (seq !== importSeq) return; // superseded: the whole batch is discarded, nothing committed
+    }
 
     // Sheets go to the library at once; device tables wait on the import screen, where the
     // designer sees each one's device and condition and can change them before anything joins
