@@ -957,9 +957,8 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   const near =
     ctx.run.options.near?.[u.id] ?? (u.range.from === 'wiring' ? undefined : u.p.inDesign);
   if (near !== undefined) {
-    const [lo, hi] = aroundOf(u, near);
-    const first = search(ctx, { ...u, lo, hi }, how);
-    if (first.ok || outOfBudget(first.failure)) return first;
+    const first = searchAround(ctx, u, near, how);
+    if (first?.ok || (first && outOfBudget(first.failure))) return first;
   }
   if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
   if (u.range.author) {
@@ -968,6 +967,19 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
     if (first.ok ? first.x >= wlo && first.x <= whi : outOfBudget(first.failure)) return first;
   }
   return searchPhysical(ctx, u, u.range.range, how);
+}
+
+/** The search of the stretch around a value `x` of almost the same sheet. Nothing where its two ends show
+ *  no root. Another search follows then, so nobody reads the reason, which takes several reports of the
+ *  circuit to write. */
+function searchAround(ctx: SolveContext, u: Unknown, x: number, how: How): Found | undefined {
+  const [lo, hi] = aroundOf(u, x);
+  const s = searcher(ctx, { ...u, lo, hi }, how);
+  const [p, q] = [s.probe(lo), s.probe(hi)];
+  if (!p || !q) return s.exhausted();
+  const gives = [p, q].filter(({ g }) => g !== undefined);
+  const canHold = gives.length === 2 ? q.g === 0 || crosses(p, q) : gives.length === 1;
+  return canHold ? search(ctx, s.u, how, s) : undefined;
 }
 
 /** The stretch around a value `x` of almost the same sheet, inside the range of the search: NEAR for a node
@@ -1511,8 +1523,7 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  * `how.also` are the other members of a set searched together; a message says where they stood,
  * because an answer about this unknown is an answer at those values.
  */
-function search(ctx: SolveContext, u: Unknown, how: How): Found {
-  const s = searcher(ctx, u, how);
+function search(ctx: SolveContext, u: Unknown, how: How, s = searcher(ctx, u, how)): Found {
   const found = searchWith(ctx, s, how);
   if (found.ok || !s.stoppedShort() || outOfBudget(found.failure)) return found;
   return searchWith(ctx, searcher(ctx, u, how, true), how);
@@ -1739,6 +1750,8 @@ function searcher(
   let probes = 0;
   let stopped = false;
   let last: Pass | undefined;
+  /** What was read already, so that a second look at a point takes no calculation. */
+  const probed = new Map<number, Probe>();
   /** A failed search, carrying `at`, the probe that shows why, or else the last calculation. */
   const fail = (cause: Cause, at?: Probe): Found => {
     // Only the budget can stop a search before its first probe; the circuit is calculated once even
@@ -1763,6 +1776,13 @@ function searcher(
     };
   };
   const probe = (x: number): Probe | undefined => {
+    const known = probed.get(x);
+    if (known) return known;
+    const p = probeAt(x);
+    if (p) probed.set(x, p);
+    return p;
+  };
+  const probeAt = (x: number): Probe | undefined => {
     if (ctx.budget.left <= 0) return undefined;
     probes++;
     const at = { ...ctx.at, [u.id]: x };
