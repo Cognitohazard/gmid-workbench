@@ -24,7 +24,7 @@ describe('the order of the columns', () => {
   const small = Object.entries(CIRCUITS)
     .map(([name, { parts, ports }]) => ({
       name,
-      p: prepare(circuitToDraw(circuitOf(parts, ports))),
+      p: prepare(circuitToDraw(circuitOf(parts, ports)), true),
     }))
     .filter(({ p }) => p.free < 8);
 
@@ -39,7 +39,7 @@ describe('the order of the columns', () => {
     const mixed = parts.map((_, i) => parts[(i * 37) % parts.length]);
     for (const list of [parts, mixed]) {
       const flat = circuitOf(Object.fromEntries(list), ['vdd', 'n0', 'n40']);
-      const p = prepare(circuitToDraw(flat));
+      const p = prepare(circuitToDraw(flat), true);
       const [best] = ordersOf(p).best(1);
       const names = best.map((c) => p.columns[c].map((i) => p.parts[i].name).sort()[0]);
       expect(names).toEqual(Array.from({ length: 40 }, (_, i) => `M${i}`));
@@ -48,7 +48,7 @@ describe('the order of the columns', () => {
 
   it('gives each order once', () => {
     const { parts, ports } = CIRCUITS['an LDO with its bias'];
-    const orders = ordersOf(prepare(circuitToDraw(circuitOf(parts, ports))));
+    const orders = ordersOf(prepare(circuitToDraw(circuitOf(parts, ports)), true));
     const first = orders.best(16);
     const given = [...first, ...orders.near(first[0], 8), ...orders.near(first[0], 8)];
     expect(new Set(given.map(String)).size).toBe(given.length);

@@ -7,22 +7,39 @@
 export interface Board {
   readonly width: number;
   readonly height: number;
-  /** What it costs to pass over the line of another node. */
-  readonly crossing: number;
+  readonly price: Price;
   readonly xOf: Int32Array;
   readonly yOf: Int32Array;
   /** The points that no line may use. */
   readonly blocked: Uint8Array;
   /** How many names stand over a point. */
   readonly text: Uint8Array;
+  /** The middle of the transistor whose name stands over a point at the height of its gate, or -1. Where a
+   *  line runs through that middle, the name leaves the point free (`isText`). */
+  readonly middle: Int32Array;
   /** The node of the terminal at a point. */
   readonly pin: Int16Array;
+  /** The node that has a loose end right before a point: a terminal that no line joins, or the inner end of
+   *  a short line at an edge. */
+  readonly loose: Int16Array;
   /** The node whose line runs across a point, and the one whose line runs down it. */
   readonly across: Int16Array;
   readonly down: Int16Array;
   /** Where a search has come, for each point and direction: the lowest cost, or -1, and the state
    *  before it. Each search leaves `cost` at -1, so that the next one can use both again. */
   readonly reached: { readonly cost: Int32Array; readonly from: Int32Array };
+}
+
+/** What it costs a line to pass what a reader can still make out. */
+export interface Price {
+  /** Over the line of another node. */
+  readonly crossing: number;
+  /** Through a name, for each step. */
+  readonly name: number;
+  /** Right after a loose end of another node, which seems to join the line there. */
+  readonly loose: number;
+  /** To a gate from behind, through the symbol, where the line ends there. */
+  readonly behind: number;
 }
 
 export type Edge = 'left' | 'right';
@@ -38,25 +55,25 @@ export const COST = {
   beside: 2,
   /** Right beside a part, for each step. */
   part: 1,
-  /** Through a name, for each step. */
-  text: 6,
 } as const;
 
 /** The directions of a step: right, left, down, up. The two of one axis differ in the last bit. */
 const DX = [1, -1, 0, 0];
 const DY = [0, 0, 1, -1];
 
-export function board(width: number, height: number, crossing: number): Board {
+export function board(width: number, height: number, price: Price): Board {
   const size = width * height;
   return {
     width,
     height,
-    crossing,
+    price,
     xOf: new Int32Array(size).map((_, c) => c % width),
     yOf: new Int32Array(size).map((_, c) => Math.floor(c / width)),
     blocked: new Uint8Array(size),
     text: new Uint8Array(size),
+    middle: new Int32Array(size).fill(-1),
     pin: new Int16Array(size),
+    loose: new Int16Array(size),
     across: new Int16Array(size),
     down: new Int16Array(size),
     reached: { cost: new Int32Array(size * 4).fill(-1), from: new Int32Array(size * 4) },
@@ -79,6 +96,10 @@ export function write(b: Board, x: number, y: number, length: number, by: 1 | -1
   for (let i = 0; i < length; i++) if (inside(b, x + i, y)) b.text[y * b.width + x + i] += by;
 }
 
+/** Whether a name stands over a point. */
+export const isText = (b: Board, c: number): boolean =>
+  b.text[c] > (b.middle[c] >= 0 && b.across[b.middle[c]] ? 1 : 0);
+
 export function lay(b: Board, node: number, path: readonly number[]): void {
   for (let i = 1; i < path.length; i++) {
     const line = Math.abs(path[i] - path[i - 1]) === 1 ? b.across : b.down;
@@ -91,8 +112,9 @@ export function lay(b: Board, node: number, path: readonly number[]): void {
 export function toll(b: Board, node: number, c: number, across: boolean): number {
   const same = across ? b.across : b.down;
   const other = across ? b.down : b.across;
-  let cost = other[c] && other[c] !== node ? b.crossing : 0;
-  if (b.text[c]) cost += COST.text;
+  let cost = other[c] && other[c] !== node ? b.price.crossing : 0;
+  if (isText(b, c)) cost += b.price.name;
+  if (b.loose[c] && b.loose[c] !== node) cost += b.price.loose;
   const beside = (n: number): number =>
     (same[n] && same[n] !== node ? COST.beside : 0) + (b.blocked[n] ? COST.part : 0);
   const at = across ? b.yOf[c] : b.xOf[c];

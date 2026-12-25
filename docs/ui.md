@@ -771,7 +771,18 @@ other part is a box with its terminals. Such a part shows no number, and the row
 be drawn, so a line under the drawing names it and leads to its row.
 
 One component draws every schematic of the app (`Schematic.svelte`), so the canvas and the
-[drawing of a netlist](#a-new-sheet) look and scroll alike.
+[drawing of a netlist](#a-new-sheet) look and scroll alike:
+
+- **The two halves of an amplifier stand on both sides of its input pair,** because a designer recognizes
+  the circuit by this shape. It holds even where a line gets longer.
+- **The two gates of a differential pair turn together,** outwards or towards each other, so that they stay
+  mirror images. The direction is the one with the cleaner drawing. Crossings, names in place of a line,
+  corners and the length of the lines all count, because fewer crossings alone can lead an input around its
+  transistor.
+- **One straight line joins the gates of a row** and runs through the transistors between them. The name
+  of such a transistor stands above the line and its number below. No dot stands at a gate that the line
+  passes. A gate on a supply or a ground keeps a line of its own, so that a transistor connected as a
+  diode shows its loop.
 
 ### The voltages of a sheet with a circuit
 
