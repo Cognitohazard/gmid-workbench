@@ -31,6 +31,7 @@ import {
   type Span,
   type SpanReason,
 } from './span';
+import { axisDirection } from './forms';
 import type { Place, TableReason } from './tablecheck';
 
 /** Why a table gives no span for a transistor. */
@@ -93,14 +94,27 @@ interface Pick {
   readonly b: number;
 }
 
-/** Refuses a transistor that needs `axis` over `asked` where its table does not hold all of that. */
-function checkReach(device: string, { axes }: Grid, axis: string, asked: Range): void {
+export type TableReach = Extract<TableReason, { kind: 'table-reach' }>;
+
+/** That a transistor needs `axis` over `asked` where its table does not hold all of that. */
+function reachOf(
+  device: string,
+  { axes }: Grid,
+  axis: string,
+  asked: Range,
+): TableReach | undefined {
   const values = axes.find((a) => a.name === axis)?.values;
   if (!values) return refuse({ kind: 'table-shape', device, axis });
   const held: Range = [values[0], values[values.length - 1]];
   const slack = axis === 'l' ? 0 : AT_END;
-  if (asked[0] < held[0] - slack || asked[1] > held[1] + slack)
-    refuse({ kind: 'table-reach', device, axis, asked, held });
+  return asked[0] < held[0] - slack || asked[1] > held[1] + slack
+    ? { kind: 'table-reach', device, axis, asked, held }
+    : undefined;
+}
+
+function checkReach(...asked: Parameters<typeof reachOf>): void {
+  const beyond = reachOf(...asked);
+  if (beyond) refuse(beyond);
 }
 
 /** The axis `name` of `grid` over `at`, which lies within it. */
@@ -403,12 +417,99 @@ function gateVoltage(t: Transistor, grid: Grid, bias: readonly Side[]): Span {
   return found[0] <= found[1] ? { value: found, slope } : beyond();
 }
 
+/** Whether each curve of a table still falls as fast as in weak inversion at the end of the sweep of V_GS
+ *  where the current is smallest: its gm/ID there is at least half of its peak. Where it is not, the current
+ *  there can be a leakage current, which does not fall with V_GS. */
+function endsInWeakInversion({ grid }: DeviceTable): boolean {
+  let is = WEAK_ENDS.get(grid);
+  if (is === undefined) WEAK_ENDS.set(grid, (is = readWeakEnds(grid)));
+  return is;
+}
+const WEAK_ENDS = new WeakMap<Grid, boolean>();
+
+function readWeakEnds(grid: Grid): boolean {
+  const [id, gm] = ['id', 'gm'].map((q) => grid.quantities.get(q));
+  const d = grid.axes.findIndex((a) => a.name === 'vgs');
+  if (!id || !gm || d < 0) return false;
+  const n = grid.axes[d].values.length;
+  const step = strides(grid.shape)[d];
+  for (let i = 0; i < id.length; i++) {
+    if (Math.floor(i / step) % n) continue;
+    const curve = Array.from({ length: n }, (_, k) => gm[i + k * step] / id[i + k * step]);
+    // A curve at V_DS = 0 has no gm/ID.
+    if (curve.every(Number.isNaN)) continue;
+    const peak = Math.max(...curve.filter(Number.isFinite));
+    if (!(curve[strongFirst(grid) ? n - 1 : 0] >= peak / 2)) return false;
+  }
+  return true;
+}
+
+/**
+ * That a transistor goes past an end of its table where its value at the end still says something. Past the
+ * end of V_GS where the current is smallest, that is of its current. Past the last V_SB, it is of the V_GS of
+ * a transistor with a stated gm/ID.
+ */
+export interface PastEnd {
+  readonly device: string;
+  readonly axis: 'vgs' | 'vsb';
+  readonly end: number;
+  readonly side: 'below' | 'above';
+}
+interface PastTable extends PastEnd {
+  /** Why no other quantity has bounds there. */
+  readonly reach: TableReach;
+}
+
+/**
+ * Whether a stretch of V_GS goes past the end of the sweep where the current is smallest. Undefined too
+ * where the table says nothing of the current there. Past this end the current lies between zero and twice
+ * its value there. The factor of two covers the error of the table, which is about 25 mV of V_GS.
+ */
+function pastWeakEnd({ device, table, by, diode }: Transistor, grid: Grid): PastTable | undefined {
+  const reach =
+    by.quantity === 'vgs' && !diode ? reachOf(device, grid, 'vgs', by.at.value) : undefined;
+  if (!reach) return undefined;
+  const { asked, held } = reach;
+  const isAbove = strongFirst(grid);
+  const isPast = isAbove ? asked[1] > held[1] : asked[0] < held[0];
+  return isPast && endsInWeakInversion(table)
+    ? { device, axis: 'vgs', end: held[isAbove ? 1 : 0], side: isAbove ? 'above' : 'below', reach }
+    : undefined;
+}
+
+/**
+ * Whether a stretch of V_SB goes past the largest one of the table. At a constant gm/ID, V_GS rises with V_SB
+ * because of the body effect. So past this end V_GS is at least its smallest value there, over the stretch of
+ * V_DS. It can rise by more than V_SB does, so it has no largest value.
+ */
+function pastLastVsb({ device, table, by, diode, bias }: Transistor): PastTable | undefined {
+  const way = axisDirection(table, 'vsb');
+  if (by.quantity !== 'gm_id' || diode || !way || !bias.vsb) return undefined;
+  const reach = reachOf(device, table.grid, 'vsb', bias.vsb.value);
+  if (!reach) return undefined;
+  const { asked, held } = reach;
+  const isAbove = way > 0;
+  // At the other end the source would be forward biased, and nothing is known past it.
+  const isInside = isAbove ? asked[0] >= held[0] - AT_END : asked[1] <= held[1] + AT_END;
+  return isInside
+    ? { device, axis: 'vsb', end: held[isAbove ? 1 : 0], side: isAbove ? 'above' : 'below', reach }
+    : undefined;
+}
+const PAST_WEAK_END = 2;
+/** A slope that nothing bounds. */
+const ANY: Range = [-Infinity, Infinity];
+/** A current past the weak end is above zero. No sweep of V_GS is so wide that the current falls by this. */
+const LEAST_PART = 1e-100;
+
 /** What the table of a transistor gives over a stretch. */
 export interface TableSpans {
   /** A quantity at the width that the table was taken at. Throws NoSpan where it can't be read. */
   at(name: string): Span;
   /** A quantity of a transistor `times` as wide. */
   sized(name: string, times: Span): Span;
+  /** That the stretch goes past an end of the table. Only the quantity of PastEnd has bounds there, and
+   *  nothing gives its slope. */
+  readonly past?: PastTable;
 }
 
 /** Reads a transistor over a stretch. Throws NoSpan where its operating point can't be placed. */
@@ -416,7 +517,16 @@ export function tableSpans(t: Transistor): TableSpans {
   const { device, table, L, diode, by } = t;
   checkReach(device, table.grid, 'l', [L, L]);
   const whole = diode ? diodeGrid(table.grid).grid : table.grid;
-  const swept = Object.entries(t.bias).filter(([name]) => !(diode && name === 'vds'));
+  const past = pastWeakEnd(t, whole) ?? pastLastVsb(t);
+  /** The part of a stretch of an axis that the table holds. */
+  const inTable = (axis: string, s: Span): Span => {
+    if (past?.axis !== axis) return s;
+    const [lo, hi] = s.value.map((v) => (past.side === 'above' ? Math.min : Math.max)(v, past.end));
+    return lo === hi ? pointSpan(lo) : { value: [lo, hi], slope: s.slope };
+  };
+  const swept = Object.entries(t.bias)
+    .filter(([name]) => !(diode && name === 'vds'))
+    .map(([name, s]) => [name, inTable(name, s)] as const);
   const isSwept = (name: string): boolean =>
     whole.axes.some((a) => a.name === name && a.values.length > 1);
   const moving = swept.filter(([name, s]) => {
@@ -426,12 +536,13 @@ export function tableSpans(t: Transistor): TableSpans {
   });
   const still = swept.filter(([name, s]) => isPoint(s) && isSwept(name));
   const byGate = by.quantity === 'vgs';
-  if (byGate) checkReach(device, whole, 'vgs', by.at.value);
+  const gate = inTable('vgs', by.at);
+  if (byGate) checkReach(device, whole, 'vgs', gate.value);
   const grid = fineGrid(
     sliceGrid(whole, { ...Object.fromEntries(still.map(([a, s]) => [a, s.value[0]])), l: L }),
     // One neighbour more where an end is a point of the table, because a slope needs two points.
     Object.fromEntries(
-      [...moving, ...(byGate ? [['vgs', by.at] as const] : [])].map(
+      [...moving, ...(byGate ? [['vgs', gate] as const] : [])].map(
         ([
           a,
           {
@@ -442,15 +553,34 @@ export function tableSpans(t: Transistor): TableSpans {
     ),
   );
   const bias = moving.map(([name, s]) => sideOf(device, grid, name, s));
-  const vgs = byGate ? by.at : gateVoltage(t, grid, bias);
+  const vgs = byGate ? gate : gateVoltage(t, grid, bias);
+  /** V_GS over the whole stretch. */
+  const asked = ((): Span => {
+    if (byGate) return by.at;
+    if (past?.axis !== 'vsb') return vgs;
+    const [lo, hi] = vgs.value;
+    return { value: strongFirst(whole) ? [-Infinity, hi] : [lo, Infinity], slope: ANY };
+  })();
   const sides = [...bias, sideOf(device, grid, 'vgs', vgs)];
+  /** A column over the stretch. */
+  const overStretch = (name: string, column: Float64Array): Span => {
+    if (!past) return columnOver(column, sides);
+    if (past.axis !== 'vgs' || name !== 'id') return refuse(past.reach);
+    const at = [...bias, sideOf(device, grid, 'vgs', pointSpan(past.end))];
+    const [least, greatest] = rangeOf(lattice(column, at, nodesOf(at)));
+    const most = PAST_WEAK_END * greatest;
+    return {
+      value: hull(columnOver(column, sides).value, [least > 0 ? LEAST_PART * most : least, most]),
+      slope: ANY,
+    };
+  };
   const scalars = metaScalars(table.meta);
   const holds = tableHolds(grid, scalars);
   const W0 = pointSpan(table.meta.W ?? NaN);
   const none = (name: string): never => refuse({ kind: 'no-rule', device, quantity: name });
   /** The columns, and what the definitions give from them, with each extensive column `wider`. */
   const reader = (wider?: Span): ((name: string) => Span) => {
-    const known = new Map<string, Span>([['vgs', vgs]]);
+    const known = new Map<string, Span>([['vgs', asked]]);
     const make = (name: string): Span => {
       const column = grid.quantities.get(name);
       const form = column && BASE_KEYS.has(name) ? undefined : derivedForm(name, holds);
@@ -460,7 +590,7 @@ export function tableSpans(t: Transistor): TableSpans {
         name === 'id' && by.quantity === 'id_w'
           ? product(by.at, W0)
           : column
-            ? columnOver(column, sides)
+            ? overStretch(name, column)
             : Object.hasOwn(scalars, name)
               ? pointSpan(scalars[name])
               : none(name);
@@ -477,6 +607,7 @@ export function tableSpans(t: Transistor): TableSpans {
   let last: { times: Span; read: (name: string) => Span } | undefined;
   return {
     at,
+    ...(past ? { past } : {}),
     sized: (name, times) => {
       if (last?.times !== times) last = { times, read: reader(times) };
       return last.read(name);

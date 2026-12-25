@@ -7,6 +7,7 @@ import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
 import type { TableCheckRecord } from './tablecheck';
 import type { SourceRead } from './types';
+import type { PastEnd } from './tablespan';
 
 /** That the error of the table leaves a proof open. */
 export type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
@@ -85,6 +86,9 @@ export type ProofDirection =
       readonly way?: 'rising' | 'falling';
       /** Each part of the range where a transistor is outside its region, with that transistor. */
       readonly outside?: readonly { readonly device: string; readonly at: Range }[];
+      /** The transistors that go past an end of their table, where the proof takes the current or V_GS from its
+       *  value at the end. */
+      readonly past?: readonly PastEnd[];
       /** At fixed sizes, the table checks that the proof rests on. */
       readonly checks: readonly TableCheckRecord[];
       /** The sheet also declares a simplification, and this proof is about its full circuit. */

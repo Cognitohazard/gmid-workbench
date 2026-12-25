@@ -84,7 +84,6 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
 /** Each design point where a search isn't shown to have one root, with the first reason. At each of
  *  them, part of the range asks a transistor for values beyond its table. */
 const NOT_AT_DESIGN = {
-  'applications/gm-c-filter-pole': 'V_tail: table-reach',
   'applications/strongarm-comparator': 'V_tail: table-reach',
   'mirrors-bias/cascode-current-mirror': 'k_x: table-reach',
   'multistage/two-stage-cascode-comp-ota': 'V_casco: table-reach',

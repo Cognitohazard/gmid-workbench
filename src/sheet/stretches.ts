@@ -29,7 +29,13 @@ import {
   type Span,
 } from './span';
 import { widthInvariant } from './structure';
-import { tableSpans, type TableSpanReason, type TableSpans, type Transistor } from './tablespan';
+import {
+  tableSpans,
+  type PastEnd,
+  type TableSpanReason,
+  type TableSpans,
+  type Transistor,
+} from './tablespan';
 import { placedBy } from './transistor';
 import { BIAS_AXES, regionRequirement } from './types';
 
@@ -61,6 +67,8 @@ export interface Part {
   readonly way?: 1 | -1;
   /** The transistor that is outside its region over the whole part, by its path. */
   readonly outside?: string;
+  /** A transistor that goes past an end of its table, which shows what is shown here. */
+  readonly past?: PastEnd;
   readonly why?: StretchReason;
 }
 
@@ -121,6 +129,8 @@ export class SpanPass {
   /** Each quantity that has been asked for, or why it has no span, by its place in the calculation. */
   private readonly known = new Map<number, Span | NoSpan<StretchReason>>();
   private readonly placed = new Map<TransistorStep, (name: string) => Span>();
+  /** The first transistor that was placed past an end of its table. */
+  past?: TableSpans['past'];
   private readonly moved: ReadonlySet<number>;
 
   constructor(
@@ -196,7 +206,7 @@ export class SpanPass {
           : terms
             ? terms.map((term) => this.termOf(term)).reduce(sum, pointSpan(0))
             : this.read(step.reading);
-      return [...s.value, ...s.slope].every(Number.isFinite)
+      return ![...s.value, ...s.slope].some(Number.isNaN)
         ? s
         : new NoSpan<StretchReason>({ kind: 'sign', expr: name, values: s.value });
     } catch (e) {
@@ -301,6 +311,7 @@ export class SpanPass {
       by: { quantity, at },
       bias: this.bias(step, line),
     });
+    this.past ??= placed.past;
     const W0 = pointSpan(table.meta.W ?? NaN);
     /** How many times as wide as the table's the transistor is. */
     let times: Span | undefined;
@@ -442,8 +453,13 @@ const holdsForHalves = (why: StretchReason): boolean =>
 
 /** What is shown of the roots in one stretch. */
 interface Read extends Part {
-  /** For a pair, the range that holds the one value of the inner one, at every value in the stretch. */
-  readonly inner?: Range;
+  readonly inner?: InnerRoot;
+}
+
+/** For a pair, the range that holds the one value of the inner one, at every value in a stretch of the outer
+ *  one. Without `at`, no value of the inner one solves its relation. */
+interface InnerRoot extends Pick<Part, 'past'> {
+  readonly at?: Range;
 }
 
 /** The parts of `range`, in order, with what is shown of the roots of the relation in each. With `stop`,
@@ -474,7 +490,12 @@ export function rootParts(asked: PartsAsked, range: Range, stop = false): Part[]
   for (const { inner: _, ...p } of done.sort((p, q) => p.at[0] - q.at[0])) {
     const before = out.at(-1);
     const isSame =
-      before && !before.why && !p.why && before.way === p.way && before.outside === p.outside;
+      before &&
+      !before.why &&
+      !p.why &&
+      before.way === p.way &&
+      before.outside === p.outside &&
+      before.past?.device === p.past?.device;
     if (isSame) out[out.length - 1] = { ...before, at: [before.at[0], p.at[1]] };
     else out.push(p);
   }
@@ -488,30 +509,36 @@ export function rootParts(asked: PartsAsked, range: Range, stop = false): Part[]
 }
 
 /** What is shown of the roots over one stretch. `inner` is what a longer one showed (Read.inner). */
-function read(asked: PartsAsked, at: Range, inner?: Range): Read {
+function read(asked: PartsAsked, at: Range, inner?: InnerRoot): Read {
   const { pass, of } = asked;
   if (asked.inner) {
     const out = spansOver(pass, of, at, asked.known).outside();
     if (out !== undefined) return { at, roots: 0, outside: out };
   }
   let known = asked.known;
-  let found: Range | undefined;
+  let found: InnerRoot | undefined;
   let spans: SpanPass | undefined;
   let why: StretchReason;
+  const past = (): Pick<Part, 'past'> => {
+    const by = spans?.past ?? found?.past;
+    if (!by) return {};
+    const { device, axis, end, side } = by;
+    return { past: { device, axis, end, side } };
+  };
   try {
     if (asked.inner) {
-      found = innerRoot(asked, asked.inner, at, inner);
-      if (!found) return { at, roots: 0 };
+      found = innerRoot(asked, asked.inner, at, inner?.at && inner);
+      if (!found.at) return { at, roots: 0, ...past() };
       known = new Map([
         ...(known ?? []),
-        [asked.inner.of, innerSpan(asked, asked.inner.of, at, found)],
+        [asked.inner.of, innerSpan(asked, asked.inner.of, at, found.at)],
       ]);
     }
     spans = spansOver(pass, of, at, known);
     const { value, slope } = spans.relation(of);
-    if (hasOneSign(slope)) return { at, way: slope[0] > 0 ? 1 : -1 };
-    if (hasOneSign(value)) return { at, roots: 0 };
-    why = { kind: 'both-ways', at, ...spans.turning() };
+    if (hasOneSign(slope)) return { at, way: slope[0] > 0 ? 1 : -1, ...past() };
+    if (hasOneSign(value)) return { at, roots: 0, ...past() };
+    why = spans.past?.reach ?? { kind: 'both-ways', at, ...spans.turning() };
   } catch (e) {
     if (!(e instanceof NoSpan)) throw e;
     why = (e as NoSpan<StretchReason>).reason;
@@ -527,9 +554,9 @@ function signOf(asked: PartsAsked, x: number): 1 | -1 | undefined {
   const { pass, of, known, inner } = asked;
   if (!inner) return signAt(asked, x);
   try {
-    const found = innerRoot(asked, inner, [x, x]);
-    if (!found) return undefined;
-    const at = new Map([...(known ?? []), [inner.of, { value: found, slope: [0, 0] } as Span]]);
+    const { at: value } = innerRoot(asked, inner, [x, x]);
+    if (!value) return undefined;
+    const at = new Map([...(known ?? []), [inner.of, { value, slope: [0, 0] } as Span]]);
     return signAt({ pass, of, known: at }, x);
   } catch (e) {
     if (e instanceof NoSpan) return undefined;
@@ -538,26 +565,27 @@ function signOf(asked: PartsAsked, x: number): 1 | -1 | undefined {
 }
 
 /** The range that holds the one value of `inner` that solves its relation, at every value in the stretch
- *  `at` of the outer one, or undefined where none does. Throws NoSpan where more than one could, or
- *  where that is not shown. */
+ *  `at` of the outer one. Throws NoSpan where more than one could, or where that is not shown. */
 function innerRoot(
   { pass, of, known }: PartsAsked,
   inner: NonNullable<PartsAsked['inner']>,
   at: Range,
-  within?: Range,
-): Range | undefined {
+  within?: InnerRoot,
+): InnerRoot {
   const own: PartsAsked = {
     pass,
     of: inner.of,
     known: new Map([...(known ?? []), [of, { value: at, slope: [0, 0] }]]),
   };
-  let one = within;
+  let one = within?.at;
+  let past = within?.past;
   if (!one) {
     const parts = rootParts(own, inner.within, true);
     const open = parts.find((p) => p.roots === undefined);
     if (open) throw new NoSpan(open.why);
+    past = parts.find((p) => p.past)?.past;
     const [first, more] = parts.filter((p) => p.roots === 1);
-    if (!first) return undefined;
+    if (!first) return past ? { past } : {};
     if (more) throw new NoSpan<StretchReason>({ kind: 'both-ways', at: more.at });
     one = first.at;
   }
@@ -576,7 +604,7 @@ function innerRoot(
   }
   const found = rangeOfRoot(own, [lo, hi], one);
   if (!found) throw new NoSpan<StretchReason>({ kind: 'near-zero', at: lo });
-  return found;
+  return { at: found, ...(past ? { past } : {}) };
 }
 const ROOT_HALVINGS = 45;
 
