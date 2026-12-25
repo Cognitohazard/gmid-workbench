@@ -42,12 +42,13 @@ Each table is a full grid over:
   then the coarser step to the supply: 0.2 V for sky130, VDD/12 for gf180mcu (0.275 V
   for the 3.3 V devices, 0.5 V for the 6 V ones). Negative for PMOS.
 - **`vsb`:** 0, 0.3, 0.6 and 0.9 V.
-- **`L`:** 5 to 15 lengths per device, from its minimum length to 2 µm. The lists are in
-  `tools/gen_gmid.py`. The PDK models are fitted in bins of length, and a quantity bends at
-  the edge between two bins. The lengths are placed where the error between stored lengths
-  was largest, so they are closest together below 0.6 µm on the sky130 1.8 V devices.
-  `--length-step` adds more lengths between them in a full run, and `--add-length` puts one
-  more into finished tables.
+- **`L`:** 19 to 40 lengths per device, from its minimum length to 2 µm. `tools/gen_gmid.py`
+  lists 5 to 15 of them for each device. The PDK models are fitted in bins of length, and a
+  quantity bends at the edge between two bins. The listed lengths are placed where the error
+  between stored lengths was largest, so they are closest together below 0.6 µm on the
+  sky130 1.8 V devices. The script adds round lengths between them, so that each length is at
+  most 1.1 times the one before it. `--length-step` sets another ratio, and `--add-length`
+  puts one more length into finished tables.
 
 **Capacitances.** `cgg`, `cgs`, `cgd`, `cdd` and `css` are totals, as `docs/mostab-format.md`
 defines them: the channel part plus the overlap, plus the junction at the drain and the

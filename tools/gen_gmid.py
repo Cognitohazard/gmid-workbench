@@ -148,6 +148,7 @@ EF_TOLERANCE = 1e-3
 # than 0.1 um, placed where a sweep of 28 to 46 lengths showed the largest error between
 # stored lengths. The sky130 1.8 V devices need the most lengths: their bins are narrow
 # (edges at 0.18, 0.25, 0.5 and 1 um), and inside one of them gm/gds can rise fourfold.
+# A full run stores every listed length, and more of them between (LENGTH_STEP).
 _L_SKY130_1V8 = [0.15, 0.165, 0.18, 0.22, 0.25, 0.28, 0.4, 0.5, 0.56, 0.7, 1.0, 1.4, 2.0]
 # The high-Vt pfet's gm/gds more than doubles from 0.5 to 0.53 um, so it takes two more there.
 _L_SKY130_PFET_HVT = sorted([*_L_SKY130_1V8, 0.45, 0.52])
@@ -155,6 +156,11 @@ _L_SKY130_PFET_LVT = [0.35, 0.4, 0.5, 0.65, 1.0, 1.2, 1.5, 2.0]
 _L_SKY130_5V = [0.5, 0.57, 0.6, 0.7, 0.8, 1.0, 1.4, 2.0]
 _L_GF180_3V3 = [0.28, 0.32, 0.4, 0.5, 0.7, 1.0, 1.4, 2.0]
 _L_GF180_6V = [0.6, 0.75, 1.0, 1.4, 2.0]
+
+# The widest step from one stored length to the next, as a ratio. The app finds only stored lengths,
+# so a wide step can make a transistor longer than its design needs. One step of 1.1 is 10 % in
+# length, and 21 % in gate area at the same W/L.
+LENGTH_STEP = 1.1
 
 # The header lines that say how a table was simulated. One table holds one device at one condition
 # from one simulator, so a length joins a finished table only where all of these are the same.
@@ -194,22 +200,21 @@ MATRIX = {
 
 
 def fill_lengths(lengths, step):
-    """``lengths`` (um) with more of them between, so that each is about ``step`` times the one
-    before it or closer. Each gap is split in equal ratios, and a new length is the roundest number
-    within a quarter of the step, at most 3 %, and never finer than 5 nm."""
-    slack = min(0.03, (step - 1) / 4)
-
-    def rounded(x):
+    """``lengths`` (um) with more of them between, so that each is at most ``step`` times the one
+    before it. From one length to the next, the script takes the roundest number that is more than
+    half of a step away, and at least 5 nm away."""
+    def after(x):
         for unit in (1, 0.5, 0.1, 0.05, 0.02, 0.01, 0.005):
-            n = round(x / unit)
-            if abs(n * unit / x - 1) <= slack:
-                break
-        return round(n * unit, 3)
+            n = math.floor(x * step / unit + 1e-6)
+            if n * unit > x * math.sqrt(step):
+                return round(n * unit, 3)
+        return round(x + 0.005, 3)
 
     out = set(lengths)
     for a, b in itertools.pairwise(sorted(out)):
-        n = math.ceil(math.log(b / a) / math.log(step) - 1e-6)
-        out |= {rounded(a * (b / a) ** (i / n)) for i in range(1, n)}
+        while b > max(a * step, a + 0.005) + 1e-9:
+            a = after(a)
+            out.add(a)
     return sorted(out)
 
 
@@ -282,13 +287,15 @@ def simulator(ngspice):
 
 def flicker_slope(points):
     """The slope EF of the flicker noise along frequency, ``sfl(f) = sfl / f^EF``, from the
-    PSDs at 1 Hz and at ``SLOPE_HZ``. ``points`` are value lists in ``POINT`` order.
+    PSDs at 1 Hz and at ``SLOPE_HZ``. ``points`` are value lists in ``POINT`` order. A point
+    without a drain current has no flicker noise. The simulator can give it a PSD near 1e-162,
+    which is the rounding of a zero, so such a point does not count.
     Returns ``(EF, None)``, or ``(None, fault)`` where one number does not describe the
     table or no point has flicker noise."""
-    i_sfl, i_slope = POINT.index("sfl"), POINT.index("sfl_slope")
+    i_id, i_sfl, i_slope = (POINT.index(c) for c in ("id", "sfl", "sfl_slope"))
     lo, hi = math.inf, -math.inf
     for v in points:
-        if v[i_sfl] > 0 and v[i_slope] > 0:
+        if v[i_id] != 0 and v[i_sfl] > 0 and v[i_slope] > 0:
             ef = math.log(v[i_sfl] / v[i_slope], SLOPE_HZ)
             lo, hi = min(lo, ef), max(hi, ef)
     if lo > hi:
@@ -603,11 +610,12 @@ def main(argv=None) -> None:
     how.add_argument("--add-length", type=float, default=None, metavar="UM",
                     help="simulate this one length, in um, and put it into the finished tables "
                          "that --only names. The rest of each table stays as it is")
-    how.add_argument("--length-step", type=float, default=None, metavar="RATIO",
-                    help="store more lengths between the listed ones, so that each is about RATIO "
-                         "times the one before it or closer, for example 1.1")
+    how.add_argument("--length-step", type=float, default=LENGTH_STEP, metavar="RATIO",
+                    help="store more lengths between the listed ones, so that each is at most "
+                         "RATIO times the one before it (default: %(default)s). For example, 1.2 "
+                         "makes smaller tables, and 2 stores only the listed lengths")
     args = ap.parse_args(argv)
-    if args.length_step is not None and not args.length_step > 1:
+    if not args.length_step > 1:
         ap.error("--length-step is a ratio above 1, for example 1.1")
     if args.add_length is not None and not 0 < args.add_length < math.inf:
         ap.error("--add-length is a length in um, for example 1.04")
@@ -641,8 +649,7 @@ def main(argv=None) -> None:
             if args.only and args.only not in f"{subckt}__{corner}__{int(temp)}C":
                 continue
             matched += 1
-            if args.length_step:
-                LS = fill_lengths(LS, args.length_step)
+            LS = fill_lengths(LS, args.length_step)
             vds_step = spec["vds_step"](vdd)
             # Every run yields the values of POINT; keep the table columns but the omitted.
             noise = [n for n in NOISE_PARAMS if n not in NOISE_OMIT.get(subckt, ())]
