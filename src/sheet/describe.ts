@@ -618,13 +618,15 @@ const sidesOf = (r: { lhs: string; rhs: string }): { lhs: Line; rhs: Line } =>
     ? { lhs: nameText(r.lhs), rhs: nameText(r.rhs) }
     : { lhs: t`the left side`, rhs: t`the right side` };
 
-/** What a proof takes of a transistor past an end of its table. */
+/** What a proof takes of a transistor past an end of its table. Both lines are right too for a p-channel
+ *  transistor, whose table can have negative voltages. */
 const pastTableLines = (p?: Extract<ProofDirection, { shown: true }>): Line[] =>
   (p?.past ?? []).map(({ device, axis, end, side }) => {
     const [part, at] = [partName(device), quantityText(end, 'V')];
+    const past = side === 'above' ? 'Above' : 'Below';
     return axis === 'vgs'
-      ? t`With V_GS ${side} ${at}, the current of ${part} is at most twice its current at ${at}.`
-      : t`With V_SB ${side} ${at}, V_GS of ${part} is larger than at ${at}.`;
+      ? t`${past} V_GS = ${at}, the current only falls, so ${part} has at most twice its current there.`
+      : t`${past} V_SB = ${at}, the body effect only adds to the V_GS that ${part} needs for its gm/ID.`;
   });
 
 /** Why a relation has no root in the range searched: the parts where a transistor is outside its region,

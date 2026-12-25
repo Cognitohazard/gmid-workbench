@@ -254,6 +254,15 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
     },
   );
 
+  it('has no bounds past the table for a diode-connected transistor, whose V_DS moves with V_GS', () => {
+    const by = { quantity: 'vgs', at: moving(-0.1, 0.2) } as const;
+    const low = () => spans(t, { diode: true, by, bias: { vsb: still(0.2) } }).at('id');
+    expect(reasonOf(low)).toMatchObject({ kind: 'table-reach', axis: 'vgs' });
+    const cut = cutTable(t, 'vsb', (v) => v <= 0.5 + 1e-9);
+    const high = () => spans(cut, { diode: true, bias: { vsb: moving(0.3, 0.8) } }).at('vgs');
+    expect(reasonOf(high)).toMatchObject({ kind: 'table-reach', axis: 'vsb' });
+  });
+
   it('has no slope of a quantity that nothing gives', () => {
     expect(reasonOf(() => spans(t, {}).at('beta'))).toEqual({
       kind: 'no-rule',

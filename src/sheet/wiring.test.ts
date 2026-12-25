@@ -2193,7 +2193,7 @@ describe('in an older sheet, the range a solved node voltage is searched in is t
         'its table.',
     );
     expect(errors(r)[0]).toContain(
-      'With V_SB above 0.9\u00a0V, V_GS of transistor m is larger than at 0.9\u00a0V.',
+      'Above V_SB = 0.9\u00a0V, the body effect only adds to the V_GS that transistor m needs for its gm/ID.',
     );
     expect(r.verdict?.verdict).toBe('infeasible');
   });

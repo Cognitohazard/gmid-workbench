@@ -22,11 +22,15 @@ const [L, W, VDD] = [5e-7, 1e-5, 0.9];
 /** A gate voltage at which a transistor has less than twice its current at 0 V. */
 const LOW = 0.01;
 
-const run = (sheet: LinedSheet, n: DeviceTable = table): SheetResult =>
+const run = (
+  sheet: LinedSheet,
+  n: DeviceTable = table,
+  p: DeviceTable = signedMirrorDemo(n),
+): SheetResult =>
   evaluateLines(
     sheet,
     n,
-    Object.assign((name: string) => ({ n, p: signedMirrorDemo(n) })[name], {
+    Object.assign((name: string) => ({ n, p })[name], {
       byPolarity: (polarity: 'n' | 'p') => [polarity],
     }),
     { rangePoint: 'none' },
@@ -66,12 +70,33 @@ describe('a V_SB above the table during a search', () => {
     expect(res.verdict?.verdict).toBe('infeasible');
     const lines = linesOf(res);
     expect(lines).toContain(
-      'With V_SB above 0.4 V, V_GS of transistor M1 is larger than at 0.4 V.',
+      'Above V_SB = 0.4 V, the body effect only adds to the V_GS that transistor M1 needs for its gm/ID.',
     );
     expect(lines.flatMap(standardProblems)).toEqual([]);
     // The table that goes further shows the same, and a higher gate gives a design.
     expect(run(onResistor(0.2)).verdict?.verdict).toBe('infeasible');
     expect(run(onResistor(0.8), cut).verdict?.verdict).toBe('feasible');
+  });
+
+  it('says so of a p-channel transistor, whose table has negative voltages', () => {
+    const cut = cutTable(signedMirrorDemo(table), 'vsb', (v) => Math.abs(v) <= 0.4 + 1e-9);
+    const res = run(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'A p-channel follower on a resistor',
+        imposed: { vdd: 1.8, in: 1.6 },
+        transistors: [{ ...wired('M1', 'p', 'gnd in out vdd'), L, gm_id: 15 }],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1e4 }],
+      }),
+      table,
+      cut,
+    );
+    expect(res.verdict?.verdict).toBe('infeasible');
+    const lines = linesOf(res);
+    expect(lines).toContain(
+      'Above V_SB = 0.4 V, the body effect only adds to the V_GS that transistor M1 needs for its gm/ID.',
+    );
+    expect(lines.flatMap(standardProblems)).toEqual([]);
   });
 });
 
@@ -86,6 +111,26 @@ describe('a V_GS below the table during a search', () => {
     expect(res.verdict?.verdict).toBe('infeasible');
     // With a higher gate, the same transistors pass this current.
     expect(run(followers(0.6, 2.5 * least)).verdict?.verdict).toBe('feasible');
+  });
+
+  it('says the same of p-channel followers with their gates near the supply', () => {
+    const res = run(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'Two p-channel followers under a tail transistor',
+        imposed: { vdd: VDD, in: VDD - 0.2, bias: VDD - 0.5 },
+        transistors: [
+          ...['M1', 'M2'].map((name) => ({ ...wired(name, 'p', 'gnd in out vdd'), L, W })),
+          { ...wired('M3', 'p', 'out bias vdd vdd'), L, id: 1e-6 },
+        ],
+      }),
+    );
+    expect(res.verdict?.verdict).toBe('infeasible');
+    const lines = linesOf(res);
+    expect(lines).toContain(
+      'Above V_GS = 0 V, the current only falls, so transistor M1 has at most twice its current there.',
+    );
+    expect(lines.flatMap(standardProblems)).toEqual([]);
   });
 
   it('proves nothing within twice the last current, or where a leakage current can be in it', () => {
@@ -106,7 +151,7 @@ describe('a V_GS below the table during a search', () => {
     const lines = linesOf(res);
     expect(lines[0]).toMatch(/^No V\(tail\) balances the currents of in, inr, ld and ldr\.$/);
     expect(lines).toContain(
-      'With V_GS below 0 V, the current of transistor inr is at most twice its current at 0 V.',
+      'Below V_GS = 0 V, the current only falls, so transistor inr has at most twice its current there.',
     );
     expect(lines.flatMap(standardProblems)).toEqual([]);
   });

@@ -487,13 +487,9 @@ function pastLastVsb({ device, table, by, diode, bias }: Transistor): PastTable 
   if (by.quantity !== 'gm_id' || diode || !way || !bias.vsb) return undefined;
   const reach = reachOf(device, table.grid, 'vsb', bias.vsb.value);
   if (!reach) return undefined;
-  const { asked, held } = reach;
   const isAbove = way > 0;
-  // At the other end the source would be forward biased, and nothing is known past it.
-  const isInside = isAbove ? asked[0] >= held[0] - AT_END : asked[1] <= held[1] + AT_END;
-  return isInside
-    ? { device, axis: 'vsb', end: held[isAbove ? 1 : 0], side: isAbove ? 'above' : 'below', reach }
-    : undefined;
+  const end = reach.held[isAbove ? 1 : 0];
+  return { device, axis: 'vsb', end, side: isAbove ? 'above' : 'below', reach };
 }
 const PAST_WEAK_END = 2;
 /** A slope that nothing bounds. */
