@@ -133,6 +133,7 @@ import {
   sweepable,
   treeCheckResults,
   voltsOf,
+  withEnds,
   withParams,
   withoutRange,
   validateSheet,
@@ -1464,14 +1465,15 @@ export function sweepAtCondition(
   opts: SweepOptions & { readonly base?: ConditionKey; readonly points?: number } = {},
 ): ConditionSweep {
   const base = opts.base ?? key;
+  const swept = withEnds(doc, param, opts.ends);
   const design = sameCondition(base, key) ? 'sized' : 'checked';
   const range = opts.range ?? 'not-checked';
   // A design sized at `base` is asked here at the points of one condition, never at its own.
   const whole = design === 'sized' && asksEveryPoint(doc, range);
-  const v = doc.params.find((p) => p.name === param);
+  const v = swept.params.find((p) => p.name === param);
   // Prepared once, at the stand-in value sweepOf validates with; each sample swaps in its own
   // sheet, which differs from it only in the swept value.
-  const prepared = prepareRun(sweepable(v) ? withParams(doc, { [param]: v.min }) : doc, refs);
+  const prepared = prepareRun(sweepable(v) ? withParams(swept, { [param]: v.min }) : swept, refs);
   const sample = (d: LinedSheet): SweepSample => {
     const runs = runSet(
       { ...prepared, doc: d },
@@ -1494,9 +1496,9 @@ export function sweepAtCondition(
     };
   };
   const resolve = projectingResolver(deviceOf, key, primaryDevice);
-  const fingers = loadedFingers(doc, param, undefined, resolve);
+  const fingers = loadedFingers(swept, param, undefined, resolve);
   const sweep = sweepOf(
-    range === 'checked' ? doc : withoutRange(doc),
+    range === 'checked' ? swept : withoutRange(swept),
     param,
     fingers ?? opts.points ?? SWEEP_POINTS,
     refs,

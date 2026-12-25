@@ -3785,6 +3785,17 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   run holds it — so the curves are the sized design's margins there and its `verdicts` read
   `compliant` where that design complies. The result says which (`design: "sized" | "checked"`).
 
+**The ends of a sweep.** Pass `{ ends: { min, max } }` to `sweepSheet` or `sweepAtCondition` to give
+the two values that the sweep moves the parameter between. Without `ends`, they are the `min` and the
+`max` of the parameter. A typed value of a sheet in format version 3 has none, so give them for it. A
+sweep that has no samples says in `none` why:
+
+| `none` | Meaning |
+|-|-|
+| `no-value` | The sheet has no parameter with that name. |
+| `found` | The tool finds the value, so nobody sets it. |
+| `no-ends` | The parameter has no `min` below its `max`, and `ends` gives none. |
+
 **The words in `verdicts` say what was asked.** Give `range: 'checked'`, and each sample has the
 verdict of the sheet, over its design point and its range ends. A sheet that declares no operating
 range has the same words. Without the range ends, a sample of a sheet that declares some has the

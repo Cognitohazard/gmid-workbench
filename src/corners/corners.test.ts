@@ -2845,6 +2845,15 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     expect(plain.complete.some(Boolean)).toBe(true);
   });
 
+  it('takes its ends from the caller, and names what is missing', () => {
+    const swept = (name: string, ends?: { min: number; max: number }) =>
+      sweepAtCondition(doc, name, device, ss, noDevices, REFS, { base: tt, points: 2, ends });
+    const [min, max] = [1.5e-5, 2e-5];
+    expect(swept('I_tail', { min, max }).x).toEqual([min, max]);
+    expect(swept('I_tail', { min: max, max: min })).toMatchObject({ x: [], none: 'no-ends' });
+    expect(swept('other', { min, max })).toMatchObject({ x: [], none: 'no-value' });
+  });
+
   it('reads, at every sample, the design sized at the base with that value and held here', () => {
     const swept = sweepAtCondition(doc, param, device, ss, noDevices, REFS, {
       base: tt,
