@@ -322,7 +322,7 @@ describe('what the file does not say about a model is a question', () => {
       expect(t.polarity).toBeUndefined();
       expect([t.L!.value, t.W!.value]).toEqual([undefined, undefined]);
     }
-    expect(notes(c)).toEqual(['X1 has the parameter xtra, and the app does not use it.']);
+    expect(notes(c)).toEqual(['X1 has the parameter xtra, and the tool does not use it.']);
   });
 
   it('uses the answers, given as facts about the model', () => {

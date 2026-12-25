@@ -203,7 +203,7 @@ export function spiceCircuit(
       for (const k of p.given.keys())
         if (!COMMON.test(k) && k !== fact?.copies && !strange.has(k)) {
           strange.add(k);
-          note(p, `${full} has the parameter ${k}, and the app does not use it.`);
+          note(p, `${full} has the parameter ${k}, and the tool does not use it.`);
         }
 
     // The unit of L and W: what the process or the designer says, otherwise metres times the scale

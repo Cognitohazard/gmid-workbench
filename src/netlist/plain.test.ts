@@ -282,6 +282,56 @@ describe('the channel type of a model', () => {
   });
 });
 
+describe('the size of a part', () => {
+  const valuesOf = (text: string): Record<string, string | undefined> =>
+    Object.fromEntries(
+      circuitFromNetlist(text, { sizes: true }).parts.map((p) => [
+        p.name,
+        'value' in p ? p.value : undefined,
+      ]),
+    );
+
+  it('is W/L in µm with the copies, or the value, where the caller asks for it', () => {
+    const text = `t
+.model nx nmos
+M1 a b 0 0 nx W=2u L=180n nf=2 m=3
+M2 a b 0 0 nx L=1u
+M3 a b 0 0 nx
+R1 a 0 2.2k
+R2 a 0 1k m=2
+C1 a 0 {cload}
+I1 b 0 10u
+Q1 0 0 a pnp5 m=8
+D1 a b dx
+E1 b 0 a 0 10`;
+    expect(valuesOf(text)).toEqual({
+      ...{ M1: '2/0.18 ×3', M2: 'L=1', M3: undefined },
+      ...{ R1: '2.2k', R2: '1k ×2', C1: 'cload', I1: '10µ' },
+      ...{ Q1: '×8', D1: undefined, E1: undefined },
+    });
+    expect(circuitFromNetlist(text).parts.some((p) => 'value' in p)).toBe(false);
+  });
+
+  it('has the numbers of the netlist where their unit or the meaning of W is open, and says so', () => {
+    const text = 't\nM1 a b 0 0 nx W=8 L=0.5\nM2 a b 0 0 ny W=2u L=0.5u nf=4';
+    expect(valuesOf(text)).toEqual({ M1: '8/0.5', M2: '2u/0.5' });
+    expect(reasons(circuitFromNetlist(text, { sizes: true }))).toEqual([
+      'The unit of W and L of nx is not known, so the size has the numbers of the netlist.',
+      'W of ny can be the width of one finger or of all fingers, so the size has the W of the netlist.',
+    ]);
+    expect(reasons(circuitFromNetlist(text))).toEqual([]);
+  });
+
+  it('counts the copies of the call that holds it', () => {
+    const text = `t
+.subckt inv in out
+M1 out in 0 0 nch W=1u L=1u m=2
+.ends
+X1 a b inv m=3`;
+    expect(valuesOf(text)).toEqual({ 'X1.M1': '1/1 ×6' });
+  });
+});
+
 describe('what the designer has to know', () => {
   it('is which sources set a voltage, because their nodes are ports', () => {
     const plain = circuitFromNetlist(NETLISTS['a file of LTspice']);

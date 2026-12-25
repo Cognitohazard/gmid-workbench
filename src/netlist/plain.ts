@@ -11,6 +11,7 @@ import {
   type Terminal,
 } from '@gmid/circuit-drawing';
 import { channelInName, spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
+import { formatSI, plainNumber } from '../units';
 import { spiceCircuit } from './circuit';
 import { connectedParts, heldBySources, outerNodes, setsVoltage, type Note } from './connected';
 import { boxOf, otherPart, terminalName } from './otherpart';
@@ -19,6 +20,8 @@ import { readSpice } from './read';
 import type {
   CircuitOther,
   CircuitRemark,
+  CircuitTransistor,
+  CircuitValue,
   SpiceCircuit,
   SpiceCircuitSummary,
   SpiceFile,
@@ -35,6 +38,9 @@ export interface PlainNetlistOptions {
   /** What is known of a model that the file does not define, as in `spiceCircuit`. The answer to an
    *  open channel type comes back through it. */
   facts?: (model: string) => SpiceModelFacts | undefined;
+  /** Whether each part has the size that the text gives it: W/L of a transistor in µm, or the value of a
+   *  component in SI units. */
+  sizes?: boolean;
 }
 
 export interface PlainNetlist extends Circuit {
@@ -62,16 +68,32 @@ const terminalsOf = (
     return { name, node, ...(side ? { side } : {}) };
   });
 
-type Facts = NonNullable<PlainNetlistOptions['facts']>;
+type Options = PlainNetlistOptions & Required<Pick<PlainNetlistOptions, 'facts'>>;
+
+/** The size of a part as a reader writes it, such as `5/0.5 ×4` for four copies in parallel. Where the
+ *  netlist does not determine a number, its expression stands there. */
+function sizeOf(copies: CircuitValue, size: string | undefined): { value?: string } {
+  const many = copies.value === 1 ? [] : [`×${copies.value ?? copies.text}`];
+  const text = [...(size === undefined ? [] : [size]), ...many].join(' ');
+  return text ? { value: text } : {};
+}
+const written = (v: CircuitValue, as: (value: number) => string): string =>
+  v.value === undefined ? v.text : as(v.value);
+const inMicrons = (v: CircuitValue): string => written(v, (metres) => plainNumber(metres * 1e6));
+function overLength({ W, L }: CircuitTransistor): string | undefined {
+  if (W && L) return `${inMicrons(W)}/${inMicrons(L)}`;
+  return W ? `W=${inMicrons(W)}` : L && `L=${inMicrons(L)}`;
+}
 
 /** The parts and the ports of a circuit that the reader opened, with a note for each line that the drawing
  *  shows in another way or not at all. */
 function drawnOf(
   file: SpiceFile,
   circuit: SpiceCircuit,
-  facts: Facts,
+  options: Options,
 ): Circuit & Pick<PlainNetlist, 'notes'> {
-  const notes = circuit.notes.filter((n) => n.wiring);
+  const { facts, sizes } = options;
+  const notes = circuit.notes.filter((n) => sizes || n.wiring);
   const note: Note = ({ line, text }, reason) => void notes.push({ line, text, reason });
   const at = probesJoined(circuit).keyOf;
   const { transistors, elements, others } = connectedParts(circuit, at, note);
@@ -88,6 +110,18 @@ function drawnOf(
       const { source } = terms.at(-1)!;
       note(source, `${source.name} sets the voltage of ${node(key)}, so ${node(key)} is a port.`);
     }
+  if (sizes)
+    for (const { ask, model, parts } of circuit.questions) {
+      if (ask === 'channel') continue;
+      const reason =
+        ask === 'unit'
+          ? `The unit of W and L of ${model} is not known, so the size has the numbers of the netlist.`
+          : `W of ${model} can be the width of one finger or of all fingers, so the size has the W of the netlist.`;
+      note(
+        circuit.transistors.find((t) => t.name === parts[0])!,
+        reason,
+      );
+    }
   for (const e of elements)
     if (e.body) note(e, `${e.name} has more than two nodes, and only the first two are drawn.`);
   if (others.some((o) => o.kind === 'X' && !o.ports))
@@ -99,28 +133,33 @@ function drawnOf(
   const inside = new Map<string, ReadonlyMap<string, Side>>();
   for (const { ports, model } of others)
     if (ports && !inside.has(model!))
-      inside.set(model!, sidesOf(drawnOf(file, spiceCircuit(file, model!, facts)!, facts)));
+      inside.set(model!, sidesOf(drawnOf(file, spiceCircuit(file, model!, facts)!, options)));
 
   const parts: Part[] = [
-    ...transistors.map(({ name, model, polarity, nodes: { d, g, s, b } }): Part => ({
-      ...{ name, kind: polarity ?? channelInName(model) ?? 'mos' },
-      ...{ d: node(d), g: node(g), s: node(s), b: node(b) },
-    })),
+    ...transistors.map((t): Part => {
+      const { d, g, s, b } = t.nodes;
+      return {
+        ...{ name: t.name, kind: t.polarity ?? channelInName(t.model) ?? 'mos' },
+        ...{ d: node(d), g: node(g), s: node(s), b: node(b) },
+        ...(sizes && sizeOf(t.copies, overLength(t))),
+      };
+    }),
     ...elements
       .filter((e) => e.kind !== 'V' || rest.has(e))
-      .map(({ name, kind, between: [a, b] }): Part => ({
+      .map(({ name, kind, between: [a, b], value, copies }): Part => ({
         name,
         kind,
         between: [node(a), node(b)],
+        ...(sizes && sizeOf(copies, value && written(value, formatSI))),
       })),
     ...others.map((o) => {
       const terminals = terminalsOf(
         { ...o, nodes: o.nodes.map(node) },
         o.ports && inside.get(o.model!),
       );
-      return o.ports
-        ? boxOf(o.name, terminals, o.model)
-        : otherPart(o.name, terminals, o.model, o.type);
+      if (o.ports) return boxOf(o.name, terminals, o.model);
+      const part = otherPart(o.name, terminals, o.model, o.type);
+      return sizes && part.kind !== 'box' ? { ...part, ...sizeOf(o.copies, undefined) } : part;
     }),
   ];
   // The order of the lines says nothing about the circuit, and the drawing can depend on the order of the
@@ -132,7 +171,7 @@ function drawnOf(
 
 /** The plain list of the circuit of a SPICE netlist, with what the designer has to know of it. */
 export function circuitFromNetlist(text: string, options: PlainNetlistOptions = {}): PlainNetlist {
-  const { facts = spiceModelFacts } = options;
+  const { facts = spiceModelFacts, sizes } = options;
   const file = readSpice(text);
   const { circuits, unread } = file;
   const wanted = options.circuit ?? file.proposed ?? circuits[0]?.name;
@@ -149,7 +188,7 @@ export function circuitFromNetlist(text: string, options: PlainNetlistOptions = 
       return { model, ...(guess ? { guess } : {}), parts };
     });
   return {
-    ...drawnOf(file, shown, facts),
+    ...drawnOf(file, shown, { facts, sizes }),
     circuit: whole.name,
     circuits,
     untyped,

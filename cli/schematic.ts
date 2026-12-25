@@ -16,6 +16,8 @@ export interface SchematicOptions {
   /** The channel type of models, by their names. */
   readonly types?: Readonly<Record<string, 'n' | 'p'>>;
   readonly style?: Style;
+  /** Whether each part shows the size that the netlist gives it. */
+  readonly sizes?: boolean;
 }
 
 /** What the reader says of the netlist, and what the drawing shows in another way than the netlist has
@@ -36,7 +38,7 @@ export interface Schematic {
 /** Draw one circuit of a SPICE or CDL netlist. */
 export function schematicOf(
   text: string,
-  { circuit: name, types = {}, style }: SchematicOptions = {},
+  { circuit: name, types = {}, style, sizes }: SchematicOptions = {},
 ): Schematic {
   // SPICE compares names without letter case.
   const given = new Map(Object.entries(types).map(([model, type]) => [model.toLowerCase(), type]));
@@ -50,6 +52,7 @@ export function schematicOf(
   const plain = circuitFromNetlist(text, {
     ...(name === undefined ? {} : { circuit: name }),
     facts,
+    ...(sizes ? { sizes } : {}),
   });
   const { circuit, circuits, untyped, notes, unread } = plain;
   const report = {

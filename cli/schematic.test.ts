@@ -94,6 +94,22 @@ R1 out 0 1k`;
     expect(drawn({ gateLines: false })).not.toBe(both);
   });
 
+  it('has the size of each part where the caller asks for it', () => {
+    const text = `sizes
+M1 out in 0 0 nch W=4u L=0.5u m=4
+M2 out b vdd vdd pch W=wp L=1u
+R1 out 0 100k
+CC in out 1p`;
+    const { svg, report } = schematicOf(text, { sizes: true });
+    for (const size of ['4/0.5 ×4', 'wp/1', '100k', '1p']) expect(svg).toContain(`>${size}<`);
+    expect(report.notes.map((n) => n.reason)).toEqual([
+      'The file gives no value for wp. Paste the line that sets it.',
+    ]);
+    const bare = schematicOf(text);
+    expect(bare.svg).not.toContain('100k');
+    expect(bare.report.notes).toEqual([]);
+  });
+
   it('is missing where the caller names a circuit or a model that the netlist does not have', () => {
     const circuit = schematicOf(OTA, { circuit: 'otx' });
     expect(circuit.svg).toBeUndefined();

@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { drawCircuit, svgOf, type Part } from '.';
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
+import { touching } from './readback';
 
 const count = (s: string, what: RegExp): number => [...s.matchAll(what)].length;
 
@@ -61,6 +62,29 @@ describe('the picture', () => {
     expect(svg).toMatch(
       />bias<\/text><text [^>]*>current<\/text><text [^>]*data-value=""><\/text><\/g>/,
     );
+  });
+
+  it('writes the value of a part under its name, or after it where the part lies down', () => {
+    const { parts, ports } = CIRCUITS['an LDO with its bias'];
+    const circuit = circuitOf(parts, ports);
+    const values: Record<string, string> = { MP: '50/0.18 ×40', CC: '1p', R1: '<r>' };
+    const valued = circuit.parts.map((p) =>
+      p.name in values ? { ...p, value: values[p.name] } : p,
+    ) as Part[];
+    const d = drawCircuit({ ...circuit, parts: valued });
+    const svg = svgOf(d);
+    const textsAt = (name: string): string[] =>
+      [
+        ...svg
+          .split(`<g data-part="${name}">`)[1]
+          .split('</g><g')[0]
+          .matchAll(/>([^<>]+)</g),
+      ].map((m) => m[1]);
+    expect(textsAt('MP')).toEqual(['MP', '50/0.18 ×40']);
+    expect(textsAt('CC')).toEqual(['CC', '1p']);
+    expect(textsAt('R1')).toEqual(['R1', '&lt;r&gt;']);
+    expect(textsAt('M1')).toEqual(['M1']);
+    expect(touching(d)).toEqual([]);
   });
 
   it('gives each part and each name of a node an area to click on, as wide as its text', () => {

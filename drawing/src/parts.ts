@@ -10,7 +10,9 @@ interface Named {
   readonly name: string;
   /** What stands in place of the name, such as `load current`. */
   readonly label?: string;
-  /** The most letters of a value that a screen writes under the name. The drawing keeps this room free. */
+  /** The value of the part, which stands under the name, such as `5/0.5` for the size of a transistor. */
+  readonly value?: string;
+  /** The most letters of a value that a screen writes there instead. The drawing keeps this room free. */
   readonly room?: number;
 }
 
