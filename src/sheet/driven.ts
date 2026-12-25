@@ -5,7 +5,6 @@
 // Every relation of the sheet is written as a form over what can move: what a search finds and what a
 // table gives. The check then uses only what follows from these forms. Pure; zero DOM.
 
-import type { DeviceTable } from '../types';
 import { currentTermOf, nodeRules, type NodeCurrent } from './balances';
 import { Calculation } from './calculate';
 import type { Circuit } from './circuit';
@@ -42,6 +41,9 @@ interface Question {
    *  each table is read at the voltages of the nodes. The check of the wiring compares both at a
    *  result. At a trial value of a search, they hold only where they follow from the sheet. */
   readonly about?: ReadonlySet<string>;
+  /** What a table gives without a searched value is a number, for example the width of a bias transistor with a
+   *  typed gm/ID. Without it, all that a table gives moves. */
+  readonly hasNumbers?: true;
 }
 
 /** Whether a sheet with fixed sizes has at most one operating point. */
@@ -90,7 +92,7 @@ export function oneWayOf(circuit: Circuit, x: string): OneWay {
   const earlier = searchedIn(circuit).filter((id) => id !== x && about.has(id));
   const ask = (q: Omit<Question, 'about'>): OnePoint => {
     const asked = circuitFor(circuit, { ...q, about });
-    const open = q.free.find((id) => !asked.shows(id));
+    const open = q.free.find((id) => !asked.fromNode(id));
     return open === undefined
       ? atMostOnePoint(asked)
       : { shown: false, reason: { kind: 'open', nodes: [partsOf(open).name] } };
@@ -106,6 +108,13 @@ export function oneWayOf(circuit: Circuit, x: string): OneWay {
   return { earlier, across: alone.find((a) => !a.shown) ?? moving(x), with: moving };
 }
 
+/** A sheet as the circuit in which the searched voltages `names` are to be found. What waits for another
+ *  searched value is left out. */
+export const circuitOfVoltages = (circuit: Circuit, names: readonly string[]): AskedCircuit => {
+  const ids = names.map((name) => `p:${name}`);
+  return circuitFor(circuit, { free: ids, stay: [], hold: ids, hasNumbers: true });
+};
+
 /** The unknowns that the searches of a circuit find. */
 const searchedIn = ({ graph }: Circuit): string[] =>
   graph.relations.filter((r) => r.determines === null).map(givenBy);
@@ -113,7 +122,7 @@ const searchedIn = ({ graph }: Circuit): string[] =>
 /** The unknowns of a sheet as forms over what moves, for one question. */
 type SheetForms = ReturnType<typeof formsFor>;
 
-function formsFor(circuit: Circuit, { free, stay, about }: Question) {
+function formsFor(circuit: Circuit, { free, stay, about, hasNumbers }: Question) {
   const { graph, levels } = circuit;
   const relations = relationsOf(graph);
   const readers = readersIn(graph);
@@ -126,7 +135,9 @@ function formsFor(circuit: Circuit, { free, stay, about }: Question) {
       for (const reader of readers.get(id) ?? []) if (!searched.has(reader)) all.add(reader);
     return all;
   };
-  const moves = readersOf((id, by) => !by || by.kind === 'table' || free.includes(id));
+  const moves = readersOf((id, by) =>
+    hasNumbers ? searched.has(id) : !by || by.kind === 'table' || free.includes(id),
+  );
   /** What the question says nothing about. */
   const outside = readersOf(
     (id, by) =>
@@ -177,10 +188,19 @@ function formsFor(circuit: Circuit, { free, stay, about }: Question) {
         factorsOf(m).some((f) => f !== '' && !(f.startsWith('?') && !moves.has(f.slice(1)))),
       ),
     );
+  /** The part of a form that moves, with the sum of the rest as a number. That is NaN where a value in it is
+   *  not known. */
+  const valued = (form: Poly): Poly => {
+    const out = moving(form);
+    let rest = 0;
+    for (const [m, c] of form) if (!out.has(m)) rest += m === '' ? c : NaN;
+    return add(out, constPoly(rest));
+  };
   return {
     formOf,
     said,
     moving,
+    valued,
     numberOf,
     volt: (w: string): Poly => (w === GROUND ? new Map() : formOf(nodeId(w))),
     relation: (id: string): Poly => said(relations.get(id) as StructureRelation),
@@ -205,9 +225,10 @@ interface Flow {
 /** The current of each part of a netlist that the sheet gives, by its term (currentTermOf). One that
  *  reads something outside the question is left out. `nodes` has the currents of each node. */
 function flowsOf(
-  { tree, levels }: Circuit,
+  { levels }: Circuit,
   nodes: readonly (readonly NodeCurrent[])[],
-  { formOf, said, volt, isOut, isOutAt }: SheetForms,
+  { formOf, volt, isOut, isOutAt }: SheetForms,
+  valueOf: (component: FlatElement) => Poly,
 ): Map<string, Flow> {
   const flows = new Map<string, Flow>();
   const apart = (a: string, b: string): Poly => add(volt(a), volt(b), -1);
@@ -230,14 +251,13 @@ function flowsOf(
     return { form: formOf(id('id')), wiring, size: formOf(id('W')) };
   };
   const component = (c: NodeCurrent & { readonly element: FlatElement }): Flow | undefined => {
-    const { element, from, to, sheet } = c.element;
+    const { element, from, to } = c.element;
     const id = componentId(c.element);
     if (isOut(id) || isOutAt(from) || isOutAt(to)) return undefined;
     const current = atomPoly(currentTermOf(c));
     if (element.kind === 'I')
       return { form: formOf(id), wiring: [], size: formOf(id), own: current };
-    const [expr, at] = [String(element.value), sheet.statedAt.path];
-    const value = said({ expr, at, binds: tree.reads(expr, at).binds });
+    const value = valueOf(c.element);
     const across = add(node(from), node(to), -1);
     if (element.kind === 'R') {
       const ohms = constantOf(value);
@@ -274,16 +294,28 @@ const sumOf = (
 /** The voltage of a node by its name. */
 const node = (w: string): Poly => (w === GROUND ? new Map() : atomPoly(w));
 
-/** A sheet with fixed sizes as a circuit, for one question. `shows` tells whether a searched value
- *  follows from the voltage of a node. */
-function circuitFor(
-  circuit: Circuit,
-  question: Question,
-): SizedCircuit & { readonly shows: (id: string) => boolean } {
+/** A value that follows from the voltage of a node: `times` that voltage, and `plus`. */
+export interface FromNode {
+  readonly node: string;
+  readonly times: number;
+  readonly plus: number;
+}
+
+/** A sheet with fixed sizes as a circuit, for one question. */
+interface AskedCircuit extends SizedCircuit {
+  /** How a searched value follows from the voltage of a node, or undefined where it follows from none. */
+  readonly fromNode: (id: string) => FromNode | undefined;
+}
+
+function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
   const { hold, about } = question;
   const flat = flatCircuit(circuit.tree.levels.values());
   const sheet = formsFor(circuit, question);
-  const { formOf, moving, volt, isOutAt, numberOf } = sheet;
+  const { formOf, said: saidBy, moving, valued, volt, isOutAt, numberOf } = sheet;
+  const valueOf = ({ element, sheet: { statedAt } }: FlatElement): Poly => {
+    const [expr, at] = [String(element.value), statedAt.path];
+    return saidBy({ expr, at, binds: circuit.tree.reads(expr, at).binds });
+  };
   const currentOf = (e: FlatElement): number | undefined => numberOf(componentId(e));
   const rules = nodeRules(flat, currentOf);
   const all = [...rules.values()];
@@ -291,21 +323,23 @@ function circuitFor(
     circuit,
     all.map((r) => r.currents),
     sheet,
+    valueOf,
   );
 
   // What holds: the relations of the searches and, at a result, the wiring.
-  const facts = hold.map((id) => moving(sheet.relation(id)));
+  const facts = hold.map(sheet.relation);
   if (!about) {
-    for (const { wiring } of flows.values()) facts.push(...wiring.map(moving));
+    for (const { wiring } of flows.values()) facts.push(...wiring);
     for (const { rule, currents } of all)
       if (rule === 'balanced')
-        facts.push(moving(sumOf(currents, (term) => flows.get(term)?.form) ?? new Map()));
+        facts.push(sumOf(currents, (term) => flows.get(term)?.form) ?? new Map());
   }
-  const { rank } = rankOf(facts);
+  const changes = facts.map(moving);
+  const { rank } = rankOf(changes);
   /** Whether a form has one value in every state that is asked about. */
   const stays = (form: Poly): boolean => {
     const row = moving(form);
-    return row.size === 0 || rankOf([...facts, row]).rank === rank;
+    return row.size === 0 || rankOf([...changes, row]).rank === rank;
   };
 
   // The names of the circuit, each with its form: the voltage of a node, and a current that follows
@@ -346,16 +380,18 @@ function circuitFor(
     else loose.add(w);
     const isStill = isOutAt(w) || stays(volt(w));
     if (isStill) known.push(node(w));
-    if (isStill && isBalanced) lines.push(node(w));
+    if (isStill && isBalanced) lines.push(add(node(w), constPoly(numberOf(nodeId(w)) ?? NaN), -1));
     else if (isStill) held.add(w);
     if (!isOutAt(w)) named.set(w, volt(w));
   }
   // What the sheet says besides: the statements about the names that are left when every other value is
   // eliminated.
-  const said = [...named].map(([name, form]) => add(atomPoly(name), marked(moving(form)), -1));
-  for (const row of eliminate([...said, ...facts.map(marked)], (term) => !named.has(term))) {
-    if (rankOf([...known, row]).rank === rankOf(known).rank) continue;
-    known.push(row);
+  const said = [...named].map(([name, form]) => add(atomPoly(name), marked(valued(form)), -1));
+  const isHidden = (term: string): boolean => term !== '' && !named.has(term);
+  for (const row of eliminate([...said, ...facts.map((f) => marked(valued(f)))], isHidden)) {
+    const change = changeOf(row);
+    if (rankOf([...known, change]).rank === rankOf(known).rank) continue;
+    known.push(change);
     lines.push(row);
   }
 
@@ -366,23 +402,32 @@ function circuitFor(
     lines,
     currentOf,
     sizedOn: ({ at }) => ({
-      table: circuit.levels.get(at.path)?.table as DeviceTable,
+      table: circuit.levels.get(at.path)?.table,
       L: constantOf(formOf(`d:${at.path}L`)) as number,
+      W: constantOf(formOf(`d:${at.path}W`)),
     }),
+    ohmsOrVolts: (e) => constantOf(valueOf(e)),
     reach: (w) => {
       const v = w === GROUND ? 0 : numberOf(nodeId(w));
       return v === undefined ? undefined : [v, v];
     },
-    shows: (id) =>
-      [...named].some(([name, form]) => {
-        const moves = rules.has(name) || wires.includes(name) ? moving(form) : new Map();
-        return moves.size === 1 && moves.has(`?${id}`);
-      }),
+    fromNode: (id) => {
+      for (const [node, form] of named) {
+        const k = form.get(`?${id}`);
+        if (!k || !(rules.has(node) || wires.includes(node)) || moving(form).size > 1) continue;
+        return { node, times: 1 / k, plus: -(valued(form).get('') ?? 0) / k };
+      }
+      return undefined;
+    },
   };
 }
 
 /** A form with its terms spelt apart from the names of nodes and currents. */
-const marked = (form: Poly): Poly => new Map([...form].map(([term, c]) => [`~${term}`, c]));
+const marked = (form: Poly): Poly =>
+  new Map([...form].map(([term, c]) => [term === '' ? '' : `~${term}`, c]));
+
+/** What a form says about a change: everything but its number. */
+const changeOf = (form: Poly): Poly => new Map([...form].filter(([term]) => term !== ''));
 
 /** What `rows` say without the terms that `isHidden` picks. */
 function eliminate(rows: readonly Poly[], isHidden: (term: string) => boolean): Poly[] {

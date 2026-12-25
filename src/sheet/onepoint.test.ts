@@ -33,6 +33,7 @@ const sized = (
   sizedOn: ({ line }) => ({ table: line.polarity === 'p' ? pTable : table, L: 1e-6 }),
   held: new Set(held),
   currentOf: () => 1e-5,
+  ohmsOrVolts: () => 1e3,
   lines: lines.map((src) => normalizeSrc(src, atomPoly)),
   reach: (w) => more.at?.[w] ?? (w === 'gnd' ? [0, 0] : w === 'vdd' ? [VDD, VDD] : [0, VDD]),
   ...more,

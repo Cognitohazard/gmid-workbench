@@ -206,9 +206,13 @@ test('a map with one length has a line along each, and names the same designs wi
   await expect(map.locator('[data-map-line]')).toHaveCount(lines);
   const across = [await cells('smallest'), await cells('roomiest')];
   expect(across).toEqual(up.map(([gmId, length, ...rest]) => [length, gmId, ...rest]));
+});
 
-  // A map without a length has no marks, because every value there is calculated.
-  await drawMap(sp, 'gm_id_in', 'I_tail');
+test('a map without a length has no marks, because every value there is calculated', async ({
+  page,
+}) => {
+  test.slow();
+  const { map } = await otaMap(page, 'gm_id_in', 'I_tail');
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
   await expect(map.locator('[data-map-line], [data-map-dot], [data-map-key]')).toHaveCount(0);
 });

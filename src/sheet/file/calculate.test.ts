@@ -1832,7 +1832,15 @@ it('names the voltage that a transistor waits for, where its search finds none',
 
 it('names the voltage that was not found where a transistor waits for another one', () => {
   const { path, doc } = libraryEntries().find((e) => e.path === 'otas/folded-cascode-ota')!;
-  const { lines } = readSheet(converted(path, doc));
+  const sheet = converted(path, doc);
+  // At so low an input, the pair can't carry its current.
+  Object.assign(
+    sheet.params!.find((p) => 'operatingRange' in p)!,
+    {
+      operatingRange: { min: 0.3, max: 1.05 },
+    },
+  );
+  const { lines } = readSheet(sheet);
   const [low] = evaluateLines(lines!, table, undefined, { settings }).rangeEnds!;
   // The search for the drain voltage of the input pair fails, so its tail voltage is not calculated either.
   for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])

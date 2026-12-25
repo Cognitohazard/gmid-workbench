@@ -39,6 +39,18 @@ function endSlope(h0: number, h1: number, d0: number, d1: number): number {
   return d0 * d1 < 0 && Math.abs(m) > 3 * Math.abs(d0) ? 3 * d0 : m;
 }
 
+/** The slope at the stored point `i` of the curve through the points `y` of a whole axis (curveAt). */
+export function slopeAt(values: ArrayLike<number>, y: ArrayLike<number>, i: number): number {
+  const gap = (k: number): number => values[k + 1] - values[k];
+  const mean = (k: number): number => (y[k + 1] - y[k]) / gap(k);
+  const last = values.length - 1;
+  if (last === 0) return 0;
+  if (last === 1) return mean(0);
+  if (i === 0) return endSlope(gap(0), gap(1), mean(0), mean(1));
+  if (i === last) return endSlope(gap(last - 1), gap(last - 2), mean(last - 1), mean(last - 2));
+  return innerSlope(gap(i - 1), gap(i), mean(i - 1), mean(i));
+}
+
 /**
  * The curve at `r`, through `y0` and `y1` at the two ends of the interval and `yBelow` and `yAbove`
  * at the stored points beyond them. NaN stands for a point there is none of: beyond the interval

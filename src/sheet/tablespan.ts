@@ -435,11 +435,17 @@ function readWeakEnds(grid: Grid): boolean {
   const step = strides(grid.shape)[d];
   for (let i = 0; i < id.length; i++) {
     if (Math.floor(i / step) % n) continue;
-    const curve = Array.from({ length: n }, (_, k) => gm[i + k * step] / id[i + k * step]);
+    const gmId = (k: number): number => gm[i + k * step] / id[i + k * step];
+    let peak = -Infinity;
+    let isEmpty = true;
+    for (let k = 0; k < n; k++) {
+      const x = gmId(k);
+      if (x > peak && x < Infinity) peak = x;
+      if (x === x) isEmpty = false;
+    }
     // A curve at V_DS = 0 has no gm/ID.
-    if (curve.every(Number.isNaN)) continue;
-    const peak = Math.max(...curve.filter(Number.isFinite));
-    if (!(curve[strongFirst(grid) ? n - 1 : 0] >= peak / 2)) return false;
+    if (isEmpty) continue;
+    if (!(gmId(strongFirst(grid) ? n - 1 : 0) >= peak / 2)) return false;
   }
   return true;
 }
@@ -492,6 +498,11 @@ function pastLastVsb({ device, table, by, diode, bias }: Transistor): PastTable 
   return { device, axis: 'vsb', end, side: isAbove ? 'above' : 'below', reach };
 }
 const PAST_WEAK_END = 2;
+
+/** The largest current of a transistor past the end of the sweep of V_GS where the current is smallest, as a
+ *  multiple of its value there. Infinite where the table says nothing of it. */
+export const mostPastWeakEnd = (table: DeviceTable): number =>
+  endsInWeakInversion(table) ? PAST_WEAK_END : Infinity;
 /** A slope that nothing bounds. */
 const ANY: Range = [-Infinity, Infinity];
 /** A current past the weak end is above zero. No sweep of V_GS is so wide that the current falls by this. */
