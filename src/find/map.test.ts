@@ -8,10 +8,13 @@
 import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
-import { buildSheetRefIndex, lineText, resolvedSheet, runSheet, withParams } from '../sheet';
-import type { SheetCheck, SheetDoc, SheetVar } from '../sheet';
-import { readSheet } from '../sheet/file';
+import { lineText, resolvedSheet, runSheet, withParams } from '../sheet';
+import type { SheetDoc, SheetResult } from '../sheet';
+import { linesOfFile, m1Of, oneTransistor } from '../sheet/file/file.fixtures';
+import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
+import type { LinedSheet } from '../sheet/lines';
+import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
 import { choiceMap, gateArea, joined, readsOn, type ChoiceMap, type MapRow, type Span } from '.';
 import { ClearPart } from './room';
@@ -32,41 +35,59 @@ const demo = (corner = 'tt'): DeviceTable => {
 const tt = demo();
 const TT = { corner: 'tt', temp: 27 };
 
-const check = (id: string, lhs: string, op: SheetCheck['op'], rhs: string): SheetCheck => ({
+type FileChoice = Extract<FileParam, { owner: 'choice' }>;
+const check = (id: string, lhs: string, op: FileCheck['op'], rhs: FileCheck['rhs']): FileCheck => ({
   id,
-  kind: 'spec',
+  kind: 'critical',
   lhs,
   op,
   rhs,
 });
-const L_X: SheetVar = { name: 'L_x', value: nm(400), unit: 'm', role: 'choice' };
-const GMID: SheetVar = {
+const L_X: FileChoice = { name: 'L_x', owner: 'choice', value: nm(400), unit: 'm' };
+const GMID: FileChoice = {
   name: 'gmid',
+  owner: 'choice',
   value: 12,
   unit: '1/V',
-  role: 'choice',
   range: { min: 8, max: 20 },
 };
 /** One transistor with its length and its gm/ID as choices, and the requirements of `checks`. */
-const amp = (checks: SheetCheck[], params: SheetVar[] = [L_X, GMID]): SheetDoc => ({
-  formatVersion: 2,
-  nodes: 'none',
-  title: 'amp',
-  description: '',
-  params,
-  givens: { gm_id: 'gmid', id: '20u', L: 'L_x', vds: String(VDS), region: 'none' },
-  equations: [{ name: 'Av', expr: 'gm/gds' }],
-  checks,
-});
+const ampFile = (checks: FileCheck[], params: FileParam[] = [L_X, GMID]): FileSheet =>
+  oneTransistor(
+    { gm_id: 'gmid', id: 20e-6, L: 'L_x', vds: VDS, region: 'none' },
+    { title: 'amp', params, equations: [{ name: 'Av', expr: 'M1.gm/M1.gds' }], checks },
+  );
+const amp = (checks: FileCheck[], params?: FileParam[]): LinedSheet =>
+  linesOfFile(ampFile(checks, params));
+/** The same transistor in the older form, with the keys of `over`. */
+const older = (over: Partial<SheetDoc> = {}): SheetDoc =>
+  olderForm({
+    formatVersion: 2,
+    nodes: 'none',
+    title: 'amp',
+    params: [
+      { name: 'L_x', value: nm(400), unit: 'm', role: 'choice' },
+      { name: 'gmid', value: 12, unit: '1/V', role: 'choice', range: { min: 8, max: 20 } },
+    ],
+    givens: { gm_id: 'gmid', id: '20u', L: 'L_x', vds: String(VDS), region: 'none' },
+    equations: [{ name: 'Av', expr: 'gm/gds' }],
+    checks: [],
+    ...over,
+  });
+/** The gate area of M1. */
+const areaOf = (res: SheetResult): number => {
+  const { W, L } = m1Of(res).sizing!;
+  return W * L;
+};
 /** The length at which the gain is `target` at a gm/ID. */
 const lengthFor = (target: number, gmid: number): number => (target / gmid - VDS) / VA_PER_L;
 
-const map = (doc: SheetDoc, names: [string, string] = ['gmid', 'L_x']): ChoiceMap =>
+const map = (doc: SheetDoc | LinedSheet, names: [string, string] = ['gmid', 'L_x']): ChoiceMap =>
   choiceMap(names, doc, tt);
 const spans = (r: MapRow): Span[] => r.pieces.map(({ ends: [lo, hi] }) => [lo.at, hi.at]);
 const at = (m: ChoiceMap, x: number): MapRow => m.rows.find((r) => Math.abs(r.x / x - 1) < 1e-9)!;
 /** The verdict of an ordinary run of the design at two values. */
-const passes = (doc: SheetDoc, values: Record<string, number>): boolean =>
+const passes = (doc: LinedSheet, values: Record<string, number>): boolean =>
   runSheet(withParams(doc, values), tt).verdict?.verdict === 'feasible';
 
 describe('the rows of a map', () => {
@@ -254,18 +275,21 @@ describe('what decides a map', () => {
   });
 
   it('is every condition and every end of the operating range that the verdict checks', () => {
-    const doc: SheetDoc = {
-      ...amp([check('gain', 'Av', '>=', '45'), check('swing', 'gmid', '<=', '18 - V_in')]),
-      operatingRange: [{ name: 'high', set: { V_in: '1.5' } }],
-    };
-    doc.params.push({ name: 'V_in', value: 0, unit: 'V', role: 'spec' });
+    const doc = amp(
+      [check('gain', 'Av', '>=', '45'), check('swing', 'gmid', '<=', '18 - V_in')],
+      [
+        L_X,
+        GMID,
+        { name: 'V_in', owner: 'spec', value: 0, unit: 'V', operatingRange: { max: 1.5 } },
+      ],
+    );
     const [both] = groupDevices([demo(), demo('ss')]);
     const keys = [TT, { corner: 'ss', temp: 27 }];
     const m = choiceMap(['L_x', 'gmid'], doc, both, keys);
     const row = at(m, nm(1000));
     expect(row.pieces[0].ends[1]).toMatchObject({
       at: 16.5,
-      by: { id: 'swing', at: { key: TT, rangeEnd: 'high' } },
+      by: { id: 'swing', at: { key: TT, rangeEnd: 'V_in=hi' } },
     });
     // Without a list of conditions, all that the device has are checked.
     expect(choiceMap(['L_x', 'gmid'], doc, both)).toEqual(m);
@@ -284,28 +308,41 @@ describe('what decides a map', () => {
 
   it('is nothing on a sheet that is not well formed, and in a block that is not found', () => {
     const noAnswer = Array(10).fill('no-answer');
-    const odd = amp([{ ...check('odd', 'Av', '>=', '1'), op: '=>' as SheetCheck['op'] }]);
-    expect(map(odd).rows.map((r) => r.none?.why)).toEqual(noAnswer);
-    const named = { ...amp([]), operatingRange: [{ name: 'bad@name', set: { gmid: '10' } }] };
-    expect(map(named).rows.map((r) => r.none?.why)).toEqual(noAnswer);
-    const leaf: SheetDoc = { title: 'leaf', params: [], equations: [], checks: [] };
-    const refs = buildSheetRefIndex([{ path: 'blocks/leaf', doc: leaf }]);
-    const withRef = (ref: string): MapRow[] => {
-      const doc = { ...amp([]), blocks: [{ name: 'c', ref }] };
-      return [...choiceMap(['gmid', 'L_x'], doc, tt, undefined, undefined, refs).rows];
-    };
-    expect(withRef('blocks/leaf').every((r) => r.pieces.length === 1)).toBe(true);
-    expect(withRef('blocks/nope').map((r) => r.none?.why)).toEqual(noAnswer);
+    // The reader names both, and what it reads still goes to the map.
+    const rowsOf = (file: unknown): readonly MapRow[] => map(readSheet(file).lines!).rows;
+    const odd = { id: 'odd', kind: 'critical', lhs: 'Av', op: '=>', rhs: 1 };
+    expect(rowsOf({ ...ampFile([]), checks: [odd] }).map((r) => r.none?.why)).toEqual(noAnswer);
+    const withRef = (ref: string): readonly MapRow[] =>
+      rowsOf({
+        ...ampFile([]),
+        blocks: [{ name: 'c', ref }],
+        sheets: [{ name: 'leaf', sheet: { formatVersion: 3, title: 'leaf' } }],
+      });
+    expect(withRef('leaf').every((r) => r.pieces.length === 1)).toBe(true);
+    expect(withRef('nope').map((r) => r.none?.why)).toEqual(noAnswer);
+  });
+
+  it('is nothing where an end of the operating range has a name that is not allowed', () => {
+    const named = older({ operatingRange: [{ name: 'bad@name', set: { gmid: '10' } }] });
+    expect(map(named).rows.map((r) => r.none?.why)).toEqual(Array(10).fill('no-answer'));
   });
 
   it('is the choice of the parent where a block has a length that was given to the search', () => {
     const gain = [check('gain', 'Av', '>=', '40')];
-    const inside = (own: Partial<SheetVar>): MapRow[] => {
-      const block = amp(gain, [{ ...L_X, ...own }, GMID]);
+    const inside = (own: Partial<FileChoice>): MapRow[] => {
+      const sheet = ampFile(gain, [{ ...L_X, ...own }, GMID]);
       const params = { L_x: 'L_x', gmid: 'gmid' };
-      return [...map({ ...amp([]), blocks: [{ name: 'c', params, doc: block }] }).rows];
+      return [
+        ...map(
+          linesOfFile({
+            ...ampFile([]),
+            blocks: [{ name: 'c', ref: 'amp', params }],
+            sheets: [{ name: 'amp', sheet }],
+          }),
+        ).rows,
+      ];
     };
-    const rows = inside({ prefer: 'min' });
+    const rows = inside({ value: 'find' });
     expect(rows.some((r) => r.pieces.length)).toBe(true);
     expect(rows).toEqual(inside({}));
     // The edges are those of the same requirement on the sheet itself.
@@ -314,11 +351,16 @@ describe('what decides a map', () => {
 });
 
 describe('the axes', () => {
-  it('take any param with a range that a sweep walks, also a requirement', () => {
-    const doc = amp([check('gain', 'Av', '>=', 'Av_target')]);
-    doc.params.push({ name: 'Av_target', value: 40, min: 20, max: 60, role: 'spec' });
+  it('take any param with a range, also the target of a requirement', () => {
+    const target: FileChoice = {
+      name: 'Av_target',
+      owner: 'choice',
+      value: 40,
+      range: { min: 20, max: 60 },
+    };
+    const doc = amp([check('gain', 'Av', '>=', 'Av_target')], [L_X, GMID, target]);
     const m = map(doc, ['Av_target', 'L_x']);
-    expect(m.x.searched).toMatchObject({ lo: 20, hi: 60, ends: ['sweep', 'sweep'] });
+    expect(m.x.searched).toMatchObject({ lo: 20, hi: 60, ends: ['range', 'range'] });
     for (const { x, pieces } of m.rows) {
       const exact = Math.max(lengthFor(x, 12), nm(150));
       expect(pieces[0].ends[0].at - exact).toBeGreaterThan(-1e-12);
@@ -326,22 +368,21 @@ describe('the axes', () => {
     }
   });
 
-  it('are empty where nothing gives a range, for the same param twice, and for a solved one', () => {
-    const doc = amp([]);
-    doc.params.push(
-      { name: 'I_x', value: 1e-6, unit: 'A', role: 'choice' },
-      { name: 'k', value: 1, min: 0, max: 2, role: 'choice', solveFor: 'Av' },
-    );
-    for (const names of [
-      ['gmid', 'I_x'],
-      ['gmid', 'gmid'],
-      ['gmid', 'k'],
-      ['gmid', 'nothing'],
-    ] as [string, string][]) {
-      const m = map(doc, names);
-      expect(m.rows, names.join()).toEqual([]);
-      expect(m.y).toEqual({ name: names[1] });
-    }
+  const empty = (doc: SheetDoc | LinedSheet, second: string): void => {
+    const m = map(doc, ['gmid', second]);
+    expect(m.rows, second).toEqual([]);
+    expect(m.y).toEqual({ name: second });
+  };
+
+  it('are empty where nothing gives a range, for the same param twice, and for an unknown name', () => {
+    const doc = amp([], [L_X, GMID, { name: 'I_x', owner: 'choice', value: 1e-6, unit: 'A' }]);
+    for (const second of ['I_x', 'gmid', 'nothing']) empty(doc, second);
+  });
+
+  it('are empty for a param that an equation gives', () => {
+    const doc = older();
+    doc.params.push({ name: 'k', value: 1, min: 0, max: 2, role: 'choice', solveFor: 'Av' });
+    empty(doc, 'k');
   });
 });
 
@@ -354,11 +395,13 @@ describe('the designs of a map', () => {
   const m = map(doc);
 
   it('carry the gate area and the results of an ordinary run, or none where the run has none', () => {
-    expect(m.results.map((r) => r.name)).toEqual(['Av']);
+    // After the equation come the values of the transistor.
+    expect(m.results[0].name).toBe('Av');
+    expect(m.results.slice(1).every((r) => r.name.startsWith('M1__'))).toBe(true);
     for (const p of m.pairs.slice(0, 12)) {
       const run = runSheet(withParams(doc, { gmid: p.x, L_x: p.y }), tt);
-      expect(p.values).toEqual([run.values.Av]);
-      expect(p.area).toBe(run.sizing!.W * run.sizing!.L);
+      expect(p.values[0]).toBe(run.values.Av);
+      expect(p.area).toBe(areaOf(run));
       expect(p.state).toBe(run.verdict?.verdict === 'feasible' ? 'passes' : 'fails');
     }
     const clear = m.pairs.filter((p) => p.state === 'passes').map((p) => p.values[0]!);
@@ -368,8 +411,8 @@ describe('the designs of a map', () => {
   it('give one value for a result that neither choice moves', () => {
     // The two choices cancel, but for the rounding of the arithmetic.
     const fixed = { name: 'fixed', expr: '1.1*(L_x*gmid)/gmid/L_x' };
-    const d = amp([check('size', 'L_x', '<=', '1u')]);
-    const { results } = map({ ...d, equations: [...d.equations, fixed] });
+    const d = ampFile([check('size', 'L_x', '<=', '1u')]);
+    const { results } = map(linesOfFile({ ...d, equations: [...d.equations!, fixed] }));
     const [lo, hi] = results.find((r) => r.name === 'fixed')!.span!;
     expect(lo).toBeCloseTo(1.1, 9);
     expect(hi).toBe(lo);
@@ -380,7 +423,7 @@ describe('the designs of a map', () => {
     for (let gmid = 8; gmid <= 17; gmid += 0.05) {
       const L = Math.ceil(lengthFor(45, gmid) / GRID - 1e-9) * GRID;
       const r = runSheet(withParams(doc, { gmid, L_x: L }), tt);
-      if (r.verdict?.verdict === 'feasible') best = Math.min(best, r.sizing!.W * r.sizing!.L);
+      if (r.verdict?.verdict === 'feasible') best = Math.min(best, areaOf(r));
     }
     expect(m.smallest!.area! / best).toBeLessThan(1.01);
     expect(m.smallest!.area! / best).toBeGreaterThan(0.99);
@@ -474,12 +517,12 @@ describe('the gate area of a design', () => {
   });
 
   it('counts the transistor of the sheet itself as often as its nodes are written', () => {
-    const one = amp([]);
+    const one = older();
     const nodes = { d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
     const pair: SheetDoc = { ...one, nodes: [nodes, { ...nodes, d: 'out2' }] };
     const res = runSheet(one, tt);
     expect(gateArea(pair, res)! / gateArea(one, res)!).toBeCloseTo(2, 12);
-    expect(gateArea(amp([]), { ...res, sizing: undefined })).toBeUndefined();
+    expect(gateArea(older(), { ...res, sizing: undefined })).toBeUndefined();
   });
 
   it('is not known where a transistor has no size', () => {

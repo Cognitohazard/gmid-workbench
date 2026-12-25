@@ -7,7 +7,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { evaluateLines } from './eval';
 import { readSheet, type FileSheet } from './file';
 import { converted, ota } from './file/circuits.fixtures';
-import { follower } from './followers.fixtures';
+import { olderFollower } from './followers.fixtures';
 import { evaluateSheet, runSheet, withParams } from './index';
 import { libraryEntries, REFS, sheet, table } from './library.fixtures';
 import { heldDocument } from './lines.fixtures';
@@ -89,8 +89,8 @@ it.each<[string, () => SheetResult]>([
 });
 
 it('is the same proof on the same table, for a circuit with fixed sizes', () => {
-  const base = evaluateSheet(follower(0.6), table, undefined);
-  const { doc } = heldDocument(follower(0.2), base);
+  const base = evaluateSheet(olderFollower(0.6), table, undefined);
+  const { doc } = heldDocument(olderFollower(0.2), base);
   const held = evaluateSheet(doc, table, undefined, { cornerCheck: true });
   expect(held.designPoint?.verdict).toBe('no-operating-point');
   expectSame();

@@ -6,6 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, toMostabCsv } from '../demo';
 import { importMostab } from '../import';
 import { sheetSensitivities } from '../sheet';
+import type { FileSheet } from '../sheet/file';
+import { linesOfFile, sought } from '../sheet/file/file.fixtures';
+import { olderForm } from '../sheet/lines.fixtures';
 import { rangePoints, type SheetDoc } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import {
@@ -26,9 +29,29 @@ import {
   type CornerSelection,
 } from './selection';
 
-/** A small sheet: x is solved from y = V, V and S are typed, and each moves on its own axis. A
- *  named end sets the floor, so a selection can leave it out. */
-const doc: SheetDoc = {
+/** A small sheet: x is found from y = V. V and S are specifications with an operating range, and so is
+ *  `slack` where a test gives it one. */
+const file = (slack?: { min: number; max: number }): FileSheet => ({
+  formatVersion: 3,
+  title: 'selection',
+  params: [
+    sought('x', 0, 10),
+    { name: 'V', owner: 'spec', value: 5, operatingRange: { min: 3, max: 7 } },
+    { name: 'S', owner: 'spec', value: 0.5, operatingRange: { min: 0, max: 1 } },
+    { name: 'x_floor', owner: 'choice', value: 0.5, range: { min: 0, max: 1.6 } },
+    { name: 'slack', owner: 'spec', value: 0, ...(slack ? { operatingRange: slack } : {}) },
+  ],
+  required: { y: 'V' },
+  equations: [
+    { name: 'y', expr: '2*x + 1' },
+    { name: 'side', expr: 'S + slack' },
+  ],
+  checks: [{ id: 'node-floor', kind: 'critical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
+});
+const doc = linesOfFile(file());
+
+/** The same sheet in the older form, with a range end that has a name and sets the floor. */
+const named: SheetDoc = olderForm({
   title: 'selection',
   polarity: 'n',
   params: [
@@ -36,19 +59,15 @@ const doc: SheetDoc = {
     { name: 'V', value: 5 },
     { name: 'S', value: 0.5 },
     { name: 'x_floor', value: 0.5, min: 0, max: 1.6 },
-    { name: 'slack', value: 0, min: 0, max: 1 },
   ],
-  equations: [
-    { name: 'y', expr: '2*x + 1' },
-    { name: 'side', expr: 'S + slack' },
-  ],
+  equations: [{ name: 'y', expr: '2*x + 1' }],
   checks: [{ id: 'node-floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
   operatingAxes: [
     { param: 'V', lo: '3', hi: '7' },
     { param: 'S', lo: '0', hi: '1' },
   ],
   operatingRange: [{ name: 'high-floor', set: { x_floor: '1.2' } }],
-};
+});
 
 const TT: ConditionKey = { corner: 'tt', temp: 27 };
 const SS: ConditionKey = { corner: 'ss', temp: 125 };
@@ -67,16 +86,16 @@ describe('the corner selection', () => {
   it('everything selected lists every condition alone and at every range point', () => {
     const corners = cornersOf(device, doc, ALL_CORNERS);
     const points = rangePoints(doc).map((p) => p.name);
-    expect(points).toEqual(['V=lo,S=lo', 'V=lo,S=hi', 'V=hi,S=lo', 'V=hi,S=hi', 'high-floor']);
+    expect(points).toEqual(['V=lo,S=lo', 'V=lo,S=hi', 'V=hi,S=lo', 'V=hi,S=hi']);
     expect(corners).toHaveLength(3 * (1 + points.length));
     expect(selectedRange(doc, ALL_CORNERS)).toBe(doc);
   });
 
-  it('two conditions, one of two axes and no named end give 2 × (1 + 2) = 6 corners, everywhere', () => {
+  it('two conditions and one of two axes give 2 × (1 + 2) = 6 corners, everywhere', () => {
     const sel: CornerSelection = {
       conditions: [SS, TT],
       excludeAxes: ['S'],
-      excludeEnds: ['high-floor'],
+      excludeEnds: [],
     };
     const corners = cornersOf(device, doc, sel);
     expect(corners.map((c) => `${label(c.key)} ${c.point?.name ?? ''}`)).toEqual([
@@ -87,10 +106,9 @@ describe('the corner selection', () => {
       'tt@27 V=lo',
       'tt@27 V=hi',
     ]);
-    // The axis left out stays at its design value; the named end is gone.
+    // The axis left out stays at its design value.
     const cut = selectedRange(doc, sel);
     expect(cut.operatingAxes?.map((a) => a.param)).toEqual(['V']);
-    expect(cut.operatingRange).toBeUndefined();
 
     // The corner run: the same six points, sized at the nominal and held at ss.
     const run = selectionRun(device, doc, sel);
@@ -128,12 +146,21 @@ describe('the corner selection', () => {
     ]);
   });
 
+  it('lists a range end with a name after the axes, and a selection can leave it out', () => {
+    const points = (excludeEnds: string[]) =>
+      cornersOf(device, named, { conditions: [TT], excludeAxes: ['S'], excludeEnds }).map(
+        (c) => c.point?.name ?? '',
+      );
+    expect(points([])).toEqual(['', 'V=lo', 'V=hi', 'high-floor']);
+    expect(points(['high-floor'])).toEqual(['', 'V=lo', 'V=hi']);
+  });
+
   it('a condition no table holds is listed as absent, and the others run', () => {
     const gone: ConditionKey = { corner: 'sf', temp: 27 };
     const sel: CornerSelection = {
       conditions: [TT, gone, SS],
       excludeAxes: ['V', 'S'],
-      excludeEnds: ['high-floor'],
+      excludeEnds: [],
     };
     const { held, absent } = selectedConditions(device, sel);
     expect(held).toEqual([TT, SS]);
@@ -183,13 +210,10 @@ describe('the corner selection', () => {
   it('an axis the designer did not leave out counts, even one declared after the choice', () => {
     // One exclusion stored on the bench; the sheet then gains a third axis.
     const sel: CornerSelection = { conditions: [TT], excludeAxes: ['S'], excludeEnds: [] };
-    const grown: SheetDoc = {
-      ...doc,
-      operatingAxes: [...doc.operatingAxes!, { param: 'slack', lo: '0', hi: '1' }],
-    };
+    const grown = linesOfFile(file({ min: 0, max: 1 }));
     expect(selectedRange(grown, sel).operatingAxes?.map((a) => a.param)).toEqual(['V', 'slack']);
-    // 1 alone + 4 corners of two axes + the named end.
-    expect(cornersOf(device, grown, sel)).toHaveLength(6);
+    // 1 alone + 4 corners of two axes.
+    expect(cornersOf(device, grown, sel)).toHaveLength(5);
   });
 
   it('a script on the same files and the same selection gives the same runs, key for key', () => {
@@ -225,8 +249,8 @@ describe('the corner selection', () => {
       }));
     expect(facts(scripted)).toEqual(facts(direct));
     expect(facts(scripted).map((r) => r.points.map(([n]) => n))).toEqual([
-      ['', 'S=lo', 'S=hi', 'high-floor'],
-      ['', 'S=lo', 'S=hi', 'high-floor'],
+      ['', 'S=lo', 'S=hi'],
+      ['', 'S=lo', 'S=hi'],
     ]);
   });
 });
@@ -250,11 +274,7 @@ describe('a nominal condition more than one table claims', () => {
     expect(only.ambiguousAt).toEqual(tt);
     expect(baseOf(only, NOMINAL_ONLY)).toEqual(tt);
     expect(
-      selectionRun(
-        only,
-        { title: 'g', polarity: 'n', params: [], equations: [], checks: [] },
-        NOMINAL_ONLY,
-      ).keys,
+      selectionRun(only, linesOfFile({ formatVersion: 3, title: 'g' }), NOMINAL_ONLY).keys,
     ).toEqual([tt]);
     // With ss beside it, the rule still lands on tt.
     const [beside] = groupDevices([at('tt', 27), at('tt', 27, 2), at('ss', -40)]);

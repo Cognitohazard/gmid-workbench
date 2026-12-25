@@ -1,10 +1,13 @@
 // The engine's tolerances and caps as one value handed to every evaluation: held to their limits,
 // defaulted where absent, and — at their defaults — the numbers every golden is pinned at.
 
+import { olderForm } from './lines.fixtures';
 import { describe, expect, it } from 'vitest';
 import { atHalfMicron, loadedAt, loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
+import { linesOfFile, sought } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
 import { withParams, type SheetDoc } from './types';
 import {
   changedSettings,
@@ -78,28 +81,24 @@ describe('evaluating under settings', () => {
   it('says that a set whose moves grow did not settle, and not that a range is too narrow', () => {
     // Each value moves `k` times as far as the one before it, the other way. With k above one, the sweeps
     // leave the solution near 0.45, until one value has no solution in its range beside the others.
-    const three = (k: number): SheetDoc => ({
-      title: 'Three values',
-      params: ['a', 'b', 'c'].map((name, i) => ({
-        name,
-        value: 0.4,
-        min: 0,
-        max: 0.9,
-        designConstraint: {
-          lhs: `${name} + 0.1*${name}^3`,
-          rhs: `0.45 - ${k}*(${'cab'[i]} - 0.45)`,
-        },
-      })),
-      equations: [],
-      checks: [],
-    });
+    const three = (k: number): LinedSheet =>
+      linesOfFile({
+        formatVersion: 3,
+        title: 'Three values',
+        params: ['a', 'b', 'c'].map((name) => sought(name, 0, 0.9)),
+        equations: ['a', 'b', 'c'].map((name, i) => ({
+          name: `r_${name}`,
+          expr: `${name} + 0.1*${name}^3 + ${k}*(${'cab'[i]} - 0.45)`,
+        })),
+        required: { r_a: 0.45, r_b: 0.45, r_c: 0.45 },
+      });
     expect(runSheet(three(0.5), table).solve).toEqual({ kind: 'settled' });
     for (const k of [1.2, 1.5, 3]) {
       const r = runSheet(three(k), table);
       expect(r.solve, `${k}`).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
       expect(r.verdict?.verdict).toBe('undetermined');
       const { message } = r.warnings.find((w) => w.rule === 'sheet-solve')!;
-      expect(message).toMatch(/they still moved\. In the last pass, [abc] moved by /);
+      expect(message).toMatch(/After (?:one pass|\d+ passes) they still move\. [abc] moved by /);
       expect(message).toMatch(/then found nothing beside the new values of the others\.$/);
       expect(message).not.toMatch(/[Ww]iden/);
     }
@@ -127,27 +126,36 @@ describe('evaluating under settings', () => {
 
   it('stops a solve at the evaluation budget it is given, and says how large it was', () => {
     // Four pairs, each found by a search inside a search.
-    const params = [1, 2, 3, 4].flatMap((i) => [
-      { name: `A${i}`, value: 1, min: 0, max: 10, solve: [`A${i}*A${i} + B${i}`, '18'] },
-      { name: `B${i}`, value: 1, min: 0, max: 10, solve: [`B${i}*B${i} + A${i}`, '8'] },
-    ]);
-    const doc: SheetDoc = {
+    const four = [1, 2, 3, 4];
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 'four pairs',
-      polarity: 'n',
-      params: params.map(({ solve: [lhs, rhs], ...p }) => ({
-        ...p,
-        designConstraint: { lhs, rhs },
-      })),
-      equations: [],
-      checks: [],
-    };
+      params: four.flatMap((i) =>
+        [`A${i}`, `B${i}`].map((name) => ({
+          name,
+          owner: 'choice' as const,
+          value: 'find' as const,
+          range: { min: 0, max: 10 },
+        })),
+      ),
+      equations: four.flatMap((i) => [
+        { name: `P${i}`, expr: `A${i}*A${i} + B${i}` },
+        { name: `Q${i}`, expr: `B${i}*B${i} + A${i}` },
+      ]),
+      required: Object.fromEntries(
+        four.flatMap((i) => [
+          [`P${i}`, 18],
+          [`Q${i}`, 8],
+        ]),
+      ),
+    });
     expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
     const res = runSheet(doc, table, undefined, undefined, {
       settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 },
     });
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
     expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
-      /^The engine stopped after 100 calculations, because it reached its limit/,
+      /^The tool stopped at its limit of 100 calculations/,
     );
   });
 
@@ -183,7 +191,7 @@ describe('evaluating under settings', () => {
     // its table: the loop through its body misses by 30 mV, past the 10 mV default and inside a
     // 50 mV tolerance.
     const p = signedMirrorDemo(table);
-    const doc: SheetDoc = {
+    const doc: SheetDoc = olderForm({
       title: 'p cascode',
       polarity: 'n',
       formatVersion: 2,
@@ -217,7 +225,7 @@ describe('evaluating under settings', () => {
       ports: ['g'],
       equations: [],
       checks: [],
-    };
+    });
     const on = (id: string) => (id === 'p' ? p : undefined);
     const strict = runSheet(doc, table, on);
     expect(strict.nodes!.disputes).toHaveLength(1);

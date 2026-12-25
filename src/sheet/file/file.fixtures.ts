@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import type { LinedSheet } from '../lines';
 import type { SheetBlockReport, SheetResult } from '../types';
-import type { FileSheet } from './form';
+import type { FileParam, FileSheet } from './form';
 import { readSheet } from './read';
 
 const textOf = (name: string): string =>
@@ -75,6 +75,18 @@ export const oneTransistor = (states: object, over: Partial<FileSheet> = {}): Fi
   ...over,
 });
 
+/** A value to find from `min` to `max`, as a sheet file writes it. */
+export const sought = (name: string, min: number, max: number, unit?: string): FileParam => ({
+  ...{ name, owner: 'choice', value: 'find' },
+  range: { min, max },
+  ...(unit ? { unit } : {}),
+});
+/** A sheet that only searches: the values to find, and the relations that set them. */
+export const searching = (
+  params: FileParam[],
+  required: FileSheet['required'],
+  over: Partial<FileSheet> = {},
+): FileSheet => ({ formatVersion: 3, title: 'search', params, required, ...over });
 /** What a run says of the transistor M1 of its sheet. */
 export const m1Of = (res: Pick<SheetResult, 'blocks'>): SheetBlockReport =>
   res.blocks!.find((b) => b.name === 'M1')!;

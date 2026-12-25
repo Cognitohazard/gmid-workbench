@@ -31,6 +31,10 @@ import {
   unwiredSheet,
   REFS,
 } from './library.fixtures';
+import type { LinedSheet } from './lines';
+import { readSheet, type FileCheck, type FileSheet } from './file';
+import { linesOfFile, oneTransistor, searching, sought } from './file/file.fixtures';
+import { olderForm } from './lines.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 
@@ -71,7 +75,7 @@ function danglingIn(items: readonly Item[]): string[] {
 
 /** The equations whose cause says that every name they read gives a number (`notFinite` empty)
  *  while one of those names has no finite value. */
-function notFiniteFalse(doc: SheetDoc, res: SheetResult): string[] {
+function notFiniteFalse(doc: Pick<SheetDoc, 'equations'>, res: SheetResult): string[] {
   return (res.items ?? []).flatMap((i) => {
     if (i.path.length || i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate') return [];
     if (!i.cause.data.notFinite || i.cause.data.notFinite.length) return [];
@@ -155,21 +159,37 @@ const wideDev = generateDemoDevice({
 });
 /** A sheet's own device in the current format, with an axis-sign selector `s` (its sign is
  *  wrong for this table at -1), its drain at `vds` and its body at `vsb`. */
-const own = (sign: number, vds: string, vsb: string, rest: Partial<SheetDoc> = {}): SheetDoc => ({
-  title: 'own device',
-  polarity: 'n',
-  formatVersion: 2,
-  nodes: 'none',
-  params: [
-    { name: 's', value: sign, convention: 'axis-sign' },
-    { name: 'I', value: 2e-5 },
-    { name: 'VD', value: 0.6, unit: 'V' },
-  ],
-  givens: { L: '0.5u', gm_id: '12', id: 'I', vds, vsb },
-  equations: [],
-  checks: [],
-  ...rest,
-});
+const own = (sign: number, vds: string, vsb: string, rest: Partial<SheetDoc> = {}): SheetDoc =>
+  olderForm({
+    title: 'own device',
+    polarity: 'n',
+    formatVersion: 2,
+    nodes: 'none',
+    params: [
+      { name: 's', value: sign, convention: 'axis-sign' },
+      { name: 'I', value: 2e-5 },
+      { name: 'VD', value: 0.6, unit: 'V' },
+    ],
+    givens: { L: '0.5u', gm_id: '12', id: 'I', vds, vsb },
+    equations: [],
+    checks: [],
+    ...rest,
+  });
+
+/** What the engine reads of a sheet with one parameter a and no transistor. The reader of the file may
+ *  refuse an entry of it. */
+const values = (over: Partial<FileSheet>): LinedSheet =>
+  readSheet({
+    formatVersion: 3,
+    title: 'forced',
+    params: [{ name: 'a', owner: 'choice', value: 2 }],
+    ...over,
+  }).lines!;
+/** One transistor that states its voltages. */
+const sized = (states: object = {}, over: Partial<FileSheet> = {}): LinedSheet =>
+  readSheet(oneTransistor({ L: 0.5e-6, gm_id: 12, id: 2e-5, vds: 0.6, ...states }, over)).lines!;
+
+const atLeast: FileCheck = { id: 'a', kind: 'critical', lhs: 'M1.id', op: '>=', rhs: 0 };
 
 /** What no run may give: an item withheld on a requirement that only fails, which stops nothing
  *  from evaluating; and an undetermined verdict with neither a failed item nor a held one. */
@@ -254,78 +274,54 @@ describe('every run gives a sound item list, and a range end a verdict where it 
     expect(runs).toBeGreaterThan(500);
   }, 600_000);
 
-  const doc = (params: SheetDoc['params'], rest: Partial<SheetDoc> = {}): SheetDoc => ({
-    title: 'forced',
-    polarity: 'n',
-    params,
-    equations: [],
-    checks: [],
-    ...rest,
-  });
+  const older = (params: SheetDoc['params'], rest: Partial<SheetDoc> = {}): SheetDoc =>
+    olderForm({ title: 'forced', polarity: 'n', params, equations: [], checks: [], ...rest });
+  const searched = (...of: Parameters<typeof searching>): LinedSheet =>
+    linesOfFile(searching(...of));
 
-  const forced: Record<string, SheetDoc> = {
-    'no root in the stated range': doc(
-      [
-        { name: 'goal', value: 50 },
-        { name: 'x', value: 0, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'goal' } },
-      ],
+  const forced = {
+    'no root in the stated range': searched(
+      [{ name: 'goal', owner: 'spec', value: 50 }, sought('x', 0, 10)],
+      { y: 'goal' },
       {
-        equations: [{ name: 'y', expr: '2*x + 1' }],
-        checks: [{ id: 'yc', kind: 'spec', lhs: 'y', op: '<=', rhs: '100' }],
+        equations: [{ name: 'y', expr: '2*x + x^3/100 + 1' }],
+        checks: [{ id: 'yc', kind: 'critical', lhs: 'y', op: '<=', rhs: 100 }],
       },
     ),
-    'a set that does not settle': doc([
-      { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a', rhs: 'b + 1' } },
-      { name: 'b', value: 0, min: 0, max: 10, designConstraint: { lhs: 'b', rhs: 'a + 1' } },
-    ]),
-    'a relation that does not read its param': doc([
-      { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
-      { name: 'q', value: 1 },
-    ]),
-    'a relation that evaluates nowhere': doc([
-      { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'sqrt(-1-x)', rhs: '2' } },
-    ]),
-    'a declaration with no range': doc([
+    'a pair that no values meet': searched([sought('a', 0, 10), sought('b', 0, 10)], {
+      a: 'b + 1 + b^3/1000',
+      b: 'a + 1 + a^3/1000',
+    }),
+    'a relation that does not read its value': searched(
+      [sought('x', 0, 1), { name: 'q', owner: 'spec', value: 1 }],
+      { q: 2 },
+    ),
+    'a relation that evaluates nowhere': searched([sought('x', 0, 1)], { 'sqrt(-1-x)': 2 }),
+    'a declaration with no range': older([
       { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a*2', rhs: '3' } },
       { name: 'b', value: 0, designConstraint: { lhs: 'b', rhs: '2' } },
     ]),
-    'a hold that gives no number': doc([{ name: 'h', value: 0.5, hold: 'h - nothing' }]),
-    'a check that fails and one that gives no number': doc([{ name: 'a', value: 2 }], {
+    'a hold that gives no number': older([{ name: 'h', value: 0.5, hold: 'h - nothing' }]),
+    'a check that fails and one that gives no number': values({
       equations: [{ name: 'r', expr: 'sqrt(-a)' }],
       checks: [
-        { id: 'fails', kind: 'spec', lhs: 'a', op: '<=', rhs: '1' },
-        { id: 'none', kind: 'spec', lhs: 'r', op: '<=', rhs: '1' },
-        { id: 'hint', kind: 'advisory', lhs: 'a', op: '<=', rhs: '1' },
+        { id: 'fails', kind: 'critical', lhs: 'a', op: '<=', rhs: 1 },
+        { id: 'none', kind: 'critical', lhs: 'r', op: '<=', rhs: 1 },
+        { id: 'hint', kind: 'advisory', lhs: 'a', op: '<=', rhs: 1 },
       ],
     }),
-    'a device sized beyond its table': doc(
-      [
-        { name: 'L', value: 50e-6 },
-        { name: 'I', value: 1e-5 },
-      ],
-      { givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' } },
-    ),
-    'a block whose search fails': doc([], {
-      blocks: [
+    'a transistor sized beyond its table': sized({ L: 50e-6, id: 1e-5, gm_id: 10 }),
+    'a block whose search fails': linesOfFile({
+      formatVersion: 3,
+      title: 'forced',
+      sheets: [
         {
-          name: 'c',
-          doc: doc(
-            [
-              {
-                name: 'x',
-                value: 0.5,
-                min: 0,
-                max: 1,
-                designConstraint: { lhs: '2*x', rhs: '10' },
-              },
-            ],
-            {
-              provides: ['x'],
-            },
-          ),
+          name: 's',
+          sheet: searching([sought('x', 0, 1)], { '2*x + x^3': 10 }, { provides: ['x'] }),
         },
       ],
-      equations: [{ name: 'y', expr: 'c__x*2' }],
+      blocks: [{ name: 'c', ref: 's' }],
+      equations: [{ name: 'y', expr: 'c.x*2' }],
     }),
   };
 
@@ -343,20 +339,15 @@ describe('every run gives a sound item list, and a range end a verdict where it 
       evaluateSheet(forced['a check that fails and one that gives no number'], dev),
     'a failed solve': () => evaluateSheet(forced['no root in the stated range'], dev),
     'a document in a format this app does not read': () =>
-      runSheet({ ...own(1, '0.6', '0'), formatVersion: 99 } as unknown as SheetDoc, wideDev),
-    'validation errors on a sheet that is still evaluated (a duplicate check id)': () =>
       runSheet(
-        own(1, '0.6', 's*0', {
-          checks: [
-            { id: 'a', kind: 'spec', lhs: 'I', op: '>=', rhs: '0' },
-            { id: 'a', kind: 'spec', lhs: 'I', op: '>=', rhs: '0' },
-          ],
-        }),
+        olderForm({ ...own(1, '0.6', '0'), formatVersion: 99 } as unknown as SheetDoc),
         wideDev,
       ),
+    'validation errors on a sheet that is still evaluated (a duplicate check id)': () =>
+      runSheet(sized({}, { checks: [atLeast, atLeast] }), wideDev),
     'a block that is not evaluated: a value its parent sets gives no number': () =>
       evaluateSheet(
-        doc([], {
+        older([], {
           blocks: [
             { name: 'c', doc: forced['a declaration with no range'], params: { a: 'nothing' } },
           ],
@@ -364,7 +355,7 @@ describe('every run gives a sound item list, and a range end a verdict where it 
         dev,
       ),
     'a block that is not evaluated: a reference that is not resolved': () =>
-      evaluateSheet(doc([], { blocks: [{ name: 'c', ref: 'no/such' }] }), dev),
+      evaluateSheet(older([], { blocks: [{ name: 'c', ref: 'no/such' }] }), dev),
     'a block report that copies its child': () =>
       evaluateSheet(forced['a block whose search fails'], dev),
     // A table that records no vgs direction: the typed selector stands, and the check holds it.
@@ -393,13 +384,30 @@ describe('every run gives a sound item list, and a range end a verdict where it 
 
   it('is undetermined, at a range end that reads a device beyond its table', () => {
     const res = evaluateSheet(
-      own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
+      sized(
+        { vds: 'VD' },
+        {
+          params: [
+            {
+              name: 'VD',
+              owner: 'spec',
+              value: 0.6,
+              unit: 'V',
+              operatingRange: { min: 0.5, max: 1.3 },
+            },
+          ],
+        },
+      ),
       wideDev,
     );
     expectSound(res);
     expect(res.designPoint?.verdict).toBe('compliant');
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
+    const ends = res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict]);
+    expect(ends).toEqual([
+      ['VD=lo', 'compliant'],
+      ['VD=hi', 'undetermined'],
+    ]);
   });
 });
 
@@ -757,16 +765,13 @@ describe('a solved param the run imposed at a given value', () => {
   });
 
   it('decides the verdict ahead of a requirement that fails, on a forced sheet', () => {
-    const d: SheetDoc = {
-      title: 'held',
-      polarity: 'n',
-      params: [
-        { name: 'goal', value: 3 },
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'x', rhs: 'goal' } },
-      ],
-      equations: [],
-      checks: [{ id: 'xc', kind: 'spec', lhs: 'x', op: '<=', rhs: '0' }],
-    };
+    const d = linesOfFile(
+      searching(
+        [{ name: 'goal', owner: 'spec', value: 3 }, sought('x', 0, 10)],
+        { 'x + x^3/9': 'goal' },
+        { checks: [{ id: 'xc', kind: 'critical', lhs: 'x', op: '<=', rhs: 0 }] },
+      ),
+    );
     const res = evaluateSheet(d, dev, undefined, { imposed: { x: 2 } });
     expect(heldIn(res, 'x')?.status).toBe('ok');
     expect(res.verdict).toMatchObject({
@@ -780,15 +785,7 @@ describe('a solved param the run imposed at a given value', () => {
 
 describe('an entry that is not well formed', () => {
   it('fails the entry it names as not read, with the kind of entry, never the evaluated sheet', () => {
-    const dup = runSheet(
-      own(1, '0.6', 's*0', {
-        checks: [
-          { id: 'a', kind: 'spec', lhs: 'I', op: '>=', rhs: '0' },
-          { id: 'a', kind: 'spec', lhs: 'I', op: '>=', rhs: '0' },
-        ],
-      }),
-      wideDev,
-    );
+    const dup = runSheet(sized({}, { checks: [atLeast, atLeast] }), wideDev);
     expect(dup.items?.find((i) => i.kind === 'requirement' && i.name === 'a')).toMatchObject({
       status: 'failed',
       cause: { kind: 'not-read', data: { why: 'field', entry: 'check', where: 'a' } },
@@ -877,19 +874,20 @@ describe('a finding with no item of its own', () => {
 });
 
 describe('the data an item carries for its text', () => {
-  const plain = (rest: Partial<SheetDoc>): SheetDoc => ({
-    title: 'forced',
-    polarity: 'n',
-    params: [{ name: 'a', value: 1 }],
-    equations: [],
-    checks: [],
-    ...rest,
-  });
+  const plain = (rest: Partial<SheetDoc>): SheetDoc =>
+    olderForm({
+      title: 'forced',
+      polarity: 'n',
+      params: [{ name: 'a', value: 1 }],
+      equations: [],
+      checks: [],
+      ...rest,
+    });
   const at = (res: SheetResult, kind: Item['kind'], name: string): Item | undefined =>
     res.items?.find((i) => i.kind === kind && i.name === name && i.path.length === 0);
 
   it('a syntax error carries its expression and where the parser stops', () => {
-    const res = runSheet(plain({ equations: [{ name: 'y', expr: 'a +* a' }] }), dev);
+    const res = runSheet(values({ equations: [{ name: 'y', expr: 'a +* a' }] }), dev);
     expect(at(res, 'value', 'y')).toMatchObject({
       status: 'failed',
       cause: {
@@ -931,7 +929,7 @@ describe('the data an item carries for its text', () => {
   });
 
   it('an equation whose own arithmetic gives no number says which operation gives none', () => {
-    const res = runSheet(plain({ equations: [{ name: 'y', expr: 'a / 0' }] }), dev);
+    const res = runSheet(values({ equations: [{ name: 'y', expr: 'a / 0' }] }), dev);
     expect(at(res, 'value', 'y')).toMatchObject({
       status: 'failed',
       cause: {
@@ -943,13 +941,8 @@ describe('the data an item carries for its text', () => {
   });
 
   it('a failing region check carries its region, in volts', () => {
-    const res = runSheet(
-      own(1, '0.02', '0', {
-        givens: { L: '0.5u', gm_id: '5', id: 'I', vds: '0.02', vsb: '0', region: 'saturation' },
-      }),
-      wideDev,
-    );
-    expect(at(res, 'requirement', 'region')).toMatchObject({
+    const res = runSheet(sized({ gm_id: 5, vds: 0.02, region: 'saturation' }), wideDev);
+    expect(res.items?.find((i) => i.kind === 'requirement' && i.name === 'region')).toMatchObject({
       status: 'failed',
       cause: { kind: 'fails', data: { region: 'saturation', unit: 'V' } },
     });
@@ -1165,13 +1158,12 @@ describe('the items of the second audit', () => {
     // Its two sides equal: no meaning was written for the operator, so it is not judged as an
     // equality, and the sheet is not feasible.
     const eq = runSheet(
-      {
+      olderForm({
         title: 'op',
-        polarity: 'n',
         params: [{ name: 'a', value: 1 }],
         equations: [],
         checks: [{ id: 'c', kind: 'spec', lhs: '1', op: '>>' as never, rhs: '1' }],
-      },
+      }),
       dev,
     );
     expect(eq.checks[0].status).toBe('na');
@@ -1317,10 +1309,10 @@ describe('a placement that is not well formed', () => {
   it('says which fault it is, as validation found it', () => {
     const doc = sheet('mirrors-bias/matched-mirror-bank.json');
     const res = runSheet(
-      {
+      olderForm({
         ...doc,
         nodes: { d: 'out', g: 'nref', s: 'gnd', bulk: 'gnd', intent: 'on' },
-      } as unknown as SheetDoc,
+      } as unknown as SheetDoc),
       table,
       undefined,
       REFS,
@@ -1462,12 +1454,12 @@ describe('a range end that is not calculated, in the design point’s terms', ()
 
   it('waits on a node voltage the design point rests on as assumed', () => {
     const { out: _out, ...levels } = (ota as unknown as { levels: Record<string, string> }).levels;
-    const doc = {
+    const doc = olderForm({
       ...ota,
       levels,
       feedback: undefined,
       params: ota.params.map((p) => (p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p)),
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     for (const e of res.rangeEnds ?? []) {
       expect(e.verdict).toBeUndefined();
@@ -1523,10 +1515,10 @@ describe('the verdict of a sheet whose range end’s own entry failed', () => {
 describe('a transistor whose placement is not well formed', () => {
   it('is that placement’s finding alone, not a transistor that names no nodes', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
-    const doc = {
+    const doc = olderForm({
       ...ota,
       blocks: ota.blocks?.map((b) => (b.name === 'in' ? { ...b, nodes: 5 } : b)),
-    } as unknown as SheetDoc;
+    } as unknown as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const problems = res.warnings.flatMap((w) =>
       w.about?.kind === 'netlist' ? [[w.about.problem, w.about.devices]] : [],
@@ -1568,10 +1560,10 @@ describe('a range end whose own entry is not well formed, or gives no number', (
 describe('a node whose voltage the sheet cannot impose', () => {
   it('says why, as validation found it', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
-    const doc = {
+    const doc = olderForm({
       ...ota,
       params: ota.params.map((p) => (p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p)),
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const refused = res.warnings.flatMap((w) =>
       w.about?.kind === 'netlist' && w.about.problem === 'level-refused' ? [w.about] : [],
@@ -1589,10 +1581,10 @@ describe('a node whose voltage the sheet cannot impose', () => {
   it('gives one reason for each name the node voltage itself reads, and follows only an alias', () => {
     const base = namedEnds(sheet('otas/five-transistor-ota.json'));
     const ota = resolvedSheet(
-      {
+      olderForm({
         ...base,
         params: base.params.map((p) => (p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p)),
-      } as SheetDoc,
+      } as SheetDoc),
       REFS,
     ).doc;
     const reasons = (doc: SheetDoc, level: string, e: string) => {
@@ -1638,12 +1630,12 @@ describe('a node whose voltage the sheet cannot impose', () => {
 describe('a wiring fault of a part', () => {
   it('is a finding of the netlist of the sheet that connects it, on that sheet’s own item', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
-    const doc = {
+    const doc = olderForm({
       ...ota,
       blocks: ota.blocks?.map((b) =>
         b.name === 'in' ? { ...b, nodes: { ...(b.nodes as object), x: 'gnd' } } : b,
       ),
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const item = (path: string[]): Item | undefined =>
       res.items?.find((i) => i.kind === 'sheet' && i.path.join('.') === path.join('.'));
@@ -1685,12 +1677,14 @@ describe('a wiring fault of a part', () => {
       return { res, sheets };
     };
     // Part in with its drain and source on one wire.
-    const short = run({
-      ...ota,
-      blocks: ota.blocks?.map((b) =>
-        b.name === 'in' ? { ...b, nodes: { ...(b.nodes as object), s: 'out' } } : b,
-      ),
-    } as SheetDoc);
+    const short = run(
+      olderForm({
+        ...ota,
+        blocks: ota.blocks?.map((b) =>
+          b.name === 'in' ? { ...b, nodes: { ...(b.nodes as object), s: 'out' } } : b,
+        ),
+      } as SheetDoc),
+    );
     expect(short.sheets).toEqual([
       expect.objectContaining({
         path: [],
@@ -1707,14 +1701,16 @@ describe('a wiring fault of a part', () => {
     ]);
     expectSound(short.res);
     // The diode side of the load with its diode flag off, its wires a diode connection.
-    const flag = run({
-      ...ota,
-      blocks: ota.blocks?.map((b) =>
-        b.name === 'ldr' && b.doc
-          ? { ...b, doc: { ...b.doc, givens: { ...b.doc.givens, diode: false } } }
-          : b,
-      ),
-    } as SheetDoc);
+    const flag = run(
+      olderForm({
+        ...ota,
+        blocks: ota.blocks?.map((b) =>
+          b.name === 'ldr' && b.doc
+            ? { ...b, doc: { ...b.doc, givens: { ...b.doc.givens, diode: false } } }
+            : b,
+        ),
+      } as SheetDoc),
+    );
     expect(flag.sheets).toEqual([
       expect.objectContaining({
         path: [],
@@ -1732,13 +1728,13 @@ describe('a wiring fault of a part', () => {
 describe('a range end behind a node whose voltage cannot be imposed', () => {
   const endLines = (level: string, assumed = false): readonly string[] => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
-    const doc = {
+    const doc = olderForm({
       ...ota,
       levels: { ...(ota as { levels?: object }).levels, out: level },
       params: ota.params.map((p) =>
         assumed && p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p,
       ),
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const end = res.rangeEnds?.[0];
     return end?.items?.[0]
@@ -1772,10 +1768,10 @@ describe('a node voltage that reads a param a range end substitutes', () => {
     // constants and typed params is refused on its own entry, and that end is not run.
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     for (const set of ['VDD*0.9', 'V_tail + 1.2', 'CM_in + 1.0', 'in__vgs', '1.62']) {
-      const doc = {
+      const doc = olderForm({
         ...ota,
         operatingRange: [...(ota.operatingRange ?? []), { name: 'vdd-lo', set: { VDD: set } }],
-      } as SheetDoc;
+      } as SheetDoc);
       expect(levelEligibility(resolvedSheet(doc, REFS).doc, '', 'VDD'), set).toEqual({
         kind: 'imposed',
       });
@@ -1799,10 +1795,10 @@ describe('a node voltage that reads a value a hold balancing currents solves', (
     // The CMOS inverter amplifier's I_bias is held by "I_bias - p__id": a hold that balances two
     // currents and keeps no gate.
     const inv = sheet('stages/cmos-inverter-amp.json');
-    const doc = {
+    const doc = olderForm({
       ...inv,
       levels: { ...(inv as { levels?: object }).levels, out: 'I_bias' },
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const item = res.items?.find((i) => i.kind === 'sheet' && i.path.length === 0);
     expect(item?.status).toBe('failed');
@@ -1892,10 +1888,10 @@ describe('the words of the verdicts, from one table', () => {
 describe('a solved value that is also marked with a class', () => {
   it('names the class and the constraint, and how to fix it', () => {
     const d = namedEnds(sheet('otas/five-transistor-ota.json'));
-    const doc = {
+    const doc = olderForm({
       ...d,
       params: d.params.map((p) => (p.name === 'V_tail' ? { ...p, class: 'assumed' } : p)),
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const item = res.items?.find((i) => i.kind === 'search' && i.name === 'V_tail');
     expect(item).toMatchObject({
@@ -1921,10 +1917,10 @@ describe('a solved value that is also marked with a class', () => {
   });
   it('names the solve-for entry where that is what solves it', () => {
     const d = sheet('mirrors-bias/cascode-current-mirror.json');
-    const doc = {
+    const doc = olderForm({
       ...d,
       params: d.params.map((p) => (p.name === 'k_x' ? { ...p, class: 'assumed' } : p)),
-    } as SheetDoc;
+    } as SheetDoc);
     const res = runSheet(doc, table, undefined, REFS);
     const item = res.items?.find((i) => i.kind === 'search' && i.name === 'k_x');
     expect(item).toMatchObject({

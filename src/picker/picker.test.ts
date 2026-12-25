@@ -19,7 +19,7 @@ import {
   REFS,
   VGS_GMID10_L05,
 } from '../sheet/library.fixtures';
-import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
+import { linesOfFile, oneTransistor, searching, sought } from '../sheet/file/file.fixtures';
 import { olderForm } from '../sheet/lines.fixtures';
 import { generateDemoDevice, withoutColumns } from '../demo';
 import {
@@ -35,7 +35,6 @@ import {
   type SheetVar,
 } from '../sheet';
 import type { DeviceResolver } from '../sheet/eval';
-import { readSheet } from '../sheet/file';
 import type { DeviceTable } from '../types';
 import {
   markTargets,
@@ -774,6 +773,20 @@ describe('the search', () => {
     expect(hand.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
   });
 
+  /** A sheet with a choice k, and with a value x that no search finds at any k: y is from 1 to 31. */
+  const unmet = (k: number, checks: sheetFile.FileCheck[]): LinedSheet =>
+    linesOfFile(
+      searching(
+        [
+          sought('x', 0, 10),
+          { name: 'Target', owner: 'spec', value: 100 },
+          { name: 'k', owner: 'choice', value: k, range: { min: 1, max: 9 } },
+        ],
+        { y: 'Target' },
+        { equations: [{ name: 'y', expr: '2*x + x^3/100 + 1' }], checks },
+      ),
+    );
+
   // The descent has to keep a gradient across a region where the evaluation does not settle —
   // measurably a third of a slider on the library's OTAs. A point there has no design, and its
   // score sits in a band below every real design's. If the band were flat, every point in the
@@ -782,39 +795,13 @@ describe('the search', () => {
   // that IS readable there — the point's own worst margin — the same scan walks the knob to the
   // far end of its range.
   it('keeps a gradient across a region where no point has a design', () => {
-    const doc: SheetDoc = {
-      title: 'stuck',
-      polarity: 'n',
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'Target' } },
-        { name: 'Target', value: 100 }, // y spans [1, 21]: the solve never lands, anywhere
-        { name: 'k', value: 1, min: 1, max: 9, role: 'choice' },
-      ],
-      equations: [{ name: 'y', expr: '2*x + 1' }],
-      checks: [{ id: 'need-k', kind: 'spec', lhs: 'k', op: '>=', rhs: '8' }],
-    };
+    const doc = unmet(1, [{ id: 'need-k', kind: 'critical', lhs: 'k', op: '>=', rhs: 8 }]);
     const c = pickTopology({}, { path: 'synthetic/stuck', doc }, table, undefined, {});
     expect(c.verdict).toBe('did-not-close');
     expect(c.knobs).toEqual({ k: 9 });
     // And the candidate still says nothing settled, so a reader cannot take the check it now
     // passes for a design that works.
-    expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
-  });
-
-  it('lists no value that the tool did not find among those it changed', () => {
-    const range = { min: 0, max: 10 };
-    const { lines } = readSheet({
-      ...{ formatVersion: 3, title: 'stuck', required: { y: 100 } },
-      params: [
-        { name: 'x', owner: 'choice', value: 'find', range },
-        { name: 'k', owner: 'choice', value: 1, range: { min: 1, max: 9 } },
-      ],
-      equations: [{ name: 'y', expr: '2*x + 1' }],
-      checks: [{ id: 'need-k', kind: 'critical', lhs: 'k', op: '>=', rhs: 8 }],
-    });
-    const c = pickTopology({}, { path: 'synthetic/stuck', doc: lines! }, table, undefined, {});
-    expect(c.verdict).toBe('did-not-close');
-    expect(c.knobs).toEqual({ k: 9 });
+    expect(c.cause).toContain('The tool found no x that meets y = Target.');
   });
 
   // A requirement that gives no number leaves the verdict undetermined, and no check fails. The
@@ -844,20 +831,10 @@ describe('the search', () => {
   // less than any point the scan visits misses one of the two bounds (the samples land at 1,
   // 2.33, 3.67, 5, …), so the honest answer is to move nothing at all.
   it('scores a point with no design the same way from a result and from a sweep', () => {
-    const doc: SheetDoc = {
-      title: 'no-range',
-      polarity: 'n',
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'Target' } },
-        { name: 'Target', value: 100 }, // y spans [1, 21]: the solve never lands, anywhere
-        { name: 'k', value: 4, min: 1, max: 9, role: 'choice' },
-      ],
-      equations: [{ name: 'y', expr: '2*x + 1' }],
-      checks: [
-        { id: 'k-floor', kind: 'spec', lhs: 'k', op: '>=', rhs: '4.2' },
-        { id: 'k-ceiling', kind: 'spec', lhs: 'k', op: '<=', rhs: '4.5' },
-      ],
-    };
+    const doc = unmet(4, [
+      { id: 'k-floor', kind: 'critical', lhs: 'k', op: '>=', rhs: 4.2 },
+      { id: 'k-ceiling', kind: 'critical', lhs: 'k', op: '<=', rhs: 4.5 },
+    ]);
     const c = pickTopology({}, { path: 'synthetic/no-range', doc }, table, undefined, {});
     expect(c.verdict).toBe('did-not-close');
     expect(c.knobs).toEqual({});
@@ -925,21 +902,11 @@ describe('the search', () => {
   // progress, so it does not run at all — and the outcome must not borrow the language of a
   // search that did. The cause is the solver's own message.
   it('says a sheet could not be searched when nothing failing can be named', () => {
-    const doc: SheetDoc = {
-      title: 'unsettled',
-      polarity: 'n',
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'Target' } },
-        { name: 'Target', value: 100 }, // y spans [1, 21]: the solve never lands, anywhere
-        { name: 'k', value: 5, min: 1, max: 9, role: 'choice' },
-      ],
-      equations: [{ name: 'y', expr: '2*x + 1' }],
-      checks: [{ id: 'k-floor', kind: 'spec', lhs: 'k', op: '>=', rhs: '1' }],
-    };
+    const doc = unmet(5, [{ id: 'k-floor', kind: 'critical', lhs: 'k', op: '>=', rhs: 1 }]);
     const c = pickTopology({}, { path: 'synthetic/unsettled', doc }, table, undefined, {});
     expect(c.verdict).toBe('could-not-be-searched');
     expect(c.bindingCheck).toBeUndefined();
-    expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
+    expect(c.cause).toContain('The tool found no x that meets y = Target.');
     expect(c.evals).toBe(1);
     expect(c.budgetExhausted).toBe(false);
   });
