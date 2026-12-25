@@ -307,6 +307,14 @@ describe('the statements of a transistor', () => {
     ]);
   });
 
+  it('names a supply that only the expressions of the old sheet have', () => {
+    const elements = [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 'R' }];
+    const block = { ...part(), params: { ...part().params, V_ds: '1.8 - I1*R' } };
+    const params = [...old().params, { name: 'R', value: 5e4, unit: 'ohm', role: 'choice' }];
+    const { report } = convert(old({ params, elements, blocks: [block], levels: undefined }));
+    expect(report.toSet).toEqual([{ what: 'V(vdd)', why: 'not set' }]);
+  });
+
   it('turns a typed gate voltage into the voltage of the gate node', () => {
     const blocks = [part(small({ W: '1e-5', vgs: '0.6' }))];
     const { file } = convert(old({ blocks }));

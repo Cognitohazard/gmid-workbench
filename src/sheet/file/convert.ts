@@ -78,6 +78,7 @@ import {
 } from './form';
 import { meanVoltage, nodeVoltage, withJoinedNames, withNames, withSizes } from './names';
 import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
+import { addRequired, asFileLines, isBias, type OldLines } from './oldlines';
 import { withNewNames, type OldNames, type Renamed } from './oldnames';
 import { readSheet } from './read';
 
@@ -239,10 +240,6 @@ const TERMINAL_VOLTAGES: Readonly<Record<string, readonly ['g' | 'd' | 's', 's' 
   vsb: ['s', 'b'],
 };
 
-/** Whether a quantity of a sized transistor can change with the conditions. Its length and its width stay. */
-const isBias = (quantity: string): boolean =>
-  DEVICE_NAMES.has(quantity) && !['L', 'W'].includes(withSizes(quantity));
-
 /** The units of a value that the designer has to give a range for, because no table limits it, are all
  *  but these: a length, a voltage and gm/ID. */
 const LIMITED_BY_TABLE: ReadonlySet<string | undefined> = new Set(['m', 'V', '1/V', 'S/A']);
@@ -307,6 +304,8 @@ class Conversion {
   /** The old sheet, with the names that its blocks have in the new format, and without their sheets. */
   private readonly doc: SheetDoc;
   private readonly lines: LinedSheet;
+  /** The old sheet as a file says it, for what the calculation knows of its circuit. */
+  private readonly asFile: OldLines;
   private readonly tree: SheetTree;
   /** Each statement that the circuit gives, by the unknown that it is about: `d:in.vds` and `d:in.id`
    *  for a transistor, `d:id` for the sheet's own one, and `p:V_tail` for a value that is searched. */
@@ -340,7 +339,6 @@ class Conversion {
   private readonly between: (readonly [string, string])[] = [];
   /** The typed gate-source voltages that don't stay, each with the nodes of its source. */
   private readonly atDesign: { what: string; is: Expression; sources: string[] }[] = [];
-  private readonly reading = new Set<string>();
   private readonly sources: Source[] = [];
 
   constructor(
@@ -364,7 +362,8 @@ class Conversion {
       ...lines,
       blocks: lines.blocks.map((b) => only({ ...b, doc: this.linesInside(b) })),
     };
-    this.tree = treeOf(this.lines);
+    this.asFile = asFileLines(this.lines);
+    this.tree = treeOf(this.asFile.lines);
     this.wired = statesWiring(this.lines);
     this.own = this.free(ownName(path), this.members());
     this.readValues();
@@ -473,9 +472,11 @@ class Conversion {
   }
 
   private nameOf(name: string, post: boolean, isResult: boolean, equation?: string): string {
+    const inside = this.asFile.inside.get(name);
+    if (inside !== undefined) return String(this.say(inside, false, isResult));
     const { kind, at } = this.tree.meaning(name, '', post);
     const split = at.path === '' ? undefined : splitProvide(name);
-    if (split) return this.memberName(split[0], split[1], isResult);
+    if (split) return this.memberName(...split);
     const ownQuantity =
       kind === 'device' ||
       (!!ownLine(this.lines) &&
@@ -488,17 +489,10 @@ class Conversion {
   }
 
   /** What the new sheet calls the scalar `name` of one of its transistors or blocks. */
-  private memberName(member: string, name: string, isResult: boolean): string {
-    const { kind } = this.tree.meaning(name, `${member}${PATH_SEP}`);
-    const plain = `${member}.${kind === 'device' ? withSizes(withDots(name)) : withDots(name)}`;
-    const small = this.smallSheet(this.lines.transistors.find((t) => t.name === member));
-    const value = small?.doc.params.find((p) => p.name === name)?.value;
-    const isValue = kind === 'param' && !isBias(name);
-    if (value === undefined || !isValue || this.reading.has(plain)) return plain;
-    this.reading.add(plain);
-    const said = this.say(heldIn(small?.params, name) ?? value, false, isResult);
-    this.reading.delete(plain);
-    return String(said);
+  private memberName(member: string, name: string): string {
+    const { kind, at } = this.tree.meaning(name, `${member}${PATH_SEP}`);
+    const isQuantity = kind === 'device' || at.line !== undefined;
+    return `${member}.${isQuantity ? withSizes(withDots(name)) : withDots(name)}`;
   }
 
   /** The block of the old sheet that holds a transistor in a small sheet. The sheet's own transistor
@@ -568,36 +562,46 @@ class Conversion {
    *  transistors come last, because the nodes give them. Of two alike, the first in the sheet stays. */
   private findRepeated(): Set<string> {
     const { imposed, required } = this.typedNodes();
+    const { lines, searched } = this.asFile;
     const { params, transistors } = this.lines;
     const names = [...params, ...transistors].map(({ name }) => name);
     const places = new Map(names.map((name, i) => [name, i / names.length]));
     const order = ({ sheet, list, name, key = '' }: StatementPlace): number => {
       if (sheet !== '') return 0;
-      const place = places.get(name) ?? 0;
+      const by = list === 'required' ? searched.get(name) : undefined;
+      const place = places.get(by ?? name) ?? 0;
       if (list === 'transistors')
         return place + (key === 'id' ? 4 : key in TERMINAL_VOLTAGES ? 5 : 1);
-      return place + (list === 'params' ? 3 : 2);
+      return place + (by !== undefined || list === 'params' ? 3 : 2);
     };
+    const all = new Map(Object.entries(lines.required ?? {}));
+    for (const [nodes, expr] of required) addRequired(all, meanVoltage(nodes), expr);
     const { tooMany } = countStatements(
       withCopies({
-        ...this.lines,
+        ...lines,
         // A searched value that is the voltage of a node is no statement. The new file reads the node.
-        params: params.map((p) =>
-          this.gone.get(p.name) === 'circuit' ? { ...p, expr: this.values.get(p.name) } : p,
+        params: lines.params.map(({ open, ...p }) => {
+          const expr = this.gone.get(p.name) === 'circuit' ? this.values.get(p.name) : undefined;
+          return expr === undefined ? only({ ...p, open }) : { ...p, expr };
+        }),
+        // A second placement has the voltages of its own nodes.
+        transistors: lines.transistors.map((t) =>
+          t.placed === undefined ? t : { ...t, states: only({ L: t.states.L, W: t.states.W }) },
         ),
         // The voltages that this sheet sets at the ports of a block go in any case (linesInside).
         blocks: this.lines.blocks.map((b) =>
           only({ ...b, doc: this.blocks.get(b.name)?.as.lines }),
         ),
         levels: Object.fromEntries(imposed),
-        required: Object.fromEntries(required.map(([nodes, expr]) => [meanVoltage(nodes), expr])),
+        required: Object.fromEntries(all),
       }),
       { order },
     );
     return new Set(
       tooMany.flatMap(({ extra }) => {
         if (extra?.sheet !== '') return [];
-        if (extra.list === 'params') return [`p:${extra.name}`];
+        const by = extra.list === 'required' && searched.get(extra.name);
+        if (by) return [`p:${by}`];
         const of = extra.name && `${extra.name}${PATH_SEP}`;
         return extra.list === 'transistors' ? [`d:${of}${extra.key}`] : [];
       }),
@@ -1134,7 +1138,7 @@ class Conversion {
   private countFile(): void {
     const { lines } = readSheet(this.file);
     if (!lines) return;
-    const { tooMany, left, noRange } = countStatements(lines);
+    const { tooMany, left, noRange, oneTerminal } = countStatements(lines);
     for (const { statements } of tooMany)
       this.toSet({ what: inFile(statements[0]), why: 'too many' });
     for (const { at, givenBy } of left)
@@ -1142,6 +1146,10 @@ class Conversion {
         this.file.imposed = { ...this.file.imposed, [at.name]: FIND };
       else this.toSet({ what: inFile(at), why: 'not set' });
     for (const at of noRange) this.toSet({ what: inFile(at), why: 'no range' });
+    // A supply that the old sheet has only in its expressions. A gate can stand alone.
+    for (const node of oneTerminal.flatMap(({ wires = [] }) => wires))
+      if (currentCount(this.tree, node))
+        this.toSet({ what: nodeVoltage(withDots(node)), why: 'not set' });
   }
 }
 
