@@ -11,7 +11,7 @@ import {
   type SheetRefIndex,
 } from '../sheet';
 import { findOrderOf, foundFor } from './inputs';
-import { middleOf, placeFor, type FindRange } from './places';
+import { middleOf, placeFor, toSimulate, type FindRange, type TransistorLength } from './places';
 import { Readings } from './readings';
 import type { AllowedBy, Limit, NoValue } from './result';
 import { ChoiceSearch, sideOf } from './step';
@@ -25,12 +25,21 @@ export interface LengthFound {
   /** The length. Absent where none was found; `none` then says why. */
   readonly value?: number;
   readonly none?: NoValue;
-  /** What fails one step of the grid closer to the preferred end. Absent where the found length is
+  /** What fails at the next stored length closer to the preferred end. Absent where the found length is
    *  at that end of the range: no requirement limits it. */
   readonly by?: Limit;
+  /** A length between two neighbours of the table at which the design could pass. It is an estimate from
+   *  the margins at the two, and it is never the found one, because the table holds nothing there. */
+  readonly between?: {
+    readonly lengths: readonly [number, number];
+    readonly at: number;
+    /** What to simulate for it: the length itself, and each one that follows from it, where a table does
+     *  not store it. */
+    readonly simulate: readonly TransistorLength[];
+  };
   /** The stored lengths tried, from the preferred end, and whether each passed. */
   readonly tried: readonly { readonly at: number; readonly passes: boolean }[];
-  /** How many lengths were evaluated, the ones between the stored lengths included. */
+  /** How many lengths were evaluated. */
   readonly count: number;
   /** The other lengths of the order while this one was searched: found before it, or at the value
    *  typed. */
@@ -43,7 +52,7 @@ export interface LengthFound {
 
 /** What lies on the other side of a found length. */
 export interface LengthReasons {
-  /** The last length that passes on the way to the other end, with what fails one step beyond it.
+  /** The last length that passes on the way to the other end, with what fails at the next one.
    *  Absent where every stored length up to that end passes. */
   readonly far?: {
     readonly at: number;
@@ -132,7 +141,7 @@ export function searchLengths(
       lengths.push(none({ why: 'waits', on: missing }));
       continue;
     }
-    const place = placeFor(probe, p) ?? { why: 'no-length' };
+    const place = placeFor(probe, p, beside) ?? { why: 'no-length' };
     if ('why' in place) {
       lengths.push(none(place));
       missing = name;
@@ -143,6 +152,7 @@ export function searchLengths(
     );
     const got = search.first();
     const found = 'why' in got ? undefined : got;
+    const between = search.between(found);
     const result = (reasons: boolean): LengthFound => {
       const more = found && reasons ? { reasons: search.reasons(found) } : {};
       return {
@@ -151,6 +161,15 @@ export function searchLengths(
         range: place.length,
         ...(found ? { value: place.steps.value(found.at) } : { none: got as NoValue }),
         ...(found?.by ? { by: search.limit(found.by, found.at, sideOf(prefer)) } : {}),
+        ...(between
+          ? {
+              between: {
+                lengths: between.values,
+                at: between.at,
+                simulate: toSimulate(probe, p, beside, between.at),
+              },
+            }
+          : {}),
         ...search.asked(),
         beside,
         ...more,

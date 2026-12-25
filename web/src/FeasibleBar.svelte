@@ -1,7 +1,8 @@
 <script lang="ts">
   // The feasible range of a choice, on a bar over the range where it was looked for. Clear is
-  // feasible, grey is not, and hatched was not calculated. A bracket is a limit, and an end without one
-  // is an end of the bar. Two limits that cross face away from each other, with a gap between them.
+  // feasible, grey is not, and hatched was not calculated. For a length that is also the piece from the
+  // last one that passes to the next one of the table. A bracket is a limit, and an end without one is an
+  // end of the bar. Two limits that cross face away from each other, with a gap between them.
   import type { FeasibleRange, SearchedRange } from '@gmid/mostab-core';
   import BarTrack from './BarTrack.svelte';
   import { plotAxis } from './mapshape';
@@ -57,12 +58,16 @@
     const beyond = ({ again, fails }: typeof lo, end: number): number =>
       again === undefined ? end : at(fails ?? again);
     const [low, high] = [beyond(lo, 0), beyond(hi, 100)];
+    /** The first value beyond an end that is known to fail: one step for a choice of any value. */
+    const failed = (e: typeof lo): number => at((searched.lengths && e.fails) ?? e.at);
     return (
       [
         { kind: 'open', from: 0, to: low },
-        { kind: 'removed', from: low, to: at(lo.at) },
+        { kind: 'removed', from: low, to: failed(lo) },
+        { kind: 'open', from: failed(lo), to: at(lo.at) },
         { kind: 'allowed', from: at(lo.at), to: at(hi.at) },
-        { kind: 'removed', from: at(hi.at), to: high },
+        { kind: 'open', from: at(hi.at), to: failed(hi) },
+        { kind: 'removed', from: failed(hi), to: high },
         { kind: 'open', from: high, to: 100 },
       ] satisfies Span[]
     ).filter((s) => s.to > s.from);

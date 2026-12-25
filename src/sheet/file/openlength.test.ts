@@ -170,11 +170,11 @@ describe('an open length in the lines of a sheet file', () => {
 });
 
 describe('the search on a sheet file', () => {
-  it('finds a length that passes, and one step shorter a requirement fails', () => {
+  it('finds a length that passes, and the next shorter one of the table fails a requirement', () => {
     const lines = linesOf(open(['L_in']));
     const [found] = search(lines).lengths;
-    expect(found.value).toBeCloseTo(2.75e-7, 12);
-    expect(found.by).toMatchObject({ id: 'gain', at: { rangeEnd: 'V_out=lo' } });
+    expect(found.value).toBe(5e-7);
+    expect(found.by).toMatchObject({ id: 'gain' });
     const at = (L: number): string =>
       run(
         linesOf(
@@ -186,7 +186,7 @@ describe('the search on a sheet file', () => {
         ),
       ).verdict!.verdict;
     expect(at(found.value!)).toBe('feasible');
-    expect(at(found.value! - 5e-9)).toBe('non-compliant');
+    expect(at(1.8e-7)).toBe('non-compliant');
   });
 
   it('keeps what it found with the file until an input changes', () => {
@@ -225,9 +225,9 @@ describe('the search on a sheet file', () => {
     const lines = linesOf(file);
     const result = search(lines);
     expect(result.lengths[0]).toMatchObject({ by: { id: 'long' } });
-    expect(result.lengths[0].value).toBeCloseTo(4e-7, 12);
+    expect(result.lengths[0].value).toBe(5e-7);
     const { values } = run(withFindResult(lines, result));
-    expect(values.area).toBeCloseTo(4e-7 * values.M1__W, 20);
+    expect(values.area).toBeCloseTo(5e-7 * values.M1__W, 20);
   });
 
   it.each([

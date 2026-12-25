@@ -141,14 +141,20 @@ export class ClearPart {
     return k > 1 && widest ? { x, y: Math.sqrt(widest[0] * widest[1]), k } : undefined;
   }
 
-  /** The design with the most room. Undefined where no design has any. */
-  most(): Roomy | undefined {
-    let best: Roomy | undefined;
-    for (const { x } of this.#gaps)
-      for (let i = 0; i <= BETWEEN; i++) {
-        const got = this.#best(this.x.from(x[0] + ((x[1] - x[0]) * i) / BETWEEN));
-        if (got && got.k > (best?.k ?? 1)) best = got;
-      }
-    return best;
+  /** The design with the most room. Undefined where no design has any. A choice that can only have the
+   *  values of a list is given as that list. */
+  most(xs?: readonly number[], ys?: readonly number[]): Roomy | undefined {
+    const over =
+      xs ??
+      this.#gaps.flatMap(({ x }) =>
+        Array.from({ length: BETWEEN + 1 }, (_, i) =>
+          this.x.from(x[0] + ((x[1] - x[0]) * i) / BETWEEN),
+        ),
+      );
+    return over
+      .flatMap((x) =>
+        ys ? ys.map((y): Roomy => ({ x, y, k: this.around(x, y) })) : (this.#best(x) ?? []),
+      )
+      .reduce<Roomy | undefined>((a, b) => (b.k > (a?.k ?? 1) ? b : a), undefined);
   }
 }

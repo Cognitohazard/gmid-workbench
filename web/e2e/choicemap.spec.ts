@@ -111,6 +111,108 @@ test('a click on a place writes its two values, and undo takes them back', async
   await expect(sp.locator('[data-map-plot]')).toHaveCount(0);
 });
 
+/** The 5T OTA at an offset target that one requirement of the two lengths can meet. */
+async function otaMap(page: Page, across: string, up: string, L_ld?: string) {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  const type = async (name: string, text: string) => {
+    await field(sp, name).fill(text);
+    await field(sp, name).press('Enter');
+  };
+  await type('vos_target', '30m');
+  if (L_ld) await type('L_ld', L_ld);
+  return { sp, map: await drawMap(sp, across, up), type };
+}
+const LENGTHS = ['180\u00a0nm', '500\u00a0nm', '1\u00a0µm', '2\u00a0µm'];
+
+test('a map of two lengths has a dot at each crossing that passes, and writes only lengths of the table', async ({
+  page,
+}) => {
+  test.slow();
+  const { sp, map } = await otaMap(page, 'L_in', 'L_ld');
+  await expect(map.locator('[data-map-clear]')).toHaveCount(1);
+  await expect(map.locator('[data-map-key]')).toHaveText('at lengths in the table');
+  await expect(map.locator('[data-map-line]')).toHaveCount(0);
+  await expect(map.locator('[data-tick="x"]')).toHaveText(['0.18', '0.5', '1', '2']);
+
+  // The arrow keys go from length to length, so four steps on each side reach every crossing.
+  const plot = map.locator('[data-map-plot]');
+  const tip = map.locator('[data-map-tip="place"]');
+  await plot.focus();
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowDown');
+  }
+  let passing = 0;
+  for (const [i, across] of LENGTHS.entries()) {
+    for (const up of i % 2 ? LENGTHS.toReversed() : LENGTHS) {
+      await expect(tip.locator('b')).toHaveText([across, up]);
+      if (!(await tip.locator('.outcome').innerText()).includes('\u2212')) passing++;
+      if (up !== (i % 2 ? LENGTHS[0] : LENGTHS[3]))
+        await page.keyboard.press(i % 2 ? 'ArrowDown' : 'ArrowUp');
+    }
+    await page.keyboard.press('ArrowRight');
+  }
+  expect(passing).toBeGreaterThan(2);
+  expect(passing).toBeLessThan(16);
+  await expect(map.locator('[data-map-dot]')).toHaveCount(passing);
+  await sp.screenshot({ path: `${SCREENS}/choice-map-lengths.png` });
+
+  // A click between two lengths writes the nearest one.
+  await plot.click(await at(map, 0.85, 0.35));
+  await expect(sp.locator('[data-map-set]')).toContainText(
+    'L of in\u00a0=\u00a01\u00a0µm, L of ld\u00a0=\u00a01\u00a0µm',
+  );
+});
+
+test('a typed length between two of the table has its place on the map, and no dot', async ({
+  page,
+}) => {
+  const { map } = await otaMap(page, 'L_in', 'L_ld', '700n');
+  const yours = map.locator('[data-map-mark="yours"]');
+  await expect(yours).toHaveCount(1);
+  await expect(design(map, 'yours')).toContainText('700\u00a0nm');
+  await expect(map.locator('[data-map-estimated]')).toHaveText(
+    '700\u00a0nm is not in the table, so your design is estimated.',
+  );
+  // The other two designs have lengths of the table.
+  for (const kind of ['smallest', 'roomiest'])
+    for (const k of [0, 1])
+      expect(LENGTHS).toContain(await design(map, kind).locator('td').nth(k).innerText());
+  const places = await map
+    .locator('[data-map-dot]')
+    .evaluateAll((dots) => dots.map((d) => Number(d.getAttribute('cy'))));
+  const own = Number((await yours.getAttribute('transform'))!.match(/ ([\d.]+)\)/)![1]);
+  for (const y of places) expect(Math.abs(y - own)).toBeGreaterThan(5);
+});
+
+test('a map with one length has a line along each, and names the same designs with its sides swapped', async ({
+  page,
+}) => {
+  test.slow();
+  const { sp, map } = await otaMap(page, 'gm_id_in', 'L_ld');
+  const cells = async (kind: string) =>
+    (await design(map, kind).locator('td').allInnerTexts()).slice(0, 4);
+  await expect(map.locator('[data-map-key]')).toHaveText('at a length in the table');
+  await expect(map.locator('[data-map-dot]')).toHaveCount(0);
+  const lines = await map.locator('[data-map-line]').count();
+  expect(lines).toBeGreaterThan(1);
+  const up = [await cells('smallest'), await cells('roomiest')];
+
+  await drawMap(sp, 'L_ld', 'gm_id_in');
+  await expect(map.locator('[data-map-line]')).toHaveCount(lines);
+  const across = [await cells('smallest'), await cells('roomiest')];
+  expect(across).toEqual(up.map(([gmId, length, ...rest]) => [length, gmId, ...rest]));
+
+  // A map without a length has no marks, because every value there is calculated.
+  await drawMap(sp, 'gm_id_in', 'I_tail');
+  await expect(map.locator('[data-map-clear]')).toHaveCount(1);
+  await expect(map.locator('[data-map-line], [data-map-dot], [data-map-key]')).toHaveCount(0);
+});
+
 test('an edge names its requirement under the pointer, and its label opens it', async ({
   page,
 }) => {

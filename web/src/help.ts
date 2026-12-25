@@ -139,7 +139,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   mapAt:
     'The map checks each design at the same conditions and the same ends of the operating range as the verdict. A click opens “Check at”, where you change them.',
   mapColour: `This colours the ${VERDICT_WORDS.feasible} part by one result of the sheet, or by the total gate area. The colour is read between the calculated designs.`,
-  mapRoom: 'How far both choices can move at the same time before a requirement fails.',
+  mapRoom:
+    'How far both choices can move at the same time before a requirement fails. A length counts up to the last one in the table that passes.',
   mapSmallest: 'The design with the smallest gate area that was found on the map.',
   simplification:
     'Declare a simplification on the whole sheet: drain effects ignored. Each transistor it covers that is not diode-connected is read with its drain held at its own gate voltage, or at the drain voltage typed, which removes channel-length modulation and DIBL. One typed voltage holds both channel types, so on a sheet with both a block’s own declaration often suits better. The sheet is then also solved on that simplified circuit, and the full circuit’s searches start from the values found there; the design is still solved on the full circuit, and the simplified circuit is reported apart, below the checks. A declaration on a block covers that block and the blocks below it, and the nearest declaration wins.',

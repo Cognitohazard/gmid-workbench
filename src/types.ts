@@ -44,7 +44,6 @@ export interface TableMeta {
   readonly ABETA?: number; // Pelgrom current-factor coefficient of a matched pair [m]
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
   readonly EF?: number; // slope of the flicker noise along frequency: S(f) = S(1 Hz)/f^EF
-  readonly drawingGrid?: number; // step a length can be drawn in [m]
   readonly minWidth?: number; // smallest channel width that can be drawn [m]
   /**
    * The identity fields the importer filled in because the file did not declare them: `device`

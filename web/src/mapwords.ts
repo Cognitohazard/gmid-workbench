@@ -14,6 +14,7 @@ import {
   missedChecks,
   opening,
   sameCondition,
+  sameLength,
   checkDisplayUnit,
   checkSideText,
   conditionWords,
@@ -21,8 +22,10 @@ import {
   formatAxisTicks,
   formatDisplay,
   formatPlainTicks,
+  lengthText,
   limitName,
   limitPlace,
+  noLengthReason,
   lineText,
   paramLabelOf,
   parseEng,
@@ -52,6 +55,11 @@ export interface FailWords {
 
 /** The name of the clear part, as it stands on the plot. */
 export const CLEAR_NAME = VERDICT_WORDS.feasible.replace(/^./, (c) => c.toUpperCase());
+
+/** The words of the key of the plot, beside a dot at two lengths or a line along one. It says `feasible`
+ *  too where the area has no room for the word. */
+export const storedName = (two: boolean, named: boolean): string =>
+  `${named ? '' : `${VERDICT_WORDS.feasible} `}at ${two ? 'lengths' : 'a length'} in the table`;
 
 const RELATION: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
 const LEAVES = { saturation: 'saturation', triode: 'the triode region' } as const;
@@ -165,7 +173,7 @@ export function noneText({ x, y, rows, rowsLeft }: ChoiceMap, w: MapWords): stri
   for (const { name, searched, none } of [x, y])
     if (!searched)
       return none?.why === 'no-length'
-        ? `none found · no table holds a length in the range of ${paramLabelOf(w.doc, name)}`
+        ? `none found · ${lineText(noLengthReason(none, name, w))}`
         : `none found · no range is given for ${paramLabelOf(w.doc, name)}`;
   if (rowsLeft || rows.some((r) => r.pieces.length)) return undefined;
   const why = rows.flatMap((r) => r.none ?? []);
@@ -180,6 +188,30 @@ const eitherOf = (names: readonly string[]): string =>
     ? names.join('')
     : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 
+/** That the lengths of the design on the sheet are not in the tables, where the map holds only those. A
+ *  value beside the range of the map is not on the plot, so nothing is said of it. */
+export function estimatedText(
+  { x, y }: ChoiceMap,
+  design: { readonly x: number; readonly y: number },
+): string | undefined {
+  const own = new Set(
+    [
+      { axis: x, v: design.x },
+      { axis: y, v: design.y },
+    ].flatMap(({ axis: { searched }, v }) =>
+      searched?.lengths &&
+      v > searched.lo &&
+      v < searched.hi &&
+      !searched.lengths.some((l) => sameLength(v, l))
+        ? [lengthText(v)]
+        : [],
+    ),
+  );
+  if (!own.size) return undefined;
+  const are = own.size > 1 ? 'are' : 'is';
+  return `${[...own].join(' and ')} ${are} not in the table, so your design is estimated.`;
+}
+
 /** The clear part and what limits it, for a reader who does not see the map: "L of in 394 nm to 2 µm,
  *  L of ld 288 nm to 1.35 µm, limited by gain, offset and saturation of inr". */
 export function spokenMap(
@@ -193,13 +225,14 @@ export function spokenMap(
   if (!rows.length)
     return `Map of ${names.join(' and ')}: ${noneText(map, w) ?? `${WITHHELD_NAME} yet`}`;
   const ends = rows.flatMap((r) => r.pieces.flatMap((p) => p.ends.map((e) => e.at)));
-  const spans = [
-    [rows[0].x, rows[rows.length - 1].x],
-    [Math.min(...ends), Math.max(...ends)],
-  ];
+  const over = [rows[0].at, rows[rows.length - 1].at];
+  const along = [Math.min(...ends), Math.max(...ends)];
+  const spans = map.rowsOf === 'x' ? [over, along] : [along, over];
   const by = [...new Set(limits.map((l) => lineText(limitName(l, w))))];
+  const spanText = (span: number[], p: SheetVar | undefined): string =>
+    [...new Set(span.map((v) => choiceText(v, p)))].join(' to ');
   return [
-    ...names.map((n, i) => `${n} ${spans[i].map((v) => choiceText(v, params[i])).join(' to ')}`),
+    ...names.map((n, i) => `${n} ${spanText(spans[i], params[i])}`),
     ...(by.length
       ? [`limited by ${lineText(andLines(by.map((n) => [{ kind: 'text', text: n }])))}`]
       : []),
@@ -247,11 +280,30 @@ export function alsoText(runs: readonly ConditionRun[], id: string, w: MapWords)
 /** An axis of the map: its title with the unit, and its round values with their places. */
 export interface AxisWords {
   readonly title: string;
+  /** The lines of the plot. One without a number has an empty `text`. */
   readonly ticks: readonly { readonly at: number; readonly text: string }[];
 }
 
-/** The title and the ticks of the axis of a choice, at least `room` pixels apart, in the unit that its
- *  field shows. */
+/** Which numbers of an axis have room, at least `room` pixels apart: the two ends first, and then the
+ *  ones with the fewest digits. */
+function withRoom(
+  at: readonly number[],
+  texts: readonly string[],
+  room: number,
+): readonly boolean[] {
+  const digits = (i: number): number => texts[i].replace(/^0\.|\D/g, '').length;
+  const last = at.length - 1;
+  const order = at
+    .map((_, i) => i)
+    .sort((a, b) => Number(b % last === 0) - Number(a % last === 0) || digits(a) - digits(b));
+  const shown: number[] = [];
+  for (const i of order) if (shown.every((k) => Math.abs(at[k] - at[i]) >= room)) shown.push(i);
+  return at.map((_, i) => shown.includes(i));
+}
+
+/** The title and the ticks of the axis of a choice, in the unit that its field shows. The numbers stand
+ *  at least `room` pixels apart. A length has a line at each length of the tables, with a number where
+ *  there is room, and any other choice has round values. */
 export function axisWords(
   { name, searched }: ChoiceMap['x'],
   p: SheetVar | undefined,
@@ -262,20 +314,24 @@ export function axisWords(
   const label = paramLabelOf(w.doc, name);
   if (!searched) return { title: label, ticks: [] };
   const given = displayConversion(p?.unit, p?.displayUnit);
-  const { lo, hi, scale } = searched;
+  const { lo, hi, scale, lengths } = searched;
   // A gain of zero has no decibels, so such an axis stays in its own unit.
   const shown = given && [lo, hi].every((v) => Number.isFinite(given.to(v))) ? given : undefined;
   const [a, b] = shown ? [shown.to(lo), shown.to(hi)] : [lo, hi];
   const place = (v: number): number => axis.at(shown ? shown.from(v) : v);
-  const values = ticksOf(a, b, scale === 'log' && shown?.unit !== 'dB', place, room);
+  const values =
+    lengths?.map((l) => (shown ? shown.to(l) : l)) ??
+    ticksOf(a, b, scale === 'log' && shown?.unit !== 'dB', place, room);
   const plain = shown !== undefined || takesNoPrefix(p?.unit);
   const texts = (plain ? formatPlainTicks(values) : formatAxisTicks(values)).map((s) => s ?? '');
   // Every tick has the prefix of the largest one, which the title carries with the unit.
   const last = texts[texts.length - 1] ?? '';
   const prefix = plain ? '' : (last.split(UNIT_SPACE)[1] ?? '');
   const unit = shown ? spellUnit(shown.unit) : plain ? '' : `${prefix}${spellUnit(p?.unit ?? '')}`;
+  const [at, numbers] = [values.map(place), texts.map((t) => t.split(UNIT_SPACE)[0])];
+  const shows = lengths && withRoom(at, numbers, room);
   return {
     title: unit ? `${label}, ${unit}` : label,
-    ticks: values.map((v, i) => ({ at: place(v), text: texts[i].split(UNIT_SPACE)[0] })),
+    ticks: at.map((px, i) => ({ at: px, text: !shows || shows[i] ? numbers[i] : '' })),
   };
 }
