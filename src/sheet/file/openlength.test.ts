@@ -69,6 +69,26 @@ describe('an open length in the lines of a sheet file', () => {
     },
   );
 
+  it('keeps the message for a goal on another length that the search moves', () => {
+    const later = ['The tool does not calculate with goal yet.'];
+    const messages = (file: FileSheet) => readSheet(file).notYet.map((x) => x.message);
+    // The requirement gives the second length, so the search finds the first one.
+    const tied = open(['L_in', 'L_ld'], { ...LOAD, required: { L_ld: '2*L_in' } });
+    expect(lineOf(tied)).toMatchObject({ prefer: 'min' });
+    expect(messages(tied)).toEqual([]);
+    expect(messages({ ...tied, goal: { max: 'L_ld' } })).toEqual(later);
+    expect(messages({ ...tied, goal: { max: 'L_in' } })).toEqual([]);
+    const twice = (LOAD.params as FileParam[]).map((p) =>
+      p.name === 'L_ld' ? { ...p, value: '2*L_in' } : p,
+    );
+    const follows = open(['L_in'], { ...LOAD, params: twice as FileParam[] });
+    expect(messages({ ...follows, goal: { max: 'L_ld' } })).toEqual(later);
+    // With the first length typed there is no search, and so nothing that the goal could change.
+    const typed = open(['L_ld'], { ...LOAD, required: { L_ld: '2*L_in' }, goal: { max: 'L_ld' } });
+    expect(messages(typed)).toEqual([]);
+    expect(run(linesOf(typed)).verdict!.verdict).toBe('feasible');
+  });
+
   it('leaves the goal without effect once the length is typed', () => {
     const { lines, notYet } = readSheet(open([], { goal: { max: 'L_in' } }));
     expect(notYet).toEqual([]);
