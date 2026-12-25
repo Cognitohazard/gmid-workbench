@@ -39,6 +39,15 @@ function toText(input: string | Uint8Array): string {
   return new TextDecoder('utf-8').decode(input);
 }
 
+/**
+ * `s` in memory of its own. A long piece that is cut from a string keeps that whole string in
+ * memory. A table keeps metadata and column names from its file, and without a copy they would keep
+ * the whole text of the file.
+ */
+function ownText(s: string): string {
+  return new TextDecoder().decode(new TextEncoder().encode(s));
+}
+
 /** Detect the delimiter from a header line: prefer the one with the most occurrences. */
 function detectDelimiter(header: string): string {
   const candidates = [',', ';', '\t'];
@@ -548,11 +557,11 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
     const trimmed = line.trim();
     if (trimmed === '') continue;
     if (trimmed.startsWith('#')) {
-      applyMetaLine(trimmed, meta);
+      applyMetaLine(ownText(trimmed), meta);
       continue;
     }
     if (headerLine === undefined) {
-      headerLine = line;
+      headerLine = ownText(line);
       continue;
     }
     dataLines.push(line);
