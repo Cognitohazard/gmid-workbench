@@ -2274,11 +2274,13 @@
         0,
   );
   /** The values of a sheet file for which no search has a result, where only they keep the verdict
-   *  undetermined. */
+   *  undetermined. One that was found outside its range has a number, and the reason names both. */
   const noValueFor = $derived.by((): ComponentProps<typeof OpenItems>['items'] => {
     if (!rows || sheetVerdict !== 'undetermined' || openItems || isStopped) return [];
     const failed = (openPoints[0]?.verdict ?? shownVerdict)?.failed ?? [];
-    if (!failed.every(({ kind, path }) => kind === 'search' && !path.length)) return [];
+    const isMissing = ({ kind, path, cause }: (typeof failed)[number]): boolean =>
+      kind === 'search' && !path.length && cause.kind !== 'outside-range';
+    if (!failed.every(isMissing)) return [];
     return failed.map(({ name }) => rows.itemFor(name));
   });
   const verdictParts = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
