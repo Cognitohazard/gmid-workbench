@@ -3,7 +3,7 @@
 // stands for (structure.ts). Structural: no table is read. Pure; zero DOM.
 
 import { cornerCheckShape } from './coverage';
-import { asLines, type LinedSheet, type Member } from './lines';
+import { asLines, solvedRelation, type LinedSheet, type Member } from './lines';
 import {
   COORDINATES,
   partsOf,
@@ -32,13 +32,13 @@ const isDevice = (id: string): boolean => partsOf(id).kind === 'device';
 /** A block path (`a.b`, `''` at the top) as the prefix that the names of its level carry. */
 export const levelPrefix = (level: string): string => (level === '' ? '' : `${level}${PATH_SEP}`);
 
-/** The class a param is reported under: `solved` when the engine solves it, `hold` when it carries a
- *  `hold` (stated at the nominal run, re-solved in a corner check), else its authored class, else
- *  `unclassified`. */
+/** The class a param is reported under: `solved` when a relation of its own gives it, `hold` when it
+ *  carries a `hold` (stated at the nominal run, re-solved in a corner check), else its authored class,
+ *  else `unclassified`. */
 export type RootClass = ParamClass | 'solved' | 'hold' | 'unclassified';
 
 export const classOf = (p: SheetVar): RootClass =>
-  engineSolved(p)
+  solvedRelation(p)
     ? 'solved'
     : holds(p)
       ? 'hold'

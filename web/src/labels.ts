@@ -4,8 +4,7 @@ import {
   PROVIDE_SEP,
   formatQuantity,
   isPureNumberUnit,
-  nodeOfCapacitance,
-  nodeOfName,
+  nodeIn,
   plainNumber,
   UNIT_SPACE,
   spellUnit,
@@ -95,7 +94,7 @@ export function qLabel(expr: string): string {
   const known = Object.hasOwn(SUBSCRIPTED, expr) ? SUBSCRIPTED[expr] : undefined;
   if (known) return known;
   // A node has the name that the circuit gives it: V(net_1).
-  if (nodeOfName(expr) ?? nodeOfCapacitance(expr)) return escapeHtml(expr);
+  if (nodeIn(expr)) return escapeHtml(expr);
   const sep = expr.indexOf(PROVIDE_SEP);
   if (sep >= 0) {
     return withQualifier(qLabel(expr.slice(sep + PROVIDE_SEP.length)), expr.slice(0, sep));

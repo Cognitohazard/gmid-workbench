@@ -24,8 +24,13 @@ import {
 /** The value of each choice that a question sets, by name. */
 export type Values = Readonly<Record<string, number>>;
 
+/** What a search is asked for, which says when a point passes. A `design` passes only where its verdict
+ *  is feasible or compliant. A `length` is a value for the sheet and has no verdict. So an equality does
+ *  not limit it, and a mistake that no requirement reads does not stop the search. */
+export type Searched = 'design' | 'length';
+
 /** What a point gives at one set of values: whether it has an answer, and the margin of every hard
- *  requirement with one limit there, below zero exactly where the requirement fails. */
+ *  requirement that limits the search, below zero exactly where the requirement fails. */
 export interface Reading {
   readonly answered: boolean;
   readonly margins: ReadonlyMap<string, CheckMargin>;
@@ -53,11 +58,11 @@ function nodesOf(report: {
   return own.flatMap((n) => Object.values(n.levels).map((l) => l.level));
 }
 
-function readingOf(got: ProbedPoint, atRangeEnd: boolean): Reading {
+function readingOf(got: ProbedPoint, atRangeEnd: boolean, of: Searched): Reading {
   const margins = new Map<string, CheckMargin>();
-  let answered = got.answered;
+  let answered = of === 'design' ? got.decided : got.answered;
   for (const [id, c] of got.checks) {
-    if (!isHardCheck(c.kind) || c.op === '==') continue;
+    if (!isHardCheck(c.kind) || (of === 'length' && c.op === '==')) continue;
     if (c.status === 'na') answered = false;
     // The margin the verdict reads: one on its own limit is zero, and passes.
     else margins.set(id, marginOf(c));
@@ -86,6 +91,7 @@ export class Readings {
     readonly probe: PointProbe,
     middle: Values,
     private readonly onPoint: (set: Values, point: number, got: ProbedPoint) => void = () => {},
+    private readonly of: Searched = 'design',
   ) {
     const all = probe.points.map((_, p) => p);
     // A requirement by its key, or '' for having an answer: its least margin, and the point of it.
@@ -129,7 +135,7 @@ export class Readings {
     if (!kept.at[point]) {
       const place = this.probe.points[point];
       const got = this.probe.at(values, place);
-      kept.at[point] = readingOf(got, place.rangeEnd !== undefined);
+      kept.at[point] = readingOf(got, place.rangeEnd !== undefined, this.of);
       this.onPoint(values, point, got);
     }
     return kept.at[point];

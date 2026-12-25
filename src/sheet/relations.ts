@@ -42,14 +42,15 @@ import {
   decomposeGraph,
   partsOf,
   reach,
-  treeOf,
+  SheetTree,
   widthInvariant,
   type Level,
-  type SheetTree,
+  type LineStructureOptions,
   type StructureGraph,
 } from './structure';
 import { expressionSites } from './sites';
 import { GROUND, PATH_SEP, type DeviceNodes } from './types';
+import { problemAt, type ExpressionProblem } from './units';
 import { capacitanceId, nodeId } from './voltages';
 
 /** A place in a sheet where a statement stands, or where one can stand. */
@@ -143,11 +144,22 @@ const voltage = (wire: string): Poly => (wire === GROUND ? new Map() : atomPoly(
 const ends = (a: string, b: string): string[] =>
   a === b ? [] : [a, b].filter((w) => w !== GROUND).map((w) => nodeId(w));
 
-/** The names in a statement that nothing defines. */
+/** A statement that is not read. */
 export interface Undefined {
   readonly at: StatementPlace;
+  /** The names in it that nothing defines. */
   readonly names: readonly string[];
+  /** The first expression of it that has a syntax error or that the engine refuses, with the reason. */
+  readonly wrong?: WrongExpression;
 }
+
+export interface WrongExpression extends ExpressionProblem {
+  /** Whether it is the left side of a requirement. */
+  readonly isLeft?: true;
+}
+
+/** The words of an expression that can be names, for one that does not parse. */
+const WORDS = /V\([^()]*\)|[A-Za-z_][\w.]*/g;
 
 /** Relations as a graph of the unknowns that they read. */
 export const graphOf = (relations: readonly Relation[]): StructureGraph => ({
@@ -179,13 +191,19 @@ export class Relations {
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
    *  and that no statement names. Each one is by the id of the relation that stands in for it. */
   readonly absent = new Map<string, StatementPlace>();
-  /** The relations of the statements that read a name which nothing defines, by their ids. A transistor
-   *  names such a name itself, and so does a value or an equation. */
+  /** The relations of the requirements and the imposed voltages that read a name which nothing defines, or
+   *  that hold an expression which is not read, by their ids. A transistor names such a name itself, and so
+   *  does a value or an equation. */
   readonly unread = new Map<string, Undefined>();
   /** Those of `absent` where the currents of the node all flow one way, so that a part is missing there and
    *  no statement. */
   readonly oneWay = new Map<string, NetlistAbout>();
-  private readonly stuck = new Map<string, NetlistAbout>();
+  /** What a part would give that is missing at a node, where a diode-connected transistor has a current
+   *  that nothing brings. */
+  private readonly missing: Relation[] = [];
+  /** The nodes whose currents all flow one way. Where one of them is that of a diode-connected
+   *  transistor, with the names of the currents. */
+  private readonly stuck = new Map<string, { about: NetlistAbout; currents?: readonly string[] }>();
   /** The nodes that are fed from outside, or that only gates connect to, and that need a voltage and have
    *  none yet. */
   readonly empty = new Map<string, StatementPlace>();
@@ -218,10 +236,15 @@ export class Relations {
   private readonly hasMistake: boolean;
   private readonly quantities = new Map<Level, Set<string>>();
 
-  constructor(written: LinedSheet) {
+  /** `columns` gives the names that the table of a transistor has. While its table is not known, a name
+   *  that nothing else defines can be a column of it. */
+  constructor(
+    written: LinedSheet,
+    columns: NonNullable<LineStructureOptions['columns']> = () => undefined,
+  ) {
     // Where several statements are equally right, the count names the same one for every order of the file.
     const sheet = inNameOrder(written);
-    this.tree = treeOf(sheet);
+    this.tree = new SheetTree(sheet, { columns });
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
     this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
     const loops = Object.keys(sheet.feedback ?? {});
@@ -245,6 +268,7 @@ export class Relations {
     this.sources(levels);
     for (const [lv, all] of this.quantities) this.table(lv, all);
     this.pointsAround(levels);
+    this.missingParts();
   }
 
   // --- what follows from what ------------------------------------------------------------------
@@ -346,12 +370,18 @@ export class Relations {
 
   // --- the operating point ---------------------------------------------------------------------
 
-  /** Notes that a value is an operating point, where `expr` is that value and nothing else. */
-  private isPoint(expr: string, path: string, post = true): void {
+  /** The value that an expression is a name of, where it is that name and nothing else. */
+  private valueNamed(expr: string, path: string, post = true): string | undefined {
     const { binds } = this.tree.reads(expr, path, post);
     const name = expr.trim();
-    if (Object.hasOwn(binds, name) && partsOf(binds[name]).kind === 'param')
-      this.points.add(binds[name]);
+    const id = Object.hasOwn(binds, name) ? binds[name] : undefined;
+    return id !== undefined && partsOf(id).kind === 'param' ? id : undefined;
+  }
+
+  /** Notes that a value is an operating point, where `expr` is that value and nothing else. */
+  private isPoint(expr: string, path: string, post = true): void {
+    const id = this.valueNamed(expr, path, post);
+    if (id !== undefined) this.points.add(id);
   }
 
   /** What is an operating point in a block is one in the sheet around it too. `levels` has each sheet
@@ -410,10 +440,25 @@ export class Relations {
     for (const [left, right] of Object.entries(required)) {
       const at: StatementPlace = { sheet: path, list: 'required', name: left };
       const id = `r:${path}${left}`;
+      // The value that a requirement names says itself why its right side is not read.
+      const ofRight = this.valueNamed(left, path) ? undefined : problemAt(this.tree, right, path);
+      const ofLeft = problemAt(this.tree, left, path);
+      const wrong = ofLeft ? { ...ofLeft, isLeft: true as const } : ofRight;
+      if (wrong) {
+        const reads = [left, right].flatMap((expr) => this.wordsRead(expr, path));
+        this.statements.push({ id, reads, at });
+        this.unread.set(id, { at, names: [], wrong });
+        continue;
+      }
       this.statements.push({ id, ...this.equal(left, right, path), at });
       this.checkNames(id, at, [left, right], path);
       if (nodeOfName(left.replace(/\s/g, '')) !== undefined) this.isPoint(right, path);
     }
+  }
+
+  /** What the words of an expression read. An expression that does not parse has no other reads. */
+  private wordsRead(expr: string, path: string): readonly string[] {
+    return (expr.match(WORDS) ?? []).flatMap((word) => this.read(word, path).reads);
   }
 
   // --- the circuit -----------------------------------------------------------------------------
@@ -424,9 +469,15 @@ export class Relations {
       if (sheet.statedAt !== sheet.at) continue;
       const { path } = sheet.at;
       const at: StatementPlace = { sheet: path, list: 'imposed', name: written };
-      const is = this.is(nodeId(wire), String(expr), path);
       const id = `l:${path}${written}`;
-      this.statements.push({ id, ...is, at });
+      const wrong = problemAt(this.tree, String(expr), path);
+      if (wrong) {
+        const reads = [nodeId(wire), ...this.wordsRead(String(expr), path)];
+        this.statements.push({ id, reads, at });
+        this.unread.set(id, { at, names: [], wrong });
+        continue;
+      }
+      this.statements.push({ id, ...this.is(nodeId(wire), String(expr), path), at });
       this.checkNames(id, at, [expr], path);
       this.isPoint(String(expr), path);
     }
@@ -471,7 +522,12 @@ export class Relations {
       enter(w, kind);
       const { sheet, name } = this.nodes.get(w)!;
       if (rule === 'stuck' && !loose.has(w) && !currents.some(isAgainst))
-        this.stuck.set(w, oneWayAt(`${sheet}${name}`, currents));
+        this.stuck.set(w, {
+          about: oneWayAt(`${sheet}${name}`, currents),
+          ...(currents.some((c) => 'device' in c && c.on.g === w) && {
+            currents: currents.map(currentId),
+          }),
+        });
       if (kind === 'fed') continue;
       const reads = currents.map(currentId);
       const form = currents.reduce<Poly>(
@@ -592,13 +648,30 @@ export class Relations {
         continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
-      if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
-        const about = this.stuck.get(w);
-        if (about && about.devices!.length > 1) this.oneWay.set(`s:${w}`, about);
+      const stuck = this.stuck.get(w);
+      if (kind === 'fed' && !named.has(id) && stuck?.currents) {
+        this.oneWay.set(`s:${w}`, stuck.about);
+        this.absent.set(`s:${w}`, at);
+        this.missing.push({ id: `s:${w}`, reads: [id, ...stuck.currents] });
+      } else if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
+        if (stuck && stuck.about.devices!.length > 1) this.oneWay.set(`s:${w}`, stuck.about);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.set(`s:${w}`, at);
       } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w) && !isCoupled)
         this.empty.set(w, at);
+    }
+  }
+
+  /** Adds what the missing part gives, at each node inside the circuit where nothing brings the current of
+   *  a diode-connected transistor. */
+  private missingParts(): void {
+    // The part ties the voltage of the node to the current that it brings. So neither of them is
+    // left to set, and where the sheet already gives both, the part gives nothing more.
+    for (const part of this.missing) {
+      const { laws, unbalanced, algebra, statements, known } = this;
+      const all = [...laws, ...unbalanced, ...algebra, ...statements, ...known, ...this.finds()];
+      const open = new Set(decomposeGraph(graphOf(all)).under);
+      if (part.reads.some((u) => open.has(u))) this.laws.push(part);
     }
   }
 
@@ -713,13 +786,19 @@ export class Relations {
 
   /** The table gives each other quantity at the size and the voltages. A gm/ID gives a V_GS or a length,
    *  and no voltage of the drain or the body, because it hardly changes with these. */
-  private table({ path }: Level, all: ReadonlySet<string>): void {
+  private table({ path, line }: Level, all: ReadonlySet<string>): void {
     const [L, vgs, ...others] = ['L', ...VOLTAGES].map((q) => `d:${path}${q}`);
     for (const q of all) {
       if (COORDINATES.includes(q)) continue;
       const id = `d:${path}${q}`;
       if (q === FINGERS) {
         const gives = [id, `d:${path}W`];
+        this.laws.push({ id: `t:${id}`, reads: gives, gives });
+        continue;
+      }
+      if (q === 'gm' && !line?.capacitor) {
+        // It is the current times gm/ID, so two of the three give the third one.
+        const gives = [id, `d:${path}gm_id`, `d:${path}id`];
         this.laws.push({ id: `t:${id}`, reads: gives, gives });
         continue;
       }

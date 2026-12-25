@@ -54,7 +54,8 @@ export {
   type FromNetlistOptions,
   type OtherFingers,
 } from './fromnetlist';
-export { nodeOfVoltage, withDots, withJoinedNames } from './names';
+export { nodeOfVoltage, withJoinedNames } from './names';
+export { withDots } from '../types';
 export { rangeFaults, type RangeFault } from './ranges';
 export {
   outsideWords,

@@ -15,6 +15,7 @@ import {
 } from './index';
 import { sheet, REFS, table } from './library.fixtures';
 import { withoutRange, type SheetDoc } from './types';
+import { quantityText } from './quantity';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -239,7 +240,7 @@ describe('pinning the solved values', () => {
   const base = evaluateSheet(withoutRange(doc), table);
 
   it('names every solved value of the tree by path', () => {
-    const imposed = solvedValuesIn(doc, base);
+    const imposed = solvedValuesIn(base);
     expect(imposed.V_out).toBe(base.values.V_out);
   });
 
@@ -253,15 +254,15 @@ describe('pinning the solved values', () => {
     // not to be relied on.
     expect(res.imposed).toEqual(['V_out']);
     expect(res.warnings.filter((w) => w.rule === 'sheet-imposed').map((w) => w.message)).toEqual([
-      'V_out was imposed at given values instead of solved. The relations that solve it were not ' +
-        'checked, so the verdict of this run does not show that the design holds.',
+      `The script sets V_out to ${quantityText(off, 'V')}, so no search ran for it. The tool did ` +
+        'not check what the sheet requires of it, and the verdict is undetermined.',
     ]);
     // A run with nothing imposed has neither.
     expect(base.imposed).toBeUndefined();
     expect(base.warnings.some((w) => w.rule === 'sheet-imposed')).toBe(false);
     // Imposed at the root, the design is the base design.
     const same = evaluateSheet(withoutRange(doc), table, undefined, {
-      imposed: solvedValuesIn(doc, base),
+      imposed: solvedValuesIn(base),
     });
     expect(same.values).toEqual(base.values);
   });
@@ -276,13 +277,14 @@ describe('pinning the solved values', () => {
       checks: [],
     };
     const solvedRun = evaluateSheet(parent, table);
-    const pins = solvedValuesIn(parent, solvedRun);
+    const pins = solvedValuesIn(solvedRun);
     expect(Object.keys(pins)).toContain('amp.V_out');
     const res = evaluateSheet(parent, table, undefined, { imposed: pins });
     expect(res.imposed).toBeUndefined();
     expect(res.blocks?.[0].imposed).toEqual(['V_out']);
-    expect(res.warnings.find((w) => w.rule === 'sheet-imposed')?.message).toMatch(
-      /^amp\.V_out was imposed at given values instead of solved\./,
+    const V_out = quantityText(pins['amp.V_out'], 'V');
+    expect(res.warnings.find((w) => w.rule === 'sheet-imposed')?.message).toContain(
+      `The script sets amp.V_out to ${V_out}, so no search ran for it.`,
     );
   });
 

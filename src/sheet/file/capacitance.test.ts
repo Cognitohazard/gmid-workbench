@@ -59,7 +59,7 @@ const alone = { rangePoint: 'none' };
 /** The calculation of a sheet at the values that its searches found. */
 function passOf(sheet: LinedSheet, on: DeviceTable, found: SheetResult): Pass {
   const doc = withSearches({ doc: sheet, table: on, resolveDevice: undefined });
-  const imposed = solvedValuesIn(doc, found);
+  const imposed = solvedValuesIn(found);
   return new Calculation(openCircuit({ doc, table: on, resolveDevice: undefined }), {
     imposed,
   }).run({});
@@ -116,7 +116,7 @@ describe('the capacitance of a node over a stretch of a searched voltage', () =>
       const res = evaluateLines(lines, allCharged, undefined, alone);
       const asked = { doc: lines, table: allCharged, resolveDevice: undefined };
       const circuit = openCircuit(asked);
-      const pass = new Calculation(circuit).run(solvedValuesIn(withSearches(asked), res));
+      const pass = new Calculation(circuit).run(solvedValuesIn(res));
       const names = circuit.graph.searched.flat();
       if (names.some((n) => pass.trial[n] === undefined)) continue;
       for (const { param, range } of res.ranges ?? []) {
@@ -412,7 +412,7 @@ describe('a node without a number', () => {
     [
       'the name is one of a block',
       reading('C(b.M1)'),
-      `c reads C(b__M1), and the sheet has no node b__M1. ${FIX} C(b__M1), or change c.`,
+      `c reads C(b.M1), and the sheet has no node b.M1. ${FIX} C(b.M1), or change c.`,
     ],
   ])('says so where %s', (_, file, message) => {
     const res = run(file);

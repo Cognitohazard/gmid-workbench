@@ -1171,6 +1171,13 @@ describe('runCondition', () => {
     expect(text()).toBe(
       'Block tailblk names the device tail-binding, and no table of tail-binding is loaded.',
     );
+    // In a sheet file, a transistor names it.
+    const M2 = { name: 'M2', type: 'n', device: 'tail', L: 1e-6, id: 2e-5, gm_id: 12, vds: 0.8 };
+    const { lines } = sheetFile.readSheet({ formatVersion: 3, title: 'one', transistors: [M2] });
+    const { issues } = preflightCondition(lines!, primary, key('tt'), noDevices);
+    expect(lineText(conditionIssueText(issues[0], key('tt'), primary).lines[0])).toBe(
+      'Transistor M2 names the device tail, and no table of tail is loaded.',
+    );
     // A lookup that says how it names a binding gives the text those words; the issue carries the
     // binding as stored, for a caller that matches on it.
     const namedLookup = Object.assign((): undefined => undefined, {

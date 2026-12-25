@@ -33,7 +33,7 @@ function landed(doc: SheetDoc, on: DeviceTable): { pass: Pass; names: string[]; 
     table: on,
     resolveDevice: undefined,
   });
-  const pass = new Calculation(circuit).run(solvedValuesIn(written, r));
+  const pass = new Calculation(circuit).run(solvedValuesIn(r));
   return { pass, names: circuit.graph.searched.flat(), r };
 }
 

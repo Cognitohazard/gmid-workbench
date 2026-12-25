@@ -9,13 +9,14 @@
 //
 // Pure; zero DOM.
 
+import { readsNode } from '../../expr';
 import { fingerFaults, type FingerFault } from '../fingers';
 import { andList } from '../../units';
 import { FINGERS } from '../../namespace';
 import type { QAWarning } from '../../types';
 import { countStatements } from '../count';
 import { setBy } from '../setters';
-import { wireOk } from '../flat';
+import { statesWiring, wireOk } from '../flat';
 import {
   isDrainOnSource,
   wiredDiode,
@@ -507,6 +508,14 @@ function linesOfFile(
     return whole ? [out as L] : [];
   };
 
+  /** A requirement. One whose tolerance is wrong has no outcome. */
+  const checkLine = (c: FileCheck): SheetCheck[] => {
+    const isWrong = c.tolPct === undefined && Object.hasOwn(at(c).written, 'tolPct');
+    return line<SheetCheck, FileCheck>(c, IN_LINES.check).map((x) =>
+      isWrong ? { ...x, tolPct: NaN } : x,
+    );
+  };
+
   /** The expressions of a key that holds several by name. */
   const expressions = (held: object = {}): [string, string][] =>
     Object.entries(held).map(([name, value]: [string, Expression]) => [name, said(value)]);
@@ -700,7 +709,14 @@ function linesOfFile(
       const passed = b.params && Object.fromEntries(expressions(b.params));
       const own = b.ref === undefined ? undefined : copies.get(b.ref);
       const doc = own && withDevices(b, own);
-      return { ...rest, at: i, ...(passed ? { params: passed } : {}), ...(doc ? { doc } : {}) };
+      return {
+        ...rest,
+        at: i,
+        ...(passed ? { params: passed } : {}),
+        // A circuit without ports needs no entry for them.
+        ...(doc && !rest.ports && statesWiring(doc) ? { ports: {} } : {}),
+        ...(doc ? { doc } : {}),
+      };
     });
     const transistors = transistorLines(sheet.transistors ?? [], blocks.length);
     const lines = new Set(transistors.map(({ name }) => name));
@@ -717,13 +733,13 @@ function linesOfFile(
     const circuit =
       toFind.length +
         levels.length +
-        required.length +
+        required.flat().filter(readsNode).length +
         elements.length +
         (sheet.ports ?? []).length >
         0 ||
       unsupported.some(({ nodes }) => Object.keys(nodes).length) ||
       transistors.some((t) => t.nodes) ||
-      blocks.some((b) => b.ports);
+      lined.some((b) => b.ports);
     const sizes = isBlock ? sizesIn({ transistors, blocks: lined }) : [];
     return {
       ...rest,
@@ -733,7 +749,7 @@ function linesOfFile(
       ...(circuit ? {} : { nodes: 'none' }),
       params: params.map((p) => valueLine(p, words.get(p.name))),
       equations: equations.flatMap((e) => line<SheetEquation, FileEquation>(e, IN_LINES.equation)),
-      checks: checks.flatMap((c) => line<SheetCheck, FileCheck>(c, IN_LINES.check)),
+      checks: checks.flatMap(checkLine),
       ...(levels.length ? { levels: Object.fromEntries(levels) } : {}),
       ...(toFind.length ? { toFind: toFind.map(([node]) => node) } : {}),
       ...(required.length ? { required: Object.fromEntries(required) } : {}),
@@ -793,8 +809,9 @@ const isFollowed = (sheet: LinedSheet, expr: Expression | undefined, searched?: 
  *  that no statement gives, while nothing is missing or one too many. */
 function searchedLength(sheet: LinedSheet): string | undefined {
   if (!sheet.params.some((p) => p.open === 'find')) return undefined;
-  const { lengths, choices, left, tooMany } = countStatements(sheet);
-  return choices === 1 && !left.length && !tooMany.length ? lengths[0] : undefined;
+  const { lengths, choices, left, oneTerminal, tooMany } = countStatements(sheet);
+  const others = [...left, ...oneTerminal, ...tooMany];
+  return choices === 1 && !others.length ? lengths[0] : undefined;
 }
 
 /** What is wrong with a finger width that has no number. `said` is what the file says for it. */
@@ -885,8 +902,11 @@ export function readSheet(raw: unknown): FileRead {
   return { file, lines: withLeftOut(lines, [...findings, ...notYet]), findings, notYet, notInFile };
 }
 
-const withLeftOut = (lines: LinedSheet, said: readonly LeftOut[]): LinedSheet => {
-  const leftOut = said.map(({ location, message }) => ({ location, message }));
+const withLeftOut = (lines: LinedSheet, said: readonly NotYet[]): LinedSheet => {
+  const leftOut = said.map(({ location, message, path: [list, , key] }): LeftOut => {
+    const isValue = key === 'name' && (list === 'params' || list === 'equations');
+    return { location, message, ...(isValue && { isValue }) };
+  });
   return leftOut.length ? { ...lines, leftOut } : lines;
 };
 

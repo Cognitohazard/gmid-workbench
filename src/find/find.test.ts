@@ -419,6 +419,21 @@ describe('the feasible range of a choice', () => {
     expect(ends?.map((e) => um(e.at))).toEqual([0.615, 1.23]);
   });
 
+  it('has no value beside a mistake in an equation, and only those that meet a critical equality', () => {
+    const doc = typed(gainAt(612 * nm));
+    const typo = { ...doc, equations: [...doc.equations, { name: 'unread', expr: 'gm/gdz' }] };
+    const { ends, none } = range(typo, 'L_x');
+    expect(ends).toBeUndefined();
+    expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContain(
+      'Nothing defines gdz, which unread reads.',
+    );
+    const equal = typed(1, [check('match', 'L_x', '==', '1u', { tolPct: 1 })]);
+    expect(range(equal, 'L_x').ends).toEqual([
+      { at: 0.99e-6, by: 'match' },
+      { at: 1.01e-6, by: 'match' },
+    ]);
+  });
+
   it('goes over the lengths of the table where no requirement ends it, or over the range the designer accepts', () => {
     expect(range(typed(1), 'L_x')).toEqual({
       name: 'L_x',

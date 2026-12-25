@@ -35,6 +35,7 @@ const TEXT: Readonly<Record<Mistake['kind'], (word: string) => string>> = {
   prefix: (number) => `${number} has two meanings.`,
   unit: () => 'A number has no unit here.',
   'operator-name': (word) => `${word} is a logical operator here.`,
+  function: (word) => `The tool has no function ${word}.`,
   and: () => '&& has no meaning here.',
   or: () => '|| means in parallel.',
   not: () => '! has no meaning here.',

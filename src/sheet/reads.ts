@@ -14,7 +14,7 @@ import {
 import { capacitancesIn } from './capacitance';
 import { fallbackMessage, readsNoted, type NotedFigures, type ReaderNote } from '../derive';
 import type { QAWarning } from '../types';
-import { isLine, membersOf, solvedRelation, type LinedSheet } from './lines';
+import { inNamesOfSheet, isLine, membersOf, solvedRelation, type LinedSheet } from './lines';
 import { OWN_DEVICE, blockMessage, type TreeSizings, PATH_SEP } from './types';
 
 /** The entries of a value that is a plain object; none where it is anything else. */
@@ -33,15 +33,24 @@ export function readersOf(
   const out: string[] = [];
   for (const e of doc.equations) if (hit(e.expr)) out.push(`equation "${e.name}"`);
   for (const c of doc.checks) if (hit(c.lhs) || hit(c.rhs)) out.push(`check "${c.id}"`);
-  for (const b of membersOf(doc))
+  for (const b of membersOf(doc)) {
     for (const [k, v] of Object.entries(b.params ?? {}))
       if (hit(v)) out.push(`block "${b.name}" override ${k}`);
-  for (const [w, v] of entriesOf(doc.levels)) if (hit(v)) out.push(`levels "${w}"`);
+    if (!isLine(b) || !inNamesOfSheet(b)) continue;
+    for (const [k, said] of Object.entries(b.states))
+      if (hit(said?.written)) out.push(`${said?.key ?? k} of transistor "${b.name}"`);
+  }
+  for (const [w, v] of entriesOf(doc.levels))
+    if (hit(v)) out.push(`${doc.fromFile ? 'imposed' : 'levels'} "${w}"`);
+  for (const [a, b] of entriesOf(doc.required)) if (hit(a) || hit(b)) out.push(`required "${a}"`);
   for (const e of Array.isArray(doc.elements) ? doc.elements : [])
     if (hit(e?.value)) out.push(`component "${e.name}"`);
   for (const p of doc.params) {
     const rel = solvedRelation(p);
-    if (rel && (hit(rel.lhs) || hit(rel.rhs))) out.push(`the relation solving "${p.name}"`);
+    // What `required` says of a value is its relation too.
+    const isSaid = Object.hasOwn(doc.required ?? {}, p.name);
+    if (rel && !isSaid && (hit(rel.lhs) || hit(rel.rhs)))
+      out.push(`the relation solving "${p.name}"`);
   }
   return out;
 }
@@ -82,7 +91,9 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
     readers: readonly string[],
   ): void => {
     if (!readers.length) return;
-    const path = from.path.slice(0, -PATH_SEP.length);
+    // What a transistor of a sheet file reads itself names that transistor.
+    const isOwn = from.line !== undefined && inNamesOfSheet(from.line);
+    const path = (isOwn ? from.parent! : from).path.slice(0, -PATH_SEP.length);
     const key = [of.rule, of.table, of.said.note].join(' ');
     const entry = found.get(key) ?? { ...of, readers: new Set(), location: path || OWN_DEVICE };
     for (const r of readers) entry.readers.add(path ? blockMessage(path, r) : r);
@@ -99,10 +110,12 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
       const isNotedHere = (m: { kind: string; path: string; name: string }): boolean =>
         m.kind === 'device' && m.path === lv.path && readsNoted(about, m.name);
       // The sheets above it can read a name which it provides, and any sheet the capacitance of a node.
+      const ofLine =
+        lv.line && inNamesOfSheet(lv.line) ? `transistor "${lv.line.name}"` : 'the device';
       for (const at of hasSums ? levels : chainTo(lv)) {
         const own = at === lv && lv.line?.states.ft && readsNoted(about, 'ft');
         say({ rule: RULE[about], table, said }, at, [
-          ...(own ? ['the fT the device is sized for'] : []),
+          ...(own ? [`the fT ${ofLine} is sized for`] : []),
           ...readersOf(tree, at, isNoted),
         ]);
       }

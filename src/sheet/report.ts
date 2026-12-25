@@ -7,10 +7,10 @@
 import { namesOf, nodeOfName, nodeVoltageName } from '../expr';
 import { idOf, partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
-import { nodesIn } from './flat';
+import { nodesIn, statedAt as firstPlaced } from './flat';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
-import { valuesAt, type Pass, type Reading } from './calculate';
+import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
@@ -33,6 +33,7 @@ import {
   runVerdict,
   itemsOf,
   outsideOrigin,
+  paramKind,
   resolveWithheld,
   searchItems,
   under,
@@ -45,12 +46,12 @@ import {
   belowOf,
   coveredBy,
   inNamesOfSheet,
+  partWord,
   isLine,
   leastHeadroomsOf,
   passedTo,
   placeOf,
   solvedRelation,
-  type SolvedStatement,
   type LinedSheet,
   type Member,
   type TransistorLine,
@@ -78,11 +79,11 @@ import {
   isConstantName,
   joinProvide,
   prefixBlockPath,
+  blockMessage,
   prefixBlockWarning,
   sameStructure,
   selectorText,
   signText,
-  solvedValuesIn,
   splitProvide,
   type CheckResult,
   type SelectorSource,
@@ -632,8 +633,9 @@ export class Report {
         });
     }
 
+    if (!isLine(at)) this.componentFindings(level, values, say);
+
     const { nearMiss } = this.on.settings;
-    const sized = this.pass.sized.get(path);
     const checks: CheckResult[] = [];
     const scope = sheetScope(this.pass.of.circuit.tree, level, values);
     const warn = (w: QAWarning): void => say(w, names);
@@ -653,7 +655,9 @@ export class Report {
     // A temperature the table did not state, read by this sheet's own math. A device sized on the
     // table carries the note on its sizing (SizingReport.fallbacks). A sheet that sizes none here
     // would read the 27 °C default silently, so it says so itself.
-    if (!isLine(at) && table && !sized?.report.ok && table.meta.filled?.includes('temp')) {
+    const devices = [level, ...level.below.filter((x) => isLine(x.at) && inNamesOfSheet(x.at))];
+    const isSaid = devices.some((x) => x.table === table && this.pass.sized.get(x.path)?.report.ok);
+    if (!isLine(at) && table && !isSaid && table.meta.filled?.includes('temp')) {
       const readers = temperatureReaders(this.pass.of.circuit.tree, path);
       const note = readers.length
         ? tableFallbacks(table).find((n) => n.quantity === 'T')
@@ -670,6 +674,27 @@ export class Report {
         });
     }
     return checks;
+  }
+
+  /** A component whose value gives no finite number. A resistor then carries no current, or any, so the
+   *  circuit is another one. A second copy of a block reads the values of the first. */
+  private componentFindings(level: CircuitLevel, values: Record<string, number>, say: Say): void {
+    const { tree } = this.pass.of.circuit;
+    const lv = tree.levels.get(level.path)!;
+    if (isLine(lv.at) || firstPlaced(lv) !== lv) return;
+    const scope = sheetScope(tree, level, values);
+    for (const { name, value } of lv.at.elements ?? []) {
+      const written = String(value);
+      const v = evalScalar(written, values, scope, () => {}, name);
+      if (v === undefined || Number.isFinite(v)) continue;
+      say({
+        rule: 'sheet-nodes',
+        severity: 'error',
+        message: `the value of component ${name} is ${written}, which gives no finite number`,
+        location: 'nodes',
+        about: { kind: 'netlist', problem: 'not-finite', devices: [name], value: written },
+      });
+    }
   }
 
   /** The value of an expression, with a finding that says why where it has none. A second placement reads
@@ -755,7 +780,7 @@ export class Report {
         {
           rule: 'sheet-block-param',
           severity,
-          message: `block "${name}": ${message}`,
+          message: blockMessage(name, message, partWord(member)),
           location: name,
         },
         reading && { reading },
@@ -775,10 +800,11 @@ export class Report {
       // A value set for a param that the block solves does nothing: the engine finds it whatever its
       // parent sets.
       const child = params.find((p) => p.name === k) as SheetVar;
-      if (engineSolved(child))
+      const relation = solvedRelation(child);
+      if (relation)
         raise(
           'warning',
-          solvedRelation(child)?.field === 'hold'
+          relation.field === 'hold'
             ? `override "${k}" sets a param the child holds — a node under a gate, or a current its balance fixes — and this is a corner check, so the child re-solves it and the override is ignored`
             : `override "${k}" sets a param the child SOLVES — the tool finds it from the child, so the override is ignored entirely`,
         );
@@ -993,7 +1019,7 @@ export class Report {
     const params = place.params.map((p) => {
       if (!member?.params || !Object.hasOwn(member.params, p.name)) return p;
       const v = this.value(`p:${path}${p.name}`);
-      return v === undefined || v === p.value || engineSolved(p) ? p : { ...p, value: v };
+      return v === undefined || v === p.value || solvedRelation(p) ? p : { ...p, value: v };
     });
     if (params.every((p, i) => p === place.params[i])) return at;
     if (isLine(at)) return { ...at, entries: params };
@@ -1009,11 +1035,13 @@ export class Report {
     if (unread) return unreadReport(member, unread);
     const level = this.levelAt(`${parent.path}${member.name}${PATH_SEP}`) as CircuitLevel;
     const { name } = member;
-    const { title, params, provides: keys } = level.place;
+    const { title } = level.place;
     const { res } = this.reportOf(level);
+    const columns =
+      isLine(level.at) && inNamesOfSheet(level.at) ? res.sizing?.passthrough : undefined;
     const provides: Record<string, number> = {};
-    for (const k of keys) if (Number.isFinite(own(res.values, k))) provides[k] = res.values[k];
-    const solved = solvedValuesIn({ params }, { values: res.values });
+    for (const k of [...level.place.provides, ...(columns ?? [])])
+      if (Number.isFinite(own(res.values, k))) provides[k] = res.values[k];
     return {
       name,
       title,
@@ -1025,7 +1053,7 @@ export class Report {
       ...(res.blocks ? { blocks: res.blocks } : {}),
       ...(res.holdValues ? { holdValues: res.holdValues } : {}),
       ...(res.solve ? { solve: res.solve } : {}),
-      ...(Object.keys(solved).length ? { solved } : {}),
+      ...(res.solved ? { solved: res.solved } : {}),
       ...(res.imposed ? { imposed: res.imposed } : {}),
       ...(res.required ? { required: res.required } : {}),
       ...(res.items ? { items: res.items } : {}),
@@ -1058,7 +1086,7 @@ export class Report {
               name: (member as Member).name,
               reason: '',
               ...inputs,
-              syntax: { expression: expr, ...syntax },
+              syntax,
             },
           },
         };
@@ -1085,7 +1113,7 @@ export class Report {
             name: undeclared[0],
             reason: '',
             ...inputs,
-            ...this.pass.of.circuit.tree.noNodeIn(undeclared.slice(0, 1), parent.path),
+            ...this.pass.of.circuit.tree.noMeaningIn(undeclared.slice(0, 1), parent.path),
           },
         },
       };
@@ -1133,7 +1161,7 @@ export class Report {
     if (block !== undefined && parent.place.members.some((m) => m.name === block))
       return { kind: 'sheet', path: [block], name: '' };
     const p = kind === 'param' && at.params.find((q) => q.name === name);
-    if (p) return { kind: kindOf(p), path: [], name };
+    if (p) return { kind: paramKind(p), path: [], name };
     if (kind === 'equation') return { kind: 'value', path: [], name };
     if (kind === 'value' && isConstantName(name) && !Object.hasOwn(values, name)) return 'constant';
     return kind !== 'nothing' && at.line
@@ -1257,7 +1285,7 @@ export class Report {
       if (x === undefined) return [];
       const [end, limit] = isAbove(x) ? (['max', max] as const) : (['min', min] as const);
       const law = lawBehind(circuit.tree, path, name);
-      const ref: ItemRef = { kind: engineSolved(p) ? 'search' : 'value', path: [], name };
+      const ref: ItemRef = { kind: paramKind(p), path: [], name };
       const data = { value, unit, end, limit, law, proved };
       return [{ ref, cause: { kind: 'outside-range', data } }];
     });
@@ -1295,12 +1323,13 @@ export class Report {
   }
   private ownBounds?: Bounds;
 
-  /** A level's result with its held expressions, its items and its verdict, and each param that the
-   *  run imposes at a given value named on it, because its relation was not read. */
+  /** A level's result with its held expressions, its items, its verdict and the values that the engine
+   *  found in it. Each param that the run imposes at a given value is named on it, because its relation
+   *  was not read. */
   private withReport(
     level: CircuitLevel,
     at: LinedSheet | TransistorLine,
-    solved: SheetResult,
+    calculated: SheetResult,
   ): SheetResult {
     const { path, place } = level;
     const { imposed } = this.pass.of.held;
@@ -1311,18 +1340,23 @@ export class Report {
       }),
     );
     const res = withSettledInSet(
-      withItems(at, this.withHeld(level, solved), {
+      withItems(at, this.withHeld(level, calculated), {
         tree: this.pass.of.circuit.tree,
         path,
         origins: this.withheldAt(level),
+        ...(isLine(at) && inNamesOfSheet(at)
+          ? { stated: (expr: string) => statedAt(this.pass, path, expr) }
+          : {}),
       }),
       this.on.sheets.get(path)?.together,
       pairs,
     );
-    const held = place.params
-      .filter((p) => engineSolved(p) && imposed && Object.hasOwn(imposed, `${path}${p.name}`))
-      .map((p) => p.name);
-    return held.length ? withImposedMarks(at, { ...res, imposed: held }, held) : res;
+    const found = place.params.filter(engineSolved).map((p) => p.name);
+    const values = found.filter((name) => Number.isFinite(res.values[name]));
+    const solved = Object.fromEntries(values.map((name) => [name, res.values[name]]));
+    const out = values.length ? { ...res, solved } : res;
+    const held = found.filter((name) => imposed && Object.hasOwn(imposed, `${path}${name}`));
+    return held.length ? withImposedMarks(at, { ...out, imposed: held }, held) : out;
   }
 
   /** The finished run with each of a sheet's `hold` expressions evaluated against it (see
@@ -1495,10 +1529,6 @@ const NOT_EVALUATED: LevelReport = {
 const own = (rec: Readonly<Record<string, number>>, key: string): number | undefined =>
   Object.hasOwn(rec, key) ? rec[key] : undefined;
 
-/** The kind of the item a param has. */
-const kindOf = (p: SheetVar): 'search' | 'value' =>
-  engineSolved(p) || p.hold ? 'search' : 'value';
-
 const same = (a: ItemRef, b: ItemRef): boolean =>
   a.kind === b.kind && a.name === b.name && a.path.join(PATH_SEP) === b.path.join(PATH_SEP);
 
@@ -1510,19 +1540,20 @@ function refOf(from: Origin, { path, place }: CircuitLevel): ItemRef {
   if (from.level !== path) return { kind: 'sheet', path: cause.split(PATH_SEP), name: '' };
   if (cause === OWN_DEVICE) return { kind: 'device', path: [], name: OWN_DEVICE };
   const p = place.params.find((q) => q.name === cause);
-  return { kind: p ? kindOf(p) : 'search', path: [], name: cause };
+  return { kind: p ? paramKind(p) : 'search', path: [], name: cause };
 }
 
 /** A block's warning as its parent lists it (prefixBlockWarning). One that follows from the block's own
  *  sheet, or from a param of it that was not found, follows, in the parent's terms, from the block. */
 function blockWarning({ member, place }: CircuitLevel, w: QAWarning): QAWarning {
   const { name } = member as Member;
+  const part = partWord(member as Member);
   if (
     w.cause === undefined ||
     (w.cause !== STRUCTURE && !place.params.some((p) => p.name === w.cause))
   )
-    return prefixBlockWarning(name, w);
-  return { ...prefixBlockWarning(name, { ...w, cause: undefined }), cause: name };
+    return prefixBlockWarning(name, w, part);
+  return { ...prefixBlockWarning(name, { ...w, cause: undefined }, part), cause: name };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1728,8 +1759,9 @@ export const withItems = (
   };
 };
 
-/** The items of a run with each solved param it imposed at a given value marked so: the value it
- *  was held at, and the relation that was not checked there; and the verdict they give. */
+/** The items of a run with each value to find that it imposed at a given one marked so: the value it
+ *  was held at, and the relation that was not checked there, where the sheet writes one; and the
+ *  verdict they give. */
 function withImposedMarks(
   at: LinedSheet | TransistorLine,
   res: SheetResult,
@@ -1737,10 +1769,10 @@ function withImposedMarks(
 ): SheetResult {
   if (!res.items) return res;
   const items = res.items.map((i): Item => {
-    if (i.kind !== 'search' || i.path.length || !held.includes(i.name) || i.status !== 'ok')
-      return i;
-    const p = placeOf(at).params.find((q) => q.name === i.name) as SheetVar;
-    const { lhs, rhs, field } = solvedRelation(p) as SolvedStatement;
+    const p = placeOf(at).params.find((q) => q.name === i.name);
+    if (!p || i.kind !== paramKind(p) || i.path.length || !held.includes(i.name)) return i;
+    if (i.status !== 'ok') return i;
+    const said = solvedRelation(p);
     return {
       kind: i.kind,
       path: i.path,
@@ -1750,7 +1782,7 @@ function withImposedMarks(
         kind: 'imposed',
         value: res.values[i.name],
         ...(p.unit !== undefined ? { unit: p.unit } : {}),
-        relation: { lhs, rhs, field },
+        ...(said ? { relation: { lhs: said.lhs, rhs: said.rhs, field: said.field } } : {}),
       },
     };
   });

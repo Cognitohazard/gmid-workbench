@@ -658,6 +658,14 @@ export function axisSignature(t: AnyTable): string {
 
 // --- the run transition ------------------------------------------------------
 
+/** Who names the device of an issue: the blocks, or the transistors of a sheet file, by their paths. The
+ *  device of the sheet itself has none. */
+interface AskedBy {
+  readonly block?: string;
+  readonly blocks?: readonly string[];
+  readonly isTransistor?: true;
+}
+
 /** Why a condition could not be evaluated. Kinds, not prose, so a UI can group and act on
  *  them: `absent-condition` and `ambiguous-condition` are fixed at the bench (import the missing
  *  corner, remove the duplicate), `invalid-sheet-or-ref` in the sheet, and
@@ -705,34 +713,26 @@ export type ConditionIssueKind =
  *  - `unrecorded-hold`: the design run recorded no gate voltage to hold the levels `names` at.
  */
 export type ConditionIssue =
-  | {
+  | ({
       readonly kind: 'absent-condition';
       readonly device: string;
       readonly missing: 'device' | 'condition';
-      readonly block?: string;
-      readonly blocks?: readonly string[];
-    }
-  | {
+    } & AskedBy)
+  | ({
       readonly kind: 'ambiguous-condition';
       readonly device: string;
-      readonly block?: string;
-      readonly blocks?: readonly string[];
-    }
-  | {
+    } & AskedBy)
+  | ({
       readonly kind: 'incompatible-table';
       readonly device: string;
-      readonly block?: string;
-      readonly blocks?: readonly string[];
-    }
-  | {
+    } & AskedBy)
+  | ({
       readonly kind: 'finger-width';
       readonly device: string;
       readonly finger?: number;
       readonly loaded: readonly number[];
       readonly hasNoKey?: true;
-      readonly block?: string;
-      readonly blocks?: readonly string[];
-    }
+    } & AskedBy)
   | { readonly kind: 'invalid-sheet-or-ref'; readonly on: readonly ItemRef[] }
   | { readonly kind: 'runtime-evaluation'; readonly on: readonly ItemRef[] }
   | { readonly kind: 'no-design'; readonly reason: 'no-base' }
@@ -951,6 +951,11 @@ function preflightTables(
   // Each device is asked once for each finger width, and its issue names every block that asks.
   const asked = tablesAsked(sheet);
   const [own] = asked;
+  const namedBy = (blocks: readonly string[]): AskedBy => ({
+    block: blocks[0],
+    blocks,
+    ...(sheet.fromFile ? { isTransistor: true } : {}),
+  });
   let isOwnTold = false;
   let primary: AnyTable | undefined;
   for (const { device: binding, finger, blocks, isRead } of asked) {
@@ -960,8 +965,7 @@ function preflightTables(
         kind: 'absent-condition',
         device: binding ?? '',
         missing: 'device',
-        block: blocks[0],
-        blocks,
+        ...namedBy(blocks),
       });
       continue;
     }
@@ -976,7 +980,7 @@ function preflightTables(
     issues.push({
       ...issue,
       ...(issue.kind === 'finger-width' && finger === undefined ? { hasNoKey: true } : {}),
-      ...(blocks.length ? { block: blocks[0], blocks } : {}),
+      ...(blocks.length ? namedBy(blocks) : {}),
     });
     isOwnTold ||= !blocks.length;
   }
@@ -1221,6 +1225,9 @@ export interface ProbedPoint {
    *  and the design rests on no assumed voltage. A value that only advisory requirements read raises
    *  none, so the point still answers without it, and its verdict may then be undetermined. */
   readonly answered: boolean;
+  /** Whether it answers, and its verdict is not undetermined, for example because of a mistake in an
+   *  equation that no requirement reads. */
+  readonly decided: boolean;
   /** Every check of the tree there, by its tree key (treeCheckResults). */
   readonly checks: ReadonlyMap<string, CheckResult>;
   /** The run the point was read from: where it has no answer, it says why. */
@@ -1360,8 +1367,11 @@ export function pointProbe(
         rangeEnd === undefined
           ? made.result !== undefined && whyUnmeasured(made.result) === undefined
           : end !== undefined && rangeEndFinished(end);
+      const answered = measured && !prepared.assumptions.length;
+      const { verdict } = made.points.find((p) => p.rangeEnd === rangeEnd)?.verdict ?? {};
       return {
-        answered: measured && !prepared.assumptions.length,
+        answered,
+        decided: answered && verdict !== undefined && verdict !== 'undetermined',
         checks: report
           ? treeCheckResults({ checks: report.checks, blocks: report.blocks })
           : new Map(),

@@ -134,19 +134,6 @@ describe('the checks of a sheet file', () => {
       'levels: levels "out": "M1__vgs" cannot hold node out — it reads a quantity of "M1", and a node voltage derived from a device is never imposed. A node voltage the sheet holds is stated by the designer: a number, or params classed independent',
     ],
     [
-      'a region that a diode connection cannot have',
-      (d) => {
-        d.ports = [];
-        d.blocks[0].nodes.g = 'out';
-        d.blocks[0].doc.givens = { id: 'I', L: 'L', gm_id: 'gm_id', region: 'saturation' };
-      },
-      (d) => {
-        d.ports = [];
-        Object.assign(d.transistors[0], { g: 'out', region: 'saturation' });
-      },
-      'M1.givens: block "M1": the givens declare a region, and the nodes put the gate on the drain — a diode connection — the drain is the gate, so whether vds clears vdsat is not a question the design leaves open. Drop region',
-    ],
-    [
       'an end of a range that a transistor sets',
       (d) => Object.assign(d, { operatingAxes: [{ param: 'V_out', lo: '0.5', hi: 'M1__vgs' }] }),
       (d) => Object.assign(d.params[3], { operatingRange: { min: 0.5, max: 'M1.vgs' } }),
@@ -177,6 +164,15 @@ describe('the checks of a sheet file', () => {
     const lines = linesIn(b);
     expect(said(linesOf(a))).toContain(message);
     expect(said(lines)).toContain(message);
+  });
+
+  it('refuse a region on a transistor with its gate on its drain', () => {
+    const sheet = file();
+    sheet.ports = [];
+    Object.assign(sheet.transistors[0], { g: 'out', region: 'saturation' });
+    expect(said(linesIn(sheet))).toContain(
+      'M1.givens: transistor "M1": a region is stated, and the gate is on the drain — the drain is then at the gate voltage, so there is no region to choose. Remove the region',
+    );
   });
 
   it('put a finding about a transistor on the transistor', () => {

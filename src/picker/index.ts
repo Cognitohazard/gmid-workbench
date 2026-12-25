@@ -1285,6 +1285,9 @@ export function pickTopology(
     .map((w) => w.message);
   const start = invalid.length ? specified : withoutRange(specified);
   const defaults = new Map(start.params.map((p) => [p.name, p.value]));
+  /** The values of a sheet that the search changed. A value to find has no number of its own. */
+  const movedIn = ({ params }: Sheet): readonly SheetVar[] =>
+    params.filter((p) => Number.isFinite(p.value) && p.value !== defaults.get(p.name));
 
   const run = (d: Sheet): SheetResult => runSheet(d, table, resolveDevice, refs, { settings });
   const res0 = run(start);
@@ -1334,9 +1337,7 @@ export function pickTopology(
   // A sheet refused for a validation error gets its one screening evaluation and nothing more,
   // whatever that evaluation reads.
   if (!invalid.length && closes(res)) {
-    const found = Object.fromEntries(
-      doc.params.filter((p) => p.value !== defaults.get(p.name)).map((p) => [p.name, p.value]),
-    );
+    const found = Object.fromEntries(movedIn(doc).map((p) => [p.name, p.value]));
     ({ doc, res } = leastCurrent(withParams(specified, found), res, asked, run, meter));
     if (!closes(res)) {
       verdict = 'did-not-close';
@@ -1349,8 +1350,7 @@ export function pickTopology(
 
   const knobs: Record<string, number> = {};
   const atRangeFloor: string[] = [];
-  for (const p of doc.params) {
-    if (p.value === defaults.get(p.name)) continue;
+  for (const p of movedIn(doc)) {
     knobs[p.name] = p.value;
     if (sweepable(p) && onFloor(p as Knob)) atRangeFloor.push(p.name);
   }

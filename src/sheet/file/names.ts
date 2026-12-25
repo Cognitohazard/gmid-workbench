@@ -3,13 +3,11 @@
 // voltage of a node is `V(out)`, and its capacitance is `C(out)`.
 //
 // These functions change names inside the text of an expression and leave the rest of it as the
-// designer wrote it. Pure; zero DOM.
+// designer wrote it. The way back to the dots is in the types, because each message needs it. Pure; zero DOM.
 
 import { LOGIC_WORDS, nodeVoltageName } from '../../expr';
-import { PROVIDE_SEP, splitProvide } from '../types';
+import { PROVIDE_SEP } from '../types';
 
-/** A name in an expression, and not the exponent of a number. */
-const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
 const DOTTED = /(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/g;
 const ONE_NODE_READ = /^\s*([VC])\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$/;
 
@@ -17,14 +15,6 @@ const ONE_NODE_READ = /^\s*([VC])\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$/;
  *  and no letters after a number. */
 const READ =
   /(?<![\w.\u00a1-\uffff])(?:([VC]\s*\(\s*)([A-Za-z_]\w*)(?=\s*\))|([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)(?![\w.])(?!\s*\())/g;
-
-/** The names of a text that are written as the calculation writes them, `M1__gm`. */
-export const joinedNames = (text: string): string[] =>
-  (text.match(NAME) ?? []).filter((name) => splitProvide(name));
-
-/** An expression with its quantities as the file writes them, `M1.gm`. */
-export const withDots = (expr: string): string =>
-  expr.replace(NAME, (name) => (splitProvide(name) ? name.replaceAll(PROVIDE_SEP, '.') : name));
 
 /** An expression with its quantities as the calculation writes them, `M1__gm`. */
 export const withJoinedNames = (expr: string): string =>

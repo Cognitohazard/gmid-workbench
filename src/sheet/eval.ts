@@ -17,7 +17,7 @@ import { isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf } from '../expr';
-import { fewNames } from '../units';
+import { andList, fewNames } from '../units';
 import {
   MAX_BLOCK_DEPTH,
   outsideIn,
@@ -38,6 +38,7 @@ import {
   type SimplifiedReport,
   OWN_DEVICE,
   devicesIn,
+  withDots,
 } from './types';
 import {
   assumedLevelRefusal,
@@ -75,9 +76,16 @@ import { typedVoltages } from './depends';
 import { duplicateNames } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
-import { atRangeEnd } from './sized';
+import { atRangeEnd, keptWarnings } from './sized';
 import { typedReadWarnings } from './typedreads';
-import { hasDesign, type Cause, type SizedVerdict, type Item, type Verdict } from './states';
+import {
+  hasDesign,
+  isImposed,
+  type Cause,
+  type SizedVerdict,
+  type Item,
+  type Verdict,
+} from './states';
 import { outsideMessage, refusedIn, structureMessage } from './describe';
 import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
@@ -86,6 +94,7 @@ import {
   runVerdict,
   endVerdict,
   notCalculated,
+  inSheetNames,
   standingFindings,
   withFindings,
 } from './items';
@@ -100,6 +109,9 @@ import {
   placeOf,
   type LinedSheet,
   type TransistorLine,
+  solvedRelation,
+  partWord,
+  type Member,
 } from './lines';
 import { formatProblems } from './nodes';
 import { openedSheet } from './resolve';
@@ -223,7 +235,7 @@ function polarityMismatches(
     const on = deviceFor(block, around, resolveDevice);
     if (on.without) continue;
     if (block.device === undefined) {
-      const mismatch = inheritedPolarityMismatch(block.name, placeOf(child).line, on.table);
+      const mismatch = inheritedPolarityMismatch(block, placeOf(child).line, on.table);
       if (mismatch) out.push(mismatch);
     }
     if (isLine(child)) continue;
@@ -260,9 +272,9 @@ function mixedProcessWarnings(
           rule: 'sheet-mixed-process',
           severity: 'warning',
           message:
-            `block "${path}" reads ${t.id.device} of process ${other}, and the sheet's device ` +
-            `is of process ${own}, so the design mixes two processes; bind the block to a ` +
-            `device of ${own}`,
+            `${partWord(block)} "${path}" reads ${t.id.device} of process ${other}, and the ` +
+            `sheet's device is of process ${own}, so the design mixes two processes; bind the ` +
+            `${partWord(block)} to a device of ${own}`,
           location: path,
         });
       if (!isLine(child)) walk(child, path + PATH_SEP, depth + 1);
@@ -360,7 +372,7 @@ export const tableWarnings = (
  * table that declares no polarity, or a child that sizes no device, has nothing to compare.
  */
 function inheritedPolarityMismatch(
-  name: string,
+  member: Member,
   line: TransistorLine | undefined,
   table: DeviceTable | undefined,
 ): QAWarning | undefined {
@@ -370,39 +382,65 @@ function inheritedPolarityMismatch(
   const read = declared ?? 'n';
   if (read === tablePolarity) return undefined;
   const a = (p: 'n' | 'p'): string => (p === 'n' ? `an n-channel` : `a p-channel`);
+  const { name } = member;
   return {
     rule: 'sheet-polarity',
     severity: 'warning',
     message:
-      `block "${name}" names no device, so it is sized on its parent's table, which declares ` +
-      `${a(tablePolarity)} device; ` +
-      (declared
-        ? `its sheet declares polarity ${declared} — bind the block to ${a(declared)} device`
-        : `its sheet declares no polarity and is read as n — declare the polarity it means, or ` +
-          `bind the block to an n-channel device`),
+      partWord(member) === 'transistor'
+        ? `transistor "${name}" names no table, so it is sized on the table of its sheet, which is ` +
+          `${tablePolarity}-channel — the transistor is ${read}-channel, so give it ${a(read)} table`
+        : `block "${name}" names no device, so it is sized on its parent's table, which declares ` +
+          `${a(tablePolarity)} device; ` +
+          (declared
+            ? `its sheet declares polarity ${declared} — bind the block to ${a(declared)} device`
+            : `its sheet declares no polarity and is read as n — declare the polarity it means, or ` +
+              `bind the block to an n-channel device`),
     location: name,
   };
 }
 
-/** The one warning a run that held solved params at given values carries (see
- *  EvaluateOptions.imposed): which they are, and that their relations were not checked. None where
- *  nothing was held. */
-function imposedWarnings(res: SheetResult): QAWarning[] {
-  const held = imposedIn(res);
-  if (!held.length) return [];
-  const names =
-    held.length > 1 ? `${held.slice(0, -1).join(', ')} and ${held[held.length - 1]}` : held[0];
-  const were = held.length > 1 ? 'were' : 'was';
+/** What a run says about the values that a script imposes (EvaluateOptions.imposed). The first
+ *  warning gives each value to find that the run took from it, with its number, because no search
+ *  ran for it. The second gives each number that the run could not use. */
+function imposedWarnings(
+  res: SheetResult,
+  imposed: Readonly<Record<string, number>> = {},
+): QAWarning[] {
+  const units = new Map(
+    (res.items ?? [])
+      .filter(isImposed)
+      .map((i) => [[...i.path, i.name].join('.'), i.attributes.unit]),
+  );
+  const said = (names: readonly string[]): string =>
+    andList(names.map((n) => `${n} to ${quantityText(imposed[n], units.get(n))}`));
+  const warning = (message: string): QAWarning => ({
+    rule: 'sheet-imposed',
+    severity: 'warning',
+    message,
+    location: 'params',
+  });
+  const used = imposedIn(res);
+  const unused = Object.keys(imposed).filter((n) => !used.includes(n));
+  const them = (names: readonly string[]): string => (names.length > 1 ? 'them' : 'it');
   return [
-    {
-      rule: 'sheet-imposed',
-      severity: 'warning',
-      message:
-        `${names} ${were} imposed at given values instead of solved. The relations that solve ` +
-        `${held.length > 1 ? 'them' : 'it'} were not checked, so the verdict of this run does not ` +
-        `show that the design holds.`,
-      location: 'params',
-    },
+    ...(used.length
+      ? [
+          warning(
+            `The script sets ${said(used)}, so no search ran for ${them(used)}. The tool did not ` +
+              `check what the sheet requires of ${them(used)}, and the verdict is undetermined.`,
+          ),
+        ]
+      : []),
+    ...(unused.length
+      ? [
+          warning(
+            `The script sets ${said(unused)}, and the tool did not use ` +
+              `${unused.length > 1 ? 'these values' : 'this value'}. A script can set a parameter ` +
+              `that the tool finds, or a node voltage that it searches for.`,
+          ),
+        ]
+      : []),
   ];
 }
 
@@ -426,7 +464,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const key = `${options.cornerCheck === true}:${imposed.join()}:${noTable ?? ''}`;
   let gates = byImposed.get(key);
   if (!gates) {
-    const count = file && countedIn(file);
+    const count = file && countedIn(file, tree.columns);
     // What the lines leave out goes first, because it can be the reason for what the count finds.
     const findings = [...leftOutOf(file), ...(count?.counted.findings ?? [])];
     const readers = graph.relations.filter((x) => x.unplaced?.some((q) => tree.leftOutAt(q)));
@@ -442,7 +480,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
       },
-      noNode: (path, names) => tree.noNodeIn(names, path),
+      noMeaning: (path, names) => tree.noMeaningIn(names, path),
       waits: (path, name) => {
         const [block] = splitProvide(name) ?? [];
         const level = levels.get(path);
@@ -518,7 +556,7 @@ const NO_KEY = {};
 /** Whether a document's tree solves anything: a param of it or of a block below it that the engine
  *  solves. */
 const solvesSomething = (doc: LinedSheet): boolean =>
-  doc.params.some(engineSolved) ||
+  doc.params.some((p) => solvedRelation(p) !== undefined) ||
   doc.blocks.some((b) => b.doc !== undefined && solvesSomething(b.doc));
 
 /** How close a solved param must be to its root, as a fraction of its value or of its stated
@@ -622,7 +660,7 @@ export function evaluateLines(
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
   if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
-  return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
+  return { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) };
 }
 
 /** How a caller asks evaluateSheet about a document. */
@@ -705,9 +743,13 @@ function evaluateNode(
     return { ...listed, simplified, ...runVerdict(doc, r.items ?? [], { simplified: other }) };
   };
   const idealBiases = opts.cornerCheck
-    ? [...idealBiasWarnings(doc), ...typedReadWarnings(doc, solved, settings.kclTolRel)]
+    ? [
+        ...idealBiasWarnings(doc),
+        ...typedReadWarnings(doc, solved, settings.kclTolRel),
+        ...keptWarnings(doc, solved.values),
+      ]
     : [];
-  const imposedNote = imposedWarnings(solved);
+  const imposedNote = imposedWarnings(solved, opts.imposed);
   const res =
     idealBiases.length || imposedNote.length
       ? { ...solved, warnings: [...solved.warnings, ...idealBiases, ...imposedNote] }
@@ -814,7 +856,7 @@ function simplifiedReport(full: Run): Simplified {
       i.kind === 'device',
   );
   const values = Object.fromEntries(
-    Object.entries(solvedValuesIn(doc, res)).filter(([n]) => !refused.includes(n)),
+    Object.entries(solvedValuesIn(res)).filter(([n]) => !refused.includes(n)),
   );
   // A simplification often makes a relation odd about zero (an ideal mirror's current error), and
   // the root finder stops within its tolerance of that root, not on it. Where zero lies inside the
@@ -923,7 +965,9 @@ function withFullCircuit(
   const { sides } = full.report.pass.of.order;
   const isCalculated = (n: string): boolean => sides.get(n)?.calculated === true;
   // One that its relation gives starts nowhere: nothing searches for it.
-  const own = doc.params.filter((p) => engineSolved(p) && !isCalculated(p.name)).map((p) => p.name);
+  const own = doc.params
+    .filter((p) => solvedRelation(p) && !isCalculated(p.name))
+    .map((p) => p.name);
   const repetitions = full.settled?.sweeps;
   const read = full.start;
   const held = read?.held ?? {};
@@ -955,7 +999,7 @@ function withFullCircuit(
   };
   const cost: SimplificationCost[] = [];
   for (const p of doc.params) {
-    if (!engineSolved(p) || !(p.name in values) || !(p.name in slope)) continue;
+    if (!solvedRelation(p) || !(p.name in values) || !(p.name in slope)) continue;
     const u = unknownOf(doc, '', p, ranges);
     const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
@@ -1149,10 +1193,11 @@ function rangeEndCause(
   expr: unknown,
   values: Readonly<Record<string, number>>,
 ): Cause {
-  const expression = typeof expr === 'string' ? expr : String(expr);
+  const read = String(expr);
+  const expression = doc.fromFile ? withDots(read) : read;
   const rangeEnd = { name: end, param, expression };
   const reason = 'did not evaluate to a finite number against the base result';
-  const syntax = expressionProblem(doc, expression);
+  const syntax = expressionProblem(doc, read);
   if (syntax)
     return {
       kind: 'cannot-evaluate',
@@ -1160,11 +1205,11 @@ function rangeEndCause(
         why: 'syntax',
         name: expression,
         reason,
-        syntax: { expression, ...syntax },
+        syntax,
         rangeEnd,
       },
     };
-  const undeclared = namesOf(expression).find(
+  const undeclared = namesOf(read).find(
     (n) =>
       !Object.prototype.hasOwnProperty.call(values, n) &&
       !Object.prototype.hasOwnProperty.call(CONSTANTS, n),
@@ -1173,7 +1218,13 @@ function rangeEndCause(
     kind: 'cannot-evaluate',
     data:
       undeclared !== undefined
-        ? { why: 'not-defined', name: undeclared, reason, rangeEnd }
+        ? {
+            why: 'not-defined',
+            name: undeclared,
+            reason,
+            rangeEnd,
+            ...treeOf(doc).noMeaningIn([undeclared], ''),
+          }
         : { why: 'not-finite', name: expression, reason, rangeEnd },
   };
 }
@@ -1245,7 +1296,7 @@ function runRangeEnd(
         return unanswered(
           `range end "${rangeEnd.name}": the ${param} axis's ${atLo ? 'high' : 'low'} end "${other}" ` +
             `did not evaluate to a finite number against the base result`,
-          rangeEndCause(held.doc, rangeEnd.name, param, other, values),
+          rangeEndCause(held.doc, `${param}=${atLo ? 'hi' : 'lo'}`, param, other, values),
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
       const unit = held.doc.params.find((p) => p.name === param)?.unit;
@@ -1316,13 +1367,6 @@ function runRangeEnd(
   });
   const err = whyUnmeasured(res);
   const outside = outsideIn(res);
-  // The solved map is "where the range end LANDED" — a run with an `error` (a solve that never
-  // landed, data read somewhere else) leaves values that must not be reported as a landing.
-  const solved: Record<string, number> = {};
-  if (err === undefined)
-    for (const p of doc.params)
-      if (engineSolved(p) && Number.isFinite(res.values[p.name]))
-        solved[p.name] = res.values[p.name];
   // The run's warnings ride the report VERBATIM (never merged into the parent's), so the base
   // result's warning contract stays untouched.
   return {
@@ -1331,7 +1375,8 @@ function runRangeEnd(
     set: over,
     checks: res.checks,
     ...(res.blocks ? { blocks: res.blocks } : {}),
-    solved,
+    // A run with an error leaves values that are no solution at this end.
+    solved: err === undefined ? { ...res.solved } : {},
     ...(res.ranges ? { ranges: res.ranges } : {}),
     warnings: res.warnings,
     ...(res.items ? { items: res.items } : {}),

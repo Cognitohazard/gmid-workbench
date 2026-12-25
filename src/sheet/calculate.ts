@@ -33,7 +33,7 @@ import {
   type Sized,
   type Stated,
 } from './transistor';
-import { isConstantName } from './types';
+import { isConstantName, joinProvide } from './types';
 import { refusalAt } from './units';
 import { nodeId } from './voltages';
 
@@ -487,6 +487,13 @@ export function missingBehind(pass: Pass, readings: readonly Reading[]): Missing
   return { cells, unsized };
 }
 
+/** The columns that the engine has no meaning for, of the table of a transistor of a sheet file, by the names
+ *  that the sheet around it reads them by. */
+const columnsProvided = ({ at, member, names }: CircuitLevel): string[] =>
+  member && isLine(at) && inNamesOfSheet(at)
+    ? [...(names?.columns.values() ?? [])].flatMap((k) => (k ? [joinProvide(member.name, k)] : []))
+    : [];
+
 /** The names that a level reads, each with what it stands for: the scalars of its table, its params,
  *  what its blocks provide, the quantities of its transistor and its equations. */
 function scopeOf({ tree }: Circuit, level: CircuitLevel): ReadonlyMap<string, NameMeaning> {
@@ -498,6 +505,7 @@ function scopeOf({ tree }: Circuit, level: CircuitLevel): ReadonlyMap<string, Na
       ...Object.keys(level.scalars),
       ...level.place.params.map((p) => p.name),
       ...level.below.flatMap((b) => namesProvided(b.member as Member)),
+      ...level.below.flatMap(columnsProvided),
       ...(level.names?.gives ?? []),
       ...[...(level.names?.columns.values() ?? [])].flatMap((n) => n ?? []),
       ...level.place.equations.map((e) => e.name),

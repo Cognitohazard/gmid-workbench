@@ -11,6 +11,7 @@ import {
 } from '../count';
 import { structureMessage } from '../describe';
 import { REFS } from '../library.fixtures';
+import { ota as circuitOta, wired } from './circuits.fixtures';
 import { convertSheet } from './convert';
 import { example } from './file.fixtures';
 import { FIND, type FileSheet } from './form';
@@ -656,7 +657,7 @@ describe('a forgotten supply', () => {
         ['y', 'top', 2e4],
       ],
     );
-    expect(countOf(chain).left).toEqual(['imposed/top']);
+    expect(countOf({ ...chain, ports: [...chain.ports, 'top'] }).left).toEqual(['imposed/top']);
   });
 
   it('is named over a divider that only a gate reads', () => {
@@ -670,6 +671,7 @@ describe('a forgotten supply', () => {
           ['x', 'gnd', 2e4],
         ],
       ),
+      ports: ['vdd', 'rail'],
       imposed: { vdd: 1.8 },
     };
     expect(countOf(file)).toEqual({ ...RIGHT, left: ['imposed/rail'] });
@@ -686,6 +688,71 @@ describe('a forgotten supply', () => {
     const elements = [...file.elements, C1];
     for (const ports of [file.ports, [...file.ports, 'y']])
       expect(countOf({ ...file, ports, elements })).toEqual(RIGHT);
+  });
+});
+
+describe('a node that only one terminal names', () => {
+  const renamed = (name: string, keys: object, over = {}) =>
+    circuitOta({
+      transistors: circuitOta().transistors!.map((t) => (t.name === name ? { ...t, ...keys } : t)),
+      ...over,
+    });
+  const said = (file: object): string =>
+    structureMessage(countedIn(readSheet(file).lines!).counted.findings);
+  const RULE =
+    'A node joins two terminals or more, or the sheet imposes its voltage, or it is a port.';
+  const about = (node: string): string =>
+    `Only one terminal names node ${node}. ${RULE} ` +
+    `Correct the name ${node}, or connect a second terminal to the node.`;
+
+  it('is named in place of the voltages that are left to set', () => {
+    const file = renamed('M2', { d: 'ou' });
+    const { left, oneTerminal } = counted(file);
+    expect(left).toEqual([]);
+    expect(oneTerminal.map(({ wires }) => wires)).toEqual([['ou'], ['out']]);
+    expect(said(file)).toBe(`${about('ou')} ${about('out')}`);
+  });
+
+  it('leaves the lengths, the currents and the gm/ID that are left to set in the list', () => {
+    const file = renamed('M2', { d: 'ou' });
+    const transistors = file.transistors!.map((t) =>
+      t.name === 'M3' ? { ...wired('M3', 'p', 'x x vdd vdd') } : t,
+    );
+    expect(countOf({ ...file, transistors }).left).toEqual([
+      'transistors/M3/L',
+      'transistors/M3/gm_id',
+    ]);
+  });
+
+  it('is named by its path in a block', () => {
+    const cell = {
+      ...circuit({ g1: 0.6 }, [['m1', 'out', 'g1', 'low', { W: 1e-6 }]]),
+      ports: ['out'],
+    };
+    const block = { name: 'a', ref: 'cell', ports: { out: 'x' } };
+    const file = {
+      ...circuit({}, [], [['vdd', 'x', 1e4]]),
+      ...{ blocks: [block], sheets: [{ name: 'cell', sheet: cell }] },
+    };
+    expect(said(file)).toBe(about('a.low'));
+  });
+
+  it('changes nothing where each node has a voltage', () => {
+    const file = renamed(
+      'M5',
+      { g: 'bias' },
+      { imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, bias: FIND } },
+    );
+    expect(countOf(file)).toEqual(RIGHT);
+    expect(counted(file).oneTerminal).toEqual([]);
+  });
+
+  it('is what a value waits for', () => {
+    const { blockers = [] } = countedIn(readSheet(renamed('M2', { d: 'ou' })).lines!).counted;
+    expect(blockers.map(({ why, at }) => [why, at.name])).toEqual([
+      ['one-terminal', 'ou'],
+      ['one-terminal', 'out'],
+    ]);
   });
 });
 
@@ -724,6 +791,49 @@ describe('a node whose currents all flow one way', () => {
     expect(counted({ ...against, elements: [{ ...drawn, value: 1e-5 }] }).oneWay).toHaveLength(1);
     // Something outside can feed a port.
     expect(countOf({ ...file, ports: [...file.ports, 'x'] }).left).toEqual(['imposed/x']);
+  });
+
+  describe('and one of the transistors has its gate there', () => {
+    const diodes = (...sizes: object[]) => {
+      const drawn = sizes.map((size, i): Drawn => [`m${i + 1}`, 'x', 'x', 'gnd', size]);
+      return { ...circuit({}, drawn), imposed: { vdd: 1.8 } };
+    };
+    /** The OTA with the drain of an input transistor on the output, by mistake. */
+    const crossed = (sizes: object) =>
+      circuitOta({
+        transistors: circuitOta().transistors!.map((t) =>
+          t.name === 'M1' ? { ...t, ...sizes, d: 'out' } : t,
+        ),
+      });
+    const BIAS = { L: 5e-7, id: 1e-5, gm_id: 10 };
+
+    it.each([
+      ['a typed width', diodes(SIZED), ['m1'], 'out'],
+      ['a typed current and gm/ID', diodes(BIAS), ['m1'], 'out'],
+      ['two of them', diodes(BIAS, SIZED), ['m1', 'm2'], 'out'],
+      ['an OTA with a wrong drain', crossed({}), ['M3'], 'in'],
+      ['an OTA with a wrong drain and a typed current', crossed({ id: 5e-6 }), ['M3'], 'in'],
+    ])('needs a part and nothing else: %s', (_, drawn, devices, way) => {
+      expect(countOf(drawn)).toEqual(RIGHT);
+      expect(counted(drawn).oneWay).toMatchObject([{ devices, way }]);
+    });
+
+    it('is complete with a typed voltage, and with the part', () => {
+      const held = diodes(SIZED);
+      const load = { name: 'I1', kind: 'I', between: ['vdd', 'x'], value: 1e-5 };
+      const fed = { ...diodes({ L: 5e-7, gm_id: 10 }), elements: [load] };
+      for (const whole of [{ ...held, imposed: { ...held.imposed, x: 0.6 } }, fed]) {
+        expect(countOf(whole)).toEqual(RIGHT);
+        expect(counted(whole).oneWay).toEqual([]);
+      }
+    });
+
+    it('asks for the voltage of a port, because something outside can feed it', () => {
+      const file = diodes(SIZED);
+      const port = { ...file, ports: [...file.ports, 'x'] };
+      expect(counted(port).oneWay).toEqual([]);
+      expect(countOf(port).left).toEqual(['imposed/x']);
+    });
   });
 });
 
@@ -1083,6 +1193,8 @@ describe('a part whose entry has a mistake', () => {
       name === 'Cz' || name === 'c1' ? [] : [{ why: 'mistake', at: { sheet: '', list, name } }],
     );
     const without = (sheet as FileSheet)[list]!.filter((x) => x.name !== name);
-    expect(asks({ ...sheet, [list]: without })).not.toEqual([]);
+    const rest = { ...sheet, [list]: without };
+    const { unread, oneTerminal } = countStatements(readSheet(rest).lines!);
+    expect([...asks(rest), ...unread, ...oneTerminal]).not.toEqual([]);
   });
 });

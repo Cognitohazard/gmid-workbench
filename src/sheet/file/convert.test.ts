@@ -331,7 +331,8 @@ describe('the statements of a transistor', () => {
       const doc = small({ W: '1e-5', ...point, [quantity]: value }, 'p');
       const block = { ...part(doc, 'vdd'), nodes: { d: 'out', g: 'in', s: 'vdd', b } };
       const levels = { vdd: '1.8', out: 'V_out' };
-      const { file, report } = convert(old({ blocks: [block], levels }));
+      const ports = ['in', 'out', 'well'];
+      const { file, report } = convert(old({ blocks: [block], levels, ports }));
       return { required: file!.required, toSet: report.toSet };
     };
     const gate = (is: unknown) => ({ required: { 'V(vdd) - V(in)': is }, toSet: [] });

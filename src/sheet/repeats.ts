@@ -8,9 +8,11 @@
 // states have the same numbers each time, and no table is read. Pure; zero DOM.
 
 import { scalarScope } from '../expr';
+import { namespaceUnit } from '../namespace';
 import { valueIn } from './forms';
 import { add, atomPoly, constPoly, factorsOf, rankOf, type Poly } from './linear';
 import type { Relation, Relations, Said } from './relations';
+import { partsOf } from './structure';
 
 /** What holds in every state. */
 interface Facts extends Pick<Relations, 'algebra' | 'open' | 'fixed'> {
@@ -28,7 +30,8 @@ const TOLERANCE = 1e-9;
  *  without which it would set something, such as the value of a resistor or an imposed voltage. */
 export function repeatsOf({ algebra, open, fixed, ...all }: Relations): Relation[][] {
   const [imposed, others] = [true, false].map((isImposed) =>
-    all.statements.filter((r) => (r.at?.list === 'imposed') === isImposed),
+    // A statement that is not read has no expressions here.
+    all.statements.filter((r) => r.said && (r.at?.list === 'imposed') === isImposed),
   );
   const facts: Facts = { algebra, open, fixed, laws: [...all.laws, ...imposed] };
   const repeats = settingNothing(facts, others);
@@ -69,6 +72,21 @@ function settingNothing(
   });
 }
 
+/** About how large a quantity is, by its unit. A sheet adds its own numbers to it, such as 10 fF to the gate
+ *  capacitance of a transistor. Beside 1 F, that number would be rounding. */
+const SIZE = new Map([
+  ['F', 1e-14],
+  ['A', 1e-5],
+  ['S', 1e-4],
+  ['m', 1e-6],
+]);
+function sizeOf(id: string): number {
+  const { kind, name } = partsOf(id);
+  const unit =
+    kind === 'capacitance' ? 'F' : kind === 'component' ? 'A' : (namespaceUnit(name) ?? '');
+  return SIZE.get(unit) ?? 1;
+}
+
 /** Numbers from 0.2 to 1 that look random and are the same for one `seed`. */
 function numbersFrom(seed: number): () => number {
   let x = 7919 * seed;
@@ -85,15 +103,21 @@ function stateOf(
   seed: number,
   without: readonly Relation[],
 ): (statement: Relation) => [left: number, right: number] {
-  const made = numbersFrom(seed);
+  const drawn = numbersFrom(seed);
   const own = new Map(algebra.filter((r) => !without.includes(r)).map((r) => [r.id, r]));
   const ofSheet = new Set([...algebra, ...open].map((r) => r.id));
+  const ranges = new Map(open.map(({ id, p }) => [id, p.range]));
+  /** A number for a value: one in its typed range, so that it is as large as the numbers beside it. */
+  const made = (id: string): number => {
+    const [lo, hi] = [ranges.get(id)?.min, ranges.get(id)?.max].map(Number);
+    return hi > lo ? lo + (hi - lo) * drawn() : drawn() * sizeOf(id);
+  };
   const values = new Map<string, number>();
   const valueOf = (id: string): number => {
     const known = values.get(id);
     if (known !== undefined) return known;
     // An expression that reads itself reads this number.
-    values.set(id, made());
+    values.set(id, made(id));
     const said = own.get(id)?.said?.[0];
     const value = said ? calc(said) : own.has(id) ? fixed.get(id) : undefined;
     if (value !== undefined) values.set(id, value);
