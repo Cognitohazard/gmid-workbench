@@ -621,8 +621,11 @@ function feedbackProblems(ctx: LintContext): void {
   for (const [w, input] of Object.entries(fb)) {
     if (!ctx.imposed.has(w) && !isReached(w))
       ctx.err(
-        `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
-          `listed in levels`,
+        ctx.doc.fromFile
+          ? `feedback: no statement gives the voltage of node "${w}", which the loop holds — ` +
+              `impose V(${w}), or add a requirement that reads it`
+          : `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a ` +
+              `node listed in levels`,
         'feedback',
       );
     if (typeof input !== 'string' || !ctx.ports.has(input))
@@ -806,6 +809,19 @@ function selectorDeclProblems(ctx: LintContext): void {
       );
   }
 }
+
+/** The findings of the netlist check on the nodes that only one terminal names, through a whole tree. A
+ *  node inside a block has the path of the block in its name. */
+export const oneTerminalNodes = (levels: Iterable<Level>): NetlistAbout[] =>
+  [...levels].flatMap(({ at, path, member }) =>
+    isLine(at) || member?.placed !== undefined
+      ? []
+      : nodesProblems(at).flatMap(({ about }) =>
+          about?.kind === 'netlist' && about.problem === 'one-terminal'
+            ? [{ problem: about.problem, wires: about.wires!.map((w) => `${path}${w}`) }]
+            : [],
+        ),
+  );
 
 /**
  * The structural lints on the netlist of one sheet (format version 2 only; validation recurses

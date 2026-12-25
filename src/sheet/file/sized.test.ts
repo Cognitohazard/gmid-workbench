@@ -280,6 +280,84 @@ describe('a load that moves over its range', () => {
     expectNear(atEnds(tt, 'slew'), [4e7, 1e7]);
   });
 
+  /** What the notes say of a number that keeps the value of the design point. */
+  const kept = ({ rangeEnds }: SheetResult): string[] => [
+    ...new Set(
+      rangeEnds!.flatMap((end) =>
+        warningsOf(end, 'sheet-kept-number').map((text) => text.replaceAll('\u00a0', ' ')),
+      ),
+    ),
+  ];
+
+  it('says which current and which component keep their number', () => {
+    expect(kept(file(loaded())[0])).toEqual([
+      'M5.id stays at 20 µA when CL moves. To move it, give the current its own operating range.',
+      'C2 stays at 300 fF when CL moves.',
+      'C3 stays at 100 fF when CL moves.',
+    ]);
+  });
+
+  it('says that a width stays where the gm/ID that gave it would move', () => {
+    const x = { name: 'x', owner: 'spec', value: 12, operatingRange: { min: 10, max: 15 } };
+    const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 'x', id: 2e-5, vds: 0.5, vsb: 0 };
+    const checks = [{ id: 'g', kind: 'critical', lhs: 'M1.gm_id', op: '>=', rhs: 11 }];
+    const [tt] = file({
+      ...{ formatVersion: 3, title: 'one', params: [x], transistors: [M1], checks },
+      equations: [],
+    } as unknown as FileSheet);
+    for (const at of atEnds(tt, 'g')) expect(at).toBeCloseTo(12, 1);
+    const { W } = [...sizesOf(tt).values()][0];
+    const size = quantityText(W, 'm').replaceAll('\u00a0', ' ');
+    expect(kept(tt)).toEqual([`M1.W stays at ${size} when x moves.`]);
+  });
+
+  it('says which transistor without nodes keeps a current that nothing in the sheet states', () => {
+    const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 12, vds: 0.5, vsb: 0 };
+    const assumed = (keys: object): string[] => {
+      const f = {
+        formatVersion: 3,
+        title: 'one',
+        transistors: [{ ...M1, ...keys }],
+        equations: [],
+      };
+      const { lines } = readSheet(f);
+      const [tt] = file(f as unknown as FileSheet);
+      expect(tt.verdict?.verdict).toBe('feasible');
+      return sizedDesign(lines!, tt).assumedSource;
+    };
+    expect(assumed({ gm: 2e-4 })).toEqual(['M1']);
+    expect(assumed({ id: 2e-5 })).toEqual([]);
+    expect(assumed({ W: 1e-5 })).toEqual([]);
+  });
+
+  it('moves a current with a plain factor, and the requirement on it reads the current there', () => {
+    const x = { name: 'x', owner: 'spec', value: 0, operatingRange: { min: 0, max: 1 } };
+    const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 12, vds: 0.5, vsb: 0 };
+    const factor = { name: 'I', expr: '20u*(1 + x)', unit: 'A' };
+    const [alone, byEquation] = [factor.expr, 'I'].map((id) => ({
+      ...{ formatVersion: 3, title: 'one', params: [x], transistors: [{ ...M1, id }] },
+      equations: id === 'I' ? [factor] : [],
+    }));
+    const tail = (id: string, equations: object[]) =>
+      ota({
+        params: [...ota().params!, x],
+        transistors: ota().transistors!.map((t) => (t.name === 'M5' ? { ...t, id } : t)),
+        equations,
+      } as unknown as Partial<FileSheet>);
+    for (const [f, name] of [
+      [alone, 'M1'],
+      [byEquation, 'M1'],
+      [tail(factor.expr, []), 'M5'],
+      [tail('I', [factor]), 'M5'],
+    ] as const) {
+      const checks = [{ id: 'I', kind: 'critical', lhs: `${name}.id`, op: '<=', rhs: '30u' }];
+      const [tt] = file({ ...f, checks } as unknown as FileSheet);
+      expectNear(atEnds(tt, 'I'), [2e-5, 4e-5]);
+      expect(tt.verdict?.verdict).toBe('non-compliant');
+      expect(kept(tt)).toEqual([]);
+    }
+  });
+
   it('moves a current with the reference that it is a copy of', () => {
     const f = loaded({
       params: [

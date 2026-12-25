@@ -11,7 +11,7 @@
 
 import { contentText, textHash, withoutWords } from '../../content';
 import { nameRefusal, parse } from '../../expr';
-import { isObject } from '../types';
+import { isObject, joinedNames } from '../types';
 import { at, namesIn, type Lists } from './entries';
 import {
   BOTH_WAYS,
@@ -24,7 +24,7 @@ import {
   type FileSimplification,
   type Naming,
 } from './form';
-import { joinedNames, withJoinedNames } from './names';
+import { withJoinedNames } from './names';
 import { rounded } from './scale';
 import type { EntryPath } from './text';
 

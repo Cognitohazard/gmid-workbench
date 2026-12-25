@@ -9,20 +9,14 @@
 
 import { isAlike, mistakeIn, namesOn, nearName, type Mistake } from '../../expr/typing';
 import { unitSpelling } from '../../expr/units';
-import {
-  nodeCapacitanceName,
-  nodeOfCapacitance,
-  nodeOfName,
-  nodeVoltageName,
-  parse,
-} from '../../expr';
+import { nodeCapacitanceName, nodeIn, nodeOfCapacitance, nodeVoltageName, parse } from '../../expr';
 import { CONSTANTS } from '../../constants';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
 import { andList } from '../../units';
 import { loopedEquations } from '../depends';
 import { nodesIn } from '../flat';
 import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../lines';
-import { DEVICE_NAMES, GROUND, IDENTIFIER, PROVIDE_SEP } from '../types';
+import { DEVICE_NAMES, GROUND, IDENTIFIER, PROVIDE_SEP, withDots } from '../types';
 import { unitWords, unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
 import { factorText, fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
@@ -34,7 +28,7 @@ import {
   type FileParam,
   type FileSheet,
 } from './form';
-import { withDots, withJoinedNames } from './names';
+import { withJoinedNames } from './names';
 import { readSheet } from './read';
 import type { EntryPath } from './text';
 import { readEquation, readRequirement, readTyped } from './typed';
@@ -180,8 +174,7 @@ export function lineReader(
   /** The names that a word can be another spelling of. A value `Q` can stand beside the constant `q`, and
    *  a value `vout` beside the node `VOUT`. */
   const likely = [...known].filter(
-    (n) =>
-      (nodeOfName(n) ?? nodeOfCapacitance(n)) === undefined && (n.length > 1 || values.includes(n)),
+    (n) => nodeIn(n) === undefined && (n.length > 1 || values.includes(n)),
   );
   /** Whether a line can read `name` before a line defines it. */
   function isNew(name: string): boolean {

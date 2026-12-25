@@ -8,8 +8,9 @@
 import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
-import { buildSheetRefIndex, resolvedSheet, runSheet, withParams } from '../sheet';
+import { buildSheetRefIndex, lineText, resolvedSheet, runSheet, withParams } from '../sheet';
 import type { SheetCheck, SheetDoc, SheetVar } from '../sheet';
+import { readSheet } from '../sheet/file';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
 import { choiceMap, gateArea, joined, readsOn, type ChoiceMap, type MapRow, type Span } from '.';
@@ -177,6 +178,21 @@ describe('the rows of a map', () => {
     expect(never.smallest).toBeUndefined();
     expect(never.roomiest).toBeUndefined();
     expect(never.typed?.by?.id).toBe('gain');
+  });
+
+  it('have no design that passes beside a mistake in an equation that no requirement reads', () => {
+    const typo = { ...doc, equations: [...doc.equations, { name: 'unread', expr: 'gm/gdz' }] };
+    const none = map(typo);
+    expect(none.rows.flatMap((r) => r.pieces)).toEqual([]);
+    const reasons = none.rows.map(({ none: by }) => (by?.why === 'no-answer' ? by.by.reason : []));
+    for (const reason of reasons)
+      expect(reason?.map(lineText)).toContain('Nothing defines gdz, which unread reads.');
+  });
+
+  it('pass only where a critical equality is met', () => {
+    const equal = { ...check('match', 'L_x', '==', '1u'), tolPct: 1 };
+    const { rows } = map(amp([equal]));
+    for (const row of rows) expect(spans(row)).toEqual([[nm(990), nm(1010)]]);
   });
 });
 
@@ -413,6 +429,31 @@ describe('the designs of a map', () => {
     expect(seen.map((s) => s.rows.length)).toEqual(seen.map((_, i) => i));
     expect(seen[seen.length - 1].rowsLeft).toBe(0);
     expect(last.rows.map((r) => r.x)).toEqual(seen[seen.length - 1].rows.map((r) => r.x));
+  });
+});
+
+describe('two choices of a sheet file that have a range and no value', () => {
+  it('have the same limits as with a value', () => {
+    const ranged = { gmid: { min: 8, max: 20 }, k: { min: 1, max: 4 } };
+    const of = (values: Record<string, number>): ChoiceMap => {
+      const params = Object.entries(ranged).map(([name, range]) => ({
+        ...{ name, owner: 'choice', range },
+        ...(name in values ? { value: values[name] } : {}),
+      }));
+      const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 'gmid', vds: VDS, vsb: 0, id: 1e-5 };
+      const checks = [{ id: 'c', kind: 'critical', lhs: 'k*gmid', op: '>=', rhs: 24 }];
+      const file = { formatVersion: 3, title: 'two', params, transistors: [M1], checks };
+      return choiceMap(['gmid', 'k'], readSheet(file).lines!, tt);
+    };
+    const [without, typed] = [of({}), of({ gmid: 12, k: 2 })];
+    expect(without.rows.length).toBeGreaterThan(8);
+    for (const row of without.rows) {
+      const [[lo, hi]] = spans(row);
+      expect(Math.abs(lo / (24 / row.x) - 1)).toBeLessThan(2e-3);
+      expect(hi).toBe(4);
+      if (typed.rows.some(({ x }) => x === row.x))
+        expect(spans(at(typed, row.x))).toEqual([[lo, hi]]);
+    }
   });
 });
 

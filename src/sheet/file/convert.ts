@@ -52,6 +52,7 @@ import {
   type SheetGivens,
   type SheetSimplification,
   type SheetVar,
+  withDots,
 } from '../types';
 import { asBlock, type BlockSheet } from './asblock';
 import { withCopies } from './copies';
@@ -74,7 +75,7 @@ import {
   type FileSized,
   type FileTransistor,
 } from './form';
-import { meanVoltage, nodeVoltage, withDots, withJoinedNames, withNames, withSizes } from './names';
+import { meanVoltage, nodeVoltage, withJoinedNames, withNames, withSizes } from './names';
 import { currentCount, equalHalves, heldBySource, loopPorts, nodeValues } from './nodevoltages';
 import { withNewNames, type OldNames, type Renamed } from './oldnames';
 import { readSheet } from './read';

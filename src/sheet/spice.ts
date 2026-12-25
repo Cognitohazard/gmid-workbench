@@ -49,6 +49,8 @@ import {
   type SheetElement,
   type SheetResult,
   type WiringValues,
+  engineSolved,
+  withDots,
 } from './types';
 
 /** One sized device of the tree, with every placement of it on the top sheet's wires. */
@@ -113,7 +115,7 @@ export interface NetlistFigure {
   /** The equation's expression; absent for a param. */
   expr?: string;
   unit?: string;
-  /** A param the engine solves (solveFor, designConstraint), so its value is an answer. */
+  /** A param whose value the engine finds (engineSolved), so its value is an answer. */
   solved?: true;
 }
 
@@ -174,6 +176,8 @@ const finite = (r: Record<string, number> | undefined): Record<string, number> =
 /** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
  *  no wiring, or its wiring gave the run nothing to write. */
 function whyNoCircuit(doc: LinedSheet): string {
+  if (doc.fromFile && doc.nodes === 'none')
+    return 'No part of the sheet has nodes, so there is no circuit to write. Give each transistor and each component its nodes.';
   if (formatOf(doc) !== 2)
     return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
   return doc.nodes === 'none'
@@ -189,19 +193,19 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
   const doc = asLines(from);
   const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
   const params = finite(Object.fromEntries(doc.params.map((p) => [p.name, res.values[p.name]])));
+  /** An expression as the sheet writes it. A sheet file writes `M1.gm` for `M1__gm`. */
+  const written = (expr: string): string => (doc.fromFile ? withDots(expr) : expr);
   const figures: NetlistFigure[] = [
-    ...doc.params
-      .filter((p) => p.solveFor !== undefined || p.designConstraint !== undefined)
-      .map((p) => ({
-        name: p.name,
-        ...(Number.isFinite(res.values[p.name]) ? { value: res.values[p.name] } : {}),
-        ...(p.unit ? { unit: p.unit } : {}),
-        solved: true as const,
-      })),
+    ...doc.params.filter(engineSolved).map((p) => ({
+      name: p.name,
+      ...(Number.isFinite(res.values[p.name]) ? { value: res.values[p.name] } : {}),
+      ...(p.unit ? { unit: p.unit } : {}),
+      solved: true as const,
+    })),
     ...doc.equations.map((e) => ({
       name: e.name,
       ...(Number.isFinite(res.values[e.name]) ? { value: res.values[e.name] } : {}),
-      expr: e.expr,
+      expr: written(e.expr),
       ...(e.unit ? { unit: e.unit } : {}),
     })),
   ];
@@ -289,11 +293,11 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
   };
   const walked = res.nodes.levels;
   const levels = [
-    ...flat.levels.flatMap(({ sheet, written, wire, expr }): NetlistLevel[] =>
-      typeof expr === 'string'
-        ? [{ wire, ...valueOf(sheet, expr, (w) => w.levels[written]), expr, sheet: sheet.inst }]
-        : [],
-    ),
+    ...flat.levels.flatMap(({ sheet, written: node, wire, expr }): NetlistLevel[] => {
+      if (typeof expr !== 'string') return [];
+      const value = valueOf(sheet, expr, (w) => w.levels[node]);
+      return [{ wire, ...value, expr: written(expr), sheet: sheet.inst }];
+    }),
     ...flat.toFind.map(({ sheet, wire }): NetlistLevel => {
       const value = walked[wire]?.level;
       return { wire, ...(value !== undefined ? { value } : {}), sheet: sheet.inst };
@@ -306,7 +310,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
       kind,
       between: [from, to],
       ...valueOf(sheet, expr, (w) => w.elements[name]),
-      expr,
+      expr: typeof expr === 'string' ? written(expr) : expr,
       sheet: sheet.inst,
     };
   });

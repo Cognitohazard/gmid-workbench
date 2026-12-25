@@ -173,7 +173,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
   it('solves the same circuit as the one written out by hand, each child on its own circuit', () => {
     const r = runSheet({ ...fiveT(), simplifications: BARE }, tableOf(), undefined, REFS);
     const hand = runSheet(byHand(resolved(fiveT())), tableOf(), undefined, REFS);
-    const want = solvedValuesIn(fiveT(), hand);
+    const want = solvedValuesIn(hand);
     for (const [k, v] of Object.entries(want)) expect(r.simplified!.values[k], k).toBeCloseTo(v, 9);
   });
 
@@ -215,7 +215,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const r = runSheet({ ...mirror, simplifications: BARE }, tableOf(), undefined, REFS);
     const hand = runSheet(byHand(resolved(mirror)), tableOf(), undefined, REFS);
     expect(r.simplified!.outcome).toBe(hand.solve?.kind === 'settled' ? 'found' : 'not-found');
-    for (const [k, v] of Object.entries(solvedValuesIn(mirror, hand)))
+    for (const [k, v] of Object.entries(solvedValuesIn(hand)))
       expect(r.simplified!.values[k], k).toBeCloseTo(v, 9);
   });
 
@@ -235,7 +235,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       { name: 'no-channel-length-modulation', vds: 'own-gate', at: ['tail'] },
     ]);
     const hand = runSheet(byHand(resolved(doc), 'tail'), tableOf(), undefined, REFS);
-    for (const [k, v] of Object.entries(solvedValuesIn(doc, hand)))
+    for (const [k, v] of Object.entries(solvedValuesIn(hand)))
       expect(r.simplified!.values[k], k).toBeCloseTo(v, 9);
     expect(r.simplified!.outcome).toBe('found');
   });
@@ -451,7 +451,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const doc = { ...fiveT(), simplifications: BARE };
     const r = runSheet(doc, tableOf(), undefined, REFS);
     const held = evaluateSheet(resolved(doc), tableOf(), undefined, {
-      imposed: solvedValuesIn(doc, r),
+      imposed: solvedValuesIn(r),
     });
     expect(held.simplified).toBeUndefined();
   });

@@ -25,6 +25,7 @@ import {
   nodeVoltageName,
   refusal,
   scalarScope,
+  type SyntaxProblem,
 } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
@@ -1003,7 +1004,7 @@ export function openRanges(
   sheet: LinedSheet,
   params: readonly TreeParam[] = paramsOfTree(sheet),
 ): readonly OpenParam[] {
-  const rangeless = params.filter(({ p }) => (engineSolved(p) || holds(p)) && !ranged(p));
+  const rangeless = params.filter(({ p }) => (solvedRelation(p) || holds(p)) && !ranged(p));
   if (!rangeless.length) return [];
   const lengthsOf = setBy(sheet, 'L');
   const wired = flattened(sheet);
@@ -1218,7 +1219,7 @@ const logicNameProblems = (doc: LinedSheet): QAWarning[] =>
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: LinedSheet, open: ReadonlySet<SheetVar>): QAWarning[] {
   const out: QAWarning[] = [];
-  const unread = doc.params.some(engineSolved)
+  const unread = doc.params.some((p) => solvedRelation(p) !== undefined)
     ? structureGates(treeOf(doc).graph).unread
     : undefined;
   for (const p of doc.params) {
@@ -1249,16 +1250,16 @@ function paramProblems(doc: LinedSheet, open: ReadonlySet<SheetVar>): QAWarning[
               quoted([...PARAM_CLASSES]),
         location: p.name,
       });
-    } else if (cls !== undefined && (engineSolved(p) || holds(p))) {
+    } else if (cls !== undefined && (solvedRelation(p) || holds(p))) {
       out.push({
         rule: 'sheet-dc-inputs',
         severity: 'error',
-        message: engineSolved(p)
+        message: solvedRelation(p)
           ? `param "${p.name}" is solved by the engine, so its class is derived — drop class "${String(cls)}"`
           : `param "${p.name}" carries hold, so its class is derived — drop class "${String(cls)}"`,
         location: p.name,
         // A class on a param the engine solves: the class, and the relation that solves it.
-        ...(engineSolved(p)
+        ...(solvedRelation(p)
           ? {
               about: {
                 kind: 'entry',
@@ -1444,13 +1445,15 @@ function regionProblems(line: TransistorLine, wired: boolean): QAWarning[] {
     {
       rule: 'sheet-givens',
       severity: 'error',
-      message:
-        (wired
-          ? 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
-            'connection'
-          : 'the givens declare a region beside a diode connection') +
-        ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
-        'leaves open. Drop region',
+      message: inNamesOfSheet(line)
+        ? 'a region is stated, and the gate is on the drain — the drain is then at the gate ' +
+          'voltage, so there is no region to choose. Remove the region'
+        : (wired
+            ? 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
+              'connection'
+            : 'the givens declare a region beside a diode connection') +
+          ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
+          'leaves open. Drop region',
       location: 'givens',
       about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
     },
@@ -1601,8 +1604,9 @@ function checkProblems(doc: LinedSheet): QAWarning[] {
       });
     }
     // A non-finite tolPct poisons the '==' margin arithmetic into NaN; eval degrades that
-    // to `na` (fail-closed), but the authoring mistake should be named at the source.
-    if (r.tolPct !== undefined && (!Number.isFinite(r.tolPct) || r.tolPct < 0)) {
+    // to `na` (fail-closed), but the authoring mistake should be named at the source. The reader of a
+    // sheet file names it already.
+    if (!doc.fromFile && r.tolPct !== undefined && (!Number.isFinite(r.tolPct) || r.tolPct < 0)) {
       out.push({
         rule: 'sheet-tol',
         severity: 'error',
@@ -1898,7 +1902,8 @@ function endProblem(
   doc: LinedSheet,
   expr: unknown,
 ): { readonly says: string; readonly refused?: string } | undefined {
-  const p = typeof expr === 'string' ? expressionProblem(doc, expr) : { problem: '' };
+  const p: SyntaxProblem | undefined =
+    typeof expr === 'string' ? expressionProblem(doc, expr) : { problem: '' };
   if (!p) return undefined;
   return p.refused
     ? { says: `is refused. ${refusal(p.problem).message}`, refused: p.problem }
@@ -1916,8 +1921,9 @@ const AXIS_ENGINE = createEngine();
 function axisProblems(doc: LinedSheet): QAWarning[] {
   if (doc.operatingAxes === undefined) return [];
   const out: QAWarning[] = [];
-  const error = (message: string): void => {
-    out.push({ rule: 'sheet-range', severity: 'error', message, location: AXES_LOCATION });
+  const error = (message: string, about?: EntryAbout): void => {
+    const said = about && { about };
+    out.push({ rule: 'sheet-range', severity: 'error', message, location: AXES_LOCATION, ...said });
   };
   if (!Array.isArray(doc.operatingAxes)) {
     error('the operating axes must be a list of {param, lo, hi}');
@@ -1947,7 +1953,10 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
       const expr = a[end];
       const unread = endProblem(doc, expr);
       if (typeof expr !== 'string' || unread) {
-        error(`the operating axis "${param}": its ${end} end ${unread?.says}`);
+        error(`the operating axis "${param}": its ${end} end ${unread?.says}`, {
+          ...{ kind: 'entry', field: end, key: param, value: expr, problem: 'syntax' },
+          ...(unread?.refused ? { refused: unread.refused } : {}),
+        });
         readable = false;
         continue;
       }
@@ -2081,7 +2090,7 @@ function memberProblems(
     // its current and its drain voltage.
     if (isLine(member) && inNamesOfSheet(member)) {
       for (const w of regionProblems(member, wiredDiode(member.nodes)))
-        out.push(prefixBlockWarning(member.name, w));
+        out.push(prefixBlockWarning(member.name, w, 'transistor'));
       continue;
     }
     // A provide key normally must not contain the separator — EXCEPT when it names a

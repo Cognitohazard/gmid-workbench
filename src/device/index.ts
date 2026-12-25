@@ -817,7 +817,7 @@ registerExprFunction(
   5,
   integratedNoise,
   { args: [undefined, 'Hz', 'Hz', 'Hz', '1'], result: 'sqrt(arg1*Hz)' },
-  'The fifth is the slope of the flicker noise, such as ef or M1__ef',
+  'The fifth is the slope of the flicker noise, which is ef of the transistor',
 );
 registerExprFunction(
   'pelgrom_vos',

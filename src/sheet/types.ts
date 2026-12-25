@@ -420,7 +420,7 @@ export function constraintIssue(
       `param "${both.name}" has a design constraint and also carries solveFor — the two would fight over ` +
         `it; keep one relation`,
     );
-  const unranged = rangeless(params.filter(engineSolved));
+  const unranged = rangeless(params.filter((p) => torn(p) || constrained(p)));
   if (unranged.length)
     return needsRange(unranged, 'solved', [
       'they are the range it is searched in, not slider bounds',
@@ -877,18 +877,22 @@ export function torn(p: SheetVar): p is SheetVar & { solveFor: string } {
   return typeof p.solveFor === 'string' && p.solveFor !== '';
 }
 
-/** A param the ENGINE resolves rather than the author setting — torn or constrained, both found by
- *  the same one-unknown search. The one predicate for every surface that renders "solved, not set": read-only
- *  fields, slider suppression. (`sweepable` keeps its own structural test on purpose: it must
- *  also refuse to sweep a MALFORMED design constraint, which the shape guards here deliberately
- *  reject so constraintProblem can name it.) */
-export function engineSolved(p: SheetVar): boolean {
-  return torn(p) || constrained(p);
+/** Whether the engine finds the value of a param, and the author does not type it. In a sheet file the
+ *  value is then `find`. In the earlier format the param has a relation of its own (solvedRelation). A
+ *  value to find can also follow from the circuit without a search, so a reader that needs the relation
+ *  asks for that. (`sweepable` keeps its own structural test on purpose: it must also refuse to sweep a
+ *  MALFORMED design constraint, which the shape guards here deliberately reject so constraintProblem can
+ *  name it.) */
+export function engineSolved(p: SheetVar & { readonly open?: string }): boolean {
+  return torn(p) || constrained(p) || p.open === 'find';
 }
 
 /** A choice given to the search (see SheetVar.prefer): it is evaluated at the value found for it. */
 export const finds = (p: SheetVar): p is SheetVar & { prefer: 'min' | 'max' } =>
   p.prefer === 'min' || p.prefer === 'max';
+
+/** Whether a sheet file states nothing yet for the value of a param. */
+const isEmpty = (p: SheetVar & { readonly open?: string }): boolean => p.open === 'empty';
 
 /** `doc` with each param that `values` names typed at its value: whoever sets a choice that is given
  *  to the search decides it in the search's place, as a sweep's sample or a parent's override does.
@@ -901,6 +905,10 @@ function typedAt<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   const params = doc.params.map((p) => {
     if (!typed(p.name)) return p;
     const value = values[p.name];
+    if (isEmpty(p)) {
+      const { open: _open, ...rest } = p as SheetVar & { readonly open?: string };
+      return { ...rest, value };
+    }
     if (p.prefer === undefined) return { ...p, value };
     const { prefer: _prefer, range: _range, found: _found, ...rest } = p;
     return { ...rest, value };
@@ -969,12 +977,14 @@ export const ranged = (v: { min?: number; max?: number }): v is { min: number; m
 /** True when a param is a finitely-bounded slider variable (sweepable). The ONE
  *  definition of a free, finitely-bounded variable — the sweep UIs and the sensitivity
  *  step-scaler both read it, so they can never disagree about what "bounded" means. A param
- *  under `solveFor` or `designConstraint` is solved by the engine, not set by anyone — and its
- *  min/max are the range it is searched in, not slider bounds — so both are excluded. */
+ *  that the engine solves is not set by anyone, and its min/max are the range it is searched in, not
+ *  slider bounds. So it is excluded, except a length that the search only prefers short or long. */
 export function sweepable(
-  v: { min?: number; max?: number; solveFor?: string; designConstraint?: unknown } | undefined,
+  v: (Partial<SheetVar> & { readonly open?: string }) | undefined,
 ): v is { min: number; max: number } {
-  return !!v && !v.solveFor && !v.designConstraint && ranged(v);
+  const isSolved =
+    !!v && (!!v.solveFor || !!v.designConstraint || (v.open === 'find' && !v.prefer));
+  return !!v && !isSolved && ranged(v);
 }
 
 /**
@@ -1014,6 +1024,24 @@ export const splitProvide = (name: string): [string, string] | undefined => {
   const at = name.indexOf(PROVIDE_SEP);
   return at > 0 ? [name.slice(0, at), name.slice(at + PROVIDE_SEP.length)] : undefined;
 };
+
+/** A name in an expression, and not the exponent of a number. */
+const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
+
+/** The names of a text that are written as the calculation writes them, `M1__gm`. */
+export const joinedNames = (text: string): string[] =>
+  (text.match(NAME) ?? []).filter((name) => splitProvide(name));
+
+/** A text with the quantities of some parts as a sheet file writes them, `M1.gm`. `isPart` tells which
+ *  names are parts, because a table can have a name such as `sky130_fd_pr__nfet_01v8`. */
+export const withDotsAt = (text: string, isPart: (name: string) => boolean): string =>
+  text.replace(NAME, (name) => {
+    const [part] = splitProvide(name) ?? [];
+    return part !== undefined && isPart(part) ? name.replaceAll(PROVIDE_SEP, '.') : name;
+  });
+
+/** An expression with its quantities as a sheet file writes them, `M1.gm`. */
+export const withDots = (expr: string): string => withDotsAt(expr, () => true);
 
 /** The flat names a block injects into its parent's scope: exactly what its `provides`
  *  declare, each joined to the block name. A ref-only block (no embedded doc yet) injects nothing
@@ -1071,9 +1099,24 @@ export function withParams<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   o: Record<string, number>,
 ): D {
   const out = typedAt(doc, o);
-  // Only typed values differ: the structural analysis of `doc` is the new document's too.
-  sameStructure(out, doc);
+  const opened = doc.params.filter(
+    (p) => Object.prototype.hasOwnProperty.call(o, p.name) && isEmpty(p),
+  );
+  // Where only typed values differ, the structural analysis of `doc` is the new document's too.
+  sameStructure(out, opened.length ? typedFirst(doc, opened.map((p) => p.name).join(), out) : doc);
   return out;
+}
+
+/** The first copy of a sheet that typed certain values which the sheet leaves open. A typed value
+ *  changes what the sheet states, so the structure of the sheet is not that of the copy. The copies
+ *  that type the same open values have one structure. */
+const TYPED_FIRST = new WeakMap<object, Map<string, object>>();
+function typedFirst<D extends object>(doc: D, names: string, copy: D): D {
+  let copies = TYPED_FIRST.get(doc);
+  if (!copies) TYPED_FIRST.set(doc, (copies = new Map()));
+  const first = copies.get(names) as D | undefined;
+  if (!first) copies.set(names, copy);
+  return first ?? copy;
 }
 
 /** Documents that differ from another only in their params' typed values or in the tables their blocks
@@ -1105,18 +1148,25 @@ export const causeInParent = (blockName: string, cause: string): string =>
 
 /** Re-attribute a composed child's warning to its block, so a rolled-up warning points at
  *  the offending one (and a child error still blocks the parent's closed feasibility). */
-export function prefixBlockWarning(blockName: string, w: QAWarning): QAWarning {
+export function prefixBlockWarning(
+  blockName: string,
+  w: QAWarning,
+  part: 'transistor' | 'block' = 'block',
+): QAWarning {
   return {
     ...w,
-    message: blockMessage(blockName, w.message),
+    message: blockMessage(blockName, w.message, part),
     location: `${blockName}${PATH_SEP}${w.location ?? ''}`,
     ...(w.cause !== undefined ? { cause: causeInParent(blockName, w.cause) } : {}),
   };
 }
 
-/** A child's message as its parent reports it: attributed to the block. */
-export const blockMessage = (blockName: string, message: string): string =>
-  `block "${blockName}": ${message}`;
+/** A child's message as its parent reports it: attributed to the block, or to the transistor. */
+export const blockMessage = (
+  blockName: string,
+  message: string,
+  part: 'transistor' | 'block' = 'block',
+): string => `${part} "${blockName}": ${message}`;
 
 /** A warning raised at the block path `segments` (top first), as the top of the tree reports it:
  *  attributed to each block on the way up. */
@@ -2041,6 +2091,9 @@ export interface SheetResult {
   /** The tables that give no smallest width, so the widths of the devices sized on them were not
    *  checked. Set by a run that validates the sheet; absent where every width was checked. */
   widthsNotChecked?: WidthsNotChecked;
+  /** The values that the engine found for this sheet, by name, with the voltage of each node that it
+   *  searched for. Absent where it found none (see solvedValuesIn). */
+  solved?: Record<string, number>;
   /** This sheet's own solved params that the evaluation imposed at given values instead of solving
    *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
    *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */
@@ -2454,15 +2507,11 @@ export function devicesIn<T>(
 
 /** Every solved value of one evaluation's tree, keyed as EvaluateOptions.imposed reads them: the
  *  top sheet's own by name, a block's by its path (`amp.V_x`). Imposing them all keeps that design
- *  while something else moves, with no search. Only the top sheet's own params are read from
- *  `doc`; each block's come from its report (SheetBlockReport.solved). */
+ *  while something else moves, with no search. */
 export function solvedValuesIn(
-  doc: { readonly params: readonly SheetVar[] },
-  res: Pick<SheetResult, 'values' | 'blocks'>,
+  res: Pick<SheetResult, 'solved' | 'blocks'>,
 ): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const p of doc.params)
-    if (engineSolved(p) && Number.isFinite(res.values[p.name])) out[p.name] = res.values[p.name];
+  const out: Record<string, number> = { ...res.solved };
   const walk = (blocks: readonly SheetBlockReport[] | undefined, path: string): void => {
     for (const b of blocks ?? []) {
       const at = childPath(path, b.name);

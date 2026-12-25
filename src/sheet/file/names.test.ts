@@ -1,7 +1,8 @@
 // The names in the expressions of a sheet file, from the file to the calculation and back.
 
+import { withDots } from '../types';
 import { describe, expect, it } from 'vitest';
-import { nodeOfVoltage, nodeRead, withDots, withJoinedNames, withReads } from './names';
+import { nodeOfVoltage, nodeRead, withJoinedNames, withReads } from './names';
 
 describe('the names in an expression', () => {
   it.each([

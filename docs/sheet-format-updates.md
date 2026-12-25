@@ -52,6 +52,8 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 **Give `widthCopies` the widths of matched transistors as a list.** It returns the number of copies of each one, so that their copies are as equal in width as possible. The second argument is the finger width of the table. For one transistor, write `widthCopies([W], Wf)[0]` in place of `widthCopies(W, W0)`. A sizing report and a transistor of a sized netlist have this finger width as `Wf`, in place of `W0`.
 
+**Give `solvedValuesIn` the result alone.** Call `solvedValuesIn(result)` in place of `solvedValuesIn(doc, result)`. A result lists each value that the tool found, so the function needs no sheet. The list also holds each node voltage that the tool searched for.
+
 **Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
 
 **A transistor is named by its path.** `typedAxisReads(doc)` lists the typed values that a transistor reads from its table. The `path` of an entry holds the names from the top sheet down to the transistor, such as `['bias', 'ref']`. An earlier script reads the index of each block there.

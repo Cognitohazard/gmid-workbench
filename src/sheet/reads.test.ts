@@ -163,7 +163,7 @@ describe('the slope of the flicker noise', () => {
     expect(res.values.v_n).toBeUndefined();
     expect(res.warnings.map((w) => w.message)).toContain(
       'equation "v_n": noise_rms() takes exactly 5 arguments, got 4. ' +
-        'The fifth is the slope of the flicker noise, such as ef or M1__ef',
+        'The fifth is the slope of the flicker noise, which is ef of the transistor',
     );
   });
 

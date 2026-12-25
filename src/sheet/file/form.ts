@@ -22,8 +22,10 @@ import {
   type CheckOp,
   type Region,
   type SheetElement,
+  joinedNames,
+  withDots,
 } from '../types';
-import { joinedNames, legalName, reads, withDots, type NameKind } from './names';
+import { legalName, reads, type NameKind } from './names';
 
 export { FILE_VERSION };
 
@@ -624,7 +626,7 @@ const CHECK = entry<FileCheck>('requirement', {
   lhs: needed(EXPRESSION),
   op: needed(word(...CHECK_OPS)),
   rhs: needed(EXPRESSION),
-  tolPct: NUMBER,
+  tolPct: { takes: 'a number of 0 or more', is: (x) => isNumber(x) && (x as number) >= 0 },
   sigmas: SIGMAS,
   displayUnit: TEXT,
   justification: TEXT,

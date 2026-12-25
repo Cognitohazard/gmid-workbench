@@ -104,6 +104,10 @@ export const nodeOfName = (name: string): string | undefined => /^V\((\w+)\)$/.e
 export const nodeOfCapacitance = (name: string): string | undefined =>
   /^C\((\w+)\)$/.exec(name)?.[1];
 
+/** The node whose voltage or capacitance a name is, or undefined for any other name. */
+export const nodeIn = (name: string): string | undefined =>
+  nodeOfName(name) ?? nodeOfCapacitance(name);
+
 /** Reads the voltage or the capacitance of a node, which is a name and no call. */
 function gobbleNodeRead(parser: jsep.HookScope): jsep.Expression | undefined {
   const found = matchAt(parser, NODE_READ);
@@ -267,6 +271,20 @@ export function nameRefusal(src: string, isName: (word: string) => boolean): Ref
     problem: `The word \`${word}\` is a logical operator, so give the value \`${word}\` a different name.`,
     refused: 'operator-name',
   };
+}
+
+/** A name before a bracket that is no node, `V(out)` or `C(out)`, and no logical operator. The parser
+ *  itself refuses `log`. */
+const CALL = /(?<![\w.])(?!(?:V|C|and|or|not|log)\b)([A-Za-z_]\w*)\s*\(/g;
+
+/** Why the engine refuses an expression that calls a function it doesn't have: `sin(x)`. */
+export function functionRefusal(src: string): Refusal | undefined {
+  const known = functionNames();
+  const wrong = [...src.matchAll(CALL)].find(([, name]) => !known.includes(name));
+  if (!wrong) return undefined;
+  const [, name] = wrong;
+  const problem = `The tool has no function \`${name}\`.`;
+  return { at: wrong.index, to: wrong.index + name.length, problem, refused: 'function' };
 }
 
 /** Whether `k` after a number can be the Boltzmann constant: in `4k*T`, which is 4kT by hand, and not
@@ -468,6 +486,7 @@ export function parse(src: string): ExprNode {
  *  - `unit`: a number with its unit, such as `1.5V`;
  *  - `prefix`: a number whose prefix is also a name, such as `4k` in `4k*T`;
  *  - `operator-name`: `and`, `or` or `not` where a value has that name;
+ *  - `function`: a call of a function that the engine doesn't have;
  *  - `capacitances`, `conductances`: `||` between two of these, which add in parallel;
  *  - `not-resistance`: `||` on any other value that is not a resistance. */
 export type RefusedForm =
@@ -480,6 +499,7 @@ export type RefusedForm =
   | 'unit'
   | 'prefix'
   | 'operator-name'
+  | 'function'
   | 'capacitances'
   | 'conductances'
   | 'not-resistance';
@@ -839,6 +859,10 @@ export function namesOf(expr: unknown): readonly string[] {
   }
   return names;
 }
+
+/** Whether an expression reads the voltage or the capacitance of a node, which only a circuit has. */
+export const readsNode = (expr: string): boolean =>
+  namesOf(expr).some((name) => nodeIn(name) !== undefined);
 
 /**
  * The coefficient of `name` when `src` is a chain of top-level `+` / `-` terms in which `name`

@@ -8,7 +8,7 @@ import {
   countRefusal,
   functionNames,
   nameRefusal,
-  nodeOfCapacitance,
+  nodeIn,
   nodeOfName,
   parse,
   syntaxAt,
@@ -99,7 +99,6 @@ export interface Completions {
 /** What a line reads of a node, with its bracket still open, or closed. */
 const OPEN_NODE_READ = /(?<![\p{L}\d_$.])(([VC])\s*\(\s*)[A-Za-z_]?\w*\s*\)?/gu;
 /** The node that a name reads the voltage or the capacitance of. */
-const nodeIn = (name: string): string | undefined => nodeOfName(name) ?? nodeOfCapacitance(name);
 
 /**
  * The names that start as the word before the cursor does. None before the second letter of a word,

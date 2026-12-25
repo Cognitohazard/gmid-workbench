@@ -4,13 +4,13 @@
 
 import { checkUnit } from './labels';
 import { DERIVED_FORMS, type FallbackNote } from '../derive';
-import { BASE_KEYS, SLOPES_OF_GM } from '../namespace';
+import { BASE_KEYS, SLOPES_OF_GM, TABLE_AFFIX } from '../namespace';
 import {
   CHECK_OPS,
-  engineSolved,
   failedParams,
   finds,
   isConstantName,
+  joinProvide,
   isHardCheck,
   rangePoints,
   OWN_DEVICE,
@@ -34,9 +34,10 @@ import {
   splitProvide,
   PATH_SEP,
   GROUND,
+  withDotsAt,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
-import { namesOf, type SyntaxProblem } from '../expr';
+import { namesOf } from '../expr';
 import {
   STRUCTURE,
   undeterminedBy,
@@ -60,14 +61,16 @@ import {
   smallSheetOf,
   unsupportedPart,
   type LinedSheet,
+  type LinedVar,
   type LineEntry,
   type TransistorLine,
   isBeforeSizing,
   type UnsupportedPart,
+  solvedRelation,
 } from './lines';
 import { expressionSites } from './sites';
 import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
-import { expressionProblem, problemAt, unitsNotChecked } from './units';
+import { expressionProblem, problemAt, unitsNotChecked, type ExpressionProblem } from './units';
 import { widthsNotChecked } from './widths';
 import { fallbacksBehind } from './calculated';
 import { noNumberIn } from './nonumber';
@@ -87,6 +90,7 @@ import {
 import {
   failsCause,
   holdWaitsOn,
+  isImposed,
   isOutsideRange,
   pointerTo,
   endEntryNotWellFormed,
@@ -272,6 +276,9 @@ export interface SheetPlace {
   /** What each name of it follows from that has no number because of something else. Absent for the top
    *  sheet, where SheetResult.withheld says all of it. */
   readonly origins?: ReadonlyMap<string, Origin>;
+  /** The numbers that an expression on the line of a transistor reads, where the line is in the names of the
+   *  sheet around it. */
+  readonly stated?: (expr: string) => Readonly<Record<string, number>>;
 }
 
 /** An origin outside a block, as the items of the block name it (WithheldOn). The top sheet itself has no
@@ -288,7 +295,7 @@ export const outsideOrigin = (origin: Origin | undefined): { readonly from?: str
  */
 export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   const { params, equations, checks, line } = placeOf(at);
-  const problemOf = (expr: string): SyntaxProblem | undefined => problemIn(at, expr, place);
+  const problemOf = (expr: string): ExpressionProblem | undefined => problemIn(at, expr, place);
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);
   // A wire the wiring states twice withholds nothing the evaluation computes, and the sheet stands
@@ -378,13 +385,17 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   for (const p of params) {
     if (again(p.name)) continue;
     const w = written.find(
-      (i) => !i.path.length && i.name === p.name && (i.kind === 'search' || isOutsideRange(i)),
+      (i) =>
+        !i.path.length &&
+        i.name === p.name &&
+        (i.kind === 'search' || isOutsideRange(i) || isImposed(i)),
     );
     if (w) {
       out.push(w);
       continue;
     }
-    if (!engineSolved(p) && !p.hold) {
+    const isSearched = solvedRelation(p) !== undefined;
+    if (!isSearched && !p.hold) {
       if (res.withheld?.[p.name] === STRUCTURE) {
         out.push({
           kind: 'value',
@@ -455,12 +466,12 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     const [given] = waits || Object.hasOwn(res.values, p.name) ? [] : assignments(p);
     // A solved param that waits on what it reads (a block that is not evaluated) and was not
     // searched: withheld on it, never read as found.
-    if (engineSolved(p) && waits)
+    if (isSearched && waits)
       out.push({ kind: 'search', path: [], name: p.name, status: 'withheld', on: waits });
     // A value that its relation gives, and that gives no number: read as an equation is.
     else if (given !== undefined)
       expression({ kind: 'search', path: [], name: p.name }, 'param', given);
-    else if (engineSolved(p)) {
+    else if (isSearched) {
       const range = res.ranges?.find((r) => r.param === p.name);
       out.push({
         kind: 'search',
@@ -708,7 +719,7 @@ const withBlockers = (on: readonly WithheldOn[], blockers: readonly Blocker[]): 
 
 /** Why an expression of a sheet or of a transistor is not read (expressionProblem). What a transistor
  *  states in the names of the sheet that holds it is read at its `place`. */
-function problemIn(at: At, expr: string, place?: SheetPlace): SyntaxProblem | undefined {
+function problemIn(at: At, expr: string, place?: SheetPlace): ExpressionProblem | undefined {
   const sheet = isLine(at) ? smallSheetOf(at) : at;
   return sheet || !place
     ? expressionProblem(sheet, expr)
@@ -734,7 +745,7 @@ const isRegion = (r: unknown): r is Region => r === 'saturation' || r === 'triod
 function readerOf(
   sheet: At,
   res: SheetResult,
-  { tree, path }: SheetPlace,
+  { tree, path, stated }: SheetPlace,
   find: (ref: ItemRef) => Item | undefined,
 ): {
   undeclared: (expr: string) => string | undefined;
@@ -742,7 +753,7 @@ function readerOf(
   notDefined: (
     name: string,
     other?: string,
-  ) => Pick<CannotEvaluateData, 'name' | 'noNode'> & { why: 'not-defined' };
+  ) => Pick<CannotEvaluateData, 'name' | 'noMeaning'> & { why: 'not-defined' };
   evidence: (exprs: readonly string[]) => NoNumberEvidence;
   noNumber: (ref: ItemRef, exprs: readonly string[], cause: () => Cause) => Item;
   onDevice: (ref: ItemRef, cause: () => Cause) => Item;
@@ -839,10 +850,16 @@ function readerOf(
     const at = of.of.startsWith(path) ? of.of.slice(path.length) : of.of;
     return { name: of.lacks, by: { kind: 'device', path: at.split(PATH_SEP), name: OWN_DEVICE } };
   };
+  /** What a block or a transistor below this sheet reports, by the names down to it. */
+  const blockIn = (names: readonly string[]): SheetBlockReport | undefined =>
+    names.reduce<Pick<SheetBlockReport, 'blocks'> | undefined>(
+      (at, name) => at?.blocks?.find((x) => x.name === name),
+      res,
+    ) as SheetBlockReport | undefined;
   /** The column a sized device's table lacks for the quantity `n` names, and for a block's device
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
-    const { kind, name, blocks } = meaning(n);
+    const { kind, name, blocks, at } = meaning(n);
     if (kind === 'capacitance') return lackingOn(n);
     // A read calculates a slope of gm, so a table lacks no column for it.
     if (SLOPES_OF_GM.has(name)) return undefined;
@@ -851,20 +868,22 @@ function readerOf(
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
       return column === undefined ? undefined : { name: column };
     }
-    const sized = res.blocks?.find((x) => x.name === blocks[0])?.sizing?.ok;
-    const column = (kind === 'device' || kind === 'nothing') && BASE_KEYS.has(name);
-    return sized && blocks.length === 1 && column
-      ? { name, by: { kind: 'device', path: blocks, name: OWN_DEVICE } }
-      : undefined;
+    if ((kind !== 'device' && kind !== 'nothing') || !blockIn(blocks)?.sizing?.ok) return undefined;
+    // The sheet around a transistor of a sheet file has every quantity of it. Of another block, a sheet
+    // has only what the block provides.
+    const values = blocks.length > 1 ? blockIn(blocks.slice(0, -1))?.values : res.values;
+    const isOf = (k: string): boolean =>
+      isLine(at.at) && Number.isFinite(values?.[joinProvide(blocks.at(-1)!, k)]);
+    const column = BASE_KEYS.has(name) || isLine(at.at) ? missingColumn(name, isOf) : undefined;
+    return column === undefined
+      ? undefined
+      : { name: column, by: { kind: 'device', path: blocks, name: OWN_DEVICE } };
   };
   /** The end of its table that leaves the slope of gm that `n` names without a number. */
   const slopeEndOf = (n: string): CannotEvaluateData['slopeEnd'] => {
     const { kind, name, blocks } = meaning(n);
     if (!SLOPES_OF_GM.has(name) || (kind !== 'device' && kind !== 'nothing')) return undefined;
-    const { sizing } = blocks.reduce<Partial<Pick<SheetResult, 'sizing' | 'blocks'>>>(
-      (at, b) => at.blocks?.find((x) => x.name === b) ?? {},
-      res,
-    );
+    const { sizing } = blockIn(blocks) ?? res;
     return sizing?.slopeEnd && sizing.vgs !== undefined
       ? { ...sizing.slopeEnd, vgs: sizing.vgs, device: blocks.join('.') }
       : undefined;
@@ -874,12 +893,17 @@ function readerOf(
     notDefined: (name, other = name) => ({
       why: 'not-defined',
       name,
-      ...tree.noNodeIn([name, other], path),
+      ...tree.noMeaningIn([name, other], path),
     }),
     evidence: (exprs) => {
-      const missing = [...new Set(exprs.flatMap(namesOf))].filter(
-        (n) => !has(n) && !(isConstantName(n) && !(n in res.values)),
-      );
+      const valuesIn = (x: string): Readonly<Record<string, number>> => stated?.(x) ?? res.values;
+      const missingIn = (x: string): string[] => {
+        const values = valuesIn(x);
+        return namesOf(x).filter(
+          (n) => !Number.isFinite(values[n]) && !(isConstantName(n) && !(n in values)),
+        );
+      };
+      const missing = [...new Set(exprs.flatMap(missingIn))];
       for (const n of missing) {
         const slopeEnd = slopeEndOf(n);
         if (slopeEnd) return { why: 'not-finite', notFinite: [n], slopeEnd };
@@ -888,7 +912,7 @@ function readerOf(
       }
       if (missing.length) return { why: 'not-finite', notFinite: missing };
       for (const x of exprs) {
-        const operation = noNumberIn(x, res.values);
+        const operation = noNumberIn(x, valuesIn(x));
         if (operation) return { why: 'not-finite', operation };
       }
       return { why: 'not-finite' };
@@ -1192,7 +1216,7 @@ function requirementCause(
   check: SheetCheck | undefined,
   ofRegion: boolean,
   sized: boolean,
-  problemOf: (expr: string) => SyntaxProblem | undefined,
+  problemOf: (expr: string) => ExpressionProblem | undefined,
   reading: Reading,
 ): Cause {
   const l = Number.isFinite(r.lhsValue);
@@ -1219,7 +1243,7 @@ function requirementCause(
         ? undefined
         : expression.trim()
           ? problemOf(expression)
-          : { problem: 'empty' };
+          : { expression, problem: 'empty' };
     if (expression !== undefined && syntax)
       return {
         kind: 'cannot-evaluate',
@@ -1228,7 +1252,7 @@ function requirementCause(
           name: r.id,
           reason: r.detail ?? '',
           side: at,
-          syntax: { expression, ...syntax },
+          syntax,
         },
       };
   }
@@ -1262,7 +1286,7 @@ function requirementCause(
 function deviceCause(
   s: SizingReport | undefined,
   expression: string | undefined,
-  problemOf: (expr: string) => SyntaxProblem | undefined,
+  problemOf: (expr: string) => ExpressionProblem | undefined,
   reading: Reading,
   place: SheetPlace,
 ): Cause {
@@ -1329,7 +1353,7 @@ function deviceCause(
     return {
       kind: 'cannot-evaluate',
       data: syntax
-        ? { why: 'syntax', name: s.given, reason, given, syntax: { expression, ...syntax } }
+        ? { why: 'syntax', name: s.given, reason, given, syntax }
         : undeclared !== undefined
           ? { reason, given, ...reading.notDefined(undeclared) }
           : { name: s.given, reason, ...reading.evidence([expression]), given },
@@ -1358,15 +1382,15 @@ function setBy(
   return moved.length ? { nodes: moved } : {};
 }
 
-/** The kind of a param's item: a search where the engine finds the value or a statement holds it. */
-const paramKind = (p: SheetVar): 'search' | 'value' =>
-  engineSolved(p) || p.hold ? 'search' : 'value';
+/** The kind of a param's item: a search where one finds the value or a statement holds it. */
+export const paramKind = (p: SheetVar): 'search' | 'value' =>
+  solvedRelation(p) || p.hold ? 'search' : 'value';
 
 /** The item a finding's `location` names: a path of block names through the sheet, then an entry of
  *  the sheet it reaches — a param, an equation, a check, its device (`givens`) — or the sheet. */
 function locate(sheet: At | undefined, location: string | undefined): ItemRef {
   // Where an expression is named as the evaluation names it: `equation "x"`, `check "c" lhs`,
-  // `given vds`. A param is named so where its own relation gives it.
+  // `given vds`. A param is named so where its own relation or an expression gives it.
   const quoted = /^(?<at>(?:[^."]+\.)*)(?<kind>param|equation|check|block) "(?<name>[^"]+)"/.exec(
     location ?? '',
   )?.groups;
@@ -1374,9 +1398,11 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     const path = quoted.at.split('.').filter(Boolean);
     // What a parent sets for a block is about the block.
     if (quoted.kind === 'block') return { kind: 'sheet', path: [...path, quoted.name], name: '' };
-    const kind =
-      quoted.kind === 'check' ? 'requirement' : quoted.kind === 'param' ? 'search' : 'value';
-    return { kind, path, name: quoted.name };
+    if (quoted.kind !== 'param')
+      return { kind: quoted.kind === 'check' ? 'requirement' : 'value', path, name: quoted.name };
+    const at = sheet && sheetIn(sheet, path);
+    const p = at && placeOf(at).params.find((x) => x.name === quoted.name);
+    return { kind: p ? paramKind(p) : 'search', path, name: quoted.name };
   }
   const given = /^((?:[^."]+\.)*)given /.exec(location ?? '');
   if (given) return { kind: 'device', path: given[1].split('.').filter(Boolean), name: 'givens' };
@@ -1538,18 +1564,21 @@ function twiceStatements(
 function withSyntax(cause: Cause, ref: ItemRef, sheet: At | undefined): Cause {
   if (cause.kind !== 'cannot-evaluate' || cause.data.why !== 'syntax' || ref.path.length || !sheet)
     return cause;
-  const { checks, equations } = placeOf(sheet);
+  const { checks, equations, params } = placeOf(sheet);
   const sources =
     ref.kind === 'requirement'
       ? [
           ...checks.filter((c) => c.id === ref.name).flatMap((c) => [c.lhs, c.rhs]),
           ...leastHeadroomsOf(sheet).flatMap((h) => (h.id === ref.name ? [h.min] : [])),
         ]
-      : equations.filter((e) => e.name === ref.name).map((e) => e.expr);
+      : [
+          ...equations.filter((e) => e.name === ref.name).map((e) => e.expr),
+          ...(params as readonly LinedVar[]).flatMap((p) => (p.name === ref.name ? [p.expr] : [])),
+        ];
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
     const syntax = problemIn(sheet, expression);
-    if (syntax) return { ...cause, data: { ...cause.data, syntax: { expression, ...syntax } } };
+    if (syntax) return { ...cause, data: { ...cause.data, syntax } };
   }
   return cause;
 }
@@ -1686,6 +1715,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-ideal-current': 'never-an-error',
   'sheet-ideal-bias': 'never-an-error',
   'sheet-typed-read': 'never-an-error',
+  'sheet-kept-number': 'never-an-error',
   'sheet-noise-form': 'never-an-error',
   'sheet-passthrough': 'never-an-error',
   'sheet-imposed': 'never-an-error',
@@ -1766,7 +1796,11 @@ function nextCause(prior: Cause, found: Cause): Cause {
     found.kind === 'not-determined' &&
     found.data.why === 'netlist'
   ) {
-    const both = [...(prior.data.netlist ?? []), ...(found.data.netlist ?? [])];
+    const isSame = (a: NetlistAbout, b: NetlistAbout): boolean =>
+      JSON.stringify(a) === JSON.stringify(b);
+    const both = [...(prior.data.netlist ?? [])];
+    // The items of a sheet and those of its run can each bring the same finding.
+    for (const n of found.data.netlist ?? []) if (!both.some((m) => isSame(m, n))) both.push(n);
     // Where only one terminal names a node, that also says why its current has nowhere to go.
     const lone = both.flatMap((n) => (n.problem === 'one-terminal' ? (n.wires ?? []) : []));
     const netlist = both.filter((n) => n.problem !== 'one-way' || !lone.includes(n.wires![0]));
@@ -2051,6 +2085,18 @@ export function inWordsOfCause(w: QAWarning, from: SheetDoc | LinedSheet): QAWar
   return message === undefined ? w : { ...w, message };
 }
 
+/** The warnings of a run in the names of its sheet. A sheet file writes `M1.gm` for what the calculation
+ *  names `M1__gm`. */
+export function inSheetNames(sheet: LinedSheet, warnings: readonly QAWarning[]): QAWarning[] {
+  if (!sheet.fromFile) return [...warnings];
+  const parts = new Set<string>([TABLE_AFFIX]);
+  for (const { at, member } of treeOf(sheet).levels.values()) {
+    if (member) parts.add(member.name);
+    if (!isLine(at)) for (const { name } of at.unsupported ?? []) parts.add(name);
+  }
+  return warnings.map((w) => ({ ...w, message: withDotsAt(w.message, (name) => parts.has(name)) }));
+}
+
 /**
  * One evaluation with what resolving and validating its sheet found (`pre`), as both seams that
  * run a sheet report it (runSheet, and a condition run). Its warnings are the validation findings,
@@ -2085,7 +2131,7 @@ export function withValidation(
   const noWidth = widthsNotChecked(res);
   return {
     ...res,
-    warnings: [
+    warnings: inSheetNames(sheet, [
       ...waitingLines(items).map((l): QAWarning => ({
         rule: 'sheet-follow-on',
         severity: 'info',
@@ -2093,7 +2139,7 @@ export function withValidation(
         location: '',
       })),
       ...standingFindings(sheet, items, res.warnings, pre),
-    ],
+    ]),
     ...(nodes ? { nodes } : {}),
     ...(notChecked.length ? { unitsNotChecked: notChecked } : {}),
     ...(noWidth ? { widthsNotChecked: noWidth } : {}),
@@ -2101,16 +2147,22 @@ export function withValidation(
 }
 
 /** The checks with the reason each one that gives no number has none, in its item's words. A region
- *  check that the engine cannot test keeps its own reason, which names what it could not read. */
+ *  check that the engine cannot test keeps its own reason, which names what it could not read. The
+ *  checks are those of the block or the transistor at `path` in the list, or of its own sheet. */
 export const withReasons = (
   checks: readonly CheckResult[],
   items: readonly Item[],
+  path: readonly string[] = [],
 ): CheckResult[] =>
   checks.map((r) => {
     if (r.status !== 'na') return r;
-    const i = items.find((x) => x.kind === 'requirement' && !x.path.length && x.name === r.id);
+    const at = path.join(PATH_SEP);
+    const i = items.find(
+      (x) => x.kind === 'requirement' && x.path.join(PATH_SEP) === at && x.name === r.id,
+    );
     if (r.id === REGION_CHECK_ID && i?.status !== 'withheld') return r;
-    return i && i.status !== 'ok' ? { ...r, detail: rowReason(i, items) } : r;
+    // The row stands with the results of its block or transistor, so it doesn't name that again.
+    return i && i.status !== 'ok' ? { ...r, detail: rowReason({ ...i, path: [] }, items) } : r;
   });
 
 /** Whether a validation finding is about the sheet as a whole rather than about an entry a run
@@ -2317,7 +2369,13 @@ export function blockLists(
           ? { sizedVerdict: sizedVerdictOf(own, unreadIn(inside, own)) }
           : { verdict: verdictOf(own, unreadIn(inside, own)) };
     const below = blockLists(inside, items, b.blocks, held, at);
-    return { ...rest, items: own, ...verdict, ...(below ? { blocks: below } : {}) };
+    // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
+    // row of a transistor names the transistor, as its sheet does.
+    const checks =
+      inside && isLine(inside) && inNamesOfSheet(inside)
+        ? withReasons(b.checks, itemsWithin(items, path), [b.name])
+        : withReasons(b.checks, own);
+    return { ...rest, checks, items: own, ...verdict, ...(below ? { blocks: below } : {}) };
   });
 }
 

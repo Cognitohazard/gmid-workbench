@@ -6,6 +6,7 @@ import { Calculation, valuesAt, type Pass } from '../sheet/calculate';
 import { openCircuit } from '../sheet/circuit';
 import { cornerCheckDoc } from '../sheet/coverage';
 import { evaluateLines } from '../sheet/eval';
+import { readSheet } from '../sheet/file';
 import {
   BODY_FACTOR,
   REFS,
@@ -43,7 +44,7 @@ const linesIn = (doc: SheetDoc): LinedSheet => linesOf(resolvedSheet(doc, REFS).
 
 /** The calculation of a sheet at the values that its searches find. */
 function passOf(doc: LinedSheet, on: DeviceTable = table): Pass {
-  const imposed = solvedValuesIn(doc, evaluateLines(doc, on));
+  const imposed = solvedValuesIn(evaluateLines(doc, on));
   return new Calculation(openCircuit({ doc, table: on, resolveDevice: undefined }), {
     imposed,
   }).run({});
@@ -292,5 +293,11 @@ describe('a sheet without a small-signal circuit', () => {
   ];
   it.each(cases)('names the part when it %s', (_, doc, why) => {
     expect(circuitIn(doc)).toEqual(why);
+  });
+
+  it('says that a sheet file without nodes states no wiring', () => {
+    const M1 = { name: 'M1', type: 'n', L: 1e-6, id: 2e-5, gm_id: 12, vds: 0.8 };
+    const { lines } = readSheet({ formatVersion: 3, title: 'one', transistors: [M1] });
+    expect(circuitOfSheet(passOf(lines!))).toEqual({ kind: 'no-wiring' });
   });
 });

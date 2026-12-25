@@ -14,6 +14,8 @@ import {
   membersOf,
   transistorOf,
   type LinedSheet,
+  partWord,
+  type PartWord,
 } from './lines';
 
 export type ChannelType = 'n' | 'p';
@@ -31,6 +33,7 @@ export interface ChannelLookup {
 /** One block bound by its declared channel type: its path, the binding, and how it is named. */
 export interface PolarityBinding {
   readonly path: string;
+  readonly part: PartWord;
   readonly binding: string;
   readonly name: string;
   readonly polarity: ChannelType;
@@ -98,6 +101,7 @@ export function bindDeclaredPolarity(
           device = candidates[0];
           bound.push({
             path,
+            part: partWord(member),
             binding: device,
             name: lookup.nameOf?.(device) ?? device,
             polarity: declared,
@@ -130,6 +134,9 @@ export const processOf = (t: DeviceTable): string => {
 export const polarityBindingNote = (b: PolarityBinding): QAWarning => ({
   rule: 'sheet-polarity-bound',
   severity: 'info',
-  message: `block "${b.path}" names no device and declares polarity ${b.polarity}; it is sized on "${b.name}", the one ${b.polarity}-channel device loaded`,
+  message:
+    b.part === 'transistor'
+      ? `transistor "${b.path}" names no table; it is sized on "${b.name}", the one ${b.polarity}-channel table loaded`
+      : `block "${b.path}" names no device and declares polarity ${b.polarity}; it is sized on "${b.name}", the one ${b.polarity}-channel device loaded`,
   location: b.path,
 });

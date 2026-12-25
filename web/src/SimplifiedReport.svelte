@@ -9,19 +9,13 @@
     simplifiedText,
     type RelationField,
     type SheetBlockReport,
-    type LinedSheet,
-    type SheetDoc,
     solvedValuesIn,
     type SheetResult,
     type SimplifiedReport,
   } from '@gmid/mostab-core';
   import { declaredWords } from './labels';
 
-  let {
-    report,
-    result,
-    doc,
-  }: { report: SimplifiedReport; result: SheetResult; doc: SheetDoc | LinedSheet } = $props();
+  let { report, result }: { report: SimplifiedReport; result: SheetResult } = $props();
 
   const text = $derived(simplifiedText(report, { tables: true }));
 
@@ -48,7 +42,7 @@
   );
 
   /** Each solved param's value on the full circuit, keyed as the report keys its own. */
-  const design = $derived(solvedValuesIn(doc, result));
+  const design = $derived(solvedValuesIn(result));
 
   const values = $derived(
     Object.entries(report.values).map(([k, v]) => ({

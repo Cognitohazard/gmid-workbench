@@ -314,7 +314,7 @@ describe('a least headroom without a number', () => {
     ],
     [
       'M7.gm',
-      'The headroom asked of each transistor reads M7__gm, and the sheet does not define M7__gm.',
+      'The headroom asked of each transistor reads M7.gm, and the sheet has no transistor or block named M7.',
     ],
     [
       '0/0',

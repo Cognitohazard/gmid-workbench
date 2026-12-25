@@ -8,7 +8,7 @@ import type { FileSheet } from './form';
 import { pathOf, readSheet } from './read';
 
 /** A cascode stage with a load current. The voltage of its bias gate `vb` is one that the tool finds. */
-const stage = (over: object = {}): object => ({
+const stage = (over: object = {}) => ({
   formatVersion: 3,
   title: 'stage',
   ports: ['in', 'out', 'vdd'],
@@ -130,7 +130,17 @@ describe('a block that is placed twice', () => {
   });
 
   it.each([
-    ['a voltage', { imposed: {} }, 'a.imposed/vb'],
+    [
+      'a voltage',
+      {
+        imposed: {},
+        elements: [
+          ...stage().elements,
+          { name: 'C1', kind: 'C', between: ['vb', 'gnd'], value: 1e-12 },
+        ],
+      },
+      'a.imposed/vb',
+    ],
     [
       'a gm/ID',
       {

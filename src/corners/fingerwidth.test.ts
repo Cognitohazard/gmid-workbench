@@ -195,7 +195,7 @@ describe('a design with transistors of two finger widths', () => {
     expect(aggregateConditionRuns(runs).verdict?.verdict).toBe('undetermined');
     expect(said(runs.find((r) => r.key.corner === 'ss')!)).toEqual([
       'The device nch · 4 µm finger has no table at ss · −40 °C, so the engine did not run this condition.',
-      'Blocks M1 and M2 are sized on nch · 4 µm finger.',
+      'Transistors M1 and M2 are sized on nch · 4 µm finger.',
       'Load a table of nch · 4 µm finger at ss · −40 °C.',
     ]);
   });

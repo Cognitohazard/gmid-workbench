@@ -151,7 +151,9 @@ export function statementsOf(
           terminal: { device: name, path: at.path, pair, axis },
         });
       };
-      state(n.g, 'gs', 'vgs', m);
+      // Its line can state that voltage by either name.
+      const isByDrain = isOpen && line.diode && !line.states.vgs && !!line.states.vds;
+      state(n.g, 'gs', isByDrain ? 'vds' : 'vgs', m);
       state(n.d, 'ds', drain, m);
       state(n.b, 'bs', 'vsb', k);
     });

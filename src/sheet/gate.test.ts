@@ -246,7 +246,7 @@ describe('the structure gate', () => {
         data: {
           why: 'unresolved',
           names: ['V'],
-          structure: [{ names: ['nope'] }, { why: 'pick', names: ['V'] }],
+          structure: [{ why: 'unresolved', names: ['nope'], relations: ['V'] }],
         },
       },
     });

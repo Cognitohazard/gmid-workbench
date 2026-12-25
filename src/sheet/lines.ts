@@ -21,7 +21,6 @@ import {
   META_PUBLISHED,
   PATH_SEP,
   constrained,
-  engineSolved,
   givenIsExpression,
   holds,
   isConstantName,
@@ -193,6 +192,16 @@ export interface SizedFrom {
     readonly gate: NamePlace;
   }[];
   readonly typedReads: readonly TypedRead[];
+  readonly kept: readonly KeptNumber[];
+}
+
+/** A stated size, current or component that keeps its number of the design point, although it follows from
+ *  values that move over their operating range. */
+export interface KeptNumber extends NamePlace {
+  readonly value: number;
+  readonly unit: string;
+  /** Those values, with their numbers at the design point. */
+  readonly by: readonly { readonly name: string; readonly value: number }[];
 }
 
 /** Something that a sheet file states and that its lines don't hold, or not as the file states it, with a
@@ -201,6 +210,8 @@ export interface LeftOut {
   /** The name of the entry. */
   readonly location: string;
   readonly message: string;
+  /** Set for a value or an equation whose name is not allowed. An expression can still mean it. */
+  readonly isValue?: true;
 }
 
 /** A sheet with each of its transistors as a line. */
@@ -523,6 +534,11 @@ export function leastHeadroomsIn(
 export const inNamesOfSheet = (line: TransistorLine): boolean =>
   line.name !== '' && line.block === undefined;
 
+/** What a message calls a part of a sheet that has a sheet or a line of its own. */
+export type PartWord = 'transistor' | 'block';
+export const partWord = (part: Member): PartWord =>
+  isLine(part) && inNamesOfSheet(part) ? 'transistor' : 'block';
+
 /** Whether the circuit gives what the line of a transistor leaves out. */
 export const isOpenLine = (line: TransistorLine): boolean =>
   inNamesOfSheet(line) && BINDABLE.filter((k) => line.states[k] !== undefined).length < 2;
@@ -539,7 +555,7 @@ export function passedTo(member: Member, name: string): string | undefined {
   if (!at || !member.params || !Object.hasOwn(member.params, name)) return undefined;
   const src: unknown = member.params[name];
   const p = placeOf(at).params.find((q) => q.name === name);
-  return typeof src === 'string' && p && !engineSolved(p) ? src : undefined;
+  return typeof src === 'string' && p && !solvedRelation(p) ? src : undefined;
 }
 
 /** A statement that a value is searched for: the two sides are equal at the value of the param `open`. */

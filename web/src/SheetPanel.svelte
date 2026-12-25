@@ -5387,7 +5387,7 @@
     <!-- The simplified circuit, solved beside the design and reported apart from it: a step
             toward the design, not the design, so its own panel follows all of the design's detail. -->
     {#if res.simplified}
-      <SimplifiedReport report={res.simplified} result={res} doc={cfg} />
+      <SimplifiedReport report={res.simplified} result={res} />
     {/if}
   {/if}
 {/snippet}
