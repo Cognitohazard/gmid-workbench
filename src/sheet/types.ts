@@ -23,7 +23,7 @@ import type {
 } from './states';
 import type { Blocker, StructureFinding } from './gate';
 import type { ErrorSource } from './tableshift';
-import type { Place } from './lines';
+import type { LinedVar, Place } from './lines';
 import {
   compileExpr,
   metaScalars,
@@ -906,12 +906,12 @@ export function engineSolved(p: SheetVar & { readonly open?: string }): boolean 
 export const finds = (p: SheetVar): p is SheetVar & { prefer: 'min' | 'max' } =>
   p.prefer === 'min' || p.prefer === 'max';
 
-/** Whether a sheet file states nothing yet for the value of a param. */
-const isEmpty = (p: SheetVar & { readonly open?: string }): boolean => p.open === 'empty';
+/** Whether a sheet file has an expression or nothing yet in place of the number of a value. */
+const hasNoNumber = (p: LinedVar): boolean => p.expr !== undefined || p.open === 'empty';
 
 /** `doc` with each param that `values` names typed at its value: whoever sets a choice that is given
  *  to the search decides it in the search's place, as a sweep's sample or a parent's override does.
- *  So it leaves the order of the searches too. */
+ *  So it leaves the order of the searches too. The value also stands in place of an expression. */
 function typedAt<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   doc: D,
   values: Readonly<Record<string, number>>,
@@ -920,8 +920,8 @@ function typedAt<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   const params = doc.params.map((p) => {
     if (!typed(p.name)) return p;
     const value = values[p.name];
-    if (isEmpty(p)) {
-      const { open: _open, ...rest } = p as SheetVar & { readonly open?: string };
+    if (hasNoNumber(p)) {
+      const { open: _open, expr: _expr, ...rest } = p as LinedVar;
       return { ...rest, value };
     }
     if (p.prefer === undefined) return { ...p, value };
@@ -1115,7 +1115,7 @@ export function withParams<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
 ): D {
   const out = typedAt(doc, o);
   const opened = doc.params.filter(
-    (p) => Object.prototype.hasOwnProperty.call(o, p.name) && isEmpty(p),
+    (p) => Object.prototype.hasOwnProperty.call(o, p.name) && hasNoNumber(p),
   );
   // Where only typed values differ, the structural analysis of `doc` is the new document's too.
   sameStructure(out, opened.length ? typedFirst(doc, opened.map((p) => p.name).join(), out) : doc);
