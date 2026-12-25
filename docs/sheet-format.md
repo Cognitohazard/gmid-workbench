@@ -2937,8 +2937,9 @@ expression of numbers, constants and typed parameters of the declaring sheet, in
 convention of the givens' own `vds`. One typed number reads every covered device at that signed
 value, so on a tree that mixes n- and p-channel devices on signed tables, declare the typed form on
 each block entry rather than once at the top; validation warns where one typed declaration covers
-both channel types. A diode-connected transistor is the same on both
-circuits.
+both channel types. In a sheet file, the number is the size of the V_DS, and each transistor gets the sign of
+its type. So one number holds for a whole sheet. An object without `vds` is there the same as the name alone.
+A diode-connected transistor is the same on both circuits.
 Declared on a sheet, it covers that sheet and every block below it; declared on a block entry, it
 covers that block and the blocks below it. The declaration nearest a device is the one it is read
 under.
@@ -2952,7 +2953,15 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    last search; one that no longer holds means the order missed a dependency, and the simplified
    values are not used (`order-failed`). Where the declarations leave parameters that read each
    other, nothing is searched (`not-separated`), and the report names the simplification that,
-   declared on the sheet, would separate them;
+   declared on the sheet, would separate them.
+
+   In a sheet file, the wiring says what is searched for, and the simplified circuit has searches of its own. No
+   current of it depends on a V_DS. So a voltage that the full circuit searches for can follow without a
+   search, such as the output voltage of a stage with a resistive load. Or no current depends on it, such as the
+   output voltage of an amplifier without feedback. Such a voltage has no value on the simplified circuit, and
+   the report names it under `undetermined`. Each such voltage also leaves one balance of currents that no search
+   meets. If the values found do not meet it within `kclTolRel`, the outcome is `not-found`, and
+   `unmet` names the balance;
 2. it solves the full circuit with the same searches and the same fixed number of repetitions as
    with nothing declared. This is the result. Where the simplified circuit found every solved
    parameter, a group of the sheet's own parameters that read each other is searched one member at
@@ -2967,9 +2976,10 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    declared. On the library sheets without their netlists, on both test devices, the result was the same either way to
    within 4 parts in 10 million, in the same number of repetitions. The report says which start
    each parameter had;
-3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit
+3. where every solved parameter was found on the simplified circuit, and none is `undetermined`, it evaluates the full circuit
    once more with each of them held at those values, and reads each relation of the sheet there:
-   what the simplification costs.
+   what the simplification costs. For a sheet file, the report says it in the terms of the circuit, for example
+   "1.04 times as much current enters node src as leaves it".
 
 Steps 1 and 3, and the start of step 2, are reported beside the result, as `simplified` on the sheet result (see
 `SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and

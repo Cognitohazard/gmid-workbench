@@ -127,14 +127,15 @@ export function axisPoly(
 
 /** What the line of a transistor types for one of its quantities, as its table states it. A sheet file
  *  gives the gate and drain voltages of a p-channel transistor by their size, with either sign, because
- *  the transistor never conducts backwards. */
+ *  the transistor never conducts backwards. The V_DS that a simplification types is a size for a transistor
+ *  of either type, so one number holds for a whole sheet. */
 export function typedOf(
   line: TransistorLine,
   key: string,
   axis: 1 | -1 | undefined,
 ): string | undefined {
   const { written, at } = line.states[key] ?? {};
-  const isSize = line.polarity === 'p' && (key === 'vgs' || key === 'vds') && at === undefined;
+  const isSize = (key === 'vgs' || key === 'vds') && (line.polarity === 'p' || at !== undefined);
   if (!isSize || !axis || !written?.trim() || !inNamesOfSheet(line)) return written;
   return `${axis < 0 ? '-' : ''}abs(${written})`;
 }

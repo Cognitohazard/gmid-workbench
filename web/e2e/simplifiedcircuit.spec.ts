@@ -1,0 +1,187 @@
+import { test, expect } from '@playwright/test';
+import { whole } from './circuit';
+import { open } from './helpers';
+
+// Drain effects ignored in a sheet that has its circuit: where the setting covers the circuit, the V_DS that
+// it holds, and the values of the simplified circuit beside those of the design.
+
+/** The section, with its controls. */
+const openCircuit = async (page: Parameters<typeof open>[0], sheet = whole()) => {
+  const opened = await open(page, sheet);
+  await expect(opened.line).toContainText('Feasible at tt');
+  const section = opened.design.getByRole('region', { name: 'Simplified circuit' });
+  return {
+    ...opened,
+    section,
+    covers: section.getByLabel('Where drain effects are ignored'),
+    held: section.locator('[data-held]'),
+    value: (name: string) => section.locator(`[data-value="${name}"] td`),
+  };
+};
+
+const IGNORED = 'no-channel-length-modulation';
+/** The OTA with drain effects ignored in one transistor. */
+const ignoredIn = (name: string) => {
+  const sheet = whole();
+  const transistors = sheet.transistors.map((t) =>
+    t.name === name ? { ...t, simplifications: [IGNORED] } : t,
+  );
+  return { ...sheet, transistors };
+};
+const inM5 = () => ignoredIn('M5');
+
+test('the setting is one link until it is used, and Undo takes it back', async ({ page }) => {
+  const { section, covers, held, design } = await openCircuit(page);
+  await expect(section).toHaveText('+ ignore drain effects');
+  await section.getByRole('button', { name: '+ ignore drain effects' }).click();
+  await expect(covers.locator('option:checked')).toHaveText('the whole sheet');
+  await expect(held.locator('option:checked')).toHaveText('V_GS');
+  await expect(covers).toBeFocused();
+  // M3 and M6 are diode-connected, so the setting changes nothing there.
+  await expect(covers.locator('optgroup[label="transistor"] option')).toHaveText([
+    ...['M1', 'M2', 'M4', 'M5'],
+  ]);
+
+  await design.getByRole('button', { name: 'Undo' }).click();
+  await expect(section).toHaveText('+ ignore drain effects');
+});
+
+test('the values of the simplified circuit stand beside those of the design', async ({ page }) => {
+  const { section, value, line, panel } = await openCircuit(page, inM5());
+  await expect(value('V(tail)')).toHaveText(['444.1 mV', '444.1 mV']);
+  await expect(value('V(out)')).toHaveText(['1.132 V', '1.132 V']);
+  await expect(value('V(out)').first().locator('span')).toHaveCSS('font-style', 'italic');
+  await expect(panel.locator('[data-simplified]')).toHaveCount(0);
+
+  const how = section.locator('[data-how-found]');
+  await expect(how.locator('p').first()).toBeHidden();
+  await how.getByText('how it was found').click();
+  await expect(how).toContainText('the tool searched V(tail) and V(out) in turn');
+  await expect(how).toContainText('The full circuit meets its equations at these values too.');
+  await expect(section).not.toContainText('engine');
+
+  // A second place has a row of its own, and changes the current that M2 takes.
+  await section.getByRole('button', { name: '+ another' }).click();
+  await expect(section.getByLabel('Where drain effects are ignored')).toHaveCount(2);
+  await expect(value('V(out)')).toHaveText(['1.116 V', '1.132 V']);
+  await expect(line).toContainText('Feasible at tt');
+});
+
+test('a voltage that no current depends on is not determined', async ({ page }) => {
+  const { section, value, line } = await openCircuit(page, {
+    ...whole(),
+    simplifications: [IGNORED],
+  });
+  await expect(value('V(tail)')).toHaveText(['444.1 mV', '444.1 mV']);
+  await expect(value('V(out)')).toHaveText(['not determined', '1.132 V']);
+  await expect(section.locator('[data-why]')).toHaveText(
+    'With drain effects ignored, no current depends on V(out).',
+  );
+  await expect(line).toContainText('Feasible at tt');
+  await section.screenshot({ path: 'e2e/__screens__/simplified-not-determined.png' });
+});
+
+test('where the currents cannot balance, the reason stands in place of the table', async ({
+  page,
+}) => {
+  const sheet = whole();
+  const { section } = await openCircuit(page, {
+    ...sheet,
+    imposed: { ...sheet.imposed, vinn: 'V_vinp - 0.01' },
+    simplifications: [IGNORED],
+  });
+  await expect(section.locator('[data-not-found]')).toContainText(
+    "With drain effects ignored, the currents at out can't balance.",
+  );
+  await expect(section.locator('table')).toHaveCount(0);
+});
+
+test('a block has its voltages beside those of the design', async ({ page }) => {
+  const { formatVersion, elements, ...inner } = whole();
+  const ports = ['vdd', 'vinp', 'vinn'];
+  // The parts of a test bench don't belong to a block, so its bias current is one of its own parts.
+  const own = elements.map(({ testbench: _, ...part }) => part);
+  const { section, value } = await openCircuit(page, {
+    ...{ formatVersion, title: 'OTA in a block', params: [], transistors: [], checks: [] },
+    imposed: { vdd: 1.8, vinp: 1.1, vinn: 1.1 },
+    blocks: [
+      {
+        ...{ name: 'amp', ref: 'ota', simplifications: [IGNORED] },
+        ports: Object.fromEntries(ports.map((name) => [name, name])),
+      },
+    ],
+    sheets: [{ name: 'ota', sheet: { formatVersion, ...inner, ports, elements: own } }],
+  } as never);
+  await expect(section.locator('[data-value="amp.V(tail)"] th')).toHaveText('V(tail) in amp');
+  await expect(value('amp.V(tail)')).toHaveText(['444.1 mV', '444.1 mV']);
+  await expect(value('amp.V(out)')).toHaveText(['not determined', '1.132 V']);
+});
+
+test('a V_DS typed for a p-channel transistor is a size', async ({ page }) => {
+  const { section, value, held, field, type } = await openCircuit(page, ignoredIn('M4'));
+  await expect(value('V(out)')).toHaveText(['1.132 V', '1.132 V']);
+  await held.selectOption({ label: 'a value' });
+  await expect(field('VDS held in M4')).toHaveValue('668 m');
+  await type('VDS held in M4', '0.6 V');
+  await expect(value('V(out)')).toHaveText(['1.063 V', '1.132 V']);
+  await type('VDS held in M4', '2 V');
+  await expect(section.locator('[data-not-found]')).toContainText(
+    'The table holds drain-source voltages from 0.3 V to 1.2 V.',
+  );
+});
+
+test('one typed V_DS holds for both types of transistor', async ({ page }) => {
+  const { section, value, held, type } = await openCircuit(page, {
+    ...whole(),
+    simplifications: [IGNORED],
+  });
+  await held.selectOption({ label: 'a value' });
+  // M3 stays at its V_GS, so M4 takes the same current only at that V_DS.
+  await expect(section.locator('[data-not-found]')).toContainText(
+    "With drain effects ignored, the currents at out can't balance.",
+  );
+  await type('VDS held in the whole sheet', '668.1 mV');
+  await expect(value('V(tail)')).toHaveText(['444.1 mV', '444.1 mV']);
+  await section.page().locator('.sheet').first().screenshot({
+    path: 'e2e/__screens__/simplified-typed.png',
+  });
+});
+
+test('a typed V_DS starts at that of the design', async ({ page }) => {
+  const { section, covers, held, field, type, line } = await openCircuit(page, inM5());
+  await held.selectOption({ label: 'a value' });
+  const typed = field('VDS held in M5');
+  await expect(typed).toHaveValue('444 m');
+  await expect(typed).toBeFocused();
+  await type('VDS held in M5', '-0.3 V');
+  await expect(typed).toHaveValue('300 m');
+
+  await type('VDS held in M5', 'V(tail)');
+  await expect(line).toContainText('1 to correct: VDS held in M5');
+  await expect(section.getByRole('alert')).toHaveText(
+    'The tool calculates V(tail), so only a typed value can stand here.',
+  );
+  // An empty field goes back to V_GS, and the cursor stays in the row.
+  await typed.fill('');
+  await typed.press('Enter');
+  await expect(typed).toHaveCount(0);
+  await expect(held.locator('option:checked')).toHaveText('V_GS');
+  await expect(held).toBeFocused();
+  await expect(line).toContainText('Feasible at tt');
+
+  await section.getByRole('button', { name: /^remove/ }).click();
+  await expect(covers).toHaveCount(0);
+  await expect(section.getByRole('button', { name: '+ ignore drain effects' })).toBeFocused();
+});
+
+test('at the width of a phone the section stays inside the page', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  const { section, held } = await openCircuit(page, inM5());
+  await held.selectOption({ label: 'a value' });
+  await section.getByText('how it was found').click();
+  const [inside, wide] = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    window.innerWidth,
+  ]);
+  expect(inside).toBeLessThanOrEqual(wide);
+});

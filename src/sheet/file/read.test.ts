@@ -142,6 +142,15 @@ describe('the lines of a file', () => {
     expect(transistors.map((t) => t.diode)).toEqual([true, undefined]);
   });
 
+  it('holds V_DS at V_GS where a simplification types no drain voltage', () => {
+    const name = 'no-channel-length-modulation';
+    const { lines } = readSheet({
+      ...example('five-transistor-ota'),
+      simplifications: [{ name }, { name, vds: 0.6 }],
+    });
+    expect(lines!.simplifications).toEqual([name, { name, vds: '0.6' }]);
+  });
+
   it('takes an end that an operating range leaves out from the value', () => {
     const { operatingAxes } = linesOfSheet(
       small({ params: [{ name: 'VDD', owner: 'spec', value: 1.8, operatingRange: { max: 2 } }] }),

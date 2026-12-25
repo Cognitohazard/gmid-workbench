@@ -275,10 +275,15 @@ export function withFieldNames(file: FileSheet, names: readonly (string | undefi
 export const withNumber = (param: FileParam, { value, units }: TypedValue): FileParam =>
   stated(Object.entries({ ...param, ...units, value })) as unknown as FileParam;
 
+/** Whether `path` leads to the drain voltage that a simplification types. */
+export const isDrainHeld = (path: EntryPath): boolean =>
+  path[path.length - 3] === 'simplifications' && path[path.length - 1] === 'vds';
+
 /** The unit of a number that has no name of its own, or undefined for a key that holds no number. */
 export function unitsOfNumber(file: FileSheet, path: EntryPath): UnitOf | undefined {
   const key = path[path.length - 1];
   if (path[path.length - 2] === 'headroom' && key === 'min') return { unit: 'V' };
+  if (isDrainHeld(path)) return { unit: 'V' };
   if (path[0] === 'checks' && key === 'tolPct') return {};
   const isEnd = path.length === 4 && ['range', 'operatingRange'].includes(String(path[2]));
   if (path[0] !== 'params' || !(isEnd || path[2] === 'value')) return undefined;

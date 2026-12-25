@@ -1008,7 +1008,7 @@ function relationAt(pass: Pass, u: Unknown): number | undefined {
 }
 
 /** Each side of an unknown's relation in a calculation, where it gives a finite number. */
-export function relationSides(pass: Pass, u: Unknown): { lhs?: number; rhs?: number } {
+export function relationSides(pass: Pass, u: Pick<Unknown, 'id'>): { lhs?: number; rhs?: number } {
   const sides = pass.of.order.sides.get(u.id);
   const read = (side: Reading | undefined): number | undefined => {
     const v = side && valueOf(side, pass);

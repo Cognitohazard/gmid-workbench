@@ -10,6 +10,7 @@
     sheetFile,
     type DeviceLookup,
     type Limit,
+    type SimplifiedReport,
     type WorksOver as FoundRange,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
@@ -43,6 +44,7 @@
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
+  import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
   import type { LimitWords } from './LimitName.svelte';
@@ -66,6 +68,7 @@
     tools,
     tableError,
     values = NO_VALUES,
+    simplified = {},
     effects,
     reach,
     searched,
@@ -93,6 +96,8 @@
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
     values?: FileValues;
+    /** What the calculation gives for the simplified circuit, or why it gives nothing. */
+    simplified?: { readonly report?: SimplifiedReport; readonly noReport?: string };
     effects: Effects;
     /** How far each value from outside the circuit can go. */
     reach?: {
@@ -757,6 +762,18 @@
       />
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
+    <div class="simplified">
+      <SimplifiedCircuit
+        counted={host.counted!}
+        rows={rows.simplified}
+        {values}
+        {...simplified}
+        {field}
+        {below}
+        onChange={make}
+        onFocusField={(id) => void focusField(id)}
+      />
+    </div>
   </div>
 
   <div class="right" class:canvas={isOnCanvas} class:voltages={isInVoltages} data-parts>
@@ -1028,6 +1045,11 @@
   }
   .after {
     order: 2;
+    margin-bottom: var(--s-4);
+  }
+  .simplified {
+    order: 3;
+    min-width: 0;
   }
   @container (min-width: 64rem) {
     .design {

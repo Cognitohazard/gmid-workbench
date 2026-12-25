@@ -37,6 +37,7 @@ import {
   splitProvide,
   type CheckOp,
   type SimplificationName,
+  type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
   type TreeSizings,
@@ -533,10 +534,12 @@ export const nameText = (n: string): Line => {
   return t`${nm(last)} of block ${nm(where)}`;
 };
 
+const isOwnDevice = (device: string): boolean => device === '' || device === 'givens';
+
 /** A device as a reader reads it, by the path a record names it with: the sheet's own, or the
  *  part a block is. */
 const partName = (device: string): Line =>
-  device === '' || device === 'givens'
+  isOwnDevice(device)
     ? t`the device of this sheet`
     : t`transistor ${nm(device, { kind: 'device', path: device.split('.'), name: 'givens' })}`;
 
@@ -905,13 +908,21 @@ const currentsOf = ({ parts }: CurrentLaw): Line =>
 const factorText = (ratio: number): string => (ratio >= 1000 ? 'over 1000' : quantityText(ratio));
 const percentText = (ratio: number): string => `${quantityText((ratio - 1) * 100, undefined, 2)} %`;
 
-/** What a law needs at one value of the unknown and what the circuit gives there, as a clause. */
-function offText(law: Law, lhs: number, rhs: number): Line {
+/** What a law needs at one value of the unknown and what the circuit gives there, as a clause. Where no
+ *  other words name the law, `isAlone` names its transistors or its two sides. */
+function offText(law: Law, lhs: number, rhs: number, isAlone = false): Line {
   if (law.kind === 'line') {
     const [left, right] = lineSides(law);
     const [a, b] = [lhs, rhs].map((x) => quantityText(x, law.unit));
     if (law.isRatio) return t`${left} is ${quantityText(lhs / rhs)} times ${right}`;
-    if (a === b) return t`the two sides differ by ${quantityText(Math.abs(lhs - rhs), law.unit)}`;
+    if (a === b) {
+      const ratio = lhs / rhs;
+      const by =
+        (law.unit ?? '1') === '1' && ratio > 0
+          ? percentText(Math.max(ratio, 1 / ratio))
+          : quantityText(Math.abs(lhs - rhs), law.unit);
+      return t`${isAlone ? t`${left} and ${right}` : t`the two sides`} differ by ${by}`;
+    }
     if (Number.isFinite(Number(law.right))) return t`${left} is ${a}`;
     return Number.isFinite(Number(law.left))
       ? t`${right} is ${b}`
@@ -930,9 +941,11 @@ function offText(law: Law, lhs: number, rhs: number): Line {
   const what =
     node !== undefined
       ? t`the currents at node ${nm(node)}`
-      : parts.length > 1
-        ? t`the currents`
-        : t`its current`;
+      : isAlone
+        ? currentsOf(law)
+        : parts.length > 1
+          ? t`the currents`
+          : t`its current`;
   const are = parts.length > 1 ? 'are' : 'is';
   if (rhs === 0) return t`${what} ${are} ${quantityText(Math.abs(lhs), 'A')} from balance`;
   const ratio = lhs / rhs;
@@ -4589,11 +4602,14 @@ export const SIMPLIFICATION_LABEL = {
   name: 'Drain effects ignored',
   held: 'V_DS held at',
   gate: 'V_GS',
-  typed: 'a typed value',
+  typed: 'a value',
 } as const;
 
+/** How a sentence says that it is about the simplified circuit. */
+const WITH_IGNORED = `With ${SIMPLIFICATION_LABEL.name.toLowerCase()}`;
+
 /** A declaration by its label: "Drain effects ignored (V_DS held at V_GS)", or for the typed form
- *  the drain voltage it holds ("… (V_DS held at 0.9 V)"), "a typed value" where none is known yet.
+ *  the drain voltage it holds ("… (V_DS held at 0.9 V)"), "a value" where none is known yet.
  *  `lower` starts it lower case, for use inside a sentence. */
 export function simplificationLabel(vds: 'own-gate' | number | 'typed', lower = false): string {
   const L = SIMPLIFICATION_LABEL;
@@ -4602,7 +4618,7 @@ export function simplificationLabel(vds: 'own-gate' | number | 'typed', lower = 
 }
 
 /** What a declaration holds the drain at, as its label's detail ends: V_GS, a typed voltage in
- *  volts as it is typed ("0.9 V"), or "a typed value" where none is known yet. */
+ *  volts as it is typed ("0.9 V"), or "a value" where none is known yet. */
 const heldAt = (vds: 'own-gate' | number | 'typed'): string =>
   vds === 'own-gate'
     ? SIMPLIFICATION_LABEL.gate
@@ -4628,14 +4644,19 @@ const underText = (declared: readonly SimplificationRead[]): string => {
 
 /** Where a declaration reads the devices it covers, as a sentence. */
 const readAtText = (d: SimplificationRead, nearer: boolean): Line => {
-  const where = d.at.length
-    ? t` in block ${blockSegment(d.at)} and below`
-    : nearer
-      ? t` that no nearer declaration covers`
-      : t``;
-  return d.vds === 'own-gate'
-    ? t`On the simplified circuit, each transistor${where} has its drain at its own gate voltage.`
-    : t`On the simplified circuit, each transistor${where} has its drain at ${quantityText(d.vds, 'V')}.`;
+  const covered = d.isTransistor
+    ? [nm(d.at.join(PATH_SEP))]
+    : d.at.length
+      ? t`each transistor in block ${blockSegment(d.at)} and below`
+      : nearer
+        ? t`each transistor that no nearer declaration covers`
+        : t`each transistor`;
+  // A p-channel transistor has its drain below its source, so the distance has no sign.
+  const drain =
+    d.vds === 'own-gate'
+      ? 'at its own gate voltage'
+      : `${quantityText(Math.abs(d.vds), 'V')} from its source`;
+  return t`On the simplified circuit, ${covered} has its drain ${drain}.`;
 };
 
 /** A relation's field as a sentence names it. */
@@ -4650,6 +4671,18 @@ const readsDrainOutside = (x: unknown): boolean =>
       Object.values(x).some(readsDrainOutside)
     : false;
 
+/** A cause that gives the size alone of each V_DS that a table does not hold. A field that types V_DS shows
+ *  no sign, so its message has none either. */
+const withDrainSizes = <T>(x: T): T => {
+  if (Array.isArray(x)) return x.map(withDrainSizes) as T;
+  if (typeof x !== 'object' || x === null) return x;
+  const all = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, withDrainSizes(v)])) as T;
+  const { quantity, asked, held } = all as Partial<OutsideTable>;
+  return quantity === 'vds' && asked !== undefined && held && held[1] <= 0
+    ? { ...all, asked: -asked, held: [-held[1], -held[0]] }
+    : all;
+};
+
 /** A solved param by the path EvaluateOptions.imposed names it with. */
 const imposedName = (key: string): Line => {
   const parts = key.split('.');
@@ -4657,17 +4690,33 @@ const imposedName = (key: string): Line => {
   return inBlock(name, parts, { kind: 'search', path: parts, name });
 };
 
+/** Whether the full circuit misses a law by so little that a larger miss beside it says all that matters: by
+ *  less than 1 mV for a voltage, and by less than 0.1 % for anything else. */
+function isSmallMiss({ relation: { law }, lhs, rhs }: SimplificationCost): boolean {
+  if (!law) return false;
+  const isVoltage = law.kind === 'gate' || law.kind === 'drop';
+  return Math.abs(lhs - rhs) < 1e-3 * (isVoltage ? 1 : Math.max(Math.abs(lhs), Math.abs(rhs)));
+}
+
+/** Why the simplified circuit has no value for a voltage (SimplifiedReport.undetermined). */
+export const undeterminedText = (name: string): Line =>
+  t`${WITH_IGNORED}, no current depends on ${imposedName(name)}.`;
+
 /**
  * Every statement about a sheet's simplified circuit (SimplifiedReport). Each says which circuit it
  * is about. Where every solved param was found there: their values, how each declaration reads its
  * devices, that the values are not the design, and each relation of the top sheet that the full
  * circuit holds outside its tolerance at those values. Otherwise: each search or device that failed
  * there, with its own text and its fix. The verdict never reads any of this. With `tables`, the
- * values found and each relation's miss are left to a view that shows them as tables.
+ * values found and each relation's miss are left to a view that shows them as tables. With `rows`,
+ * the view has a row for each declaration and for each value, found or not, so no sentence repeats them.
  */
-export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } = {}): FindingText {
+export function simplifiedText(
+  r: SimplifiedReport,
+  opts: { tables?: boolean; rows?: boolean } = {},
+): FindingText {
   // The report opens by naming each declaration it reads under, by its label.
-  const lines: Line[] = r.declared.length ? [t`${underText(r.declared)}.`] : [];
+  const lines: Line[] = r.declared.length && !opts.rows ? [t`${underText(r.declared)}.`] : [];
   const close = t`The full circuit is solved apart from this.`;
   // Where the full circuit's own searches started: from the values found here, or, where this
   // circuit found none to start from, from the middle of each range.
@@ -4698,11 +4747,14 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
           ];
   // A device the full circuit cannot size at the simplified values sends every member to the
   // middle; the wires that refused some of them are then not why.
-  for (const u of st?.unsized ?? [])
+  const unsized = (st?.unsized ?? []).map(({ device }) =>
+    isOwnDevice(device) ? partName(device) : [nm(device)],
+  );
+  if (unsized.length)
     fromMiddle.push(
-      t`The simplified values were not used, since the full circuit cannot size ${partName(u.device)} at them.`,
+      t`The full circuit cannot size ${andLines(unsized)} at these values, so its search did not start from them.`,
     );
-  if (!st?.unsized?.length)
+  else
     for (const f of (st?.refused ?? []).filter((f) => st?.grouped.includes(f.name)))
       fromMiddle.push(
         t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} node ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
@@ -4737,8 +4789,8 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
-    // A view that shows the values and the cost as tables (`tables`) leaves their sentences out.
-    const values = Object.entries(opts.tables ? {} : r.values).map(
+    // A view that shows the values itself leaves their sentences out.
+    const values = Object.entries(opts.tables || opts.rows ? {} : r.values).map(
       ([k, v]) => t`${imposedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     // Three values to a line, so a sheet that solves many reads one sentence at a time.
@@ -4748,7 +4800,8 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
           ? t`The simplified circuit has ${andLines(values.slice(k, k + 3))}.`
           : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
       );
-    lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
+    if (!opts.rows) lines.push(...(r.undetermined ?? []).map(undeterminedText));
+    if (!opts.rows) lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
     lines.push(t`A diode-connected transistor is the same on both circuits.`);
     lines.push(t`These values are not the design, which is solved on the full circuit.`);
     lines.push(...fromMiddle);
@@ -4761,9 +4814,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     // A device the full circuit cannot size at these values leaves the relations that read it
     // without a cost, so nothing is said to hold.
     for (const u of r.unread ?? []) {
-      lines.push(
-        t`At these values the full circuit cannot size ${partName(u.device)}, and no relation that reads it has a cost.`,
-      );
+      lines.push(t`At these values the full circuit cannot size ${partName(u.device)}.`);
       if (u.outside) lines.push(...outsideTableText(u.outside));
     }
     if (
@@ -4771,24 +4822,29 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
       cost.length &&
       cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance)
     )
+      lines.push(t`The full circuit meets its equations at these values too.`);
+    const missed = opts.tables ? [] : cost.filter((c) => Math.abs(c.lhs - c.rhs) > c.tolerance);
+    if (missed.some((c) => c.relation.law))
+      lines.push(t`The full circuit does not meet its equations at these values.`);
+    const large = missed.filter((c) => !isSmallMiss(c));
+    for (const { name, field, relation, lhs, rhs, unit } of large.length ? large : missed)
       lines.push(
-        t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
+        relation.law
+          ? t`${offText(relation.law, lhs, rhs, true)}.`
+          : t`At these values on the full circuit, ${relationOf(field)} of ${nm(name)} on this sheet is off by ${quantityText(lhs - rhs, unit)}.`,
       );
-    for (const c of opts.tables ? [] : cost) {
-      const off = c.lhs - c.rhs;
-      if (!(Math.abs(off) > c.tolerance)) continue;
-      lines.push(
-        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name)} on this sheet is off by ${quantityText(off, c.unit)}.`,
-      );
-    }
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   const ownGate = r.declared.some((d) => d.vds === 'own-gate');
   for (const i of r.items) {
     if (i.status !== 'failed') continue;
     const ref = { kind: i.kind, path: i.path, name: i.name };
-    lines.push(t`${withheldClause(pointerTo(i))} on the simplified circuit.`);
-    lines.push(...textOf(i.cause, ref).segments);
+    const what = withheldClause(pointerTo(i));
+    lines.push(t`${what} on the simplified circuit.`);
+    // A cause without a reason of its own would only say this again.
+    const again = lineText(upperFirst(t`${what}.`));
+    const cause = opts.rows ? withDrainSizes(i.cause) : i.cause;
+    lines.push(...textOf(cause, ref).segments.filter((l) => lineText(l) !== again));
     // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
     if (i.cause.kind === 'no-solution')
       lines.push(
@@ -4796,10 +4852,24 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
       );
     // A device read at its own gate voltage past the drain voltages its table holds: the fix is
     // a typed drain voltage.
-    if (ownGate && readsDrainOutside(i.cause))
-      lines.push(t`Type the drain voltage in the simplification.`);
+    if (ownGate && readsDrainOutside(i.cause)) lines.push(t`Type a V_DS in that range.`);
   }
-  if (!r.items.some((i) => i.status === 'failed'))
+  // Only the voltage that nothing sets could bring the balance. So where there is one, the balance is at its node.
+  const free = (r.undetermined ?? []).flatMap(
+    (n) => nodeOfName(n.split(PATH_SEP).pop() ?? '') ?? [],
+  );
+  for (const { path, law } of r.unmet ?? []) {
+    const at = path.length ? t` in block ${blockSegment(path)}` : t``;
+    const node = free.length === 1 ? free[0] : law.kind === 'currents' ? law.node : undefined;
+    const what =
+      node !== undefined
+        ? t`the currents at ${nm(node)}${at} can't balance`
+        : law.kind === 'currents'
+          ? t`${currentsOf(law)}${at} can't balance`
+          : t`${lawLine(law)}${at} can't hold`;
+    lines.push(t`${WITH_IGNORED}, ${what}.`);
+  }
+  if (!r.unmet && !r.items.some((i) => i.status === 'failed'))
     lines.push(t`The engine found no design on the simplified circuit.`);
   lines.push(...fromMiddle, close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));

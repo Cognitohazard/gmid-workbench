@@ -558,8 +558,9 @@ export function sweepOf(
   const complete: boolean[] = [];
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
-  // One curve per named result (namedResults). In a sheet of the earlier form, each value a block
-  // provides is there from the first sample that holds it, a gap before.
+  // One curve per named result (namedResults). The list of a sheet file is complete before the first
+  // sample. In a sheet of the earlier form, each value a block provides is there from the first sample
+  // that holds it, a gap before.
   const curves = new Map<string, SweepCurve>();
   const addNamed = (res: SheetResult, filled: number): void => {
     for (const { name, unit } of namedResults(r.doc, res))
@@ -612,7 +613,7 @@ export function sweepOf(
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
-    if (res) addNamed(res, i);
+    if (res && !r.doc.fromFile) addNamed(res, i);
     itemsAt.push(res?.items ?? []);
     for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
     const byPath = new Map<string, CheckResult>();

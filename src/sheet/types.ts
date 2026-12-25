@@ -10,6 +10,7 @@ import type {
   DesignVerdict,
   SizedVerdict,
   Item,
+  Law,
   RelationField,
   SampleStop,
   SheetVerdict,
@@ -2189,6 +2190,8 @@ export interface SimplificationRead {
   name: SimplificationName;
   vds: 'own-gate' | number;
   at: readonly string[];
+  /** It is declared on a transistor of a sheet file, so it covers no other one. */
+  isTransistor?: true;
 }
 
 /**
@@ -2196,10 +2199,12 @@ export interface SimplificationRead {
  * simplifications it declares. The result beside it is the full circuit's, solved as if nothing
  * were declared; nothing here changes it, and a solution here says nothing about the full circuit.
  *
- * `outcome` is whether every solved param of the tree was found on the simplified circuit. `items`
+ * `outcome` is whether every solved param of the tree that has a value on the simplified circuit was found
+ * there. `items`
  * are that solve's search and device items, kept here so the result's own verdict rules never read
  * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
- * solved param found there, named as EvaluateOptions.imposed names it. `cost` reads each of the top
+ * solved param found there, named as EvaluateOptions.imposed names it, and what the full circuit searches
+ * for and this one gives without a search. `cost` reads each of the top
  * sheet's relations on the full circuit with every solved param held at those values: what the
  * simplification costs.
  */
@@ -2218,6 +2223,12 @@ export interface SimplifiedReport {
   values: Record<string, number>;
   /** The unit of each value that has one, by the same name. */
   units?: Record<string, string>;
+  /** The voltages that no current of the simplified circuit depends on, named as `values` names a value.
+   *  Such a voltage has no value there, and the full circuit starts it at the middle of its range. */
+  undetermined?: string[];
+  /** What the circuit has to meet and does not, whatever the voltages of `undetermined` are. Each has the
+   *  path of the block that it is in. The outcome is then `not-found`. */
+  unmet?: { path: readonly string[]; law: Law }[];
   /** The sheet's own solved params in the order they are searched one at a time: the structural
    *  analysis's under the simplification covering the sheet. */
   order?: string[];
@@ -2274,8 +2285,8 @@ export interface StartRefusal {
 export interface SimplificationCost {
   name: string;
   field: RelationField;
-  /** The relation as the sheet writes it. */
-  relation: { lhs: string; rhs: string };
+  /** The relation as the sheet writes it, and for a sheet file what it says in the terms of the circuit. */
+  relation: { lhs: string; rhs: string; law?: Law };
   lhs: number;
   rhs: number;
   unit?: string;

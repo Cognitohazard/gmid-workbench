@@ -571,13 +571,14 @@
       shownVerdict?.verdict === 'infeasible' &&
       shownVerdict.failed.some(({ cause }) => cause.kind === 'outside-range'),
   );
-  /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt or the
-   *  mark ≈ of a value tells it, or it says how much waits on a finding. */
+  /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
+   *  at a field or the mark ≈ of a value tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
     (w.rule === 'sheet-solve' && provedByTyped) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
+    (!!file && w.about?.kind === 'entry' && w.about.field === 'vds') ||
     toldFindings.has(w) ||
     isPrompted(w);
   const restatedWarnings = $derived(
@@ -1356,6 +1357,18 @@
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
   const openItems = $derived(rows && openEntries(rows));
+  /** What the run on the screen says of the circuit without drain effects, where a sheet file asks for it.
+   *  A report stays while the next run is calculated, as the numbers do. */
+  const simplifiedCircuit = $derived.by(() => {
+    if (openItems || waiting || !result) return {};
+    if (result.simplified) return { report: result.simplified };
+    if (!answeredRun || !result.items) return {};
+    return {
+      noReport: result.items.some(({ kind }) => kind === 'search')
+        ? 'The tool calculates the simplified circuit only at the condition where the design is sized.'
+        : 'The tool searches for no value in this sheet, so it calculates no simplified circuit.',
+    };
+  });
   const sheetVerdict = $derived(
     waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
   );
@@ -5404,7 +5417,7 @@
     {/if}
     <!-- The simplified circuit, solved beside the design and reported apart from it: a step
             toward the design, not the design, so its own panel follows all of the design's detail. -->
-    {#if res.simplified}
+    {#if res.simplified && !rows}
       <SimplifiedReport report={res.simplified} result={res} />
     {/if}
   {/if}
@@ -5788,6 +5801,7 @@
           onGo={goToField}
           onCurves={viewer && ((name) => viewer.open(id, name))}
           {values}
+          simplified={simplifiedCircuit}
           effects={{
             rows: choices.rows,
             outdated: choices.outdated,

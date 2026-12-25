@@ -17,6 +17,7 @@ import {
   leastHeadroomsOf,
   millivoltText,
   namespaceUnit,
+  nodeOfName,
   nodeVoltageName,
   noValueText,
   sameCondition,
@@ -51,7 +52,7 @@ import {
   type RequirementRow,
   type ShownValue,
 } from './filerows';
-import { escapeHtml, qLabel } from './labels';
+import { asTool, escapeHtml, qLabel } from './labels';
 import type { NumberFor, ValueFor } from './sheetnames';
 import { capacitanceList, hasLesserForm, type SumList } from './sumlist';
 
@@ -252,9 +253,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
     >((at, name) => at?.blocks?.find((b) => b.name === name), result);
 
-  /** The number that an expression reads by this name, also one of a transistor inside a block, which
-   *  only the report of the block has. The voltages of a transistor that no equation can have stand only
-   *  in its report. */
+  /** The number that an expression reads by this name, also one inside a block, such as `amp.V(tail)`,
+   *  which only the report of the block has. The voltages of a transistor that no equation can have stand
+   *  only in its report. */
   function numberOf(name: string): number | undefined {
     const path = name.split('.');
     const quantity = path.pop()!;
@@ -263,6 +264,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       values[sheetFile.withJoinedNames(name)] ??
       (path.length
         ? (reportAt(path.slice(0, -1))?.values?.[joined] ??
+          reportAt(path)?.values?.[quantity] ??
           reportAt(path)?.sizing?.bias?.[quantity])
         : undefined);
     return Number.isFinite(v) ? v : undefined;
@@ -274,9 +276,15 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const { unit, displayUnit } = sheetFile.unitsIn(
       sheetFile.at(file, sheetFile.entryOf(file, 'value', name) ?? []),
     );
-    // No expression of this sheet can read each quantity of a transistor inside a block.
-    const [block, , quantity] = name.split('.').slice(-3);
-    const inBlock = block && quantity ? namespaceUnit(quantity) : undefined;
+    // No expression of this sheet can read each quantity inside a block: that of a transistor, or a node.
+    const path = name.split('.');
+    const quantity = path.pop()!;
+    const inBlock =
+      nodeOfName(quantity) !== undefined
+        ? 'V'
+        : path.length > 1
+          ? namespaceUnit(quantity)
+          : undefined;
     return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
   }
 
@@ -320,10 +328,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const v = numberOf(name);
     if (v === undefined) return waitsOf(name);
     const { unit, displayUnit: display } = unitsOf(name);
-    const what = name.includes('.') ? nameHtml(name) : qLabel(name);
     return {
       html: escapeHtml(numberFor(name)!),
-      mark: errors.value(`file:${name}`, { key }, name, v, { what, unit, display }),
+      mark: errors.value(`file:${name}`, { key }, name, v, { what: nameHtml(name), unit, display }),
     };
   }
 
@@ -468,7 +475,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const why = reason();
     if (why === undefined) return undefined;
     return {
-      why: why.replace(/^Not/, 'not').replace(/\.$/, '').replaceAll('the engine', 'the tool'),
+      why: asTool(why.replace(/^Not/, 'not').replace(/\.$/, '')),
     };
   }
 
@@ -572,8 +579,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
 
-/** A quantity of a transistor as text names it: "gm of M1". */
-const nameHtml = (name: string): string => {
+/** The name of a value in words: "gm of M1", or "V(tail) in amp" for a node inside a block. */
+export function nameHtml(name: string): string {
   const at = name.lastIndexOf('.');
-  return `${qLabel(name.slice(at + 1))} of ${escapeHtml(name.slice(0, at))}`;
-};
+  const quantity = name.slice(at + 1);
+  if (at < 0) return qLabel(quantity);
+  const joins = nodeOfName(quantity) === undefined ? 'of' : 'in';
+  return `${qLabel(quantity)} ${joins} ${escapeHtml(name.slice(0, at))}`;
+}

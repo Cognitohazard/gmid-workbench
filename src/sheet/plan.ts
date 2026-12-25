@@ -491,8 +491,12 @@ export function chooseGivers(
   const shareChoices = (): Choice[] => {
     if (!waiting().length && ![...asked].some((id) => !branches.has(id))) return [];
     const { currents: found, densities } = flows.given(known, amounts, said);
+    // Where the nodes give the V_GS, the table gives the density as soon as the V_DS is known. The search
+    // for that V_DS then has to meet what the currents say of the density.
+    const tabled = new Set(left ? lines.filter(isByNodes).map((l) => l.density) : []);
     return [...found, ...densities].flatMap(([id, row]): Choice[] => {
-      if (branches.has(id) || known.has(id) || !(asked.has(id) || densities.has(id))) return [];
+      if (branches.has(id) || known.has(id) || tabled.has(id)) return [];
+      if (!asked.has(id) && !densities.has(id)) return [];
       const by = flows.valueOf(row);
       const how = product(by);
       const use = (): void => {

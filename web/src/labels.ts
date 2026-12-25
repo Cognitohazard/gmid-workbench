@@ -359,3 +359,7 @@ export const declaredWords = (
       ),
     ),
   ].join('; ');
+
+/** A sentence of the core as the screen says it. The screen has no word for the part that calculates. */
+export const asTool = (sentence: string): string =>
+  sentence.replace(/\b([Tt]he) engine\b/g, '$1 tool');

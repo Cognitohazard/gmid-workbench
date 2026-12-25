@@ -64,6 +64,7 @@ import {
 import { deviceFor, devicesOf, tablesAsked, type OnDevice } from './devices';
 import { fingerChoices, withFingers } from './fingers';
 import { flatCircuit } from './flat';
+import { lawIn } from './laws';
 import { withItems } from './report';
 import {
   readingSolved,
@@ -73,7 +74,7 @@ import {
   type StructureFinding,
 } from './gate';
 import { typedVoltages } from './depends';
-import { duplicateNames } from './validate';
+import { duplicateNames, paramsOfTree } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import { atRangeEnd, keptWarnings } from './sized';
@@ -637,11 +638,8 @@ export function evaluateLines(
   // the sign of the table it is bound to.
   const own = withTableSelectors(polar.doc, { table }, resolveDevice);
   // The wiring of a sheet from a file says what is searched for (withSearches).
-  const doc = withSearches({
-    doc: withPointsRead(own, Object.keys(opts.imposed ?? {})),
-    table,
-    resolveDevice,
-  });
+  const stated = withPointsRead(own, Object.keys(opts.imposed ?? {}));
+  const doc = withSearches({ doc: stated, table, resolveDevice });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and
@@ -654,9 +652,10 @@ export function evaluateLines(
   // rangePoints reads only well-formed lists: evaluate never throws, and a malformed doc
   // (operatingRange or operatingAxes as a string or object — validation's problem) degrades to a
   // plain evaluation, not a TypeError.
+  const atCentre = (): SheetResult => evaluateNode(doc, table, resolveDevice, asked, stated);
   const res = rangePoints(doc).length
-    ? evaluateWithRange(doc, own, table, resolveDevice, asked)
-    : evaluateNode(doc, table, resolveDevice, asked);
+    ? evaluateWithRange(asked.centre ?? atCentre(), doc, own, table, resolveDevice, asked)
+    : atCentre();
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
   if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
@@ -692,12 +691,15 @@ export interface EvaluateOptions extends SolveOptions {
  * sized design reports not-evaluated rather than findings (see withoutWiring).
  * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its design-point
  * value, that the figures rest on that gate not moving (idealBiasWarnings).
+ * `stated` is `doc` without the searches that its wiring needs (withSearches), because the simplified
+ * circuit needs others.
  */
 function evaluateNode(
   doc: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions = {},
+  stated: LinedSheet = doc,
 ): SheetResult {
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const asked: Asked = { doc, table, resolveDevice };
@@ -716,7 +718,7 @@ function evaluateNode(
     opts.perturb === undefined &&
     declaresSimplification(doc) &&
     solvesSomething(doc)
-      ? simplifiedReport(run)
+      ? simplifiedReport(run, stated)
       : undefined;
   const start = simple ? simplifiedStart(doc, simple) : undefined;
   const solution = solveTree(start ? { ...run, start } : run);
@@ -781,17 +783,22 @@ interface Simplified {
   readonly values: Readonly<Record<string, number>>;
 }
 
-/** Each declaration of a simplified circuit with the drain voltage that it reads in `pass`. */
-const readsOf = (pass: Pass): Map<Declaration, SimplificationRead> =>
-  new Map(
-    pass.of.circuit.declared.map((d): [Declaration, SimplificationRead] => {
+/** Each declaration of a simplified circuit with the drain voltage that it reads in `pass`. A sheet file
+ *  gives its size. */
+const readsOf = (pass: Pass): Map<Declaration, SimplificationRead> => {
+  const { top, declared } = pass.of.circuit;
+  const isSize = !isLine(top.at) && top.at.fromFile;
+  return new Map(
+    declared.map((d): [Declaration, SimplificationRead] => {
       const { name, at, vds } = d;
-      if (vds === 'own-gate') return [d, { name, vds, at }];
+      const where = { at, ...(d.isTransistor ? { isTransistor: true as const } : {}) };
+      if (vds === 'own-gate') return [d, { name, vds, ...where }];
       const values = valuesAt(pass, d.level);
-      const v = evalFinite(vds, values, scalarScope(values), NO_WARN, 'simplification vds');
-      return [d, { name, vds: v ?? NaN, at }];
+      const v = evalFinite(vds, values, scalarScope(values), NO_WARN, 'simplification vds') ?? NaN;
+      return [d, { name, vds: isSize ? Math.abs(v) : v, ...where }];
     }),
   );
+};
 
 /**
  * The sheet solved on its simplified circuit (see SimplifiedReport), before the full circuit is:
@@ -801,22 +808,30 @@ const readsOf = (pass: Pass): Map<Declaration, SimplificationRead> =>
  * circuit reads one thing back: where every solved param was found here, its own searches start
  * from these values (simplifiedStart). What this costs on the full circuit is read once that is
  * solved (withFullCircuit).
+ *
+ * `stated` is the sheet without the searches that its wiring needs. No current of this circuit depends
+ * on a V_DS, so its wiring can need others than the full circuit does.
  */
-function simplifiedReport(full: Run): Simplified {
-  const { settings, gates, ranges } = full;
-  const asked: Asked = { ...full.asked, circuit: 'simplified' };
-  const { doc } = asked;
+function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
+  const { settings, gates } = full;
+  const simple = { ...full.asked, circuit: 'simplified' } as const;
+  const doc = withSearches({ ...simple, doc: stated });
+  const asked: Asked = { ...simple, doc };
   const circuit = openCircuit(asked);
+  const ranges = doc === full.asked.doc ? full.ranges : rangesOfTree(circuit);
   // The sheet's own solved params in the order the structural analysis gives under the
   // simplification covering the sheet. A group they leave together is not searched here. A param
   // whose relation does not read it is refused by the full circuit's solve, once; here it is held
-  // at its value and left out, as no search of it would single anything out.
+  // at its value and left out, as no search of it would single anything out. So is a voltage that no
+  // statement of this circuit reads, which has no value.
+  const { unread } = circuit.tree;
   const refused = doc.params.filter((p) => gates.unread.has(p.name)).map((p) => p.name);
-  const held = Object.fromEntries(
-    doc.params.flatMap((p) =>
-      refused.includes(p.name) && Number.isFinite(p.value) ? [[p.name, p.value]] : [],
+  const held = Object.fromEntries([
+    ...doc.params.flatMap((p) =>
+      refused.includes(p.name) && Number.isFinite(p.value) ? [[p.name, p.value] as const] : [],
     ),
-  );
+    ...unread.map((id) => [id, NaN] as const),
+  ]);
   const run: Run = {
     asked,
     circuit,
@@ -825,7 +840,9 @@ function simplifiedReport(full: Run): Simplified {
     ranges,
     options: Object.keys(held).length ? { imposed: held } : {},
   };
-  const own = doc.params.map((p) => p.name).filter((n) => !refused.includes(n));
+  const own = doc.params
+    .map((p) => p.name)
+    .filter((n) => !refused.includes(n) && !unread.includes(n));
   const sets = circuit.graph.searched.map((s) => s.filter((n) => own.includes(n)));
   const order = sets.flat();
   const together = sets.filter((s) => s.length > 1);
@@ -848,33 +865,45 @@ function simplifiedReport(full: Run): Simplified {
     };
   }
   const solution = solveTree(run);
-  const reads = readsOf(solution.report.pass);
+  const { pass } = solution.report;
+  const reads = readsOf(pass);
   const { res } = solution.report.at('');
   const items = (res.items ?? []).filter(
     (i) =>
-      (i.kind === 'search' && !(i.path.length === 0 && refused.includes(i.name))) ||
+      (i.kind === 'search' &&
+        !(i.path.length === 0 && refused.includes(i.name)) &&
+        !unread.includes([...i.path, i.name].join(PATH_SEP))) ||
       i.kind === 'device',
   );
   const values = Object.fromEntries(
     Object.entries(solvedValuesIn(res)).filter(([n]) => !refused.includes(n)),
   );
+  // The full circuit searches for some voltages that follow here, such as that of a resistive load.
+  for (const { p, id } of paramsOfTree(full.asked.doc)) {
+    if (!engineSolved(p) || id in values || refused.includes(id)) continue;
+    const v = valuesAt(pass, id.slice(0, -p.name.length))[p.name];
+    if (Number.isFinite(v)) values[id] = v;
+  }
   // A simplification often makes a relation odd about zero (an ideal mirror's current error), and
   // the root finder stops within its tolerance of that root, not on it. Where zero lies inside the
   // range the search covered, a root within the search's own tolerance at zero (tolAt) is shown
   // as zero. Where zero lies outside that range, it is no value the param can take, and the root
-  // is shown as found. Only the value shown is rounded: the full circuit starts from, and is held
-  // at, the root itself.
+  // is shown as found. A value that follows here without a search is judged by its typed range. Only
+  // the value shown is rounded: the full circuit starts from, and is held at, the root itself.
   const shownOf = (n: string, v: number): number => {
     const i = items.find((i) => i.kind === 'search' && !i.path.length && i.name === n);
     const a = i?.status === 'ok' ? i.attributes : undefined;
     const p = doc.params.find((q) => q.name === n);
-    if (a?.kind !== 'search' || !p) return v;
-    const [lo, hi] = a.range.range;
-    const tol = tolAt(unknownOf(doc, '', p, ranges), 0, settings.solveTolRel);
+    if (!p || (i && a?.kind !== 'search')) return v;
+    const [lo, hi] = a?.kind === 'search' ? a.range.range : [p.min ?? 0, p.max ?? 0];
+    const tol = i
+      ? tolAt(unknownOf(doc, '', p, ranges), 0, settings.solveTolRel)
+      : settings.solveTolRel * (hi - lo);
     return lo < 0 && 0 < hi && Math.abs(v) < tol ? 0 : v;
   };
   const shown = Object.fromEntries(Object.entries(values).map(([n, v]) => [n, shownOf(n, v)]));
-  const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
+  const unmet = unmetIn(pass, unread, settings.kclTolRel);
+  const found = !unmet.length && !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   // Read again from the last calculation, a relation of the sheet's own that no longer holds was
   // moved by a search after its own: the order missed a dependency.
   const changed = items.flatMap((i) =>
@@ -896,12 +925,38 @@ function simplifiedReport(full: Run): Simplified {
     outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
     items,
     values: found ? shown : {},
+    ...(unread.length ? { undetermined: [...unread] } : {}),
+    ...(unmet.length ? { unmet } : {}),
     order,
     ...(changed.length ? { changed } : {}),
   };
-  const units = found ? unitsOfSolved(doc, '', values) : {};
+  const units = found
+    ? { ...unitsOfSolved(full.asked.doc, '', values), ...unitsOfSolved(doc, '', values) }
+    : {};
   if (Object.keys(units).length) report.units = units;
   return { circuit, reads, report, solution, values: found ? values : {} };
+}
+
+/** What the voltages that nothing in a circuit reads (`unread`) leave over, where the values of `pass` do not
+ *  meet it: the two sides differ by more than `tolRel` of the larger one. A sum of currents that has to be
+ *  zero is compared with the largest of them. */
+function unmetIn(
+  pass: Pass,
+  unread: readonly string[],
+  tolRel: number,
+): NonNullable<SimplifiedReport['unmet']> {
+  const { circuit, order } = pass.of;
+  return unread.flatMap((id) => {
+    const at = order.sides.get(id);
+    const { lhs, rhs } = relationSides(pass, { id });
+    if (!at || lhs === undefined || rhs === undefined) return [];
+    const parts = rhs === 0 ? [...at.lhs.cells.values()].map((c) => pass.values[c] ?? 0) : [rhs];
+    const largest = Math.max(...[lhs, ...parts].map(Math.abs));
+    const path = id.split(PATH_SEP);
+    const name = path.pop() as string;
+    const law = lawIn(circuit.tree, id.slice(0, -name.length), name);
+    return !law || Math.abs(lhs - rhs) <= tolRel * largest ? [] : [{ path, law }];
+  });
 }
 
 /**
@@ -988,7 +1043,8 @@ function withFullCircuit(
         .flat(),
     },
   };
-  if (report.outcome !== 'found' || !simplified) return withStart;
+  // With a voltage that has no value there, the full circuit is not calculated at these values.
+  if (report.outcome !== 'found' || !simplified || report.undetermined) return withStart;
   const at = calculationOf({ ...run, options: { imposed: values } }, []).run({});
   // A device the held evaluation cannot size leaves every relation that reads it without a cost.
   const unread = unsizedIn(at);
@@ -1003,11 +1059,13 @@ function withFullCircuit(
     const u = unknownOf(doc, '', p, ranges);
     const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
-    const unit = unitOfRelation(doc, u.lhs, u.rhs);
+    const law = lawIn(run.circuit.tree, '', p.name);
+    const isVoltage = law?.kind === 'gate' || law?.kind === 'drop';
+    const unit = isVoltage ? 'V' : unitOfRelation(doc, u.lhs, u.rhs);
     cost.push({
       name: p.name,
       field: u.field,
-      relation: { lhs: u.lhs, rhs: u.rhs },
+      relation: { lhs: u.lhs, rhs: u.rhs, ...(law ? { law } : {}) },
       lhs,
       rhs,
       ...(unit !== undefined ? { unit } : {}),
@@ -1038,7 +1096,7 @@ function unitsOfSolved(
 }
 
 /**
- * Evaluate a doc that declares an operating range: the base run, then one more complete
+ * Evaluate a doc that declares an operating range: after the base run (`base`), one more complete
  * evaluation per range end with that end's params overridden. Every run — base and each end —
  * takes the default budget of a fresh top-level call: each is a complete evaluation with its own
  * solves to close, and sharing one pool sized for a single solve would starve the later runs into
@@ -1064,13 +1122,13 @@ function unitsOfSolved(
  * that its wiring needs (withSearches), because the sized design needs others.
  */
 function evaluateWithRange(
+  base: SheetResult,
   doc: LinedSheet,
   stated: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions,
 ): SheetResult {
-  const base = opts.centre ?? evaluateNode(doc, table, resolveDevice, opts);
   const rangeEnds = rangePoints(doc).filter(
     (e) => opts.rangePoint === undefined || e.name === opts.rangePoint,
   );
