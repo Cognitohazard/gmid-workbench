@@ -372,7 +372,7 @@ describe('the lengths that the tables store', () => {
   });
 
   it('leave out a length without a table for a transistor that follows, and the texts say so', () => {
-    const LEFT_OUT = 'Only lengths at which L of tail is in its table too were tried.';
+    const LEFT_OUT = 'The search tried only lengths at which L of tail is in its table too.';
     const found = beside('2*L_x', amp(gainAt(400 * nm)));
     const l = one(found);
     expect(l.range?.leftOut).toEqual({ follow: [{ path: ['tail'], key: TT }] });
@@ -410,10 +410,10 @@ describe('the lengths that the tables store', () => {
     const l = one(doc);
     expect(lineText(setByText(l, words(doc)))).toBe('no length for tail in the table');
     expect(lineText(noLengthClause(l, words(doc)))).toBe(
-      'at no length of the table is L of tail in its table too',
+      'every L of x gives tail a length that is not in its table',
     );
     expect(said(doc)).toEqual([
-      'At no length of the table is L of tail in its table too.',
+      'Every L of x gives tail a length that is not in its table.',
       'Type L of x.',
     ]);
     // 700 nm lies in the range, and its double is not stored.
@@ -449,7 +449,7 @@ describe('the lengths that the tables store', () => {
     expect(l.range?.leftOut?.apart?.map(({ path }) => path)).toEqual([[], ['tail']]);
     expect(lines.slice(0, 2)).toEqual([
       '500 nm is the shortest length that was tried, and it passes every requirement.',
-      'Only lengths that the tables of the device of this sheet and tail have in common were tried.',
+      'The search tried only lengths that the tables of the device of this sheet and tail have in common.',
     ]);
     expect(both({ min: 0.3e-6, max: 0.4e-6 }).lines).toEqual([
       'The tables of the device of this sheet and tail have no length in common between 300 and 400 nm.',

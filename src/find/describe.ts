@@ -133,19 +133,10 @@ function tablesOf(tables: readonly TableOf[], w: FindWords): Line {
   return t`the tables of ${andLines(parts)}${parts.length > 1 ? '' : t` ${andLines(at)}`}`;
 }
 
-/** The lengths of transistors that are to be in their tables, as the parts of a sentence: "L of tail", "is"
- *  and "in its table too". */
-function followersOf(tables: readonly TableOf[]): { length: Line; is: string; stored: string } {
-  const parts = distinct(tables.map(partOf));
-  const [is, stored] =
-    parts.length > 1 ? ['are', 'in their tables too'] : ['is', 'in its table too'];
-  return { length: t`L of ${andLines(parts)}`, is, stored };
-}
-
 /** What the length of a table still has to meet: "at which L of tail is in its table too". */
 const atWhich = (follow: readonly TableOf[]): Line => {
-  const { length, is, stored } = followersOf(follow);
-  return t`at which ${length} ${is} ${stored}`;
+  const parts = distinct(follow.map(partOf));
+  return t`at which L of ${andLines(parts)} ${parts.length > 1 ? 'are in their tables' : 'is in its table'} too`;
 };
 
 /** Which lengths were tried, where some of the tables were left out. */
@@ -156,7 +147,7 @@ function leftOutLines({ leftOut }: Pick<NoLength, 'leftOut'>, w: FindWords): Lin
     ...(apart ? [t`that ${tablesOf(apart, w)} have in common`] : []),
     ...(follow ? [atWhich(follow)] : []),
   ];
-  return [t`Only lengths ${andLines(which)} were tried.`];
+  return [t`The search tried only lengths ${andLines(which)}.`];
 }
 
 /** What a table lacks: "the table of M3 has no lengths", "the tables of M1 and M3 have no length in
@@ -166,10 +157,13 @@ const noTableLength = ({ empty, apart }: NoLength, w: FindWords): Line =>
     ? t`${tablesOf(apart, w)} have no length in common`
     : t`the table ${empty ? t`of ${partOf(empty)} ` : ''}has no lengths`;
 
-/** That the length of a transistor that follows is in its table at none of the lengths. `at` opens it. */
-function noFollower(at: 'at' | 'At', follow: readonly TableOf[]): Line {
-  const { length, is, stored } = followersOf(follow);
-  return t`${at} no length of the table ${is} ${length} ${stored}`;
+/** That the length of a transistor that follows from `length` is in its table at none of the lengths. `every`
+ *  opens it. */
+function noFollower(every: 'every' | 'Every', length: Line, follow: readonly TableOf[]): Line {
+  const parts = distinct(follow.map(partOf));
+  const own =
+    parts.length > 1 ? 'lengths that are not in their tables' : 'a length that is not in its table';
+  return t`${every} ${length} gives ${andLines(parts)} ${own}`;
 }
 
 /** That a range holds no length: "the table has no length in the range of L of in". */
@@ -245,7 +239,7 @@ export const noLengthReason = (n: NoLength, name: string, w: FindWords): Line =>
   n.around
     ? noneIn(t`in the range of ${nm(paramLabelOf(w.doc, name))}`, n, w)
     : n.follow
-      ? noFollower('at', n.follow)
+      ? noFollower('every', [nm(paramLabelOf(w.doc, name))], n.follow)
       : noTableLength(n, w);
 
 /** Why a design has no value for a length, as the end of a sentence about it: "no L of ld in the table
@@ -387,7 +381,7 @@ function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
     case 'no-length':
       if (n.around) return noLengthInRange(n, l, w);
       return n.follow
-        ? [t`${noFollower('At', n.follow)}.`, t`Type ${name}.`]
+        ? [t`${noFollower('Every', [name], n.follow)}.`, t`Type ${name}.`]
         : [
             t`${upperFirst(noTableLength(n, w))}.`,
             t`Type ${name}${n.apart ? ', or simulate one table at a length of the other' : ''}.`,

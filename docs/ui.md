@@ -643,7 +643,8 @@ starts by itself, as for a sheet without a circuit, and these rules hold:
   type or to simulate.
 - A length can be left out because the length of another transistor follows from it and is not in the
   table. The texts then say `the next length that was tried` and `at every length that was tried`. One more
-  sentence gives the reason: `Only lengths at which L of tail is in its table too were tried.`
+  sentence gives the reason: `The search tried only lengths at which L of tail is in its table
+  too.`
 - The numbers are grey until the length is found, with no mark of pass or fail.
 - `Undo` takes back what you typed, and passes over what the search found.
 - Two open lengths stay open. The line under the title counts them, and `why` says that the tool can find
