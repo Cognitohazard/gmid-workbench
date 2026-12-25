@@ -116,6 +116,16 @@ describe('the places', () => {
     expect([side('M3', 'M5'), side('M5', 'M3')]).toEqual([1, 1]);
   });
 
+  it.each([
+    ['a current-mirror amplifier', 'in', 'in_f', 'outwards'],
+    ['a fully differential folded cascode with common-mode feedback', 'M1', 'M2', 'outwards'],
+    ['a cross-coupled pair on a tail', 'MX1', 'MX2', 'inwards'],
+  ])('turn both gates of a pair to the cleaner side, in %s', (name, a, b, way) => {
+    const at = placesOf(name);
+    const [left, right] = [at.get(a)!, at.get(b)!].sort((p, q) => p.x - q.x);
+    expect([left.side, right.side]).toEqual(way === 'outwards' ? [-1, 1] : [1, -1]);
+  });
+
   it('put a source at the supply above and one at ground below', () => {
     const at = placesOf('an LDO with its bias');
     const rowOf = (name: string): number => at.get(name)!.y;

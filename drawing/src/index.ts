@@ -58,6 +58,9 @@ const PRICE = {
   sides: { crossing: 12, name: 6, loose: 0, behind: 20 },
   lines: { crossing: 6, name: 24, loose: 48, behind: 20 },
 } as const;
+/** What each name in place of a line costs on top, where a pair can turn. A turn that only hides a line
+ *  behind a name saves its length and its crossings, but the reader then looks for the node in two places. */
+const TURNED_NAME = 16;
 
 /**
  * Draw a circuit. `kept` gives the places that the designer has set. Every other part stands where it
@@ -109,17 +112,34 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}, style?: Style): D
   // Which nodes show a name is known only now, so a gap grows where one has too little room.
   // A line can keep its distance to a part, and a wider gap then gives the name no more room.
   const missing = (r: Routed): number => sum(r.tight.map((t) => t.by));
-  let wider = best;
-  let found = finish(best, PRICE.sides);
-  let short = missing(found);
-  for (let i = 0; found.tight.length && i < WIDER; i++) {
-    wider = layouts.wider(wider, found.tight);
-    found = finish(wider, PRICE.sides);
-    if (missing(found) >= short) continue;
-    best = wider;
-    short = missing(found);
+  const withRoom = (l: Layout): Layout => {
+    let [wider, roomy] = [l, l];
+    let found = finish(l, PRICE.sides);
+    let short = missing(found);
+    for (let i = 0; found.tight.length && i < WIDER; i++) {
+      wider = layouts.wider(wider, found.tight);
+      found = finish(wider, PRICE.sides);
+      if (missing(found) >= short) continue;
+      roomy = wider;
+      short = missing(found);
+    }
+    return roomy;
+  };
+  // The two gates of a differential pair turn together, so that they stay mirror images. The side search
+  // turns one gate at a time, so it does not find this. The finished drawing with the lower cost stays.
+  const finished = (l: Layout): { best: Layout; places: Layout; cost: number } => {
+    const places = withRoom(l);
+    const found = finish(places, PRICE.lines);
+    return { best: l, places, cost: places.cost + found.cost + TURNED_NAME * found.names.length };
+  };
+  let chosen = finished(best);
+  for (const turn of layouts.turned) {
+    const other = turn(chosen.best);
+    if (!other) continue;
+    const then = finished(other);
+    if (then.cost < chosen.cost) chosen = then;
   }
-  const placed = keepPlaces(best, kept);
+  const placed = keepPlaces(chosen.places, kept);
   const lines = finish(placed, PRICE.lines, kept.ports);
   return { ...placed, ...lines, ...(rooms ? { rooms } : {}), ...(style ? { style } : {}) };
 }

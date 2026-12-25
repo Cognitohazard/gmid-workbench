@@ -146,6 +146,33 @@ export const CIRCUITS: Record<string, TestCircuit> = {
       'cbp.iref': 'I vcp gnd',
     },
   },
+  'a current-mirror amplifier': {
+    ports: ['vinp', 'vinn', 'vdd', 'out'],
+    parts: {
+      bias: 'n vbn vbn gnd gnd',
+      tail: 'n tail vbn gnd gnd',
+      mload: 'p mirp mirp vdd vdd',
+      in: 'n mirp vinp tail gnd',
+      mload_f: 'p mirn mirn vdd vdd',
+      in_f: 'n mirn vinn tail gnd',
+      moutp: 'p out mirp vdd vdd',
+      mfold: 'p nmir mirn vdd vdd',
+      nmir: 'n nmir nmir gnd gnd',
+      moutn: 'n out nmir gnd gnd',
+      CL: 'C out gnd',
+      'bias.iref': 'I vdd vbn',
+    },
+  },
+  'a cross-coupled pair on a tail': {
+    ports: ['outp', 'outn', 'vb', 'vdd'],
+    parts: {
+      MX1: 'n outn outp t gnd',
+      MX2: 'n outp outn t gnd',
+      MT: 'n t vb gnd gnd',
+      RL1: 'R vdd outn',
+      RL2: 'R vdd outp',
+    },
+  },
   'a level shifter between two supplies': {
     ports: ['vddh', 'vddl', 'in', 'out'],
     parts: {
