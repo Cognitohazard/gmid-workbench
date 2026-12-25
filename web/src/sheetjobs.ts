@@ -67,7 +67,8 @@ interface RunJob<K> {
 
 /**
  * One evaluation the panel asks for. Each is exactly one core call:
- *  - `run`: the verdict — every asked condition, through `runConditions`;
+ *  - `run`: the verdict — every asked condition, through `runConditions`. The errors of `errors` can still
+ *    change a verdict that says so (`withTableErrors`);
  *  - `find`: the lengths that the sheet gives to the search, at the conditions of its run
  *    (`searchLengths`);
  *  - `findwhy`: the same lengths with all their reasons, which cost more evaluations;
@@ -236,10 +237,12 @@ export function runJob(
   const { settings } = job;
   switch (job.kind) {
     case 'run':
-      // The design's own run keeps every device's full operating point, for the panel to show.
+      // The design's own run keeps every device's full operating point, for the panel to show. The panel
+      // compares its misses with the table errors, which come after it (`errors`).
       return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, {
         settings,
         operatingPoint: true,
+        trial: true,
       });
     case 'find':
     case 'findwhy': {
@@ -270,7 +273,10 @@ export function runJob(
         { settings, onRow: onStep },
       );
     case 'place':
-      return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
+      return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, {
+        settings,
+        trial: true,
+      });
     case 'sweep': {
       const here = at(job.at);
       if (!here) return null;

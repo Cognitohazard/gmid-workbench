@@ -30,6 +30,9 @@
     ordinal,
     setByText,
     simulateClause,
+    simulateHint,
+    sourceOfMiss,
+    stopOf,
     withFindPlace,
     withFindResult,
     withFound,
@@ -50,6 +53,7 @@
     pointCheck,
     pointReason,
     conditionVerdict,
+    withTableErrors,
     blockOver,
     worstPointByCheck,
     headroomOfRuns,
@@ -97,7 +101,6 @@
     type SizingReport,
     type CheckMargin,
     type CheckResult,
-    type CheckStatus,
     type SheetResult,
     type ConditionKey,
     type CornerSelection,
@@ -211,7 +214,16 @@
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
-  import { lookOf, type AnyVerdict } from './verdict';
+  import {
+    checkMark,
+    lookOf,
+    NEAR_MISS,
+    shownAs,
+    wordOf,
+    type AnyVerdict,
+    type CheckMark,
+    type ShownVerdict,
+  } from './verdict';
   import ChoiceTable from './ChoiceTable.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import DecisionsView from './DecisionsView.svelte';
@@ -633,12 +645,21 @@
   // a default the result rests on, said where it is taken. Their own quiet line, in the core's
   // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
   // follow them (boundGroups), one line per device.
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes']);
-  const rangeNotes = $derived(
-    allWarn
-      .filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule))
-      .map((w) => namingRangeEnds(w.message, endNames)),
+  // So is another value that meets the same target as the one that was found, which stands under the row of
+  // the choice where the sheet has such a row.
+  const OTHER_VALUE = 'sheet-other-value';
+  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes', OTHER_VALUE]);
+  const infoNotes = $derived(
+    allWarn.filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule)),
   );
+  const noteText = (w: QAWarning): string => namingRangeEnds(w.message, endNames);
+  const isInRow = (w: QAWarning): boolean =>
+    w.rule === OTHER_VALUE && !!host.counted && cfg.params.some((p) => p.name === w.location);
+  /** The line about other values, by the name of the choice. */
+  const otherValues = $derived(
+    new Map(infoNotes.filter(isInRow).map((w) => [w.location, noteText(w)])),
+  );
+  const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
 
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
@@ -879,13 +900,24 @@
       asking,
     );
   });
-  const runs = $derived(
+  const calculatedRuns = $derived(
     primary &&
       runsAnswer &&
       runsAnswer.answered.about.slot === sheetSlot &&
       runsAnswer.answered.job.doc.title === cfg.title
       ? runsAnswer.runs
       : [],
+  );
+  /** The same with each requirement that fails compared with its table error, as far as the errors are known.
+   *  Until then the verdict of a point says that it can change (Compared.notCompared). */
+  const runs = $derived(
+    withTableErrors(
+      rrCut,
+      calculatedRuns,
+      ({ key }) =>
+        (_, end) =>
+          errors.forVerdict({ key, ...(end ? { rangeEnd: end.name } : {}) }),
+    ),
   );
   /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
   const firstRun = $derived(runs.length === 0 && evaluator.busy('run'));
@@ -923,8 +955,8 @@
   const background = new SheetEvaluator('job');
   $effect(() => () => background.dispose());
   const answeredRun = $derived(
-    primary && runs.length && runsAnswer?.answered.about === asking
-      ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
+    primary && calculatedRuns.length && runsAnswer?.answered.about === asking
+      ? { bench, primary, refs, job: runsAnswer.answered.job, runs: calculatedRuns }
       : undefined,
   );
   const after = {
@@ -1027,7 +1059,8 @@
    *  heading says when it is only not known yet. */
   const errorState = $derived.by(() => {
     const none = { all: '', here: '' } as const;
-    const stale = runs.length > 0 && runsAnswer?.answered.about !== asking && sizedDesign;
+    const stale =
+      runs.length > 0 && runsAnswer?.answered.about !== asking && (sizedDesign || isComparing);
     if (stale) return { all: 'calculating', here: 'calculating' } as const;
     if (errors.state === 'none' || !shownPoint) return none;
     const why =
@@ -1372,6 +1405,12 @@
   const sheetVerdict = $derived(
     waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
   );
+  /** Whether that verdict still waits for the table error of the requirements that decide it. */
+  const isComparing = $derived(!waiting && !openItems && agg.verdict?.notCompared === true);
+  /** The verdict in the badge and in the line under the title. */
+  const badgeVerdict = $derived<ShownVerdict>(
+    isComparing ? 'calculating' : (sheetVerdict ?? 'not-calculated'),
+  );
   /** The verdict of the condition where the design is sized, with the items it rests on. */
   const shownVerdict = $derived(waiting ? undefined : homeRun?.result?.verdict);
   /** Whether the fields say all of why the design point on the screen is undetermined. */
@@ -1507,12 +1546,12 @@
       : lengths.order.flatMap((n) => lengths.of(n) ?? []).find((l) => l.none !== undefined),
   );
   const unfoundText = $derived(unfound && lineText(noLengthClause(unfound, findWords)));
-  /** Which length is worth a simulation beside one that was found. Where none was found, the line of the
-   *  verdict says it. */
-  const lengthHint = (name: string): string | undefined => {
+  /** What stands under the row of a value that was found: which length is worth a simulation beside it, or
+   *  that other values meet the same target. Where no length was found, the line of the verdict says it. */
+  const hintOf = (name: string): string | undefined => {
     const found = lengths.state === 'found' ? lengths.of(name) : undefined;
     const line = found?.value === undefined ? undefined : hintLine(found);
-    return line && lineText(line);
+    return line ? lineText(line) : otherValues.get(name);
   };
   /** The lengths given to the search, in the order they are found. */
   const givenLengths = $derived(
@@ -1651,10 +1690,11 @@
     'v-ok': 'ok',
     'v-fail': 'fail',
     'v-proved': 'fail',
+    'v-near': 'near',
     'v-open': 'und',
     'v-none': 'no',
   };
-  const wordClass = (v: AnyVerdict | null | undefined): string => WORD_CLASS[lookOf(v).cls];
+  const wordClass = (v: ShownVerdict | undefined): string => WORD_CLASS[lookOf(v).cls];
   /** The values the run imposed instead of solving, each in the core's words. */
   const imposedLines = $derived(
     distinct(
@@ -1788,25 +1828,31 @@
   // ── What the header says: the verdict of the sheet over every point, and the count of the points
   // that comply. A corner that is undetermined or was not calculated is counted as exactly that,
   // never as a pass and never as a failure.
-  type ShownVerdict = AnyVerdict | 'not-calculated';
-  /** Whether a verdict passes, fails or gives no answer, and the colour of a corner row. */
-  const VERDICT_CLASS: Record<ShownVerdict, 'ok' | 'no' | 'skip'> = {
+  /** Whether a verdict passes, fails, misses by less than the table error or gives no answer, and the colour
+   *  of a corner row. */
+  const VERDICT_CLASS: Record<AnyVerdict | 'not-calculated', 'ok' | 'no' | 'near' | 'skip'> = {
     feasible: 'ok',
     compliant: 'ok',
     'non-compliant': 'no',
     infeasible: 'no',
     'no-operating-point': 'no',
+    borderline: 'near',
     undetermined: 'skip',
     'not-calculated': 'skip',
   };
-  /** What a point reads: its verdict, or not calculated where it has none. */
-  const verdictOf = (pt: Pick<CompliancePoint, 'verdict'> | undefined): ShownVerdict =>
+  type Point = Pick<CompliancePoint, 'verdict'>;
+  /** What the numbers of a point say. A miss counts as one before it is compared with its table error. */
+  const verdictOf = (pt: Point | undefined): AnyVerdict | 'not-calculated' =>
     pt?.verdict?.verdict ?? 'not-calculated';
-  const passes = (pt: CompliancePoint): boolean => VERDICT_CLASS[verdictOf(pt)] === 'ok';
-  const fails = (pt: CompliancePoint): boolean => VERDICT_CLASS[verdictOf(pt)] === 'no';
+  const classOf = (pt: Point): string => VERDICT_CLASS[verdictOf(pt)];
+  const passes = (pt: Point): boolean => classOf(pt) === 'ok';
+  const fails = (pt: Point): boolean => classOf(pt) === 'no';
+  const isNear = (pt: Point): boolean => classOf(pt) === 'near';
   /** Whether the engine has no answer at a point: undetermined, or not calculated. */
-  const noAnswer = (pt: CompliancePoint): boolean => VERDICT_CLASS[verdictOf(pt)] === 'skip';
-  const pointWord = (pt: CompliancePoint): string => VERDICT_WORDS[verdictOf(pt)];
+  const noAnswer = (pt: Point): boolean => classOf(pt) === 'skip';
+  /** The verdict of a point in words. */
+  const misses = (pt: Point): boolean => fails(pt) || isNear(pt);
+  const pointWord = (pt: Point): string => wordOf(shownAs(pt.verdict));
   const hardware = $derived(
     baseKey ? `the hardware sized at ${condText(baseKey)}` : 'the same hardware',
   );
@@ -1822,7 +1868,7 @@
    *  table, with what to load ("Undetermined: load …"). */
   const verdictWords = $derived.by((): string => {
     const load = loadContext(sheetVerdict);
-    return (load ? capital : String)(VERDICT_WORDS[sheetVerdict ?? 'not-calculated']) + load;
+    return (load ? capital : String)(wordOf(badgeVerdict)) + load;
   });
   /** Whether a clean wiring check left out a comparison of placements, of this sheet or of a block
    *  that runs its own check: placements at different voltages are a finding, so one of a clean
@@ -1854,6 +1900,7 @@
   const complianceText = $derived.by(() => {
     const c = agg.checkedPoints;
     const rest = [
+      c.borderline ? `${c.borderline} ${VERDICT_WORDS.borderline}` : '',
       c.undetermined ? `${c.undetermined} ${VERDICT_WORDS.undetermined}` : '',
       c.notCalculated ? `${c.notCalculated} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
@@ -1953,6 +2000,51 @@
           };
     return undefined;
   });
+  /** The first point that is borderline because no search finds a result, although the table error allows one.
+   *  A borderline requirement has a design, so the line gives its values instead. */
+  const nearProof = $derived.by((): { text: Line; lines: readonly Line[] } | undefined => {
+    if (sheetVerdict !== 'borderline' || byValues) return undefined;
+    const allows = ', but the table error allows one';
+    for (const r of runs)
+      for (const pt of r.points) {
+        if (!isNear(pt)) continue;
+        const lines = pointLines(r, pt);
+        const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
+        const none = pt.verdict?.failed.find((f) => f.cause.kind !== 'fails');
+        const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
+        const text: Line =
+          isSized && none
+            ? [
+                { kind: 'text', text: 'no ' },
+                { kind: 'name', text: none.name, ref: none },
+                { kind: 'text', text: ` found${allows}` },
+              ]
+            : [
+                {
+                  kind: 'text',
+                  text: `${VERDICT_WORDS['no-operating-point']} found at ${where}${allows}`,
+                },
+              ];
+        return { text, lines };
+      }
+    return undefined;
+  });
+  /** What settles a borderline verdict: a transistor to simulate at its length, the whole design, or a point
+   *  that the table needs. */
+  const nearHint = $derived.by((): { text: string; isDesign: boolean } | undefined => {
+    if (sheetVerdict !== 'borderline') return undefined;
+    const at = byValues ? missed[0].at : undefined;
+    const points = runs.flatMap((r) =>
+      r.points.filter(
+        (pt) =>
+          isNear(pt) && (!at || (sameCondition(r.key, at.key) && pt.rangeEnd === at.rangeEnd)),
+      ),
+    );
+    const source = points.map((pt) => sourceOfMiss(pt.verdict!)).find((x) => x);
+    return (
+      source && { text: lineText(simulateHint(source)), isDesign: source.simulate === 'design' }
+    );
+  });
   /** Where the verdict was asked, after its word: at how many of several conditions, else the one
    *  condition, or the corners that leave it open. */
   const verdictPlace = $derived.by((): string => {
@@ -1961,6 +2053,7 @@
     if (openPoints.length) return ` at ${openPoints[0].where}`;
     if (several && sheetVerdict === 'feasible') return count((r) => r.points.every(passes));
     if (several && sheetVerdict === 'non-compliant') return count((r) => r.points.some(fails));
+    if (several && sheetVerdict === 'borderline') return count((r) => r.points.some(isNear));
     const at = agg.base ?? homeRun?.key ?? (file && (baseKey ?? keys[0]));
     return at ? ` at ${inLine(condText(at))}` : '';
   });
@@ -2039,40 +2132,39 @@
     r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condText(baseKey)}`;
   const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
   /** A condition's verdict: the worst of its own points (conditionVerdict). */
-  const rowCell = (r: ConditionRun): string => {
-    const v = conditionVerdict(r);
-    return `${lookOf(v).glyph} ${VERDICT_WORDS[v ?? 'not-calculated']}`;
-  };
+  const rowVerdict = (r: ConditionRun): ShownVerdict => shownAs(conditionVerdict(r));
   /** How many of the row's corners comply — the design point and each range end, the same
-   *  corners the count beside the selection holds — with the mark of its verdict: the count
-   *  before "corners comply", or '' where the row has no range ends. */
+   *  corners the count beside the selection holds: the count before "corners comply", or '' where the row has
+   *  no range ends. */
   const rowCornerCount = (r: ConditionRun): string =>
-    r.points.length < 2
-      ? ''
-      : `${lookOf(conditionVerdict(r)).glyph} ${r.points.filter(passes).length} of ${r.points.length}`;
+    r.points.length < 2 ? '' : `${r.points.filter(passes).length} of ${r.points.length}`;
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
     r.points
       .slice(1)
       .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(r, pt)}`)
       .join('\n');
-  const runClass = (r: ConditionRun): string =>
-    VERDICT_CLASS[conditionVerdict(r) ?? 'not-calculated'];
+  const runClass = (r: ConditionRun): string => {
+    const v = conditionVerdict(r);
+    return v?.notCompared ? '' : VERDICT_CLASS[v?.verdict ?? 'not-calculated'];
+  };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
     return parts.length ? parts.join(CONDITION_SEP) : condText(key);
   };
   /** What a row reports: the check that binds at the design point, where its margin was read
-   *  there (pointCheck), and the range end that fails worst, else the first with no verdict that
-   *  passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
+   *  there (pointCheck), and the range end that fails worst, else the one that misses worst within its table
+   *  error, else the first with no verdict that passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
   const rowPoints = (r: ConditionRun) => {
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
       .filter(({ pt, at }) => pt.rangeEnd !== undefined && !passes(pt) && !(at && ofWidth(at.id)));
     const failing = ends
-      .filter((e) => fails(e.pt) && e.at)
-      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
+      .filter((e) => misses(e.pt) && e.at)
+      .sort(
+        (x, y) => Number(isNear(x.pt)) - Number(isNear(y.pt)) || x.at!.marginPct - y.at!.marginPct,
+      );
     return { centre: pointCheck(r, 0), end: failing[0] ?? ends[0] };
   };
   /** Whether a row's own point has no margin to report, so that the row gives the reason. */
@@ -2102,7 +2194,7 @@
     return [
       ...(!end
         ? []
-        : end.at && fails(end.pt)
+        : end.at && misses(end.pt)
           ? [margin(end.at, end.pt.rangeEnd, lead)]
           : [{ text: `${lead}${pointWord(end.pt)}` }]),
       ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
@@ -2210,7 +2302,7 @@
     ].join(', ');
   /** The verdict a corner chip reads. */
   const cornerVerdict = (pt: CompliancePoint | undefined): ShownVerdict =>
-    waiting ? 'not-calculated' : verdictOf(pt);
+    waiting ? 'not-calculated' : shownAs(pt?.verdict);
   /** An operating axis's ends and its design value (`VDD at 1.62 V, 1.8 V (design) and 1.98 V`):
    *  an end typed as a number or as a param the engine does not solve reads that value; any other
    *  end is quoted as typed. */
@@ -2304,7 +2396,8 @@
    *  other verdict keeps its reason in words. */
   const byValues = $derived(
     sheetVerdict === 'feasible' ||
-      (sheetVerdict === 'non-compliant' && missed[0]?.critical === true),
+      ((sheetVerdict === 'non-compliant' || sheetVerdict === 'borderline') &&
+        missed[0]?.critical === true),
   );
   /** Whether a check that is missed has a row on this sheet. The line names the first one, and its
    *  count leads to the others, so no reason repeats them. */
@@ -2368,6 +2461,7 @@
     const home = homeRun && { key: homeRun.key };
     if (byValues || isStopped) return { lead: [], rest: marked(reasonLines, home, '1') };
     if (noPointAt && sheetVerdict === 'non-compliant') return { lead: [], rest: noPointAt.lines };
+    if (nearProof) return { lead: [], rest: nearProof.lines };
     const [first, ...others] = openPoints;
     const nLead = noValueFor.length ? 0 : 1;
     if (first)
@@ -2391,8 +2485,12 @@
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
   /** A point with an undetermined verdict gives no design to step around: a change taken there would
-   *  describe values the engine did not determine. */
-  const undecided = $derived(!waiting && refRun?.points[0].verdict?.verdict === 'undetermined');
+   *  describe values the engine did not determine. The same holds where a search has no result and the table
+   *  error alone allows one. */
+  const undecided = $derived.by(() => {
+    const v = waiting ? undefined : refRun?.points[0].verdict;
+    return v?.verdict === 'undetermined' || (v?.verdict === 'borderline' && stopOf(v) !== null);
+  });
   /** The check that the line under the title names first, and where it is read: what the design misses,
    *  or its tightest requirement. */
   const firstCheck = $derived.by((): { id: string; at: ErrorPoint } | undefined => {
@@ -3175,6 +3273,11 @@
   // self-contained deliverable).
   // ── Netlist export: the run on screen written as a netlist, or refused with the engine's reason.
   let spiceOpen = $state(false);
+  /** Opens the netlist export. `from` gets the cursor back. */
+  function openSpice(from: HTMLElement | undefined): void {
+    spiceFrom = from;
+    spiceOpen = true;
+  }
   /** The export menu the dialog was opened from, which takes focus back when it closes. */
   let spiceFrom: HTMLElement | undefined;
   const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
@@ -3208,7 +3311,7 @@
    *  verdict and the condition, and the process the tables declare loads its models. */
   const spice = $derived.by(() => {
     if (!spiceOpen) return undefined;
-    const verdict = sheetVerdict;
+    const verdict = badgeVerdict === 'not-calculated' ? undefined : badgeVerdict;
     // The run on screen has a design to write where its own point has one, whatever a corner says.
     const own = result?.designPoint;
     // As segments for the dialog's quote, which marks the names in them. A reason that the panel
@@ -3248,6 +3351,8 @@
       );
     if (!own || own.verdict === 'undetermined')
       return refused(`The design is ${VERDICT_WORDS.undetermined}.`);
+    if (own.verdict === 'borderline' && stopOf(own))
+      return refused('No design was found, although the table error allows one.');
     if (result.withheld && Object.keys(result.withheld).length)
       return refused('Part of the design is withheld, so no design was found.');
     // The netlist names each block's device as the run bound it (bindDeclaredPolarity).
@@ -3269,7 +3374,7 @@
       ...(refKey ? { condition: condLabel(refKey) } : {}),
       ...(typeof corner === 'string' ? { corner } : {}),
       ...(typeof temp === 'number' ? { temp } : {}),
-      ...(verdict ? { verdict: `${VERDICT_WORDS[verdict]}${verdictPlace}` } : {}),
+      ...(verdict ? { verdict: `${wordOf(verdict)}${verdictPlace}` } : {}),
     };
     return {
       verdict,
@@ -3332,7 +3437,8 @@
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...[...warnLines, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
-      ...rangeNotes.map((n) => `# note: ${n}`),
+      // The text has no row beside a note, so the note names its value.
+      ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
       ...(unitsNote ? [`# note: ${unitsNote}`] : []),
       ...(widthsNote ? [`# note: ${widthsNote}`] : []),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
@@ -3542,7 +3648,13 @@
    *  the reading: the sized design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
     r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
-  const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '!', fail: '✗', na: '—' };
+  const CHIP: Record<CheckMark, string> = {
+    pass: '✓',
+    amber: '!',
+    borderline: NEAR_MISS,
+    fail: '✗',
+    na: '—',
+  };
   /** The table roles, stated on the checks and corner tables' elements. A narrow panel lays those
    *  tables out as blocks and flex rows, and a browser that then drops the elements' own table
    *  semantics keeps these. They are written as expressions, not literals, because the
@@ -3555,9 +3667,10 @@
     cell: 'cell',
   } as const;
   /** The glyph class of a check's status (the shared .g looks). */
-  const STATUS_GLYPH: Record<CheckStatus, string> = {
+  const STATUS_GLYPH: Record<CheckMark, string> = {
     pass: 'ok',
     amber: 'near',
+    borderline: 'near',
     fail: 'fail',
     na: 'no',
   };
@@ -4281,12 +4394,12 @@
 
 <!-- A check's margin (a fraction) as a bar cut at ±100 %: the zero tick in ink, the margin as a filled span
      to its left (fails) or right (passes). -->
-{#snippet marginBar(m: number)}
+{#snippet marginBar(m: number, isNear: boolean)}
   {#if Number.isFinite(m)}
     {@const c = Math.max(-100, Math.min(100, m * 100))}
     <span class="bar" aria-hidden="true"
       ><i
-        class={m < 0 ? 'b-fail' : 'b-ok'}
+        class={m >= 0 ? 'b-ok' : isNear ? 'b-near' : 'b-fail'}
         style="left:{c < 0 ? 50 + c / 2 : 50}%;width:{Math.abs(c) / 2}%"
       ></i><i class="b-zero"></i></span
     >
@@ -4366,8 +4479,8 @@
            follow. -->
       {#snippet leadLine()}
         <p class="slead">
-          {#snippet word()}<b class="vw {wordClass(v)}"
-              >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
+          {#snippet word()}<b class="vw {isComparing ? 'calc' : wordClass(v)}"
+              >{capital(wordOf(badgeVerdict))}</b
             >{verdictPlace}{/snippet}
           {#if openItems}{@render word()}<OpenItems
               {...openItems}
@@ -4379,13 +4492,18 @@
             />{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
               class="lv">{@render word()}</span
             >
-            {@render lineValues()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
+            {@render lineValues()}{@render hint()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
               class="lv">{@render word()}</span
             >
             <span class="lv" data-no-operating-point
               ><span class="g fail" aria-hidden="true">{CHIP.fail}</span>
               {VERDICT_WORDS['no-operating-point']} at {noPointAt.where}</span
-            >{:else if openPoints.length}<span class="lv">{@render word()}</span>
+            >{:else if nearProof}<span class="lv">{@render word()}</span>
+            <span class="lv" data-near-proof
+              ><span class="g near" aria-hidden="true">{CHIP.borderline}</span>
+              {@render line(nearProof.text)}</span
+            >
+            {@render hint()}{:else if openPoints.length}<span class="lv">{@render word()}</span>
             {#each lead as l, k (k)}<span class="lv" data-open-reason>{@render line(l)}</span
               >{/each}{:else}{@render word()}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
@@ -4622,11 +4740,26 @@
       checkLabelOf(rr.doc, id),
     )}{SAME_WIDTH}{:else}{@render missValues(m, marks)}{/if}
 {/snippet}
+<!-- The mark of a miss: ◐ where it is smaller than its table error. -->
+{#snippet missGlyph({ within }: CheckMarks)}<span
+    class="g {within ? 'near' : 'fail'}"
+    aria-hidden="true">{within ? CHIP.borderline : CHIP.fail}</span
+  >{/snippet}
+<!-- What settles a borderline verdict. The design is simulated from its netlist. -->
+{#snippet hint()}
+  {#if nearHint}<span class="lv" data-near-hint
+      >{#if nearHint.isDesign}simulate <button
+          type="button"
+          class="iref lab"
+          onclick={(e) => openSpice(e.currentTarget)}>the design</button
+        > to find out{:else}{nearHint.text}{/if}</span
+    >{/if}
+{/snippet}
 {#snippet lineValues()}
   {#if missed.length}
     {@const [first, second] = missed}
     <span class="lv" data-missed={keyOf(first.ref)}
-      >{#if first.fails}<span class="g fail" aria-hidden="true">{CHIP.fail}</span>{/if}
+      >{#if first.fails}{@render missGlyph(lineMarks(first))}{/if}
       {@render missValues(
         first,
         lineMarks(first),
@@ -4823,7 +4956,7 @@
        calculated, and says why in its own item's words. It still renders — its device control is
        how a refusal is fixed. -->
   {@const over = cardOver(path)}
-  {@const bv = over?.verdict}
+  {@const bv = shownAs(over)}
   {@const look = lookOf(bv)}
   {@const why = blockLines(over, c, path)}
   {@const at = path.join(PATH_SEP)}
@@ -4837,7 +4970,7 @@
   {@const idMark = blockMark('id', c?.sizing?.ok ? c.sizing.id : undefined, 'row')}
   <div
     class="suse"
-    data-verdict={bv ?? 'not-calculated'}
+    data-verdict={bv}
     data-block={at}
     data-item={itemKey({ kind: 'sheet', path: [...path], name: '' })}
   >
@@ -4850,10 +4983,9 @@
         aria-expanded={opened.has(bkey)}
         data-block-toggle={at}
         onclick={() => toggleOpen(bkey)}
-        ><span class="g {wordClass(bv)}" title={VERDICT_WORDS[bv ?? 'not-calculated']}
-          >{look.glyph}</span
-        ><span class="vh">{VERDICT_WORDS[bv ?? 'not-calculated']}</span><b class="bname">{name}</b
-        ></button
+        ><span class="g {wordClass(bv)}" title={wordOf(bv)}>{look.glyph}</span><span class="vh"
+          >{wordOf(bv)}</span
+        ><b class="bname">{name}</b></button
       >
       <span class="bdev">
         <!-- Any block whose entry is local gets the control, at any depth: the binding is written
@@ -5051,7 +5183,8 @@
     <!-- The design point's entry reads the same point the compliance count reads. -->
     {@const dpt = refRun?.points[0]}
     {@const dv = cornerVerdict(dpt)}
-    {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
+    {@const dlook = lookOf(dv)}
+    {@const dload = loadContext(dpt?.verdict?.verdict)}
     {@const dline =
       !dpt || waiting || unfound || passes(dpt)
         ? undefined
@@ -5077,8 +5210,8 @@
        does. -->
       <span class="sedge" data-design-point data-verdict={dv}>
         <span class="vbadge {dlook.cls}"
-          >{dlook.glyph}
-          {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
+          >{@render verdictGlyph(dv)}
+          {(dload ? capital : String)(wordOf(dv))}{dload}</span
         >
         ·
         {@render advisoryFails(dpt?.verdict)}
@@ -5094,18 +5227,19 @@
         {@const solved = rangeEndSolved(e)}
         {@const v = waiting ? undefined : e.verdict?.verdict}
         {@const miss = waiting ? undefined : endMiss(e)}
-        {@const look = lookOf(v)}
+        {@const word = waiting ? undefined : shownAs(e.verdict)}
+        {@const look = lookOf(word)}
         <span
           class="sedge"
           title={rangeEndTitle(e, lines)}
           data-range-end={e.name}
           data-corner={e.corner?.map((k) => `${k.param}=${k.end}`).join(',')}
-          data-verdict={v ?? 'not-calculated'}
+          data-verdict={word ?? 'not-calculated'}
         >
           <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
           <span class="vbadge {look.cls}"
-            >{look.glyph}{v || !lines.length
-              ? ` ${VERDICT_WORDS[v ?? 'not-calculated']}`
+            >{@render verdictGlyph(word)}{v || !lines.length
+              ? ` ${wordOf(word ?? 'not-calculated')}`
               : ''}</span
           >
           ·
@@ -5148,14 +5282,14 @@
             {@const w = cornerVerdict(pt)}
             {@const [why] = waiting ? [] : pointLines(r, pt)}
             {@const miss = missAt(r, pt)}
-            {@const lk = lookOf(w === 'not-calculated' ? undefined : w)}
+            {@const lk = lookOf(w)}
             <span
               class="sedge"
               data-design-point={pt.rangeEnd === undefined ? '' : undefined}
               data-range-end={pt.rangeEnd}
               data-verdict={w}
             >
-              <span class="vbadge {lk.cls}">{lk.glyph} {VERDICT_WORDS[w]}</span>
+              <span class="vbadge {lk.cls}">{@render verdictGlyph(w)} {wordOf(w)}</span>
               ·
               {@render advisoryFails(pt.verdict)}
               {pt.rangeEnd !== undefined
@@ -5262,6 +5396,9 @@
   {/if}
 {/snippet}
 
+{#snippet verdictGlyph(v: ShownVerdict | undefined)}<span class:nearglyph={v === 'borderline'}
+    >{lookOf(v).glyph}</span
+  >{/snippet}
 {#snippet conditionTable()}
   <!-- Every selected condition, each with its own two answers and its own label. The aggregate
    in the verdict sentence is a fold of exactly these rows, and never replaces them. Holding the
@@ -5290,6 +5427,7 @@
             {@const notes = waiting ? [] : rowNotes(r)}
             {@const count = waiting ? '' : rowCornerCount(r)}
             {@const cls = waiting ? '' : runClass(r)}
+            {@const verdict = waiting ? 'not-calculated' : rowVerdict(r)}
             <tr
               role={ROLE.row}
               class="st-{cls}"
@@ -5300,11 +5438,11 @@
               <td role={ROLE.cell} class="cdes" title={CONTROL_HELP.cornerDesign}
                 >{designCell(r)}</td
               >
-              <td role={ROLE.cell} class="ccl"
-                >{waiting ? `— ${VERDICT_WORDS['not-calculated']}` : rowCell(r)}</td
+              <td role={ROLE.cell} class="ccl">{@render verdictGlyph(verdict)} {wordOf(verdict)}</td
               >
               {#if hasRange}<td role={ROLE.cell} class="ccv" title={rangeTitle(r)}
-                  >{#if count}{count}
+                  >{#if count}{@render verdictGlyph(verdict)}
+                    {count}
                     {#if cornerAxesWords}<span class="caxes">{`${cornerAxesWords} `}</span
                       >{/if}corners comply{/if}</td
                 >{/if}
@@ -5580,16 +5718,19 @@
                the badge stays empty rather than say it twice. -->
             <span class="sbusy" data-feasibility data-verdict="none"></span>
           {:else}
-            {@const look = lookOf(sheetVerdict)}
+            {@const look = lookOf(badgeVerdict)}
+            <!-- A screen reader hears the verdict when it is final, because the region is busy until then. -->
             <span
               class="vbadge {look.cls}"
+              role="status"
+              aria-busy={badgeVerdict === 'calculating'}
               title={waiting
                 ? undefined
                 : sheetVerdict === 'infeasible'
                   ? VERDICT_TITLE.infeasible
                   : CONTROL_HELP.feasBadge}
               data-feasibility
-              data-verdict={sheetVerdict ?? 'not-calculated'}>{look.glyph} {verdictWords}</span
+              data-verdict={badgeVerdict}>{@render verdictGlyph(badgeVerdict)} {verdictWords}</span
             >
             {#if badgeStamp}<span class="sheldat" title={CONTROL_HELP.cornerBase} data-badge-stamp
                 >{badgeStamp}</span
@@ -5680,8 +5821,7 @@
                   onclick={(e) => {
                     const menu = e.currentTarget.closest('details') as HTMLDetailsElement;
                     menu.open = false;
-                    spiceFrom = menu.querySelector('summary') ?? undefined;
-                    spiceOpen = true;
+                    openSpice(menu.querySelector('summary') ?? undefined);
                   }}
                   data-spice-open>Netlist…</button
                 >
@@ -5822,7 +5962,7 @@
           after={openItems ? undefined : belowEquations}
           tools={onKept && keepAndCompare}
           searched={searchedNote}
-          hintOf={lengthHint}
+          {hintOf}
           isWaiting={waiting}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
@@ -6103,11 +6243,9 @@
                           <!-- Over several corners the mark follows the worst case: a check that holds
                            here and fails at another corner reads as failing. A margin that is smaller
                            than its table error reads as a near miss. -->
-                          {@const shown = worstFails
-                            ? 'fail'
-                            : marks.within && r.status === 'pass'
-                              ? 'amber'
-                              : r.status}
+                          {@const isMiss = worstFails || r.status === 'fail'}
+                          {@const shown = checkMark(isMiss ? 'fail' : r.status, !!marks.within)}
+                          {@const isNear = shown === 'borderline'}
                           {@const key = `check:${r.id}`}
                           <tr
                             role={ROLE.row}
@@ -6121,7 +6259,7 @@
                               ><span
                                 class="g {STATUS_GLYPH[shown]}"
                                 data-mark={shown}
-                                title={shown === 'amber'
+                                title={shown === 'amber' || isNear
                                   ? marks.within
                                     ? CONTROL_HELP.withinTableError
                                     : CONTROL_HELP.amber
@@ -6151,10 +6289,14 @@
                                   about="the limit of {checkLabelOf(rr.doc, r.id)}"
                                 /></td
                               >
-                              <td role={ROLE.cell} class="m rmar" class:neg={r.marginPct < 0}
-                                >{checkMarginText(r)}</td
+                              <td
+                                role={ROLE.cell}
+                                class="m rmar"
+                                class:neg={r.marginPct < 0 && !isNear}
+                                class:near={r.marginPct < 0 && isNear}>{checkMarginText(r)}</td
                               >
-                              <td role={ROLE.cell} class="rbar">{@render marginBar(r.marginPct)}</td
+                              <td role={ROLE.cell} class="rbar"
+                                >{@render marginBar(r.marginPct, isNear)}</td
                               >
                             {/if}
                             <td role={ROLE.cell} class="rcrit"
@@ -6181,7 +6323,8 @@
                               ><span class="m req rrel">{@render relation(r)}</span
                               >{#if w || noNumberText(r)}<span
                                   class="rsworst"
-                                  class:neg={worstFails}
+                                  class:neg={worstFails && !isNear}
+                                  class:near={worstFails && isNear}
                                   title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
                                   data-worst-at={r.id}>{@render worstText(r, w, marks.within)}</span
                                 >{/if}{#if r.region === 'saturation' && noHeadroom.length}<span
@@ -7218,6 +7361,12 @@
   .vw.fail {
     color: var(--fail);
   }
+  .vw.near {
+    color: var(--near);
+  }
+  .vw.calc {
+    color: var(--muted);
+  }
   .vw.und,
   .vw.no {
     color: var(--und);
@@ -7993,6 +8142,10 @@
   .rmar.neg {
     color: var(--fail);
   }
+  .rmar.near,
+  .rsworst.near {
+    color: var(--near);
+  }
   /* Each check keeps its name, value, margin and bar on one line. Its relation and the point
      where it is tightest follow whole on a second line, red where it fails there. */
   .srules td.name {
@@ -8181,6 +8334,9 @@
   .bar .b-fail {
     background: var(--fail);
   }
+  .bar .b-near {
+    background: var(--near);
+  }
   .bar .b-zero {
     left: 50%;
     width: 1px;
@@ -8220,6 +8376,9 @@
   }
   .scorntab tr.hl {
     background: var(--fail-tint);
+  }
+  .scorntab tr.st-near .ccl {
+    color: var(--near);
   }
   .scorntab tr.st-no .ccl {
     color: var(--fail);

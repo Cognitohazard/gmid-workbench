@@ -27,6 +27,7 @@ import {
   sizeDevice,
   SIZER_READOUT,
   sizingTableErrors,
+  sameLength,
   storedAround,
   tableErrorMarked,
   tableFallbacks,
@@ -197,7 +198,7 @@ export function createSizing(o: {
   /** `v` where this table reaches it, on the stored length where it is one but for rounding. */
   const reached = (v: number): number | undefined => {
     if (!lengths?.length) return undefined;
-    const near = lengths.find((l) => Math.abs(l - v) <= 1e-9 * l);
+    const near = lengths.find((l) => sameLength(v, l));
     if (near !== undefined) return near;
     return v > lengths[0] && v < lengths[lengths.length - 1] ? v : undefined;
   };
@@ -720,11 +721,10 @@ export function createSizing(o: {
           error,
           unit,
           reads: of.reads,
-          gaps: of.gaps,
           device: of.reads.find((r) => r.axis === error.most?.axis),
           alone: true,
         }),
-      estimate: estimateLine(true),
+      estimate: estimateLine(error, true),
     };
   }
   /** What the errors leave out. */

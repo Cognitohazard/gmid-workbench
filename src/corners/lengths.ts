@@ -32,7 +32,7 @@ export interface LengthBetween extends StoredAround {
   readonly param: string;
   /** The length [m]. */
   readonly length: number;
-  /** Whether it is typed at that place. An expression gives any other one, or the tool finds it. */
+  /** Whether it is typed at that place. An expression gives any other one. */
   readonly isTyped: boolean;
   /** Each transistor that has the length, by its path (`bias.M3`), with the conditions at which its table
    *  doesn't store it. There are none where every table of the transistor stores it. */
@@ -47,11 +47,20 @@ export interface LengthBetween extends StoredAround {
 export const SAME_LENGTH = 1e-6;
 export const sameLength = (a: number, b: number): boolean => Math.abs(a - b) <= SAME_LENGTH * b;
 
-const lengthsOf = (table: AnyTable) => table.grid.axes.find(({ name }) => name === 'l');
+const lengthAxis = (table: AnyTable) => table.grid.axes.find(({ name }) => name === 'l');
+
+/** The lengths that a table stores, shortest first. */
+export const lengthsIn = (table: AnyTable): readonly number[] => [
+  ...(lengthAxis(table)?.values ?? []),
+];
+
+/** The lengths of the first list that each other one has too. */
+export const sharedLengths = ([first = [], ...others]: readonly (readonly number[])[]): number[] =>
+  first.filter((l) => others.every((list) => list.some((x) => sameLength(x, l))));
 
 /** Whether `table` is read between two of its lengths at `length`. */
 const isBetween = (table: AnyTable, length: number): boolean => {
-  const axis = lengthsOf(table);
+  const axis = lengthAxis(table);
   if (!axis || betweenPoints(axis, length) === undefined) return false;
   return !axis.values.some((l) => sameLength(length, l));
 };
@@ -63,8 +72,7 @@ export function storedAround(
   length: number,
 ): StoredAround | undefined {
   if (!tables.some((t) => isBetween(t, length))) return undefined;
-  const [first, ...others] = [...new Set(tables)].map((t) => [...(lengthsOf(t)?.values ?? [])]);
-  const shared = first.filter((l) => others.every((ls) => ls.some((x) => sameLength(x, l))));
+  const shared = sharedLengths([...new Set(tables)].map(lengthsIn));
   const below = shared.filter((l) => l < length).at(-1);
   const above = shared.find((l) => l > length);
   return { ...(below === undefined ? {} : { below }), ...(above === undefined ? {} : { above }) };
@@ -72,8 +80,8 @@ export function storedAround(
 
 /**
  * Every length of `doc` that a transistor's table does not store at one of the conditions `keys`, each once
- * and in the order of the circuit. One that an expression gives or that the tool finds needs `result`, a
- * calculation of the sheet, because its number is there.
+ * and in the order of the circuit. One that an expression gives needs `result`, a calculation of the sheet,
+ * because its number is there.
  */
 export function lengthsBetween(
   doc: SheetDoc | LinedSheet,

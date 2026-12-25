@@ -1,71 +1,47 @@
 // The table error: how far the results of a sheet can be off because its devices are read between
 // the stored points of their tables.
 //
-// The sized design is held, as a corner check holds it, and evaluated on tables whose reads are
-// shifted (sheet/tableshift.ts).
-//
-// The estimate only adds to a result. It never changes a number, a check or a verdict.
+// The sized design is held at one condition, as a corner check holds it, and evaluated on tables whose reads
+// are shifted (sheet/tableerror.ts).
 //
 // Pure; zero DOM.
 
 import type { ConditionKey, DeviceTable } from '../types';
 import {
+  hasDesign,
   OWN_DEVICE,
-  devicesIn,
   rangeEndFinished,
-  treeCheckResults,
   type CheckResult,
+  type Item,
   type LinedSheet,
-  type SheetBlockReport,
   type SheetDoc,
   type SheetRefIndex,
-  type SheetResult,
 } from '../sheet';
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import {
-  errorOver,
-  readAt,
-  readsOf,
-  runShifts,
-  shifted,
-  type DeviceRead,
-  type ReadBetween,
-  type ShiftedRun,
-  type TableError,
-  type TableErrorGap,
-} from '../sheet/tableshift';
-import { childPath } from '../sheet/types';
+  changeWith,
+  errorOf,
+  errorsAt,
+  noErrors,
+  type CheckTableError,
+  type PointTableErrors,
+  type TableErrorOf,
+} from '../sheet/tableerror';
 import {
-  answered,
-  evaluateHeld,
-  heldAt,
-  type HeldDesign,
-  type HeldOptions,
-  type Tables,
-} from './held';
+  causeOf,
+  errorOver,
+  shifted,
+  shiftsOf,
+  type DeviceSpan,
+  type ReadBetween,
+  type TableError,
+} from '../sheet/tableshift';
+import { heldAt, type HeldOptions } from './held';
 import type { CharacterizedDevice, ConditionRun, DeviceLookup } from './index';
 
-/** The table error of a check: of each side, and of the margin between them. The margin has its own
- *  error, because the errors of the two sides can cancel or add. */
-export interface CheckTableError {
-  readonly lhs: TableError;
-  readonly rhs: TableError;
-  readonly margin: TableError;
-}
-
-/** The table errors at one point of a condition: its centre, or one end of the operating range. */
-export interface PointTableErrors {
-  /** The name of the range end. Absent at the centre. */
-  readonly rangeEnd?: string;
-  /** By name, and by block path and name for what a block reports: its outputs, its solved values
-   *  and the operating point of its device (`tail.id`). */
-  readonly values: Readonly<Record<string, TableError>>;
-  /** By check id, and by block path and id for a check of a block. */
-  readonly checks: Readonly<Record<string, CheckTableError>>;
-  readonly reads: readonly ReadBetween[];
-  readonly gaps: readonly TableErrorGap[];
-}
+export { noErrors } from '../sheet/tableerror';
+export type { CheckTableError, PointTableErrors, TableErrorOf } from '../sheet/tableerror';
 
 /** What an estimate takes besides the sheet, its devices and the condition. */
 export interface TableErrorOptions extends HeldOptions {
@@ -73,90 +49,6 @@ export interface TableErrorOptions extends HeldOptions {
    *  Absent: all of them. A caller that shows the centre first asks for it alone. */
   readonly points?: 'centre' | 'ends';
 }
-
-// --- the shifted design ---------------------------------------------------------------------------
-
-/** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
-function numbersOf(res: SheetResult): Map<string, number> {
-  const out = new Map<string, number>();
-  const put = (name: string, v: number): void => {
-    if (Number.isFinite(v)) out.set(name, v);
-  };
-  for (const [name, v] of Object.entries(res.values)) put(name, v);
-  const walk = (blocks: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const b of blocks ?? []) {
-      const at = childPath(path, b.name);
-      for (const from of [b.point, b.provides, b.solved])
-        for (const [name, v] of Object.entries(from ?? {})) put(childPath(at, name), v);
-      walk(b.blocks, at);
-    }
-  };
-  walk(res.blocks, '');
-  return out;
-}
-
-/** The two sides and the margin of every check of one evaluation that gave numbers. */
-const marginsOf = (res: SheetResult): Map<string, CheckResult> =>
-  new Map([...treeCheckResults(res)].filter(([, c]) => Number.isFinite(c.rawMargin)));
-
-/** The error of each value, by name. */
-const valueErrors = (
-  axes: readonly (readonly ShiftedRun[])[],
-  values: ReadonlyMap<string, number>,
-): Record<string, TableError> =>
-  Object.fromEntries(
-    [...values].map(([name, v]) => [
-      name,
-      errorOver(axes, (r) => r.values.get(name)! - v, Math.abs(v)),
-    ]),
-  );
-
-/** The table errors of the design at one point. */
-function errorsAt(
-  design: HeldDesign,
-  set: Readonly<Record<string, number>>,
-  rangeEnd?: string,
-): PointTableErrors {
-  const at = rangeEnd === undefined ? {} : { rangeEnd };
-  const stored = answered(evaluateHeld(design, set));
-  if (!stored) return { ...at, ...nothing('no-answer') };
-  const devices: DeviceRead[] = [];
-  devicesIn(stored, (sizing, device) => {
-    const table = design.tables.get(device);
-    devices.push({ device, table, at: (axis) => readAt(sizing, axis) });
-    return [];
-  });
-  const { reads, shifts, gaps: unmoved } = readsOf(devices);
-  const values = numbersOf(stored);
-  const checks = marginsOf(stored);
-  const { axes, gaps } = runShifts(shifts, { values, checks }, (shift) => {
-    const res = answered(evaluateHeld(design, set, (_, table) => shifted(table, shift)));
-    return res && { values: numbersOf(res), checks: marginsOf(res) };
-  });
-  const checkError = ([id, c]: [string, CheckResult]): [string, CheckTableError] => {
-    const [l, r] = [Math.abs(c.lhsValue), Math.abs(c.rhsValue)];
-    const of = (key: 'lhsValue' | 'rhsValue' | 'rawMargin', scale: number): TableError =>
-      errorOver(axes, (run) => run.checks.get(id)![key] - c[key], scale);
-    return [
-      id,
-      { lhs: of('lhsValue', l), rhs: of('rhsValue', r), margin: of('rawMargin', Math.max(l, r)) },
-    ];
-  };
-  return {
-    ...at,
-    values: valueErrors(axes, values),
-    checks: Object.fromEntries([...checks].map(checkError)),
-    reads,
-    gaps: [...unmoved, ...gaps],
-  };
-}
-
-const nothing = (why: 'no-design' | 'no-answer'): PointTableErrors => ({
-  values: {},
-  checks: {},
-  reads: [],
-  gaps: [{ why }],
-});
 
 // --- the estimate ---------------------------------------------------------------------------------
 
@@ -171,7 +63,8 @@ const nothing = (why: 'no-design' | 'no-answer'): PointTableErrors => ({
  *
  * It costs up to seven evaluations of the sized design for each point, beside one on the table as
  * stored. A design under an assumed voltage has its errors at the centre too, because nothing around
- * that voltage moves. Pure.
+ * that voltage moves. Where the design has values without an answer, only a point whose verdict waits for
+ * its errors (Compared.notCompared) has some. Pure.
  */
 export function tableErrors(
   doc: SheetDoc | LinedSheet,
@@ -182,34 +75,36 @@ export function tableErrors(
   base: ConditionKey = key,
   options: TableErrorOptions = {},
 ): PointTableErrors[] {
-  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
+  const { run, sized, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, {
+    ...options,
+    partly: true,
+  });
+  const isWhole = hasDesign(sized.result?.items ?? []);
   const asked = run.points.filter(
     ({ rangeEnd }) =>
       options.points === undefined || (options.points === 'centre') === (rangeEnd === undefined),
   );
-  return asked.map(({ rangeEnd }): PointTableErrors => {
+  return asked.map(({ rangeEnd, verdict }): PointTableErrors => {
     const at = rangeEnd === undefined ? {} : { rangeEnd };
-    if (!design) return { ...at, ...nothing('no-design') };
-    const set = setAt(run, rangeEnd);
-    return set ? errorsAt(design, set, rangeEnd) : { ...at, ...nothing('no-answer') };
+    if (!design || !(isWhole || verdict?.notCompared)) return { ...at, ...noErrors('no-design') };
+    const point = pointOf(run, rangeEnd);
+    return { ...at, ...(point ? errorsAt(design, point.set, point.items) : noErrors('no-answer')) };
   });
 }
 
-/** The values a point of a run is evaluated with: none at the centre, those of the range end at
- *  one. Undefined where the engine did not calculate the end, or calculated it only in part. */
-function setAt(
-  run: ConditionRun,
+/** What a point of a run is evaluated with: no value at the centre, those of the range end at one. Its list
+ *  says what fails there. Undefined where the engine did not calculate the end. One that it calculated only
+ *  in part counts where its verdict waits for the errors. */
+function pointOf(
+  { result }: ConditionRun,
   rangeEnd: string | undefined,
-): Readonly<Record<string, number>> | undefined {
-  if (!run.result) return undefined;
-  if (rangeEnd === undefined) return {};
-  const end = run.result.rangeEnds?.find((e) => e.name === rangeEnd);
-  return end && rangeEndFinished(end) ? end.set : undefined;
+):
+  { readonly set: Readonly<Record<string, number>>; readonly items?: readonly Item[] } | undefined {
+  if (!result) return undefined;
+  if (rangeEnd === undefined) return { set: {}, items: result.items };
+  const end = result.rangeEnds?.find((e) => e.name === rangeEnd);
+  return end && (rangeEndFinished(end) || end.verdict?.notCompared) ? end : undefined;
 }
-
-/** One number of a point, by its name in PointTableErrors. */
-export type TableErrorOf =
-  { readonly value: string } | { readonly check: string; readonly side: 'lhs' | 'rhs' | 'margin' };
 
 /**
  * The device that causes most of one table error: the only one read between stored points of the
@@ -230,31 +125,18 @@ export function tableErrorDevice(
   of: TableErrorOf,
   options: TableErrorOptions = {},
 ): ReadBetween | undefined {
-  const { most } = 'value' in of ? errors.values[of.value] : errors.checks[of.check][of.side];
+  const { most } = errorOf(errors, of);
   if (!most) return undefined;
-  const reads = errors.reads.filter((r) => r.axis === most.axis);
+  const reads = errors.reads.filter((r) => r.axis === most.axis && most.devices.includes(r.device));
   if (reads.length === 1) return reads[0];
-  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
-  const set = setAt(run, errors.rangeEnd);
-  if (!design || !set) return undefined;
-  const number = (tables?: Tables): number => {
-    const res = answered(evaluateHeld(design, set, tables));
-    if (!res) return NaN;
-    if ('value' in of) return numbersOf(res).get(of.value) ?? NaN;
-    const c = marginsOf(res).get(of.check);
-    return c ? { lhs: c.lhsValue, rhs: c.rhsValue, margin: c.rawMargin }[of.side] : NaN;
-  };
-  const stored = number();
-  const net = number((_, table) => shifted(table, most)) - stored;
-  /** What remains of the error without the device: less than half of it, or it is not the cause. */
-  let remains = Math.abs(net) / 2;
-  let cause: ReadBetween | undefined;
-  for (const r of reads) {
-    const alone = number((d, table) => (d === r.device ? shifted(table, most) : table)) - stored;
-    const without = Math.abs(net - alone);
-    if (without < remains) [remains, cause] = [without, r];
-  }
-  return cause;
+  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, {
+    ...options,
+    partly: true,
+  });
+  const point = pointOf(run, errors.rangeEnd);
+  if (!design || !point) return undefined;
+  const change = changeWith(design, point.set, of, most);
+  return causeOf(change(most.devices), reads, ({ device }) => change([device]));
 }
 
 /**
@@ -270,18 +152,12 @@ export function sizingTableErrors(
   bias: Readonly<Record<string, number>>,
   more?: (sized: SizeResult) => Readonly<Record<string, number>>,
 ): Pick<PointTableErrors, 'values' | 'reads' | 'gaps'> | undefined {
-  const size = (
-    table: DeviceTable,
-  ): (Pick<ShiftedRun, 'values' | 'checks'> & { vgs: number }) | undefined => {
+  const size = (table: DeviceTable): { vgs: number; values: Map<string, number> } | undefined => {
     try {
       const r = sizeDevice({ ...query, table: fixTable(table, { ...bias }) });
       const { gm, gm_id, id, W, vgs } = r;
       const all = Object.entries({ ...r.quantities, gm, gm_id, id, W, vgs, ...more?.(r) });
-      return {
-        vgs,
-        values: new Map(all.filter(([, v]) => Number.isFinite(v))),
-        checks: new Map(),
-      };
+      return { vgs, values: new Map(all.filter(([, v]) => Number.isFinite(v))) };
     } catch {
       return undefined; // sizeDevice throws where the pair can't be met
     }
@@ -291,9 +167,22 @@ export function sizingTableErrors(
   if (!stored) return undefined;
   const at = (axis: string): number | undefined =>
     axis === 'l' ? L : axis === 'vgs' ? stored.vgs : bias[axis];
-  const { reads, shifts, gaps: unmoved } = readsOf([{ device: OWN_DEVICE, table, at }]);
-  const { axes, gaps } = runShifts(shifts, stored, (shift) => size(shifted(table, shift)));
-  return { values: valueErrors(axes, stored.values), reads, gaps: [...unmoved, ...gaps] };
+  const device: DeviceSpan = { device: OWN_DEVICE, table, closest: at, other: at };
+  const { axes, reads, gaps } = shiftsOf([device], false);
+  const runs = axes.map(({ axis, marks, devices }) => ({
+    axis,
+    devices,
+    runs: [...marks].map((by) => ({ by, numbers: size(shifted(table, { axis, by }))?.values })),
+  }));
+  const error = (name: string, v: number): TableError =>
+    errorOver(runs, (moved) => (moved?.get(name) ?? NaN) - v, Math.abs(v), gaps.marks);
+  const errors = [...stored.values].map(([name, v]) => [name, error(name, v)] as const);
+  const lost = runs.filter((a) => a.runs.some(({ numbers }) => !numbers));
+  return {
+    values: Object.fromEntries(errors),
+    reads,
+    gaps: [...gaps.marks, ...lost.map(({ axis }) => ({ why: 'no-result', axis }) as const)],
+  };
 }
 
 // --- the marks ------------------------------------------------------------------------------------

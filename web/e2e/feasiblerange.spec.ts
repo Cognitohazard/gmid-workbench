@@ -103,7 +103,8 @@ test('a feasible range stands between the requirements that set it, and the desi
   await expect(sp.locator('[data-check-sub="offset-spec"]')).toBeInViewport();
   await sheetTab(sp, 'sensitivity');
 
-  // Just beyond each end, the design fails at a corner of its operating range. At the end it passes.
+  // Just beyond each end, a requirement misses at a corner of the operating range, by less than the error
+  // of the table. At the end, the design passes.
   const [low, high] = (await range(sp, 'gm_id_in').innerText()).split(' to ').map(Number);
   const field = gmId.locator('.num');
   const corners = sp.locator('[data-compliance]');
@@ -114,7 +115,7 @@ test('a feasible range stands between the requirements that set it, and the desi
   ]) {
     await type(field, beyond.toFixed(4));
     await expect(corners).toHaveText('Complies at 2 of 3 corners');
-    await expect(verdict).toHaveAttribute('data-verdict', 'non-compliant');
+    await expect(verdict).toHaveAttribute('data-verdict', 'borderline');
     await type(field, String(end));
     await expect(corners).toHaveText('Complies at 3 of 3 corners');
     await expect(verdict).toHaveAttribute('data-verdict', 'feasible');

@@ -6,8 +6,9 @@ import { signedMirrorDemo } from '../../demo';
 import { ekvTable } from '../../demo/ekv.fixtures';
 import type { DeviceTable } from '../../types';
 import { lineText, simplifiedText, standardProblems } from '../describe';
-import { runSheet, solvedValuesIn } from '../index';
+import { solvedValuesIn } from '../index';
 import { libraryEntries, table } from '../library.fixtures';
+import { runTrial as runSheet } from '../trial.fixtures';
 import type { DeviceResolver } from '../circuit';
 import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
 import { converted, ota } from './circuits.fixtures';
@@ -172,11 +173,21 @@ describe.each<[string, () => DeviceTable]>([
     expect(Object.keys(r.simplified!.values)).toEqual(['V(tail)']);
   });
 
-  it('names the output where a current leaves it that nothing gives', () => {
+  it.each<[string, Partial<FileSheet>]>([
+    ['is free', {}],
+    [
+      'has a typed range',
+      {
+        params: [...ota().params!, sought('V_o', 0.5, 1.3, 'V')],
+        required: { 'V(out)': 'V_o' },
+      },
+    ],
+  ])('names the output where a current leaves it that nothing gives and it %s', (_, over) => {
     const { r } = both(
       ota({
         imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, vb: 'find' },
         elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 1e-6 }],
+        ...over,
       }),
       tableOf(),
     );

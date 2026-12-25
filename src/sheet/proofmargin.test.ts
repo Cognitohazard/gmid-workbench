@@ -20,7 +20,7 @@ import { heldDocument } from './lines.fixtures';
 import { REFS, sheet, shortTable } from './library.fixtures';
 import { withinTableError } from './proofmargin';
 import type { Cause } from './states';
-import { shiftsOfProof, type DeviceSpan, type TableShift } from './tableshift';
+import { shiftsOf, type AxisShifts, type DeviceSpan, type TableShift } from './tableshift';
 import type { SheetDoc, SheetResult } from './types';
 
 const VDS = { min: 0, max: 1.5, step: 0.1 };
@@ -114,7 +114,7 @@ describe.each(FORMATS)('a length between two stored ones, on %s', (_, run) => {
     // lower at 0.7 µm.
     expect(run(NEEDED - 0.075, 7e-7, kinked).verdict?.verdict).toBe('infeasible');
     const near = run(NEEDED - 0.05, 7e-7, kinked);
-    expect(near.verdict?.verdict).toBe('undetermined');
+    expect(near.verdict?.verdict).toBe('borderline');
     expect(openedBy(causeOf(near))).toMatchObject({
       kind: 'table-error',
       miss: expect.closeTo(0.05, 3) as number,
@@ -160,7 +160,7 @@ describe('a corner check', () => {
       evaluateSheet(heldDocument(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
         .designPoint?.verdict;
     expect(point(NEEDED - 0.1)).toBe('no-operating-point');
-    expect(point(NEEDED - 0.04)).toBe('undetermined');
+    expect(point(NEEDED - 0.04)).toBe('borderline');
   });
 });
 
@@ -184,9 +184,14 @@ it('a proof keeps the region of a transistor that its relation does not read', (
 
 describe('the message of a miss that the table does not decide', () => {
   it.each([
-    ['a sheet of the earlier format', earlier, 'The device of this sheet'],
-    ['a sheet file', asFile, 'Transistor M1'],
-  ])('says by how much it misses, and which length to simulate, on %s', (_, run, name) => {
+    [
+      'a sheet of the earlier format',
+      earlier,
+      'The device of this sheet',
+      'Simulate the device of this sheet at L = 700 nm to find out.',
+    ],
+    ['a sheet file', asFile, 'Transistor M1', 'Simulate M1 at L = 700 nm to find out.'],
+  ])('says by how much it misses, and which length to simulate, on %s', (_, run, name, hint) => {
     const c = causeOf(run(NEEDED - 0.05, 7e-7, kinked));
     const { segments, lines } = textOf(c);
     segments.forEach((s, k) => {
@@ -197,9 +202,9 @@ describe('the message of a miss that the table does not decide', () => {
       'It misses by 50 mV, and the error of the tables there can be as large.',
       `${name} has an L of 700 nm, between the stored 500 nm and 1 µm.`,
     ]);
-    expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
-      'Load a table that holds a length of 700 nm.',
-    );
+    // A proof that holds on a length between two stored ones has the same hint.
+    for (const by of [c, causeOf(run(NEEDED - 0.075, 7e-7, kinked))])
+      expect(lineText(fixOf(by)!).replaceAll(UNIT_SPACE, ' ')).toBe(hint);
   });
 });
 
@@ -217,12 +222,19 @@ describe('what a proof has to hold with', () => {
     other: (axis) => to[axis] ?? at[axis],
   });
   const on = { l: 7e-7, vds: 0.5, vsb: 0.1, vgs: 0.6 };
-  const names = (shifts: readonly TableShift[]): string[] =>
-    shifts.map(({ shift }) => `${shift.axis} ${shift.by}`);
+  /** Why the error of the tables leaves a proof open. */
+  const openBy = (...proof: Parameters<typeof withinTableError>) => withinTableError(...proof).open;
+  /** The shifts of the devices behind a proof, and the first read that no shift moves. */
+  const forProof = (devices: readonly DeviceSpan[]) => {
+    const { axes, reads, gaps } = shiftsOf(devices, true);
+    return { axes, lengths: reads.filter((r) => r.axis === 'l'), gap: gaps.verdict[0] };
+  };
+  const names = ({ axis, verdict }: AxisShifts): string[] =>
+    [...verdict].map((by) => `${axis} ${by}`);
 
   it('has the shifts of each interval on the way, and only those', () => {
-    expect(shiftsOfProof([span(nmos, { ...on, l: 5e-7 })])).toEqual({ axes: [], lengths: [] });
-    const { axes, lengths, gap } = shiftsOfProof([span(nmos, on, { ...on, vds: 0.62 })]);
+    expect(forProof([span(nmos, { ...on, l: 5e-7 })])).toEqual({ axes: [], lengths: [] });
+    const { axes, lengths, gap } = forProof([span(nmos, on, { ...on, vds: 0.62 })]);
     expect(axes.map(names)).toEqual([
       ['l near', 'l far', 'l straight', 'l below', 'l above', 'l lower', 'l upper'],
       ['vds near', 'vds far'],
@@ -232,18 +244,18 @@ describe('what a proof has to hold with', () => {
   });
 
   it('shifts an NMOS table and a PMOS table apart', () => {
-    const { axes } = shiftsOfProof([span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })]);
-    expect(axes.map((a) => a[0].table)).toEqual([nmos, pmos]);
+    const { axes } = forProof([span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })]);
+    expect(axes.map((a) => a.table)).toEqual([nmos, pmos]);
     // An error of 20 mV of one and an error of 20 mV of the other add up, though one shift of both cancels.
     const again = ({ table, shift }: TableShift): number =>
       shift.by === 'straight' ? 0.03 + (table === nmos ? 0.02 : -0.02) : 0.03;
     const devices = [span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })];
-    expect(withinTableError(0.03, devices, again)).toMatchObject({
+    expect(openBy(0.03, devices, again)).toMatchObject({
       kind: 'table-error',
       miss: 0.03,
       error: expect.closeTo(0.04, 12) as number,
     });
-    expect(withinTableError(0.03, devices.slice(0, 1), again)).toBeUndefined();
+    expect(openBy(0.03, devices.slice(0, 1), again)).toBeUndefined();
   });
 
   it('takes the largest change along an axis, and adds the axes', () => {
@@ -256,39 +268,40 @@ describe('what a proof has to hold with', () => {
     const again = ({ shift }: TableShift): number => miss + (by[`${shift.axis} ${shift.by}`] ?? 0);
     const devices = [span(nmos, { ...on, vds: 0.52 })];
     let miss = 0.0501;
-    expect(withinTableError(miss, devices, again)).toBeUndefined();
+    expect(openBy(miss, devices, again)).toBeUndefined();
     miss = 0.0499;
-    expect(withinTableError(miss, devices, again)?.kind).toBe('table-error');
+    expect(openBy(miss, devices, again)?.kind).toBe('table-error');
     // The same below zero.
     miss = -0.0501;
-    expect(withinTableError(miss, devices, again)).toBeUndefined();
+    expect(openBy(miss, devices, again)).toBeUndefined();
   });
 
   it('says whether the proof fails on a shifted table or has no number there', () => {
     const devices = [span(nmos, on)];
     const upper = (moved: 'unproved' | undefined) =>
-      withinTableError(1, devices, ({ shift }) => (shift.by === 'upper' ? moved : 1));
+      openBy(1, devices, ({ shift }) => (shift.by === 'upper' ? moved : 1));
+    const read = { device: 'M1', axis: 'l', at: 7e-7, points: [5e-7, 1e-6] };
     expect(upper('unproved')).toEqual({
       kind: 'table-error',
       miss: 1,
-      lengths: [{ device: 'M1', axis: 'l', at: 7e-7, points: [5e-7, 1e-6] }],
+      lengths: [read],
+      source: { axis: 'l', reads: [read], simulate: read },
     });
     expect(upper(undefined)).toMatchObject({ miss: 1, gap: { why: 'no-result', axis: 'l' } });
   });
 
   it('proves nothing from a read below the first stored drain-source voltage', () => {
     const first = { why: 'first-step', axis: 'vds', step: 0.1, devices: ['M1'] };
-    expect(shiftsOfProof([span(nmos, { ...on, vds: 0.02 })]).gap).toEqual(first);
-    expect(shiftsOfProof([span(pmos, { ...on, vgs: -0.6, vds: -0.02 })]).gap).toEqual({
+    expect(forProof([span(nmos, { ...on, vds: 0.02 })]).gap).toEqual(first);
+    expect(forProof([span(pmos, { ...on, vgs: -0.6, vds: -0.02 })]).gap).toEqual({
       ...first,
       step: -0.1,
     });
     // A search stops within its tolerance of 0 V, where the table has a point.
-    for (const vds of [0, 1e-6])
-      expect(shiftsOfProof([span(nmos, { ...on, vds })]).gap).toBeUndefined();
-    expect(shiftsOfProof([span(pmos, { ...on, vgs: -0.6, vds: -1e-6 })]).gap).toBeUndefined();
+    for (const vds of [0, 1e-6]) expect(forProof([span(nmos, { ...on, vds })]).gap).toBeUndefined();
+    expect(forProof([span(pmos, { ...on, vgs: -0.6, vds: -1e-6 })]).gap).toBeUndefined();
     // The end of the range that is further from a solution can lie there.
-    expect(shiftsOfProof([span(nmos, on, { ...on, vds: 0.02 })]).gap).toBeUndefined();
+    expect(forProof([span(nmos, on, { ...on, vds: 0.02 })]).gap).toBeUndefined();
   });
 
   it('counts there where the table stores a gds at 0 V and a first step of up to 30 mV', () => {
@@ -302,23 +315,60 @@ describe('what a proof has to hold with', () => {
         }),
         { l: 5e-7, vds: 0.01, vsb: 0.1, vgs: 0.6 },
       );
-    const near = shiftsOfProof([at(0.025)]);
+    const near = forProof([at(0.025)]);
     expect(near.gap).toBeUndefined();
     expect(near.axes.map(names)).toEqual([['vds far']]);
     const gap = { why: 'first-step', axis: 'vds', step: 0.05, devices: ['M1'] };
-    expect(shiftsOfProof([at(0.05)]).gap).toEqual(gap);
+    expect(forProof([at(0.05)]).gap).toEqual(gap);
   });
 
-  it('proves nothing from a table with two points of an axis', () => {
-    const two = generateDemoDevice({ vds: VDS, vsb: { min: 0, max: 0.9, step: 0.9 } });
-    const gap = { why: 'two-points', axis: 'vsb', table: 'nmos_demo', devices: ['M1'] };
-    const open = shiftsOfProof([span(two, on)]);
-    expect(open.gap).toEqual(gap);
-    expect(withinTableError(1, [span(two, on)], () => 1)).toMatchObject({
+  it('proves nothing from a table with two lengths', () => {
+    const two = generateDemoDevice({ lengths: [5e-7, 1e-6], vds: VDS, vsb: VSB });
+    const gap = { why: 'two-points', axis: 'l', table: 'nmos_demo', devices: ['M1'] };
+    expect(forProof([span(two, on)]).gap).toEqual(gap);
+    expect(openBy(1, [span(two, on)], () => 1)).toMatchObject({
       kind: 'table-error',
       gap,
     });
-    // At one of the two points, there is nothing to estimate.
-    expect(shiftsOfProof([span(two, { ...on, vsb: 0 })]).gap).toBeUndefined();
+    // At one of the two lengths, there is nothing to estimate.
+    expect(forProof([span(two, { ...on, l: 5e-7 })]).gap).toBeUndefined();
+  });
+
+  it('takes the curves at the two stored V_SB where a table has no others', () => {
+    const two = generateDemoDevice({ vds: VDS, vsb: { min: 0, max: 0.9, step: 0.9 } });
+    const { axes, gap } = forProof([span(two, { ...on, l: 5e-7 })]);
+    expect(gap).toBeUndefined();
+    expect(axes.map(names)).toEqual([['vsb lower', 'vsb upper']]);
+    // A mark leaves the axis out, because the ends can be far off.
+    expect([...axes[0].marks]).toEqual([]);
+  });
+
+  it('names the length that gives most of the error', () => {
+    const long = { ...on, l: 1.4e-6 };
+    const of = (device: string, at: Record<string, number>) => ({ ...span(nmos, at), device });
+    const devices = [of('M1', on), of('M2', on), of('M3', long)];
+    /** Each group of transistors moves the miss of 1 by its own part. */
+    const source = (pair: number, third: number) => {
+      const again = ({ shift, devices: on }: TableShift): number => {
+        const moves = (d: string): boolean => !on || on.includes(d);
+        if (shift.by !== 'lower') return 1;
+        return 1 + (moves('M1') ? pair : 0) + (moves('M3') ? third : 0);
+      };
+      const reason = openBy(1, devices, again, (d) => d[d.length - 1]);
+      return reason?.kind === 'table-error' ? reason.source : undefined;
+    };
+    expect(source(1.2, 0.1)?.simulate).toMatchObject({ device: 'M2', at: 7e-7 });
+    expect(source(0.1, 1.2)?.simulate).toMatchObject({ device: 'M3', at: 1.4e-6 });
+    // No length gives more than half of it.
+    expect(source(0.6, 0.6)).toMatchObject({ axis: 'l', reads: [{}, {}, {}] });
+    expect(source(0.6, 0.6)?.simulate).toBeUndefined();
+  });
+
+  it('names that length on a proof that holds too, and nothing on one at stored lengths', () => {
+    const again = ({ shift }: TableShift): number => (shift.by === 'lower' ? 1.2 : 1.1);
+    const at = (l: number) => withinTableError(1, [span(nmos, { ...on, l })], again);
+    expect(at(7e-7)).toMatchObject({ source: { axis: 'l', simulate: { device: 'M1', at: 7e-7 } } });
+    expect(at(7e-7).open).toBeUndefined();
+    expect(at(5e-7)).toEqual({});
   });
 });

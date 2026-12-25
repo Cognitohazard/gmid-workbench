@@ -15,6 +15,8 @@ import {
   millivoltText,
   quantityText,
   sideText,
+  withSharedUnit,
+  withinTexts,
 } from './quantity';
 
 export {
@@ -24,6 +26,10 @@ export {
   quantityText,
   rangeText,
   residualText,
+  sharePercentText,
+  shortNumber,
+  withinTexts,
+  type WithinError,
 } from './quantity';
 import {
   BIAS_AXES,
@@ -40,6 +46,7 @@ import {
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
+  type SolveRange,
   type TreeSizings,
   withDots,
 } from './types';
@@ -77,6 +84,7 @@ import {
   endEntryNotWellFormed,
   holdWaitsOn,
   isFingerProblem,
+  isWithinTableError,
   pointerTo,
   rootsFirst,
   verdictOf,
@@ -90,7 +98,8 @@ import type { ProofDirection, ProofReason } from './proof';
 import type { StatementPlace } from './relations';
 import type { NoMeanings } from './structure';
 import type { CurrentReason, TableCheckRecord } from './tablecheck';
-import type { TableErrorGap } from './tableshift';
+import { isRatio } from './laws';
+import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -340,6 +349,7 @@ export const VERDICT_WORDS: Readonly<
   feasible: 'feasible',
   'non-compliant': 'non-compliant',
   infeasible: 'infeasible',
+  borderline: 'borderline',
   undetermined: 'undetermined',
   compliant: 'compliant',
   'no-operating-point': 'no operating point',
@@ -860,6 +870,53 @@ function taskOf(law: Law, d: Pick<SearchData, 'unknown'>): { verb: string; what:
     : { verb: 'give', what: t`${nm(law.parts[0] ?? '')} the current that KCL needs` };
 }
 
+/** What a value of a choice meets, in the fewest words that name it: "Rin", "KCL at node out". */
+function targetOf(law: Law, unknown: string): { verb: string; what: Line } {
+  if (law.kind === 'line') {
+    const name = [law.left, law.right].find(isNameOfValue);
+    if (name !== undefined) return { verb: 'meet', what: [nm(name)] };
+  }
+  return taskOf(law, { unknown });
+}
+
+/** Whether one side of a line is a name, and no number or expression. */
+const isNameOfValue = (side: string): boolean =>
+  /^[A-Za-z_][\w.]*$/.test(side) || nodeOfName(side) !== undefined;
+
+/** That other values of a choice meet the same target as the one that was found, with how to take one of
+ *  them: "24.1 µA meets Rin too. Narrow the range to take it." Values at which everything holds stand
+ *  alone. Where there are none, the first of the others stands there with what does not hold. A line that does
+ *  not stand in the row of the choice names it (`isApart`): "Narrow the range of I1 to take it." */
+export function otherValueLines(
+  { others = [], param, from }: Pick<SolveRange, 'others' | 'param' | 'from'>,
+  unit: string | undefined,
+  /** What the values meet, or the two sides of the relation in a sheet that writes it itself. */
+  target: Law | readonly [lhs: string, rhs: string],
+  isApart = false,
+): Line[] {
+  const { verb, what } =
+    'kind' in target
+      ? targetOf(target, param)
+      : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+  const whole = others.filter((o) => !o.breaks);
+  if (whole.length) {
+    const values = withSharedUnit(whole.map((o) => quantityText(o.value, unit)));
+    const isOne = values.length === 1;
+    return [
+      t`${andLines(values.map((v) => t`${v}`))} ${isOne ? `${verb}s` : verb} ${what} too.`,
+      t`${from === 'author' ? 'Narrow the' : 'Type a'} range${isApart ? t` of ${nm(param)}` : ''} to take ${isOne ? 'it' : 'one of them'}.`,
+    ];
+  }
+  const [first] = others;
+  if (!first?.breaks) return [];
+  const b = first.breaks;
+  const why =
+    b.kind === 'region'
+      ? t`${b.device === OWN_DEVICE ? partName(b.device) : nm(b.device)} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`
+      : t`${nm(b.param)} is ${quantityText(b.value, b.unit)} there, and its range ${b.end === 'min' ? 'starts' : 'ends'} at ${quantityText(b.limit, b.unit)}`;
+  return [t`${quantityText(first.value, unit)} ${verb}s ${what} too, but ${why}.`];
+}
+
 /** That a choice is found outside the values that the designer accepts for it, with the end of its range
  *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
  *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
@@ -962,14 +1019,21 @@ function offText(law: Law, lhs: number, rhs: number, isAlone = false): Line {
 
 /** How far a circuit is from a law at one end of a search. A balance is as far as its ratio. */
 function distance(law: Law, { lhs, rhs }: SearchEnd): number {
-  const isRatio = (law.kind === 'currents' && rhs !== 0) || (law.kind === 'line' && law.isRatio);
-  if (!isRatio) return Math.abs(lhs - rhs);
+  const byRatio = (law.kind === 'currents' && rhs !== 0) || (law.kind === 'line' && law.isRatio);
+  if (!byRatio) return Math.abs(lhs - rhs);
   return lhs / rhs > 0 ? Math.abs(Math.log(lhs / rhs)) : Infinity;
 }
 
 /** The end of a search at which the circuit is closest to the law. */
 const closestEnd = (law: Law, { ends }: NoSolutionRead): 0 | 1 =>
   distance(law, ends[1]) < distance(law, ends[0]) ? 1 : 0;
+
+/** The point nearest to the law, of all that a search read: its two ends, and those between them. */
+const closestPoint = (law: Law, d: NoSolutionRead): SearchEnd =>
+  (d.between ?? []).reduce(
+    (best, p) => (distance(law, p) < distance(law, best) ? p : best),
+    d.ends[closestEnd(law, d)],
+  );
 
 /** The balance of currents at the end of a table that a larger table can still bring to one. */
 const NEAR_BALANCE = Math.log(1.5);
@@ -992,13 +1056,18 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
  *  names no one change. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law): Line | undefined {
   if (d.ended.kind === 'flat' || d.ended.kind === 'hold-flat') return undefined;
-  if (d.stage === 'sheet') return t`Widen the range of ${unknownName(d)}.`;
+  if (d.direction?.shown) return hintOf(d.direction.source);
+  // A value inside the range that comes closest says that a wider one is no help.
+  if (d.stage === 'sheet')
+    return d.ends.includes(closestPoint(law, d))
+      ? t`Widen the range of ${unknownName(d)}.`
+      : undefined;
   const out = d.ends[closestEnd(law, d)].steppedOutside;
   if (out && tableCanHelp(d, law))
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
   if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
   const why = d.direction?.shown === false ? d.direction.reason : undefined;
-  if (why?.kind === 'table-error') return lengthsFix(why);
+  if (why?.kind === 'table-error') return hintOf(why.source);
   return law.kind === 'currents' && law.node !== undefined
     ? t`Change a size or a current at node ${nm(law.node)}.`
     : undefined;
@@ -1034,7 +1103,9 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
     ...(d.stage === 'physical' && a && (a[0] !== span[0] || a[1] !== span[1])
       ? [t`No solution lies ${spanText(a[0], a[1], d.unit)}, the range in the sheet.`]
       : []),
-    t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
+    d.between
+      ? t`The tool read ${String(d.between.length + 2)} values ${spanText(span[0], span[1], d.unit)}, ${what}.`
+      : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
     ...d.ends.flatMap((e, k): Line[] => {
       if (!farStep(d, k as 0 | 1)) return [];
       const at = apartText(e.x, span[k], d.unit);
@@ -1059,8 +1130,8 @@ function notFoundText(
   const d = c.data;
   const U = unknownName(d);
   const { verb, what } = taskOf(law, d);
-  const { x, lhs, rhs } = d.ends[closestEnd(law, d)];
-  const [at, off] = [quantityText(x, d.unit), offText(law, lhs, rhs)];
+  const at = ({ x }: SearchEnd): Line => t`${U} = ${quantityText(x, d.unit)}`;
+  const off = ({ lhs, rhs }: SearchEnd): Line => offText(law, lhs, rhs);
   // Only a proof covers every value.
   const lines = [
     c.kind === 'no-solution'
@@ -1068,8 +1139,17 @@ function notFoundText(
       : t`The tool found no ${U} that ${verb}s ${what}.`,
   ];
   if (d.ended.kind === 'flat')
-    return [...lines, t`${U} does not change it.`, t`At ${U} = ${at}, ${off}.`];
-  lines.push(t`It is closest at ${U} = ${at}, where ${off}.`, ...fileRangeLines(d));
+    return [...lines, t`${U} does not change it.`, t`At ${at(d.ends[0])}, ${off(d.ends[0])}.`];
+  // The two ends of a typed range say nothing about the values between them. The closer one comes first,
+  // because the reason of a search around this one quotes only one of them.
+  if (d.stage === 'sheet' && !d.between) {
+    const k = closestEnd(law, d);
+    lines.push(...[d.ends[k], d.ends[1 - k]].map((e) => t`At ${at(e)}, ${off(e)}.`));
+  } else {
+    const p = closestPoint(law, d);
+    lines.push(t`It is closest at ${at(p)}, where ${off(p)}.`);
+  }
+  lines.push(...fileRangeLines(d));
   if (d.ended.kind === 'step')
     lines.push(
       t`The difference changes its sign at ${U} = ${quantityText(d.ended.at.x, d.unit)} without reaching zero.`,
@@ -1082,7 +1162,8 @@ function notFoundText(
     ['free-node', 'table-error'].includes(d.direction.reason.kind)
   )
     lines.push(...proofReasonLines(d, d.direction.reason));
-  if (c.kind === 'none-in-range') lines.push(advice(fileFix(d, law) ?? t``));
+  const fix = c.kind === 'none-in-range' ? fileFix(d, law) : undefined;
+  if (fix) lines.push(advice(fix));
   return [...lines, ...setLines(d), ...givenLines(d), ...nestedLines(d)];
 }
 
@@ -1135,13 +1216,13 @@ function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] 
   ];
 }
 
-/** A difference between the two sides of a relation. A relation that is a ratio has it in percent. */
-function offByText({ law, unit }: SearchData['relation'], by: number): string {
+/** How far a relation misses. A relation that is a ratio has it on the logarithm of that ratio. */
+function offByText(relation: SearchData['relation'], by: number): string {
+  const { law, unit } = relation;
   if (law?.kind === 'gate' || law?.kind === 'drop') return quantityText(by, 'V', 2);
-  const isRatio = law?.kind === 'line' ? law.isRatio : law?.kind === 'currents' && !unit;
-  return isRatio
-    ? `${quantityText(by * 100, undefined, 2)} %`
-    : quantityText(by, law?.kind === 'line' ? law.unit : unit, 2);
+  if (!isRatio(relation)) return quantityText(by, law?.kind === 'line' ? law.unit : unit, 2);
+  const factor = Math.exp(by);
+  return factor < 2 ? percentText(factor) : `a factor of ${factorText(factor)}`;
 }
 
 /** Why nothing shows the error of a read. */
@@ -1163,12 +1244,34 @@ function groupsOf(lengths: TableErrorReason['lengths']) {
   return [...by.values()].map((reads) => [reads, reads.map((r) => r.device)] as const);
 }
 
-/** The lengths that a table has to hold, so that it decides what it leaves open now. */
-const lengthsFix = ({ lengths }: TableErrorReason): Line | undefined => {
-  const at = [...new Set(lengths.map((r) => r.at))].map((x) => t`${quantityText(x, 'm')}`);
-  if (!at.length) return undefined;
-  return t`Load a table that holds ${at.length > 1 ? 'lengths' : 'a length'} of ${andLines(at)}.`;
-};
+/** What to add to a table, so that a number is not read between the stored points `reads` of it. A length between
+ *  two stored ones may not help, because a model can change at some lengths. The length of the read does. */
+export function addToTable(axis: string, reads: readonly ReadBetween[]): Line {
+  const { symbol, unit } = quantityWords(axis);
+  const distinctOf = (values: readonly number[]): Line[] =>
+    [...new Set(values)].sort((a, b) => a - b).map((x) => t`${quantityText(x, unit)}`);
+  if (axis === 'l') {
+    const at = distinctOf(reads.map((r) => r.at));
+    return t`add ${at.length > 1 ? 'the lengths' : 'a length of'} ${andLines(at)} to the table`;
+  }
+  const steps = new Set(reads.map((r) => r.points.join()));
+  return steps.size === 1
+    ? t`add a ${nm(symbol ?? axis)} step between ${andLines(distinctOf(reads[0].points))} to the table`
+    : t`add ${nm(symbol ?? axis)} steps to the table`;
+}
+
+/** What settles a miss that the tables leave open, or that rests on a length between two stored ones. */
+export function simulateHint({ axis, reads, simulate }: ErrorSource): Line {
+  if (!simulate) return addToTable(axis, reads);
+  if (simulate === 'design') return t`simulate the design to find out`;
+  const { device, at } = simulate;
+  const part = device === '' || device === OWN_DEVICE ? partName(device) : [nm(device)];
+  return t`simulate ${part} at L = ${quantityText(at, 'm')} to find out`;
+}
+
+/** That hint as the fix of a finding. */
+const hintOf = (source: ErrorSource | undefined): Line | undefined =>
+  source && capitalized(t`${simulateHint(source)}.`);
 
 /** That nothing shows which way a relation moves with its unknown. */
 const notOneWay = (d: SearchData): Line =>
@@ -3304,8 +3407,23 @@ const REQUIRES: Record<CheckOp, string> = {
 /** The margin as a percentage of the limit; none against a limit of zero, where it would only
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
+  const { tableError } = d;
+  if (tableError && isBorderline(d)) {
+    const { margin, error } = withinTexts({ ...d, limit: d.rhs, error: tableError });
+    const isPart = tableError.gaps?.some((g) => g.why === 'no-result');
+    return [
+      t`The margin is ${margin}, and its table error is ${isPart ? 'at least ' : ''}${error}.`,
+    ];
+  }
   return Math.abs(d.rhs) > 0 ? [t`The margin is ${checkMarginText(d)}.`] : [];
 }
+
+/** Whether a requirement that fails misses by less than the error of the table. */
+const isBorderline = (data: FailsData): boolean => isWithinTableError({ kind: 'fails', data });
+
+/** That a requirement fails, or that it misses by less than the error of the table. */
+const failsClause = (d: FailsData): string =>
+  isBorderline(d) ? 'misses by less than the error of the table' : 'fails';
 
 /**
  * A check in one line, as a verdict's lead reads it: the check, its value against its
@@ -3354,7 +3472,7 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
   if (d.region) {
     const part = checkedPart(ref);
     return [
-      t`The region check of ${part} fails.`,
+      t`The region check of ${part} ${failsClause(d)}.`,
       t`The drain-source voltage of ${part} is ${quantityText(d.lhs, d.unit)}, and ${d.region === 'triode' ? 'the triode region' : 'saturation'} needs ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
       ...marginLine(d),
       ...(d.regionByDefault ? [defaultRegionLine(part)] : []),
@@ -3373,12 +3491,13 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
     const text = here === least ? apartText(d.lhs, d.rhs, 'V') : here;
     return [
       t`The headroom of ${checkedPart(ref, d.transistor)} is ${text}, and it must be ${requires(d.text.op)} ${least}.`,
+      ...(isBorderline(d) ? marginLine(d) : []),
     ];
   }
   const check: Line = ref ? itemName(ref) : t`the check`;
   const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side of ${check}`;
   return [
-    t`${check} fails.`,
+    t`${check} ${failsClause(d)}.`,
     t`${left} is ${quantityText(d.lhs, d.unit)}, and ${check} requires ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
     ...marginLine(d),
   ];
@@ -3388,7 +3507,8 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
  *  about where the caller has it. */
 export function textOf(f: Finding, ref?: ItemRef): FindingText {
   const fix = fixOf(f, ref);
-  return finding(CAUSE_NAMES[f.kind], linesOf(f, ref).map(upperFirst), fix && upperFirst(fix));
+  const name = isWithinTableError(f) ? VERDICT_WORDS.borderline : CAUSE_NAMES[f.kind];
+  return finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix));
 }
 
 function linesOf(c: Cause, ref?: ItemRef): Line[] {
@@ -3431,7 +3551,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
  *  value) names none: the item it follows from has the fix. A check that fails names none: which
  *  requirement to relax, or which decision to move, is the designer's choice, and the data hold
  *  no single one. A search proved to have no solution names none: no change to the search
- *  finds one. */
+ *  finds one. Where the error of the table leaves a miss open, or a proof rests on a length between
+ *  two stored ones, the fix is what settles it (simulateHint). */
 export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
   switch (c.kind) {
     case 'no-solution':
@@ -3467,6 +3588,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     // The designer chooses which requirement or decision to change. A region requirement that the
     // sheet does not state is the engine's default, so its fix says where the sheet states one.
     case 'fails':
+      if (isBorderline(c.data)) return hintOf(c.data.tableError?.source);
       return c.data.regionByDefault ? defaultRegionFix(checkedPart(ref)) : undefined;
     case 'not-read':
       return notReadFix(c.data);
@@ -3507,7 +3629,7 @@ function searchFix(
     return t`Change ${relationName(d)} so that ${U} changes the difference between its two sides.`;
   // A hold that reads its unknown too weakly to settle it: no one change is named by the data.
   if (d.ended.kind === 'hold-flat') return undefined;
-  if (c.kind === 'no-solution') return undefined;
+  if (c.kind === 'no-solution') return d.direction?.shown ? hintOf(d.direction.source) : undefined;
   const authors = d.stage === 'sheet' || d.range.from === 'author';
   // The voltages that a table lacks can hide a solution. Otherwise the search stepped past the end of a
   // table. The end of the table, and the side, say where the new table has to reach.
@@ -3516,7 +3638,7 @@ function searchFix(
     const [below, above] = [why.held[0] - why.asked[0], why.asked[1] - why.held[1]];
     return widerTable(why.device, why.axis, why.held, below > above);
   }
-  if (why?.kind === 'table-error') return lengthsFix(why);
+  if (why?.kind === 'table-error') return hintOf(why.source);
   const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
   if (out)
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
@@ -3646,7 +3768,9 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'not-found':
       return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
-      return d.names.length ? t`Give ${names} a finite min < max.` : undefined;
+      return d.names.length
+        ? t`Give ${names} a range, with its minimum below its maximum.`
+        : undefined;
     case 'decision-twice':
       return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
     case 'assumed-level':
@@ -3926,7 +4050,7 @@ export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined
 export const noDesignClause = (design?: readonly Item[]): Line => {
   const v = design && verdictOf(design).verdict;
   if (v === undefined || v === 'infeasible') return t`the design point has no design`;
-  if (v === 'undetermined') return t`the design point is ${VERDICT_WORDS.undetermined}`;
+  if (v === 'undetermined' || v === 'borderline') return t`the design point is ${VERDICT_WORDS[v]}`;
   // A verdict decided without every value (a requirement that fails decides it): name none.
   return t`the design point has values the engine could not calculate`;
 };
@@ -4225,9 +4349,17 @@ const failedClause = (f: FailedAt): Line => {
 };
 
 const ownClause = (f: FailedAt): Line =>
-  f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
-    ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-    : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
+  isWithinTableError(f.cause)
+    ? withinErrorClause(f)
+    : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
+      ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+      : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
+
+/** What misses by less than the error of the table: a requirement, or a value that no search found. */
+export const withinErrorClause = (f: FailedAt): Line =>
+  f.cause.kind === 'fails'
+    ? t`${itemName(f)} ${failsClause(f.cause.data)}`
+    : t`${withheldClause(pointerTo(f))}, but the error of the table allows one`;
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
  *  a hold that waits on another of them says nothing of its own. */

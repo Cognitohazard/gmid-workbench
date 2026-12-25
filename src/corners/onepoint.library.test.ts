@@ -15,7 +15,8 @@ import { resolveSheetRefs } from '../sheet/resolve';
 import { rootParts } from '../sheet/stretches';
 import { solvedValuesIn, withParams, type SheetDoc, type SheetResult } from '../sheet/types';
 import { SLOW, TYPICAL, deviceOf, devices } from './conditions.fixtures';
-import { circuitOf, heldAt } from './held';
+import { circuitOf } from '../sheet/held';
+import { heldAt } from './held';
 import { projectingResolver, runConditions, tableAt, valuesOf } from './index';
 
 /** What shows at most one operating point at fixed sizes, or why nothing does. */

@@ -1,12 +1,13 @@
 // How far a number of a sheet can be off because its transistors are read between the stored points of
-// their tables. The design is calculated again on tables whose reads are shifted along one axis at a
-// time (read/shift.ts). The change of a number is its error from that axis, and the axes add. One shift
-// moves every quantity of every transistor together, so errors that cancel in the circuit cancel here
-// too. It is an estimate: the real error can be smaller or larger.
+// their tables. The design is calculated again on tables whose reads are shifted, one table at a time and
+// along one axis at a time (read/shift.ts). A number takes its largest change along each axis of each
+// table, and these add. One shift moves every quantity of every transistor on that table together, so
+// errors that cancel in the circuit cancel here too. An NMOS table and a PMOS table move by themselves,
+// because their errors are not alike. It is an estimate: the real error can be smaller or larger.
 //
-// A mark beside a number takes the shifts that say how smooth the table is at its stored points. A proof
-// that no design exists takes more (ProofShift), because it has to hold on every table that the stored
-// points allow. Pure; zero DOM.
+// A mark beside a number takes the shifts that say how smooth the table is at its stored points. What sets
+// a verdict takes more (VerdictShift): a proof that no design exists, and a requirement that fails. The
+// caller calculates the design again, so this file is the one estimate for both. Pure; zero DOM.
 
 import { MARGIN_SNAP_REL } from '../constants';
 import {
@@ -19,16 +20,26 @@ import {
   type ShiftBy,
 } from '../read';
 import type { DeviceTable } from '../types';
-import type { CheckResult, SizingReport } from './types';
+import type { SizingReport } from './types';
 
 /** The table error of one number. */
 export interface TableError {
   /** The estimate, in the unit of the number, at least 0. A change that is rounding noise
    *  (MARGIN_SNAP_REL) counts as 0. */
   readonly error: number;
-  /** The axis that gives most of it, and the shift of that axis that does. Absent where the error
-   *  is 0. */
-  readonly most?: Shift;
+  /** The shift that gives most of it. Absent where the error is 0. */
+  readonly most?: MostShift;
+  /** What the estimate leaves out. With `no-result` among it, the error is at least this large. Absent where
+   *  it leaves out nothing. */
+  readonly gaps?: readonly TableErrorGap[];
+  /** The estimate has the shifts that only a verdict takes among its shifts. */
+  readonly isWide?: true;
+}
+
+/** The shift that gives most of an error, with the devices that it moves: those on one table that are read
+ *  between two stored points of its axis. */
+export interface MostShift extends Shift {
+  readonly devices: readonly string[];
 }
 
 /** A device read between two stored points of an axis of its table. */
@@ -85,111 +96,16 @@ export function shifted(table: DeviceTable, shift: Shift): DeviceTable {
   return out;
 }
 
-/** The numbers of the design on tables with one shift. */
-export interface ShiftedRun {
+/** A shift of one table, with the others as they are. With `devices`, it moves the table of those alone. */
+export interface TableShift {
+  readonly table: DeviceTable;
   readonly shift: Shift;
-  readonly values: ReadonlyMap<string, number>;
-  readonly checks: ReadonlyMap<string, CheckResult>;
+  readonly devices?: readonly string[];
 }
 
-/** The error of one number, from its change in each run: its largest change along each axis, and the
- *  axes add. `axes` has the runs of each axis, and `scale` is the size the number is taken from. */
-export function errorOver<R extends { readonly shift: Shift }>(
-  axes: readonly (readonly R[])[],
-  change: (run: R) => number,
-  scale: number,
-): TableError {
-  let error = 0;
-  let most: { readonly shift: Shift; readonly by: number } | undefined;
-  for (const runs of axes) {
-    const [first, ...rest] = runs.map((r) => ({ shift: r.shift, by: Math.abs(change(r)) }));
-    const largest = rest.reduce((a, b) => (b.by > a.by ? b : a), first);
-    error += largest.by;
-    if (!most || largest.by > most.by) most = largest;
-  }
-  return most && error > MARGIN_SNAP_REL * scale ? { error, most: most.shift } : { error: 0 };
-}
-
-/** A device that is read from its table: its block path, and its coordinate along each axis. */
-export interface DeviceRead {
-  readonly device: string;
-  readonly table: DeviceTable | undefined;
-  readonly at: (axis: string) => number | undefined;
-}
-
-/** Where devices are read between stored points, the shifts that move those reads, by axis, and the
- *  reads that no shift moves. */
-export function readsOf(devices: readonly DeviceRead[]): {
-  readonly reads: readonly ReadBetween[];
-  readonly shifts: ReadonlyMap<string, ReadonlySet<ShiftBy>>;
-  readonly gaps: readonly TableErrorGap[];
-} {
-  const reads: ReadBetween[] = [];
-  const shifts = new Map<string, Set<ShiftBy>>();
-  // One gap for each table and axis, or each first step, with every device it is about.
-  const gaps = new Map<string, TableErrorGap & { devices: string[] }>();
-  const add = (name: string, gap: TableErrorGap & { devices: string[] }): void => {
-    const known = gaps.get(name);
-    if (known) known.devices.push(...gap.devices);
-    else gaps.set(name, gap);
-  };
-  for (const { device, table, at: coordinate } of devices) {
-    for (const { name: axis, values } of table?.grid.axes ?? []) {
-      const at = coordinate(axis);
-      const between =
-        at === undefined
-          ? undefined
-          : betweenPoints({ name: axis, values }, at, stepFromZero(table!.grid) !== undefined);
-      if (!between) continue;
-      const { points, without } = between;
-      reads.push({ device, axis, at: at!, points });
-      if (between.shifts.length)
-        shifts.set(axis, new Set([...(shifts.get(axis) ?? []), ...between.shifts]));
-      const id = table!.id.device;
-      if (without === 'two-points')
-        add(`${axis} ${id}`, { why: without, axis, table: id, devices: [device] });
-      if (without === 'first-step') {
-        const step = stepOf(between);
-        add(`${axis} ${step}`, { why: without, axis, step, devices: [device] });
-      }
-    }
-  }
-  return { reads, shifts, gaps: [...gaps.values()] };
-}
-
-/** The numbers of each shift, by axis, and the axes along which a shifted table lacks some of them.
- *  `run` evaluates the design with one shift. */
-export function runShifts(
-  shifts: ReadonlyMap<string, ReadonlySet<ShiftBy>>,
-  stored: Pick<ShiftedRun, 'values' | 'checks'>,
-  run: (shift: Shift) => Pick<ShiftedRun, 'values' | 'checks'> | undefined,
-): { readonly axes: readonly (readonly ShiftedRun[])[]; readonly gaps: readonly TableErrorGap[] } {
-  const axes: ShiftedRun[][] = [];
-  const gaps: TableErrorGap[] = [];
-  for (const [axis, moves] of shifts) {
-    const runs = [...moves].flatMap((by): ShiftedRun[] => {
-      const shift = { axis, by };
-      const numbers = run(shift);
-      return numbers ? [{ shift, ...numbers }] : [];
-    });
-    // A run that lacks one of the numbers gives no change for it, and the axis is then left out as
-    // a whole: a part of its error would read as all of it.
-    const whole =
-      runs.length === moves.size &&
-      runs.every(
-        (r) =>
-          [...stored.values.keys()].every((name) => r.values.has(name)) &&
-          [...stored.checks.keys()].every((id) => r.checks.has(id)),
-      );
-    if (whole) axes.push(runs);
-    else gaps.push({ why: 'no-result', axis });
-  }
-  return { axes, gaps };
-}
-
-/** A device behind a proof, over the range that the proof is about: its coordinate along each axis at the
- *  end where the proof is closest to failing, and at the other end. It has none where the device has no
- *  result there. */
+/** A device that is read from its table, over the range that a proof is about: its coordinate along each
+ *  axis at the end where the proof is closest to failing, and at the other end. It has none where the device
+ *  has no result there. For a design at one point, both are the same. */
 export interface DeviceSpan {
   readonly device: string;
   readonly table: DeviceTable;
@@ -197,57 +113,208 @@ export interface DeviceSpan {
   readonly other: (axis: string) => number | undefined;
 }
 
-/** A shift of one table, with the others as they are. */
-export interface TableShift {
+/** The shifts of one table along one axis. */
+export interface AxisShifts {
   readonly table: DeviceTable;
-  readonly shift: Shift;
+  readonly axis: string;
+  /** Those that a mark takes. */
+  readonly marks: ReadonlySet<ShiftBy>;
+  /** Those that a verdict takes: the same ones, and more between two stored lengths. */
+  readonly verdict: ReadonlySet<ShiftBy>;
+  /** The devices on the table that are read between two stored points of the axis. */
+  readonly devices: readonly string[];
 }
 
-/** What a proof about these devices has to hold with. */
-export interface ProofShifts {
-  /** The shifts by table and axis, of each interval that a device is read in. Each table moves by itself:
-   *  the errors of an NMOS table and a PMOS table are not alike, and one shift of both can cancel. */
-  readonly axes: readonly (readonly TableShift[])[];
-  /** The devices between two stored lengths. */
-  readonly lengths: readonly ReadBetween[];
-  /** A read that no shift moves, so that nothing shows how far it can be off. */
-  readonly gap?: TableErrorGap;
+/** The shifts that move the reads of some devices, and what no shift moves. */
+export interface ErrorShifts {
+  readonly axes: readonly AxisShifts[];
+  /** Where each device is read between two stored points. */
+  readonly reads: readonly ReadBetween[];
+  /** The reads that no shift moves, so that nothing shows how far they can be off: for a mark, and for a
+   *  verdict. */
+  readonly gaps: {
+    readonly marks: readonly TableErrorGap[];
+    readonly verdict: readonly TableErrorGap[];
+  };
 }
 
-export function shiftsOfProof(devices: readonly DeviceSpan[]): ProofShifts {
-  const moves = new Map<DeviceTable, Map<string, Set<ShiftBy>>>();
-  const lengths: ReadBetween[] = [];
-  let gap: TableErrorGap | undefined;
+/** `isProof` says that the devices are those behind a proof. It has to hold with every error that the table
+ *  allows, so it counts below the first step of vds only where that step is small (PROOF_STEP). */
+export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): ErrorShifts {
+  const axes = new Map<DeviceTable, Map<string, MutableShifts>>();
+  const reads: ReadBetween[] = [];
+  const marks = new GapList();
+  const verdict = new GapList();
   for (const { device, table, closest, other } of devices) {
-    let ofTable = moves.get(table);
-    if (!ofTable) moves.set(table, (ofTable = new Map()));
-    const fromZero = (stepFromZero(table.grid) ?? Infinity) <= PROOF_STEP;
+    const step = stepFromZero(table.grid);
+    const fromZero = step !== undefined && (!isProof || step <= PROOF_STEP);
     for (const axis of table.grid.axes) {
       const { name, values } = axis;
       const at = closest(name);
-      // Away from the closest end, V_DS moves the relation by more than the error of the first step does.
+      // A design at one point has a coordinate along each axis that its device is read on.
+      if (at === undefined && !isProof) continue;
       const near = at === undefined ? undefined : betweenPoints(axis, at, fromZero);
-      if (near?.without === 'first-step' && Math.abs(at!) > AT_ZERO)
-        gap ??= { why: 'first-step', axis: name, step: stepOf(near), devices: [device] };
+      if (near) reads.push({ device, axis: name, at: at!, points: near.points });
+      // Away from the closest end of a proof, V_DS moves the relation by more than the error of the first step
+      // does. A search that comes to the edge of a table stops within its tolerance of it.
+      if (near?.without === 'first-step' && !(isProof && Math.abs(at!) <= AT_ZERO)) {
+        const gap = { why: 'first-step', axis: name, step: stepOf(near) } as const;
+        for (const list of [marks, verdict]) list.add(`${name} ${gap.step}`, gap, device);
+      }
       // A length stays, and a device with no result at an end can be anywhere in its table on the way.
       const to = name === 'l' ? at : other(name);
       const [a, b] =
         at === undefined || to === undefined ? [values[0], values[values.length - 1]] : [at, to];
-      for (const { points, shifts, forProof, without } of betweenAlong(axis, a, b, fromZero)) {
-        if (without === 'two-points')
-          gap ??= { why: without, axis: name, table: table.id.device, devices: [device] };
-        if (name === 'l') lengths.push({ device, axis: name, at: a, points });
-        ofTable.set(name, new Set([...(ofTable.get(name) ?? []), ...shifts, ...forProof]));
+      const between = betweenAlong(axis, a, b, fromZero);
+      if (!between.length) continue;
+      const of = shiftsAlong(axes, table, name);
+      of.devices.add(device);
+      for (const { shifts, forVerdict, without } of between) {
+        for (const by of shifts) of.marks.add(by);
+        for (const by of [...shifts, ...forVerdict]) of.verdict.add(by);
+        if (without !== 'two-points') continue;
+        const gap = { why: without, axis: name, table: table.id.device } as const;
+        marks.add(`${name} ${gap.table}`, gap, device);
+        if (!forVerdict.length) verdict.add(`${name} ${gap.table}`, gap, device);
       }
     }
   }
   return {
-    axes: [...moves].flatMap(([table, ofTable]) =>
-      [...ofTable].map(([axis, by]) => [...by].map((b) => ({ table, shift: { axis, by: b } }))),
+    axes: [...axes].flatMap(([table, of]) =>
+      [...of]
+        .filter(([, { verdict: by }]) => by.size)
+        .map(([axis, { devices: on, ...by }]) => ({ table, axis, ...by, devices: [...on] })),
     ),
-    lengths,
-    ...(gap ? { gap } : {}),
+    reads,
+    gaps: { marks: marks.all(), verdict: verdict.all() },
   };
+}
+
+interface MutableShifts {
+  readonly marks: Set<ShiftBy>;
+  readonly verdict: Set<ShiftBy>;
+  readonly devices: Set<string>;
+}
+
+function shiftsAlong(
+  axes: Map<DeviceTable, Map<string, MutableShifts>>,
+  table: DeviceTable,
+  axis: string,
+): MutableShifts {
+  let of = axes.get(table);
+  if (!of) axes.set(table, (of = new Map()));
+  let by = of.get(axis);
+  if (!by) of.set(axis, (by = { marks: new Set(), verdict: new Set(), devices: new Set() }));
+  return by;
+}
+
+/** One gap for each table and axis, or each first step, with every device that it is about. */
+class GapList {
+  readonly #by = new Map<string, TableErrorGap & { devices: string[] }>();
+  add(
+    name: string,
+    gap: DistributiveOmit<Extract<TableErrorGap, { devices: readonly string[] }>, 'devices'>,
+    device: string,
+  ): void {
+    const known = this.#by.get(name);
+    if (!known) this.#by.set(name, { ...gap, devices: [device] });
+    else if (!known.devices.includes(device)) known.devices.push(device);
+  }
+  all(): TableErrorGap[] {
+    return [...this.#by.values()];
+  }
+}
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** The design calculated with one shift, and the shifts it stands for. */
+export interface ShiftedRun<N> {
+  readonly by: ShiftBy;
+  readonly numbers: N;
+}
+/** The runs of one axis of one table. */
+export interface AxisRuns<N> extends Pick<AxisShifts, 'axis' | 'devices'> {
+  readonly runs: readonly ShiftedRun<N>[];
+}
+
+/** The error of one number, from its change in each run: its largest change along each axis of each table,
+ *  and these add. `change` gives no number where the run has none, and the error is then at least the largest
+ *  of the others. `scale` is the size the number is taken from, and `gaps` what no shift moves. */
+export function errorOver<N>(
+  axes: readonly AxisRuns<N>[],
+  change: (numbers: N) => number | undefined,
+  scale: number,
+  gaps: readonly TableErrorGap[] = [],
+): TableError {
+  let error = 0;
+  let most: { readonly shift: MostShift; readonly by: number } | undefined;
+  const lost = new Set<string>();
+  for (const { axis, devices, runs } of axes) {
+    let largest: typeof most;
+    for (const { by, numbers } of runs) {
+      const moved = Math.abs(change(numbers) ?? NaN);
+      if (Number.isNaN(moved)) lost.add(axis);
+      else if (!largest || moved > largest.by)
+        largest = { shift: { axis, by, devices }, by: moved };
+    }
+    if (!largest) continue;
+    error += largest.by;
+    if (!most || largest.by > most.by) most = largest;
+  }
+  const out = [...gaps, ...[...lost].map((axis) => ({ why: 'no-result', axis }) as const)];
+  return {
+    ...(most && error > MARGIN_SNAP_REL * scale ? { error, most: most.shift } : { error: 0 }),
+    ...(out.length ? { gaps: out } : {}),
+  };
+}
+
+/** Where most of an error comes from: the devices that the shift behind it moves, and the axis along which
+ *  they are read between two stored points. */
+export interface ErrorSource {
+  readonly axis: string;
+  readonly reads: readonly ReadBetween[];
+  /** What a designer can simulate to settle a miss that the tables leave open: the transistor to simulate at its
+   *  length, where transistors of one length give most of the error, or else the design. Absent where the
+   *  design has no sizes yet, so that only a larger table helps. */
+  readonly simulate?: ReadBetween | 'design';
+}
+
+/** Where most of an error comes from. `alone` gives the change of the number where that shift moves the table
+ *  of some devices alone, and `typed` picks the one of several transistors with one length whose length the
+ *  sheet writes. */
+export function sourceOf(
+  most: MostShift,
+  reads: readonly ReadBetween[],
+  change: () => number,
+  alone: (devices: readonly string[]) => number,
+  typed: (devices: readonly string[]) => string,
+): ErrorSource {
+  const moved = reads.filter((r) => r.axis === most.axis && most.devices.includes(r.device));
+  const source = { axis: most.axis, reads: moved };
+  if (most.axis !== 'l') return source;
+  const lengths = [...new Set(moved.map((r) => r.at))].map((l) => moved.filter((r) => r.at === l));
+  const group =
+    lengths.length === 1
+      ? lengths[0]
+      : causeOf(change(), lengths, (of) => alone(of.map((r) => r.device)));
+  if (!group) return source;
+  const device = typed(group.map((r) => r.device));
+  return { ...source, simulate: group.find((r) => r.device === device) };
+}
+
+/** The part of a design that gives most of a change: the one without which the least of it remains, where
+ *  that is less than half. `alone` gives the change by one part. */
+export function causeOf<P>(
+  change: number,
+  parts: readonly P[],
+  alone: (part: P) => number,
+): P | undefined {
+  let remains = Math.abs(change) / 2;
+  let cause: P | undefined;
+  for (const part of parts) {
+    const without = Math.abs(change - alone(part));
+    if (without < remains) [remains, cause] = [without, part];
+  }
+  return cause;
 }
 
 /** The widest step from vds = 0 to the next stored vds [V] that a proof may read across. With 25 mV, the

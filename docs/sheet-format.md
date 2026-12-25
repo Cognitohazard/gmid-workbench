@@ -42,6 +42,7 @@ line that applies decides (`sheetVerdictOf` in `src/sheet/states.ts`):
 | `infeasible` | The engine proved, where the design is sized, that no design exists. |
 | `non-compliant` | A critical requirement fails at a point, or the engine proved that the sized design has no operating point at a checked point. |
 | `undetermined` | A point is undetermined, or the engine did not calculate it. |
+| `borderline` | A point is borderline. |
 | `feasible` | Each critical requirement is satisfied at every point. |
 
 A sized design with no operating point at a corner makes the sheet non-compliant and not infeasible.
@@ -57,7 +58,8 @@ words:
 | verdict of a point | meaning |
 |-|-|
 | `compliant` | Each critical requirement is satisfied there. |
-| `non-compliant` | A critical requirement fails there. |
+| `non-compliant` | A critical requirement fails there by more than the [error of the table](#table-error). |
+| `borderline` | Everything that fails there misses by less than the error of the table, so the table cannot tell a miss from a pass. The result names what to simulate (see [A verdict within the table error](#a-verdict-within-the-table-error)). |
 | `no-operating-point` | The engine proved that the design has no operating point there. |
 | `undetermined` | The engine did not find the answer and proved nothing. For example, a search found no crossing or did not settle (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)), a device was asked for a point that its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or an expression gives no number. |
 | no verdict | The engine did not calculate this point. The screen writes `not calculated`. |
@@ -1188,14 +1190,14 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
 | `outside-range` | outside its range | value, search, device | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. On a device, the typed values in `typed` contradict each other, because with them its current would be `proved`, which is negative. A sheet in format version 2 never has this cause. |
-| `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. |
+| `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. `tableError` in its data is the error of its margin, where the engine calculated it. |
 
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
 data keep the two keys, so a script can also tell them apart.
 
 Two causes can make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with
-`proved` in its data. A sheet is non-compliant where a critical check has `fails` at a point, or where a
-search has `no-solution` at a checked point (`verdictOf` and `sheetVerdictOf` in `states.ts`). A sheet
+`proved` in its data. A sheet is non-compliant where a critical check has `fails` at a point with a miss
+larger than its `tableError`, or where a search has `no-solution` at a checked point (`verdictOf` and `sheetVerdictOf` in `states.ts`). A sheet
 with a mistake in a line is undetermined even where a critical check has `fails`, because the values
 are not those of the design in the sheet. An empty value is not a mistake. A search that fails as one member of a set proves
 nothing, because the engine kept the other members where they stood.
@@ -2315,8 +2317,9 @@ number."
 A sign change shows that an odd number of roots lie between two points, and never shows how many. The
 search returns one of them, and no result says that it is the only one. With an even number of roots
 in the range, the relation has the same sign at both ends of what evaluates. The search then finds a
-root only if a halving lands between two of them. The root that it returns depends only on the range
-and the relation. To choose between several roots, type a range that holds only the one you want.
+root only if a halving lands between two of them, or if it reads
+[points inside a typed range](#points-inside-a-typed-range). The root that it returns depends only on
+the range and the relation. To choose between several roots, type a range that holds only the one you want.
 
 A point inside the bracket can also give no number. For example, it moves a solved parameter of a
 block, and the search for that parameter finds nothing in a band of values. A sign change across the
@@ -2327,6 +2330,33 @@ stretch that evaluates. The search then looks between them once more. If a later
 the same stretch and neither half changes sign again, the crossing is out of reach. The result is
 then that the solve did not settle, never that no solution exists. It names the stretch where the
 points that the search tried give no number.
+
+#### Points inside a typed range
+
+The circuit limits a node voltage, and the currents there move one way. A current, a ratio or a resistance
+has no such reason behind its range, so its relation can cross zero twice inside it. For example, the power
+in a transistor with a load resistor rises with the current and then falls. So two currents can give one power.
+
+Where the two ends of a typed range show no root, or the search closes on a jump, the search reads the
+relation at 15 more points. They divide the range into 16 parts, in equal ratios where the range is above
+zero and in equal steps otherwise. The search then closes on a root in each part where the relation changes
+sign, from the low end up. It passes over a point that gives no number. A length without a typed range is
+searched in the same way over the lengths of its table.
+
+The answer is the lowest root at which two things hold. Each transistor is in the region that its line
+states, and each other solved value that follows is in its own typed range. If there is no such root, the
+answer is the lowest one. A `sheet-other-value` note with the severity info names the others, for
+example "27.2 µA meets P1 too. Narrow the range to take it."
+
+Where no part has a sign change, the result is undetermined. The points show nothing about the values between
+them, and a relation can touch zero there without crossing it. The message says how many values were read
+and which of them is closest.
+
+These searches read only the two ends of a typed range, because each point would take a whole search:
+
+- a search that runs at each trial value of another one, and a search that has another one inside it
+- a member of a set that is settled by sweeps
+- every search of a corner check
 
 ### Holding a width, solving the length
 
@@ -2571,13 +2601,15 @@ below another placed above it. Degenerate cases: a node whose only neighbours ar
 between them at every point (the current-mirror OTA's `V_nmir` in a corner check, between ground and
 the supply); a
 node between two solved nodes is searched between the outer ends of where they can land; a node
-under an ideal bias is solved only in a corner check. A solved parameter of a block that states `min` and
-`max` is searched only between them. Where its root puts the node beyond the nodes around it, the root is
-refused, as at the top.
+under an ideal bias is solved only in a corner check. A source can hold a node above or below every
+other one. So where nothing joins such a node to a node on one side, only its typed range counts, and
+without one the message is "V_s has no range to search." A solved parameter of a block is searched in the same
+range as one of the top sheet.
 
 **The author's range is searched first.** `min` and `max` pick which root is meant where there are
 several; they do not bound the answer — the region and saturation checks say what the design
-requires. Wherever they hold a root inside the wiring's range, the answer is the one they alone
+requires. A source can hold a node at a voltage to find. The two are then one voltage, and the typed range of the
+one is searched for both. Wherever they hold a root inside the wiring's range, the answer is the one they alone
 give, to the last digit, so the netlist changes no number there:
 
 | the author's `min`/`max` | searched | `from` |
@@ -2639,7 +2671,7 @@ error that names the parameter:
 | outcome | when | the message |
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
-| no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
+| no solution found in its range | `lhs − rhs` does not change sign across the searched range or between two of the points read inside a typed one, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
 | did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after 20 sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share, V_casc and V_casco read each other, and the engine could not settle them. The engine searched them in turn 20 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
@@ -2689,6 +2721,7 @@ The verdict of the point follows from the outcome of the search:
 |-|-|
 | settled and verified | compliant where every critical check holds |
 | no crossing anywhere in the range the wiring gives, and the engine shows that no part of it holds a root | no operating point |
+| the same, but the relation misses zero by less than the error of the tables | borderline |
 | any other search with no crossing, a step, or a relation that does not single out a value | undetermined, with the message of the search as the error |
 | did not settle, which includes a member of a set that found nothing where the others stood | undetermined |
 
@@ -3168,10 +3201,12 @@ A sweep reports whether its samples were asked at these points (`range`: `checke
 them.
 
 **Each range end has its own verdict, and the verdict of the sheet follows the worst of them.**
-`verdict.verdict` of the end is one of four words:
+`verdict.verdict` of the end is one of five words:
 
 - `compliant` — the sized design was calculated there and every critical check holds.
 - `non-compliant` — a critical check fails there. The end's own `checks` hold the failing ones.
+- `borderline` — what fails there misses by less than the error of the table (see
+  [A verdict within the table error](#a-verdict-within-the-table-error)).
 - `no-operating-point` — the engine proved that the sized design has no operating point there (see
   [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)).
 - `undetermined` — the engine did not find the answer, and `error` says why:
@@ -3352,8 +3387,8 @@ exactly — an author reading a green chip should know what it is and is not a s
 A device is usually read between the stored points of its table, along a smooth curve through them.
 The curve is not exact there, so each result of a sheet can be off by a small amount. The table error
 is an estimate of that amount, made from the table alone. The real error can be smaller or larger.
-The table error of a result only adds to it. It never changes a number or the status of a check. A proof
-that no design exists needs a margin for this error, so the error can leave a verdict undetermined.
+The table error of a result only adds to it, and it never changes a number. A miss that is smaller than its
+error makes the verdict borderline (see [A verdict within the table error](#a-verdict-within-the-table-error)).
 
 ### How it is estimated
 
@@ -3377,11 +3412,36 @@ For a read between two stored points that are `h` apart, at the fraction `t` of 
 - Between 0 V and the first stored `vds`, the current has no logarithm. Its curve there starts with the slope
   that the stored `gds` at 0 V gives it, and `gm/id` starts from the slope of the logarithm of that `gds` along
   `vgs`.
-- One shift moves every quantity of every device at once, so errors that cancel in the circuit
-  cancel in the estimate.
+- One shift moves every quantity of every device on one table at once. So errors that cancel between
+  matched transistors cancel in the estimate.
 
 The table error of a result along one axis is its largest change over the shifts of that axis. The
-axes then add. The axis `vgs` counts only where its steps are wider than 40 mV.
+axes then add, and so do the tables, because the errors of an NMOS table and of a PMOS table need not be
+alike. The axis `vgs` counts only where its steps are wider than 40 mV.
+
+### A verdict within the table error
+
+A requirement that fails by less than the table error of its margin makes the point borderline, because
+the true value can be on the other side of the limit. Example: a gain of 23.69 dB misses a limit of
+23.75 dB, and its table error is 0.44 dB. These rules hold:
+
+- The estimate must not be too small here, because it decides a verdict. So each number that a failing
+  requirement compares also takes the four shifts along the length that a [proof](#the-margin-of-a-proof)
+  takes. It has this one error everywhere, for example in `values` and in `checks`.
+- A miss that is larger than its error decides first. A point that has no answer comes next, and a
+  borderline miss after it.
+- A requirement that holds by less than its error still holds.
+- Where a part of the error is not known, the calculated number decides, so the requirement fails.
+- An advisory requirement never changes a verdict.
+
+`runSheet` and `runConditions` give the final verdict. The error of the margin is `tableError` in the data of
+the cause `fails`. On the first requirement that fails, `tableError.source.simulate` says what to simulate. It is
+one transistor at its length where that length gives most of the error, and `'design'` otherwise.
+
+One point that fails takes up to about 20 more calculations where a length lies between two stored ones, and
+fewer at stored lengths. A script that runs many trials sets `trial: true` in the options of the run. The
+verdict of each point then follows from the calculated numbers alone. `notCompared: true` on a verdict says
+that it can still change. A [sweep](#sweeps) and a map work this way, so their samples never read borderline.
 
 ### The margin of a proof
 
@@ -3409,17 +3469,19 @@ more shifts along the length:
 - The curve keeps the value of the upper one.
 
 Some reads have no estimate, so a proof that rests on them does not count. One is a read between the two points
-of an axis that has no others. The other is a read between 0 V and the first stored `vds` after it, at the end of
+of an axis that has no others, except `vsb`. The error between two stored `vsb` is the larger change to the
+curve of either one. The other is a read between 0 V and the first stored `vds` after it, at the end of
 the range where the relation is closest to zero. That one counts where the step is 30 mV or less and the table
 stores a `gds` at 0 V that agrees with its current. The curves then start from this `gds`.
 
 A shifted table can also leave the relation without a number, for example where a transistor is then outside its
 table. The proof does not count there either, and the result says that the tool found no value for the error.
+A proof that does not count for one of these reasons leaves the verdict undetermined.
 
-Where the error leaves a proof open, the outcome is "no solution found (not proved)" and the verdict is
-undetermined. The result says by how much the relation misses. It also names the length to simulate, for example:
-"It misses by 50 mV, and the error of the tables there can be as large. Transistor M1 has an L of 700 nm, between
-the stored 500 nm and 1 µm."
+Where the relation misses by less than its error, the outcome is "no solution found (not proved)" and the
+verdict is borderline. The result says by how much the relation misses. It also names the length to simulate, for example:
+"It misses by 50 mV, and the error of the tables there is up to 63 mV. Transistor M1 has an L of 700 nm, between
+the stored 500 nm and 1 µm. Simulate M1 at L = 700 nm to find out."
 
 ### What a script gets (`tableErrors`)
 
@@ -3434,8 +3496,8 @@ centre.values.GBW; // { error, most }: the error in Hz, and the axis that gives 
 
 It gives one entry for each point of the run at that condition, in the same order: the centre, then
 each range end. The option `points` asks for the `'centre'` or for the `'ends'` alone. The estimate
-can take up to eight evaluations of the sheet for each point. On the open sky130 tables a library
-sheet takes between a few milliseconds and 7 seconds at one condition.
+can take up to fifteen evaluations of the sheet for each point. On the open sky130 tables a library
+sheet takes between a few milliseconds and 9 seconds at one condition.
 
 | Field | Meaning |
 |-|-|

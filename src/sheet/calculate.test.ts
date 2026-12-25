@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
 import { Calculation, orderOf } from './calculate';
 import { openCircuit } from './circuit';
-import { evaluateSheet, runSheet } from './index';
+import { evaluateSheet } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import type { FileParam } from './file';
 import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
 import { linesOf, type LinedSheet } from './lines';
@@ -214,6 +215,29 @@ describe('what a new trial calculates again', () => {
       }
     }
     expect(trials).toBeGreaterThan(25);
+  });
+
+  it('keeps nothing of a transistor whose value is left out after a trial beyond its table', () => {
+    const reports = ({ sized }: ReturnType<Calculation['run']>) =>
+      [...sized].map(([level, { report }]) => [level, report.error]);
+    let beyond = 0;
+    for (const { doc } of loadLibrary()) {
+      const resolved = resolvedSheet(doc, REFS).doc;
+      const found = runSheet(resolved, table).values;
+      const calc = new Calculation(names(resolved));
+      const searched = resolved.params.filter(
+        (p) => calc.order.sides.get(p.name)?.calculated === false && p.name in found,
+      );
+      for (const { name } of searched) {
+        const { [name]: _, ...at } = Object.fromEntries(
+          searched.map((p) => [p.name, found[p.name]]),
+        );
+        const outside = calc.run({ ...at, [name]: 9 });
+        beyond += [...outside.sized.values()].filter((s) => s.report.outside?.length).length;
+        expect(reports(calc.run(at, outside))).toEqual(reports(calc.run(at)));
+      }
+    }
+    expect(beyond).toBeGreaterThan(25);
   });
 
   it('calculates nothing again that does not read the value', () => {

@@ -352,7 +352,9 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(verdictText(runSheet(rangeless).verdict!).map(lineText)).toEqual([
       'The verdict is undetermined, because x has no range to search.',
     ]);
-    expect(said?.fix && lineText(said.fix)).toBe('Give x a finite min < max.');
+    expect(said?.fix && lineText(said.fix)).toBe(
+      'Give x a range, with its minimum below its maximum.',
+    );
     expect(waiting(runSheet(rangeless))).toEqual([
       '2 values and 1 requirement are not calculated, because the statements do not determine x.',
     ]);

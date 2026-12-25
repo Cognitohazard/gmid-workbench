@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../types';
-import { evaluateSheet, runSheet } from './index';
+import { evaluateSheet } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { structureGates } from './gate';

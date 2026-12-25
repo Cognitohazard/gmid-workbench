@@ -12,6 +12,7 @@ import { UNIT_SPACE, formatDisplay } from '../units';
 import { conditionWords } from '../corners/describe';
 import type { CharacterizedDevice } from '../corners';
 import { sameLength } from '../corners/lengths';
+import { withSharedUnit } from '../sheet/quantity';
 import {
   andLines,
   checkLabelOf,
@@ -182,7 +183,7 @@ function noLengthInRange(n: NoLength, l: LengthFound, w: FindWords): Line[] {
       ? `of ${lengthText(max ?? NaN)} or less`
       : max === undefined
         ? `of ${lengthText(min)} or more`
-        : `between ${withSharedUnit(lengthText(min), lengthText(max)).join(' and ')}`;
+        : `between ${withSharedUnit([lengthText(min), lengthText(max)]).join(' and ')}`;
   const near = (n.around ?? []).map(lengthText);
   return [
     t`${upperFirst(noneIn(range, n, w))}.`,
@@ -190,12 +191,6 @@ function noLengthInRange(n: NoLength, l: LengthFound, w: FindWords): Line[] {
       ? [t`The nearest ${near.length > 1 ? 'ones are' : 'one is'} ${near.join(' and ')}.`]
       : []),
   ];
-}
-
-/** Two values with their unit once, where both have the same. */
-function withSharedUnit(a: string, b: string): [string, string] {
-  const unit = b.slice(b.lastIndexOf(UNIT_SPACE));
-  return [b.includes(UNIT_SPACE) && a.endsWith(unit) ? a.slice(0, -unit.length) : a, b];
 }
 
 /** What sets a length, or why there is none, in the few words under its bar: "gain sets it at ff ·
@@ -561,5 +556,5 @@ export function feasibleText(r: FeasibleRange, p: SheetVar | undefined): string 
   if (r.none) return r.none.why === 'no-length' ? lineText(noLengthText(r.none)) : 'none found';
   if (!r.ends) return 'no range given';
   const [lo, hi] = r.ends.map((e) => choiceText(e.at, p));
-  return lo === hi ? lo : withSharedUnit(lo, hi).join(' to ');
+  return lo === hi ? lo : withSharedUnit([lo, hi]).join(' to ');
 }

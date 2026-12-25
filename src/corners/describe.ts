@@ -34,6 +34,7 @@ import {
   verdictReason,
   verdictText,
   withheldClause,
+  withinErrorClause,
   VERDICT_WORDS,
   type FindingText,
   type Line,
@@ -166,12 +167,19 @@ const ofAll = (n: number, total: number, what: string): string =>
 type Counts = ConditionAggregate['checkedPoints'];
 
 /** The counts of the points, read in one order: compliant, non-compliant, no operating point,
- *  undetermined. */
-const POINT_ORDER = ['compliant', 'nonCompliant', 'noOperatingPoint', 'undetermined'] as const;
+ *  borderline, undetermined. */
+const POINT_ORDER = [
+  'compliant',
+  'nonCompliant',
+  'noOperatingPoint',
+  'borderline',
+  'undetermined',
+] as const;
 const POINT_WORD: Record<(typeof POINT_ORDER)[number], SizedVerdict> = {
   compliant: 'compliant',
   nonCompliant: 'non-compliant',
   noOperatingPoint: 'no-operating-point',
+  borderline: 'borderline',
   undetermined: 'undetermined',
 };
 
@@ -190,12 +198,12 @@ export interface CountText {
 /**
  * The counts of the points (ConditionAggregate.checkedPoints) as sentences and a chip. One sentence over
  * the points the engine calculated, in the order compliant, non-compliant, no operating point,
- * undetermined, the first with its "of N points", zero counts left out; the points the engine did
+ * borderline, undetermined, the first with its "of N points", zero counts left out; the points the engine did
  * not calculate in a sentence of their own. With one point in all there is no count to read: the
  * point's own sentence says it (pointText), and only the chip is given. It names no condition.
  *
  * The chip: with one point, its verdict word alone; otherwise the worst word present with its
- * count, in the order no operating point, non-compliant, undetermined; where no point is any of
+ * count, in the order no operating point, non-compliant, undetermined, borderline; where no point is any of
  * those, how many are compliant, or that none was calculated.
  */
 export function checkedPointsText(counts: Counts): CountText {
@@ -230,7 +238,7 @@ export function checkedPointsText(counts: Counts): CountText {
 function countChip(counts: Counts, what: string): string {
   const total = counts.total;
   if (total === 0) return '';
-  const worse = (['noOperatingPoint', 'nonCompliant', 'undetermined'] as const).find(
+  const worse = (['noOperatingPoint', 'nonCompliant', 'undetermined', 'borderline'] as const).find(
     (k) => counts[k] > 0,
   );
   const word = worse
@@ -252,6 +260,7 @@ export function endCountText(run: ConditionRun): string {
     compliant: 0,
     nonCompliant: 0,
     noOperatingPoint: 0,
+    borderline: 0,
     undetermined: 0,
     notCalculated: 0,
     total: ends.length,
@@ -310,6 +319,11 @@ function verdictLines(subject: string, v: Verdict<SizedVerdict>, where: Line): L
       const first = v.failed[0];
       const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;
       return line ? [t`${head}.`, line] : [t`${head}.`];
+    }
+    case 'borderline': {
+      const hint = v.failed.map((f) => describe(failedItem(f)).fix).find((fix) => fix);
+      const why = andLines(distinct(v.failed.map(withinErrorClause)));
+      return [t`${head}, because ${why}.`, ...(hint ? [hint] : [])];
     }
     case 'undetermined':
       return v.failed.length
@@ -410,8 +424,8 @@ function endClause(run: ConditionRun, index: number): Line | undefined {
   // At a checked condition the end's list points at the held centre's, not the design point's: the
   // reason is what the sized design is there.
   const centre = run.points[0]?.verdict?.verdict;
-  if (reason && run.design === 'checked' && centre === 'undetermined')
-    return t`the sized design is undetermined there`;
+  if (reason && run.design === 'checked' && (centre === 'undetermined' || centre === 'borderline'))
+    return t`the sized design is ${VERDICT_WORDS[centre]} there`;
   if (reason && run.design === 'checked' && centre === 'no-operating-point')
     return t`the sized design has no operating point there`;
   return reason;

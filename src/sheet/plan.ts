@@ -282,6 +282,15 @@ export function chooseWithSearches(
   const sources = new Map<string, number>();
   for (const { gate, b } of stated.voltages)
     if (gate) sources.set(nodeId(b), (sources.get(nodeId(b)) ?? 0) + 1);
+  /** Each node that a source holds at a value to find, with that value. The two are one voltage,
+   *  and the range of the value says where to search it. */
+  const typedAt = new Map<string, string>();
+  for (const { a, b, kind, form } of stated.voltages) {
+    const [[term, c] = ['', 0], ...more] = form;
+    const value = stated.open.finds.find((x) => x.term === term);
+    if (kind === STATEMENT_KINDS.anchor && b === REF && value && c === 1 && !more.length)
+      typedAt.set(nodeId(a), value.id);
+  }
   const attempt = (sets: SearchSets): Attempt => {
     const has = known();
     const plan = chooseGivers(stated, read, has, sets, isWidthFirst)!;
@@ -293,7 +302,8 @@ export function chooseWithSearches(
     const [before, last] = isClosed(best)
       ? [best.sets, []]
       : [best.sets.slice(0, -1), best.sets.at(-1)!];
-    const tries = [...best.waits]
+    const tries = best.waits
+      .filter((id) => !best.waits.includes(typedAt.get(id) ?? ''))
       .sort((x, y) => (sources.get(y) ?? 0) - (sources.get(x) ?? 0) || cmp(rankOf(x), rankOf(y)))
       .map((id) => attempt([...before, [...last, id]]));
     const whole = tries.filter(isClosed);

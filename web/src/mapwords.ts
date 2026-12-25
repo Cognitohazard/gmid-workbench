@@ -37,6 +37,7 @@ import {
   type FindWords,
   type Limit,
   type SheetVar,
+  trialVerdict,
 } from '@gmid/mostab-core';
 import { resultText, takesNoPrefix } from './labels';
 import { ticksOf, type PlotAxis } from './mapshape';
@@ -251,7 +252,7 @@ export function placeText(
   const result = (runs.find((r) => r.design === 'sized') ?? runs[0])?.result;
   const area = result && gateArea(w.doc, result);
   const said =
-    tightest && verdict?.verdict !== 'undetermined'
+    tightest && verdict && trialVerdict(verdict.verdict) !== 'undetermined'
       ? `${lineText(limitName({ id: tightest.id, at: tightest }, w))} ${checkMarginText(tightest)}`
       : VERDICT_WORDS.undetermined;
   const shown = colour && colour.name !== GOAL ? colour : undefined;

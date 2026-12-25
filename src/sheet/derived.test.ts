@@ -3,9 +3,9 @@
 
 import { namesOf } from '../expr';
 import { describe, it, expect } from 'vitest';
-import { marginText, millivoltText } from './quantity';
+import { marginText, millivoltText, withinTexts } from './quantity';
 import { generateDemoDevice } from '../demo';
-import { evaluateSheet, runSheet, withParams } from './index';
+import { evaluateSheet, runSheet, withParams, type RunOptions } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
 import { causeFits, sizedVerdictOf, isComplete, setOf, type Item } from './states';
@@ -13,6 +13,7 @@ import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText 
 import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { UNIT_SPACE } from '../units';
 import {
   sweepable,
   type SheetBlock,
@@ -191,6 +192,12 @@ const sized = (states: object = {}, over: Partial<FileSheet> = {}): LinedSheet =
 
 const atLeast: FileCheck = { id: 'a', kind: 'critical', lhs: 'M1.id', op: '>=', rhs: 0 };
 
+/** Only the run at the defaults compares its misses with the table error, because that takes up to fifteen more
+ *  evaluations. */
+const trialAt = (over: Record<string, number>): RunOptions => ({
+  trial: Object.keys(over).length > 0,
+});
+
 /** What no run may give: an item withheld on a requirement that only fails, which stops nothing
  *  from evaluating; and an undetermined verdict with neither a failed item nor a held one. */
 function verdictProblems(res: SheetResult): string[] {
@@ -246,7 +253,7 @@ describe('every text the library gives on each device reads to the message stand
         for (const p of doc.params)
           if (sweepable(p)) cases.push({ [p.name]: p.min }, { [p.name]: p.max });
         for (const over of cases) {
-          const res = runSheet(withParams(doc, over), device, undefined, REFS);
+          const res = runSheet(withParams(doc, over), device, undefined, REFS, trialAt(over));
           for (const p of [...textProblems(res), ...verdictProblems(res)])
             found.push(`${file} ${JSON.stringify(over)} ${p}`);
           runs++;
@@ -265,7 +272,7 @@ describe('every run gives a sound item list, and a range end a verdict where it 
       for (const p of doc.params)
         if (sweepable(p)) cases.push({ [p.name]: p.min }, { [p.name]: p.max });
       for (const over of cases) {
-        const res = runSheet(withParams(doc, over), table, undefined, REFS);
+        const res = runSheet(withParams(doc, over), table, undefined, REFS, trialAt(over));
         expectSound(res);
         expect(notFiniteFalse(withParams(doc, over), res)).toEqual([]);
         runs++;
@@ -425,7 +432,7 @@ describe('an item that gives no number', () => {
         if (sweepable(p)) cases.push({ [p.name]: p.min }, { [p.name]: p.max });
       for (const over of cases) {
         const d = withParams(doc, over);
-        const res = runSheet(d, table, undefined, REFS);
+        const res = runSheet(d, table, undefined, REFS, trialAt(over));
         for (const i of res.items ?? [])
           if (
             i.path.length === 0 &&
@@ -713,7 +720,7 @@ describe('an item that gives no number while what it reads was withheld', () => 
         if (sweepable(p)) cases.push({ [p.name]: p.min }, { [p.name]: p.max });
       for (const over of cases) {
         const d = withParams(doc, over);
-        const res = runSheet(d, table, undefined, REFS);
+        const res = runSheet(d, table, undefined, REFS, trialAt(over));
         expect({ file, over, misread: misread(d, res) }).toEqual({ file, over, misread: [] });
       }
     }
@@ -1860,6 +1867,7 @@ describe('the words of the verdicts, from one table', () => {
   it('gives every design verdict, every sized-design verdict and a verdict not calculated a word', () => {
     const keys: string[] = [
       'feasible',
+      'borderline',
       'non-compliant',
       'infeasible',
       'undetermined',
@@ -2077,4 +2085,17 @@ describe('a block’s list is the run’s list under its path, so its verdict sa
       }
     expect([...words].sort()).toEqual(['compliant', 'non-compliant']);
   });
+});
+
+it('a margin within its error keeps the digits that show which of the two is larger', () => {
+  const within = (margin: number, limit: number, error: number) => {
+    const t = withinTexts({ margin, limit, error: { error }, unit: 'V' });
+    return [t.margin, t.error].map((x) => x.replace(UNIT_SPACE, ' '));
+  };
+  expect(within(0.4, 100, 1.1)).toEqual(['+0.4 %', '1.1 %']);
+  // In whole percent the margin would read as the larger of the two.
+  expect(within(1.6, 100, 1.7)).toEqual(['+1.6 %', '1.7 %']);
+  expect(within(-0.3, 100, 0.4)).toEqual(['−0.3 %', '0.4 %']);
+  // Against a limit of 0 there is no percentage.
+  expect(within(1.2e-3, 0, 4e-3)).toEqual(['1.2 mV', '4 mV']);
 });

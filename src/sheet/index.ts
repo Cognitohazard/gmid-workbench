@@ -34,6 +34,8 @@ import type {
   SweepWindow,
 } from './types';
 import { typedVoltages } from './depends';
+import { comparedWithTable, errorsOfDesign } from './borderline';
+import { holdDesign, type HeldDesign } from './held';
 import { validateSheet } from './validate';
 import {
   isLine,
@@ -69,6 +71,7 @@ import {
 import {
   isComplete,
   stopOf,
+  trialVerdict,
   type DesignVerdict,
   type SizedVerdict,
   type Item,
@@ -177,6 +180,9 @@ export interface RunOptions {
   /** Keep each sized block's full operating point on its report (see
    *  EvaluateOptions.operatingPoint). */
   readonly operatingPoint?: boolean;
+  /** The run is a trial among many, so a requirement that fails is not compared with the error of the table
+   *  (borderline.ts). Its verdict then says that it can still change (Compared.notCompared). */
+  readonly trial?: boolean;
 }
 
 /** What a one-parameter sweep takes besides a run's options. */
@@ -235,7 +241,11 @@ export function runSheet(
   // What the tables of the transistors give is said once for the run, and not by every evaluation
   // inside it.
   const bound = tableWarnings(sheet, table, resolveDevice);
-  return { ...withCheck(sheet, res, pre, bound), assumptions };
+  const result = { ...withCheck(sheet, res, pre, bound), assumptions };
+  if (opts.trial) return result;
+  const hold = (): HeldDesign =>
+    holdDesign(sheet, result, table, resolveDevice ?? (() => undefined), opts.settings);
+  return comparedWithTable(sheet, result, false, errorsOfDesign(hold));
 }
 
 /** An evaluation of a sheet with what the check of the sheet found, `pre`, on its items, and with the verdict
@@ -438,10 +448,14 @@ const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.statu
  * why callers must treat "no binding check" as "no check to name", never as "feasible".
  *
  * One definition, so two callers naming the cause of a verdict can never disagree about which check
- * binds. A range end's report is a run too: pass the report to ask what binds there.
+ * binds. A range end's report is a run too: pass the report to ask what binds there. `counts` leaves out a
+ * check by its id.
  */
-export function bindingCheck(res: RunChecks): NamedMargin | undefined {
-  return worstBy(ownChecks(res), isFailing);
+export function bindingCheck(
+  res: RunChecks,
+  counts: (id: string) => boolean = () => true,
+): NamedMargin | undefined {
+  return worstBy(ownChecks(res), (rr, id) => isFailing(rr) && counts(id));
 }
 
 /**
@@ -609,7 +623,7 @@ export function sweepOf(
     const s = sample(withParams(r.doc, { [param]: t }), findings);
     const { res } = s;
     passed.push(passes(s));
-    verdicts.push(s.verdict);
+    verdicts.push(s.verdict && trialVerdict(s.verdict));
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);

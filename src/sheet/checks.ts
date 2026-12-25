@@ -46,6 +46,12 @@ export function evalCheck(
   return classify(said, lhs, rhs, nearMiss, check.tolPct);
 }
 
+/** The two sides of a check as the sheet writes them, read back from its text. */
+export function sidesOf({ text, op }: Pick<CheckResult, 'text' | 'op'>): readonly [string, string] {
+  const i = text.indexOf(` ${op} `);
+  return i < 0 ? [text, ''] : [text.slice(0, i), text.slice(i + op.length + 2)];
+}
+
 /** How far inside its limit a comparison is, and negative where it fails. A margin so small that
  *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec set by its own givens must not
  *  coin-flip on it. The verdict wants that margin, and a derivative wants `rawMargin`, the one before it. */

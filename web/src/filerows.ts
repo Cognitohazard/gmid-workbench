@@ -13,7 +13,6 @@ import {
   placeWords,
   sheetFile,
   shortList,
-  type CheckStatus,
   type LengthBetween,
   type Mistake,
   type TypedOutside,
@@ -34,6 +33,7 @@ import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import { heldPathOf, statedPlaces, type CoveredPlace } from './simplifications';
 import { mistakeWords } from './typingwords';
+import { NEAR_MISS, type CheckMark } from './verdict';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf } = sheetFile;
 
@@ -213,7 +213,7 @@ export interface RequirementPoint {
   readonly value: number;
   readonly valueHtml: string;
   readonly marginHtml: string;
-  readonly status: Exclude<CheckStatus, 'na'>;
+  readonly status: Exclude<CheckMark, 'na'>;
   readonly mark?: ErrorMark;
   /** Set where the margin is smaller than its table error, so the table can't decide. */
   readonly within?: CheckMarks['within'];
@@ -225,6 +225,7 @@ export interface RequirementPoint {
 export const MARKS: Readonly<Record<RequirementPoint['status'], [string, string, string]>> = {
   pass: ['ok', '✓', 'met'],
   amber: ['near', '!', 'met, close to the limit'],
+  borderline: ['near', NEAR_MISS, 'not met, by less than the table error'],
   fail: ['fail', '✗', 'not met'],
 };
 

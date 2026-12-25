@@ -9,11 +9,11 @@ import { block, REFS, regionOf, sheet, table } from './library.fixtures';
 import {
   headroomOf,
   operatingPointOf,
-  runSheet,
   withParams,
   type SheetBlockReport,
   type SheetDoc,
 } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { headroomOver } from './headroom';
 import type { LinedSheet } from './lines';

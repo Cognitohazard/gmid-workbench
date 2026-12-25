@@ -16,7 +16,7 @@ import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { asStated, providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { boundsOf, type Bounds } from './bounds';
-import { lineText, structureMessage, textOf } from './describe';
+import { lineText, otherValueLines, structureMessage, textOf } from './describe';
 import { lawBehind } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
@@ -61,6 +61,7 @@ import { capacitanceId } from './voltages';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
 import { quantityText, rangeText } from './quantity';
+import { endMissed } from './ranges';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
@@ -86,6 +87,7 @@ import {
   signText,
   splitProvide,
   type CheckResult,
+  type OtherValue,
   type SelectorSource,
   type SheetBlockReport,
   type SheetResult,
@@ -150,6 +152,9 @@ export interface Solved {
   readonly what: string;
   /** Where it may be searched, and where that came from. */
   readonly range: SolveRange;
+  /** The two sides of its relation. */
+  readonly lhs: string;
+  readonly rhs: string;
 }
 
 /** What the solve reads of one sheet before it searches anything. */
@@ -177,6 +182,8 @@ export interface Standing {
   /** The failures, in the order the solve met them. */
   readonly failed: readonly Failed[];
   readonly pairs: ReadonlyMap<string, PairNames>;
+  /** The other values that a search found for a param (SolveRange.others). */
+  readonly others: ReadonlyMap<string, readonly OtherValue[]>;
   readonly settings: Settings;
 }
 
@@ -1247,12 +1254,35 @@ export class Report {
         : []),
     ];
     if (items.length) out = { ...out, items };
-    if (solving) out = withRanges(out, path === '', solving);
+    if (solving) {
+      out = withRanges(out, path, solving, this.on.others);
+      out = this.withOtherValues(out, level, solving);
+    }
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
       const message = textOf(cause, ref).body.map(lineText).join(' ');
       return { rule: 'sheet-range', severity: 'warning', message, location: ref.name };
     });
     return typed.length ? { ...out, warnings: [...out.warnings, ...typed] } : out;
+  }
+
+  /** The result with a note for each param of the sheet that has other values at which its relation holds
+   *  (SolveRange.others). */
+  private withOtherValues(
+    res: SheetResult,
+    { path }: CircuitLevel,
+    { unknowns }: Solving,
+  ): SheetResult {
+    const notes = unknowns.flatMap(({ p, range, lhs, rhs }): QAWarning[] => {
+      const others = this.on.others.get(path + p.name);
+      if (!others || own(res.values, p.name) === undefined) return [];
+      const target = lawBehind(this.pass.of.circuit.tree, path, p.name) ?? ([lhs, rhs] as const);
+      // Only a value at the top of a sheet file has a row to say it in.
+      const isApart = !!path || !this.pass.of.circuit.tree.isFromFile;
+      const lines = otherValueLines({ ...range, others: [...others] }, p.unit, target, isApart);
+      const message = lines.map(lineText).join(' ');
+      return [{ rule: 'sheet-other-value', severity: 'info', message, location: p.name }];
+    });
+    return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
   }
 
   /** Each choice of a sheet file that is found outside the values that the designer accepts for it
@@ -1269,21 +1299,17 @@ export class Report {
     return place.params.flatMap((p): OutsideRange[] => {
       const { name, unit, range } = p;
       if (!range || !p.open || own(imposed, path + name) !== undefined) return [];
-      const { min = -Infinity, max = Infinity } = range;
-      // A search ends beside its root, and a value at an end of the range is inside. A current that others
-      // leave has their rounding.
+      // A current that others leave has their rounding.
       const rounding = unit === 'A' ? CURRENT_ROUNDING * this.largestCurrent : 0;
-      const slack = (end: number, other: number): number =>
-        Math.max(rounding, FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0)));
-      const isBelow = (x: number): boolean => x < min - slack(min, max);
-      const isAbove = (x: number): boolean => x > max + slack(max, min);
+      const missed = (x: number): 'min' | 'max' | undefined => endMissed(range, x, rounding);
       const value = own(res.values, name);
-      if (value !== undefined && !isBelow(value) && !isAbove(value)) return [];
+      if (value !== undefined && !missed(value)) return [];
       const [least, most] = this.bounds.of(`p:${path}${name}`);
-      const proved = isAbove(least) ? least : isBelow(most) ? most : undefined;
+      const proved = missed(least) === 'max' ? least : missed(most) === 'min' ? most : undefined;
       const x = value ?? proved;
-      if (x === undefined) return [];
-      const [end, limit] = isAbove(x) ? (['max', max] as const) : (['min', min] as const);
+      const end = x === undefined ? undefined : missed(x);
+      if (!end) return [];
+      const limit = range[end] as number;
       const law = lawBehind(circuit.tree, path, name);
       const ref: ItemRef = { kind: paramKind(p), path: [], name };
       const data = { value, unit, end, limit, law, proved };
@@ -1797,9 +1823,6 @@ function withImposedMarks(
  */
 const BALANCE_TOL_REL = 1e-6;
 
-/** How far beyond an end of its range a found value still counts as that end. */
-const FOUND_AT_END = 1e-4;
-
 /** How far off a current can be that a balance of other currents leaves, as a fraction of the largest
  *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
 const CURRENT_ROUNDING = 1e-9;
@@ -1811,8 +1834,14 @@ const CURRENT_ROUNDING = 1e-9;
  *  searchRangeOf). So a block notes only the range of a param that states none, which is never used
  *  silently. A param that its relation gives was searched nowhere: it is noted only where it lies
  *  outside its author's range. */
-function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResult {
+function withRanges(
+  res: SheetResult,
+  path: string,
+  solving: Solving,
+  others: Standing['others'],
+): SheetResult {
   const { unknowns, outside: refused, calculated } = solving;
+  const top = path === '';
   const note = (s: Solved, message = s.range.note): QAWarning => ({
     rule: 'sheet-range',
     severity: 'info',
@@ -1828,6 +1857,8 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
   };
   const settled = res.solve?.kind === 'settled';
   const ranges = unknowns.map((u): SolveRange => {
+    const more = own(res.values, u.p.name) === undefined ? undefined : others.get(path + u.p.name);
+    if (more?.length) return { ...u.range, others: [...more] };
     const landed = top && settled && u.range.from === 'wiring' ? beyond(u) : undefined;
     return landed === undefined
       ? u.range

@@ -3,7 +3,7 @@
 
 import type { OnePointReason } from './onepoint';
 import type { Range } from './span';
-import type { ReadBetween, TableErrorGap } from './tableshift';
+import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
 import type { TableCheckRecord } from './tablecheck';
 
@@ -27,15 +27,18 @@ export type ProofReason =
       readonly part?: string;
     }
   /** The relation has no root on the table as it is, but the error of the table can give it one. It misses
-   *  zero by `miss` where it is closest, and `error` is how far that can be off. Without `error`, it is not
-   *  proved on a table that is shifted within its error, or `gap` says why nothing shows the error. `lengths`
-   *  has the transistors that are read between two stored lengths. */
+   *  zero by `miss` where it is closest, and `error` is how far that can be off. For a relation that is a ratio,
+   *  both are on the logarithm of the ratio. Without `error`, it is not proved on a table that is shifted
+   *  within its error, or `gap` says why nothing shows the error. `lengths` has the transistors that are read
+   *  between two stored lengths. */
   | {
       readonly kind: 'table-error';
       readonly miss: number;
       readonly error?: number;
       readonly gap?: TableErrorGap;
       readonly lengths: readonly ReadBetween[];
+      /** Where most of the error comes from. */
+      readonly source?: ErrorSource;
     }
   /** For the outer search of a pair, `name` is the inner value, and the wiring gives it no range. */
   | { readonly kind: 'inner-range'; readonly name: string }
@@ -83,5 +86,8 @@ export type ProofDirection =
       /** The search is the outer one of a pair: the proof covers every value of `inner` that
        *  solves its own relation. */
       readonly nested?: { readonly inner: string };
+      /** Where most of the error of the tables comes from, where a transistor behind the proof is read between
+       *  two stored lengths. The relation misses by more than that error. */
+      readonly source?: ErrorSource;
     }
   | { readonly shown: false; readonly reason: ProofReason };

@@ -601,6 +601,8 @@ export class Calculation {
   readonly order: Order;
   private readonly inputs: readonly (readonly number[])[];
   private readonly typed: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  /** Each transistor whose size is calculated before its operating point. */
+  private readonly sizedFirst: ReadonlySet<string>;
 
   constructor(
     readonly circuit: Circuit,
@@ -614,6 +616,12 @@ export class Calculation {
           ? [...s.states.values()]
           : [...s.reading.cells.values()],
     );
+    const read = new Set<string>();
+    const sizedFirst = new Set<string>();
+    for (const s of this.order.steps)
+      if (s.kind === 'transistor' && s.part === 'point') read.add(s.level);
+      else if (s.kind === 'transistor' && !read.has(s.level)) sizedFirst.add(s.level);
+    this.sizedFirst = sizedFirst;
     this.typed = new Map(
       [...circuit.levels].map(([path, lv]) => [path, new Map(typedIn(lv))] as const),
     );
@@ -744,7 +752,9 @@ export class Calculation {
       if (at) points.set(step.level, operatingPoint(line, at, input));
       else points.delete(step.level);
     } else if (step.part === 'whole') points.delete(step.level);
-    const point = points.get(step.level);
+    // Where the size comes first, the point here is the one of the calculation before.
+    const isStale = step.part === 'size' && this.sizedFirst.has(step.level);
+    const point = isStale ? undefined : points.get(step.level);
     if (size)
       // A statement that waits on a point that was not read says nothing about the transistor.
       sized.set(step.level, size.report.given && point && !point.report.ok ? point : size);

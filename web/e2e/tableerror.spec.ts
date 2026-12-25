@@ -61,8 +61,6 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
     const m = await import('/src/errortext.ts');
     const of = (value: number, error: number, unit?: string, display?: string) =>
       m.errorText(value, { error }, { unit, display });
-    const within = (margin: number, limit: number, error: number) =>
-      m.withinTexts({ margin, limit, error: { error }, unit: 'V' });
     return {
       half: of(1.997e-15, 0.51 * 1.997e-15, 'F'),
       whole: of(-2e-18, 2e-18, 'F'),
@@ -73,17 +71,16 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
       small: of(9.7, 0.107, 'V'),
       gain: of(10, 0.12, 'V/V', 'dB'),
       db: of(5.983, 0.0214, 'dB'),
-      plain: within(0.4, 100, 1.1),
-      close: within(1.6, 100, 1.7),
-      negative: within(-0.3, 100, 0.4),
-      noLimit: within(1.2e-3, 0, 4e-3),
       reason: m.reasonHtml({
         what: 'cgd',
         value: 1.997e-15,
-        error: { error: 1.1e-14, most: { axis: 'l', by: 'near' } },
+        error: {
+          error: 1.1e-14,
+          most: { axis: 'l', by: 'near' },
+          gaps: [{ why: 'two-points', axis: 'vsb', table: 'nmos', devices: ['in'] }],
+        },
         unit: 'F',
         reads: [{ device: 'in', axis: 'l', at: 3.5e-7, points: [2.5e-7, 5e-7] }],
-        gaps: [{ why: 'two-points', axis: 'vsb', table: 'nmos', devices: ['in'] }],
       }),
       named: m.sourceLines({ axis: 'l', by: 'near' }, [], {
         device: 'in',
@@ -106,11 +103,6 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
     small: '1.1\u00a0%',
     gain: '0.1\u00a0dB',
     db: '0.02\u00a0dB',
-    plain: { margin: '+0.4\u00a0%', error: '1.1\u00a0%' },
-    // A margin is written in whole percent, and here +2 % would read as the larger of the two.
-    close: { margin: '+1.6\u00a0%', error: '1.7\u00a0%' },
-    negative: { margin: '−0.3\u00a0%', error: '0.4\u00a0%' },
-    noLimit: { margin: '1.2\u00a0mV', error: '4\u00a0mV' },
     reason: [
       'The estimated table error of cgd is 11\u00a0fF, which is larger than the value.',
       'Most of it comes from reading the length between table points.',
@@ -230,7 +222,7 @@ test('table error: a slider dragged and brought back gets its marks again', asyn
   await errorsReady(sp);
 });
 
-test('table error: a margin inside its own error reads as a near miss, with the same verdict', async ({
+test('table error: a margin inside its own error reads as a near miss, on each side of 0', async ({
   page,
 }) => {
   const sp = await open(page, 'Common gate');
@@ -250,11 +242,11 @@ test('table error: a margin inside its own error reads as a near miss, with the 
     /The margin is \+[\d.]+\u00a0%, and its table error is [\d.]+\u00a0%\./,
   );
 
-  // A check that fails keeps its cross.
+  // A check that fails by less than its error is neither a miss nor a pass.
   await setField(sp, 'Av_target', '19.4');
   await errorsReady(sp);
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(row).toContainText('✗');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'borderline');
+  await expect(row).toContainText('◐');
   await expect(row.locator('[data-table-error="within"]')).toHaveCount(1);
 });
 

@@ -372,6 +372,14 @@ group('the verdict over several points of one design', () => {
     });
   });
 
+  it('lets a borderline point decide only where every other one complies', () => {
+    const word = (sized: SizedVerdict, end: SizedVerdict) =>
+      sheetVerdictOf(over(sized, end))?.verdict;
+    expect(word('compliant', 'borderline')).toBe('borderline');
+    expect(word('borderline', 'undetermined')).toBe('undetermined');
+    expect(word('borderline', 'no-operating-point')).toBe('non-compliant');
+  });
+
   it('gives no verdict where the engine calculated no point', () => {
     expect(sheetVerdictOf([])).toBeUndefined();
     expect(sheetVerdictOf(over(undefined, undefined))).toBeUndefined();
@@ -447,7 +455,13 @@ group('the text module builds today’s messages from the data', () => {
     );
     const law = { kind: 'line', left: 'y', right: 'goal', path: '' } as const;
     const inVolts = search({ unit: 'V', relation: { ...search().relation, law } });
-    const c = noSolutionCause({ ...inVolts, ...read([0, 0, 5000], [10, 1010, 5000]) }, true);
+    const between = Array.from({ length: 15 }, (_, i) => (10 * (i + 1)) / 16).map((x) => ({
+      ...{ x, lhs: x ** 3 + x, rhs: 5000 },
+    }));
+    const c = noSolutionCause(
+      { ...inVolts, ...read([0, 0, 5000], [10, 1010, 5000]), between },
+      true,
+    );
     expect(c.kind).toBe('none-in-range');
     expect(causeMessage(c)).toBe(res.solve?.kind === 'no-solution' ? res.solve.message : '');
   });

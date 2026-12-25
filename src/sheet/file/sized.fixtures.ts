@@ -1,6 +1,7 @@
 // Designs of sheet files that are sized at one condition and calculated again at a second one.
 
-import { groupDevices, runConditions } from '../../corners';
+import { groupDevices } from '../../corners';
+import { runTrials } from '../../corners/trial.fixtures';
 import type { DeviceTable } from '../../types';
 import { converted } from './circuits.fixtures';
 import type { FileSheet } from './form';
@@ -28,7 +29,7 @@ export const [device] = groupDevices([condition('tt', 1), condition('ss', 0.8)])
 /** The design point, and the same design at the slow condition. */
 export function runs(sheet: SheetDoc | LinedSheet): readonly [SheetResult, SheetResult] {
   const [tt, ss] = device.keys;
-  const all = runConditions(sheet, device, [tt, ss], () => device, REFS, tt);
+  const all = runTrials(sheet, device, [tt, ss], () => device, REFS, tt);
   const at = (key: typeof tt): SheetResult => all.find((r) => r.key === key)!.result!;
   return [at(tt), at(ss)];
 }
