@@ -1,8 +1,8 @@
 // Reads a device table between its stored points. Pure and deterministic. Zero DOM imports.
 //
 // A table is read by straight lines on a finer table. Each interval between two stored points of an
-// axis is divided into equal pieces (PIECES), and the value at each extra point comes from a smooth
-// curve through the stored points (axis.ts). Every quantity then runs straight between neighbouring
+// axis is divided into pieces (PIECES, BESIDE_ZERO), and the value at each extra point comes from a
+// smooth curve through the stored points (axis.ts). Every quantity then runs straight between neighbouring
 // points, stored and extra, along every axis. A statement about the read, such as "id only rises
 // with vds here", is therefore decided exactly at the points.
 //
@@ -12,6 +12,9 @@
 // the current does. The logarithms of a ratio and of its inverse give the same curve, so the
 // direction of each ratio is a matter of notation. Every other column is drawn through its own
 // values. A gate capacitance changes little with bias, so it needs no ratio.
+//
+// At vds = 0 the current is zero and has no logarithm, and gm/ID is 0/0. The curves beside it start
+// from what the stored gds says of the current there (zerovds.ts).
 //
 // The slopes of gm along vgs are read like columns. Their stored points are calculated from those of
 // gm and id (slopes.ts), and their curves are drawn per siemens of gm.
@@ -35,7 +38,9 @@ import {
   type SlopeAt,
   type SlopeEnd,
 } from './slopes';
+import { PER_BESIDE_ZERO, ratiosAtZero, stepFromZero, type RatioAtZero } from './zerovds';
 
+export { gdsAtZero, stepFromZero } from './zerovds';
 export { WIDEST_SLOPE_STEP, type SlopeEnd } from './slopes';
 export {
   betweenAlong,
@@ -57,6 +62,10 @@ const PIECES: Readonly<Record<string, { readonly most: number; readonly width: n
   vsb: { most: 16, width: 0.01875 },
   vgs: { most: 4, width: 0.00625 },
 };
+
+/** The widest piece beside vds = 0 [V]. The current runs straight from zero across it, which reads it
+ *  too low by the width of the piece over twice the thermal voltage in weak inversion: 2 %. */
+const BESIDE_ZERO = 0.001;
 
 function piecesOf({ name, values }: Axis): number {
   const p = PIECES[name];
@@ -109,23 +118,37 @@ interface FineAxis {
   readonly name: string;
   readonly values: Float64Array;
   readonly reads: readonly AxisRead[];
-  /** Points per stored interval: point `f` is a stored one where `f` is a multiple of it. */
-  readonly pieces: number;
+  /** The index of each stored point among them. */
+  readonly storedAt: Int32Array;
+}
+
+/** Where the extra points of the interval from stored point `i` lie, from 0 to 1 across it: `pieces`
+ *  equal pieces. The piece beside vds = 0 is halved until it is no wider than BESIDE_ZERO. */
+function pointsInside({ name, values }: Axis, i: number, pieces: number): number[] {
+  const at = Array.from({ length: pieces - 1 }, (_, k) => (k + 1) / pieces);
+  if (name !== 'vds' || (values[i] !== 0 && values[i + 1] !== 0)) return at;
+  const width = values[i + 1] - values[i];
+  const halved: number[] = [];
+  for (let t = 1 / pieces; t * width > BESIDE_ZERO; t /= 2) halved.unshift(t / 2);
+  return values[i] === 0 ? [...halved, ...at] : [...at, ...halved.map((t) => 1 - t).reverse()];
 }
 
 function fineAxis(axis: Axis): FineAxis {
   const { name, values } = axis;
   const pieces = piecesOf(axis);
-  const n = (values.length - 1) * pieces + 1;
-  const out = new Float64Array(n);
+  const out: number[] = [];
   const reads: AxisRead[] = [];
-  for (let f = 0; f < n; f++) {
-    const i = Math.floor(f / pieces);
-    const t = (f % pieces) / pieces;
-    out[f] = t === 0 ? values[i] : values[i] + (values[i + 1] - values[i]) * t;
-    reads.push(axisRead(values, i, t));
-  }
-  return { name, values: out, reads, pieces };
+  const storedAt = Int32Array.from(values, (v, i) => {
+    const f = out.push(v) - 1;
+    reads.push(axisRead(values, i, 0));
+    if (i + 1 < values.length)
+      for (const t of pointsInside(axis, i, pieces)) {
+        out.push(v + (values[i + 1] - v) * t);
+        reads.push(axisRead(values, i, t));
+      }
+    return f;
+  });
+  return { name, values: Float64Array.from(out), reads, storedAt };
 }
 
 /** Values a curve is drawn through. A value whose logarithm exists has it in `ln` and its sign in
@@ -151,8 +174,8 @@ const valueOf = (p: Points, k: number): number =>
  * Draws one point of a curve at `r` into `out[k]`, and says whether it ran on the logarithms of the
  * stored points: it does where they have one sign, unless `onValues` says that a logarithm among
  * them has no meaning. The points are `b[ib]` and `c[ic]` at the ends of the interval, `a[ia]` below
- * them and `e[ie]` above. This is the innermost loop of every read, so the places are plain
- * arguments.
+ * them and `e[ie]` above. `slopeB` and `slopeC` are the slopes at the two ends, or NaN (see curveAt).
+ * This is the innermost loop of every read, so the places are plain arguments.
  */
 function drawPoint(
   r: AxisRead,
@@ -165,6 +188,8 @@ function drawPoint(
   e: Points | undefined,
   ie: number,
   onValues: boolean,
+  slopeB: number,
+  slopeC: number,
   out: Points,
   k: number,
 ): boolean {
@@ -184,7 +209,8 @@ function drawPoint(
     out.v[k] = sign;
   } else {
     const [yb, yc] = [valueOf(b, ib), valueOf(c, ic)];
-    put(out, k, curveAt(r, hasA ? valueOf(a, ia) : NaN, yb, yc, hasE ? valueOf(e, ie) : NaN));
+    const [ya, ye] = [hasA ? valueOf(a, ia) : NaN, hasE ? valueOf(e, ie) : NaN];
+    put(out, k, curveAt(r, ya, yb, yc, ye, slopeB, slopeC));
   }
   return logs;
 }
@@ -240,8 +266,12 @@ class FineTable {
   readonly #lines = new Kept<Line>();
   readonly #one = points(1);
   readonly #without = points(1);
-  /** For each point along vds, whether its curve uses the point vds = 0. */
-  readonly #usesZero: readonly boolean[];
+  /** For each point along vds, the place of vds = 0 among the stored points that its curve uses. */
+  readonly #zeroIs: readonly ('end' | 'beyond' | undefined)[];
+  /** The ratios at vds = 0, where the table holds what the curves beside it start from (zerovds.ts). */
+  readonly #atZero: RatioAtZero | undefined;
+  /** The place of vds = 0 among the stored points of vds, or -1. */
+  readonly #zero: number;
   /** The quantities drawn through their own column in place of a ratio. */
   readonly #own: ReadonlySet<string>;
   /** The shift this table reads with, the place of its axis among the axes (-1 for none), and the
@@ -263,10 +293,11 @@ class FineTable {
     this.#shifted = this.axes.findIndex((a) => a.name === shift?.axis);
     this.unshifted = unshifted;
     const by = shift?.by;
+    const fromZero = stepFromZero(stored) !== undefined;
     const moved = stored.axes[this.#shifted];
     this.#leftOut =
       moved && (by === 'near' || by === 'far')
-        ? Array.from(moved.values.subarray(1), (_, i) => leftOut(moved, i, by))
+        ? Array.from(moved.values.subarray(1), (_, i) => leftOut(moved, i, by, fromZero))
         : [];
     this.#last = this.axes.length - 1;
     this.#storedStep = strides(stored.shape);
@@ -275,11 +306,17 @@ class FineTable {
     this.#vgs = this.axes.findIndex((a) => a.name === 'vgs');
     this.#drawn = this.axes.slice(0, -1).map(() => new Kept<Points>());
     const vds = stored.axes[this.#vds]?.values;
-    this.#usesZero = vds
+    this.#zeroIs = vds
       ? this.axes[this.#vds].reads.map(({ i, t }) =>
-          (t === 0 ? [i] : [i - 1, i, i + 1, i + 2]).some((k) => vds[k] === 0),
+          vds[i] === 0 || (t > 0 && vds[i + 1] === 0)
+            ? 'end'
+            : t > 0 && (vds[i - 1] === 0 || vds[i + 2] === 0)
+              ? 'beyond'
+              : undefined,
         )
       : [];
+    this.#zero = vds ? vds.indexOf(0) : -1;
+    this.#atZero = fromZero ? ratiosAtZero(stored) : undefined;
     this.#own = new Set(storedReads(stored).map((q) => q.quantity));
   }
 
@@ -329,20 +366,29 @@ class FineTable {
       for (let f = from; f < to; f++) out[f] = this.#onDiagonal(key, outer, f);
     } else {
       // A stored point is what the table holds.
-      const { pieces } = this.axes[this.#last];
+      const { reads } = this.axes[this.#last];
       const stored = this.#storedLine(name, outer);
-      const per = READ_PER.get(name);
-      const ratio = per && this.#stored.quantities.has(per) && !this.#own.has(name);
       for (let f = from; f < to; f++) {
-        if (stored && f % pieces === 0) {
-          out[f] = stored[(f / pieces) * this.#storedStep[this.#last]];
+        if (stored && reads[f].t === 0) {
+          out[f] = stored[reads[f].i * this.#storedStep[this.#last]];
           continue;
         }
-        const r = ratio ? this.#curve(`${name}/${per}`, outer, f) : NaN;
+        const per = this.#perAt(name, outer, f);
+        const r = per ? this.#curve(`${name}/${per}`, outer, f) : NaN;
         out[f] = r === r ? r * this.value(per!, outer, f) : this.#curve(name, outer, f);
       }
     }
     done.fill(1, from, to);
+  }
+
+  /** The quantity that `name` is drawn per unit of at one point, or undefined where it is drawn through
+   *  its own column. At vds = 0 itself every ratio is 0/0. */
+  #perAt(name: string, outer: number, f: number): string | undefined {
+    const v = this.#vds < 0 ? -1 : this.#vds === this.#last ? f : this.#indexOf(outer, this.#vds);
+    const beside = v >= 0 && this.#zeroIs[v] !== undefined;
+    if (beside && (!this.#atZero || this.axes[this.#vds].reads[v].t === 0)) return undefined;
+    const per = (beside ? PER_BESIDE_ZERO : READ_PER).get(name);
+    return per && this.#stored.quantities.has(per) && !this.#own.has(name) ? per : undefined;
   }
 
   /** The stored values of `key` at `outer`, where every axis but the last is on a stored point.
@@ -376,8 +422,11 @@ class FineTable {
   #curve(name: string, outer: number, f: number): number {
     const p = this.#along(name, outer, this.#last - 1);
     const { i, t } = this.axes[this.#last].reads[f];
-    if (t === 0 && !(this.#last === this.#vds && name.includes('/'))) return valueOf(p, i);
-    this.#draw(name, this.#last, f, [p, p, p, p, p, p], i, 1, this.#one, 0);
+    if (t === 0) return valueOf(p, i);
+    const start = this.#hasStart(name, this.#last, f)
+      ? this.#along('gds', outer, this.#last - 1)
+      : undefined;
+    this.#draw(name, this.#last, f, [p, p, p, p, p, p], i, 1, start, this.#one, 0);
     return valueOf(this.#one, 0);
   }
 
@@ -398,11 +447,9 @@ class FineTable {
     }
     const f = this.#indexOf(outer, d);
     const { i, t } = this.axes[d].reads[f];
-    const step = this.step[d] * this.axes[d].pieces;
+    if (t === 0) return this.#along(name, outer, d - 1);
+    const { storedAt } = this.axes[d];
     const first = outer - f * this.step[d];
-    // Nothing to draw on a stored point, except that a ratio at vds = 0 has to be dropped.
-    if (t === 0 && !(d === this.#vds && this.#usesZero[f] && name.includes('/')))
-      return this.#along(name, outer, d - 1);
     const kept = this.#drawn[d].get(name, outer);
     if (kept) return kept;
     const n = this.#stored.shape[this.#last];
@@ -410,18 +457,33 @@ class FineTable {
     const near = [i - 2, i - 1, i, i + 1, i + 2, i + 3].map((k, n) =>
       k < 0 || k > last || ((n === 0 || n === 5) && d !== this.#shifted)
         ? undefined
-        : this.#along(name, first + k * step, d - 1),
+        : this.#along(name, first + storedAt[k] * this.step[d], d - 1),
     );
+    const start = this.#hasStart(name, d, f)
+      ? this.#along('gds', first + storedAt[this.#zero] * this.step[d], d - 1)
+      : undefined;
     const out = points(n);
-    for (let k = 0; k < n; k++) this.#draw(name, d, f, near, k, 0, out, k);
+    for (let k = 0; k < n; k++) this.#draw(name, d, f, near, k, 0, start, out, k);
     return this.#drawn[d].set(name, outer, out);
+  }
+
+  /** Whether the slope of the curve `name` along axis `d` is known at a stored point that its point `f`
+   *  uses: the slope of the current at vds = 0 is gds. */
+  #hasStart(name: string, d: number, f: number): boolean {
+    return (
+      name === 'id' &&
+      d === this.#vds &&
+      this.#zeroIs[f] !== undefined &&
+      this.#atZero !== undefined
+    );
   }
 
   /**
    * Draws one point of a curve along axis `d` into `out[k]`. `near` holds the curves through the
    * stored points around it, from two below the interval to two above (`undefined` where the axis
    * ends, and for the outer two where this table does not shift the axis). A point is at `at` in
-   * each, and `apart` further on in each than in the one before.
+   * each, and `apart` further on in each than in the one before. `start` holds gds at vds = 0 for a
+   * curve that takes it as its slope there (#hasStart).
    */
   #draw(
     name: string,
@@ -430,19 +492,28 @@ class FineTable {
     near: readonly (Points | undefined)[],
     at: number,
     apart: number,
+    start: Points | undefined,
     out: Points,
     k: number,
   ): void {
-    // At vds = 0 the current is zero, up to the simulator's last digits. Its logarithm there says
-    // nothing, so the curve runs on the values themselves. A ratio there is 0/0 on every table, so
-    // it has no curve, and the quantity is drawn through its own column. That is no warning.
-    const zero = d === this.#vds && this.#usesZero[f];
-    if (zero && name.includes('/')) return put(out, k, NaN);
     const r = this.axes[d].reads[f];
+    const zero = d === this.#vds ? this.#zeroIs[f] : undefined;
+    const onValues = zero !== undefined && !this.#hasLogarithms(name, zero === 'end');
     const [, a, b, c, e] = near;
     const [ia, ic, ie] = [at - apart, at + apart, at + 2 * apart];
-    const logs = drawPoint(r, a, ia, b!, at, c!, ic, e, ie, zero, out, k);
-    if (d === this.#shifted) this.#move(name, r, near, at, apart, logs, out, k);
+    const gds = start ? valueOf(start, apart ? this.#zero : at) : NaN;
+    const slopeB = r.i === this.#zero ? gds : NaN;
+    const slopeC = r.i + 1 === this.#zero ? gds : NaN;
+    const logs = drawPoint(r, a, ia, b!, at, c!, ic, e, ie, onValues, slopeB, slopeC, out, k);
+    if (d === this.#shifted) this.#move(name, r, near, at, apart, gds, logs, out, k);
+  }
+
+  /** Whether a curve that uses the stored point vds = 0, as an end of its interval (`end`) or as a point
+   *  beyond it, can run on logarithms. The current there is zero up to the simulator's last digits, so
+   *  its logarithm says nothing. A ratio and gds are not zero. A compact model leaves gds flat at vds = 0
+   *  and bends it down right after, which the values follow better in the interval beside it. */
+  #hasLogarithms(name: string, end: boolean): boolean {
+    return name.includes('/') || (name === 'gds' && !end);
   }
 
   /** Moves `out[k]`, the point of a curve along the shifted axis at `r`, as this table's shift says.
@@ -454,6 +525,7 @@ class FineTable {
     near: readonly (Points | undefined)[],
     at: number,
     apart: number,
+    gds: number,
     logs: boolean,
     out: Points,
     k: number,
@@ -491,6 +563,7 @@ class FineTable {
           near.slice(left.j - i),
           at + (left.j - i) * apart,
           apart,
+          gds,
           logs,
         );
         by = miss * left.share * 4 * t * (1 - t);
@@ -506,7 +579,7 @@ class FineTable {
    * What the curve `name` gives for a stored point that it is drawn without, less the stored value,
    * on the logarithms (`logs`) or on the values. NaN where the table lacks a value it needs. `near`
    * holds the curves through the stored points from two below the point to two above it, and the
-   * point is at `at`.
+   * point is at `at`. `gds` is the slope at vds = 0, or NaN (see #hasStart).
    */
   #miss(
     name: string,
@@ -514,18 +587,18 @@ class FineTable {
     near: readonly (Points | undefined)[],
     at: number,
     apart: number,
+    gds: number,
     logs: boolean,
   ): number {
     const { values } = this.#stored.axes[this.#shifted];
     const isZero = (q: number): boolean => this.#shifted === this.#vds && values[q] === 0;
-    // A ratio has no point at vds = 0, and a current there no logarithm (see #draw).
-    const ratio = name.includes('/');
-    const a = ratio && isZero(j - 2) ? undefined : near[0];
-    const e = ratio && isZero(j + 2) ? undefined : near[4];
-    const zero = !ratio && [j - 2, j - 1, j + 1, j + 2].some(isZero);
+    const end = isZero(j - 1) || isZero(j + 1);
+    const onValues = (end || isZero(j - 2) || isZero(j + 2)) && !this.#hasLogarithms(name, end);
     const [ia, ib, ic, ie] = [at - 2 * apart, at - apart, at + apart, at + 2 * apart];
     const one = this.#without;
-    drawPoint(read, a, ia, near[1]!, ib, near[3]!, ic, e, ie, zero, one, 0);
+    const [slopeB, slopeC] = [isZero(j - 1) ? gds : NaN, isZero(j + 1) ? gds : NaN];
+    const [a, b, , c, e] = near;
+    drawPoint(read, a, ia, b!, ib, c!, ic, e, ie, onValues, slopeB, slopeC, one, 0);
     const p = near[2]!;
     return logs ? one.ln[0] - p.ln[at] : valueOf(one, 0) - valueOf(p, at);
   }
@@ -533,28 +606,39 @@ class FineTable {
   /** The stored points of a column, or of one column per another, along the last axis from the
    *  stored point `at`. */
   #row(name: string, at: number): Points {
-    const [key, per] = name.split('/');
-    const x = this.#stored.quantities.get(key);
-    if (!x) return this.#slopeRow(key, per !== undefined, at);
-    const y = per ? this.#stored.quantities.get(per)! : undefined;
+    const point = this.#pointsOf(name);
     const p = points(this.#stored.shape[this.#last]);
-    for (let k = 0; k < p.v.length; k++) put(p, k, y ? x[at + k] / y[at + k] : x[at + k]);
+    for (let k = 0; k < p.v.length; k++) put(p, k, point(at + k));
     return p;
   }
 
-  /** The points of a slope of gm that the table has no column of, per siemens of gm or as it is. At
-   *  vds = 0 no vgs gives a current, so gm and its slopes are zero there. */
-  #slopeRow(key: string, perGm: boolean, at: number): Points {
-    const slope = (this.#slopeAt ??= slopesAt(this.#stored));
-    const gm = this.#stored.quantities.get('gm')!;
-    const vds = this.#stored.axes[this.#vds]?.values;
+  /** The stored value of a column, or of one column per another, at each stored point. */
+  #pointsOf(name: string): (at: number) => number {
+    const [key, per] = name.split('/');
+    const { quantities, axes } = this.#stored;
+    const vds = axes[this.#vds]?.values;
     const step = this.#storedStep[this.#vds];
-    const p = points(this.#stored.shape[this.#last]);
-    for (let k = at; k < at + p.v.length; k++) {
-      const zero = !perGm && vds?.[Math.floor(k / step) % vds.length] === 0;
-      put(p, k - at, zero ? 0 : slope(key, k) * (perGm ? 1 : gm[k]));
+    const vdsAt = (at: number): number | undefined => vds?.[Math.floor(at / step) % vds.length];
+    const column = quantities.get(key);
+    if (per === undefined) {
+      if (column) return (at) => column[at];
+      // At vds = 0 no vgs gives a current, so gm and its slopes are zero there.
+      const [slope, gm] = [this.#slope(key), quantities.get('gm')!];
+      return (at) => (vdsAt(at) === 0 ? 0 : slope(at) * gm[at]);
     }
-    return p;
+    const unit = quantities.get(per)!;
+    const ratio = column ? (at: number) => column[at] / unit[at] : this.#slope(key);
+    return (at) => {
+      if (vdsAt(at) !== 0) return ratio(at);
+      const r = this.#atZero && PER_BESIDE_ZERO.get(key) === per ? this.#atZero(key, at) : NaN;
+      return typeof r === 'number' ? r : ratio(r.next);
+    };
+  }
+
+  /** A slope of gm that the table has no column of, for each siemens of gm. */
+  #slope(key: string): (at: number) => number {
+    const slope = (this.#slopeAt ??= slopesAt(this.#stored));
+    return (at) => slope(key, at);
   }
 }
 
@@ -686,14 +770,14 @@ class SliceColumns implements ReadonlyMap<string, Float64Array> {
 }
 
 /** The points of one axis that a slice keeps: `count` of them from point `from` of the finer table,
- *  `every` apart. */
+ *  or its stored points alone. */
 interface Cut {
   readonly from: number;
   readonly count: number;
-  readonly every: number;
+  readonly of?: Int32Array;
 }
 
-const ONE: Cut = { from: 0, count: 1, every: 1 };
+const ONE: Cut = { from: 0, count: 1 };
 
 /** The grid that reads `o` at the points `cut` of each axis left. */
 function sliceOf(o: Origin, cut: (axis: FineAxis) => Cut): Grid {
@@ -704,7 +788,7 @@ function sliceOf(o: Origin, cut: (axis: FineAxis) => Cut): Grid {
     .map((a, d) => ({
       name: a.name,
       values:
-        cuts[d].every === 1
+        cuts[d].of === undefined
           ? a.values.subarray(cuts[d].from, cuts[d].from + cuts[d].count)
           : o.stored.axes[d].values,
     }))
@@ -761,18 +845,19 @@ function column(o: Origin, cuts: readonly Cut[], key: string): Float64Array {
 
   const line = o.diode ? DIAGONAL + key : key;
   // Row by row along the last axis: every row of a corner is one line of the finer table.
-  const { from, count, every } = cuts[last];
+  const { from, count, of } = cuts[last];
   const idx = cuts.map(() => 0);
   for (let row = 0; row < size; row += count) {
     let outer = 0;
-    for (let d = 0; d < last; d++) outer += (cuts[d].from + idx[d] * cuts[d].every) * step[d];
+    for (let d = 0; d < last; d++)
+      outer += (cuts[d].of?.[idx[d]] ?? cuts[d].from + idx[d]) * step[d];
     for (const c of corners) {
       if (count === 1) {
         out[row] += c.w * fine.value(line, outer + c.outer, from + c.f);
         continue;
       }
       const y = fine.whole(line, outer + c.outer);
-      for (let k = 0; k < count; k++) out[row + k] += c.w * y[from + k * every];
+      for (let k = 0; k < count; k++) out[row + k] += c.w * y[of ? of[k] : from + k];
     }
     for (let d = last - 1; d >= 0 && ++idx[d] === cuts[d].count; d--) idx[d] = 0;
   }
@@ -783,8 +868,8 @@ function column(o: Origin, cuts: readonly Cut[], key: string): Float64Array {
 const storedSlice = (o: Origin): Grid =>
   sliceOf(o, (a) => ({
     from: 0,
-    count: (a.values.length - 1) / a.pieces + 1,
-    every: a.pieces,
+    count: a.storedAt.length,
+    of: a.storedAt,
   }));
 
 /**
@@ -813,7 +898,7 @@ export function fineGrid(
     while (from + 1 < values.length && values[from + 1] <= lo) from++;
     let to = values.length - 1;
     while (to > from && values[to - 1] >= hi) to--;
-    return { from, count: to - from + 1, every: 1 };
+    return { from, count: to - from + 1 };
   });
 }
 
@@ -823,13 +908,13 @@ export function fineGrid(
  * on a curve toward a value the table does not have. The result is `column` itself where it has none.
  */
 export function dropBesideGaps(grid: Grid, column: Float64Array): Float64Array {
-  const pieces = fineOf(originOf(grid).stored).axes.find((a) => a.name === 'vgs')?.pieces ?? 1;
+  const at = fineOf(originOf(grid).stored).axes.find((a) => a.name === 'vgs')!.storedAt;
   let out = column;
-  for (let f = 0; f < column.length; f += pieces) {
-    if (Number.isFinite(column[f])) continue;
+  at.forEach((f, i) => {
+    if (Number.isFinite(column[f])) return;
     if (out === column) out = Float64Array.from(column);
-    out.fill(NaN, Math.max(0, f - pieces + 1), f + pieces);
-  }
+    out.fill(NaN, i > 0 ? at[i - 1] + 1 : 0, at[i + 1] ?? column.length);
+  });
   return out;
 }
 

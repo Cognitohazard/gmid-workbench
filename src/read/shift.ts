@@ -54,22 +54,29 @@ export interface LeftOut {
   readonly share: number;
 }
 
-/** Whether the interval from stored point `i` has vds = 0 at one end. The current falls to zero
- *  there, so the miss of its other end says little about it. */
-const atZeroVds = ({ name, values }: Axis, i: number): boolean =>
-  name === 'vds' && (values[i] === 0 || values[i + 1] === 0);
+/** Whether the interval from stored point `i` has vds = 0 at one end. The current falls to zero there.
+ *  Where the table has nothing to start its curve from (`fromZero`, see zerovds.ts), the miss of the
+ *  other end says little about the read. */
+const noStart = ({ name, values }: Axis, i: number, fromZero: boolean): boolean =>
+  name === 'vds' && !fromZero && (values[i] === 0 || values[i + 1] === 0);
 
 /**
  * The stored point that a shift by `by` leaves out in the interval from stored point `i`, or
  * undefined where it gives no shift: the first and the last point of an axis can't be read from
  * points on both sides.
  */
-export function leftOut(axis: Axis, i: number, by: 'near' | 'far'): LeftOut | undefined {
+export function leftOut(
+  axis: Axis,
+  i: number,
+  by: 'near' | 'far',
+  fromZero: boolean,
+): LeftOut | undefined {
   const { name, values } = axis;
   const last = values.length - 1;
   const h = values[i + 1] - values[i];
   // The allowance keeps the rounding of a step such as 0.36 - 0.32 from counting as wider.
-  if (atZeroVds(axis, i) || (name === 'vgs' && h <= VGS_STEP * (1 + 1e-6))) return undefined;
+  if (noStart(axis, i, fromZero) || (name === 'vgs' && h <= VGS_STEP * (1 + 1e-6)))
+    return undefined;
   const j = (by === 'near') === values[0] + values[last] >= 0 ? i : i + 1;
   if (j === 0 || j === last) return undefined;
   const w = values[j + 1] - values[j - 1];
@@ -93,23 +100,27 @@ export interface Between {
   /** The further shifts that a proof takes. */
   readonly forProof: readonly ProofShift[];
   /** Why `shifts` is empty: the axis has only two points, or the coordinate is below the first step of
-   *  vds. */
+   *  vds and no shift estimates its error (`fromZero`). */
   readonly without?: 'two-points' | 'first-step';
 }
 
 /**
  * Where `x` lies between two stored points of `axis`, or undefined where its read needs no estimate:
  * at a stored point, at or past an end of the axis, and on a step of vgs that is small enough
- * (VGS_STEP).
+ * (VGS_STEP). `fromZero` says whether a shift of the first step of vds is an estimate of its error, which
+ * takes a table that holds what the curves across it start from (stepFromZero).
  */
-export function betweenPoints(axis: Axis, x: number): Between | undefined {
+export function betweenPoints(axis: Axis, x: number, fromZero = false): Between | undefined {
   const { name, values } = axis;
   const { i, w } = locate(values, x);
   if (w < 1e-9 || w > 1 - 1e-9) return undefined;
   const points = [values[i], values[i + 1]] as const;
   if (values.length === 2) return { points, shifts: [], forProof: [], without: 'two-points' };
-  if (atZeroVds(axis, i)) return { points, shifts: [], forProof: [], without: 'first-step' };
-  const shifts: MarkShift[] = (['near', 'far'] as const).filter((by) => leftOut(axis, i, by));
+  if (noStart(axis, i, fromZero))
+    return { points, shifts: [], forProof: [], without: 'first-step' };
+  const shifts: MarkShift[] = (['near', 'far'] as const).filter((by) =>
+    leftOut(axis, i, by, fromZero),
+  );
   if (SMOOTH.has(name)) return shifts.length ? { points, shifts, forProof: [] } : undefined;
   const beside: ProofShift[] = [
     ...(i > 0 ? (['below'] as const) : []),
@@ -119,9 +130,9 @@ export function betweenPoints(axis: Axis, x: number): Between | undefined {
 }
 
 /** Each interval of `axis` that the coordinates from `a` to `b` go through, as betweenPoints reads it. */
-export function betweenAlong(axis: Axis, a: number, b: number): Between[] {
+export function betweenAlong(axis: Axis, a: number, b: number, fromZero: boolean): Between[] {
   const at = a === b ? [a] : middlesOf(axis.values, Math.min(a, b), Math.max(a, b));
-  return at.flatMap((x) => betweenPoints(axis, x) ?? []);
+  return at.flatMap((x) => betweenPoints(axis, x, fromZero) ?? []);
 }
 
 /** The middle of each interval between stored points that holds a part of the range from `lo` to `hi`. */
