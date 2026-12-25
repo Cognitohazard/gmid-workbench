@@ -539,6 +539,34 @@ describe('a pair of node voltages found by a search inside a search', () => {
   });
 });
 
+describe('a pair of a node voltage and a value with a typed range', () => {
+  // k is no node voltage, so nothing but the typed range limits it. A pair that has no solution up to
+  // k = 1 has one at k = 1.38, so the smaller range must not read as a proof.
+  const pair = (max: number) =>
+    runSheet(
+      constrained('V(in) + V(out)^2 + k^2', 3.2, {
+        params: [sought('k', 0, max)],
+        required: { 'k + k^3': '8*V(out) + 0.1*V(out)^2' },
+      }),
+      table,
+    );
+
+  it('is not proved to have no solution', () => {
+    const r = pair(1);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.items?.find((i) => i.name === 'V(out)')).toMatchObject({
+      cause: {
+        kind: 'no-crossing',
+        data: { direction: { shown: false, reason: { kind: 'inner-range', name: 'k' } } },
+      },
+    });
+  });
+
+  it('is found where the range holds the solution', () => {
+    expect(pair(3).values.k).toBeCloseTo(1.379, 3);
+  });
+});
+
 describe('a node voltage that follows from another one', () => {
   // exp(8*V(b)) = 2 + 1e-9*V(a) puts V(b) near 86.6 mV, and the other relation multiplies an error of
   // V(b) by `k`. Each constant puts the root just inside the range: V(a) = 0.9 V - 5 µV for k = 100, and
