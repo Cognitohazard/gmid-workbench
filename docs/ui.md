@@ -790,6 +790,9 @@ has, and each name leads to its field or its row:
 - A value to find that nothing sets, for example `Undetermined at tt · 1 choice open: gm/ID of M3`.
 - A table that is missing and each part without a law, for example `Undetermined at tt · no table for nch` or
   `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the import.
+- A circuit without an operating point, for example `Undetermined at tt · no operating point found`. Where the
+  circuit has to hold a voltage, the line gives it with the input that moves, for example
+  `Undetermined at ff · no V(vinn) found for V(out) = 400 mV`. `found` tells that this is no proof.
 - A search without a result, for example `Undetermined at tt · no value found for V(tail)`. The reasons
   open from `why`.
 
@@ -1086,6 +1089,8 @@ worst of the points of that condition, in the words of a point. So the row where
 also reads `compliant` (`conditionVerdict` in `src/corners/index.ts`). The detail
 gives the margin of the requirement that binds. Where no margin was read, it gives the reason. The
 detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
+For a circuit without an operating point, the detail has the words of the line under the title, and
+`why` holds the whole reason.
 
 A block card shows the worst verdict of its own block over every point that is checked (`blockOver` in
 `src/corners/index.ts`). It counts only the requirements of that block, so the card that fails shows

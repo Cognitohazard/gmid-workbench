@@ -453,6 +453,24 @@ export type UnevaluableAt =
       readonly points: readonly UnevaluablePoint[];
     };
 
+/** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
+ *  Kirchhoff's current law. Every value in `range` was tried, but the error of the tables was not compared, so
+ *  this is no proof. */
+export interface NoPointData {
+  readonly members: readonly SearchData[];
+  readonly range: readonly [number, number];
+  /** The required voltages that these node voltages have to agree with, and the input that a feedback loop moves
+   *  to hold each one. */
+  readonly held?: readonly {
+    readonly path: readonly string[];
+    readonly name: string;
+    readonly value: number;
+    readonly by?: string;
+  }[];
+  /** Another part of the circuit has its voltages. */
+  readonly othersFound?: true;
+}
+
 /**
  * Searches that did not settle, and why. A search records only the last two: its set still moved
  * after the fixed passes, or the final check found a relation off. The first two are kept for the
@@ -624,6 +642,7 @@ export type Cause =
   | { readonly kind: 'no-solution'; readonly data: NoSolutionData }
   | { readonly kind: 'no-crossing'; readonly data: NoCrossingData }
   | { readonly kind: 'none-in-range'; readonly data: NoneInRangeData }
+  | { readonly kind: 'no-point'; readonly data: NoPointData }
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
   | { readonly kind: 'statement-false'; readonly data: StatementFalseData }
@@ -642,6 +661,7 @@ export const CAUSES: readonly CauseName[] = [
   'no-solution',
   'no-crossing',
   'none-in-range',
+  'no-point',
   'did-not-settle',
   'limit',
   'statement-false',
@@ -668,6 +688,7 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'no-solution': ['search'],
   'no-crossing': ['search'],
   'none-in-range': ['search'],
+  'no-point': ['search'],
   'did-not-settle': ['search'],
   limit: ['search'],
   'statement-false': ['search'],
@@ -811,7 +832,7 @@ const isUnfound = (c: Cause): boolean => {
   const searches =
     c.kind === 'no-solution' || c.kind === 'no-crossing' || c.kind === 'none-in-range'
       ? [c.data]
-      : c.kind === 'did-not-settle' || c.kind === 'limit'
+      : c.kind === 'no-point' || c.kind === 'did-not-settle' || c.kind === 'limit'
         ? c.data.members
         : c.kind === 'cannot-evaluate' && c.data.unevaluable
           ? [c.data.unevaluable.member]

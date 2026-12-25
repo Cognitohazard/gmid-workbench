@@ -6,7 +6,7 @@
 
 import { isTyped } from './depends';
 import type { OutsideTable } from '../types';
-import { additiveCoefficient, scalarScope, namesOf } from '../expr';
+import { additiveCoefficient, namesOf, nodeOfName, nodeVoltageName, scalarScope } from '../expr';
 import {
   GROUND,
   OWN_DEVICE,
@@ -51,7 +51,7 @@ import {
 import type { Asked, Circuit } from './circuit';
 import { freeNodes } from './balances';
 import { componentId } from './currents';
-import { flatCircuit, type FlatElement } from './flat';
+import { flatCircuit, wireAt, type FlatElement } from './flat';
 import { freeNodesWithSources, vgsBy, type SourceNodes } from './sources';
 import { nodeId } from './voltages';
 import {
@@ -113,7 +113,8 @@ import { slopesAt, stepped } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
-import { onlyPoint, sizedVoltages } from './sizedvoltages';
+import { onlyPoint, sizedParts, sizedVoltages, type SizedParts } from './sizedvoltages';
+import type { PointVoltage } from './operatingpoints';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
@@ -2939,40 +2940,115 @@ function openSolve(run: Run): OpenSolve {
 /**
  * Finds the voltages that follow from known sizes, all at once (sizedvoltages.ts), and returns the searches
  * that are left. It is used where these sizes give exactly one operating point and every relation of these
- * voltages holds there. The voltages are searched for one after another in all other cases.
+ * voltages holds there. Where they give none, the voltages that have none together are not found (failTogether).
+ * The voltages are searched for one after another in all other cases.
  */
 function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonly SearchStep[] {
   const { circuit } = ctx.run;
-  const { solveTolRel } = ctx.settings;
   if (!circuit.tree.isFromFile) return steps;
   const names = [...namesIn(steps)].filter((name) => !ctx.unfound.has(name));
-  const found = sizedVoltages(circuit, names);
-  let point = onlyPoint(found);
-  if (found?.isAll && !found.points.length) {
-    // An ideal current source can take a node beyond the other sources. The sheet then has numbers, and the
-    // check of the source fails. For a voltage that is searched for, the search says that it lies beyond its range.
-    const beyond = onlyPoint(sizedVoltages(circuit, names, true));
-    const isPermitted = [...(beyond ?? [])].every(([name, { low, high }]) => {
-      const wires = ctx.unknowns.get(name)!.permits;
-      return !wires || (high >= wires[0] && low <= wires[1]);
-    });
-    if (isPermitted) point = beyond;
-  }
-  if (!point) return steps;
-  const values = Object.fromEntries([...point].map(([name, { at }]) => [name, at]));
-  const pass = evaluate(ctx, { ...ctx.at, ...values });
-  const all = [...point.keys()].map((name) => ctx.unknowns.get(name)!);
+  const without = (given: (name: string) => boolean): readonly SearchStep[] =>
+    steps.filter((step) => [...namesIn([step])].some((name) => !given(name)));
+
+  const between = sizedVoltages(circuit, names);
+  const only = onlyPoint(between);
+  if (only) return landTogether(ctx, only) ? without((name) => only.has(name)) : steps;
+  if (!between?.isAll || between.points.length) return steps;
+
+  // No operating point has every node between the sources. An ideal current source can take a node beyond them.
+  // The sheet then has numbers, and the check of the source fails.
+  const beyond = onlyPoint(sizedVoltages(circuit, names, true));
+  const isPermitted = (name: string, { low, high }: PointVoltage): boolean => {
+    const wires = ctx.unknowns.get(name)!.permits;
+    return !wires || (high >= wires[0] && low <= wires[1]);
+  };
+  if (beyond && [...beyond].every(([name, at]) => isPermitted(name, at)))
+    return landTogether(ctx, beyond) ? without((name) => beyond.has(name)) : steps;
+
+  // A part of the circuit can fail alone. The search of one voltage gives more reasons than this one.
+  const { found, none, range } = sizedParts(circuit, names)!;
+  const several = none.filter((part) => part.names.length > 1);
+  const values = new Map([
+    ...found,
+    ...(beyond
+      ? several.flatMap(({ names }) => names.map((name) => [name, beyond.get(name)!] as const))
+      : []),
+  ]);
+  if (values.size && !landTogether(ctx, values)) return steps;
+  if (!beyond) for (const part of several) failTogether(ctx, part, range, found.size > 0);
+  return without((name) => values.has(name) || ctx.unfound.has(name));
+}
+
+type NotSettled = Extract<SolveFailure, { kind: 'not-settled' }>;
+
+/** The values of some solved params at one operating point. */
+type PointVoltages = ReadonlyMap<string, PointVoltage>;
+
+/** Lands params on values that were found together. False where the relation of one of them does not hold there. */
+function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
+  const { solveTolRel } = ctx.settings;
+  const at = Object.fromEntries([...values].map(([name, { at }]) => [name, at]));
+  const pass = evaluate(ctx, { ...ctx.at, ...at });
+  const all = [...values.keys()].map((name) => ctx.unknowns.get(name)!);
   /** The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead. */
   const tolerance = (u: Unknown): number => solveTolRel * largestIn(pass, u);
-  if (!all.every((u) => Math.abs(relationAt(pass, u) ?? Infinity) <= tolerance(u))) return steps;
-  Object.assign(ctx.at, values);
+  if (!all.every((u) => Math.abs(relationAt(pass, u) ?? Infinity) <= tolerance(u))) return false;
+  Object.assign(ctx.at, at);
   for (const u of all) {
-    const { low, high } = point.get(u.id)!;
+    const { low, high } = values.get(u.id)!;
     ctx.fromSizes.set(u.id, [low, high]);
     ctx.seeded.delete(u.id);
-    ctx.slope[u.id] = tolerance(u) / tolAt(u, values[u.id], solveTolRel);
+    ctx.slope[u.id] = tolerance(u) / tolAt(u, at[u.id], solveTolRel);
   }
-  return steps.filter((step) => [...namesIn([step])].some((name) => !point.has(name)));
+  return true;
+}
+
+/** Says that no values of the params of a part of the circuit are an operating point together. Each sheet that has
+ *  some of them fails. */
+function failTogether(
+  ctx: SolveContext,
+  { names, nodes }: SizedParts['none'][number],
+  { low, high }: SizedParts['range'],
+  othersFound: boolean,
+): void {
+  const all = names.map((name) => ctx.unknowns.get(name)!);
+  const levels = [...new Set(all.map((u) => u.path))];
+  /** The block that a name is in, for a reader outside of it. */
+  const blockOf = (path: string): string[] =>
+    levels.length === 1 && path === levels[0] ? [] : path.split(PATH_SEP).slice(0, -1);
+  for (const u of all) ctx.unfound.set(u.id, { level: u.path, name: u.p.name });
+  const held = requiredVoltagesAt(ctx, nodes).map((h) => ({ ...h, path: blockOf(h.path) }));
+  const members = all.map((u) => ({ ...searchDataOf(ctx, u, []), path: blockOf(u.path) }));
+  const { cause, failure } = failOn({
+    kind: 'no-point',
+    data: {
+      members,
+      range: [low, high],
+      ...(held.length ? { held } : {}),
+      ...(othersFound ? { othersFound } : {}),
+    },
+  });
+  for (const path of levels) {
+    const unknowns = all.filter((u) => u.path === path).map((u) => u.p.name);
+    ctx.failed.push({ path, cause, failure: { ...(failure as NotSettled), unknowns } });
+  }
+}
+
+/** The required voltages at some nodes of the circuit, by the path of the sheet that requires each one. */
+function requiredVoltagesAt(ctx: SolveContext, nodes: ReadonlySet<string>) {
+  const pass = evaluate(ctx);
+  return [...ctx.run.circuit.tree.levels.values()].flatMap((level) => {
+    const { at, path } = level;
+    if (isLine(at)) return [];
+    return Object.keys(at.required ?? {}).flatMap((name) => {
+      const node = nodeOfName(name);
+      const wire = node === undefined ? '' : wireAt(level, node);
+      const value = pass.values[pass.of.order.cell.get(`n:${wire}`) ?? -1];
+      if (node === undefined || !nodes.has(wire) || value === undefined) return [];
+      const by = at.feedback && Object.hasOwn(at.feedback, node) ? at.feedback[node] : undefined;
+      return [{ path, name, value, ...(by ? { by: nodeVoltageName(by) } : {}) }];
+    });
+  });
 }
 
 /**
