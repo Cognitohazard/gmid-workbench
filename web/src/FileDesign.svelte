@@ -576,14 +576,16 @@
 {/snippet}
 
 <!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
-     warning, because the value stays. -->
+     warning, because the value stays. So is a length that the table doesn't store. -->
 {#snippet below(id: string, isSaid = false)}{#if !isSaid}{#if rows.messages.get(id)?.html}<div
         class="below"
       >
         {@render message(id)}
       </div>{/if}{#if rows.unitNotes.has(id)}<p class="below near" data-unit-note>
         {rows.unitNotes.get(id)}
-      </p>{/if}{/if}{/snippet}
+      </p>{/if}{@const note = rows.lengthNotes.get(id)}{#if note}<div class="below">
+        <FileMessage message={note} isNote onMake={(change) => void make(change)} />
+      </div>{/if}{/if}{/snippet}
 
 {#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
       <ErrorReason {mark} />
