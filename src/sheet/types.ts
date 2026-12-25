@@ -9,7 +9,9 @@ import type { AxisGap, OutsideTable, QAWarning, TableMeta } from '../types';
 import type {
   DesignVerdict,
   SizedVerdict,
+  FailsData,
   Item,
+  ItemRef,
   Law,
   MarginError,
   RelationField,
@@ -2442,6 +2444,9 @@ export interface SolveRange {
    *  only where the two ends of the range did not bracket a solution, so that the search read values
    *  between them. There can be more, because it reads only some. */
   others?: OtherValue[];
+  /** What the other values meet: a law, or the two sides of the relation in a sheet that writes it itself.
+   *  It is there where they are. */
+  target?: Law | readonly [lhs: string, rhs: string];
   /** The same, as one sentence — the `sheet-range` note the result carries for a wire's level. */
   note: string;
 }
@@ -2449,11 +2454,13 @@ export interface SolveRange {
 /** Another value of a solved param at which its relation holds (SolveRange.others). */
 export interface OtherValue {
   value: number;
-  /** What does not hold there: a transistor is outside the region that it must be in, or a value that
-   *  follows from this one misses the range that its author typed. The device and the param go by their
-   *  paths in the circuit. */
+  /** What does not hold there: a transistor is outside the region that it must be in, an ideal current source
+   *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
+   *  requirement fails. The device, the source and the param
+   *  go by their paths in the circuit. */
   breaks?:
     | { kind: 'region'; device: string; region: Region }
+    | { kind: 'source'; source: string }
     | {
         kind: 'range';
         param: string;
@@ -2461,7 +2468,8 @@ export interface OtherValue {
         unit?: string;
         end: 'min' | 'max';
         limit: number;
-      };
+      }
+    | { kind: 'requirement'; at: ItemRef; data: FailsData };
 }
 
 /**

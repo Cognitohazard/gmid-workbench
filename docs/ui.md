@@ -652,16 +652,19 @@ A field has one of three states, and one function decides it for every group (`s
   the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
   says so.
 
-A grey line under the row of a found value says that another value meets the same target, because the
-tool takes only one of them:
+A grey line under the row of a found value, or of a node, says that another value meets the same target,
+because the tool takes only one of them:
 
 - It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
-  it.`
+  it.` The balance of the currents at a node reads `0.7 V meets KCL at node out too.`
 - It has no button. The two fields of the range stand in the same row, and the designer says there which
-  value is meant.
+  value is meant. A row without these two fields, such as that of an inner node, has another advice, because
+  a requirement decides there: `0.7 V meets KCL at node out too. Add a requirement on V(out) to take it.`
 - Only a value that would do in full stands there with this advice. If the one other value takes a transistor
-  out of its region, or another found value out of its range, the line gives that reason and no advice:
-  `33.6 µA meets P1 too, but M1 is not in saturation there.`
+  out of its region, another found value out of its range, or a critical requirement past its limit, the line
+  gives that reason and no advice: `33.6 µA meets P1 too, but M1 is not in saturation there.` A requirement
+  reads `20 µA meets Rin too, but noise is 5.2 nV there, and its limit is 5 nV.` An ideal current source reads
+  `8.83 µA meets P1 too, but the source i2 would need less than 0 V across it there.`
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
@@ -748,6 +751,9 @@ hold:
   there`.
 - A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
   Sensitivity tab and the Sweep tab say `gm/ID of M1`.
+- A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
+  the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V, but its range ends at
+  0.5 V.` A copied result has no rows, so it keeps the name of the file.
 
 **The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
 (`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:

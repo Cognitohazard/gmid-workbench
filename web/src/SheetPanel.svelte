@@ -27,6 +27,7 @@
     claimLines,
     hintLine,
     noLengthClause,
+    nodeVoltageName,
     ordinal,
     setByText,
     simulateClause,
@@ -154,6 +155,7 @@
     spellUnit,
     hasNumber,
     lineText,
+    otherValueLines,
     sizedNetlist,
     spiceNameClashes,
     type NetlistDevice,
@@ -268,7 +270,7 @@
   import Equation from './Equation.svelte';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { inWords, isTypedStill, openEntries, type Known } from './filerows';
+  import { isTypedStill, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -651,7 +653,7 @@
   // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
   // follow them (boundGroups), one line per device.
   // So is another value that meets the same target as the one that was found, which stands under the row of
-  // the choice where the sheet has such a row.
+  // the choice or of the node where the sheet has such a row.
   const OTHER_VALUE = 'sheet-other-value';
   const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes', OTHER_VALUE]);
   const infoNotes = $derived(
@@ -659,11 +661,10 @@
   );
   const noteText = (w: QAWarning): string => namingRangeEnds(w.message, endNames);
   const isInRow = (w: QAWarning): boolean =>
-    w.rule === OTHER_VALUE && !!host.counted && cfg.params.some((p) => p.name === w.location);
-  /** The line about other values, by the name of the choice. */
-  const otherValues = $derived(
-    new Map(infoNotes.filter(isInRow).map((w) => [w.location, noteText(w)])),
-  );
+    w.rule === OTHER_VALUE &&
+    !!host.counted &&
+    (cfg.params.some((p) => p.name === w.location) ||
+      !!rows?.nodes.some((n) => nodeVoltageName(n.name) === w.location));
   const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
 
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
@@ -1451,16 +1452,14 @@
   /** The limit of the check of the smallest width, as its relation names it. */
   const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
   /** The words for a named segment where the panel has other ones, as HTML: a check of this sheet has its
-   *  label. */
-  const segLabel = (seg: Line[number]): string | undefined => {
-    const { ref, text } = seg;
+   *  label, and a value has the name of its row. */
+  const labelOf = ({ kind, ref, text }: Line[number]): string | undefined => {
+    if (kind === 'text') return undefined;
     if (ref?.kind === 'requirement' && !ref.path.length && text === ref.name) {
       const label = checkLabelOf(rr.doc, ref.name);
       return label === text ? undefined : escapeHtml(label);
     }
-    // A sheet file shows the number of a transistor in its row, and not the name that the file has for it.
-    const item = rows?.itemFor(text);
-    return item?.quantityHtml ? inWords(item) : undefined;
+    return rows?.wordsFor(text);
   };
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
@@ -1559,10 +1558,13 @@
   const unfoundText = $derived(unfound && lineText(noLengthClause(unfound, findWords)));
   /** What stands under the row of a value that was found: which length is worth a simulation beside it, or
    *  that other values meet the same target. Where no length was found, the line of the verdict says it. */
-  const hintOf = (name: string): string | undefined => {
+  const hintHtmlOf = (name: string): string | undefined => {
     const found = lengths.state === 'found' ? lengths.of(name) : undefined;
     const line = found?.value === undefined ? undefined : hintLine(found);
-    return line ? lineText(line) : otherValues.get(name);
+    const range = searchOf(name);
+    const lines = line ? [line] : range ? otherValueLines(range, unitOf(name)) : [];
+    const html = (l: Line): string => l.map((s) => labelOf(s) ?? escapeHtml(s.text)).join('');
+    return lines.length ? lines.map(html).join(' ') : undefined;
   };
   /** The lengths given to the search, in the order they are found. */
   const givenLengths = $derived(
@@ -4852,8 +4854,7 @@
 {/snippet}
 
 {#snippet line(l: MarkedLine)}
-  {#each l as seg, k (k)}{@const label =
-      seg.kind === 'text' ? undefined : segLabel(seg)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
+  {#each l as seg, k (k)}{@const label = labelOf(seg)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
         mark={seg.mark}
         about={seg.about ?? ''}
       />{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
@@ -5986,7 +5987,7 @@
           after={openItems ? undefined : belowEquations}
           tools={onKept && keepAndCompare}
           searched={searchedNote}
-          {hintOf}
+          {hintHtmlOf}
           isWaiting={waiting}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>

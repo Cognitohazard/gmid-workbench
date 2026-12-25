@@ -250,6 +250,47 @@ test('another value that meets the same target stands under the row, until the r
   await expect(hint).toHaveCount(0);
 });
 
+test('of two values that meet the same target, the one that passes the requirements is taken', async ({
+  page,
+}) => {
+  // V(out) is 0.93 V at the lower current and 0.27 V at the higher one.
+  const limit = { id: 'swing', kind: 'critical', lhs: 'V(out)', op: '<=', rhs: 0.5 };
+  const { panel, design, line, field } = await openOta(page, { ...LOADED, checks: [limit] });
+  await expect(line).toContainText('Feasible');
+  await expect(field('ID of M1')).toHaveValue('18.63 µ');
+  await expect(design.locator('[data-found-hint]')).toHaveText(
+    '5.37\u00a0µA meets P1 too, but V(out) is 0.932\u00a0V there, and its limit is 0.5\u00a0V.',
+  );
+  await panel.screenshot({ path: `${SCREENS}/file-passed-over.png` });
+});
+
+test('the line about another voltage stands in the row of its node', async ({ page }) => {
+  const { panel, row, line } = await openOta(page, {
+    ...LOADED,
+    params: [
+      { name: 'V_b', owner: 'choice', value: 'find', unit: 'V', range: { min: 0.9, max: 1.1 } },
+    ],
+    ports: ['in'],
+    imposed: { vdd: 1.2, in: 'V_b' },
+    transistors: [
+      {
+        ...{ name: 'M1', type: 'n', d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
+        ...{ L: 5e-7, gm_id: 14 },
+      },
+    ],
+    elements: [{ name: 'IS', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+    equations: [],
+    required: { '(V(out) - 0.2)*(V(out) - 0.4)': 0 },
+  });
+  await expect(line).toContainText('Feasible');
+  // The row of the input shows no name `V_b`, so the line has the name that the row shows.
+  await expect(row('node.out').locator('[data-found-hint]')).toHaveText(
+    /^\s*0\.2\sV meets .* too, but V\(in\) is 0\.\d+\sV there, and its range starts at 0\.9\sV\.\s*$/,
+  );
+  await expect(panel.getByText('0.2\u00a0V meets')).toHaveCount(1);
+  await panel.screenshot({ path: `${SCREENS}/file-passed-over-node.png` });
+});
+
 test('a statement that is one too many has its corrections beside it', async ({ page }) => {
   const { line, field, row, type } = await openOta(page);
   await type('V(vinn)', '1.1');

@@ -41,8 +41,10 @@ import {
   PATH_SEP,
   SIMPLIFICATION_NAMES,
   PROVIDE_SEP,
+  childPath,
   splitProvide,
   type CheckOp,
+  type OtherValue,
   type SimplificationName,
   type SimplificationCost,
   type SimplificationRead,
@@ -901,16 +903,21 @@ const isNameOfValue = (side: string): boolean =>
   /^[A-Za-z_][\w.]*$/.test(side) || nodeOfName(side) !== undefined;
 
 /** That other values of a choice meet the same target as the one that was found, with how to take one of
- *  them: "24.1 µA meets Rin too. Narrow the range to take it." Values at which everything holds stand
- *  alone. Where there are none, the first of the others stands there with what does not hold. A line that does
- *  not stand in the row of the choice names it (`isApart`): "Narrow the range of I1 to take it." */
+ *  them: "24.1 µA meets Rin too. Narrow the range to take it." Without a typed range, such as at an inner
+ *  node, a requirement decides: "Add a requirement on V(out) to take it." Values at which everything holds
+ *  stand alone. Where there are none, the first of the others stands there with what does not hold. A line
+ *  that does not stand in the row of the choice names it (`isApart`): "Narrow the range of I1 to take it." */
 export function otherValueLines(
-  { others = [], param, from }: Pick<SolveRange, 'others' | 'param' | 'from'>,
+  {
+    others = [],
+    target,
+    param,
+    author,
+  }: Pick<SolveRange, 'others' | 'target' | 'param' | 'author'>,
   unit: string | undefined,
-  /** What the values meet, or the two sides of the relation in a sheet that writes it itself. */
-  target: Law | readonly [lhs: string, rhs: string],
   isApart = false,
 ): Line[] {
+  if (!target) return [];
   const { verb, what } =
     'kind' in target
       ? targetOf(target, param)
@@ -919,19 +926,39 @@ export function otherValueLines(
   if (whole.length) {
     const values = withSharedUnit(whole.map((o) => quantityText(o.value, unit)));
     const isOne = values.length === 1;
+    const advice = author
+      ? t`Narrow the range${isApart ? t` of ${nm(param)}` : ''}`
+      : t`Add a requirement on ${nm(param)}`;
     return [
       t`${andLines(values.map((v) => t`${v}`))} ${isOne ? `${verb}s` : verb} ${what} too.`,
-      t`${from === 'author' ? 'Narrow the' : 'Type a'} range${isApart ? t` of ${nm(param)}` : ''} to take ${isOne ? 'it' : 'one of them'}.`,
+      t`${advice} to take ${isOne ? 'it' : 'one of them'}.`,
     ];
   }
   const [first] = others;
   if (!first?.breaks) return [];
-  const b = first.breaks;
-  const why =
-    b.kind === 'region'
-      ? t`${b.device === OWN_DEVICE ? partName(b.device) : nm(b.device)} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`
-      : t`${nm(b.param)} is ${quantityText(b.value, b.unit)} there, and its range ${b.end === 'min' ? 'starts' : 'ends'} at ${quantityText(b.limit, b.unit)}`;
-  return [t`${quantityText(first.value, unit)} ${verb}s ${what} too, but ${why}.`];
+  return [
+    t`${quantityText(first.value, unit)} ${verb}s ${what} too, but ${missText(first.breaks)}.`,
+  ];
+}
+
+/** What does not hold at another value of a choice (OtherValue.breaks). */
+function missText(b: NonNullable<OtherValue['breaks']>): Line {
+  switch (b.kind) {
+    case 'region': {
+      const part = b.device === OWN_DEVICE ? partName(b.device) : nm(b.device);
+      return t`${part} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`;
+    }
+    case 'source':
+      return t`${lowerFirst(sourceName(b.source))} would need less than 0 V across it there`;
+    case 'range':
+      return t`${nm(b.param)} is ${quantityText(b.value, b.unit)} there, and its range ${b.end === 'min' ? 'starts' : 'ends'} at ${quantityText(b.limit, b.unit)}`;
+    case 'requirement': {
+      const { text, lhs, rhs, unit, minWidth, transistor } = b.data;
+      if (minWidth || transistor !== undefined || !isNameOfValue(text.lhs))
+        return t`${itemName(b.at)} fails there`;
+      return t`${nm(childPath(b.at.path.join(PATH_SEP), text.lhs))} is ${quantityText(lhs, unit)} there, and its limit is ${quantityText(rhs, unit)}`;
+    }
+  }
 }
 
 /** That a choice is found outside the values that the designer accepts for it, with the end of its range

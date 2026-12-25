@@ -116,6 +116,9 @@ import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange }
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
+  /** The part of its range that the search of a param reads, by the param's path. A run that is given one looks
+   *  for no other solution (chosenSolution). */
+  parts?: ReadonlyMap<string, Range>;
   /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its
    *  verdict is a sized design's, written as a range end's is (endVerdict). */
   cornerCheck?: boolean;
@@ -124,9 +127,11 @@ export interface SolveOptions {
    *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
   imposed?: Readonly<Record<string, number>>;
-  /** The solved values of the same design on almost the same tables, keyed as `imposed`. The params are found
-   *  beside them without a search (nearby). Where that does not succeed, the search of a node voltage looks
-   *  there first (NEAR), so it finds the same root and takes a third of the evaluations. */
+  /** Where almost the same sheet has its solved values, keyed as `imposed`. In a sized design (`cornerCheck`),
+   *  these are its values on almost the same tables, and the params are found beside them without a search
+   *  (nearby). Everywhere else, and where that does not succeed, a search looks there first (aroundOf), so it
+   *  finds the same root and takes a third of the evaluations. No other solution is looked for
+   *  (chosenSolution). */
   near?: Readonly<Record<string, number>>;
   /** One small-signal property of one device taken `factor` times larger, everything else about
    *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
@@ -944,19 +949,21 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  * put the wire, the whole wiring range. A root found there outside the author's range is used: the
  * author's range picks which root is meant where there are several, and bounds nothing (the region
  * and saturation checks say what the design requires). A budget that ran out is the search's answer
- * at once; nothing a second stage does can give it back. Where the voltage is known on almost the same
- * tables (SolveOptions.near), a stretch around it comes before both stages.
+ * at once; nothing a second stage does can give it back. Where the value is known on almost the same sheet
+ * (SolveOptions.near), a stretch around it comes before both stages.
  */
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
-  if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
-  const near = ctx.run.options.near?.[u.id];
+  const part = ctx.run.options.parts?.get(u.id);
+  if (part) return search(ctx, { ...u, lo: part[0], hi: part[1] }, how);
+  const near =
+    ctx.run.options.near?.[u.id] ?? (u.range.from === 'wiring' ? undefined : u.p.inDesign);
   if (near !== undefined) {
-    const [lo, hi] = u.range.range;
-    const at = { lo: Math.max(lo, near - NEAR), hi: Math.min(hi, near + NEAR) };
-    const first = search(ctx, { ...u, ...at }, how);
+    const [lo, hi] = aroundOf(u, near);
+    const first = search(ctx, { ...u, lo, hi }, how);
     if (first.ok || outOfBudget(first.failure)) return first;
   }
+  if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
   if (u.range.author) {
     const first = search(ctx, u, how);
     const [wlo, whi] = u.range.range;
@@ -965,16 +972,49 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   return searchPhysical(ctx, u, u.range.range, how);
 }
 
-/** The number of equal parts of a typed range whose ends the search reads where its two ends bracket no
- *  solution. */
-const TYPED_PARTS = 16;
+/** The stretch around a value `x` of almost the same sheet, inside the range of the search: NEAR for a node
+ *  voltage, and else one of the equal parts of the range on each side. */
+function aroundOf({ range: { range, from } }: Unknown, x: number): Range {
+  const [lo, hi] = range;
+  if (from === 'wiring') return [Math.max(lo, x - NEAR), Math.min(hi, x + NEAR)];
+  const ratio = (hi / lo) ** (1 / EQUAL_PARTS);
+  const step = (hi - lo) / EQUAL_PARTS;
+  const [a, b] = lo > 0 ? [x / ratio, x * ratio] : [x - step, x + step];
+  return [Math.max(lo, a), Math.min(hi, b)];
+}
+
+/** The number of equal parts of a range whose ends are read to find each solution in it. */
+const EQUAL_PARTS = 16;
+
+/** The relation of `u` read at the ends of the equal parts of its range: in equal ratios where the range is
+ *  above zero, and in equal steps otherwise. A point where it gives no number is left out. Nothing where the
+ *  budget ran out. */
+function equalPoints(s: Searcher, { lo, hi }: Unknown): (Probe | undefined)[] | undefined {
+  const points: (Probe | undefined)[] = [];
+  for (let i = 0; i <= EQUAL_PARTS; i++) {
+    const part = i / EQUAL_PARTS;
+    const x = lo > 0 ? lo * (hi / lo) ** part : lo + (hi - lo) * part;
+    const p = s.probe(i === EQUAL_PARTS ? hi : x);
+    if (!p) return undefined;
+    points.push(p.g === undefined ? undefined : p);
+  }
+  return points;
+}
+
+/** Each part between two of these points that the relation crosses its target in, from the low end up. */
+const crossedParts = (points: readonly (Probe | undefined)[]): Range[] =>
+  points.flatMap((q, i): Range[] => {
+    const p = points[i - 1];
+    // A root at a point belongs to the part below it.
+    const isBelow = p?.g === 0 && !!points[i - 2];
+    return p && q && !isBelow && (q.g === 0 || crosses(p, q)) ? [[p.x, q.x]] : [];
+  });
 
 /**
  * Search one unknown over a range that its author typed, or over the lengths of a table. Nothing of the
  * circuit says that a relation moves one way there, so it can cross its target twice between the two ends.
  * Where the two ends bracket no solution, or the search closes on a jump, the relation is read at a fixed
- * number of points between them: in equal ratios where the range is above zero, and in equal steps
- * otherwise. Each part between two points that the relation crosses in is searched, from the low end up.
+ * number of points between them (equalPoints). Each part that it crosses in is searched, from the low end up.
  *
  * The answer is the first value at which each transistor is in its region and each value that follows
  * keeps to its own typed range, and else the first one. The other values are kept (Landed.others). None
@@ -988,21 +1028,12 @@ function searchTyped(ctx: SolveContext, u: Unknown, how: How): Found {
   if (whole.ok || outOfBudget(whole.failure) || isFlat(whole.cause)) return whole;
   if (how.also.length || how.nest || how.inside || ctx.isTrial || ctx.run.options.cornerCheck)
     return whole;
-  const { lo, hi } = u;
   const s = searcher(ctx, u, how);
-  const points: (Probe | undefined)[] = [];
-  for (let i = 0; i <= TYPED_PARTS; i++) {
-    const part = i / TYPED_PARTS;
-    const x = lo > 0 ? lo * (hi / lo) ** part : lo + (hi - lo) * part;
-    const p = s.probe(i === TYPED_PARTS ? hi : x);
-    if (!p) return s.exhausted();
-    points.push(p.g === undefined ? undefined : p);
-  }
+  const points = equalPoints(s, u);
+  if (!points) return s.exhausted();
   const roots: (Found & { ok: true })[] = [];
-  for (const [i, q] of points.entries()) {
-    const p = points[i - 1];
-    if (!p || !q || !(q.g === 0 || crosses(p, q))) continue;
-    const next = search(ctx, { ...u, lo: p.x, hi: q.x }, how);
+  for (const [lo, hi] of crossedParts(points)) {
+    const next = search(ctx, { ...u, lo, hi }, how);
     if (!next.ok && outOfBudget(next.failure)) return next;
     // A root at a point is in the parts on both sides of it.
     if (next.ok && !(next.x - (roots.at(-1)?.x ?? -Infinity) <= 2 * s.tol(next.x)))
@@ -2644,9 +2675,9 @@ const SLOPES = new WeakMap<Readonly<Record<string, number>>, readonly number[]>(
  *  there, and the params are then searched for. */
 function nearby(ctx: SolveContext): Pass | undefined {
   const { options, settings } = ctx.run;
-  const { near } = options;
+  const { near, cornerCheck } = options;
   const all = [...ctx.unknowns.values()];
-  if (!near || !all.length || !all.every((u) => u.id in near)) return undefined;
+  if (!near || !cornerCheck || !all.length || !all.every((u) => u.id in near)) return undefined;
   const known = all.map((u) => near[u.id]);
   const placed = (values: readonly number[]): Record<string, number> =>
     Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
@@ -2714,9 +2745,24 @@ function runInside(given: SolveContext, inside: SearchInside): { ctx: SolveConte
 const namesIn = (steps: readonly SearchStep[]): Set<string> =>
   new Set(steps.flatMap((s) => [...s.names, ...(s.inside ? namesIn(s.inside.steps) : [])]));
 
+/** The part of the range of one search in which its relation crosses its target. */
+export interface CrossedPart {
+  /** The param, by its path in the tree. */
+  readonly param: string;
+  readonly at: Range;
+}
+
 /** A circuit as its solve leaves it. */
 export interface Solution {
   readonly report: Report;
+  /** The value that a search found, by the path of its param. */
+  valueOf(param: string): number | undefined;
+  /** Each part of a range in which a search could have landed on another value, with every other search where
+   *  it landed. It reads the ends of the equal parts of each range (equalPoints). A search that another one
+   *  repeats, or that finds its value together with others, has none. */
+  otherParts(): CrossedPart[];
+  /** The same solution, where the search of `param` has these other values. */
+  withOthers(param: string, others: readonly OtherValue[]): Solution;
   /** Where the searches of the top sheet started, where the simplified circuit gave them a start. */
   readonly start?: Start;
   /** Where the top sheet settled: the slope of each param's relation at its root (tolOf), and the
@@ -2904,17 +2950,39 @@ export function solveTree(run: Run): Solution {
   };
   if (ctx.unfound.size) pass = without();
   while (refuseBeyondWires(ctx, pass)) pass = without();
-  const report = new Report(pass, {
-    ...ctx,
-    marginBetween: (...of) => marginBetween(ctx, ...of),
-  });
-  return {
-    report,
-    ...(start ? { start } : {}),
-    ...(report.at('').res.solve?.kind === 'settled'
-      ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } }
-      : {}),
+  const solutionOf = (on: SolveContext): Solution => {
+    const report = new Report(pass, {
+      ...on,
+      marginBetween: (...of) => marginBetween(ctx, ...of),
+    });
+    return {
+      report,
+      valueOf: (param) => solvedAt(pass, { id: param }),
+      otherParts: () => otherParts(ctx, steps),
+      withOthers: (param, others) =>
+        solutionOf({ ...on, others: new Map(on.others).set(param, others) }),
+      ...(start ? { start } : {}),
+      ...(report.at('').res.solve?.kind === 'settled'
+        ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } }
+        : {}),
+    };
   };
+  return solutionOf(ctx);
+}
+
+/** The other parts that the searches of a solved circuit could have landed in (Solution.otherParts). */
+function otherParts(ctx: SolveContext, steps: readonly SearchStep[]): CrossedPart[] {
+  return steps.flatMap(({ names, inside }): CrossedPart[] => {
+    const [param] = names;
+    const u = ctx.unknowns.get(param);
+    if (names.length > 1 || inside || !u || ctx.unfound.has(param)) return [];
+    const s = searcher(ctx, u, { also: [] });
+    const x = ctx.at[param];
+    const tol = s.tol(x);
+    return crossedParts(equalPoints(s, u) ?? [])
+      .filter(([lo, hi]) => x < lo - tol || x > hi + tol)
+      .map((at) => ({ param, at }));
+  });
 }
 
 /**

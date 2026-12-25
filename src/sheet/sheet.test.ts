@@ -4660,7 +4660,7 @@ describe('givens region — the region a device must operate in', () => {
       const { lines, fix } = describeItem(item!);
       expect(lines[0]).toBe('region fails.');
       expect(lines[1]).toMatch(
-        /^The gate-source voltage of transistor M1 is 0\.\d+, and region requires at least 5\.$/,
+        /^The gate-source voltage of transistor M1 is 0\.\d+\u00a0V, and region requires at least 5\u00a0V\.$/,
       );
       expect(fix).toBeUndefined();
     }
