@@ -93,14 +93,15 @@ The points on convergence and proof hold for one unknown, or for two that depend
 
 ## Checks and verdicts
 
-Each check gives one of three answers. It is satisfied, it fails, or it cannot be evaluated because a value that it reads is missing. At the design point, the checks combine by three-valued logic into one of four [verdicts](terms.md#verdict). These rules apply in order, and the first rule that applies gives the verdict:
+Each check gives one of three answers. It is satisfied, it fails, or it cannot be evaluated because a value that it reads is missing. At the design point, the checks combine by three-valued logic into one of five [verdicts](terms.md#verdict). These rules apply in order, and the first rule that applies gives the verdict:
 
 1. A script gave a value to a solved parameter, so no search ran for it. The result calls this an [imposed value](terms.md#imposed-value). The verdict is undetermined even when a critical check fails, because the values are not at a solved design.
 2. A line of the sheet has a mistake, for example an equation reads a name that nothing defines, or the currents at a node do not balance. The verdict is undetermined even when a critical check fails, because the values are not those of the design in the sheet.
 3. A search proved that no solution exists, and that search was not a member of a group. The verdict is infeasible. It is also infeasible where the known currents alone show that a value cannot be in its range. For example, one side of a differential pair needs 20 µA, and the range of the tail current ends at 10 µA. The verdict is the same where the tail current is typed at 10 µA, because the other side would then need −10 µA.
-4. A critical check fails. The verdict is non-compliant, whatever else is still unknown.
+4. A critical check fails by more than the [error of the table](#error-of-a-table-read). The verdict is non-compliant, whatever else is still unknown.
 5. Every device is sized, every search landed in the range that the designer accepts and every critical check is satisfied. The verdict is feasible, if each corner passes too.
-6. In any other case, the verdict is undetermined. The result lists each item that failed and why.
+6. Everything that fails misses by less than the error of the table. The verdict is [borderline](terms.md#borderline), and the result names what to simulate.
+7. In any other case, the verdict is undetermined. The result lists each item that failed and why.
 
 The result names each advisory requirement that fails or that gives no number, beside the verdict.
 
@@ -108,9 +109,9 @@ The tool then checks the same hardware at each other condition. It sizes the OTA
 
 The result also gives the [input range](terms.md#input-range) of the sized OTA. It is the lowest and the highest input common-mode voltage that keep every transistor in saturation. Each end names the transistor that sets it. The input range is a result and not a check, so it does not change the verdict. [Input range](sheet-format.md#input-range) gives the method.
 
-Each corner check gives its own verdict by the same rules. The four verdicts of a corner check are compliant, non-compliant, no operating point and undetermined. The result gives the worst-case margin of each spec and the point where it occurs.
+Each corner check gives its own verdict by the same rules. The five verdicts of a corner check are compliant, borderline, non-compliant, no operating point and undetermined. The result gives the worst-case margin of each spec and the point where it occurs.
 
-The verdict of the sheet follows the worst point: the design point, each end of the operating range, and each condition that the designer selects. If a critical check fails at one corner, the sheet is non-compliant, and the result names the corner. The sheet is also non-compliant when the sized design has no operating point at a corner. It is not infeasible then, because a design with other sizes can have an operating point there. If a corner has no answer and nothing fails, the sheet is undetermined. The sheet is feasible only when every point passes. [Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance) gives the rules.
+The verdict of the sheet follows the worst point: the design point, each end of the operating range, and each condition that the designer selects. If a critical check fails at one corner, the sheet is non-compliant, and the result names the corner. The sheet is also non-compliant when the sized design has no operating point at a corner. It is not infeasible then, because a design with other sizes can have an operating point there. If a corner has no answer and nothing fails, the sheet is undetermined. If the worst corner is borderline, the sheet is borderline. The sheet is feasible only when every point passes. [Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance) gives the rules.
 
 ## Design choices and sweeps
 
@@ -132,6 +133,8 @@ Each derived quantity has one definition, in `src/namespace.ts`. Some definition
 
 ## Error of a table read
 
-A transistor usually sits between the stored points of its table, so each number can be off by a small amount. The tool estimates this amount from the table alone, and it is called the [table error](terms.md#table-error). The app shows it beside a number where it is above 1 %. The estimate does not cover the node voltages and the delivered currents, and the app says so there. A check also has the mark when its margin is smaller than its error, because the table cannot decide such a check. The estimate never changes a number. A proof that no design exists needs a margin for this error, so a small miss reads undetermined. [Table error](sheet-format.md#table-error) gives the method.
+A transistor usually sits between the stored points of its table, so each number can be off by a small amount. The tool estimates this amount from the table alone, and it is called the [table error](terms.md#table-error). The app shows it beside a number where it is above 1 %. The estimate does not cover the node voltages and the delivered currents, and the app says so there. A check also has the mark when its margin is smaller than its error, because the table cannot decide such a check. The estimate never changes a number.
+
+The error can change a verdict. A check that fails by less than its error makes the design borderline, because the true value can be on the other side of the limit. For example, a gain of 23.69 dB misses a limit of 23.75 dB, and its table error is 0.44 dB. The result then says which transistor to simulate, or to simulate the design. A proof that no design exists also needs a margin for this error, so a small miss reads borderline. A check that passes by less than its error still passes. [Table error](sheet-format.md#table-error) gives the method.
 
 Some tables give one gm/ID at several gate voltages. The tool then takes the gate voltage nearest strong inversion, and the transistor carries a warning. Near the largest gm/ID of a table, gm/ID hardly sets the width. The transistor then carries a warning that tells how much the width changes for 1 % more gm/ID.

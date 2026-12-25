@@ -69,8 +69,6 @@ import {
   groupDevices,
   preflightCondition,
   projectingResolver,
-  runCondition,
-  runConditions,
   sameCondition,
   sweepAtCondition,
   worstPointByCheck,
@@ -89,6 +87,7 @@ import {
   type ConditionKey,
   type ConditionRun,
 } from './index';
+import { runTrial as runCondition, runTrials as runConditions } from './trial.fixtures';
 
 // --- fixtures ----------------------------------------------------------------
 
@@ -146,6 +145,7 @@ const checked = (
   compliant: 0,
   nonCompliant: 0,
   noOperatingPoint: 0,
+  borderline: 0,
   undetermined: 0,
   notCalculated: 0,
   ...counts,
@@ -3197,6 +3197,7 @@ describe('the verdict of a point beside its completeness', () => {
       compliant: 2,
       nonCompliant: 2,
       noOperatingPoint: 1,
+      borderline: 0,
       undetermined: 1,
       notCalculated: 3,
       total: 9,

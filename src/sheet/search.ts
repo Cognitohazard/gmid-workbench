@@ -66,6 +66,7 @@ import {
   noSolutionCause,
   type Cause,
   type ItemRef,
+  type RelationData,
   type RelationField,
   type SearchData,
   type SearchEnd,
@@ -79,7 +80,7 @@ import { evalFinite } from './scalar';
 import { problemAt, unitOfRelation } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
-import { lawIn, namesAt } from './laws';
+import { isRatio, lawIn, namesAt } from './laws';
 import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
 import { rangeOf, type Range, type Span } from './span';
@@ -98,6 +99,7 @@ import {
   devicesBehind,
   onShiftedTable,
   withinTableError,
+  withOwnLength,
 } from './proofmargin';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
@@ -113,6 +115,9 @@ export interface SolveOptions {
    *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
   imposed?: Readonly<Record<string, number>>;
+  /** Where the same design has its node voltages on almost the same tables, by the paths of `imposed`. A
+   *  search looks there first (NEAR), so it finds the same root and takes a third of the evaluations. */
+  near?: ReadonlyMap<string, number>;
   /** One small-signal property of one device taken `factor` times larger, everything else about
    *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
    *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
@@ -442,8 +447,8 @@ function proofOf(
   const proof = proofOnTable(ctx, u, how, read);
   // A range that the wiring does not give proves nothing, whatever is shown of it.
   if (!proof?.shown || ctx.run.isShifted || read.data.range.from !== 'wiring') return proof;
-  const reason = marginOf(ctx, u, how.nest, proof);
-  return reason ? { shown: false, reason } : proof;
+  const { open, source } = marginOf(ctx, u, how.nest, proof, read.data.relation);
+  return open ? { shown: false, reason: open } : { ...proof, ...(source ? { source } : {}) };
 }
 
 /**
@@ -494,22 +499,43 @@ function proofOnTable(
   });
 }
 
-/** What the error of the tables says of the proof of the search of `u`: undefined where it holds with it. */
+/** What the error of the tables says of the proof of the search of `u`. The miss of a ratio is taken on its
+ *  logarithm. A ratio of two currents can be a million, and still be off by a small part of itself alone. */
 function marginOf(
   ctx: SolveContext,
   u: Unknown,
   nest: Unknown | undefined,
   { outside = [] }: Extract<ProofDirection, { shown: true }>,
-): ProofReason | undefined {
+  relation: RelationData,
+): ReturnType<typeof withinTableError> {
   const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
   const [closest, other] =
     Math.abs(lo.g as number) <= Math.abs(hi.g as number) ? [lo, hi] : [hi, lo];
   const devices = devicesBehind(ctx.run.circuit, `p:${u.id}`, closest.pass, other.pass);
   // A part of the proof can be that a transistor is outside its region, which the relation need not read.
   const regions = outside.map(({ device }) => device && device + PATH_SEP);
-  return withinTableError(closest.g as number, devices, (shift) =>
-    missOnShifted(ctx, u, nest, shift, { closest: closest.x, other: other.x, regions }),
+  // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
+  const onLog = isRatio(relation) && (closest.g as number) > -1;
+  const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
+  const margin = withinTableError(
+    read(closest.g as number),
+    devices,
+    (shift) => {
+      const ends = { closest: closest.x, other: other.x, regions };
+      const g = missOnShifted(ctx, u, nest, shift, ends);
+      return typeof g === 'number' ? read(g) : g;
+    },
+    (of) => withOwnLength(ctx.run.circuit.tree, of),
   );
+  // A sized design can be simulated as it is. A design without sizes needs a larger table.
+  const isSized = ctx.run.options.cornerCheck;
+  const { open } = margin;
+  const source = open?.kind === 'table-error' ? open.source : margin.source;
+  const hint = source &&
+    isSized && { source: { ...source, simulate: source.simulate ?? ('design' as const) } };
+  if (open?.kind !== 'table-error') return { ...margin, ...hint };
+  const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
+  return { open: { ...open, ...miss, ...hint } };
 }
 
 /**
@@ -844,11 +870,19 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  * put the wire, the whole wiring range. A root found there outside the author's range is used: the
  * author's range picks which root is meant where there are several, and bounds nothing (the region
  * and saturation checks say what the design requires). A budget that ran out is the search's answer
- * at once; nothing a second stage does can give it back.
+ * at once; nothing a second stage does can give it back. Where the voltage is known on almost the same
+ * tables (SolveOptions.near), a stretch around it comes before both stages.
  */
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
   if (u.range.from !== 'wiring') return search(ctx, u, how);
+  const near = ctx.run.options.near?.get(u.id);
+  if (near !== undefined) {
+    const [lo, hi] = u.range.range;
+    const at = { lo: Math.max(lo, near - NEAR), hi: Math.min(hi, near + NEAR) };
+    const first = search(ctx, { ...u, ...at }, how);
+    if (first.ok || outOfBudget(first.failure)) return first;
+  }
   if (u.range.author) {
     const first = search(ctx, u, how);
     const [wlo, whi] = u.range.range;
@@ -905,6 +939,9 @@ function runsOf(parts: readonly Part[], isAsked: (part: Part) => boolean): Range
   }
   return out.map(({ at }) => at);
 }
+
+/** How far from the voltage that it has on almost the same tables a node is searched first [V]. */
+const NEAR = 0.02;
 
 /** Whether each transistor is in its region where a search landed, of those that wait on no value that
  *  is still to be found. */

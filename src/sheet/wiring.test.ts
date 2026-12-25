@@ -36,11 +36,11 @@ import {
   evaluateSheet,
   levelEligibility,
   resolvedSheet,
-  runSheet,
   outsideIn,
   validateSheet,
   withParams,
 } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { whyUnmeasured } from './eval';
 import type { DeviceTable } from '../types';
 import type {

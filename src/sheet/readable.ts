@@ -47,5 +47,6 @@ export const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
  *  end can finish and still lack a number, where another requirement fails. */
 export const endMeasured = (e: RangeEndReport): boolean => {
   const v = e.verdict?.verdict;
-  return rangeEndFinished(e) && (v === 'compliant' || v === 'non-compliant') && isComplete(e);
+  const isRead = v === 'compliant' || v === 'non-compliant' || v === 'borderline';
+  return rangeEndFinished(e) && isRead && isComplete(e);
 };

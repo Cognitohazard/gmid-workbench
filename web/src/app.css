@@ -638,7 +638,8 @@ select.sel {
   color: var(--ink);
 }
 
-/* ---------- Status glyph: ✓ ok, ✗ fail, ! at or past its limit, ? undetermined, – not run */
+/* ---------- Status glyph: ✓ ok, ✗ fail, ◐ a miss within the table error, ! at or past its limit,
+   ? undetermined, – not run */
 .g {
   font-family: var(--mono);
   font-weight: 700;
@@ -779,18 +780,20 @@ table.ct tr.hl {
 }
 
 /* The looks of the verdicts (verdict.ts gives each verdict its class and glyph). Each look differs
-   from the others by its border and fill as well as its colour, so the four read apart without
+   from the others by its border and fill as well as its colour, so the five read apart without
    colour too:
    - v-ok (feasible, compliant): tinted fill, solid edge.
    - v-fail (non-compliant): solid 2px border, no fill.
    - v-proved (infeasible, no operating point; only ever a proved verdict): ink on the ground,
      ruled by a 1.5px inset ink ring and no border. It is a proof that no design exists, not a
      margin below zero, so it takes no failure colour.
+   - v-near (borderline): tinted fill, solid edge, and the half-filled glyph that no other verdict has.
    - v-open (undetermined): grey, dashed border, no fill. It is an open question, not a warning.
    - v-none (not calculated): no border, faint italic, no verdict word. */
 .v-ok,
 .v-fail,
 .v-proved,
+.v-near,
 .v-open {
   display: inline-block;
   padding: 0.04rem 0.45rem;
@@ -812,6 +815,15 @@ table.ct tr.hl {
   background: var(--bg);
   color: var(--ink);
   box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.v-near {
+  background: var(--near-tint);
+  border: 1px solid var(--near);
+  color: var(--near);
+}
+/* The text font draws ◐ at half its size, so the glyph takes the other one. */
+.nearglyph {
+  font-family: var(--mono);
 }
 /* The system font draws ⊘ larger than the text beside it, which would touch the ring; the glyph
    that opens the chip is set a size smaller so it sits inside. */

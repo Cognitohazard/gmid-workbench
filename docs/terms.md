@@ -60,6 +60,14 @@ A block is a child sheet that a sheet composes. The child is embedded or is a re
 library sheet. The sheet file writes it as one entry of `blocks`, and a parent reads its values as
 `name__key`. See [Composition](sheet-format.md#composition).
 
+## Borderline
+
+Borderline is a verdict of a sheet and of one point. The design misses by less than the
+[table error](#table-error), so the table cannot tell a miss from a pass. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The result names
+what to simulate, for example `simulate M1 at L = 300 nm to find out`. See
+[A verdict within the table error](sheet-format.md#a-verdict-within-the-table-error).
+
 ## Canvas
 
 The canvas is the drawing of the circuit of a sheet in its Design tab. The app makes it from the
@@ -109,8 +117,8 @@ node voltage. A block closes when each residual is within the loop-closure toler
 Compliance is the answer to the second question about a design. It tells if the one design that the
 run sized works at one point where it is checked. The words of a point are defined in [Architecture
 rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The result writes them as
-`compliant`, `non-compliant`, `no-operating-point` and `undetermined` (`SizedVerdict`). A point that
-the engine did not calculate has no verdict. See [Two questions:
+`compliant`, `borderline`, `non-compliant`, `no-operating-point` and `undetermined` (`SizedVerdict`). A
+point that the engine did not calculate has no verdict. See [Two questions:
 feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 ## Condition
@@ -130,8 +138,8 @@ compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 A corner check evaluates the sized design at a corner. The widths, the lengths and the currents
 that the base run sized stay fixed, and only the operating point settles again. Its verdict is
-compliant, non-compliant, no operating point or undetermined, and the verdict of the sheet follows
-the worst one. See [What "the same design" means at a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
+compliant, borderline, non-compliant, no operating point or undetermined, and the verdict of the sheet
+follows the worst one. See [What "the same design" means at a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 
 ## Corner selection
 
@@ -143,8 +151,8 @@ compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 ## Critical check
 
-A critical check decides the verdict. If it fails, the design is non-compliant. If it gives no
-number, the design is undetermined, unless a different critical check fails. A
+A critical check decides the verdict. If it fails, the design is non-compliant, or
+[borderline](#borderline) where it fails by less than the table error. If it gives no number, the design is undetermined, unless a different critical check fails. A
 [requirement](#requirement) is critical when the designer marks it so. A
 [physical check](#physical-check) is always critical. The code names the two together in
 `isHardCheck`. See [Check kinds](sheet-format.md#check-kinds).
@@ -217,7 +225,7 @@ answer, and the result writes it in `verdict`. See [Feasibility](sheet-format.md
 
 ## Feasible
 
-Feasible is one of the four verdicts of a sheet. It is about every point that is checked, and the
+Feasible is one of the five verdicts of a sheet. It is about every point that is checked, and the
 word for one point is [compliant](#compliance). It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
@@ -311,7 +319,7 @@ imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](she
 
 ## Infeasible
 
-Infeasible is one of the four verdicts of a sheet. It is defined in
+Infeasible is one of the five verdicts of a sheet. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Two
 causes make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with a
 proof. At a corner, `no-solution` means that these sizes have no operating point there, and the sheet
@@ -378,7 +386,7 @@ nominal condition with a star. See
 
 Non-compliant is a verdict of a sheet and of one point. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. A point is
-non-compliant where a critical check fails. A sheet is non-compliant where one of its points is, or
+non-compliant where a critical check fails by more than the [table error](#table-error). A sheet is non-compliant where one of its points is, or
 where the sized design has no operating point at a corner.
 
 ## Operating axes
@@ -629,7 +637,7 @@ example `id` or `gm`. See [Value columns](mostab-format.md#value-columns).
 
 A verdict is the label of the result of a sheet, or of one point where it is checked. The verdict of
 the sheet follows the worst point: the design point, each end of the operating range and each
-condition that you check at. The four verdicts of a sheet and the four of a point are defined in
+condition that you check at. The five verdicts of a sheet and the five of a point are defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The keys
 are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
 [The checks and the verdict](ui.md#the-checks-and-the-verdict).

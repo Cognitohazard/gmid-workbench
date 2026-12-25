@@ -720,11 +720,10 @@ export function createSizing(o: {
           error,
           unit,
           reads: of.reads,
-          gaps: of.gaps,
           device: of.reads.find((r) => r.axis === error.most?.axis),
           alone: true,
         }),
-      estimate: estimateLine(true),
+      estimate: estimateLine(error, true),
     };
   }
   /** What the errors leave out. */

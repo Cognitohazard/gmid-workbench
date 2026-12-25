@@ -84,7 +84,8 @@ export function deviceFor(
   const table = given && fits(given, finger) ? given : undefined;
   // A transistor in the names of its sheet states its channel type, and the wiring reads it that
   // way. A table of the other type gives the numbers of a different device.
-  const stated = isLine(member) && inNamesOfSheet(member) ? member.polarity : undefined;
+  const isRead = !resolve?.wasSized && isLine(member) && inNamesOfSheet(member);
+  const stated = isRead ? member.polarity : undefined;
   const type = table?.meta.polarity?.device;
   if (table && !(stated && type && stated !== type)) return { device, table };
 

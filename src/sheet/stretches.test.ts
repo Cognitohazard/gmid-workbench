@@ -9,7 +9,7 @@ import { Calculation, type Pass } from './calculate';
 import { openCircuit } from './circuit';
 import { channelLookup } from './eval';
 import { constrained, follower, twoNodes } from './followers.fixtures';
-import { runSheet } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { loadLibrary, REFS, table } from './library.fixtures';
 import { linesOf, type LinedSheet } from './lines';
 import { bindDeclaredPolarity } from './polarity';

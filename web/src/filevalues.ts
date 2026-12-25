@@ -55,6 +55,7 @@ import {
 import { asTool, escapeHtml, qLabel } from './labels';
 import type { NumberFor, ValueFor } from './sheetnames';
 import { capacitanceList, hasLesserForm, type SumList } from './sumlist';
+import { checkMark } from './verdict';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
@@ -499,8 +500,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
           ? escapeHtml(millivoltText(check.lhsValue))
           : valueText(row, check.lhsValue, at.key),
       marginHtml: escapeHtml(marks.within?.margin ?? checkMarginText(check)),
-      // A margin that is smaller than its table error decides nothing.
-      status: marks.within && check.status === 'pass' ? 'amber' : (check.status as 'pass'),
+      status: checkMark(check.status, marks.within !== undefined) as 'pass',
       mark: marks.lhs,
       within: marks.within,
       // The row of one transistor names it already.

@@ -23,7 +23,7 @@ shows the charts of its table beside the fields. It can also show a transistor o
 designer writes as equations and choices, and the engine evaluates it from the tables. The Picker
 searches the library of sheets for a circuit that meets your specification.
 
-The sheet panel starts with the verdict. The four verdicts are feasible, non-compliant, infeasible
+The sheet panel starts with the verdict. The five verdicts are feasible, borderline, non-compliant, infeasible
 and undetermined, and `CLAUDE.md` defines each one. The engine can also check a sized design, which
 is a design with fixed sizes, at a different condition. Each point that is checked gives its own
 verdict, for example compliant when each requirement holds there. The verdict of the sheet follows
@@ -49,7 +49,7 @@ rule for it, the motivation is a decision of this guide.
 
 2. **A verdict is a claim with an exact meaning.** Infeasible means that the engine proved that no
    design exists. Undetermined means only that the engine found no design. A designer acts
-   differently on each, so the screen must keep them apart. This comes from the four verdicts in
+   differently on each, so the screen must keep them apart. This comes from the five verdicts in
    `CLAUDE.md`. So each verdict has its own glyph, word and look. For the same reason, the values of
    a simplified circuit never look like the design. A simplified circuit leaves out an effect that
    the designer names, for example channel-length modulation. This comes from the rule in
@@ -122,7 +122,7 @@ state:
 - `--fail` marks a non-compliant sheet or point. It also marks an entry that you must correct.
 - `--und` marks an undetermined result.
 - `--near` marks a value at or past a limit, for example a value outside its own sweep range. It
-  also marks a result that used a lesser form of a definition.
+  also marks a result that used a lesser form of a definition, and a borderline sheet or point.
 
 Infeasible has no status colour, because it is a proof about the whole design and not one
 requirement that failed. Each state also has its own glyph and word (`.g`, `verdict.ts`), so colour
@@ -197,7 +197,7 @@ with its meaning, in the same pull request.
    the title. A dotted underline under a word is a different mark. It means that a click on the
    word explains it. This serves motivations 1 and 2.
 
-6. **Each glyph has one meaning.** ✓ marks a feasible sheet or a compliant point, ✗ a
+6. **Each glyph has one meaning.** ✓ marks a feasible sheet or a compliant point, ◐ a borderline one, ✗ a
    non-compliant one, ⊘ a proof that no design exists, ? an undetermined result and — a result that
    the engine did not calculate (`verdict.ts`). ≈ marks an approximation. ! marks a value at or past
    a limit, and a warning, for example of the data-quality checks. A circled i marks a note. A glyph
@@ -358,6 +358,7 @@ applies decides:
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
+| What fails misses by less than the table error. | `◐ borderline` | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out` |
 | Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
 
 The badge, the first word of the line, the header of the netlist export and the header of the
@@ -398,6 +399,16 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
   leads to the card of that block, and the cursor stays where it is. More than six values show the first five and `3 more`, which opens
   the rest.
+- **A borderline design** shows its miss in the same form, with ◐ in place of the ✗. One hint follows after
+  the last dot, and it says what to simulate (`nearHint`). The hint names one transistor where the length of
+  that transistor gives most of the error. In `simulate the design to find out`, the words `the design` open the
+  netlist export. A design without sizes gets the point to add to the table instead. Where the tool found no
+  node voltage or no operating point, the line says so, for example
+  `Borderline at tt · ◐ no V(tail) found, but the table error allows one`.
+- **A verdict that waits for the table error** reads `Calculating`, and the badge reads `— calculating`. The
+  numbers, the ✗ and the red margin of the row show at once, because they are calculated. Only a miss that the
+  error can still change waits, so a final verdict never changes by itself. A screen reader hears only the final
+  one, because the badge is marked busy until then. If the calculation of the error fails, the number decides.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -417,16 +428,18 @@ of the check row says the same, also when the check passes.
 The badge beside the sheet title (`.vbadge`) has one form for one condition and for several, and it
 holds only the glyph and the word. It gets its look from `verdict.ts`. A design that is not sized at
 the nominal condition, or that is checked only at another one, has a stamp after the badge
-(`[data-badge-stamp]`), for example `sized at tt, checked at ss · −40 °C`. The five looks differ in
+(`[data-badge-stamp]`), for example `sized at tt, checked at ss · −40 °C`. The six looks differ in
 glyph, border and fill, so you can tell them apart without colour:
 
 - `.v-ok` shows ✓ for a feasible sheet or a compliant point.
+- `.v-near` shows ◐ on a `--near-tint` ground for a borderline sheet or point. The glyph is in the mono font,
+  because the text font draws it at half its size (`.nearglyph`).
 - `.v-fail` shows ✗ for a non-compliant sheet or point.
 - `.v-proved` shows ⊘ in a ring of ink. It marks a proof, either that no design exists or that a
   sized design has no operating point.
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
-- `.v-none` shows — for a result that the engine did not calculate.
+- `.v-none` shows — for a result that the engine did not calculate, or whose verdict waits for the table error.
 
 ### The input range
 
@@ -517,7 +530,16 @@ and the error are of that corner, and the line gives the margin once:
 `worst +0.2 % at tt, CM_dc = 1 V, within its table error of 0.3 %`. The worst check and the corner
 table say it the same way. The margin has enough digits to read as the smaller of the two, so 1.6 % is
 not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
-a near miss does. The verdict and the ✗ of a check that fails stay the same.
+a near miss does, and the verdict stays the same. A check that fails this way reads ◐, and its margin is in
+`--near`. Where it is critical, it can make the verdict borderline.
+
+One number never has two errors on the screen. The verdict needs the wider estimate, and the marks have the
+narrower one. So each number that a failing requirement compares shows the wider one everywhere: in its row,
+in the line, in the row of its equation and in a copied result. Where a part of the estimate gave no result,
+the reason says that the error is `at least` so large.
+
+The sweep, the map, the Picker and two designs side by side don't calculate the error of each point. So a
+point there never reads borderline, and its number decides.
 
 The marks come after the numbers, because an estimate can take seconds. It runs in the second worker
 of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
@@ -1006,9 +1028,9 @@ the engine checks it with the tables and values of that corner.
 
 The chips of the operating range (`.sedge`) show the [design point](terms.md#design-point) and each
 end of the operating range. Each chip shows the verdict glyph, the verdict word, a dot and the name
-of the point. The count of compliant points includes the design point. It names only the points
-without an answer, for example `Complies at 7 of 9 corners · 1 undetermined`, because the reader can
-subtract to find the number that fail. That count is a chip with a neutral outline (`.compb`) and no
+of the point. The count of compliant points includes the design point. It names only the borderline points
+and the points without an answer, for example `Complies at 7 of 9 corners · 1 borderline`, because the reader
+can subtract to find the number that fail. That count is a chip with a neutral outline (`.compb`) and no
 status colour, because the chips already show which points fail.
 
 A chip that does not comply gives its reason after the name and a dot, in one line. Where a critical

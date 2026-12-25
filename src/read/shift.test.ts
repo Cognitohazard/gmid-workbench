@@ -179,18 +179,18 @@ describe('betweenPoints', () => {
   it('names the shifts that move a read, and the two stored points around it', () => {
     const vsb = ax('vsb', [0, 0.3, 0.6, 0.9]);
     const at = (x: number) => betweenPoints(vsb, x, true);
-    expect(at(0.4)).toEqual({ points: [0.3, 0.6], shifts: ['near', 'far'], forProof: [] });
-    expect(at(0.1)).toEqual({ points: [0, 0.3], shifts: ['far'], forProof: [] });
-    expect(at(0.8)).toEqual({ points: [0.6, 0.9], shifts: ['near'], forProof: [] });
+    expect(at(0.4)).toEqual({ points: [0.3, 0.6], shifts: ['near', 'far'], forVerdict: [] });
+    expect(at(0.1)).toEqual({ points: [0, 0.3], shifts: ['far'], forVerdict: [] });
+    expect(at(0.8)).toEqual({ points: [0.6, 0.9], shifts: ['near'], forVerdict: [] });
     const l = ax('l', [1e-7, 2e-7, 5e-7, 1e-6]);
     expect(betweenPoints(l, 3e-7, true)).toEqual({
       points: [2e-7, 5e-7],
       shifts: ['near', 'far', 'straight'],
-      forProof: ['below', 'above', 'lower', 'upper'],
+      forVerdict: ['below', 'above', 'lower', 'upper'],
     });
     // The first length has no curve below it, and the last one has none above it.
-    expect(betweenPoints(l, 1.5e-7, true)?.forProof).toEqual(['above', 'lower', 'upper']);
-    expect(betweenPoints(l, 8e-7, true)?.forProof).toEqual(['below', 'lower', 'upper']);
+    expect(betweenPoints(l, 1.5e-7, true)?.forVerdict).toEqual(['above', 'lower', 'upper']);
+    expect(betweenPoints(l, 8e-7, true)?.forVerdict).toEqual(['below', 'lower', 'upper']);
   });
 
   it('names each interval that a range goes through', () => {
@@ -221,8 +221,12 @@ describe('betweenPoints', () => {
 
   it('says why no shift moves a read between two stored points', () => {
     const two = betweenPoints(ax('vsb', [0, 0.5]), 0.1, true);
-    expect(two).toEqual({ points: [0, 0.5], shifts: [], forProof: [], without: 'two-points' });
-    const first = { points: [0, 0.025], shifts: [], forProof: [], without: 'first-step' };
+    // A verdict takes the curves at the two stored ends of vsb, and nothing between two lengths.
+    const without = { shifts: [], without: 'two-points' };
+    expect(two).toEqual({ points: [0, 0.5], ...without, forVerdict: ['lower', 'upper'] });
+    const lengths = betweenPoints(ax('l', [1e-7, 2e-7]), 1.5e-7, true);
+    expect(lengths).toEqual({ points: [1e-7, 2e-7], ...without, forVerdict: [] });
+    const first = { points: [0, 0.025], shifts: [], forVerdict: [], without: 'first-step' };
     expect(betweenPoints(ax('vds', [0, 0.025, 0.05]), 0.01, false)).toEqual(first);
     expect(betweenPoints(ax('vds', [-0.05, -0.025, 0]), -0.01, false)?.without).toBe('first-step');
     // With three points, each interval has the one point that both its sides reach.

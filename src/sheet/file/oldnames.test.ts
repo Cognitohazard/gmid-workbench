@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateLines } from '../eval';
-import { runSheet } from '../index';
+import { runTrial as runSheet } from '../trial.fixtures';
 import { relErr, REFS, sheet, table } from '../library.fixtures';
 import { resolveSheetRefs } from '../resolve';
 import type { SheetBlock, SheetDoc } from '../types';

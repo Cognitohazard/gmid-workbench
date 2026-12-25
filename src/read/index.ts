@@ -47,7 +47,7 @@ export {
   betweenPoints,
   type Between,
   type MarkShift,
-  type ProofShift,
+  type VerdictShift,
   type Shift,
   type ShiftBy,
 } from './shift';

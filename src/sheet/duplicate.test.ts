@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { linesOfFile } from './file/file.fixtures';
 import { sheet, table, REFS } from './library.fixtures';
-import { runSheet, validateSheet, verdictText, lineText, textOf } from './index';
+import { validateSheet, verdictText, lineText, textOf } from './index';
+import { runTrial as runSheet } from './trial.fixtures';
 import { duplicateNames } from './validate';
 import type { SheetDoc } from './types';
 
