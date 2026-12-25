@@ -17,9 +17,12 @@ import {
   declarationWhy,
   SIMPLIFICATION_NAMES,
   firstSimplification,
+  engineSolved,
+  regionRequirement,
   type StartRefusal,
   type SimplificationName,
   type SolveFailure,
+  type OtherValue,
   type SheetVar,
 } from './types';
 import {
@@ -103,7 +106,7 @@ import {
 } from './proofmargin';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
-import { readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
+import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
@@ -273,7 +276,7 @@ export function unknownOf(
   const fromHold = field === 'hold';
   const what = `${fromHold ? 'hold' : 'solved'} param "${p.name}"`;
   // One that states no range and has none to read never reaches here (constraintIssue refuses it).
-  const range = searchRangeOf(p, what, read, path === '');
+  const range = searchRangeOf(p, what, read);
   const [lo, hi] = range.author ?? range.range;
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
@@ -875,7 +878,7 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  */
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
-  if (u.range.from !== 'wiring') return search(ctx, u, how);
+  if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
   const near = ctx.run.options.near?.get(u.id);
   if (near !== undefined) {
     const [lo, hi] = u.range.range;
@@ -889,6 +892,105 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
     if (first.ok ? first.x >= wlo && first.x <= whi : outOfBudget(first.failure)) return first;
   }
   return searchPhysical(ctx, u, u.range.range, how);
+}
+
+/** The number of equal parts of a typed range whose ends the search reads where its two ends bracket no
+ *  solution. */
+const TYPED_PARTS = 16;
+
+/**
+ * Search one unknown over a range that its author typed, or over the lengths of a table. Nothing of the
+ * circuit says that a relation moves one way there, so it can cross its target twice between the two ends.
+ * Where the two ends bracket no solution, or the search closes on a jump, the relation is read at a fixed
+ * number of points between them: in equal ratios where the range is above zero, and in equal steps
+ * otherwise. Each part between two points that the relation crosses in is searched, from the low end up.
+ *
+ * The answer is the first value at which each transistor is in its region and each value that follows
+ * keeps to its own typed range, and else the first one. The other values are kept (Landed.others). None
+ * found shows nothing about what lies between the points.
+ *
+ * It is not for a search that another one repeats at each of its trials, or that repeats one itself,
+ * because each point would then take a whole search.
+ */
+function searchTyped(ctx: SolveContext, u: Unknown, how: How): Found {
+  const whole = search(ctx, u, how);
+  if (whole.ok || outOfBudget(whole.failure) || isFlat(whole.cause)) return whole;
+  if (how.also.length || how.nest || how.inside || ctx.isTrial || ctx.run.options.cornerCheck)
+    return whole;
+  const { lo, hi } = u;
+  const s = searcher(ctx, u, how);
+  const points: (Probe | undefined)[] = [];
+  for (let i = 0; i <= TYPED_PARTS; i++) {
+    const part = i / TYPED_PARTS;
+    const x = lo > 0 ? lo * (hi / lo) ** part : lo + (hi - lo) * part;
+    const p = s.probe(i === TYPED_PARTS ? hi : x);
+    if (!p) return s.exhausted();
+    points.push(p.g === undefined ? undefined : p);
+  }
+  const roots: (Found & { ok: true })[] = [];
+  for (const [i, q] of points.entries()) {
+    const p = points[i - 1];
+    if (!p || !q || !(q.g === 0 || crosses(p, q))) continue;
+    const next = search(ctx, { ...u, lo: p.x, hi: q.x }, how);
+    if (!next.ok && outOfBudget(next.failure)) return next;
+    // A root at a point is in the parts on both sides of it.
+    if (next.ok && !(next.x - (roots.at(-1)?.x ?? -Infinity) <= 2 * s.tol(next.x)))
+      roots.push(next);
+  }
+  if (!roots.length) {
+    const between = points.slice(1, -1).flatMap((p) => (p ? [s.endOf(p)] : []));
+    return { ...whole, ...failOn(withBetween(whole.cause, between)) };
+  }
+  const all = roots.map((root) => ({ root, breaks: breaksAt(ctx, u, root) }));
+  const one = all.find((r) => !r.breaks) ?? all[0];
+  const others = all.flatMap(({ root, breaks }) =>
+    root === one.root ? [] : [{ value: root.x, ...(breaks ? { breaks } : {}) }],
+  );
+  return { ...one.root, ...(others.length ? { others } : {}) };
+}
+
+/** Whether a search ended because its relation does not depend on its unknown. */
+const isFlat = (c: Cause): boolean =>
+  c.kind === 'no-crossing' && (c.data.ended.kind === 'flat' || c.data.ended.kind === 'hold-flat');
+
+/** The cause of a search that found nothing, with the points that it read between its two ends. */
+function withBetween(c: Cause, between: readonly SearchEnd[]): Cause {
+  switch (c.kind) {
+    case 'no-crossing':
+      return { ...c, data: { ...c.data, between } };
+    case 'none-in-range':
+      return { ...c, data: { ...c.data, between } };
+    default:
+      return c;
+  }
+}
+
+/** What does not hold in the design that a search of `u` landed on (OtherValue.breaks). */
+function breaksAt(
+  ctx: SolveContext,
+  u: Unknown,
+  at: Landed & { readonly pass: Pass },
+): OtherValue['breaks'] {
+  const { graph, levels } = ctx.run.circuit;
+  const device = outsideOfRegion(ctx, u, undefined, at);
+  if (device !== undefined) {
+    const line = levels.get(device === '' ? '' : `${device}${PATH_SEP}`)?.line;
+    const { region = 'saturation' } = regionRequirement(line) ?? {};
+    return { kind: 'region', device, region };
+  }
+  for (const { path, place } of levels.values())
+    for (const p of place.params) {
+      const id = `${path}${p.name}`;
+      const relation = engineSolved(p) && relationsOf(graph).get(`p:${id}`);
+      if (!relation || !restsOn(graph, relation).has(`p:${u.id}`)) continue;
+      const range = p.range ?? { min: p.min, max: p.max };
+      const value = solvedAt(at.pass, { id });
+      const end = value === undefined ? undefined : endMissed(range, value);
+      if (value === undefined || !end) continue;
+      const unit = p.unit === undefined ? {} : { unit: p.unit };
+      return { kind: 'range', param: id, value, ...unit, end, limit: range[end] as number };
+    }
+  return undefined;
 }
 
 /**
@@ -945,17 +1047,21 @@ const NEAR = 0.02;
 
 /** Whether each transistor is in its region where a search landed, of those that wait on no value that
  *  is still to be found. */
-function inRegions(
+const inRegions = (...where: Parameters<typeof outsideOfRegion>): boolean =>
+  outsideOfRegion(...where) === undefined;
+
+/** The first of those transistors that is outside its region, by its path. */
+function outsideOfRegion(
   ctx: SolveContext,
   u: Unknown,
   nest: Unknown | undefined,
   { x, inner, pass }: Landed & { readonly pass: Pass },
-): boolean {
+): string | undefined {
   const found = new Map([...ctx.searchedEnds.keys()].map((id) => [id, ctx.at[id]]));
   for (const id of ctx.unfound.keys()) found.delete(id);
   found.set(u.id, x);
   if (nest && inner) found.set(nest.id, inner.x);
-  return outsideAt(pass, found) === undefined;
+  return outsideAt(pass, found);
 }
 
 /** What the solve reads of one sheet before it searches anything, with each solved param as a search
@@ -985,6 +1091,9 @@ interface SolveContext extends Standing {
   beyond: ReadonlySet<string>;
   readonly failed: Failed[];
   readonly pairs: Map<string, PairNames>;
+  readonly others: Map<string, readonly OtherValue[]>;
+  /** Whether this is one trial of another search (runInside). */
+  readonly isTrial?: true;
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
    *  that relation is taken from where it is read again (tolOf). */
   readonly slope: Record<string, number>;
@@ -1198,6 +1307,8 @@ interface Landed {
   x: number;
   slope: number;
   bracket?: Bracket;
+  /** The other values that a search of a typed range found (searchTyped). */
+  others?: readonly OtherValue[];
   /** For the outer member of a pair, the inner one. */
   inner?: Landed;
   /** The solve as what was found again at this value left it (SearchStep.inside). */
@@ -1833,6 +1944,9 @@ function acceptClosed(
     if (!m) return s.exhausted();
     if (m.g !== undefined) return { a: b, b: m, c: m.g === 0 || m.g > 0 === fc > 0 ? b : c };
   }
+  // Beside a point where the relation goes to infinity and changes its sign, it is so steep that its slope
+  // explains any miss. It is then further from its target there than at both ends, and a root never is.
+  if (Math.abs(fb) > Math.max(Math.abs(lo.g as number), Math.abs(hi.g as number))) slope = 0;
   if (!(Math.abs(fb) <= bandAt(b, slope, tol)))
     return s.fail(
       noSolutionCause(
@@ -2413,6 +2527,7 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
       if (found.ok) {
         land(ctx, u, found);
         ctx.brackets.set(u.id, found.bracket);
+        if (found.others) ctx.others.set(u.id, found.others);
       }
       outcome = found;
     } else if (members.length === 2) outcome = nestedPair(ctx, members, inside);
@@ -2459,6 +2574,7 @@ function runInside(given: SolveContext, inside: SearchInside): { ctx: SolveConte
     unfound: new Map(given.unfound),
     failed: [...given.failed],
     pairs: new Map(given.pairs),
+    isTrial: true,
   };
   // Where something is not found, what is read can be withheld, so no answer is kept.
   if (given.unfound.size) return { ctx, pass: runSteps(ctx, inside.steps) };
@@ -2553,6 +2669,7 @@ function openSolve(run: Run): OpenSolve {
     beyond: new Set(),
     failed: [],
     pairs: new Map(),
+    others: new Map(),
     slope: {},
     sweeps: 0,
     searchedEnds: new Map(),

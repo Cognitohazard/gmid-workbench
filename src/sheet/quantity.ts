@@ -73,6 +73,15 @@ export const meantLength = (
     }))
     .find(({ value }) => value >= lo && value <= hi);
 
+/** Quantities in a row, with the unit at the last one alone where all have the same: "24.1", "31 µA". */
+export function withSharedUnit(texts: readonly string[]): readonly string[] {
+  const last = texts.at(-1) ?? '';
+  const unit = last.includes(UNIT_SPACE) ? last.slice(last.lastIndexOf(UNIT_SPACE)) : '';
+  return unit && texts.every((s) => s.endsWith(unit))
+    ? [...texts.slice(0, -1).map((s) => s.slice(0, -unit.length)), last]
+    : texts;
+}
+
 /** A range as a message quotes it: "[1 µA, 100 µA]". The upper end takes a fourth digit where
  *  three would read it the same as the lower one. */
 export const rangeText = (lo: number, hi: number, unit: string | undefined): string =>

@@ -385,6 +385,9 @@ export interface SearchData {
  *  relation that reads the same at both ends and the middle (`flat`). */
 export interface NoSolutionRead {
   readonly ends: readonly [SearchEnd, SearchEnd];
+  /** The points between the two ends that the search of a typed range read too, the lowest first.
+   *  Absent where it read only the ends. */
+  readonly between?: readonly SearchEnd[];
   readonly ended:
     | { readonly kind: 'sign' }
     | { readonly kind: 'step'; readonly at: SearchEnd; readonly band: number }

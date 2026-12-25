@@ -15,6 +15,7 @@ import {
   millivoltText,
   quantityText,
   sideText,
+  withSharedUnit,
   withinTexts,
 } from './quantity';
 
@@ -45,6 +46,7 @@ import {
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
+  type SolveRange,
   type TreeSizings,
   withDots,
 } from './types';
@@ -868,6 +870,53 @@ function taskOf(law: Law, d: Pick<SearchData, 'unknown'>): { verb: string; what:
     : { verb: 'give', what: t`${nm(law.parts[0] ?? '')} the current that KCL needs` };
 }
 
+/** What a value of a choice meets, in the fewest words that name it: "Rin", "KCL at node out". */
+function targetOf(law: Law, unknown: string): { verb: string; what: Line } {
+  if (law.kind === 'line') {
+    const name = [law.left, law.right].find(isNameOfValue);
+    if (name !== undefined) return { verb: 'meet', what: [nm(name)] };
+  }
+  return taskOf(law, { unknown });
+}
+
+/** Whether one side of a line is a name, and no number or expression. */
+const isNameOfValue = (side: string): boolean =>
+  /^[A-Za-z_][\w.]*$/.test(side) || nodeOfName(side) !== undefined;
+
+/** That other values of a choice meet the same target as the one that was found, with how to take one of
+ *  them: "24.1 µA meets Rin too. Narrow the range to take it." Values at which everything holds stand
+ *  alone. Where there are none, the first of the others stands there with what does not hold. A line that does
+ *  not stand in the row of the choice names it (`isApart`): "Narrow the range of I1 to take it." */
+export function otherValueLines(
+  { others = [], param, from }: Pick<SolveRange, 'others' | 'param' | 'from'>,
+  unit: string | undefined,
+  /** What the values meet, or the two sides of the relation in a sheet that writes it itself. */
+  target: Law | readonly [lhs: string, rhs: string],
+  isApart = false,
+): Line[] {
+  const { verb, what } =
+    'kind' in target
+      ? targetOf(target, param)
+      : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+  const whole = others.filter((o) => !o.breaks);
+  if (whole.length) {
+    const values = withSharedUnit(whole.map((o) => quantityText(o.value, unit)));
+    const isOne = values.length === 1;
+    return [
+      t`${andLines(values.map((v) => t`${v}`))} ${isOne ? `${verb}s` : verb} ${what} too.`,
+      t`${from === 'author' ? 'Narrow the' : 'Type a'} range${isApart ? t` of ${nm(param)}` : ''} to take ${isOne ? 'it' : 'one of them'}.`,
+    ];
+  }
+  const [first] = others;
+  if (!first?.breaks) return [];
+  const b = first.breaks;
+  const why =
+    b.kind === 'region'
+      ? t`${b.device === OWN_DEVICE ? partName(b.device) : nm(b.device)} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`
+      : t`${nm(b.param)} is ${quantityText(b.value, b.unit)} there, and its range ${b.end === 'min' ? 'starts' : 'ends'} at ${quantityText(b.limit, b.unit)}`;
+  return [t`${quantityText(first.value, unit)} ${verb}s ${what} too, but ${why}.`];
+}
+
 /** That a choice is found outside the values that the designer accepts for it, with the end of its range
  *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
  *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
@@ -979,6 +1028,13 @@ function distance(law: Law, { lhs, rhs }: SearchEnd): number {
 const closestEnd = (law: Law, { ends }: NoSolutionRead): 0 | 1 =>
   distance(law, ends[1]) < distance(law, ends[0]) ? 1 : 0;
 
+/** The point nearest to the law, of all that a search read: its two ends, and those between them. */
+const closestPoint = (law: Law, d: NoSolutionRead): SearchEnd =>
+  (d.between ?? []).reduce(
+    (best, p) => (distance(law, p) < distance(law, best) ? p : best),
+    d.ends[closestEnd(law, d)],
+  );
+
 /** The balance of currents at the end of a table that a larger table can still bring to one. */
 const NEAR_BALANCE = Math.log(1.5);
 
@@ -1001,7 +1057,11 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
 function fileFix(d: SearchData & NoSolutionRead, law: Law): Line | undefined {
   if (d.ended.kind === 'flat' || d.ended.kind === 'hold-flat') return undefined;
   if (d.direction?.shown) return hintOf(d.direction.source);
-  if (d.stage === 'sheet') return t`Widen the range of ${unknownName(d)}.`;
+  // A value inside the range that comes closest says that a wider one is no help.
+  if (d.stage === 'sheet')
+    return d.ends.includes(closestPoint(law, d))
+      ? t`Widen the range of ${unknownName(d)}.`
+      : undefined;
   const out = d.ends[closestEnd(law, d)].steppedOutside;
   if (out && tableCanHelp(d, law))
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
@@ -1043,7 +1103,9 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
     ...(d.stage === 'physical' && a && (a[0] !== span[0] || a[1] !== span[1])
       ? [t`No solution lies ${spanText(a[0], a[1], d.unit)}, the range in the sheet.`]
       : []),
-    t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
+    d.between
+      ? t`The tool read ${String(d.between.length + 2)} values ${spanText(span[0], span[1], d.unit)}, ${what}.`
+      : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
     ...d.ends.flatMap((e, k): Line[] => {
       if (!farStep(d, k as 0 | 1)) return [];
       const at = apartText(e.x, span[k], d.unit);
@@ -1068,8 +1130,8 @@ function notFoundText(
   const d = c.data;
   const U = unknownName(d);
   const { verb, what } = taskOf(law, d);
-  const { x, lhs, rhs } = d.ends[closestEnd(law, d)];
-  const [at, off] = [quantityText(x, d.unit), offText(law, lhs, rhs)];
+  const at = ({ x }: SearchEnd): Line => t`${U} = ${quantityText(x, d.unit)}`;
+  const off = ({ lhs, rhs }: SearchEnd): Line => offText(law, lhs, rhs);
   // Only a proof covers every value.
   const lines = [
     c.kind === 'no-solution'
@@ -1077,8 +1139,17 @@ function notFoundText(
       : t`The tool found no ${U} that ${verb}s ${what}.`,
   ];
   if (d.ended.kind === 'flat')
-    return [...lines, t`${U} does not change it.`, t`At ${U} = ${at}, ${off}.`];
-  lines.push(t`It is closest at ${U} = ${at}, where ${off}.`, ...fileRangeLines(d));
+    return [...lines, t`${U} does not change it.`, t`At ${at(d.ends[0])}, ${off(d.ends[0])}.`];
+  // The two ends of a typed range say nothing about the values between them. The closer one comes first,
+  // because the reason of a search around this one quotes only one of them.
+  if (d.stage === 'sheet' && !d.between) {
+    const k = closestEnd(law, d);
+    lines.push(...[d.ends[k], d.ends[1 - k]].map((e) => t`At ${at(e)}, ${off(e)}.`));
+  } else {
+    const p = closestPoint(law, d);
+    lines.push(t`It is closest at ${at(p)}, where ${off(p)}.`);
+  }
+  lines.push(...fileRangeLines(d));
   if (d.ended.kind === 'step')
     lines.push(
       t`The difference changes its sign at ${U} = ${quantityText(d.ended.at.x, d.unit)} without reaching zero.`,
@@ -1091,7 +1162,8 @@ function notFoundText(
     ['free-node', 'table-error'].includes(d.direction.reason.kind)
   )
     lines.push(...proofReasonLines(d, d.direction.reason));
-  if (c.kind === 'none-in-range') lines.push(advice(fileFix(d, law) ?? t``));
+  const fix = c.kind === 'none-in-range' ? fileFix(d, law) : undefined;
+  if (fix) lines.push(advice(fix));
   return [...lines, ...setLines(d), ...givenLines(d), ...nestedLines(d)];
 }
 
@@ -3696,7 +3768,9 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'not-found':
       return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
-      return d.names.length ? t`Give ${names} a finite min < max.` : undefined;
+      return d.names.length
+        ? t`Give ${names} a range, with its minimum below its maximum.`
+        : undefined;
     case 'decision-twice':
       return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
     case 'assumed-level':

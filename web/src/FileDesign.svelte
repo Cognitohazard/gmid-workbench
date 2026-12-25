@@ -109,7 +109,8 @@
     };
     /** What stands under the field of a value that the search finds, by the name of the value. */
     searched?: Snippet<[string]>;
-    /** Which length is worth a simulation beside the one that was found, by the name of the value. */
+    /** What the designer has to know of a value that was found, by its name: a length that is worth a
+     *  simulation beside it, or another value that would do too. */
     hintOf?: (param: string) => string | undefined;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
      *  then, with no mark of pass or fail. */
@@ -606,9 +607,9 @@
       {@render field(range.max, { hasUnit: false })}
       <span class="unit">{unit}</span>
     </div>{/if}
-  {@const lengthHint = param === undefined ? undefined : hintOf?.(param)}
-  {#if lengthHint}<p class="below hint" class:underfield={isUnderField} data-length-hint>
-      {lengthHint}
+  {@const hint = param === undefined ? undefined : hintOf?.(param)}
+  {#if hint}<p class="below hint" class:underfield={isUnderField} data-found-hint>
+      {hint}
     </p>{/if}
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}

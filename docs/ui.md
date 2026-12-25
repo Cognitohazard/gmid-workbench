@@ -650,6 +650,20 @@ A field has one of three states, and one function decides it for every group (`s
   the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
   says so.
 
+A grey line under the row of a found value says that another value meets the same target, because the
+tool takes only one of them:
+
+- It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
+  it.`
+- It has no button. The two fields of the range stand in the same row, and the designer says there which
+  value is meant.
+- Only a value that would do in full stands there with this advice. If the one other value takes a transistor
+  out of its region, or another found value out of its range, the line gives that reason and no advice:
+  `33.6 µA meets P1 too, but M1 is not in saturation there.`
+- It never says that there is no further value, because the tool reads only some points of the range.
+- For a value in a block, the line stands in the notes of the sheet and names the value:
+  `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
+
 One length can be left to the requirements. [The search](#a-length-found-from-the-requirements) finds the
 shortest length at which they pass, or the longest where the sheet has the goal `{ "max": "L_in" }`. It
 starts by itself, as for a sheet without a circuit, and these rules hold:

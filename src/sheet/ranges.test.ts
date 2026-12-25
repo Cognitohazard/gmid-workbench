@@ -232,7 +232,7 @@ describe('a node voltage with a typed range', () => {
     expect(none.verdict?.verdict).toBe('undetermined');
   });
 
-  it('wholly outside its wiring is refused, and only that value is left out', () => {
+  it('wholly outside its wiring is refused, and the node that it holds has no voltage either', () => {
     const r = runSheet(biased(2, 2.5, out), swept);
     expect(r.verdict).toMatchObject({
       verdict: 'undetermined',
@@ -248,9 +248,8 @@ describe('a node voltage with a typed range', () => {
         },
       ],
     });
-    expect(r.values).not.toHaveProperty('V_b');
+    for (const name of ['V_b', 'V(in)']) expect(r.values).not.toHaveProperty([name]);
     expect(errors(r)).toHaveLength(1);
-    expect(r.values['V(in)']).toBeCloseTo(found, 6);
   });
 
   it('keeps its value where the table ends inside the range of its wiring', () => {
@@ -292,7 +291,7 @@ describe('a node voltage with a typed range', () => {
       );
     };
 
-    it('is searched in the typed range alone', () => {
+    it('is searched in the typed range first, and a value beyond it is named as on the top sheet', () => {
       const r = inBlock(0.8, 1.2, out);
       expect(r.verdict?.verdict).toBe('feasible');
       expect(r.values.f__V_b).toBeCloseTo(found, 6);
@@ -300,20 +299,21 @@ describe('a node voltage with a typed range', () => {
       expect(search(beyond)).toMatchObject({
         path: ['f'],
         status: 'failed',
-        cause: { kind: 'none-in-range', data: { range: { from: 'author', range: [0.3, 0.5] } } },
+        cause: {
+          kind: 'outside-range',
+          data: { value: beyond.values.f__V_b, end: 'max', limit: 0.5 },
+        },
       });
+      expect(beyond.values.f__V_b).toBeCloseTo(found, 6);
       expect(beyond.verdict?.verdict).toBe('undetermined');
     });
 
-    it('is refused where it lands beyond the nodes around it', () => {
+    it('is not found where only a value beyond the nodes around it is left', () => {
       const r = inBlock(0, 2.5, { 'V_b*V_b': 4 });
       expect(search(r)).toMatchObject({
         path: ['f'],
         status: 'failed',
-        cause: {
-          kind: 'not-determined',
-          data: { why: 'beyond-wires', beyond: { wires: [0, 1.8] } },
-        },
+        cause: { kind: 'no-crossing', data: { searched: [0, 1.8] } },
       });
       expect(r.verdict?.verdict).toBe('undetermined');
     });

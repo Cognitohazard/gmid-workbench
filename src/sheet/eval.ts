@@ -16,12 +16,13 @@ import {
 import { isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
-import { scalarScope, namesOf } from '../expr';
+import { scalarScope, namesOf, nodeVoltageName } from '../expr';
 import { andList, fewNames } from '../units';
 import {
   MAX_BLOCK_DEPTH,
   outsideIn,
   PATH_SEP,
+  PROVIDE_SEP,
   imposedIn,
   childPath,
   solvedValuesIn,
@@ -925,7 +926,7 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
     outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
     items,
     values: found ? shown : {},
-    ...(unread.length ? { undetermined: [...unread] } : {}),
+    ...(unread.length ? { undetermined: voltagesOf(circuit.graph, unread) } : {}),
     ...(unmet.length ? { unmet } : {}),
     order,
     ...(changed.length ? { changed } : {}),
@@ -935,6 +936,18 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
     : {};
   if (Object.keys(units).length) report.units = units;
   return { circuit, reads, report, solution, values: found ? values : {} };
+}
+
+/** The values `ids`, each after the voltage of the node that it alone sets, such as a typed output voltage. */
+function voltagesOf({ relations }: CircuitGraph, ids: readonly string[]): string[] {
+  const nodesAt = (id: string): string[] =>
+    relations.flatMap(({ determines: node, reads }) => {
+      if (!node?.startsWith('n:') || reads.length !== 2 || !reads.includes(`p:${id}`)) return [];
+      const path = node.slice('n:'.length).split(PROVIDE_SEP);
+      const name = nodeVoltageName(path.pop() as string);
+      return [[...path, name].join(PATH_SEP)];
+    });
+  return [...new Set(ids.flatMap((id) => [...nodesAt(id), id]))];
 }
 
 /** What the voltages that nothing in a circuit reads (`unread`) leave over, where the values of `pass` do not

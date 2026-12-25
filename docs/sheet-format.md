@@ -2317,8 +2317,9 @@ number."
 A sign change shows that an odd number of roots lie between two points, and never shows how many. The
 search returns one of them, and no result says that it is the only one. With an even number of roots
 in the range, the relation has the same sign at both ends of what evaluates. The search then finds a
-root only if a halving lands between two of them. The root that it returns depends only on the range
-and the relation. To choose between several roots, type a range that holds only the one you want.
+root only if a halving lands between two of them, or if it reads
+[points inside a typed range](#points-inside-a-typed-range). The root that it returns depends only on
+the range and the relation. To choose between several roots, type a range that holds only the one you want.
 
 A point inside the bracket can also give no number. For example, it moves a solved parameter of a
 block, and the search for that parameter finds nothing in a band of values. A sign change across the
@@ -2329,6 +2330,33 @@ stretch that evaluates. The search then looks between them once more. If a later
 the same stretch and neither half changes sign again, the crossing is out of reach. The result is
 then that the solve did not settle, never that no solution exists. It names the stretch where the
 points that the search tried give no number.
+
+#### Points inside a typed range
+
+The circuit limits a node voltage, and the currents there move one way. A current, a ratio or a resistance
+has no such reason behind its range, so its relation can cross zero twice inside it. For example, the power
+in a transistor with a load resistor rises with the current and then falls. So two currents can give one power.
+
+Where the two ends of a typed range show no root, or the search closes on a jump, the search reads the
+relation at 15 more points. They divide the range into 16 parts, in equal ratios where the range is above
+zero and in equal steps otherwise. The search then closes on a root in each part where the relation changes
+sign, from the low end up. It passes over a point that gives no number. A length without a typed range is
+searched in the same way over the lengths of its table.
+
+The answer is the lowest root at which two things hold. Each transistor is in the region that its line
+states, and each other solved value that follows is in its own typed range. If there is no such root, the
+answer is the lowest one. A `sheet-other-value` note with the severity info names the others, for
+example "27.2 µA meets P1 too. Narrow the range to take it."
+
+Where no part has a sign change, the result is undetermined. The points show nothing about the values between
+them, and a relation can touch zero there without crossing it. The message says how many values were read
+and which of them is closest.
+
+These searches read only the two ends of a typed range, because each point would take a whole search:
+
+- a search that runs at each trial value of another one, and a search that has another one inside it
+- a member of a set that is settled by sweeps
+- every search of a corner check
 
 ### Holding a width, solving the length
 
@@ -2573,13 +2601,15 @@ below another placed above it. Degenerate cases: a node whose only neighbours ar
 between them at every point (the current-mirror OTA's `V_nmir` in a corner check, between ground and
 the supply); a
 node between two solved nodes is searched between the outer ends of where they can land; a node
-under an ideal bias is solved only in a corner check. A solved parameter of a block that states `min` and
-`max` is searched only between them. Where its root puts the node beyond the nodes around it, the root is
-refused, as at the top.
+under an ideal bias is solved only in a corner check. A source can hold a node above or below every
+other one. So where nothing joins such a node to a node on one side, only its typed range counts, and
+without one the message is "V_s has no range to search." A solved parameter of a block is searched in the same
+range as one of the top sheet.
 
 **The author's range is searched first.** `min` and `max` pick which root is meant where there are
 several; they do not bound the answer — the region and saturation checks say what the design
-requires. Wherever they hold a root inside the wiring's range, the answer is the one they alone
+requires. A source can hold a node at a voltage to find. The two are then one voltage, and the typed range of the
+one is searched for both. Wherever they hold a root inside the wiring's range, the answer is the one they alone
 give, to the last digit, so the netlist changes no number there:
 
 | the author's `min`/`max` | searched | `from` |
@@ -2641,7 +2671,7 @@ error that names the parameter:
 | outcome | when | the message |
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
-| no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
+| no solution found in its range | `lhs − rhs` does not change sign across the searched range or between two of the points read inside a typed one, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
 | did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after 20 sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share, V_casc and V_casco read each other, and the engine could not settle them. The engine searched them in turn 20 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and

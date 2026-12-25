@@ -107,7 +107,7 @@ describe('the reason for a value that is not found', () => {
       expect.stringMatching(
         /^It is closest at I_tail = 20 µA, where M1\.id\*1\.5 is 15 µA\.$/,
       ) as string,
-      'It searched from 1 µA to 20 µA, the range of I_tail in the sheet.',
+      'The tool read 17 values from 1 µA to 20 µA, the range of I_tail in the sheet.',
       'Widen the range of I_tail.',
     ]);
   });
@@ -188,7 +188,7 @@ describe('the reason for a value that is not found', () => {
     expect(reasonOf(above({ 'V(o)': 0.9 }))).toEqual([
       'The tool found no I_d that meets KCL at node out.',
       expect.stringMatching(/ times as much current leaves node out as enters it\.$/) as string,
-      'It searched from 0.1 µA to 1 µA, the range of I_d in the sheet.',
+      'The tool read 17 values from 0.1 µA to 1 µA, the range of I_d in the sheet.',
       'Widen the range of I_d.',
     ]);
     const [line, closest] = reasonOf(above({ 'a.M1.id*1.5': 2e-5 }));

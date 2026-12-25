@@ -2377,8 +2377,30 @@ export interface SolveRange {
   /** Where the param landed, where that is outside the author's range: a root the wiring's range
    *  holds and the author's does not. */
   outside?: number;
+  /** The other values in the author's range at which its relation holds, the lowest first. They are known
+   *  only where the two ends of the range did not bracket a solution, so that the search read values
+   *  between them. There can be more, because it reads only some. */
+  others?: OtherValue[];
   /** The same, as one sentence — the `sheet-range` note the result carries for a wire's level. */
   note: string;
+}
+
+/** Another value of a solved param at which its relation holds (SolveRange.others). */
+export interface OtherValue {
+  value: number;
+  /** What does not hold there: a transistor is outside the region that it must be in, or a value that
+   *  follows from this one misses the range that its author typed. The device and the param go by their
+   *  paths in the circuit. */
+  breaks?:
+    | { kind: 'region'; device: string; region: Region }
+    | {
+        kind: 'range';
+        param: string;
+        value: number;
+        unit?: string;
+        end: 'min' | 'max';
+        limit: number;
+      };
 }
 
 /**

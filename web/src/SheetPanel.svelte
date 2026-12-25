@@ -645,12 +645,21 @@
   // a default the result rests on, said where it is taken. Their own quiet line, in the core's
   // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
   // follow them (boundGroups), one line per device.
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes']);
-  const rangeNotes = $derived(
-    allWarn
-      .filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule))
-      .map((w) => namingRangeEnds(w.message, endNames)),
+  // So is another value that meets the same target as the one that was found, which stands under the row of
+  // the choice where the sheet has such a row.
+  const OTHER_VALUE = 'sheet-other-value';
+  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes', OTHER_VALUE]);
+  const infoNotes = $derived(
+    allWarn.filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule)),
   );
+  const noteText = (w: QAWarning): string => namingRangeEnds(w.message, endNames);
+  const isInRow = (w: QAWarning): boolean =>
+    w.rule === OTHER_VALUE && !!host.counted && cfg.params.some((p) => p.name === w.location);
+  /** The line about other values, by the name of the choice. */
+  const otherValues = $derived(
+    new Map(infoNotes.filter(isInRow).map((w) => [w.location, noteText(w)])),
+  );
+  const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
 
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
@@ -1537,12 +1546,12 @@
       : lengths.order.flatMap((n) => lengths.of(n) ?? []).find((l) => l.none !== undefined),
   );
   const unfoundText = $derived(unfound && lineText(noLengthClause(unfound, findWords)));
-  /** Which length is worth a simulation beside one that was found. Where none was found, the line of the
-   *  verdict says it. */
-  const lengthHint = (name: string): string | undefined => {
+  /** What stands under the row of a value that was found: which length is worth a simulation beside it, or
+   *  that other values meet the same target. Where no length was found, the line of the verdict says it. */
+  const hintOf = (name: string): string | undefined => {
     const found = lengths.state === 'found' ? lengths.of(name) : undefined;
     const line = found?.value === undefined ? undefined : hintLine(found);
-    return line && lineText(line);
+    return line ? lineText(line) : otherValues.get(name);
   };
   /** The lengths given to the search, in the order they are found. */
   const givenLengths = $derived(
@@ -3428,7 +3437,8 @@
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...[...warnLines, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
-      ...rangeNotes.map((n) => `# note: ${n}`),
+      // The text has no row beside a note, so the note names its value.
+      ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
       ...(unitsNote ? [`# note: ${unitsNote}`] : []),
       ...(widthsNote ? [`# note: ${widthsNote}`] : []),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
@@ -5952,7 +5962,7 @@
           after={openItems ? undefined : belowEquations}
           tools={onKept && keepAndCompare}
           searched={searchedNote}
-          hintOf={lengthHint}
+          {hintOf}
           isWaiting={waiting}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
