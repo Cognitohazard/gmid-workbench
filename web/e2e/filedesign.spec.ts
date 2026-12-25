@@ -174,8 +174,8 @@ test('the name of an empty field opens the list of what else can set it', async 
   await expect(line).not.toContainText('left to set');
 });
 
-test('a value to find names what sets it, or asks where to look', async ({ page }) => {
-  const { line, field, row, type } = await openOta(page);
+test('a value to find names what sets it', async ({ page }) => {
+  const { field, row, type } = await openOta(page);
   await field('V(vinn)').click();
   await page.keyboard.press('Enter');
   await page.keyboard.type('0.9');
@@ -188,17 +188,10 @@ test('a value to find names what sets it, or asks where to look', async ({ page 
   // It can have no range that it must work over.
   await expect(row('imposed.vinn').getByRole('button', { name: '+ range' })).toHaveCount(0);
 
-  // A current needs a range to look in.
+  // A current that follows from the others needs no range to look in.
   await pickQuantity(row('transistors.0').locator('.qpick'), 'id');
   await type('ID of M1', 'find');
-  await expect(row('transistors.0').locator('[data-range]')).toContainText('between');
-  await line.getByRole('button', { name: 'range of ID of M1' }).click();
-  await expect(field('Lowest ID of M1')).toBeFocused();
-  await type('Lowest ID of M1', '1u');
-  await type('Highest ID of M1', '100u');
-  await expect(line).not.toContainText('range of');
-  // A number takes the place of the word, and its range goes.
-  await type('ID of M1', '10u');
+  await expect(row('transistors.0').locator('[data-note]')).toHaveText('V(out) sets it');
   await expect(row('transistors.0').locator('[data-range]')).toHaveCount(0);
 });
 
@@ -225,6 +218,20 @@ const LOADED = {
   equations: [{ name: 'P1', expr: 'V(out)*M1.id', unit: 'W' }],
   required: { P1: 5e-6 },
 };
+
+test('a current that the tool has to search for needs a range to look in', async ({ page }) => {
+  const [{ range: _, ...current }] = LOADED.params;
+  const { line, field, row, type } = await openOta(page, { ...LOADED, params: [current] });
+  await expect(row('transistors.0').locator('[data-range]')).toContainText('between');
+  await line.getByRole('button', { name: 'range of ID of M1' }).click();
+  await expect(field('Lowest ID of M1')).toBeFocused();
+  await type('Lowest ID of M1', '2u');
+  await type('Highest ID of M1', '23u');
+  await expect(line).toContainText('Feasible');
+  // A number takes the place of the word, and its range goes.
+  await type('ID of M1', '10u');
+  await expect(row('transistors.0').locator('[data-range]')).toHaveCount(0);
+});
 
 test('another value that meets the same target stands under the row, until the range leaves it out', async ({
   page,
