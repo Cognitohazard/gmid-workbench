@@ -3,16 +3,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
-import { makeGrid } from '../grid';
+import { bytesKept, keepAtMost, makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
-import {
-  currentLimits,
-  dropLengths,
-  type LimitsBy,
-  type Range,
-  type SizedTransistor,
-} from './currentspan';
+import { currentLimits, type LimitsBy, type Range, type SizedTransistor } from './currentspan';
 import { columnOf } from '../read';
 import { numbersFrom } from './file/file.fixtures';
 import { shifted, shiftsAnywhere } from './tableshift';
@@ -192,7 +186,7 @@ describe('the limits of a current', () => {
     expect(all.low / last.low).toBeCloseTo(1, 9);
   });
 
-  it('stay the same when the numbers of a length leave the memory, the one used longest ago first', () => {
+  it('stay the same when the numbers of a length leave the memory', () => {
     const out = { low: 0, high: 0 };
     const at = (length: number, points: number): (() => number[]) => {
       const limits = currentLimits({
@@ -209,17 +203,17 @@ describe('the limits of a current', () => {
           return [out.low, out.high];
         }).flat();
     };
-    dropLengths(0);
     const [first, second] = [at(3e-7, 20), at(6e-7, 5)];
     const values = [first(), second()];
-    const both = dropLengths(Infinity);
-    const one = dropLengths(both - 1);
-    expect(one).toBeGreaterThan(0);
-    // The first one is gone, so the second one alone is left.
-    second();
-    expect(dropLengths(Infinity)).toBe(one);
-    expect(dropLengths(0)).toBe(0);
-    expect([first(), second()]).toEqual(values);
+    const kept = bytesKept();
+    try {
+      keepAtMost(0);
+      expect(kept).toBeGreaterThan(0);
+      expect(bytesKept()).toBe(0);
+      expect([first(), second()]).toEqual(values);
+    } finally {
+      keepAtMost(2 ** 29);
+    }
   });
 
   it('are open past an end of the table that gives no limit', () => {

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { contentText, headerOf, tableContentHash, textHash } from './content';
 import { valuesOf } from './corners';
 import { generateDemoDevice } from './demo';
+import { bytesOfBlock, numbersOf, sourceOf } from './grid';
 import { importMostab } from './import';
 import { plottableQuantities } from './series';
 import { tableFallbacks } from './derive';
+import type { AnyTable, DeviceTable } from './types';
 
 describe('textHash', () => {
   // The published test vectors of the 64-bit FNV-1a hash.
@@ -25,9 +27,9 @@ describe('contentText', () => {
   });
 });
 
-describe('tableContentHash', () => {
-  // A saved design finds its table by this hash, so a table gives the same one in every build,
-  // whichever form its columns are stored in (grid/column.ts).
+describe('the hashes of a table', () => {
+  // A saved design finds its table by them, so a table gives the same ones in every build, whichever form its
+  // columns are stored in (grid/column.ts).
   const rows = [
     '0,1.23456e-12,2.5e-11,4.1e-72',
     '0.2,1.51234e-9,3.31e-8,2.2e-31',
@@ -40,16 +42,55 @@ describe('tableContentHash', () => {
   const csv =
     '# device: nch\n# corner: ss\n# temp: 27\n# W: 1e-06\nL,VGS,ID,GM,STH\n' +
     rows.map((r) => `1.8e-07,${r}\n`).join('');
-  it.each([
-    ['six digits', csv, true, '11qvgfl'],
-    ['eight digits', csv.replace('8.7e-05', '8.7000001e-05'), false, '1cptknl'],
-  ])('of a file with %s stays as it is', (_, text, isDrawn, hash) => {
+  const tableOf = (text: string): DeviceTable => {
     const r = importMostab(text);
     if (!r.ok) throw new Error('the table does not import');
-    const [table] = r.dataset.tables;
-    expect(table.grid.quantities.get('id') instanceof Float64Array).toBe(!isDrawn);
-    expect(table.grid.quantities.get('sth')).toBeInstanceOf(Float64Array);
+    return r.dataset.tables[0];
+  };
+
+  it.each([
+    ['six digits', csv, true, '22f9289350b9e558', '11qvgfl'],
+    ['eight digits', csv.replace('8.7e-05', '8.7000001e-05'), false, '76f1e9e27e249c30', '1cptknl'],
+  ])('of a file with %s stay as they are', (_, text, isDrawn, hash, former) => {
+    const table = tableOf(text);
+    const { block, facts } = sourceOf(table.grid)!;
+    // The first number of a part says whether its values are stored in full (grid/block.ts).
+    const [form] = new Uint32Array(bytesOfBlock(block).buffer, 0, 1);
+    expect(form !== 3).toBe(isDrawn);
     expect(tableContentHash(table)).toBe(hash);
+    expect(facts.formerHash).toBe(former);
+  });
+
+  it('differ where a column is negated, two values are doubled, or two are swapped', () => {
+    const table = tableOf(csv);
+    const changed = (change: (id: Float64Array) => void): DeviceTable => {
+      const id = numbersOf(table.grid.quantities.get('id')!).slice();
+      change(id);
+      return {
+        ...table,
+        grid: { ...table.grid, quantities: new Map([...table.grid.quantities, ['id', id]]) },
+      };
+    };
+    const hashes = [
+      changed(() => {}),
+      changed((id) => id.forEach((v, i) => (id[i] = -v))),
+      changed((id) => [2, 3].forEach((i) => (id[i] *= 2))),
+      changed((id) => ([id[2], id[3]] = [id[3], id[2]])),
+    ].map(tableContentHash);
+    expect(hashes[0]).toBe(tableContentHash(table));
+    expect(new Set(hashes).size).toBe(hashes.length);
+  });
+
+  it('change with the corner, and read no value for it', () => {
+    const table = tableOf(csv);
+    const header = headerOf(table);
+    const at = (t: AnyTable): string =>
+      tableContentHash({
+        ...t,
+        id: { device: 'nch', condition: { corner: 'ff', temp: 27 } },
+      } as AnyTable);
+    expect(at(header)).toBe(at(table));
+    expect(at(header)).not.toBe(tableContentHash(header));
   });
 });
 

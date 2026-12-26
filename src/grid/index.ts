@@ -1,10 +1,20 @@
 // Dense N-D grid on typed arrays. Row-major: first axis slowest, last fastest.
 // Pure and deterministic. Zero DOM imports.
 
-import type { Axis, Grid } from '../types';
-import { lengthOf, numbersOf, storedColumn, type Column } from './column';
+import type { Axis, Grid, GridFacts } from '../types';
+import { blockOf, columnsOf, type Block } from './block';
+import { lengthOf, type Column } from './column';
 
 export * from './column';
+export {
+  blockInMemory,
+  blockOf,
+  bytesOfBlock,
+  isBlockList,
+  type Block,
+  type BlockList,
+} from './block';
+export { bytesKept, Held, keepAtMost } from './held';
 
 /** Row-major flat index into a column over `shape`. */
 export function flatIndex(shape: readonly number[], idx: readonly number[]): number {
@@ -83,19 +93,31 @@ export function makeGrid(axes: Axis[], quantities: ReadonlyMap<string, Column>):
   return Object.freeze({ axes: frozenAxes, shape, quantities: new Map(own) });
 }
 
-/** `grid` with each column in the smallest form that gives back every number of it (storedColumn).
- *  `onColumn` hears the number of columns that are packed. */
-export const packGrid = (grid: Grid, onColumn?: (packed: number) => void): Grid =>
-  makeGrid(
-    [...grid.axes],
-    new Map(
-      [...grid.quantities].map(([key, col], i) => {
-        const stored = storedColumn(numbersOf(col), grid.axes[grid.axes.length - 1].values);
-        onColumn?.(i + 1);
-        return [key, stored];
-      }),
-    ),
-  );
+/** What a grid was made from (gridIn). It stands beside the grid and not in it, so a copy with another column
+ *  doesn't take it along. */
+interface GridSource {
+  /** The block that holds the columns. */
+  readonly block: Block;
+  readonly facts: GridFacts;
+}
+
+const SOURCES = new WeakMap<Grid, GridSource>();
+export const sourceOf = (grid: Grid): GridSource | undefined => SOURCES.get(grid);
+
+/** The grid whose columns are in a block, by the names `names` in their order. */
+export function gridIn(axes: readonly Axis[], names: Iterable<string>, source: GridSource): Grid {
+  const grid = makeGrid([...axes], columnsOf(axes, names, source.block));
+  SOURCES.set(grid, source);
+  return grid;
+}
+
+/** Another grid with the same columns. */
+export function twinOf(grid: Grid): Grid {
+  const twin: Grid = { ...grid };
+  const source = SOURCES.get(grid);
+  if (source) SOURCES.set(twin, source);
+  return twin;
+}
 
 /**
  * One monotone curve oriented for inversion: the finite (x, y) pairs ordered by

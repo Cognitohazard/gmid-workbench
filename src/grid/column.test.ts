@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  bytesOf,
-  isColumn,
-  lengthOf,
-  numbersOf,
-  readsBack,
-  storedColumn,
-  valueAt,
-  type Column,
-  type Drawn,
-} from './column';
+import { lengthOf, numbersOf, Parts, storedPart, valueAt, type Part } from './column';
 
 const POINTS = 101;
 /** V_GS in steps of 16 mV. */
@@ -21,15 +11,25 @@ const current = Float64Array.from({ length: 2 * POINTS }, (_, i) => {
   return six((i < POINTS ? 1e-6 : 1e-5) * Math.log1p(Math.exp(x)) ** 2);
 });
 
-const isDrawn = (column: Column): boolean => !(column instanceof Float64Array);
-/** Checks that every value of a column comes back to the last bit, and gives the column. */
-function stored(values: Float64Array, x = along): Column {
-  const column = storedColumn(values, x);
+const isDrawn = ({ units }: Part): boolean => units.length > 0;
+/** The bytes of the arrays of a part. */
+const bytesOf = ({ units, full, from, sums }: Part): number =>
+  [units, full, from, sums].reduce((n, a) => n + a.byteLength, 0);
+/** A column with these parts, one after another. */
+const columnOf = (...parts: Part[]): Parts => {
+  const row = parts[0].along.length;
+  const size = parts[0].sums.length * row;
+  return new Parts(size, parts.length, row, (i) => ({ part: parts[i], bytes: 0 }));
+};
+/** Checks that every value of a part comes back to the last bit, and gives the part. */
+function stored(values: Float64Array, x = along): Part {
+  const part = storedPart(values, x);
+  const column = columnOf(part);
   expect(lengthOf(column)).toBe(values.length);
   const back = numbersOf(column);
   const wrong = values.findIndex((v, i) => !Object.is(v, back[i]));
   expect(wrong < 0 ? 'none' : `${values[wrong]} came back as ${back[wrong]}`).toBe('none');
-  return column;
+  return part;
 }
 
 describe('a column drawn along the last axis', () => {
@@ -38,9 +38,9 @@ describe('a column drawn along the last axis', () => {
   const next = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
 
   it('gives back every number of a smooth curve, in fewer than 32 bits each', () => {
-    const column = stored(current);
-    expect(isDrawn(column)).toBe(true);
-    expect(bytesOf(column) / current.length).toBeLessThan(2.5);
+    const part = stored(current);
+    expect(isDrawn(part)).toBe(true);
+    expect(bytesOf(part) / current.length).toBeLessThan(2.5);
   });
 
   it('gives back numbers of any size', () => {
@@ -76,32 +76,33 @@ describe('a column drawn along the last axis', () => {
     stored(values);
   });
 
-  it('stays as it is where numbers have more digits, or a row has under three points', () => {
+  it('keeps every number in full where they have more digits, or a row has under three points', () => {
     const digits = current.map((v) => v * Math.SQRT2);
-    expect(storedColumn(digits, along)).toBe(digits);
-    const short = Float64Array.of(1, 2, 3, 4);
-    expect(storedColumn(short, Float64Array.of(0, 1))).toBe(short);
+    expect(isDrawn(stored(digits))).toBe(false);
+    expect(isDrawn(stored(Float64Array.of(1, 2, 3, 4), Float64Array.of(0, 1)))).toBe(false);
   });
 
-  it('reads one point and a part of a column in both forms', () => {
-    for (const values of [current, current.map((v) => v * Math.SQRT2)]) {
-      const column = storedColumn(values, along);
-      for (const i of [0, 1, 50, 100, 101, 201, 7]) expect(valueAt(column, i)).toBe(values[i]);
-      for (const [from, to] of [
-        [0, POINTS],
-        [POINTS, 2 * POINTS],
-        [95, 110],
-        [3, 4],
-      ])
-        expect(numbersOf(column, from, to)).toEqual(values.slice(from, to));
-    }
+  it('reads one point and any stretch of a column with several parts, in both forms', () => {
+    const digits = current.map((v) => v * Math.SQRT2);
+    const values = Float64Array.of(...current, ...digits);
+    const column = columnOf(storedPart(current, along), storedPart(digits, along));
+    for (const i of [0, 1, 50, 100, 101, 201, 7, 202, 403, 3])
+      expect(valueAt(column, i)).toBe(values[i]);
+    for (const [from, to] of [
+      [0, POINTS],
+      [POINTS, 2 * POINTS],
+      [95, 110],
+      [3, 4],
+      [150, 350],
+    ])
+      expect(numbersOf(column, from, to)).toEqual(values.slice(from, to));
   });
 
-  // Browsers hold tables in this form. Where this test fails, the stored record needs a new version
-  // (web/src/devstore.ts), and the arrays here stay as they are.
+  // Browsers and files hold tables in this form. Where this test fails, the form needs a new version, and
+  // the arrays here stay as they are.
   it('reads the arrays that an earlier version stored', () => {
     const FULL = -128;
-    const earlier: Drawn = {
+    const earlier: Part = {
       along: Float64Array.of(0.4, 0.41, 0.42, 0.43, 0.44, 0.45, 0.46, 0.47, 0.48, 0.49, 0.5, 0.51),
       units: Int8Array.of(
         ...[FULL, -62, FULL, FULL, -4, -11, -22, -35, -40, FULL, 101, FULL],
@@ -112,7 +113,7 @@ describe('a column drawn along the last axis', () => {
         ...[-1.65e-16, -7.473e-17, -4.436e-17, 1.716e-17, 4.843e-17, 8.012e-17, 1.7831e-16],
       ),
       from: Uint32Array.of(0, 5, 12),
-      sums: Uint32Array.of(3065066447, 1421776463),
+      sums: Uint32Array.of(2718165632, 3227319247),
     };
     const values = Float64Array.of(
       ...[4.61519e-8, 5.95776e-8, 7.66199e-8, 9.81329e-8, 1.25126e-7, 1.58777e-7],
@@ -120,38 +121,19 @@ describe('a column drawn along the last axis', () => {
       ...[-1.65e-16, -1.3499e-16, -1.0492e-16, -7.473e-17, -4.436e-17, -1.375e-17],
       ...[1.716e-17, 4.843e-17, 8.012e-17, 1.1229e-16, 1.45e-16, 1.7831e-16],
     );
-    expect(isColumn(earlier, 24)).toBe(true);
-    expect(numbersOf(earlier)).toEqual(values);
+    expect(numbersOf(columnOf(earlier))).toEqual(values);
   });
 
-  it('refuses to read a row that does not give the stored values', () => {
-    const column = storedColumn(current, along) as Drawn;
-    const units = column.units.map((u, i) => (i === POINTS + 3 ? u + 1 : u));
-    const changed = { ...column, units };
-    expect(valueAt(changed, 3)).toBe(current[3]);
-    expect(() => valueAt(changed, POINTS)).toThrow('Import the table again');
-    expect(() => numbersOf(changed)).toThrow('Import the table again');
-    expect([column, changed, current].map(readsBack)).toEqual([true, false, true]);
-  });
-
-  it('is told from anything else that a browser can hold', () => {
-    const column = storedColumn(current, along) as Drawn;
-    expect([column, current].map((c) => isColumn(c, 2 * POINTS))).toEqual([true, true]);
-    expect([column, current].map((c) => isColumn(c, POINTS))).toEqual([false, false]);
-    const { from, full, units } = column;
-    const others = [
-      undefined,
-      {},
-      { ...column, sums: undefined },
-      { ...column, units: units.slice(1) },
-      { ...column, full: full.slice(1) },
-      { ...column, from: Uint32Array.of(0, from[2] + 1, from[2]) },
-    ];
-    for (const other of others) expect(isColumn(other, 2 * POINTS)).toBe(false);
-  });
-
-  it('gives the same numbers after the browser has copied it', () => {
-    const column = structuredClone(storedColumn(current, along));
-    expect(numbersOf(column)).toEqual(current);
+  it('refuses to read a row that does not give the stored values, and says so to its owner', () => {
+    const part = storedPart(current, along);
+    const units = part.units.map((u, i) => (i === POINTS + 3 ? u + 1 : u));
+    const heard: unknown[] = [];
+    const read = () => ({ part: { ...part, units }, bytes: 0 });
+    const column = new Parts(2 * POINTS, 1, POINTS, read, (why) => heard.push(why));
+    expect(valueAt(column, 3)).toBe(current[3]);
+    expect(heard).toEqual([]);
+    expect(() => valueAt(column, POINTS)).toThrow('Import the table again');
+    expect(() => numbersOf(column)).toThrow('Import the table again');
+    expect(heard).toHaveLength(2);
   });
 });

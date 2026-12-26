@@ -24,7 +24,7 @@ import {
 } from '../namespace';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
 import { unreadHeader } from '../parse';
-import { columnOf, givesQuantity, storedReads } from '../read';
+import { columnOf, givesQuantity, joinedReads, storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
 import { createEngine, namesOf, parse, nameRefusal, refusal } from '../expr';
 import { quantityUnit, readUnit } from '../expr/units';
@@ -253,7 +253,7 @@ const drawnNotes = (reads: readonly StoredRead[]): FallbackNote[] =>
 export function tableFallbacks(table: AnyTable): FallbackNote[] {
   return [
     ...derivedFallbacks(table.grid, metaScalars(table.meta)),
-    ...drawnNotes(table.facts ? table.facts.storedReads : storedReads(table.grid)),
+    ...drawnNotes(table.facts ? joinedReads(table.facts) : storedReads(table.grid)),
     ...identityNotes(table.meta),
   ];
 }

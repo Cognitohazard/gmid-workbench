@@ -18,8 +18,10 @@ import type {
 } from '../types';
 import { parseMostabCsv, parseMostabStart, type Bytes, type StartResult } from '../parse';
 import { REQUIRED_KEYS } from '../namespace';
-import { packGrid } from '../grid';
+import { blockOf, gridIn } from '../grid';
 import { withGateCapacitance } from '../derive';
+import { formerHash } from '../formerhash';
+import { factsOf } from '../lookup';
 import { canonicalizeTable, validate } from '../qa';
 import { andList } from '../units';
 import type { WithConditionResult } from '../condition';
@@ -115,12 +117,14 @@ export function importMostab(
     ...parsed.dataset.warnings,
     ...tables.flatMap((t) => validateFile(t, hints?.filename)),
   ];
-  // The checks read every value, so the columns are packed after them.
-  const packed = tables.map((t) => ({
-    ...t,
-    grid: packGrid(t.grid, (n) => onPacked?.(n / t.grid.quantities.size)),
-  }));
-  return { ok: true, dataset: { tables: packed, warnings } };
+  // The checks and the facts read every value, so the columns are packed after them.
+  const kept = tables.map((t) => {
+    const { axes, quantities } = t.grid;
+    const facts = { ...factsOf(t), formerHash: formerHash(t) };
+    const block = blockOf(axes, quantities.values(), (n) => onPacked?.(n / quantities.size));
+    return { ...t, grid: gridIn(axes, quantities.keys(), { block, facts }) };
+  });
+  return { ok: true, dataset: { tables: kept, warnings } };
 }
 
 /**

@@ -1,9 +1,10 @@
 // The values of one column of a table, as the app keeps them. Every read gives the number of the file,
 // to the last bit.
 //
-// Most curves along the last axis (V_GS) are smooth, so a cubic spline through a part of the points
-// comes close to all the others. The column stores those points in full. For each other point it stores
-// one byte: how far the spline misses the number, in units of its sixth digit. The import checks that
+// A column has one part for each length of its table, so that a calculation can hold only the lengths that
+// it reads (block.ts). Most curves along the last axis (V_GS) are smooth, so a cubic spline through some of
+// the points comes close to all the others. A part stores those points in full. For each other point it
+// stores one byte: how far the spline misses the number, in units of its sixth digit. The import checks that
 // every number comes back, and a point that does not is stored in full too.
 //
 // The spline is part of the stored data, because the browser keeps a table for longer than one version of
@@ -13,25 +14,27 @@
 //
 // Pure and deterministic. Zero DOM imports.
 
-import { ContentHash } from '../hash';
+import { sumOf } from '../hash';
+import { Held } from './held';
 
-/** A column drawn along the last axis of its grid. It is plain data, which the browser can store and
- *  send. Read it through `valueAt` or `numbersOf`. */
-export interface Drawn {
+/** The values of a column at one length, row after row along the last axis of the grid. */
+export interface Part {
   /** The coordinates of the last axis. */
   readonly along: Float64Array;
-  /** For each point, what to add to the spline in units of the sixth digit, or FULL. */
+  /** For each point, what to add to the spline in units of the sixth digit, or FULL. Empty where every value
+   *  is in `full`. */
   readonly units: Int8Array;
   /** The values stored in full, row after row. In 32 bits, each one is the nearest to a number of at
    *  most six digits. */
   readonly full: Float32Array | Float64Array;
-  /** Where each row starts in `full`, and the end of the last one. */
+  /** Where each row starts in `full`, and the end of the last one. Empty with `units`. */
   readonly from: Uint32Array;
   /** A checksum of the values of each row. */
   readonly sums: Uint32Array;
 }
 
-export type Column = Float64Array | Drawn;
+/** The values of a column: the numbers themselves, or its parts. Read it through `valueAt` or `numbersOf`. */
+export type Column = Float64Array | Parts;
 
 /** In `units`, a point that is stored in full. */
 const FULL = -128;
@@ -183,24 +186,18 @@ function signOf(values: ArrayLike<number>, from: number, to: number): number {
 /** The value of a point from the spline there. */
 const fromSpline = (sign: number, y: number): number => (sign ? sign * Math.exp(y) : y);
 
-const sumOf = (row: Float64Array): number => new ContentHash().column(row).value;
-
-/** Writes the values of row `i` of a column into `out`, which has the length of a row. Throws where they are
- *  not the values that were stored. */
-function readRow(column: Drawn, i: number, out: Float64Array): void {
-  if (!readsRow(column, i, out))
+/** Writes the values of row `i` of a part into `out`, which has the length of a row. Throws where they are not
+ *  the values that were stored. */
+export function readRow(part: Part, i: number, out: Float64Array): void {
+  drawRow(part, i, out);
+  if (sumOf(out) !== part.sums[i])
     throw new Error('The stored values of a table do not read back. Import the table again.');
 }
 
-/** Writes row `i` into `out`, and says whether it holds the values that were stored. */
-function readsRow(column: Drawn, i: number, out: Float64Array): boolean {
-  drawRow(column, i, out);
-  return sumOf(out) === column.sums[i];
-}
-
-function drawRow({ along, units, full, from }: Drawn, i: number, out: Float64Array): void {
+function drawRow({ along, units, full, from }: Part, i: number, out: Float64Array): void {
   const size = along.length;
   const first = i * size;
+  if (!units.length) return out.set(full.subarray(first, first + size));
   const [start, end] = [from[i], from[i + 1]];
   const { at, y, spline } = rowOf(size);
   const isExact = full instanceof Float64Array;
@@ -297,11 +294,9 @@ function unitsFrom(x: number, v: number, isLogarithm: boolean): number | undefin
   return isLogarithm && !(isBack(x * (1 + SLACK)) && isBack(x * (1 - SLACK))) ? undefined : u;
 }
 
-/** `values` in the smaller of the two forms: drawn along the coordinates `along` of the last axis, or as
- *  they are. Numbers with more than six digits stay as they are. */
-export function storedColumn(values: Float64Array, along: Float64Array): Column {
+/** The part with these values, drawn along the coordinates `along` of the last axis where that is smaller. */
+export function storedPart(values: Float64Array, along: Float64Array): Part {
   const size = along.length;
-  if (size < 3) return values;
   const rows = values.length / size;
   const units = new Int8Array(values.length);
   const from = new Uint32Array(rows + 1);
@@ -309,7 +304,7 @@ export function storedColumn(values: Float64Array, along: Float64Array): Column 
   for (let i = 0; i < rows; i++) {
     const own = units.subarray(i * size, (i + 1) * size);
     const row = values.subarray(i * size, (i + 1) * size);
-    storeRow(row, along, own);
+    if (size > 2) storeRow(row, along, own);
     sums[i] = sumOf(row);
     from[i + 1] = own.reduce((n, u) => (u === FULL ? n + 1 : n), from[i]);
   }
@@ -317,111 +312,150 @@ export function storedColumn(values: Float64Array, along: Float64Array): Column 
   for (let i = 0, s = 0; i < units.length; i++) if (units[i] === FULL) exact[s++] = values[i];
   const half = new Float32Array(exact);
   const full = half.every((f, i) => Object.is(sixDigits(f), exact[i])) ? half : exact;
-  const drawn: Drawn = { along, units, full, from, sums };
-  return bytesOf(drawn) < values.byteLength ? drawn : values;
+  const isSmaller = units.length + from.byteLength + full.byteLength < values.byteLength;
+  return size > 2 && isSmaller
+    ? { along, units, full, from, sums }
+    : { along, units: new Int8Array(0), full: values, from: new Uint32Array(0), sums };
+}
+
+/** The sign that all values [from, to) of row `i` of a part have, or 0 where they have none in common or one of
+ *  them is zero or not finite. `row` gives the values of the row, where the stored ones do not tell. */
+function signInRow(
+  { units, full, from: starts }: Part,
+  i: number,
+  from: number,
+  to: number,
+  row: () => Float64Array,
+): number {
+  // The spline runs on logarithms where the points in full have one sign, and gives every other point
+  // that sign.
+  const sign = units.length ? signOf(full, starts[i], starts[i + 1]) : 0;
+  return sign || signOf(row(), from, to);
 }
 
 // --- reading --------------------------------------------------------------------------------------
 
-/** A row that `valueAt` read, from the point `first` of the column on. */
-interface ReadRow {
-  readonly column: Drawn | undefined;
-  readonly first: number;
-  readonly values: Float64Array;
+/** A part that a calculation reads, with the rows that it read. */
+interface OpenPart {
+  readonly part: Part;
+  readonly rows: Map<number, Float64Array>;
+  readonly held: Held;
 }
-/** The rows that it read of each column, because a calculation comes back to the same curves many times. */
-let known = new WeakMap<Drawn, Map<number, ReadRow>>();
-/** The number of values in them, and the most that they can hold: 32 MB. */
-let kept = 0;
-const MOST_KEPT = 2 ** 22;
-/** The row that it read last of all. */
-let last: ReadRow = { column: undefined, first: 0, values: new Float64Array(0) };
+
+/** What takes more memory than the numbers of a row that is kept [bytes]. */
+const ENTRY = 128;
+
+/** A column in parts. It keeps those that a calculation reads for as long as the memory allows (held.ts). */
+export class Parts {
+  readonly #open: (OpenPart | undefined)[] = [];
+  readonly #read: (i: number) => { readonly part: Part; readonly bytes: number };
+  readonly #failed: ((why: unknown) => void) | undefined;
+
+  /** `size` is the number of points of one part, `count` that of the parts, and `row` that of the last axis.
+   *  `read` gives a part, and the memory that it takes. `failed` hears why a part could not be read, because
+   *  a calculation can go on after an error. */
+  constructor(
+    readonly size: number,
+    readonly count: number,
+    readonly row: number,
+    read: (i: number) => { readonly part: Part; readonly bytes: number },
+    failed?: (why: unknown) => void,
+  ) {
+    this.#read = read;
+    this.#failed = failed;
+  }
+
+  #at(i: number): OpenPart {
+    let open = this.#open[i];
+    if (!open) {
+      const { part, bytes } = this.#read(i);
+      const held = new Held(() => (this.#open[i] = undefined));
+      this.#open[i] = open = { part, rows: new Map(), held };
+      held.grow(bytes);
+    }
+    open.held.use();
+    return open;
+  }
+
+  #orFail<T>(read: () => T): T {
+    try {
+      return read();
+    } catch (why) {
+      this.#failed?.(why);
+      throw why;
+    }
+  }
+
+  /** The values of row `i` of the column. They are kept, because a calculation comes back to the same curves
+   *  many times. */
+  rowAt(i: number): Float64Array {
+    return this.#orFail(() => {
+      const inPart = this.size / this.row;
+      const open = this.#at(Math.floor(i / inPart));
+      const own = i % inPart;
+      let values = open.rows.get(own);
+      if (!values) {
+        values = new Float64Array(this.row);
+        readRow(open.part, own, values);
+        open.rows.set(own, values);
+        open.held.grow(values.byteLength + ENTRY);
+      }
+      return values;
+    });
+  }
+
+  /** Writes row `i` of the column into `out`, without keeping it. */
+  readInto(i: number, out: Float64Array): void {
+    this.#orFail(() => {
+      const inPart = this.size / this.row;
+      readRow(this.#at(Math.floor(i / inPart)).part, i % inPart, out);
+    });
+  }
+
+  /** The sign of the values [from, to) of the column, a part of one row (see `signIn`). */
+  signIn(from: number, to: number): number {
+    const i = Math.floor(from / this.row);
+    const inPart = this.size / this.row;
+    const { part } = this.#orFail(() => this.#at(Math.floor(i / inPart)));
+    const first = i * this.row;
+    return signInRow(part, i % inPart, from - first, to - first, () => this.rowAt(i));
+  }
+}
+
+/** The row that `valueAt` read last of all: the values from the point `first` of the column on. */
+let last: { column?: Parts; first: number; values: Float64Array } = {
+  first: 0,
+  values: new Float64Array(0),
+};
 
 /** The value of a column at one point. */
 export function valueAt(column: Column, i: number): number {
   if (column instanceof Float64Array) return column[i];
-  if (last.column !== column || i < last.first || i >= last.first + last.values.length)
-    last = rowAt(column, i);
+  if (last.column !== column || i < last.first || i >= last.first + last.values.length) {
+    const row = Math.floor(i / column.row);
+    last = { column, first: row * column.row, values: column.rowAt(row) };
+  }
   return last.values[i - last.first];
-}
-
-/** The row of a column that holds the point `i`. */
-function rowAt(column: Drawn, i: number): ReadRow {
-  const size = column.along.length;
-  const first = i - (i % size);
-  const had = known.get(column)?.get(first);
-  if (had) return had;
-  const values = new Float64Array(size);
-  readRow(column, first / size, values);
-  kept += size;
-  if (kept > MOST_KEPT) [known, kept] = [new WeakMap(), size];
-  const read = { column, first, values };
-  const rows = known.get(column);
-  if (rows) rows.set(first, read);
-  else known.set(column, new Map([[first, read]]));
-  return read;
 }
 
 /** The sign that all values of a column at the points [from, to) have, a part of one row, or 0 where they
  *  have none in common or one of them is zero or not finite. It reads no more than it needs. */
-export function signIn(column: Column, from: number, to: number): number {
-  if (column instanceof Float64Array) return signOf(column, from, to);
-  const row = Math.floor(from / column.along.length);
-  // The spline runs on logarithms where the points in full have one sign, and gives every other point
-  // that sign.
-  const sign = signOf(column.full, column.from[row], column.from[row + 1]);
-  return sign || signOf(numbersOf(column, from, to), 0, to - from);
-}
+export const signIn = (column: Column, from: number, to: number): number =>
+  column instanceof Float64Array ? signOf(column, from, to) : column.signIn(from, to);
 
 /** The values of a column at the points [from, to). They are not to be changed: they can be the
  *  stored ones. */
 export function numbersOf(column: Column, from = 0, to = lengthOf(column)): Float64Array {
   if (column instanceof Float64Array)
     return from === 0 && to === column.length ? column : column.subarray(from, to);
-  const size = column.along.length;
+  const size = column.row;
   const [first, last] = [Math.floor(from / size), Math.ceil(to / size)];
   const out = new Float64Array((last - first) * size);
   for (let i = first; i < last; i++)
-    readRow(column, i, out.subarray((i - first) * size, (i + 1 - first) * size));
+    column.readInto(i, out.subarray((i - first) * size, (i + 1 - first) * size));
   return out.subarray(from - first * size, to - first * size);
-}
-
-/** The arrays that hold a column, without the coordinates of its axis. */
-export const arraysOf = (
-  column: Column,
-): readonly (Float64Array | Float32Array | Int8Array | Uint32Array)[] =>
-  column instanceof Float64Array ? [column] : [column.units, column.full, column.from, column.sums];
-
-/** The size of a column in bytes. */
-export const bytesOf = (column: Column): number =>
-  arraysOf(column).reduce((n, a) => n + a.byteLength, 0);
-
-/** Whether every value of a column comes back as it was stored. */
-export function readsBack(column: Column): boolean {
-  if (column instanceof Float64Array) return true;
-  const out = new Float64Array(column.along.length);
-  return column.sums.every((_, i) => readsRow(column, i, out));
-}
-
-/** Whether `c`, from outside of this program, has the shape of a column with `points` points. */
-export function isColumn(c: unknown, points: number): c is Column {
-  if (c instanceof Float64Array) return c.length === points;
-  const { along, units, full, from, sums } = (c ?? {}) as Partial<Drawn>;
-  return (
-    along instanceof Float64Array &&
-    units instanceof Int8Array &&
-    (full instanceof Float32Array || full instanceof Float64Array) &&
-    from instanceof Uint32Array &&
-    sums instanceof Uint32Array &&
-    units.length === points &&
-    sums.length * along.length === points &&
-    from.length === sums.length + 1 &&
-    from[0] === 0 &&
-    from[sums.length] === full.length &&
-    sums.every((_, i) => from[i] <= from[i + 1])
-  );
 }
 
 /** The number of points of a column. */
 export const lengthOf = (column: Column): number =>
-  column instanceof Float64Array ? column.length : column.units.length;
+  column instanceof Float64Array ? column.length : column.size * column.count;

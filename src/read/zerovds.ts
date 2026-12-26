@@ -7,7 +7,7 @@
 // slopes of gm keep the ratio to gm that they have at the next stored point.
 
 import { UT } from '../constants';
-import { lengthOf, strides, valueAt } from '../grid';
+import { lengthOf, sourceOf, strides, valueAt } from '../grid';
 import { parabolaThrough, towardsInversion } from './slopes';
 import type { Grid } from '../types';
 
@@ -91,9 +91,14 @@ function fitOf(grid: Grid): GdsAtZero | undefined {
 /** The step from vds = 0 to the next stored vds [V], where a stored grid holds what the curves across it start
  *  from: a gds at vds = 0 that fits the current at each point. Undefined where it does not. */
 export function stepFromZero(grid: Grid): number | undefined {
+  const known = sourceOf(grid)?.facts;
+  if (known) return known.gdsFits.every(Boolean) ? nextToZero(grid) : undefined;
   const fit = gdsAtZero(grid);
   return fit && !fit.misfits.length ? Math.abs(fit.next) : undefined;
 }
+
+/** The size of the stored vds beside vds = 0 [V]. */
+const nextToZero = (grid: Grid): number => Math.abs(besideZero(grid)!.next);
 
 /** What the ratio of a quantity to its unit in PER_BESIDE_ZERO comes to at vds = 0, at the stored point
  *  `at` there. `next` is the same point at the next stored vds, where it comes to no value of its own. */

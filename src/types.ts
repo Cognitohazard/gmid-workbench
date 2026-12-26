@@ -23,6 +23,30 @@ export interface Grid {
   readonly quantities: ReadonlyMap<string, Column>; // canonical key -> flat column
 }
 
+/**
+ * What a calculation has to know of all the values of a grid, one entry for each of its lengths. The import
+ * finds it (factsOf), so that a calculation reads only the lengths that it uses. A grid of which it isn't
+ * known is read whole where one of these answers is needed.
+ */
+export interface GridFacts {
+  /** The quantities that are drawn through their own columns (storedReads). */
+  readonly storedReads: readonly (readonly StoredRead[])[];
+  /** Whether each gds at vds = 0 fits the current at the next vds (stepFromZero). */
+  readonly gdsFits: readonly boolean[];
+  /** Whether each curve still falls as fast as in weak inversion at its weak end (endsInWeakInversion). */
+  readonly endsWeak: readonly boolean[];
+  /** The lowest and the highest gm/ID and V* over every stored voltage (heldByLength). No finite value gives
+   *  [Infinity, -Infinity]. */
+  readonly held: Readonly<Record<'gm_id' | 'vstar', readonly (readonly [number, number])[]>>;
+  /** Whether the first point of the vgs sweep carries more current than the last (strongFirst). */
+  readonly strongFirst: boolean;
+  /** A hash of the axes and of every value (valuesHash). */
+  readonly valuesHash: string;
+  /** What the app gave as the hash of the imported table before it had `valuesHash` (formerHash). A design that
+   *  was saved then names its table by it. */
+  readonly formerHash?: string;
+}
+
 /** Polarity record kept after canonicalizing PMOS sign conventions. */
 export interface Polarity {
   readonly device: 'n' | 'p';
@@ -171,15 +195,7 @@ export interface DeviceTable extends TableIdentity {
 
 /** A table without its values (headerOf). */
 export interface TableHeader extends TableIdentity {
-  readonly facts: ValueFacts;
-}
-
-/** What the values of a table give to the functions that read no value themselves. */
-export interface ValueFacts {
-  /** `tableContentHash` of the table. */
-  readonly contentHash: string;
-  /** `storedReads` of its grid. */
-  readonly storedReads: readonly StoredRead[];
+  readonly facts: GridFacts;
 }
 
 /** A table with or without its values. A function that reads no value takes this type, so the

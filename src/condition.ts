@@ -168,9 +168,8 @@ export function tableTempC(table: Pick<AnyTable, 'meta'>): number {
   return table.meta.temp ?? DEFAULT_TEMP_C;
 }
 
-/** The identity and metadata of a table, or a whole table. A table without its values cannot take
- *  another identity, because its content hash (ValueFacts) is of the one it has. */
-type Renamable = Pick<DeviceTable, 'id' | 'meta' | 'facts'>;
+/** The identity and metadata of a table, or a whole table, with or without its values. */
+type Renamable = Pick<AnyTable, 'id' | 'meta'>;
 
 /** What `withCondition` returns: the table under its new condition, or why the change was
  *  refused. */

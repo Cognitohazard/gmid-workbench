@@ -3,10 +3,9 @@
 //
 // Pure; zero DOM.
 
-import type { AnyTable, DeviceTable, TableHeader } from './types';
+import type { AnyTable, TableHeader } from './types';
 import { conditionOf } from './condition';
-import { ContentHash } from './hash';
-import { columnOf, storedReads } from './read';
+import { factsOf, valuesHash } from './lookup';
 import { DESCRIPTIVE_KEYS, isObject } from './sheet/types';
 
 /**
@@ -35,6 +34,7 @@ export const withoutWords = (o: object): Record<string, unknown> =>
 /** `v` as text that is the same for the same content, with the keys of every object in one order. */
 export function contentText(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(contentText).join(',')}]`;
+  if (typeof v === 'number') return String(v);
   if (!isObject(v)) return JSON.stringify(v) ?? 'null';
   return `{${Object.keys(v)
     .filter((k) => v[k] !== undefined)
@@ -43,51 +43,26 @@ export function contentText(v: unknown): string {
     .join(',')}}`;
 }
 
-/** A table's identity as its hash reads it. A condition with a text corner and a numeric
- *  temperature spells them exactly as hashes did before conditions were records, so a stored table
- *  keeps its hash; any other dimension is appended, in name order, only when present. A condition
- *  without both spells all its entries, in name order, as JSON. */
-function identityOf(t: AnyTable): string {
-  const device = t.id.device;
-  const byName = Object.entries(conditionOf(t.id)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const { corner, temp } = conditionOf(t.id);
-  if (typeof corner !== 'string' || typeof temp !== 'number')
-    return `${device}|${JSON.stringify(byName)}|`;
-  const rest = byName.filter(([n]) => n !== 'corner' && n !== 'temp');
-  return `${device}|${corner}|${temp}|${rest.length ? `${JSON.stringify(rest)}|` : ''}`;
-}
-
-const MEMO = new WeakMap<DeviceTable, string>();
+const MEMO = new WeakMap<AnyTable, string>();
 
 /**
- * A hash of a table's identity, its metadata, and the full contents of every axis and quantity
- * column: sampling would let two tables that differ only in the interior share one. Two imports of
- * one file give one hash. A table is never modified once imported, so its hash is made once.
+ * A hash of a table's identity, its metadata, and every value (GridFacts.valuesHash): sampling would let two
+ * tables that differ only in the interior share one. Two imports of one file give one hash. A table is never
+ * modified once imported, so its hash is made once.
  */
 export function tableContentHash(t: AnyTable): string {
-  if (t.facts) return t.facts.contentHash;
   const hit = MEMO.get(t);
   if (hit !== undefined) return hit;
   // ALL metadata participates: two tables with identical grids but different scalar
-  // metadata (W, AVT, ABETA, fco, polarity, …) size and budget differently. Property order is stable
-  // for parsed and structured-clone-restored tables, so the JSON text is deterministic here.
+  // metadata (W, AVT, ABETA, fco, polarity, …) size and budget differently.
   // Except the record of which identity fields were filled in: two copies of one file, one that
   // declares the corner `tt` (or the device name) it is read as and one that leaves it to the
   // default, hold the same table. A declared temperature is different: it is metadata of its own
   // (`meta.temp`), so a copy that declares `# temp: 27` has another hash.
-  // The reading of the gate capacitance columns follows from the columns, so a table stored before
-  // that reading existed keeps its hash.
+  // What the gate capacitance columns hold follows from the columns.
   const { filled: _filled, gateCapacitance: _gate, ...meta } = t.meta;
-  const h = new ContentHash().text(`${identityOf(t)}${JSON.stringify(meta)}`);
-  const { axes, quantities } = t.grid;
-  for (const a of axes) h.text(`${a.name}:${a.values.length}`).column(a.values);
-  // Each value as the file gave it, whatever form its column is stored in, and after them the
-  // coordinates of every point: a design that was saved with a hash finds its table by it.
-  for (const k of [...quantities.keys(), ...axes.map((a) => a.name)]) {
-    const values = columnOf(t.grid, k)!;
-    h.text(`${k}:${values.length}`).column(values);
-  }
-  const out = h.toString();
+  const values = t.facts ? t.facts.valuesHash : valuesHash(t.grid);
+  const out = textHash(contentText([t.id.device, conditionOf(t.id), meta, values]));
   MEMO.set(t, out);
   return out;
 }
@@ -99,6 +74,6 @@ export function headerOf(t: AnyTable): TableHeader {
   return {
     ...t,
     grid: { axes, shape, quantities: new Set(quantities.keys()) },
-    facts: { contentHash: tableContentHash(t), storedReads: storedReads(t.grid) },
+    facts: factsOf(t),
   };
 }

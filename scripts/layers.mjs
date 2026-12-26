@@ -16,6 +16,7 @@ export const LAYERS = [
       'src/namespace.ts',
       'src/condition.ts',
       'src/finger.ts',
+      'src/formerhash.ts',
       'src/hash.ts',
       'src/units',
       'src/expr',

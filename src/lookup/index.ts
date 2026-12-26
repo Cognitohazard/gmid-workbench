@@ -44,6 +44,9 @@ import {
   evalColumn,
   pointScope,
 } from '../derive';
+import { heldByLength, strongFirst, type Inversion } from './facts';
+
+export { endsInWeakInversion, factsOf, strongFirst, valuesHash, type Inversion } from './facts';
 
 // The Map is authoritative (shared with derive); a module-level key array keeps the per-lookup
 // default-keys walk allocation-free.
@@ -464,33 +467,6 @@ export function gmIdRange(table: DeviceTable, L: number): readonly [number, numb
   return [xmin, xmax];
 }
 
-/** The derived quantities that a transistor can be placed by and whose range follows from gm/ID. */
-export type Inversion = 'gm_id' | 'vstar';
-
-/** For each table, the lowest and the highest value of a quantity at each of its lengths, over every
- *  stored voltage. */
-const HELD = new WeakMap<DeviceTable, Map<Inversion, readonly (readonly [number, number])[]>>();
-
-function heldByLength(table: DeviceTable, key: Inversion): readonly (readonly [number, number])[] {
-  let byKey = HELD.get(table);
-  if (!byKey) HELD.set(table, (byKey = new Map()));
-  const known = byKey.get(key);
-  if (known) return known;
-  const { axes } = table.grid;
-  const at = axes.findIndex((a) => a.name === 'l');
-  const lengths = axes[at]?.values.length ?? 1;
-  const step = strides(axes.map((a) => a.values.length))[at] ?? 1;
-  const held = Array.from({ length: lengths }, (): [number, number] => [Infinity, -Infinity]);
-  derive(table, key).forEach((x, i) => {
-    if (!Number.isFinite(x)) return;
-    const ends = held[Math.floor(i / step) % lengths];
-    if (x < ends[0]) ends[0] = x;
-    if (x > ends[1]) ends[1] = x;
-  });
-  byKey.set(key, held);
-  return held;
-}
-
 /** The lowest and the highest gm/ID that the table holds, over all its lengths and voltages. */
 export function gmIdHeld(table: DeviceTable): readonly [number, number] | undefined {
   const held = heldByLength(table, 'gm_id');
@@ -526,14 +502,6 @@ export function beyondHeld(
 
 /** A curve over vgs oriented for inversion, and its turns where it is read from strong inversion. */
 export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
-
-/** Whether the first point of a vgs sweep carries more current than the last: the end of the sweep
- *  in strong inversion, on a table of either sign. */
-export function strongFirst(grid: Grid): boolean {
-  const id = grid.quantities.get('id')!;
-  const at = (i: number): number => Math.abs(valueAt(id, i));
-  return at(0) > at(lengthOf(id) - 1);
-}
 
 /** The quantities read from strong inversion, and whether each rises (1) or falls (-1) from there
  *  toward weak inversion. `gm/id` is gm_id as a chart's X can be written. */
