@@ -26,7 +26,8 @@ import { noValueText } from '../items';
 import { isImposed, type Item } from '../states';
 import { verdictOf } from '../verdict';
 import { treeOf } from '../structure';
-import type { SheetResult } from '../types';
+import type { LinedSheet } from '../lines';
+import { structureOrigin, type SheetResult } from '../types';
 import {
   apart,
   converted,
@@ -78,6 +79,97 @@ describe('the searches of a circuit', () => {
       expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
     },
   );
+});
+
+describe('a sheet that differs from another one in typed values', () => {
+  const linesOf = (file: FileSheet): LinedSheet => readSheet(file).lines!;
+  /** A sheet with one value and one expression that it states. */
+  const amplifier = (I: Partial<FileChoice>, area = 'M1.W*M1.L'): FileSheet =>
+    ota({
+      params: [{ name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A', ...I } as FileParam],
+      equations: [{ name: 'area', expr: area }],
+    });
+
+  it('is planned together with it', () => {
+    const first = linesOf(amplifier({}));
+    expect(treeOf(linesOf(amplifier({ value: 3e-5 }))).graph).toBe(treeOf(first).graph);
+  });
+
+  it('is planned by itself where anything else differs', () => {
+    const first = linesOf(amplifier({}));
+    const others = [
+      amplifier({ range: { min: 1e-6, max: 1e-4 } }),
+      amplifier({ value: 'find' }),
+      amplifier({}, '2*M1.W*M1.L'),
+      { ...amplifier({}), imposed: { vdd: 1.8, inp: 1, inn: 1, vb: 'find' as const } },
+    ];
+    for (const file of others) expect(structureOrigin(linesOf(file))).not.toBe(first);
+  });
+
+  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
+    'has the results that it has by itself: %s',
+    (path, doc) => {
+      const file = converted(path, doc);
+      const first = linesOf(file);
+      const edited = linesOf({
+        ...file,
+        params: file.params?.map((p) =>
+          typeof p.value === 'number' ? { ...p, value: 1.02 * p.value } : p,
+        ) as FileParam[],
+      });
+      if (file.params?.some((p) => typeof p.value === 'number'))
+        expect(treeOf(edited).graph).toBe(treeOf(first).graph);
+      // A copy that no read has seen has no other sheet to share with.
+      const alone = structuredClone(edited);
+      const [a, b] = [edited, alone].map((x) =>
+        evaluateLines(x, table, undefined, { settings, rangePoint: 'none' }),
+      );
+      expect(a.values).toEqual(b.values);
+      expect(a.checks).toEqual(b.checks);
+      expect(a.verdict).toEqual(b.verdict);
+      expect(sizesOf(a)).toEqual(sizesOf(b));
+    },
+  );
+
+  it('keeps no proof that rests on the values of the other one', () => {
+    const run = (lines: LinedSheet) =>
+      evaluateLines(lines, table, undefined, { settings, rangePoint: 'none' });
+    /** A pair whose gm asks for a tail current of 2*I_ref. The tail current ends at 10 µA. */
+    const pair = (title: string, { I_ref, ratio }: Record<'I_ref' | 'ratio', number>): LinedSheet =>
+      linesOf(
+        ota({
+          title,
+          required: { '2*M1.gm': '60*I_ref' },
+          params: [
+            { name: 'I_ref', owner: 'spec', value: I_ref, unit: 'A' },
+            { name: 'ratio', owner: 'choice', value: ratio, unit: 'S/A' },
+            {
+              ...{ name: 'I_tail', owner: 'choice', value: 'find', unit: 'A' },
+              range: { min: 1e-6, max: 1e-5 },
+            } as FileChoice,
+          ],
+          transistors: ota().transistors!.map((t) =>
+            t.name === 'M3' ? ({ ...t, gm_id: 'ratio' } as FileTransistor) : t,
+          ),
+        }),
+      );
+    // The first one needs 20 µA. In the second one, the gm/ID of the mirror is past its table.
+    const [high, past] = [
+      { I_ref: 1e-5, ratio: 10 },
+      { I_ref: 2e-6, ratio: 60 },
+    ];
+    for (const [title, first, next, verdict] of [
+      ['down', high, past, 'undetermined'],
+      ['up', past, high, 'infeasible'],
+    ] as const) {
+      run(pair(title, first));
+      const edited = pair(title, next);
+      expect(structureOrigin(edited)).not.toBe(edited);
+      const [is, alone] = [edited, structuredClone(edited)].map(run);
+      expect(is.verdict!.verdict).toBe(verdict);
+      expect(is.verdict).toEqual(alone.verdict);
+    }
+  });
 });
 
 describe('a circuit with the choices of its designer and nothing more', () => {
