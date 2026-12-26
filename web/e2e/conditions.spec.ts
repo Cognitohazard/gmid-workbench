@@ -238,6 +238,27 @@ test('import screen: a dimension removed while importing leaves the loaded table
   expect(errors).toEqual([]);
 });
 
+test('import screen: files chosen while it is open replace its rows, and import under their own names', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await choose(page, [{ name: 'first.csv', text: demoWith({ drop: ['device'] }) }]);
+  const screen = page.locator('[data-import-screen="new"]');
+  await expect(row(page, 'first.csv')).toBeVisible();
+  await screen.locator('input[data-cell="corner"]').fill('ff');
+
+  const later = readFileSync('e2e/fixtures/demo-ss-coarse.mostab.csv', 'utf8');
+  await choose(page, [{ name: 'later.csv', text: later }]);
+  await expect(row(page, 'later.csv')).toBeVisible();
+  await expect(row(page, 'first.csv')).toHaveCount(0);
+  await expect(screen.locator('input[data-cell="corner"]')).toHaveValue('ss');
+  await confirmImport(page);
+
+  const [table, ...others] = await storedN(page, 1);
+  expect(others).toEqual([]);
+  expect([table.device, table.condition.corner]).toEqual(['nmos_demo', 'ss']);
+});
+
 test('import screen: cancelling a selection still says what it could not import', async ({
   page,
 }) => {

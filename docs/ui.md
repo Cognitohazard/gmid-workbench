@@ -2329,7 +2329,8 @@ process corner and the temperature have defaults, and you can change them. A val
 filled in shows in grey until you type over it, so a guess never looks like a declaration. The
 screen has one column for each dimension of the condition. You can add a dimension, for example a
 supply voltage, and you can remove one. The screen opens on new files before they join the bench,
-and it opens again on the tables that the bench holds.
+and it opens again on the tables that the bench holds. If you choose other files while the screen
+is open, it starts again with their tables.
 
 The rows are grouped by the process that their file declares. Each row shows the file, the
 process, the device, the polarity and the value in each dimension. Where a device has tables of
