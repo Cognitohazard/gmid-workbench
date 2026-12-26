@@ -293,7 +293,7 @@ export const entryOf = (
 
 /** Approximate size of a table's stored record in bytes: its axis vectors and quantity
  *  columns, which are all but a few hundred bytes of it. */
-function tableBytes(dt: DeviceTable): number {
+export function tableBytes(dt: DeviceTable): number {
   let n = 0;
   for (const a of dt.grid.axes) n += a.values.byteLength;
   for (const col of dt.grid.quantities.values()) n += bytesOf(col);

@@ -1,16 +1,17 @@
 <script lang="ts">
   // The import screen: one row per table, grouped by the process its file declares, with its
-  // device, its polarity, its value in each of the bench's condition dimensions and its QA. Opened
-  // on a batch of new files before they join the bench, and reopened on the tables already loaded.
+  // device, its polarity and its value in each of the bench's condition dimensions. Opened on a batch
+  // of new files, of which only the start is read, and reopened on the tables already loaded.
   // A value the importer filled in by itself is shown in grey; one the designer types, or one read
-  // from the file's own header when a dimension is added, is declared. Every QA finding on a table
-  // is counted on its row and listed in place. Nothing here is stored or sent anywhere: the bench
+  // from the file's own header when a dimension is added, is declared. Every QA finding on a loaded table
+  // is counted on its row and listed in place. The values of a new file are not read yet, so its row
+  // says nothing about them. Nothing here is stored or sent anywhere: the bench
   // applies the result.
   import {
     dimensionName,
     missingInputNotes,
     type ConditionDimension,
-    type AnyTable,
+    type TableStart,
   } from '@gmid/mostab-core';
   import {
     addDimension,
@@ -25,6 +26,7 @@
     removeDimension,
     rowFingers,
     typed,
+    withDimensions,
     type Identity,
     type ImportRow,
   } from './importscreen';
@@ -46,9 +48,9 @@
     dimensions: readonly ConditionDimension[];
     /** Files in the batch that could not be read, by name, with why. */
     failed?: readonly { name: string; error: string }[];
-    /** The tables on the bench: their devices are offered when a row's device is changed, and
+    /** The tables on the bench, and those whose files are still read: their devices are offered when a row's device is changed, and
      *  a row named as one of them says whether it joins it. */
-    bench?: readonly AnyTable[];
+    bench?: readonly TableStart[];
     /** Whether a new batch is kept in this browser after import or for this session only. */
     stored?: boolean;
     /** Apply the screen, with the identity that each row gives its table. Resolves to why the bench
@@ -97,7 +99,7 @@
   /** The finger widths, a column only where one device has several: two files at one condition then don't
    *  look like doubles, and a wrong width in a header is seen before the import. */
   const fingers = $derived(rowFingers(rows, bench));
-  const cols = $derived(dimNames.length + (fingers ? 6 : 5));
+  const cols = $derived(dimNames.length + 4 + (fingers ? 1 : 0) + (mode === 'stored' ? 1 : 0));
   const subtitle = $derived(
     `${mode === 'new' ? `from ${plural(files, 'file', 'files')}` : plural(rows.length, 'table', 'tables')} · ${plural(groups.length, 'process', 'processes')}`,
   );
@@ -165,6 +167,11 @@
     if (refused.some((e) => e)) rows = rows.map((r, i) => ({ ...r, error: refused[i] }));
   }
 
+  /** Adds the rows of files that were chosen while the screen is open, made with the dimensions `before`. */
+  export function join(more: readonly ImportRow[], before: readonly ConditionDimension[]): void {
+    rows = [...rows, ...withDimensions(more, before, dimensions)];
+  }
+
   function onkey(e: KeyboardEvent): void {
     if (e.key === 'Escape') oncancel();
   }
@@ -228,7 +235,7 @@
               >
             </th>
           {/each}
-          <th>QA</th>
+          {#if mode === 'stored'}<th>QA</th>{/if}
         </tr>
       </thead>
       <tbody>
@@ -241,7 +248,7 @@
           </tr>
           {#each g.rows as i (i)}
             {@const r = rows[i]}
-            {@const sum = qaSummary(r.warnings)}
+            {@const sum = r.warnings && qaSummary(r.warnings)}
             <tr data-row={r.name} class:bad={!!r.error}>
               <td class="file v">{r.name}</td>
               <td class="v" data-process>
@@ -301,27 +308,29 @@
                   </span>
                 </td>
               {/each}
-              <td class="qa-cell" data-qa={sum.status}>
-                {#if sum.status === 'ok'}
-                  <span class="g ok" aria-hidden="true">✓</span> no warnings
-                {:else}
-                  <button
-                    class="btn quiet"
-                    data-qa-toggle={r.name}
-                    aria-expanded={qaOpen.includes(i)}
-                    aria-controls={qaOpen.includes(i) ? `qa-${i}` : undefined}
-                    onclick={() => toggleQA(i)}
-                    ><span class="g {sum.status}" aria-hidden="true">{GLYPH[sum.status]}</span>
-                    {sum.text}</button
-                  >
-                {/if}
-              </td>
+              {#if sum}
+                <td class="qa-cell" data-qa={sum.status}>
+                  {#if sum.status === 'ok'}
+                    <span class="g ok" aria-hidden="true">✓</span> no warnings
+                  {:else}
+                    <button
+                      class="btn quiet"
+                      data-qa-toggle={r.name}
+                      aria-expanded={qaOpen.includes(i)}
+                      aria-controls={qaOpen.includes(i) ? `qa-${i}` : undefined}
+                      onclick={() => toggleQA(i)}
+                      ><span class="g {sum.status}" aria-hidden="true">{GLYPH[sum.status]}</span>
+                      {sum.text}</button
+                    >
+                  {/if}
+                </td>
+              {/if}
             </tr>
             {#if qaOpen.includes(i)}
               <tr class="qalist" id="qa-{i}" data-qa-list={r.name}>
                 <td colspan={cols}>
                   <ul class="pin">
-                    {#each r.warnings as w, k (k)}
+                    {#each r.warnings ?? [] as w, k (k)}
                       {@const [st, glyph] = ITEM[w.severity]}
                       <li data-severity={w.severity}>
                         <span class="g {st}" aria-hidden="true">{glyph}</span>

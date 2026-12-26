@@ -24,7 +24,7 @@
 //
 // An extra point is computed when a read first needs it, and kept while its table is in use.
 
-import type { Axis, Grid, GridHeader, StoredRead } from '../types';
+import type { Axis, Grid, GridColumns, GridHeader, StoredRead } from '../types';
 import { axisColumn, lengthOf, numbersOf, signIn, strides, valueAt, type Column } from '../grid';
 import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
@@ -103,7 +103,7 @@ export function columnOf(grid: Grid, key: string): Float64Array | undefined {
 }
 
 /** Whether a read of `grid` gives `key` (quantitiesOf). */
-export const givesQuantity = (grid: GridHeader, key: string): boolean =>
+export const givesQuantity = (grid: GridColumns, key: string): boolean =>
   grid.quantities.has(key) ||
   grid.axes.some((a) => a.name === key) ||
   (!ORIGINS.has(grid) && isSlopeOf(grid, key));
@@ -870,7 +870,7 @@ interface Origin {
   readonly diode: boolean;
 }
 
-const ORIGINS = new WeakMap<GridHeader, Origin>();
+const ORIGINS = new WeakMap<GridColumns, Origin>();
 const originOf = (grid: Grid): Origin =>
   ORIGINS.get(grid) ?? { stored: grid, at: {}, diode: false };
 

@@ -40,9 +40,8 @@ async function load(page: Page, ...names: string[]): Promise<void> {
   await confirmImport(page);
 }
 
-/** Two drops dispatched in the SAME task, so the second selection provably supersedes the first
- *  while the first is still reading its files. Driving this through the file input could not
- *  say when the second one landed. */
+/** Two drops dispatched in the SAME task, so the second selection comes while the first is still reading
+ *  its files. Driving this through the file input could not say when the second one landed. */
 async function dropTwice(page: Page, first: string[], second: string[]): Promise<void> {
   const read = (names: string[]): [string, string][] =>
     names.map((n) => [n, readFileSync(`${FIX}/${n}`, 'utf8')]);
@@ -62,6 +61,9 @@ async function dropTwice(page: Page, first: string[], second: string[]): Promise
       drop(b);
     },
     [read(first), read(second)],
+  );
+  await expect(page.locator('[data-import-screen="new"] h2')).toHaveText(
+    `Import ${first.length + second.length} tables`,
   );
   await confirmImport(page);
 }
@@ -348,7 +350,7 @@ test('a sheet sized where more than one table of its own device claims the condi
   expect(errors).toEqual([]);
 });
 
-test('staged import: one selection is one transaction — superseded, duplicated, or partly bad', async ({
+test('import: the order of the files is kept, one table is loaded once, and a bad file is named', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -356,18 +358,17 @@ test('staged import: one selection is one transaction — superseded, duplicated
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  // A selection superseded before it committed leaves NOTHING behind — not the first file of
-  // it, not a reordered bench.
+  // The tables of two quick drops join one import screen, in the order of the drops.
   await dropTwice(page, ['sample.mostab.csv'], ['single-l.mostab.csv']);
-  await expect(deviceOptions(page)).toHaveCount(1);
-  await expect(deviceOptions(page)).toContainText('nch_singleL');
-  await expect(deviceOptions(page)).not.toContainText('nch_lvt');
-
-  // The same file twice in one selection is one table, and the import still selects it (the
-  // first surviving import, found by identity of content and not by object).
-  await load(page, 'sample.mostab.csv', 'sample.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
+  await expect(deviceOptions(page).nth(0)).toContainText('nch_lvt');
+  await expect(deviceOptions(page).nth(1)).toContainText('nch_singleL');
   await expect(page.locator('[data-device]')).toContainText('nch_lvt');
+
+  // The same file twice in one selection is one table, and the import still selects it.
+  await load(page, 'single-l.mostab.csv', 'single-l.mostab.csv');
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
 
   // A bad file in the middle does not cost the good ones, and it is named — the report survives
   // the selection change that follows it.
@@ -375,11 +376,13 @@ test('staged import: one selection is one transaction — superseded, duplicated
   await closeSettings(page);
   await load(page, 'not-mostab.csv', 'sample.mostab.csv', 'single-l.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
-  await expect(page.locator('.qa.error')).toContainText('not-mostab.csv');
-  await expect(page.locator('.qa.error')).toContainText(
-    'is not imported. The file has no vgs, id or gm column.',
+  const line = page.locator('[data-import-line="ended"]');
+  await expect(line).toContainText('2 of 3 files are loaded.');
+  await line.getByRole('button', { name: '1 could not be read.' }).click();
+  await expect(line.locator('li')).toHaveText(
+    /^not-mostab\.csv · The file has no vgs, id or gm column\./,
   );
-  // Order is the selection's, not whichever read finished first.
+  // Order is the selection's.
   const names = await deviceOptions(page).allInnerTexts();
   expect(names[0]).toContain('nch_lvt');
   expect(names[1]).toContain('nch_singleL');
@@ -387,7 +390,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // Kinds mix inside one selection: the sheet joins the library and the table joins the bench,
-  // out of the same transaction (and a table already loaded is refreshed in place, not doubled).
+  // out of the same selection (and a table already loaded is refreshed in place, not doubled).
   await page.locator('.load input[type=file]').setInputFiles([
     {
       name: 'mixed-block.json',
@@ -409,6 +412,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
       buffer: readFileSync(`${FIX}/sample.mostab.csv`),
     },
   ]);
+  await confirmImport(page);
   await expect(deviceOptions(page)).toHaveCount(2);
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-import="mixed-block"]')).toBeVisible();

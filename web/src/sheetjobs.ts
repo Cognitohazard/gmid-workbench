@@ -22,7 +22,6 @@ import {
   preflightCondition,
   tableErrorDevice,
   tableErrors,
-  headerOf,
   readsBack,
   validate,
   valuesOf,
@@ -54,8 +53,14 @@ import {
   type TableHeader,
   type WorksOver,
 } from '@gmid/mostab-core';
-import type { TableEntry } from './devstore';
 import { describeBinding } from './families';
+import {
+  checkedEntry,
+  readFile,
+  type CheckedEntry,
+  type FileOrder,
+  type FileReply,
+} from './filereading';
 
 /** A job at every condition of a run. */
 interface RunJob<K> {
@@ -343,11 +348,13 @@ export function runJob(
 
 /** What the page sends. Before a job come the tables that the worker is to `keep`, which drops every
  *  other one, and then each table that the job evaluates and the worker does not hold, one to a
- *  message. `check` asks for what an entry says of a stored table (TableEntry). */
+ *  message. `check` asks for what an entry says of a stored table (TableEntry), and `file` for the table
+ *  of a file (filereading.ts). */
 export type ToWorker =
   | { keep: string[] }
   | { table: [uid: string, table: DeviceTable] }
   | { check: DeviceTable }
+  | { file: FileOrder }
   | JobRequest;
 
 /** A device with its tables replaced by their ids: the worker holds the tables themselves, sent
@@ -408,13 +415,16 @@ export interface WorkerReady {
 /** The answer to `check`: what the entry of the table says now, or `changed` where its values do not come
  *  back as they were stored. */
 export interface Checked {
-  checked: Pick<TableEntry, 'table' | 'warnings'> | 'changed';
+  checked: CheckedEntry | 'changed';
 }
 
+/** Every answer to a message of the page. */
+export type FromWorker = JobReply | JobProgress | Checked | FileReply;
+
 /** What answers the messages of the page. It holds the tables it was sent, by id, so a request carries
- *  only the sheet and an outline of the bench. */
+ *  only the sheet and an outline of the bench. `post` can hand arrays over in place of copying them. */
 export function jobRunner(
-  post: (m: JobReply | JobProgress | Checked) => void,
+  post: (m: FromWorker, handedOver?: Transferable[]) => void,
 ): (m: ToWorker) => void {
   const tables = new Map<string, DeviceTable>();
   let refs: SheetRefIndex = new Map();
@@ -426,9 +436,10 @@ export function jobRunner(
     else if ('check' in m) {
       const isIntact = [...m.check.grid.quantities.values()].every(readsBack);
       post({
-        checked: isIntact ? { table: headerOf(m.check), warnings: validate(m.check) } : 'changed',
+        checked: isIntact ? checkedEntry(m.check, validate(m.check)) : 'changed',
       });
-    } else {
+    } else if ('file' in m) readFile(m.file, post);
+    else {
       if (m.refs) refs = new Map(m.refs);
       post(
         jobReply(m.id, () =>

@@ -41,6 +41,7 @@ import {
   jobRunner,
   type Checked,
   type DeviceOutline,
+  type FromWorker,
   type JobKind,
   type JobProgress,
   type JobReply,
@@ -119,11 +120,11 @@ interface Running extends Pending {
 }
 
 /** What takes the messages of the page: a worker, or the page itself (pagePort). */
-type Port = Pick<Worker, 'postMessage' | 'terminate'>;
+export type Port = Pick<Worker, 'postMessage' | 'terminate'>;
 
 /** The work of the worker done on the page, one message in each task, so that the page can redraw
  *  between them. */
-function pagePort(hear: (m: JobReply | JobProgress | Checked) => void): Port {
+export function pagePort(hear: (m: FromWorker) => void): Port {
   const run = jobRunner(hear);
   let open = true;
   return {
@@ -145,22 +146,27 @@ async function sendTable(
   port.postMessage(message(table), kept ? [] : [...new Set(buffers)]);
 }
 
+/** A worker of its own for one piece of work, or the page where no worker can be started. `stopped` hears
+ *  that the worker ended by itself. */
+export function startPort(hear: (m: FromWorker) => void, stopped: (e: Error) => void): Port {
+  try {
+    const w = new SheetWorker();
+    w.onmessage = (e: MessageEvent<FromWorker | WorkerReady>) => {
+      if (!('ready' in e.data)) hear(e.data);
+    };
+    w.onerror = (e) => stopped(new Error(e.message));
+    return w;
+  } catch {
+    return pagePort(hear);
+  }
+}
+
 /** What the entry of a stored table says of its values, made again off the page's thread. Rejects when
  *  the table cannot be read or the worker stops. */
 export function checkTable(t: AnyTable): Promise<Checked['checked']> {
   let port: Port | undefined;
   return new Promise<Checked['checked']>((resolve, reject) => {
-    const hear = (m: JobReply | JobProgress | Checked | WorkerReady): void => {
-      if ('checked' in m) resolve(m.checked);
-    };
-    try {
-      const w = new SheetWorker();
-      w.onmessage = (e: MessageEvent<Checked | WorkerReady>) => hear(e.data);
-      w.onerror = (e) => reject(new Error(e.message));
-      port = w;
-    } catch {
-      port = pagePort(hear);
-    }
+    port = startPort((m) => 'checked' in m && resolve(m.checked), reject);
     sendTable(port, t, (check) => ({ check })).catch(reject);
   }).finally(() => port?.terminate());
 }
@@ -403,7 +409,7 @@ export class SheetEvaluator {
     return w;
   }
 
-  #hear(port: Port, m: JobReply | JobProgress | Checked): void {
+  #hear(port: Port, m: FromWorker): void {
     const job = this.#running;
     if (port !== this.#worker || !job || !('id' in m) || m.id !== job.id) return; // a job since abandoned
     if ('progress' in m) job.onProgress?.(m.progress);

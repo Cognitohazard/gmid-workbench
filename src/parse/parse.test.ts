@@ -2,7 +2,7 @@ import { conditionOf } from '../condition';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
-import { mostabHeaderKeys, parseMostabCsv, type Bytes } from './index';
+import { parseMostabCsv, parseMostabStart, type Bytes } from './index';
 import type { Dataset } from '../types';
 import { columnOf } from '../read';
 
@@ -253,7 +253,6 @@ L,VGS,ID,GM
     expect([...q.keys()].every((k) => typeof k === 'string')).toBe(true);
     expect([...columnOf(ds.tables[0].grid, 'constructor')!]).toEqual([1, 2]);
     expect([...columnOf(ds.tables[0].grid, 'tostring')!]).toEqual([3, 4]);
-    expect(mostabHeaderKeys(csv)).toEqual(['l', 'vgs', 'id', 'gm', 'constructor', 'tostring']);
   });
 
   it('sorts axis values ascending regardless of row order', () => {
@@ -441,30 +440,52 @@ L,VGS,ID,GM
   });
 });
 
-describe('mostabHeaderKeys', () => {
+describe('parseMostabStart', () => {
   const enc = new TextEncoder();
+  /** The columns that the start of a file names, the axes first. */
+  const columnsIn = (input: string | Bytes): string[] => {
+    const start = parseMostabStart(input);
+    if (!start.ok) return [...start.keys];
+    const { axes, quantities } = start.table.grid;
+    return [...axes.map((a) => a.name), ...quantities.keys()];
+  };
 
-  it('reads a large file only up to its header', () => {
+  it('reads a large file only up to its first data line', () => {
     const bytes = enc.encode('L,VGS,ID,GM\n' + '1e-8,0.3,1e-6,1e-5\n'.repeat(200_000));
     const asked: number[] = [];
     const file: Bytes = {
       length: bytes.length,
       subarray: (from, to) => (asked.push(to), bytes.subarray(from, to)),
     };
-    expect(mostabHeaderKeys(file)).toEqual(['l', 'vgs', 'id', 'gm']);
+    expect(columnsIn(file)).toEqual(['l', 'vgs', 'id', 'gm']);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toBeLessThan(bytes.length / 3);
   });
 
   it('finds a header behind a long block of metadata', () => {
     const body = '# note: x\n'.repeat(300_000) + 'L,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
-    expect(mostabHeaderKeys(enc.encode(body))).toEqual(['l', 'vgs', 'id', 'gm']);
+    expect(columnsIn(enc.encode(body))).toEqual(['l', 'vgs', 'id', 'gm']);
   });
 
   it('handles CR-only line endings and empty input', () => {
-    expect(mostabHeaderKeys('# meta: 1\rVGS,ID,GM\r1,2,3\r')).toEqual(['vgs', 'id', 'gm']);
-    expect(mostabHeaderKeys('')).toEqual([]);
-    expect(mostabHeaderKeys('# only comments\n')).toEqual([]);
+    expect(columnsIn('# meta: 1\rVGS,ID,GM\r1,2,3\r')).toEqual(['vgs', 'id', 'gm']);
+    expect(columnsIn('')).toEqual([]);
+    expect(columnsIn('# only comments\n')).toEqual([]);
+  });
+
+  it('gives a table the identity and the metadata that the whole file gives it', () => {
+    const body =
+      '# device: nch\n# pdk: demo\n# corner: ss\n# temp: 125\nL,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
+    const start = parseMostabStart(body);
+    const [whole] = expectOk(parseMostabCsv(body)).tables;
+    expect(start.ok && [start.table.id, start.table.meta]).toEqual([whole.id, whole.meta]);
+  });
+
+  it('says when the input ends before the first data line', () => {
+    const cut = parseMostabStart('# device: nch\nL,VGS,ID,GM\n');
+    expect(cut).toMatchObject({ ok: false, isCut: true, keys: ['l', 'vgs', 'id', 'gm'] });
+    const refused = parseMostabStart('L,VGS,ID,ID\n1,2,3,4\n');
+    expect(refused).toMatchObject({ ok: false, isCut: false });
   });
 });
 

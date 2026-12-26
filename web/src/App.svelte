@@ -12,7 +12,6 @@
     quantityAvailability,
     unavailableText,
     DERIVED_FORMS,
-    importMostab,
     metaScalars,
     tableFallbacks,
     noiseSource,
@@ -37,7 +36,6 @@
     resolveSheetRefs,
     sheetFile,
     tableAt,
-    valuesOf,
     type ConditionKey,
     type CharacterizedDevice,
     type ConditionDimension,
@@ -45,7 +43,6 @@
     type Severity,
     type AnyTable,
     type DeviceLookup,
-    type DeviceTable,
     type GridHeader,
     type LinedSheet,
     type SheetDoc,
@@ -71,13 +68,17 @@
   import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
   import Picker from './Picker.svelte';
+  import ImportLine from './ImportLine.svelte';
   import ImportScreen from './ImportScreen.svelte';
+  import type { ReadTable } from './filereading';
+  import { readSelection, TableImport, type Joining, type Selection } from './tableimport.svelte';
   import {
     applyRows,
     partsBoundTo,
     followCornerKeys,
     notImported,
     rowOf,
+    withDimensions,
     sentence,
     type Identity,
     type ImportNote,
@@ -142,6 +143,7 @@
     clearTables,
     deleteTable,
     entryOf,
+    tableBytes,
     loadEntries,
     loadTable,
     moveTable,
@@ -549,10 +551,11 @@
   let storeSkipped = $state<StoreSkip[]>([]);
   /** Tables the last session recorded as stored whose save had not finished when it closed. */
   let storeUnsaved = $state<{ uid: string; name: string }[]>([]);
-  // A save still running is lost if the page closes now, so the browser asks first.
+  // A save still running is lost if the page closes now, and so are the files not read yet. The browser asks
+  // first.
   $effect(() => {
     const ask = (e: BeforeUnloadEvent): void => {
-      if (!savesPending()) return;
+      if (!savesPending() && !reading.isReading) return;
       e.preventDefault();
       // Older browsers show the prompt only when this is set.
       e.returnValue = '';
@@ -1063,174 +1066,118 @@
     }
   }
 
-  // Monotonic token so a slow earlier file read can't clobber a newer load
-  // (last-selected wins, not last-resolved).
-  let importSeq = 0;
-
-  /** One file, read and parsed but not yet committed to anything. */
-  type Staged =
-    | { kind: 'sheet'; name: string; text: string }
-    | {
-        kind: 'tables';
-        name: string;
-        tables: readonly DeviceTable[];
-        /** The QA the import raised on the file's table, shown on the import screen. */
-        warnings: readonly QAWarning[];
-      }
-    | { kind: 'failed'; name: string; error: string };
-
-  /** Read and parse one file. */
-  async function stage(file: File): Promise<Staged> {
-    const { name } = file;
-    try {
-      if (/\.json$/i.test(name)) return { kind: 'sheet', name, text: await file.text() };
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = importMostab(bytes, { filename: name, dimensions });
-      if (!result.ok)
-        return { kind: 'failed', name, error: result.errors.map((e) => e.message).join(' ') };
-      const { tables, warnings } = result.dataset;
-      return { kind: 'tables', name, tables, warnings };
-    } catch (e) {
-      return { kind: 'failed', name, error: (e as Error).message };
-    }
-  }
+  /** The files whose tables are read now. */
+  const reading = new TableImport({
+    dimensions: () => $state.snapshot(dimensions) as ConditionDimension[],
+    add: addTable,
+    note: (n) => (importErrors = [...importErrors, n]),
+  });
 
   /**
    * Import a selection (file picker or drop): a .json is a design sheet for the library
    * (sanitized + persisted by sheetlib); anything else is a mostab CSV device table — a
    * multi-corner export is several files, since one file carries one table.
    *
-   * One selection is ONE transaction. Every file is read and parsed first, mutating nothing;
-   * the supersede token is checked after each file, before a single commit; and a superseded
-   * batch is discarded whole. That is what keeps "last selected wins" meaning what it says —
-   * committing file by file would let a stale batch leave half a bench behind, with a load
-   * order that depends on which read finished first.
+   * The start of every file is read first, and the import screen opens on all of them, where the
+   * designer sees each table's device and condition and can change them. The tables of a second selection
+   * join the end of a screen that is still open. The files of a confirmed screen are read in the
+   * background (`reading`), and each table joins the bench when it is read.
    *
    * Every device table in the selection is kept across reloads or used for this session only, as
    * the keep control said when the files were chosen.
    */
-  async function loadFiles(files: FileList | null | undefined): Promise<void> {
-    const batch = files ? [...files] : [];
-    if (!batch.length) return;
-    const stored = keepNext;
-    const importedAt = Date.now();
-    const seq = ++importSeq;
-    // One file after another, so that memory holds the bytes and the text of one file at a time.
-    // The selection order is the load order, which is part of the grouping contract.
-    const staged: Staged[] = [];
-    for (const file of batch) {
-      staged.push(await stage(file));
-      if (seq !== importSeq) return; // superseded: the whole batch is discarded, nothing committed
-    }
-
-    // Sheets go to the library at once; device tables wait on the import screen, where the
-    // designer sees each one's device and condition and can change them before anything joins
-    // the bench.
-    const errors: ImportNote[] = [];
-    const failed: { name: string; error: string }[] = [];
-    const rows: ImportRow[] = [];
-    const sheets: sheetFile.FileSheet[] = [];
-    for (const s of staged) {
-      if (s.kind === 'failed') {
-        failed.push({ name: s.name, error: s.error });
-        errors.push(notImported(s.name, s.error));
-      } else if (s.kind === 'sheet') {
-        const read = readSheetFile(s.text);
-        if (read && 'file' in read) sheets.push(read.file);
-        const err = read ? 'refused' in read && read.refused : importSheetJSON(s.name, s.text);
-        if (err) errors.push(notImported(s.name, err));
-      } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions, s.warnings));
-    }
-    openSheetFiles(sheets);
-    if (!rows.length) {
-      importErrors = errors;
-      return;
-    }
-    screen = { mode: 'new', rows, failed, errors, stored, importedAt };
+  function loadFiles(files: FileList | null | undefined): void {
+    const chosen = files ? [...files] : [];
+    const isKept = keepNext;
+    if (chosen.length)
+      selections = selections.catch(() => {}).then(() => openSelection(chosen, isKept));
   }
+  /** The selections, one after another, so that a slow one keeps its place before the next. */
+  let selections = Promise.resolve();
+  async function openSelection(files: readonly File[], isKept: boolean): Promise<void> {
+    const before = $state.snapshot(dimensions) as ConditionDimension[];
+    const { rows, sheets, failed } = await readSelection(files, before);
+    const errors: ImportNote[] = [];
+    const opened: sheetFile.FileSheet[] = [];
+    for (const { name, text } of sheets) {
+      const read = readSheetFile(text);
+      if (read && 'file' in read) opened.push(read.file);
+      const err = read ? 'refused' in read && read.refused : importSheetJSON(name, text);
+      if (err) errors.push(notImported(name, err));
+    }
+    openSheetFiles(opened);
+    if (screen?.mode === 'new') {
+      importScreen?.join(rows, before);
+      screen = {
+        ...screen,
+        failed: [...screen.failed, ...failed],
+        errors: [...screen.errors, ...errors],
+        stored: screen.stored && isKept,
+      };
+    } else if (rows.length)
+      screen = {
+        mode: 'new',
+        rows: withDimensions(rows, before, dimensions),
+        failed,
+        errors,
+        stored: isKept,
+      };
+    else importErrors = [...notImportedFiles(failed), ...errors];
+  }
+  const notImportedFiles = (failed: Selection['failed']): ImportNote[] =>
+    failed.map((f) => notImported(f.name, f.error));
 
-  /** The import screen, open on a batch of new files or on the loaded tables; null when closed.
+  /** The import screen, open on the tables of new files or on the loaded ones; null when closed.
    *  Raw state: its rows hold whole tables, which are never edited in place. */
   type Screen =
     | {
         mode: 'new';
         rows: ImportRow[];
-        failed: { name: string; error: string }[];
-        /** What the selection could not import, said once the batch is committed. */
+        /** The files that give no table. */
+        failed: Selection['failed'];
+        /** The sheets that were refused, said once the screen is closed. */
         errors: ImportNote[];
         stored: boolean;
-        importedAt: number;
       }
-    | { mode: 'stored'; rows: ImportRow[] };
+    | { mode: 'stored'; rows: (ImportRow & { table: AnyTable })[] };
   let screen = $state.raw<Screen | null>(null);
+  let importScreen = $state<ReturnType<typeof ImportScreen>>();
 
-  /** Commit a confirmed batch, in selection order and in one pass. Returns the uids of its tables. */
-  function commitImport(
-    s: Extract<Screen, { mode: 'new' }>,
-    identities: readonly Identity[],
-  ): ReadonlySet<string> {
-    const { stored, importedAt } = s;
-    const errors = [...s.errors];
-    const incoming: Loaded[] = [];
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive dedup scratch, discarded below
-    const seen = new Map<string, { file: string; table: DeviceTable }>();
-    s.rows.forEach((row, i) => {
-      const t: DeviceTable = { ...valuesOf(row.table), ...identities[i] };
-      // The same table twice in one selection is one table: the first occurrence stands,
-      // so the batch's order (and what "the first import" means below) is deterministic.
-      // Two files can hold one table and differ in what they declare (one states the `tt` the
-      // other leaves to the default): the first still stands, and the line says which was set
-      // aside, since the two are not the same file.
-      const uid = tableUid(t);
-      const first = seen.get(uid);
-      if (first) {
-        if (JSON.stringify(first.table.meta.filled) !== JSON.stringify(t.meta.filled))
-          errors.push(
-            notImported(
-              row.name,
-              `It holds the same table as ${first.file}, which declares ${first.table.meta.filled?.length ? 'less' : 'more'} of its device and condition.`,
-            ),
-          );
-        return;
-      }
-      seen.set(uid, { file: row.name, table: t });
-      keepValues(uid, t);
-      incoming.push({
-        ...entryOf(t, validateFile(t, row.name), CHECKS_BUILD, importedAt),
-        stored,
-      });
-    });
+  /** A click or a key says that the designer works on the active table (TableImport.settle). */
+  function settle(e: Event): void {
+    if (!(e.target as Element | null)?.closest?.('[data-import-line]')) reading.settle();
+  }
+
+  /** Adds a table that was read to the bench. */
+  function addTable(
+    { values, entry }: ReadTable,
+    { stored, isShown, dimensions: readWith }: Joining,
+  ) {
+    const uid = tableUid(entry.table);
+    keepValues(uid, values);
+    const added: Loaded = {
+      ...entry,
+      ...{ bytes: tableBytes(values), checkedBy: CHECKS_BUILD, importedAt: Date.now(), stored },
+    };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
-    // refreshes it without moving its chip); the rest append in selection order. The re-import
-    // takes the retention chosen for this import, like every other table in it.
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive merge scratch, discarded below
-    const fresh = new Map(incoming.map((d) => [tableUid(d.table), d]));
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive merge scratch, discarded below
-    const replacedStored = new Set<string>();
-    const next = tables.map((d) => {
-      const uid = tableUid(d.table);
-      const r = fresh.get(uid);
-      if (r) {
-        fresh.delete(uid);
-        if (d.stored) replacedStored.add(uid);
-      }
-      return r ?? d;
-    });
-    next.push(...fresh.values());
-    tables = next;
-    // Select by the first surviving imported UID, never by object identity: a batch whose
-    // first file also appears later collapses to one entry, and an identity search would
-    // then find nothing and select a slot that does not exist.
-    const firstUid = incoming.length ? tableUid(incoming[0].table) : undefined;
-    const first = next.findIndex((d) => tableUid(d.table) === firstUid);
-    if (first >= 0) select(first);
-    // AFTER select(), which clears the error line: a batch that loaded three files and lost
-    // one must still say which one, and say it by name.
-    importErrors = errors;
+    // refreshes it without moving its chip). It takes the retention chosen for this import, like every
+    // other table in it.
+    const place = placeOf(entry.table);
+    const hadCopy = !!tables[place]?.stored;
+    if (place < 0) tables.push(added);
+    else tables[place] = added;
+    if (isShown || tables.length === 1) {
+      // select() clears the lines about the import, and this import can already have some.
+      const errors = importErrors;
+      select(place < 0 ? tables.length - 1 : place);
+      importErrors = errors;
+    }
     // A session-only import is never written; it deletes any stored copy of the same table (an
     // earlier import kept it), so nothing of it is left in the browser after this.
-    for (const d of incoming) void retain(d, replacedStored.has(tableUid(d.table)));
-    return new Set(seen.keys());
+    void retain(added, hadCopy);
+    // The dimensions of the bench changed while the file was read.
+    if (JSON.stringify(readWith) !== JSON.stringify(dimensions))
+      void reconditionLoaded(readWith, dimensions, (d) => tableUid(d.table) === uid);
   }
 
   /** Reopen the import screen on the tables already loaded. */
@@ -1238,7 +1185,7 @@
     screen = {
       mode: 'stored',
       rows: tables.map((d) =>
-        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, d.warnings),
+        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, { warnings: d.warnings }),
       ),
     };
   }
@@ -1290,7 +1237,7 @@
    * Refused, row by row, when the new identity is one another table on the bench already has.
    */
   async function applyConditions(
-    rows: readonly ImportRow[],
+    rows: readonly { name: string; table: AnyTable }[],
     identities: readonly Identity[],
   ): Promise<(string | undefined)[]> {
     const refused: (string | undefined)[] = rows.map(() => undefined);
@@ -1429,19 +1376,20 @@
   /**
    * An import that changed the bench's dimension list gives the tables already loaded the same
    * list: a dimension taken out leaves their conditions too, and one added is checked against
-   * them, so the screen reopened on the bench shows every value a condition holds.
+   * them, so the screen reopened on the bench shows every value a condition holds. A table that keeps its
+   * condition is named in a line. `isAsked` picks the tables.
    */
   async function reconditionLoaded(
     before: readonly ConditionDimension[],
     after: readonly ConditionDimension[],
-    skip: ReadonlySet<string>,
-  ): Promise<ImportNote[]> {
+    isAsked: (d: Loaded) => boolean,
+  ): Promise<void> {
     const live = after.map((d) => dimensionName(d.name));
     const removed = before.map((d) => dimensionName(d.name)).filter((n) => !live.includes(n));
     const rows = tables
-      .filter((d) => !skip.has(tableUid(d.table)))
+      .filter(isAsked)
       .map((d) => rowOf(deviceKey(d.table, benchTables), d.table, after));
-    if (!rows.length) return [];
+    if (!rows.length) return;
     const applied = applyRows(rows, after, removed);
     const kept = (name: string, why: string): ImportNote => ({
       name,
@@ -1449,12 +1397,11 @@
       why: sentence(why),
     });
     const errs = applied.rows.flatMap((r) => (r.error ? [kept(r.name, r.error)] : []));
-    if (errs.length) return errs;
-    const refused = await applyConditions(
-      applied.rows,
-      $state.snapshot(applied.identities) as Identity[],
-    );
-    return refused.flatMap((e, i) => (e ? [kept(rows[i].name, e)] : []));
+    const refused = errs.length
+      ? []
+      : await applyConditions(rows, $state.snapshot(applied.identities) as Identity[]);
+    errs.push(...refused.flatMap((e, i) => (e ? [kept(rows[i].name, e)] : [])));
+    if (errs.length) importErrors = [...importErrors, ...errs];
   }
 
   // Make device `i` active (overlays cleared). The user's authored panels and tabs are preserved
@@ -1527,6 +1474,8 @@
   // Forget everything: every loaded device, its overlays, and the locally stored copies.
   // The dashboard layout (localStorage) survives — it holds no characterization data.
   function clearAll(): void {
+    reading.stop();
+    reading.close();
     clearValues();
     void clearTables();
     saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily: {} });
@@ -2389,6 +2338,8 @@
      outside them, as a menu does. -->
 <svelte:document oncopy={copyAsTyped} />
 <svelte:window
+  onclickcapture={settle}
+  onkeydowncapture={settle}
   onkeydown={(e) => {
     if (e.key !== 'Escape') return;
     // Escape hands focus back to the control that opened the menu.
@@ -2532,9 +2483,9 @@
   <span class="grow"></span>
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
-         files — which is imported as ONE transaction (see loadFiles). -->
+         files (see loadFiles). -->
     <!-- A real button in the tab order; the file input it opens is labelled and hidden. -->
-    <span class="load">
+    <span class="load" aria-busy={reading.isReading}>
       <button
         type="button"
         class="btn"
@@ -2711,39 +2662,38 @@
 {#if screen?.mode === 'new'}
   {@const s = screen}
   <ImportScreen
+    bind:this={importScreen}
     mode="new"
     rows={s.rows}
     {dimensions}
-    bench={benchTables}
+    bench={[...benchTables, ...reading.waiting]}
     failed={s.failed}
     stored={s.stored}
     onconfirm={async (dims, rows, identities) => {
-      // Read before the screen closes: `s` follows `screen`.
-      const batch = s;
       const before = dimensions;
       dimensions = dims;
+      importErrors = s.errors;
+      reading.add(rows, identities, s.stored, s.failed);
       screen = null;
-      const added = commitImport(batch, identities);
-      if (JSON.stringify(before) !== JSON.stringify(dims)) {
-        const errs = await reconditionLoaded(before, dims, added);
-        importErrors = [...importErrors, ...errs];
-      }
+      if (JSON.stringify(before) !== JSON.stringify(dims))
+        await reconditionLoaded(before, dims, () => true);
       return rows.map(() => undefined);
     }}
     oncancel={() => {
       // What the selection could not import is said even when the batch is not.
-      importErrors = s.errors;
+      importErrors = [...notImportedFiles(s.failed), ...s.errors];
       screen = null;
     }}
   />
 {:else if screen?.mode === 'stored'}
+  {@const s = screen}
   <ImportScreen
     mode="stored"
-    rows={screen.rows}
+    rows={s.rows}
     {dimensions}
     bench={benchTables}
-    onconfirm={async (dims, rows, identities) => {
-      const refused = await applyConditions(rows, identities);
+    onconfirm={async (dims, _, identities) => {
+      const refused = await applyConditions(s.rows, identities);
       if (!refused.some((e) => e)) {
         dimensions = dims;
         screen = null;
@@ -2753,6 +2703,7 @@
     oncancel={() => (screen = null)}
   />
 {/if}
+<ImportLine {reading} />
 {#if importErrors.length}
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, one line for each. -->

@@ -1,6 +1,50 @@
-import { sheetFile, type SheetDoc } from '@gmid/mostab-core';
+import {
+  DEFAULT_DIMENSIONS,
+  importStart,
+  sheetFile,
+  type ConditionDimension,
+  type SheetDoc,
+  type TableStart,
+} from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
-import { partsBoundTo } from './importscreen';
+import { deviceFit, partsBoundTo, rowFingers, rowOf, withDimensions } from './importscreen';
+
+/** What the start of a file with these comments says of its table. */
+function startOf(...comments: string[]): TableStart {
+  const lines = ['device: nch', ...comments].map((c) => `# ${c}\n`).join('');
+  const start = importStart(`${lines}vgs,id,gm\n0.3,1e-7,2e-6\n`);
+  if (!start.ok) throw new Error(JSON.stringify(start.errors));
+  return start.table;
+}
+
+describe('a table whose values are not read yet', () => {
+  it('joins a device of the same process and polarity, and stands apart from another', () => {
+    const bench = [startOf('pdk: a', 'polarity: n')];
+    expect(deviceFit(startOf('corner: ss'), 'nch', bench)).toBe('joins');
+    expect(deviceFit(startOf('pdk: b'), 'nch', bench)).toBe('apart');
+    expect(deviceFit(startOf(), 'other', bench)).toBe('new');
+    expect(deviceFit(startOf(), ' ', bench)).toBe('new');
+  });
+
+  it('shows its finger width where its device has several', () => {
+    const rows = (...widths: string[]) =>
+      widths.map((w) => rowOf(w, startOf(`finger_width: ${w}`), DEFAULT_DIMENSIONS));
+    expect(rowFingers(rows('1e-6', '1e-6'), [])).toBeUndefined();
+    expect(rowFingers(rows('1e-6', '2e-6'), [])).toHaveLength(2);
+    expect(rowFingers(rows('1e-6'), [startOf('finger_width: 2e-6')])).toHaveLength(1);
+  });
+
+  it('takes the dimensions that the import screen has when it joins', () => {
+    const vdd: ConditionDimension = { name: 'vdd', kind: 'number' };
+    const [corner, temp] = ['corner', 'temp'].map((n) =>
+      DEFAULT_DIMENSIONS.find((d) => d.name === n)!,
+    );
+    const row = rowOf('a.csv', startOf('vdd: 1.8'), [corner, temp]);
+    const [joined] = withDimensions([row], [corner, temp], [corner, vdd]);
+    expect(joined.cells).toEqual({ device: 'nch', corner: 'tt', vdd: '1.8' });
+    expect(joined.declared).toEqual(['vdd']);
+  });
+});
 
 describe('the parts of a sheet that are bound to a device', () => {
   const line = (name: string, device?: string) => ({

@@ -12,9 +12,9 @@ import type {
   ImportError,
   ImportHints,
   ImportResult,
-  QAWarning,
   TableId,
   TableMeta,
+  TableStart,
 } from '../types';
 import { ALIASES, BASE_QUANTITIES, passthroughKeys } from '../namespace';
 import { makeGrid, strides } from '../grid';
@@ -339,7 +339,9 @@ function err(kind: string, message: string, location?: string): ImportError {
   return location === undefined ? { kind, message } : { kind, message, location };
 }
 
-function fail(...errors: ImportError[]): ImportResult {
+type Refused = Extract<ImportResult, { ok: false }>;
+
+function fail(...errors: ImportError[]): Refused {
   return { ok: false, errors };
 }
 
@@ -434,20 +436,51 @@ function gridDefect(g: GridRows): ImportError {
   );
 }
 
-/**
- * Canonical column keys of the header row alone (empty if no header is found).
- * Lets a caller report header-level defects (e.g. a missing required column)
- * even when full parsing fails earlier for an independent reason, so one defect
- * never masks another.
- */
-export function mostabHeaderKeys(input: string | Bytes): string[] {
-  for (const { text } of dataLines(input)) return headerKeys(text);
-  return [];
+/** The header row of a file. */
+interface HeaderRow {
+  readonly ok: true;
+  readonly delimiter: string;
+  /** Each cell as it is written. */
+  readonly cells: readonly string[];
+  /** The key of the column that each cell names. */
+  readonly keys: readonly string[];
+  /** The same with the sign that its values take. */
+  readonly columns: readonly { readonly key: string; readonly negate: boolean }[];
+  /** The axes among them, in the order of AXIS_KEYS. */
+  readonly axes: readonly AxisKey[];
 }
 
-function headerKeys(header: string): string[] {
-  return header.split(detectDelimiter(header)).map((c) => canonicalizeHeader(c).key);
+/** Reads the header row of a file, the first of its `lines`, or says why it names no table. */
+function readHeaderRow(lines: Iterator<DataLine>): HeaderRow | (Refused & Pick<HeaderRow, 'keys'>) {
+  const first = lines.next();
+  if (first.done) {
+    const none = 'The file has no header row, which names its columns. Add it.';
+    return { ...fail(err('empty', none)), keys: [] };
+  }
+  const line = ownText(first.value.text);
+  const delimiter = detectDelimiter(line);
+  const cells = line.split(delimiter);
+  const columns = cells.map(canonicalizeHeader);
+  // Two columns with one key: nothing says which one counts.
+  const keys = columns.map((c) => c.key);
+  const second = keys.findIndex((key, i) => keys.indexOf(key) < i);
+  if (second >= 0) {
+    const key = keys[second];
+    const [a, b] = [keys.indexOf(key), second].map((i) => cells[i].trim());
+    const twice =
+      a === b
+        ? `The header names the column ${a} two times. Remove or rename one of the two columns.`
+        : `The columns ${a} and ${b} are both read as ${key}. Remove or rename one of them.`;
+    return { ...fail(err('duplicate-column', twice)), keys };
+  }
+  const axes = AXIS_KEYS.filter((k) => keys.includes(k));
+  if (axes.length) return { ok: true, delimiter, cells, keys, columns, axes };
+  const none = 'The file has none of the columns l, vgs, vds and vsb.';
+  return { ...fail(err('no-axes', none)), keys };
 }
+
+const noData = (): Refused =>
+  fail(err('no-data', 'The file has a header row and no data below it.'));
 
 /** What a file's headers and the import's hints make of its condition. */
 type ResolvedCondition =
@@ -580,6 +613,84 @@ function resolveCondition(meta: ParsedMeta, hints: ImportHints | undefined): Res
   return { ok: true, condition, temp, filledIn, left };
 }
 
+/** Who the table of a file is, from the comments of the file and the hints of the import. */
+function identityOf(
+  meta: ParsedMeta,
+  hints: ImportHints | undefined,
+): { readonly ok: true; readonly id: TableId; readonly meta: TableMeta } | Refused {
+  // Resolve identity (hints > metadata > filename > default). A caller's hint declares a field
+  // as surely as a header does; a name taken from the file name, or a default, is filled in, and
+  // recorded as such (TableMeta.filled) so every reader can say it was assumed.
+  const declaredDevice = hints?.device ?? meta.device;
+  const device = declaredDevice ?? deviceFromFilename(hints?.filename) ?? 'dev0';
+  const resolved = resolveCondition(meta, hints);
+  if (!resolved.ok) return fail(...resolved.errors);
+  const { condition, temp: declaredTemp, filledIn: conditionFilled, left } = resolved;
+  const filledIn: FilledField[] = [];
+  if (declaredDevice === undefined) filledIn.push('device');
+  filledIn.push(...conditionFilled);
+  // The engine reads every table at a temperature (tableTempC), whether or not temperature is
+  // one of the condition dimensions; one the file and the import did not declare is assumed.
+  if (declaredTemp === undefined && !filledIn.includes('temp')) filledIn.push('temp');
+
+  const id: TableId = { device, condition };
+
+  const tableMeta: TableMeta = {};
+  const mutMeta = tableMeta as { -readonly [K in keyof TableMeta]: TableMeta[K] };
+  if (meta.W !== undefined) mutMeta.W = meta.W;
+  if (declaredTemp !== undefined) mutMeta.temp = declaredTemp;
+  if (meta.pdk !== undefined) mutMeta.pdk = meta.pdk;
+  if (meta.simulator !== undefined) mutMeta.simulator = meta.simulator;
+  if (meta.date !== undefined) mutMeta.date = meta.date;
+  if (meta.AVT !== undefined) mutMeta.AVT = meta.AVT;
+  if (meta.ABETA !== undefined) mutMeta.ABETA = meta.ABETA;
+  if (meta.FCO !== undefined) mutMeta.FCO = meta.FCO;
+  if (meta.EF !== undefined) mutMeta.EF = meta.EF;
+  if (meta.minWidth !== undefined) mutMeta.minWidth = meta.minWidth;
+  // A declared P device is in the raw signed convention, so flag it for the
+  // magnitude fold; a declared N device is recorded with nothing to fold.
+  if (meta.polarity !== undefined) {
+    mutMeta.polarity = { device: meta.polarity, signedInput: meta.polarity === 'p' };
+  }
+  if (filledIn.length) mutMeta.filled = filledIn;
+  if (left.length) mutMeta.unset = left;
+  if (meta.extra !== undefined) mutMeta.extra = meta.extra;
+  return { ok: true, id, meta: tableMeta };
+}
+
+/** What the start of a file gives: who its table is, or why the file is refused. */
+export type StartResult =
+  | { readonly ok: true; readonly table: TableStart }
+  | (Refused & {
+      /** The canonical keys of the columns that the header row names, axes included. */
+      readonly keys: readonly string[];
+      /** The input ends before the first data line, so the errors hold only for a whole file. */
+      readonly isCut: boolean;
+    });
+
+/**
+ * Who the table of a file is and which columns it has, from the comments and the header row at the start
+ * of the file. `input` can be a first part of the file. A comment below the first data line counts only in
+ * `parseMostabCsv`, so the table of the whole file can be another one.
+ */
+export function parseMostabStart(input: string | Bytes, hints?: ImportHints): StartResult {
+  const meta: ParsedMeta = {};
+  const lines = dataLines(input, (text) => applyMetaLine(ownText(text), meta));
+  const header = readHeaderRow(lines);
+  const isCut = lines.next().done === true;
+  const { keys } = header;
+  if (!header.ok) return { ...header, isCut };
+  if (isCut) return { ...noData(), keys, isCut };
+  const identity = identityOf(meta, hints);
+  if (!identity.ok) return { ...identity, keys, isCut };
+  const axes: readonly string[] = header.axes;
+  const grid = {
+    axes: axes.map((name) => ({ name })),
+    quantities: new Set(keys.filter((k) => !axes.includes(k))),
+  };
+  return { ok: true, table: { id: identity.id, meta: identity.meta, grid } };
+}
+
 /**
  * Parse a mostab-style CSV export into an ImportResult.
  *
@@ -594,39 +705,9 @@ function resolveCondition(meta: ParsedMeta, hints: ImportHints | undefined): Res
 export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): ImportResult {
   const meta: ParsedMeta = {};
   const lines = dataLines(input, (text) => applyMetaLine(ownText(text), meta));
-  const header = lines.next();
-  if (header.done) {
-    return fail(err('empty', 'The file has no header row, which names its columns. Add it.'));
-  }
-  const headerLine = ownText(header.value.text);
-
-  const delim = detectDelimiter(headerLine);
-  const rawHeaders = headerLine.split(delim);
-  const headers = rawHeaders.map(canonicalizeHeader);
-
-  // Detect duplicate canonical keys (ambiguous; cannot decide which column wins).
-  const seen = new Set<string>();
-  for (const [i, h] of headers.entries()) {
-    if (seen.has(h.key)) {
-      const first = headers.findIndex((g) => g.key === h.key);
-      const [a, b] = [first, i].map((k) => rawHeaders[k].trim());
-      return fail(
-        err(
-          'duplicate-column',
-          a === b
-            ? `The header names the column ${a} two times. Remove or rename one of the two columns.`
-            : `The columns ${a} and ${b} are both read as ${h.key}. Remove or rename one of them.`,
-        ),
-      );
-    }
-    seen.add(h.key);
-  }
-
-  // Which columns are axes, in canonical AXIS_KEYS order.
-  const presentAxisKeys: AxisKey[] = AXIS_KEYS.filter((k) => seen.has(k));
-  if (presentAxisKeys.length === 0) {
-    return fail(err('no-axes', 'The file has none of the columns l, vgs, vds and vsb.'));
-  }
+  const header = readHeaderRow(lines);
+  if (!header.ok) return { ok: false, errors: header.errors };
+  const { delimiter, cells: rawHeaders, columns: headers, axes: presentAxisKeys } = header;
 
   // Read the data rows, each column into its own list.
   const ncol = rawHeaders.length;
@@ -635,7 +716,7 @@ export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): Impo
   const lineNumbers = new Numbers();
   for (const { text, line } of lines) {
     lineNumbers.push(line);
-    const cells = text.split(delim);
+    const cells = text.split(delimiter);
     if (cells.length !== ncol) {
       return fail(
         err(
@@ -665,9 +746,7 @@ export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): Impo
     }
   }
   const rows = lineNumbers.length;
-  if (rows === 0) {
-    return fail(err('no-data', 'The file has a header row and no data below it.'));
-  }
+  if (rows === 0) return noData();
 
   // Build sorted-unique axis values.
   const axisCol = presentAxisKeys.map((k) => headers.findIndex((h) => h.key === k));
@@ -712,53 +791,19 @@ export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): Impo
 
   const grid = makeGrid(axes, quantities);
 
-  // Resolve identity (hints > metadata > filename > default). A caller's hint declares a field
-  // as surely as a header does; a name taken from the file name, or a default, is filled in, and
-  // recorded as such (TableMeta.filled) so every reader can say it was assumed.
-  const declaredDevice = hints?.device ?? meta.device;
-  const device = declaredDevice ?? deviceFromFilename(hints?.filename) ?? 'dev0';
-  const resolved = resolveCondition(meta, hints);
-  if (!resolved.ok) return fail(...resolved.errors);
-  const { condition, temp: declaredTemp, filledIn: conditionFilled, left } = resolved;
-  const filledIn: FilledField[] = [];
-  if (declaredDevice === undefined) filledIn.push('device');
-  filledIn.push(...conditionFilled);
-  // The engine reads every table at a temperature (tableTempC), whether or not temperature is
-  // one of the condition dimensions; one the file and the import did not declare is assumed.
-  if (declaredTemp === undefined && !filledIn.includes('temp')) filledIn.push('temp');
-
-  const id: TableId = { device, condition };
-  const warnings: QAWarning[] = [];
-
-  const tableMeta: TableMeta = {};
-  const mutMeta = tableMeta as { -readonly [K in keyof TableMeta]: TableMeta[K] };
-  if (meta.W !== undefined) mutMeta.W = meta.W;
-  if (declaredTemp !== undefined) mutMeta.temp = declaredTemp;
-  if (meta.pdk !== undefined) mutMeta.pdk = meta.pdk;
-  if (meta.simulator !== undefined) mutMeta.simulator = meta.simulator;
-  if (meta.date !== undefined) mutMeta.date = meta.date;
-  if (meta.AVT !== undefined) mutMeta.AVT = meta.AVT;
-  if (meta.ABETA !== undefined) mutMeta.ABETA = meta.ABETA;
-  if (meta.FCO !== undefined) mutMeta.FCO = meta.FCO;
-  if (meta.EF !== undefined) mutMeta.EF = meta.EF;
-  if (meta.minWidth !== undefined) mutMeta.minWidth = meta.minWidth;
-  // A declared P device is in the raw signed convention, so flag it for the
-  // magnitude fold; a declared N device is recorded with nothing to fold.
-  if (meta.polarity !== undefined) {
-    mutMeta.polarity = { device: meta.polarity, signedInput: meta.polarity === 'p' };
-  }
-  if (filledIn.length) mutMeta.filled = filledIn;
-  if (left.length) mutMeta.unset = left;
-  if (meta.extra !== undefined) mutMeta.extra = meta.extra;
+  const identity = identityOf(meta, hints);
+  if (!identity.ok) return identity;
 
   // The pass-through set is the namespace's own reading of the grid, so the field and every reader
   // of `isPassthroughKey` agree on which columns are pass-through.
   const passthrough = passthroughKeys(grid);
-  const table: DeviceTable =
-    passthrough.length > 0
-      ? { id, grid, meta: tableMeta, passthrough: new Set(passthrough) }
-      : { id, grid, meta: tableMeta };
+  const table: DeviceTable = {
+    id: identity.id,
+    grid,
+    meta: identity.meta,
+    ...(passthrough.length > 0 ? { passthrough: new Set(passthrough) } : {}),
+  };
 
-  const dataset: Dataset = { tables: [table], warnings };
+  const dataset: Dataset = { tables: [table], warnings: [] };
   return { ok: true, dataset };
 }

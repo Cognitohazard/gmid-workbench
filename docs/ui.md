@@ -2329,21 +2329,44 @@ process corner and the temperature have defaults, and you can change them. A val
 filled in shows in grey until you type over it, so a guess never looks like a declaration. The
 screen has one column for each dimension of the condition. You can add a dimension, for example a
 supply voltage, and you can remove one. The screen opens on new files before they join the bench,
-and it opens again on the tables that the bench holds.
+and it opens again on the tables that the bench holds. For new files, it opens at once, because the app
+reads only the start of each file for it. If you choose more files while the screen is open, their rows join
+its end, and what you typed stays (`join` in `ImportScreen.svelte`).
 
-The rows are grouped by the process that their file declares. Each row shows the file, the
-process, the device, the polarity and the value in each dimension. Where a device has tables of
-several finger widths, a column `Finger` gives that of each file, and it can't be typed over
-(`rowFingers`). Two files at one condition then don't look like doubles. The row ends with a count of the
-data-quality findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`).
-A click on the count lists the findings under the row, each with the code of its rule. A file that
-is not imported has a line of its own, which names the file, the lines or the column at fault, and
-the fix (`notImported` in `importscreen.ts`). A clean
-table reads ✓ and `no warnings`. The importer names a table after its file when the file gives no
-device name. If you clear the device name of a row, Confirm refuses that row with the reason
-`a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then
-marked invalid, and the reason stands under the row. The bench applies no row while any row is
-refused.
+The rows are grouped by the process that their file declares. Each row shows the file, the process, the
+device, the polarity and the value in each dimension. Where a device has tables of several finger widths,
+a column `Finger` gives that of each file, and it can't be typed over (`rowFingers`). Two files at one
+condition then don't look like doubles. The row of a loaded table ends with a count of the data-quality
+findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`). A click on the count
+lists the findings under the row, each with the code of its rule. A clean table reads ✓ and `no warnings`.
+The row of a new file says nothing about its data, because the app has not read the values yet. A file
+that is not imported has a line of its own, which names the file, the lines or the column at fault, and
+the fix (`notImported` in `importscreen.ts`). The importer names a table after its file when the file
+gives no device name. If you clear the device name of a row, Confirm refuses that row with the reason
+`a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then marked
+invalid, and the reason stands under the row. The bench applies no row while any row is refused.
+
+After Import, the app reads the files one after another in the background, and you can go on with your work
+(`tableimport.svelte.ts`). Each table joins the bench as soon as it is read. A line above the data-quality
+line says how far the reading is, as in `Reading 3 of 30 files · nch.csv · about 5 min left`
+(`ImportLine.svelte`). The app knows the time after the first file. A thin bar shows the share of all bytes.
+On a phone, the line leaves out the name of the file. A reading of less than 0.4 s shows no line.
+
+- Files that you choose during the reading join the end of the list. `Stop` ends the reading, and the tables
+  that are read stay. The line then says, for example, `Stopped. 12 of 30 files are loaded.`
+- The line goes away by itself, unless a file gave no table. Then it says
+  `28 of 30 files are loaded. 2 could not be read.`, and it stays until you close it. A press on the last part
+  lists each file with its reason. A file that the import screen refused is in the same list. One failed file
+  alone stands in the line itself. Red marks what failed, and amber marks what differs.
+- The bench goes over to the first new table when nothing is loaded yet. It also does so when you have not
+  clicked or typed since Import. Otherwise your table stays active, so a file that takes minutes never
+  changes what you look at.
+- A file can have a comment below its data that gives another corner, for example. The table then takes that
+  corner, unless you typed one on the import screen. The line then says
+  `30 files are loaded. 1 differs from the import screen.` The list names the file with both, as in
+  `nch.csv · ss, 85 °C, from a comment below its data · the import screen showed tt, 27 °C`.
+- Safari can't read a file in parts when the app is opened from a file. A file that is too large to read
+  at once is then named, and the line says how to load it.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.

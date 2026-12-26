@@ -137,6 +137,21 @@ export interface GridHeader extends Pick<Grid, 'axes' | 'shape'> {
   };
 }
 
+/** The names of the columns of a table, and of those that are axes, with their values where they are
+ *  known. A GridHeader is one. */
+export interface GridColumns {
+  readonly axes: readonly { readonly name: string; readonly values?: Float64Array }[];
+  readonly quantities: GridHeader['quantities'];
+}
+
+/** What the start of a file says of its table: who it is, and which columns it has. Nothing here comes
+ *  from a value, because none is read yet. Each table is one. */
+export interface TableStart {
+  readonly id: TableId;
+  readonly meta: TableMeta;
+  readonly grid: GridColumns;
+}
+
 /** What a table says of itself, whether or not its values are in memory. */
 interface TableIdentity {
   readonly id: TableId;
