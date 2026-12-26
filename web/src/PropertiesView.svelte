@@ -272,6 +272,8 @@
   .scap,
   .snote {
     margin: 0;
+  }
+  .snote {
     font-size: calc(0.76rem * var(--text-scale));
     color: var(--muted);
   }
