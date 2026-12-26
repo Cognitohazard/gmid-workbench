@@ -280,9 +280,10 @@ describe('what a proof has to hold with', () => {
     const { axes } = forProof([span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })]);
     expect(axes.map((a) => a.table)).toEqual([nmos, pmos]);
     // An error of 20 mV of one and an error of 20 mV of the other add up, though one shift of both cancels.
-    const again = ({ table, shift }: TableShift): number =>
-      shift.by === 'straight' ? 0.03 + (table === nmos ? 0.02 : -0.02) : 0.03;
-    const devices = [span(nmos, on), span(pmos, { ...on, vds: -0.5, vgs: -0.6 })];
+    const again = ({ devices: [device], shift }: TableShift): number =>
+      shift.by === 'straight' ? 0.03 + (device === 'M1' ? 0.02 : -0.02) : 0.03;
+    const p = { ...span(pmos, { ...on, vds: -0.5, vgs: -0.6 }), device: 'M2' };
+    const devices = [span(nmos, on), p];
     expect(openBy(0.03, devices, again)).toMatchObject({
       kind: 'table-error',
       miss: 0.03,
@@ -383,9 +384,8 @@ describe('what a proof has to hold with', () => {
     /** Each group of transistors moves the miss of 1 by its own part. */
     const source = (pair: number, third: number) => {
       const again = ({ shift, devices: on }: TableShift): number => {
-        const moves = (d: string): boolean => !on || on.includes(d);
         if (shift.by !== 'lower') return 1;
-        return 1 + (moves('M1') ? pair : 0) + (moves('M3') ? third : 0);
+        return 1 + (on.includes('M1') ? pair : 0) + (on.includes('M3') ? third : 0);
       };
       const reason = openBy(1, devices, again, (d) => d[d.length - 1]);
       return reason?.kind === 'table-error' ? reason.source : undefined;
@@ -397,16 +397,46 @@ describe('what a proof has to hold with', () => {
     expect(source(0.6, 0.6)?.simulate).toBeUndefined();
   });
 
-  it('moves the transistors of one length at a time, and adds what they change', () => {
+  it.each([
+    ['l', 7e-7, 1.5e-6],
+    ['vsb', 0.05, 0.16],
+    ['vds', 0.51, 0.52],
+  ] as const)('moves the transistors at each %s alone, and adds what they change', (axis, a, b) => {
     // The change of each transistor cancels that of the other one.
     const by: Record<string, number> = { M1: 0.6, M2: -0.6 };
-    const again = ({ shift, devices = ['M1', 'M2'] }: TableShift): number =>
-      1 + (shift.axis === 'l' ? devices.reduce((sum, d) => sum + by[d], 0) : 0);
-    const two = (l: number) => [span(nmos, on), { ...span(nmos, { ...on, l }), device: 'M2' }];
-    expect(openBy(1, two(1.5e-6), again)).toMatchObject({
-      error: expect.closeTo(1.2) as number,
-    });
-    expect(openBy(1, two(on.l), again)).toBeUndefined();
+    const again = ({ shift, devices }: TableShift): number =>
+      1 + (shift.axis === axis ? devices.reduce((sum, d) => sum + by[d], 0) : 0);
+    const two = (at: number) => [
+      span(nmos, { ...on, [axis]: a }),
+      { ...span(nmos, { ...on, [axis]: at }), device: 'M2' },
+    ];
+    expect(openBy(1, two(b), again)).toMatchObject({ error: expect.closeTo(1.2) as number });
+    expect(openBy(1, two(a), again)).toBeUndefined();
+  });
+
+  it('asks once for each shift of a table along a voltage if the proof holds', () => {
+    const asked: string[] = [];
+    const again =
+      (holds: boolean) =>
+      ({ shift, devices }: TableShift, onlyMiss?: boolean): number | 'unproved' => {
+        if (shift.axis !== 'vds') return 1;
+        asked.push(`${devices.join(' ')} ${shift.by}${onlyMiss ? ' only the miss' : ''}`);
+        return holds || onlyMiss ? 1 + 0.1 * devices.length : 'unproved';
+      };
+    const two = [
+      span(nmos, { ...on, vds: 0.51 }),
+      { ...span(nmos, { ...on, vds: 0.52 }), device: 'M2' },
+    ];
+    expect(openBy(1, two, again(true))).toBeUndefined();
+    expect(asked).toEqual([
+      'M1 M2 near',
+      'M1 M2 far',
+      'M1 near only the miss',
+      'M1 far only the miss',
+      'M2 near only the miss',
+      'M2 far only the miss',
+    ]);
+    expect(openBy(1, two, again(false))).toMatchObject({ kind: 'table-error', miss: 1 });
   });
 
   it('names that length on a proof that holds too, and nothing on one at stored lengths', () => {

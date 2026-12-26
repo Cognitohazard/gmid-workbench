@@ -1,9 +1,12 @@
 // How far a number of a sheet can be off because its transistors are read between the stored points of
-// their tables. The design is calculated again on tables whose reads are shifted, one table at a time and
-// along one axis at a time (read/shift.ts). A number takes its largest change along each axis of each
-// table, and these add. One shift moves every quantity of every transistor on that table together, so
-// errors that cancel in the circuit cancel here too. An NMOS table and a PMOS table move by themselves,
-// because their errors are not alike. It is an estimate: the real error can be smaller or larger.
+// their tables. The design is calculated again on tables whose reads are shifted, along one axis at a time
+// (read/shift.ts). One shift moves every quantity of several transistors on one table together, so errors that
+// cancel in the circuit cancel here too. A number takes its largest change by each of these groups, and the
+// changes add. It is an estimate: the real error can be smaller or larger.
+//
+// The errors at two lengths are not alike, so a group has one length. Along a voltage, the errors of two
+// transistors mostly cancel where the circuit subtracts them, so a number has one group there. Nothing says that
+// they do, so a proof has a group for each voltage.
 //
 // A mark beside a number takes the shifts that say how smooth the table is at its stored points. What sets
 // a verdict takes more (VerdictShift): a proof that no design exists, and a requirement that fails. The
@@ -27,7 +30,7 @@ export interface TableError {
   /** The estimate, in the unit of the number, at least 0. A change that is rounding noise
    *  (MARGIN_SNAP_REL) counts as 0. */
   readonly error: number;
-  /** The shift that gives most of it. Absent where the error is 0. */
+  /** Where most of it comes from. Absent where the error is 0. */
   readonly most?: MostShift;
   /** What the estimate leaves out. With `no-result` among it, the error is at least this large. Absent where
    *  it leaves out nothing. */
@@ -36,10 +39,14 @@ export interface TableError {
   readonly isWide?: true;
 }
 
-/** The shift that gives most of an error, with the devices that it moves: those on one table that are read
- *  between two stored points of its axis. */
-export interface MostShift extends Shift {
+/** The axis of a table that gives most of an error. */
+export interface MostShift {
+  readonly axis: string;
+  /** The devices on the table that are read between two stored points of the axis. */
   readonly devices: readonly string[];
+  /** Those of them that move together and give more than half of it, with the shift that does. Absent where it is
+   *  split among several lengths or voltages. */
+  readonly mostly?: { readonly by: ShiftBy; readonly devices: readonly string[] };
 }
 
 /** A device read between two stored points of an axis of its table. */
@@ -96,11 +103,10 @@ export function shifted(table: DeviceTable, shift: Shift): DeviceTable {
   return out;
 }
 
-/** A shift of one table, with the others as they are. With `devices`, it moves the table of those alone. */
+/** A shift of the table of some devices, with the tables of the others as they are. */
 export interface TableShift {
-  readonly table: DeviceTable;
   readonly shift: Shift;
-  readonly devices?: readonly string[];
+  readonly devices: readonly string[];
 }
 
 /** A device that is read from its table, over the range that a proof is about: its coordinate along each
@@ -113,7 +119,7 @@ export interface DeviceSpan {
   readonly other: (axis: string) => number | undefined;
 }
 
-/** The shifts of one table along one axis. */
+/** The shifts along one axis of a table that move some devices together. */
 export interface AxisShifts {
   readonly table: DeviceTable;
   readonly axis: string;
@@ -121,7 +127,7 @@ export interface AxisShifts {
   readonly marks: ReadonlySet<ShiftBy>;
   /** Those that a verdict takes: the same ones, and more between two stored lengths. */
   readonly verdict: ReadonlySet<ShiftBy>;
-  /** The devices on the table that are read between two stored points of the axis. */
+  /** Those devices. Each is read between two stored points of the axis. */
   readonly devices: readonly string[];
 }
 
@@ -139,9 +145,10 @@ export interface ErrorShifts {
 }
 
 /** `isProof` says that the devices are those behind a proof. It has to hold with every error that the table
- *  allows, so it counts below the first step of vds only where that step is small (PROOF_STEP). */
+ *  allows. So devices at two voltages have their own shifts, and reads below the first step of vds count only
+ *  where that step is small (PROOF_STEP). */
 export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): ErrorShifts {
-  const axes = new Map<DeviceTable, Map<string, MutableShifts>>();
+  const axes: MutableShifts[] = [];
   const reads: ReadBetween[] = [];
   const marks = new GapList();
   const verdict = new GapList();
@@ -166,8 +173,13 @@ export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): Erro
         at === undefined || to === undefined ? [values[0], values[values.length - 1]] : [at, to];
       const between = betweenAlong(axis, a, b, fromZero);
       if (!between.length) continue;
-      const of = shiftsAlong(axes, table, name);
-      of.devices.add(device);
+      const place = name === 'l' || isProof ? placeOf(at, to, device) : '';
+      let of = axes.find((a) => a.table === table && a.axis === name && a.place === place);
+      if (!of) {
+        of = { table, axis: name, place, marks: new Set(), verdict: new Set(), devices: [] };
+        axes.push(of);
+      }
+      of.devices.push(device);
       for (const { shifts, forVerdict, without } of between) {
         for (const by of shifts) of.marks.add(by);
         for (const by of [...shifts, ...forVerdict]) of.verdict.add(by);
@@ -179,14 +191,30 @@ export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): Erro
     }
   }
   return {
-    axes: [...axes].flatMap(([table, of]) =>
-      [...of]
-        .filter(([, { verdict: by }]) => by.size)
-        .map(([axis, { devices: on, ...by }]) => ({ table, axis, ...by, devices: [...on] })),
-    ),
+    axes: axes.flatMap(({ place: _, ...of }) => (of.verdict.size ? [of] : [])),
     reads,
     gaps: { marks: marks.all(), verdict: verdict.all() },
   };
+}
+
+/** The same shifts with the devices at every voltage of a table moved together. Those at two lengths stay
+ *  apart. */
+export function movedTogether(axes: readonly AxisShifts[]): readonly AxisShifts[] {
+  const out: AxisShifts[] = [];
+  for (const a of axes) {
+    const i = out.findIndex(({ table, axis }) => table === a.table && axis === a.axis);
+    if (i < 0 || a.axis === 'l') out.push(a);
+    else {
+      const { marks, verdict, devices } = out[i];
+      out[i] = {
+        ...a,
+        marks: new Set([...marks, ...a.marks]),
+        verdict: new Set([...verdict, ...a.verdict]),
+        devices: [...devices, ...a.devices],
+      };
+    }
+  }
+  return out;
 }
 
 /** The shifts behind a proof about devices of known length that can be at any voltage of their tables. */
@@ -216,23 +244,20 @@ export function readsBelowFirstStep({ grid }: DeviceTable): boolean {
   return step !== undefined && step <= PROOF_STEP;
 }
 
-interface MutableShifts {
+interface MutableShifts extends AxisShifts {
+  /** What its devices have in common (placeOf), where not every device on the table is in it. */
+  readonly place: string;
   readonly marks: Set<ShiftBy>;
   readonly verdict: Set<ShiftBy>;
-  readonly devices: Set<string>;
+  readonly devices: string[];
 }
 
-function shiftsAlong(
-  axes: Map<DeviceTable, Map<string, MutableShifts>>,
-  table: DeviceTable,
-  axis: string,
-): MutableShifts {
-  let of = axes.get(table);
-  if (!of) axes.set(table, (of = new Map()));
-  let by = of.get(axis);
-  if (!by) of.set(axis, (by = { marks: new Set(), verdict: new Set(), devices: new Set() }));
-  return by;
-}
+/** Where a device is read along an axis at both ends of what a proof is about, without the rounding between two
+ *  devices at one point. A device with no result at an end stands for itself. */
+const placeOf = (at: number | undefined, to: number | undefined, device: string): string =>
+  at === undefined || to === undefined
+    ? device
+    : [at, to].map((x) => (Math.abs(x) < 1e-9 ? 0 : x).toPrecision(6)).join(' ');
 
 /** One gap for each table and axis, or each first step, with every device that it is about. */
 class GapList {
@@ -257,13 +282,13 @@ export interface ShiftedRun<N> {
   readonly by: ShiftBy;
   readonly numbers: N;
 }
-/** The runs of one axis of one table. */
-export interface AxisRuns<N> extends Pick<AxisShifts, 'axis' | 'devices'> {
+/** The runs with some devices moved together along an axis. */
+export interface AxisRuns<N> extends Pick<AxisShifts, 'table' | 'axis' | 'devices'> {
   readonly runs: readonly ShiftedRun<N>[];
 }
 
-/** The error of one number, from its change in each run: its largest change along each axis of each table,
- *  and these add. `change` gives no number where the run has none, and the error is then at least the largest
+/** The error of one number, from its change in each run: its largest change by each group of devices that move
+ *  together, and these add. `change` gives no number where the run has none, and the error is then at least the largest
  *  of the others. `scale` is the size the number is taken from, and `gaps` what no shift moves. */
 export function errorOver<N>(
   axes: readonly AxisRuns<N>[],
@@ -271,25 +296,41 @@ export function errorOver<N>(
   scale: number,
   gaps: readonly TableErrorGap[] = [],
 ): TableError {
-  let error = 0;
-  let most: { readonly shift: MostShift; readonly by: number } | undefined;
   const lost = new Set<string>();
-  for (const { axis, devices, runs } of axes) {
-    let largest: typeof most;
+  const parts = axes.flatMap(({ runs, ...of }): ErrorPart[] => {
+    let largest: ErrorPart | undefined;
     for (const { by, numbers } of runs) {
-      const moved = Math.abs(change(numbers) ?? NaN);
-      if (Number.isNaN(moved)) lost.add(axis);
-      else if (!largest || moved > largest.by)
-        largest = { shift: { axis, by, devices }, by: moved };
+      const error = Math.abs(change(numbers) ?? NaN);
+      if (Number.isNaN(error)) lost.add(of.axis);
+      else if (!largest || error > largest.error) largest = { ...of, by, error };
     }
-    if (!largest) continue;
-    error += largest.by;
-    if (!most || largest.by > most.by) most = largest;
-  }
+    return largest ? [largest] : [];
+  });
+  const error = sumOf(parts);
   const out = [...gaps, ...[...lost].map((axis) => ({ why: 'no-result', axis }) as const)];
   return {
-    ...(most && error > MARGIN_SNAP_REL * scale ? { error, most: most.shift } : { error: 0 }),
+    ...(error > MARGIN_SNAP_REL * scale ? { error, most: mostOf(parts) } : { error: 0 }),
     ...(out.length ? { gaps: out } : {}),
+  };
+}
+
+/** The largest change of a number by some devices that move together. */
+interface ErrorPart extends Pick<AxisShifts, 'table' | 'axis' | 'devices'> {
+  readonly by: ShiftBy;
+  readonly error: number;
+}
+const sumOf = (parts: readonly ErrorPart[]): number =>
+  parts.reduce((sum, { error }) => sum + error, 0);
+
+function mostOf(parts: readonly ErrorPart[]): MostShift {
+  const [most] = parts
+    .map(({ table, axis }) => parts.filter((p) => p.table === table && p.axis === axis))
+    .sort((a, b) => sumOf(b) - sumOf(a));
+  const mostly = most.find(({ error }) => error > sumOf(most) / 2);
+  return {
+    axis: most[0].axis,
+    devices: most.flatMap(({ devices }) => devices),
+    ...(mostly ? { mostly: { by: mostly.by, devices: mostly.devices } } : {}),
   };
 }
 
@@ -310,27 +351,17 @@ export type ErrorSource =
   | MostlyFrom
   | { readonly axis?: undefined; readonly reads?: undefined; readonly simulate: 'design' };
 
-/** Where most of an error comes from. `alone` gives the change of the number where that shift moves the table
- *  of some devices alone, and `typed` picks the one of several transistors with one length whose length the
- *  sheet writes. */
+/** Where most of an error comes from. `typed` picks the one of several transistors with one length whose length
+ *  the sheet writes. */
 export function sourceOf(
-  most: MostShift,
+  { axis, devices, mostly }: MostShift,
   reads: readonly ReadBetween[],
-  change: () => number,
-  alone: (devices: readonly string[]) => number,
   typed: (devices: readonly string[]) => string,
 ): MostlyFrom {
-  const moved = reads.filter((r) => r.axis === most.axis && most.devices.includes(r.device));
-  const source = { axis: most.axis, reads: moved };
-  if (most.axis !== 'l') return source;
-  const lengths = [...new Set(moved.map((r) => r.at))].map((l) => moved.filter((r) => r.at === l));
-  const group =
-    lengths.length === 1
-      ? lengths[0]
-      : causeOf(change(), lengths, (of) => alone(of.map((r) => r.device)));
-  if (!group) return source;
-  const device = typed(group.map((r) => r.device));
-  return { ...source, simulate: group.find((r) => r.device === device) };
+  const along = reads.filter((r) => r.axis === axis && devices.includes(r.device));
+  const device = axis === 'l' && mostly ? typed(mostly.devices) : undefined;
+  const simulate = along.find((r) => r.device === device);
+  return { axis, reads: along, ...(simulate ? { simulate } : {}) };
 }
 
 /** The part of a design that gives most of a change: the one without which the least of it remains, where
