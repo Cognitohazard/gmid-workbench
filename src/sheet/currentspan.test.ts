@@ -7,7 +7,13 @@ import { generateEkvDevice } from '../demo/ekv';
 import { bytesKept, keepAtMost, makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
-import { currentLimits, type LimitsBy, type Range, type SizedTransistor } from './currentspan';
+import {
+  currentLimits,
+  farthestOutside,
+  type LimitsBy,
+  type Range,
+  type SizedTransistor,
+} from './currentspan';
 import { columnOf } from '../read';
 import { numbersFrom } from './file/file.fixtures';
 import { shifted, shiftsAnywhere } from './tableshift';
@@ -277,5 +283,22 @@ describe('the limits of a current', () => {
     const id = columnOf(n.grid, 'id')!;
     const leaking = withColumns(n, { id: id.map((i) => (i ? i + (3 * last * n.meta.W!) / W : 0)) });
     expect(most(leaking, to(-0.5))).toBe(Infinity);
+  });
+});
+
+describe('the voltage of a transistor that is outside its table', () => {
+  const table = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+  const sized = { polarity: 'n', table, W, L } as const;
+  const above = (s: number) => ({ d: 1.8, g: 0, s, b: 0 });
+
+  it('is the one that is the farthest outside', () => {
+    expect(farthestOutside(sized, above(0.3))).toMatchObject({ quantity: 'vgs', asked: -0.3 });
+    expect(farthestOutside(sized, { ...above(1), g: 1.8 })).toMatchObject({ quantity: 'vsb' });
+  });
+
+  it('is not the gate voltage of a switch that is off', () => {
+    const off = { ...sized, switch: { region: 'triode' } } as const;
+    expect(farthestOutside(off, above(0.3))).toBeUndefined();
+    expect(farthestOutside(off, above(1))).toMatchObject({ quantity: 'vsb', asked: 1 });
   });
 });

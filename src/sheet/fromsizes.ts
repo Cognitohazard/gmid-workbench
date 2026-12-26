@@ -122,12 +122,12 @@ export function findFromSizes(
 function landAt(ctx: SolveContext, names: readonly string[], point: PointVoltages): boolean {
   if (landTogether(ctx, point)) return true;
   const { circuit } = ctx.run;
-  const past = outsideAtPoint(circuit, names, point);
-  if (!past) return false;
   // The current of a switch that is off is known past the end of its table too, so its voltages are exact in there.
   const inside = sizedVoltages(circuit, names, 'in-table')!.points;
   const exact = inside.find((other) => !apartAt([other, point]).length);
   if (exact && landTogether(ctx, exact)) return true;
+  const past = outsideAtPoint(circuit, names, point);
+  if (!past) return false;
   const { names: of, outside, range } = past;
   const others = new Map([...point].filter(([name]) => !of.includes(name)));
   failTogether(ctx, of, { range, held: [], outside, othersFound: others.size > 0 });

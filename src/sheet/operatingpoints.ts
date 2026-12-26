@@ -98,7 +98,7 @@ export interface CircuitPart {
   /** The values to find in it. */
   readonly values: ReadonlySet<string>;
   /** Its transistors, each with what its limits are read from (SizedTransistor). */
-  readonly devices: readonly (Pick<SizedTransistor, 'polarity' | 'table' | 'L' | 'bodyOnSource'> & {
+  readonly devices: readonly (Omit<SizedTransistor, 'isDiode' | 'gateOnSource' | 'bodyOnDrain'> & {
     readonly device: string;
     readonly on: DeviceNodes;
   })[];
@@ -241,11 +241,10 @@ export function openVoltages(
       const isIn = (device: FlatDevice): boolean =>
         of.some(({ devices }) => devices.has(nameOf(device)));
       const devices = circuit.flat.devices.filter(isIn).map((device) => {
-        const { table, L } = circuit.sizedOn(device);
+        const { table, W, L } = circuit.sizedOn(device);
         const { name, on } = device;
-        const bodyOnSource = on.b === on.s;
-        const polarity = polarityOf(device);
-        return { device: name, on, polarity, table: table!, L, bodyOnSource };
+        const size = { polarity: polarityOf(device), table: table!, W: W!, L };
+        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...switchOf(device) };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -410,6 +409,10 @@ function rangeOf(
 // --- the currents -----------------------------------------------------------------------------------
 
 const polarityOf = ({ line }: FlatDevice): 'n' | 'p' => (line.polarity === 'p' ? 'p' : 'n');
+
+/** The line of a switch that can be off (SizedTransistor.switch). */
+const switchOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch'> =>
+  isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {};
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
@@ -698,7 +701,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
-      ...(isSwitch(device.line) && device.line.switchIs !== 'on' ? { switch: device.line } : {}),
+      ...switchOf(device),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

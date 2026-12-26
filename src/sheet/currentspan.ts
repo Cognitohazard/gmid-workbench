@@ -26,7 +26,7 @@ import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
 import type { TransistorLine } from './lines';
-import { mostPastEnd, offFrom } from './off';
+import { isOffAt, mostPastEnd, offFrom } from './off';
 import { diodeFolded } from './transistor';
 
 /** A voltage this close to the end of a table counts as inside it [V]. */
@@ -541,19 +541,25 @@ export const lackingAxis = ({
 
 /** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
  *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward, because no table
- *  holds that. */
+ *  holds that. The V_GS of a switch that is off can be outside, because its current is known there too (off.ts). */
 export function farthestOutside(
-  { polarity, table }: Pick<SizedTransistor, 'polarity' | 'table'>,
+  of: Pick<SizedTransistor, 'polarity' | 'table' | 'W' | 'L' | 'switch'>,
   at: Readonly<Record<'d' | 'g' | 's' | 'b', number>>,
 ): Pick<OutsideTable, 'quantity' | 'asked' | 'held'> | undefined {
+  const { polarity, table } = of;
   const signs = signsOf(polarity, axesOf(table));
   if (typeof signs === 'string' || (at.d - at.s) * (polarity === 'p' ? -1 : 1) < 0)
     return undefined;
-  const volts = { vgs: at.g - at.s, vds: at.d - at.s, vsb: at.b - at.s };
+  const volts = {
+    vgs: signs.m * (at.g - at.s),
+    vds: signs.m * (at.d - at.s),
+    vsb: signs.k * (at.b - at.s),
+  };
+  const isOff = of.switch && isOffAt({ ...of.switch, ...of, vsb: volts.vsb }, volts.vgs);
   const reads = (['vgs', 'vds', 'vsb'] as const).flatMap((quantity) => {
     const { values = [] } = table.grid.axes.find((a) => a.name === quantity) ?? {};
-    if (values.length < 2) return [];
-    const asked = (quantity === 'vsb' ? signs.k : signs.m) * volts[quantity];
+    if (values.length < 2 || (isOff && quantity === 'vgs')) return [];
+    const asked = volts[quantity];
     const held: [number, number] = [Math.min(...values), Math.max(...values)];
     return [{ by: Math.max(held[0] - asked, asked - held[1]), read: { quantity, asked, held } }];
   });
