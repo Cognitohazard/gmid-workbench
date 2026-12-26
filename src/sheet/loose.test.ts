@@ -74,30 +74,54 @@ describe('the transistor that leaves saturation first', () => {
     };
   };
 
+  /** A sheet without its loops and with other numbers for some of its params. */
+  const withNumbers =
+    (numbers: Readonly<Record<string, number>>) =>
+    (file: FileSheet): FileSheet => ({
+      ...withoutLoops(file),
+      params: file.params!.map((p) => ({ ...p, value: numbers[p.name] ?? p.value })),
+    });
+
   it.each([
-    ['otas/gain-boosted-cascode-ota.json', 'casc_n'],
-    ['otas/folded-cascode-ota.json', 'ncasc'],
-    ['multistage/fd-telescopic-ota.json', 'cascn'],
-  ])('is at its edge in %s where the current has the error of the note', (file, device) => {
-    const design = designOf(sheet(file, withoutLoops));
-    const { nodes, loose } = heldNodes(design)!;
-    const [{ node, leaves }] = loose;
-    expect(leaves!.device).toBe(device);
-    expect(leaves!.error).toBeLessThan(0.01);
-    let last = design.sized;
-    /** The headroom of the transistor at a part of that error. The search starts at the point before. */
-    const roomAt = (part: number): number => {
-      const levels = Object.entries(last.nodes!.levels);
-      const near = Object.fromEntries(levels.map(([n, { level }]) => [nodeVoltageName(n), level]));
-      const off = withError(design, nodes[node].moves[0].device, part * leaves!.error);
-      last = evaluatePartly(off, {}, undefined, { near });
-      const { checks } = last.blocks!.find(({ name }) => name === device)!;
-      return checks.find(({ id }) => id === 'region')!.margin;
-    };
-    const sign = roomAt(0.3) < roomAt(-0.3) ? 1 : -1;
-    const [half, before, after] = [0.6, 0.95, 1.05].map((part) => roomAt(sign * part));
-    expect(half).toBeGreaterThan(before);
-    expect(before).toBeGreaterThan(0);
-    expect(after).toBeLessThan(0);
+    ['otas/gain-boosted-cascode-ota.json', 'casc_n', {}],
+    ['otas/folded-cascode-ota.json', 'ncasc', {}],
+    ['multistage/fd-telescopic-ota.json', 'cascn', {}],
+    // The second stage takes a much larger error than the first one to move the output as far.
+    ['multistage/two-stage-miller-ota.json', 's2', { VDD: 1.5, V_out2: 1.1 }],
+  ])(
+    'is at its edge in %s where the current has the error of the note',
+    (file, device, numbers) => {
+      const design = designOf(sheet(file, withNumbers(numbers)));
+      const { nodes, loose } = heldNodes(design)!;
+      const [{ node, leaves }] = loose;
+      expect(leaves!.device).toBe(device);
+      expect(leaves!.error).toBeLessThan(0.01);
+      let last = design.sized;
+      /** The headroom of the transistor at a part of that error. The search starts at the point before. */
+      const roomAt = (part: number): number => {
+        const levels = Object.entries(last.nodes!.levels);
+        const near = Object.fromEntries(
+          levels.map(([n, { level }]) => [nodeVoltageName(n), level]),
+        );
+        const off = withError(design, nodes[node].moves[0].device, part * leaves!.error);
+        last = evaluatePartly(off, {}, undefined, { near });
+        const { checks } = last.blocks!.find(({ name }) => name === device)!;
+        return checks.find(({ id }) => id === 'region')!.margin;
+      };
+      const sign = roomAt(0.3) < roomAt(-0.3) ? 1 : -1;
+      const [half, before, after] = [0.6, 0.98, 1.02].map((part) => roomAt(sign * part));
+      expect(half).toBeGreaterThan(before);
+      expect(before).toBeGreaterThan(0);
+      expect(after).toBeLessThan(0);
+    },
+  );
+
+  it('takes the same error in either half of a fully differential amplifier', () => {
+    const [{ leaves }] = heldOf(sheet('multistage/fd-telescopic-ota.json', withoutLoops)).loose;
+    const errorOf = (name: string): number =>
+      leaves!.errors.find(({ device }) => device === name)!.error;
+    expect(leaves!.errors[0].error).toBeCloseTo(leaves!.error, 9);
+    for (const name of ['load', 'in'])
+      expect(errorOf(name) / errorOf(`${name}_b`), name).toBeCloseTo(1, 4);
   });
 });

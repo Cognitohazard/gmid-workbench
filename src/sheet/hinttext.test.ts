@@ -20,7 +20,7 @@ describe('the hint at a node that only output resistances hold', () => {
   });
 
   it('says which transistor leaves saturation where that comes first', () => {
-    const leaves = { device: 'casc_n', error: 0.00215 };
+    const leaves = { device: 'casc_n', error: 0.00215, errors: [] };
     const far = { moves: [{ device: 'mir', by: 2.1 }], gds: 2 } as const;
     expect(textOf(lineOfHint(looseText({ node: 'out', leaves }, far)))).toBe(
       '0.2 % of mir.id takes casc_n out of saturation.',

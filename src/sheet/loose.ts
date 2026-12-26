@@ -29,7 +29,13 @@ export interface LooseNode {
   /** The transistor that leaves saturation first, and the error in a current that takes it there, as a share. The
    *  current is that of the transistor that moves the node most. Present only where this error is at most
    *  CURRENT_ERROR. */
-  readonly leaves?: { readonly device: string; readonly error: number };
+  readonly leaves?: {
+    readonly device: string;
+    readonly error: number;
+    /** For each transistor that moves the node: the error in its current that takes any transistor out of
+     *  saturation, in the order of the moves. */
+    readonly errors: readonly { readonly device: string; readonly error: number }[];
+  };
 }
 
 /** A required voltage that no feedback loop holds, at a point where it is not the one that the design requires. */
@@ -161,13 +167,18 @@ function edgeOf(
  *
  * The slopes at the design point say which transistors it can be, and about how far the node moves until then. The
  * output resistances change on the way, so the circuit is then calculated in full. Each calculation holds the node
- * at a voltage and finds the other voltages again. The current that Kirchhoff's current law misses there is the one
- * that the error gives. Undefined where an error of CURRENT_ERROR takes no transistor out of saturation.
+ * at a voltage and finds the other voltages again, with every current law but one. The current that this law misses
+ * is the one that the error gives. Undefined where an error of CURRENT_ERROR takes no transistor out of saturation.
+ *
+ * For the other transistors, the slopes give the error. It is corrected by what the full calculation changed for the
+ * first one. The slopes read each of them alone, because the halves of a fully differential amplifier move apart
+ * when the current of one half is off.
  */
 function leavesFirst({ pass, circuit, nodes }: Calculated, node: string): LooseNode['leaves'] {
   const id = searchedAt(pass, node);
   if (id === undefined) return undefined;
-  const { device: moving, by } = nodes.get(node)!.moves[0];
+  const { moves } = nodes.get(node)!;
+  const [{ device: moving, by }] = moves;
   const { devices } = flatCircuit(pass.of.circuit.tree.levels.values());
   const roomsIn = ({ sized }: Pass) =>
     devices.flatMap(({ name, line, at }) => {
@@ -177,39 +188,53 @@ function leavesFirst({ pass, circuit, nodes }: Calculated, node: string): LooseN
   // A transistor that is out of saturation at the design point can't leave it.
   const saturated = roomsIn(pass).filter(({ room }) => room > 0);
   const { of: calculation, trial: found } = pass;
-  const others = searchedIn(calculation).filter((other) => other !== id);
+  const searched = searchedIn(calculation);
+  const others = searched.filter((other) => other !== id);
+  // The law at the drain of the transistor with the error. Only there is the current that it misses this error. At
+  // the output of a second stage, it is far larger, and the slopes change on the way.
+  const { on } = devices.find(({ name }) => name === moving)!;
+  const broken = searchedAt(pass, on.d) ?? id;
+  const laws = searched.filter((law) => law !== broken);
   let at = pass;
   const misses =
     (held: number) =>
     (values: readonly number[]): readonly number[] | undefined => {
       const trial = Object.fromEntries(others.map((other, i) => [other, values[i]]));
       at = calculation.run({ ...trial, [id]: held }, at);
-      return missesIn(at, others);
+      return missesIn(at, laws);
     };
   const start = others.map((other) => found[other]);
-  const slopes = slopesAt(start, misses(found[id]), toleranceOf);
+  const read = slopesAt(start, misses(found[id]), toleranceOf);
+  // A law stands here beside the voltage of another node, so it doesn't have to hold by that voltage alone.
+  const slopes = read && { ...read, own: start.map(() => Infinity) };
   /** The circuit with the node held where the slopes put it for an error `x`, in CURRENT_ERROR. */
   const heldAt = (x: number): Pass | undefined =>
     slopes && stepped(start, misses(found[id] + x * by), slopes, toleranceOf, Infinity)
       ? at
       : undefined;
-  const moveOf = (at: string): number =>
-    nodes.get(at)?.moves.find(({ device }) => device === moving)?.by ?? 0;
-  const opens = new Map(
-    circuit.currents.map(({ part, outOf, into }) => [part, moveOf(outOf) - moveOf(into)]),
-  );
-  const firstOf = (sign: 1 | -1): Least[] => {
-    const guess = Math.min(
-      ...saturated.flatMap(({ device, room }) => {
-        const closes = -sign * (opens.get(device) ?? 0);
-        return closes > 0 ? [room / closes] : [];
-      }),
+  /** The error at which the slopes take the first transistor out of saturation, for the current of `device`. */
+  const straight = (device: string, signs: readonly (1 | -1)[] = [1, -1]): number => {
+    const moveOf = (at: string): number =>
+      nodes.get(at)?.moves.find((move) => move.device === device)?.by ?? 0;
+    const opens = new Map(
+      circuit.currents.map(({ part, outOf, into }) => [part, moveOf(outOf) - moveOf(into)]),
     );
+    return Math.min(
+      ...signs.flatMap((sign) =>
+        saturated.map(({ device: other, room }) => {
+          const closes = -sign * (opens.get(other) ?? 0);
+          return closes > 0 ? room / closes : Infinity;
+        }),
+      ),
+    );
+  };
+  const firstOf = (sign: 1 | -1): Least[] => {
+    const guess = straight(moving, [sign]);
     if (!(guess <= 1)) return [];
-    /** What the law of the node misses for an error, and what it misses for each one close to the design point. */
+    /** What the law misses for an error, and what it misses for each one close to the design point. */
     const missAt = (x: number): number => {
       const now = heldAt(sign * x);
-      return (now && missesIn(now, [id])?.[0]) ?? NaN;
+      return (now && missesIn(now, [broken])?.[0]) ?? NaN;
     };
     const slope = missAt(guess / 10) / (guess / 10);
     const leastAt = (x: number): Least | undefined => {
@@ -225,5 +250,12 @@ function leavesFirst({ pass, circuit, nodes }: Calculated, node: string): LooseN
     return [edgeOf(leastAt, least, guess) ?? []].flat();
   };
   const [first] = [...firstOf(1), ...firstOf(-1)].sort((a, b) => a.error - b.error);
-  return first && { device: first.device, error: first.error * CURRENT_ERROR };
+  if (!first) return undefined;
+  const error = first.error * CURRENT_ERROR;
+  const corrected = error / straight(moving);
+  return {
+    device: first.device,
+    error,
+    errors: moves.map(({ device }) => ({ device, error: corrected * straight(device) })),
+  };
 }
