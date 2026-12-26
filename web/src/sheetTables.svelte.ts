@@ -11,14 +11,17 @@ import {
   unloadedDevice,
   unresolvedDevice,
   type AnyTable,
+  type CharacterizedDevice,
   type LinedSheet,
+  type NetlistDevice,
   type Verdict,
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
 import { closedIn } from './designresults';
-import { describeBinding, shownAt, type Bench } from './families';
+import { bindingModelName, describeBinding, shownAt, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
 import { isTypedStill, type Known } from './filerows';
+import { exportTable, type ExportTable } from './netlistrows';
 import { andWords } from './words';
 
 /** The transistors that take a table, by name. */
@@ -143,6 +146,29 @@ export function sheetTables(o: {
     const sized = result?.blocks?.find(({ name }) => name === transistor)?.sizing;
     return device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || sized?.Wf);
   };
+  const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
+  /** Whether a device is written with the sheet's own device, or bound to one of its own. A
+   *  device of neither kind was sized on the sheet's table, of the other channel type. */
+  const spiceNamed = (d: NetlistDevice): boolean =>
+    !!d.device || (!!primary && primaryPolarity === d.polarity);
+  /** The model a device is written with: the device its block is bound to, else the sheet's own
+   *  device where the channel types agree, else a generic name, which the netlist says. */
+  const spiceModel = (d: NetlistDevice): string | undefined =>
+    spiceNamed(d) ? spiceTable(d) : undefined;
+  /** The table a device is sized on: the device its block is bound to, else the sheet's own. */
+  const spiceTable = (d: NetlistDevice): string | undefined =>
+    d.device ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device)) : primary?.device;
+  /** The device whose tables a device is written from: the one its block is bound to, else the sheet's
+   *  own; none for a device written under a generic name, which is not on a table of its own channel
+   *  type. */
+  const spiceDevice = (d: NetlistDevice): CharacterizedDevice | undefined =>
+    d.device ? bench.deviceOf(d.device) : spiceNamed(d) ? primary : undefined;
+  /** What the netlist reads of those tables, at the condition on screen, because each table loads the
+   *  models at its own corner. */
+  const spiceTableOf = (d: NetlistDevice): ExportTable | undefined => {
+    const dev = spiceDevice(d);
+    return dev && exportTable(dev, shownAt(dev, refKey, d.Wf), d.polarity);
+  };
   /** The lengths of a sheet file that a table doesn't store at the conditions that are checked. */
   const betweenLengths = $derived(
     primary
@@ -169,6 +195,9 @@ export function sheetTables(o: {
     boundNote,
     promptedVerdict,
     tableOfTransistor,
+    spiceModel,
+    spiceTable,
+    spiceTableOf,
     get boundGroups() {
       return boundGroups;
     },

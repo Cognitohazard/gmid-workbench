@@ -1997,7 +1997,7 @@ whose value is outside the tables of the new process reads as any other value to
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
 `Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a
 block that this line names goes to the notes, because the line already says what to load
-(`isPrompted` in `SheetPanel.svelte`).
+(`isPrompted` in `resultNotes.svelte.ts`).
 
 A block can declare its channel type and name no device. Where the tables declare a process, the
 bench counts only the devices of the active process. If exactly one loaded device has that type, the
@@ -2527,7 +2527,7 @@ requirements and transistors wait on it, and each of these says what it waits on
 sentence starts from the item that the others follow from.
 
 The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
-in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by the text of the failed item
+in full (`toldFindings` in `resultNotes.svelte.ts`). It matches a finding by the text of the failed item
 and not by its rule, because one rule can carry several findings (`tellsFinding` in
 `src/sheet/items.ts`). When the panel checks several conditions, the
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full

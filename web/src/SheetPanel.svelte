@@ -5,65 +5,36 @@
   // evaluation worker (sheetEvaluator.svelte.ts), off the page's thread.
   import {
     addressOf,
-    sameCondition,
     conditionKeyId,
     sweepable as isSweepable,
     limitName,
     limitPlace,
     lengthText,
     hintLine,
-    nodeVoltageName,
     setByText,
-    isProofOfKnown,
-    stopOf,
     conditionWords,
     treeCheckResults,
     namingRangeEnds,
     namedResults,
     RANGE_END_SEP,
-    DEFAULT_SETTINGS,
-    formatEng,
-    formatQuantity,
-    UNIT_SPACE,
-    fallbackSentences,
-    noiseSourcesIn,
-    runCaveats,
-    devicesIn,
-    noPointLine,
-    VERDICT_WORDS,
     PATH_SEP,
-    describe as describeItem,
-    findingLines,
-    tellsFinding,
-    unitsNotCheckedText,
-    widthsNotCheckedText,
-    DEVICE_NAMES,
-    simplifiedHint,
     checkLabelOf,
     paramLabelOf,
-    paramLabel,
     lineText,
     otherValueLines,
     sizedNetlist,
-    spiceNameClashes,
     sheetFile,
     type Limit,
-    type LinedSheet,
     type SheetVar,
     type SweepEnds,
     type SolveRange,
-    type QAWarning,
     type CheckResult,
-    type ConditionKey,
     type ItemRef,
     type Line,
-    type CharacterizedDevice,
     type NetlistDevice,
-    type SizedNetlist,
   } from '@gmid/mostab-core';
   import { tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { noiseLine } from './approx';
   import { calculationHost } from './calculationHost.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
@@ -72,7 +43,6 @@
   import ConversionNote from './ConversionNote.svelte';
   import CornerControl from './CornerControl.svelte';
   import Corners from './Corners.svelte';
-  import { outsideText } from './correct';
   import type { CornersBefore } from './dashboard';
   import { closedIn } from './designresults';
   import {
@@ -85,20 +55,13 @@
     type DesignList,
   } from './designs';
   import Details from './Details.svelte';
+  import EarlierCorners from './EarlierCorners.svelte';
   import type { ErrorPoint } from './errorHost.svelte';
-  import { gapText, typeset } from './errortext';
-  import {
-    bindingModelName,
-    deviceOfModel,
-    devicePdk,
-    modelFactsOf,
-    shownAt,
-    type Bench,
-  } from './families';
+  import { deviceOfModel, devicePdk, modelFactsOf, type Bench } from './families';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
   import { fileValues, NO_VALUES } from './filevalues';
-  import { CONTROL_HELP, SOLVER_HELP, NOT_YET } from './help';
+  import { CONTROL_HELP, NOT_YET } from './help';
   import InViewer from './InViewer.svelte';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
@@ -108,35 +71,25 @@
   import { mapHost } from './mapHost.svelte';
   import { comparedText } from './mapwords';
   import { NetlistCompare } from './netlistcompare.svelte';
+  import NetlistExport from './NetlistExport.svelte';
   import type { Imported } from './netlistimport.svelte';
-  import { exportTable, type ExportTable } from './netlistrows';
+  import NotesFold from './NotesFold.svelte';
   import type { SheetReport } from './opensheet';
   import Remarks from './Remarks.svelte';
-  import {
-    runSet,
-    itemAt,
-    distinct,
-    toldInFull,
-    itemKey,
-    keyOf,
-    inLine,
-    resultWords,
-  } from './resultWords.svelte';
+  import RestsOn from './RestsOn.svelte';
+  import { ERROR_UNKNOWN, resultNotes } from './resultNotes.svelte';
+  import { itemKey, keyOf, inLine, resultWords } from './resultWords.svelte';
   import Sensitivity, { type FirstCheck } from './Sensitivity.svelte';
   import SheetHead, { type OpenSheets } from './SheetHead.svelte';
   import { sheetTables } from './sheetTables.svelte';
   import type { SheetViewer } from './sheetviewer.svelte';
   import { ignoredIn, placesToCover } from './simplifications';
-  import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import SpiceExport from './SpiceExport.svelte';
   import Sweep from './Sweep.svelte';
   import { sweepHost } from './sweepHost.svelte';
   import { arrowStep } from './tabkeys';
-  import { wordOf } from './verdict';
   import VerdictLine from './VerdictLine.svelte';
   import { verdictWords } from './verdictWords.svelte';
   import Why from './Why.svelte';
-  import { andWords, capital } from './words';
 
   let {
     designs,
@@ -221,17 +174,13 @@
   const { evaluator, search, errors, outsideRanges } = calculation;
   const { condLabel, condText } = calculation;
   const { waiting, stoppedLines, shownSheet, rrCut } = $derived(calculation);
-  const { conditions, nominalKey, keys, baseKey, multi, single, holding } = $derived(calculation);
-  const { runs, firstRun, several, homeRun, refRun, refKey, result, shownPoint } =
-    $derived(calculation);
+  const { conditions, keys, baseKey, multi, single } = $derived(calculation);
+  const { runs, refRun, refKey, result } = $derived(calculation);
   const { answeredRun, undecided } = $derived(calculation);
   const { agg, openItems, isUnanswered } = $derived(calculation);
-  const { isComparing, badgeVerdict, shownVerdict } = $derived(calculation);
 
   const tables = sheetTables({ bench: () => bench, files: host, calculation });
-  const { boundBy, boundNote, tableOfTransistor } = tables;
-  const { boundGroups, missingDevices, missingTypes, unchosenTypes, toCorrect, outsideFields } =
-    $derived(tables);
+  const { boundBy, tableOfTransistor, spiceTable, spiceTableOf } = tables;
 
   const words = resultWords({
     bench: () => bench,
@@ -240,222 +189,27 @@
     tables,
     values: () => values,
   });
-  const { saidAtField, untoldAtField, labelOf, reasonOf, sizedWords, unitOf } = words;
-  const { endName, pointLines, worstAt, headroomAt, checkIdText } = words;
+  const { labelOf, sizedWords, unitOf } = words;
+  const { endName, pointLines, headroomAt, checkIdText } = words;
   const { findWords, endNames, sizedDesign, missed } = $derived(words);
 
   const verdict = verdictWords({ bench: () => bench, files: host, calculation, tables, words });
-  const { openPoints, verdictPlace, outdatedText, isUpdating } = $derived(verdict);
+  const { isUpdating } = $derived(verdict);
 
-  const solver = $derived(solverSettings());
-  /** The settings that differ from their defaults — the header marks the panel while any does. */
-  const solverChanged = $derived(changedSolverSettings());
-  const solverTitle = $derived(
-    [
-      CONTROL_HELP.solverNonDefault,
-      ...solverChanged.map(
-        (k) =>
-          `${SOLVER_HELP[k].label}: ${settingText(k, solver[k])} (default ${settingText(k, DEFAULT_SETTINGS[k])})`,
-      ),
-    ].join('\n'),
-  );
-
-  /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
-   *  informational range-end notes), so the concatenation is built once. */
-  const allWarn = $derived.by(() => result?.warnings ?? []);
-  /** The findings that the verdict and its "why" tell in full (toldInFull, tellsFinding), which are
-   *  those of the run where the design is sized. */
-  const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
-    const items = result?.items ?? [];
-    const failed = refRun === homeRun ? (shownVerdict?.failed ?? []) : [];
-    const told = [
-      ...failed.filter(toldInFull),
-      ...(result?.designPoint?.failed ?? []).filter(saidAtField),
-    ].flatMap((f) => itemAt(items, f) ?? []);
-    return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
+  const notes = resultNotes({
+    files: host,
+    calculation,
+    tables,
+    words,
+    verdict,
+    values: () => values,
+    report: () => report,
   });
-  /** Whether the load prompt names the block that a warning is about, with what to load or to bind
-   *  it to. */
-  const isPrompted = (w: QAWarning): boolean => {
-    if (w.rule !== 'sheet-block' || firstRun || !w.location) return false;
-    const { location } = w;
-    return (
-      missingDevices.some((m) => m.blocks.includes(location)) ||
-      missingTypes.some((m) => m.blocks.includes(location)) ||
-      unchosenTypes.some((m) => m.blocks.includes(location))
-    );
-  };
-  /** Whether known values alone prove what the verdict says (isProofOfKnown). No search can then succeed, so
-   *  what one says to change would not help. */
-  const provedByKnown = $derived.by(
-    () =>
-      shownVerdict !== undefined &&
-      shownVerdict.verdict !== 'undetermined' &&
-      shownVerdict.failed.some(({ cause }) => isProofOfKnown(cause)),
-  );
-  /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
-   *  at a field or the mark ≈ of a value tells it, or it says how much waits on a finding. */
-  const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' ||
-    (w.rule === 'sheet-solve' && provedByKnown) ||
-    w.rule === 'sheet-find' ||
-    (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
-    (w.about?.kind === 'entry' && w.about.field === 'vds') ||
-    (w.rule === 'sheet-param' && toCorrect.some((o) => !o.path.length && o.param === w.location)) ||
-    toldFindings.has(w) ||
-    isPrompted(w);
-  const restatedWarnings = $derived(
-    allWarn.filter(isRestated).map((w) => namingRangeEnds(w.message, endNames)),
-  );
-  // A warning that quotes a range end says where that end is (rangeEndNames).
-  const shownWarnings = $derived(
-    foldByBlock(
-      allWarn
-        .filter((w) => w.severity !== 'info' && !isRestated(w) && w.rule !== 'sheet-units')
-        .map((w) => ({ ...w, message: namingRangeEnds(w.message, endNames) })),
-    ),
-  );
-  /** Warnings that say the same thing of several blocks, folded into one line that names every
-   *  block: the same rule and the same words once the block's name is taken out. A line that opens
-   *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
-   *  each names no device…", "Blocks ldr and ld are not calculated…"); any other names the others
-   *  after it. */
-  function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
-    const groups = new Map<string, { first: string; names: string[] }>();
-    for (const w of ws) {
-      const opening = `Block ${w.location} is `;
-      const named = w.message.startsWith(opening) ? opening : `"${w.location}"`;
-      const about = w.location !== undefined && w.message.includes(named);
-      const key = about
-        ? `${w.rule}|${w.message.split(named).join('\u0000')}`
-        : `${w.rule}|${w.message}|${groups.size}`;
-      const g = groups.get(key) ?? { first: w.message, names: [] };
-      if (about) g.names.push(w.location as string);
-      groups.set(key, g);
-    }
-    return [...groups.values()].map(({ first, names }) => {
-      if (names.length < 2) return first;
-      const opening = `Block ${names[0]} is `;
-      if (first.startsWith(opening))
-        return `Blocks ${andWords(names)} are ${first.slice(opening.length)}`;
-      const lead = `block "${names[0]}" `;
-      const all = andWords(names.map((n) => `"${n}"`));
-      return first.startsWith(lead)
-        ? `blocks ${all}: each ${first.slice(lead.length)}`
-        : `${first} (the same for ${andWords(names.slice(1).map((n) => `"${n}"`))})`;
-    });
-  }
-
-  // The range-end notes are INFO, not warnings: a mirrored current that is different at a
-  // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
-  // should still see it. So is a device read as n-channel because its sheet declares no polarity:
-  // a default the result rests on, said where it is taken. Their own quiet line, in the core's
-  // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
-  // follow them (boundGroups), one line per device.
-  // So is another value that meets the same target as the one that was found, which stands under the row of
-  // the choice or of the node where the sheet has such a row.
-  const OTHER_VALUE = 'sheet-other-value';
-  const INFO_RULES = new Set([
-    'sheet-range',
-    'sheet-polarity',
-    'sheet-nodes',
-    'sheet-operating-points',
-    OTHER_VALUE,
-  ]);
-  const infoNotes = $derived(
-    allWarn.filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule)),
-  );
-  const noteText = (w: QAWarning): string => namingRangeEnds(w.message, endNames);
-  const isInRow = (w: QAWarning): boolean =>
-    w.rule === OTHER_VALUE &&
-    (cfg.params.some((p) => p.name === w.location) ||
-      rows.nodes.some((n) => nodeVoltageName(n.name) === w.location));
-  const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
-
-  // Units that do not agree, in the same list, and one note for what could not be checked. Each
-  // name in them is typeset as its own row is.
-  const unitWarnings = $derived(allWarn.filter((w) => w.rule === 'sheet-units'));
-  const unitLines = $derived(unitWarnings.map((w) => w.message));
-  // A line or a field of a sheet file shows its own, so the list has those of its blocks.
-  const listedUnitLines = $derived(
-    unitWarnings.filter((w) => w.location?.includes(PATH_SEP)).map((w) => w.message),
-  );
-  const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
-  // The tables that give no smallest width, so the widths on them are not checked.
-  const widthsNote = $derived.by(() =>
-    result?.widthsNotChecked ? widthsNotCheckedText(result.widthsNotChecked) : undefined,
-  );
-  const namesIn = (d: LinedSheet): string[] => [
-    ...[...d.params, ...d.equations].map((x) => x.name),
-    ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
-  ];
-  const unitNames = $derived.by(() =>
-    unitLines.length || unitsNote
-      ? [
-          ...DEVICE_NAMES,
-          ...namesIn(shownSheet),
-          ...(result?.unitsNotChecked ?? []).flatMap((u) => u.without),
-        ]
-      : [],
-  );
+  const { errorState, shownWarnings, listedUnitLines, unitNames, wiring } = $derived(notes);
 
   const primary = $derived(bench.primary);
   /** The id of the corner reason line: one per panel, so two panels never share it. */
   const panelUid = $props.id();
-  /** What this panel ran before the bench held one selection, as the conditions it asked about
-   *  and the one it sized at — undefined where that run was nothing, or cannot be told — and what
-   *  it runs now. A stored bench whose runs change says so beside the selection (cornersChange). */
-  const ranBefore = $derived.by(() => {
-    const b = cornersBefore;
-    if (!b || b.ran === 'none-chosen' || b.ran === 'active-unrecorded') return undefined;
-    const ks: readonly ConditionKey[] =
-      b.ran === 'nominal'
-        ? nominalKey
-          ? [nominalKey]
-          : []
-        : b.ran === 'all'
-          ? conditions
-          : b.ran === 'chosen'
-            ? b.keys
-            : [b.key];
-    const hold = (b.ran === 'chosen' || b.ran === 'active') && b.hold;
-    const one = ks.length === 1 ? ks[0] : undefined;
-    const sizedThere = one && !(hold && nominalKey && !sameCondition(one, nominalKey));
-    return { keys: ks, base: sizedThere ? one : nominalKey };
-  });
-  const runWords = (ks: readonly ConditionKey[], base: ConditionKey | undefined): string =>
-    `${ks.length ? ks.map(condText).join(', ') : 'no condition'}${base ? `, sized at ${condText(base)}` : ''}`;
-  const cornersChange = $derived.by((): { before: string; now: string } | undefined => {
-    const b = cornersBefore;
-    if (!b) return undefined;
-    const nowBase = baseKey ?? nominalKey;
-    // Several conditions and nowhere to size the design: nothing is evaluated until one is set.
-    const unsized = keys.length > 1 && nowBase === undefined;
-    const now = unsized
-      ? `nothing: ${keys.map(condText).join(', ')} are asked about, but no condition is set as the base the design is sized at — choose one under "sized at" in the corner selection`
-      : runWords(keys, nowBase);
-    // Nothing before and nothing now is no change.
-    if (b.ran === 'none-chosen')
-      return keys.length && !unsized
-        ? { before: 'nothing: no condition was chosen, so the panel did not evaluate', now }
-        : undefined;
-    if (b.ran === 'active-unrecorded')
-      return {
-        before: "the active table's condition, which the stored bench does not record",
-        now,
-      };
-    const was = ranBefore;
-    if (!was) return undefined;
-    const same = (a: readonly ConditionKey[], c: readonly ConditionKey[]) =>
-      a.length === c.length && a.every((k) => c.some((m) => sameCondition(k, m)));
-    const sameBase =
-      was.base === undefined || nowBase === undefined
-        ? was.base === nowBase
-        : sameCondition(was.base, nowBase);
-    if (same(runSet(was.keys, was.base), runSet(keys, nowBase)) && sameBase) return undefined;
-    return { before: runWords(was.keys, was.base), now };
-  });
   /** Why nothing can be evaluated, when nothing can be. `undesignated` must never fall back to
    *  the active table: "the device's nominal" is a designation, and quietly substituting whatever
    *  is selected would report a verdict about a condition nobody chose. */
@@ -470,71 +224,10 @@
       onReport({ ...report, moved: sheetFile.movedValues(file, report, result) });
   });
   const conversion = $derived(report && !report.isClosed ? conversionLine(report) : undefined);
-  const isShown = (p: ErrorPoint): boolean =>
-    refKey !== undefined && sameCondition(p.key, refKey) && p.rangeEnd === undefined;
-  /** What the headings of the numbers say about their errors: of every number (`all`), and of the
-   *  numbers of the point on the screen (`here`). A missing mark says that an error is small, so a
-   *  heading says when it is only not known yet. */
-  const errorState = $derived.by(() => {
-    const none = { all: '', here: '' } as const;
-    const stale = runs.length > 0 && !answeredRun && (sizedDesign || isComparing);
-    if (stale) return { all: 'calculating', here: 'calculating' } as const;
-    if (errors.state === 'none' || !shownPoint) return none;
-    const why =
-      errors.failed !== undefined
-        ? `The calculation stopped: ${errors.failed}.`
-        : errors.points.some((p) => isShown(p) && p.errors.gaps.some((g) => g.why === 'no-answer'))
-          ? 'The engine evaluated the sized design a second time, and that evaluation gave no result.'
-          : undefined;
-    if (why)
-      return {
-        all: 'failed',
-        here: errors.failed && errors.has(shownPoint) ? '' : 'failed',
-        why,
-      } as const;
-    return {
-      all: errors.state === 'calculating' ? 'calculating' : '',
-      here: errors.has(shownPoint) ? '' : 'calculating',
-    } as const;
-  });
-  const ERROR_UNKNOWN = `table error ${VERDICT_WORDS['not-calculated']}`;
-  /** What the errors leave out, each said once. A note that is only about other points than the one
-   *  on the screen names them. */
-  const errorNotes = $derived.by((): string[] => {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
-    const by = new Map<string, ErrorPoint[]>();
-    for (const p of errors.points)
-      for (const text of p.errors.gaps.flatMap((g) => gapText(g) ?? []))
-        by.set(text, [...(by.get(text) ?? []), p]);
-    return [...by].map(([text, at]) =>
-      at.some(isShown)
-        ? text
-        : `At ${at.map((p) => worstAt(p.key, p.rangeEnd)).join('; ')}: ${text}`,
-    );
-  });
-  const evaluated = $derived(refRun?.state === 'evaluated');
   /** Bind each block at a path (block names joined by PATH_SEP) to one device, in one edit. */
   function bindBlocks(paths: readonly string[], binding: string): void {
     host.make(sheetFile.setTable(pair, paths, binding));
   }
-  /** The sized devices of the reference run, with where each one's noise figures come from. */
-  const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
-  const noiseText = $derived(noiseLine(noiseDevices));
-  /** The pass-through columns the sized devices read, each once: numbers at the characterization
-   *  width rather than the sized one, which the line beside the noise line names. */
-  const unscaled = $derived(
-    result
-      ? devicesIn(result, (s) => s.passthrough ?? []).filter((k, i, all) => all.indexOf(k) === i)
-      : [],
-  );
-  /** The noise line's tooltip: what the sources mean, then every fallback that fired on any sized
-   *  device, each in full — the quantity, the missing column, the form used and what it costs —
-   *  said once and grouped by quantity. */
-  const noiseTitle = $derived.by((): string =>
-    [CONTROL_HELP.noiseSource, ...fallbackSentences(noiseDevices.flatMap((d) => d.fallbacks))].join(
-      '\n\n',
-    ),
-  );
   /** The numbers of a sheet file at their places in the Design tab. */
   const values = $derived(
     result && refKey
@@ -574,16 +267,6 @@
     const html = (l: Line): string => l.map((s) => labelOf(s) ?? escapeHtml(s.text)).join('');
     return lines.length ? lines.map(html).join(' ') : undefined;
   };
-  /** The values the run imposed instead of solving, each in the core's words. */
-  const imposedLines = $derived(
-    distinct(
-      (shownVerdict?.imposed ?? []).flatMap((ref) => {
-        const item = itemAt(result?.items, ref);
-        return item ? findingLines(describeItem(item)) : [];
-      }),
-      (l) => l,
-    ),
-  );
   let root = $state<HTMLElement>();
   const inSheet = (attribute: string, value: string): HTMLElement | null | undefined =>
     root?.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(value)}"]`);
@@ -672,18 +355,6 @@
   const hardware = $derived(
     baseKey ? `the hardware sized at ${condText(baseKey)}` : 'the same hardware',
   );
-  /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
-   *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
-  const wiring = $derived.by((): { text: string; cls: string } | null => {
-    const n = result?.nodes;
-    if (!n || n.state === 'not-applicable') return null;
-    if (n.state === 'not-evaluated') return { text: 'wiring not checked', cls: 'skip' };
-    if (n.state === 'checked-clean') return { text: 'wiring clean', cls: 'ok' };
-    return {
-      text: `${n.findings} wiring ${n.findings === 1 ? 'finding' : 'findings'}`,
-      cls: 'warn',
-    };
-  });
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
   /** The check that the line under the title names first, and where it is read: what the design misses,
@@ -814,7 +485,7 @@
   });
   let asksToClose = $state(false);
 
-  // ── Netlist export: the run on screen written as a netlist, or refused with the engine's reason.
+  // ── The netlist export, and the comparison with a netlist.
   let spiceOpen = $state(false);
   /** Opens the netlist export. `from` gets the cursor back. */
   function openSpice(from: HTMLElement | undefined): void {
@@ -823,104 +494,6 @@
   }
   /** The export menu the dialog was opened from, which takes focus back when it closes. */
   let spiceFrom: HTMLElement | undefined;
-  const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
-  /** Whether a device is written with the sheet's own device, or bound to one of its own. A
-   *  device of neither kind was sized on the sheet's table, of the other channel type. */
-  const spiceNamed = (d: NetlistDevice): boolean =>
-    !!d.device || (!!primary && primaryPolarity === d.polarity);
-  /** The model a device is written with: the device its block is bound to, else the sheet's own
-   *  device where the channel types agree, else a generic name, which the netlist says. */
-  const spiceModel = (d: NetlistDevice): string | undefined =>
-    spiceNamed(d) ? spiceTable(d) : undefined;
-  /** The table a device is sized on: the device its block is bound to, else the sheet's own. */
-  const spiceTable = (d: NetlistDevice): string | undefined =>
-    d.device ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device)) : primary?.device;
-  /** The device whose tables a device is written from: the one its block is bound to, else the sheet's
-   *  own; none for a device written under a generic name, which is not on a table of its own channel
-   *  type. */
-  const spiceDevice = (d: NetlistDevice): CharacterizedDevice | undefined =>
-    d.device ? bench.deviceOf(d.device) : spiceNamed(d) ? primary : undefined;
-  /** What the netlist reads of those tables, at the condition on screen, because each table loads the
-   *  models at its own corner. */
-  const spiceTableOf = (d: NetlistDevice): ExportTable | undefined => {
-    const dev = spiceDevice(d);
-    return dev && exportTable(dev, shownAt(dev, refKey, d.Wf), d.polarity);
-  };
-  /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
-   *  while the dialog is open. The verdict and its reason are the ones the panel shows for the run
-   *  on screen (the sized design's, while it is held at another condition); the header carries the
-   *  verdict and the condition, and the process the tables declare loads its models. */
-  const spice = $derived.by(() => {
-    if (!spiceOpen) return undefined;
-    const verdict = badgeVerdict === 'not-calculated' ? undefined : badgeVerdict;
-    // The run on screen has a design to write where its own point has one, whatever a corner says.
-    const own = result?.designPoint;
-    // As segments for the dialog's quote, which marks the names in them. A reason that the panel
-    // gives at a field is quoted from there.
-    const reasonLines = [
-      ...reasonOf(untoldAtField(own), result?.items).map(({ line }) => line),
-      ...(own ? simplifiedHint(own) : []),
-    ];
-    const atFields = cfg.params.flatMap((p) => {
-      const out = outsideFields.get(p.name);
-      return out ? [{ field: paramLabel(p), html: outsideText(out, p) }] : [];
-    });
-    const refused = (why: string) => ({
-      verdict,
-      net: undefined,
-      options: {},
-      refusal: { why, atFields, reasons: reasonLines },
-    });
-    if (waiting)
-      return refused(
-        'A length is being found; the netlist is written once the design is calculated.',
-      );
-    if (outdatedText)
-      return refused(`${outdatedText} Find the length again, or type a number in its field.`);
-    if (evaluator.busy('run'))
-      return refused('The sheet is being evaluated; the netlist is written once it is done.');
-    if (!result || isUnanswered) return refused('The sheet was not evaluated at this condition.');
-    if (own?.verdict === 'no-operating-point')
-      return refused(`The design has ${VERDICT_WORDS[own.verdict]}${holding ? ' here' : ''}.`);
-    if (own?.verdict === 'non-compliant' && stopOf(own)) {
-      const none = noPointLine(own);
-      const why = `The design is ${VERDICT_WORDS[own.verdict]}, and not every value was found.`;
-      return refused(none ? `${capital(lineText(none))}.` : why);
-    }
-    if (!own || own.verdict === 'undetermined')
-      return refused(`The design is ${VERDICT_WORDS.undetermined}.`);
-    if (own.verdict === 'borderline' && stopOf(own))
-      return refused('No design was found, although the table error allows one.');
-    if (result.withheld && Object.keys(result.withheld).length)
-      return refused('Part of the design is withheld, so no design was found.');
-    // The netlist names each block's device as the run bound it (bindDeclaredPolarity).
-    const net: SizedNetlist = sizedNetlist(boundBy(rrCut).doc, result);
-    if (!net.circuit) return refused(net.noCircuit ?? 'This sheet is not a circuit.');
-    const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
-    if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
-    const clashes = spiceNameClashes(net);
-    if (clashes.length)
-      return refused(
-        `SPICE reads node names without case, so ${clashes.map((g) => `nodes ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
-      );
-    const corner = refKey?.corner;
-    const temp = refKey?.temp;
-    const options = {
-      model: spiceModel,
-      table: spiceTable,
-      pdk: (d: NetlistDevice) => spiceTableOf(d)?.pdk,
-      ...(refKey ? { condition: condLabel(refKey) } : {}),
-      ...(typeof corner === 'string' ? { corner } : {}),
-      ...(typeof temp === 'number' ? { temp } : {}),
-      ...(verdict ? { verdict: `${wordOf(verdict)}${verdictPlace}` } : {}),
-    };
-    return {
-      verdict,
-      net,
-      options,
-      refusal: undefined,
-    };
-  });
 
   // ── The comparison with a netlist: the circuit of the run on screen, whatever its verdict, because
   // a sheet names its circuit before it has its sizes.
@@ -938,37 +511,6 @@
       return named && modelFactsOf(named, model);
     },
   );
-  /** The results as text: the values under comment lines carrying what the panel says beside
-   *  them — the verdict and the condition it was asked at, what the run rests on that the document
-   *  did not state (runCaveats: a noise source other than the table's own and every fallback, a
-   *  corner or temperature a table filled in, a bias left at its default, an assumed DC input, a
-   *  read beyond a device's table, which is not sized), the numbers read at the characterization width, and
-   *  every warning and note. A pasted number then carries its caveats with it. */
-  function resultsText(): string {
-    const rows = Object.entries(result?.values ?? {})
-      .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
-      .map(([k, v]) => {
-        const mark = errors.value('', shownPoint, k, v, { what: '', unit: unitOf(k) });
-        return `${sheetFile.withDots(k)}\t${formatEng(v)}${mark ? ` ${mark.text.replace(/\u00a0/g, ' ')} table error` : ''}`;
-      });
-    const head = [
-      `# ${cfg.title}`,
-      `# ${wordOf(badgeVerdict)}${verdictPlace}${refKey && (several || openPoints.length) ? ` · values at ${condText(refKey)}` : ''}`,
-      ...(result ? runCaveats(result).sentences : []).map((c) => `# rests on: ${c}`),
-      ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
-      // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
-      ...[...shownWarnings, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
-      ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
-      // The text has no row beside a note, so the note names its value.
-      ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
-      ...(unitsNote ? [`# note: ${unitsNote}`] : []),
-      ...(widthsNote ? [`# note: ${widthsNote}`] : []),
-      ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
-      ...errorNotes.map((n) => `# note: ${n}`),
-      ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
-    ];
-    return [...head, ...rows].join('\n');
-  }
 
   /** The example of the sheet, while the design has no numbers. */
   const example = $derived(sheetFile.isEmpty(pair.design) ? examplePair(list) : undefined);
@@ -983,17 +525,6 @@
     await tick();
     inSheet('data-file-undo', '')?.focus({ preventScroll: true });
   }
-
-  // ── What the engine computed beside the verdict: each device's operating point, the current
-  // delivered at each imposed wire, the voltage of each wire, and where each solved value was searched.
-  /** The current the source holding each imposed wire delivers, in the run shown (NodesReport
-   *  balance `delivered`). Listed per wire, never summed: the netlist does not say which is a
-   *  supply. */
-  const delivered = $derived(
-    (result?.nodes?.balance ?? []).flatMap((b) =>
-      b.delivered === undefined ? [] : [{ wire: b.wire, current: b.delivered }],
-    ),
-  );
   const searchOf = (name: string): SolveRange | undefined =>
     result?.ranges?.find((r) => r.param === name);
   /** One label for a range end's aggregate sweep curve, shared by the legend and the chart
@@ -1019,19 +550,10 @@
   /** The lines that were not read in the netlist that the sheet is from, and the notes on the others. */
   const unreadLines = $derived(imported?.unread ?? []);
   const netlistNotes = $derived(imported?.notes ?? []);
-  const noteCount = $derived(
-    rangeNotes.length +
-      restatedWarnings.length +
-      boundGroups.length +
-      errorNotes.length +
-      (unitsNote ? 1 : 0) +
-      (widthsNote ? 1 : 0) +
-      (report ? 1 : 0),
-  );
   /** What each tab holds now, after its label: the swept values, whether a map or feasible ranges are
    *  being calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
-    const notes = noteCount + netlistNotes.length;
+    const count = notes.count + netlistNotes.length;
     return {
       design: '',
       sweep: map.running
@@ -1044,7 +566,7 @@
       sensitivity: choices.finding ? 'running' : '',
       details: [
         ...(unreadLines.length ? [`${unreadLines.length} not read`] : []),
-        ...(notes ? [`${notes} ${notes === 1 ? 'note' : 'notes'}`] : []),
+        ...(count ? [`${count} ${count === 1 ? 'note' : 'notes'}`] : []),
       ].join(', '),
     };
   });
@@ -1218,7 +740,7 @@
 {#snippet belowEquations()}
   <div class="belowequations" class:old={isUpdating || isUnanswered}>
     <Corners {calculation} files={host} {tables} {words} {verdict} {links} />
-    {@render restsOn()}
+    <RestsOn {calculation} {notes} {links} {netlist} isSized={sizedDesign} />
   </div>
 {/snippet}
 <!-- What the headings of a sheet file say about the table errors of their numbers. -->
@@ -1229,67 +751,6 @@
       >{/if}
   {:else}
     {@render errorLine(of === 'requirements' ? 'all' : 'here')}
-  {/if}
-{/snippet}
-
-{#snippet restsOn()}
-  <!-- The values the run imposed instead of solving. An imposed value is not a fault. -->
-  {#if imposedLines.length}
-    <div class="simposed" data-imposed-values>
-      <span class="glabel">Imposed</span>
-      {#each imposedLines as l, k (k)}<p><ItemLine line={l} {links} /></p>{/each}
-    </div>
-  {/if}
-  <!-- What the result rests on: the condition, the wiring, the noise model, the assumptions
-  and the solver settings. -->
-  <p class="sstatus" data-status>
-    <!-- The solver ran under settings other than its defaults: these numbers are not the ones
-      the same sheet gives at the defaults, and the tooltip lists what differs. -->
-    {#if solverChanged.length}
-      <span class="ssolver" title={solverTitle} data-solver-nondefault
-        >solver settings: non-default</span
-      >
-    {/if}
-    {#if wiring}
-      <span class="wireb {wiring.cls}" title={CONTROL_HELP.wiringState} data-wiring
-        >{wiring.text}</span
-      >
-      <!-- The list of `Compare` opens the comparison, and its result stands here. -->
-      {#if netlist.outcome}
-        <button
-          class="wireb nlres {netlist.outcome.same ? 'ok' : 'skip'}"
-          title={CONTROL_HELP.netlistCompare}
-          onclick={(e) => netlist.show(e.currentTarget)}
-          data-netlist-compare={netlist.outcome.same ? 'same' : 'open'}
-          >{netlist.outcome.same ? '✓ ' : ''}{netlist.outcome.text}</button
-        >
-      {/if}
-    {/if}
-    {#if refKey && !multi}
-      <span class="scond" data-condition={condLabel(refKey)} title={CONTROL_HELP.cornerSelection}
-        >at {condText(refKey)}</span
-      >
-    {/if}
-    <!-- Which noise the noise rows are: the table's own, or the γ = 1.0 estimate, and any figure a
-      missing column made fall back to a lesser form (the tooltip spells each one out). -->
-    {#if evaluated && noiseText}
-      <span class="snoise" title={noiseTitle}>noise: {noiseText}</span>
-    {/if}
-    <!-- Which numbers are read at the characterization width: the pass-through columns. -->
-    {#if evaluated && unscaled.length}
-      <span class="snoise" data-passthrough title={CONTROL_HELP.passthrough}
-        >at w0, not scaled: {unscaled.join(', ')}</span
-      >
-    {/if}
-  </p>
-  {#if delivered.length}
-    <div class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-      current delivered at each imposed voltage: {delivered
-        .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
-        .join(' · ')}{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{@render notCovered(
-          'these currents',
-        )}{/if}
-    </div>
   {/if}
 {/snippet}
 
@@ -1315,7 +776,7 @@
       {onDesigns}
       onGo={goToField}
       onUndo={focusUndo}
-      {resultsText}
+      resultsText={notes.resultsText}
       onNetlist={openSpice}
       {onRemove}
       bind:asksToClose
@@ -1407,15 +868,9 @@
       <p>no device is loaded for this panel.</p>
     </div>
   {/if}
-  {#if cornersChange}
-    <!-- A stored bench from before the bench held one corner selection, whose run for this panel
-           changed when its panels' choices became the one selection: said, never silent. -->
-    <p class="smigrated" data-corner-migrated>
-      This bench was stored when each sheet panel chose its own conditions; its panels now share one
-      selection. Before, this panel ran <span data-corner-before>{cornersChange.before}</span>; now
-      it runs <span data-corner-now>{cornersChange.now}</span>.
-      <button data-corner-migrated-dismiss onclick={onDismissCornersBefore}>dismiss</button>
-    </p>
+
+  {#if cornersBefore}
+    <EarlierCorners {calculation} before={cornersBefore} onDismiss={onDismissCornersBefore} />
   {/if}
 
   <!-- Design: the inputs in one column and the result in the other, side by side from a sheet
@@ -1572,52 +1027,27 @@
         <Remarks remarks={netlistNotes} />
       </div>
     {/if}
-    <!-- Informational, and kept out of the warning list above: nothing went wrong — a range end
-         reads a current the circuit as drawn moves there, or a device with no declared polarity is
-         read as n-channel — and the verdict stands. -->
-    <!-- The engine's own notes, one click away: the range-end notes, and the warnings that
-           restate a finding the verdict and the rows already tell. -->
-    {#if noteCount}
-      <details class="swhy snotes-more" data-range-notes>
-        <summary>notes · {noteCount}</summary>
-        {#if report}
-          <ConversionNote
-            text="This sheet is converted from an earlier format."
-            {file}
-            {rows}
-            {report}
-            onGo={clickField}
-            done="Remove"
-            onDone={() => onReport(undefined)}
-          />
-        {/if}
-        {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
-        {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
-        {#if unitsNote}<p class="pinfo" data-units-note>
-            {@html markNames(unitsNote, unitNames, [])}
-          </p>{/if}
-        {#if widthsNote}<p class="pinfo" data-widths-note>{widthsNote}</p>{/if}
-        {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
-            {@html typeset(n)}
-          </p>{/each}
-        {#each boundGroups as g (g.name)}<p class="pinfo" data-bound-note>
-            {capital(boundNote(g))}.
-          </p>{/each}
-      </details>
-    {/if}
+    <NotesFold
+      {notes}
+      {tables}
+      files={host}
+      {report}
+      onGo={clickField}
+      onRemoveReport={() => onReport(undefined)}
+    />
     {#if file.description}
       {@render clamp('desc', mathText(file.description), 'sdesc')}
     {/if}
   </div>
 </div>
-{#if spice}
-  <SpiceExport
-    title={cfg.title}
-    verdict={spice.verdict}
-    net={spice.net}
-    options={spice.options}
-    tableOf={spiceTableOf}
-    refusal={spice.refusal}
+{#if spiceOpen}
+  <NetlistExport
+    {calculation}
+    files={host}
+    {tables}
+    {words}
+    {verdict}
+    isCalculating={evaluator.busy('run')}
     onclose={() => {
       spiceOpen = false;
       spiceFrom?.focus();
@@ -1652,16 +1082,6 @@
     display: grid;
     gap: var(--s-2);
     min-width: 0;
-  }
-  .sstatus {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-0) var(--s-2);
-    margin: 0;
-  }
-  .sstatus:empty {
-    display: none;
   }
 
   /* ---------- The tabs, under the verdict sentence */
@@ -1711,69 +1131,6 @@
     gap: var(--s-1);
     background: var(--bg);
   }
-  .wireb {
-    display: inline-flex;
-    align-items: center;
-    height: var(--h-chip);
-    padding: 0 var(--s-2);
-    border-radius: var(--r-chip);
-    border: 1px solid var(--rule);
-    font: var(--t-head);
-    font-size: var(--head);
-    font-weight: 500;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .wireb.ok {
-    color: var(--ok);
-  }
-  /* A wiring finding never decides a verdict, so it is never the failure red. */
-  .wireb.warn {
-    color: var(--near);
-  }
-  /* A point that was not run, or that could not be answered: neither status colour. */
-  .wireb.skip {
-    color: var(--faint);
-    border-style: dashed;
-  }
-  /* The result of a comparison with a netlist opens it again, and a long file name wraps. */
-  .nlres {
-    height: auto;
-    min-height: var(--h-chip);
-    background: none;
-    text-align: left;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    cursor: pointer;
-  }
-  /* Work in progress behind the numbers on screen: quiet, and pulsing so it reads as live. */
-  .ssolver {
-    font-size: var(--head);
-    padding: 0 var(--s-1);
-    border-radius: var(--r-button);
-    border: 1px solid currentColor;
-    color: var(--muted);
-  }
-  .scond {
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--muted);
-  }
-  .snoise {
-    font-size: var(--head);
-    color: var(--muted);
-  }
-  .simposed {
-    margin-top: var(--s-1);
-    color: var(--muted);
-  }
-  .simposed p {
-    margin: 0;
-  }
-  .simposed :global(code) {
-    font-family: var(--mono);
-    font-size: 0.95em;
-  }
   /* The row found holds the tint for a moment and then drops it in one step, with no fade, because
      only the busy line moves. The accent tint, not --tint: a flashed row can hold status green,
      which does not hold 4.5:1 on --tint. */
@@ -1793,16 +1150,6 @@
   }
   .swarnlist {
     min-width: 0;
-  }
-  /* What a stored bench ran before its panels shared one selection, and what it runs now. */
-  .smigrated {
-    margin: 0;
-    border: 1px solid var(--field-edge);
-    border-radius: var(--r-panel);
-    padding: var(--s-1) var(--s-2);
-  }
-  .smigrated span {
-    font-family: var(--mono);
   }
   .snomctl {
     display: flex;
@@ -1850,21 +1197,10 @@
   .sfound.busy {
     font-style: italic;
   }
-  .waiting .sstatus {
-    color: var(--muted);
-  }
-  .sdelivered {
-    font-size: calc(0.76rem * var(--text-scale));
-    color: var(--muted);
-  }
   /* ---------- Errors, warnings and notes */
-  .pwarn,
-  .pinfo {
+  .pwarn {
     margin: 0;
     color: var(--ink);
     overflow-wrap: anywhere;
-  }
-  .pinfo {
-    color: var(--muted);
   }
 </style>
