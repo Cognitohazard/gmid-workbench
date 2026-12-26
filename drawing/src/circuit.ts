@@ -14,6 +14,7 @@ import {
   type Part,
   type Side,
 } from './parts';
+import { roomFor, widthOf } from './text';
 
 /** A part of a drawing that stands between two nodes. Current passes it from `upper` to `lower`, so
  *  `upper` is drawn above. */
@@ -29,7 +30,7 @@ export interface DrawnPart extends SeriesPart {
   readonly body?: string;
   /** Present on a box with two nodes. */
   readonly box?: Box;
-  /** What stands in place of its name, and its value with the letters that it has (parts.ts). */
+  /** What stands in place of its name, its value, and how long the value is at most, in steps. */
   readonly label?: string;
   readonly value?: string;
   readonly room?: number;
@@ -258,8 +259,8 @@ const currentPart = (p: Part): DrawnPart => {
   const own = {
     name: p.name,
     ...('label' in p ? { label: p.label } : {}),
-    ...('value' in p ? { value: p.value, room: p.value?.length } : {}),
-    ...('room' in p ? { room: p.room } : {}),
+    ...('value' in p ? { value: p.value, room: widthOf(p.value ?? '', 'small') } : {}),
+    ...('room' in p ? { room: roomFor(p.room ?? 0) } : {}),
   };
   if ('between' in p || 'terminals' in p) {
     const [upper, lower] = terminalsIn(p).map(([, node]) => node);
