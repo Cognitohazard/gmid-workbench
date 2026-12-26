@@ -9,6 +9,7 @@ import {
   addSheet,
   selectTable,
   setPickerBound,
+  withoutFolders,
 } from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under
@@ -318,6 +319,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
 test('a block whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
   page,
 }) => {
+  await withoutFolders(page);
   await page.goto('/');
   await load(page, ...A, 'proc-c-nmos');
   const sp = await otaOnPmos(page);
@@ -348,9 +350,10 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   );
   expect(await sp.innerText()).not.toContain('family:');
 
-  // Its Load tables is the header's: it opens the same picker. Loaded, the sheet runs again.
+  // Its Load tables is the header's: it opens the same menu. Loaded, the sheet runs again.
   const chooser = page.waitForEvent('filechooser');
   await prompt.locator('[data-load-missing]').click();
+  await page.getByRole('menuitem', { name: 'Files' }).click();
   await (await chooser).setFiles(`${FIX}/proc-c-pmos.mostab.csv`);
   await confirmImport(page);
   await expect(prompt).toHaveCount(0);

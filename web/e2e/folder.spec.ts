@@ -18,6 +18,7 @@ import {
   sizingFields,
   storedRows,
   typeSizing,
+  withoutFolders,
 } from './helpers';
 
 // Tables that the app reads from the designer's own folder. The folder is one of the browser's private file
@@ -455,9 +456,7 @@ test('a browser that can write into no folder gives large tables as downloads', 
   page,
 }) => {
   await areLarge(page, 'mostab.csv$');
-  await page.addInitScript(() => {
-    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
-  });
+  await withoutFolders(page);
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles(csvFile('tt.mostab.csv', csvAt('tt')));
   await expect(saveOffer(page)).toContainText(/save as \.gmid files\s+· about 1\.3\sGB/);

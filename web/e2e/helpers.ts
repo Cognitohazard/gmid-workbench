@@ -89,6 +89,13 @@ export async function loadDemoNoVsb(page: Page) {
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
 
+/** Opens the app as a browser that can't find a folder again does. Its entry `Files` opens the file chooser of the
+ *  page, which a test can answer. */
+export const withoutFolders = (page: Page): Promise<void> =>
+  page.addInitScript(() => {
+    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
+  });
+
 /** Confirm the import screen a selection of tables opens, with the values it was opened with,
  *  and wait until its files are read: each table joins the bench only then. */
 export async function confirmImport(page: Page) {
