@@ -4,6 +4,7 @@ import {
   confirmImport,
   openSettings,
   closeSettings,
+  storedRows,
   storedTables,
   addSheet,
   deviceOption,
@@ -202,9 +203,9 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
   await page.screenshot({ path: `${SCREENS}/settings-stored.png` });
 
   // Delete one table: it leaves the list, the bench and the browser's storage.
-  await rows.filter({ hasText: 'nmos_half' }).locator('[data-delete-table]').click();
+  await storedRows(page, 'nmos_half').locator('[data-delete-table]').click();
   await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText('nmos_demo');
+  await expect(storedRows(page, 'nmos_demo')).toHaveCount(1);
   await storedTables(page, 1);
   await expect(deviceOption(page, 'nmos_half')).toHaveCount(0);
 

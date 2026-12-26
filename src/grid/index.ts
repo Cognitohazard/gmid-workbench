@@ -1,7 +1,22 @@
 // Dense N-D grid on typed arrays. Row-major: first axis slowest, last fastest.
 // Pure and deterministic. Zero DOM imports.
 
-import type { Axis, Grid } from '../types';
+import type { Axis, Grid, GridFacts } from '../types';
+import { columnsOf, type Block } from './block';
+import { lengthOf, type Column } from './column';
+
+export * from './column';
+export {
+  blockOf,
+  bytesOfBlock,
+  inMemory,
+  isBlockList,
+  isIntact,
+  type Block,
+  type BlockList,
+  type BlockSource,
+} from './block';
+export { bytesKept, Held, keepAtMost } from './held';
 
 /** Row-major flat index into a column over `shape`. */
 export function flatIndex(shape: readonly number[], idx: readonly number[]): number {
@@ -31,10 +46,16 @@ function gridSize(shape: readonly number[]): number {
 }
 
 /**
- * Materialize an axis as a full-length column broadcast over the grid, row-major.
- * The value at sample i is the axis coordinate of i along this axis.
+ * The coordinate along the axis `name` at every point of the grid, in row-major order, and undefined
+ * for a name that is no axis. It is made on each call.
  */
-function materializeAxis(axis: Axis, shape: readonly number[], dim: number): Float64Array {
+export function axisColumn(
+  grid: Pick<Grid, 'axes' | 'shape'>,
+  name: string,
+): Float64Array | undefined {
+  const { axes, shape } = grid;
+  const dim = axes.findIndex((a) => a.name === name);
+  if (dim < 0) return undefined;
   const total = gridSize(shape);
   const col = new Float64Array(total);
   if (total === 0) return col;
@@ -48,7 +69,7 @@ function materializeAxis(axis: Axis, shape: readonly number[], dim: number): Flo
   let i = 0;
   for (let o = 0; o < repeats; o++) {
     for (let a = 0; a < len; a++) {
-      const v = axis.values[a];
+      const v = axes[dim].values[a];
       for (let s = 0; s < stride; s++) col[i++] = v;
     }
   }
@@ -56,38 +77,48 @@ function materializeAxis(axis: Axis, shape: readonly number[], dim: number): Flo
 }
 
 /**
- * Build a frozen dense grid. Validates every provided column length equals
- * prod(shape), then materializes each axis as a same-named full-length column
- * (so axes are queryable elementwise alongside the quantities).
+ * Build a frozen dense grid. Validates every provided column length equals prod(shape). A column
+ * named like an axis is left out, because the axis gives it (axisColumn).
  */
-export function makeGrid(axes: Axis[], quantities: Map<string, Float64Array>): Grid {
+export function makeGrid(axes: Axis[], quantities: ReadonlyMap<string, Column>): Grid {
   const frozenAxes: readonly Axis[] = Object.freeze(axes.map((a) => Object.freeze({ ...a })));
   const shape: readonly number[] = Object.freeze(frozenAxes.map((a) => a.values.length));
   const total = gridSize(shape);
-
-  const merged = new Map<string, Float64Array>();
-
-  // Validate provided quantity columns.
-  for (const [key, col] of quantities) {
-    if (col.length !== total) {
+  const own = [...quantities].filter(([key]) => !axes.some((a) => a.name === key));
+  for (const [key, col] of own) {
+    if (lengthOf(col) !== total) {
       throw new Error(
-        `grid: column "${key}" length ${col.length} !== product of axis lengths ${total}`,
+        `grid: column "${key}" length ${lengthOf(col)} !== product of axis lengths ${total}`,
       );
     }
-    merged.set(key, col);
   }
+  return Object.freeze({ axes: frozenAxes, shape, quantities: new Map(own) });
+}
 
-  // Materialize axes as columns (axis columns win over any same-named input).
-  for (let d = 0; d < frozenAxes.length; d++) {
-    merged.set(frozenAxes[d].name, materializeAxis(frozenAxes[d], shape, d));
-  }
+/** What a grid was made from (gridIn). It stands beside the grid and not in it, so a copy with another column
+ *  doesn't take it along. */
+interface GridSource {
+  /** The block that holds the columns. */
+  readonly block: Block;
+  readonly facts: GridFacts;
+}
 
-  const grid: Grid = {
-    axes: frozenAxes,
-    shape,
-    quantities: merged,
-  };
-  return Object.freeze(grid);
+const SOURCES = new WeakMap<Grid, GridSource>();
+export const sourceOf = (grid: Grid): GridSource | undefined => SOURCES.get(grid);
+
+/** The grid whose columns are in a block, by the names `names` in their order. */
+export function gridIn(axes: readonly Axis[], names: Iterable<string>, source: GridSource): Grid {
+  const grid = makeGrid([...axes], columnsOf(axes, names, source.block));
+  SOURCES.set(grid, source);
+  return grid;
+}
+
+/** Another grid with the same columns. */
+export function twinOf(grid: Grid): Grid {
+  const twin: Grid = { ...grid };
+  const source = SOURCES.get(grid);
+  if (source) SOURCES.set(twin, source);
+  return twin;
 }
 
 /**

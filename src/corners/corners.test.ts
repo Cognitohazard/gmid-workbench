@@ -16,6 +16,7 @@ import {
   VA_PER_L,
   withoutColumns,
 } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { validateDevices, validateDeviceConditions } from '../qa';
 import {
@@ -1334,12 +1335,10 @@ describe('runCondition', () => {
     const V0 = 0.567023; // the demo at gm/ID = 12, L = 0.5\u00a0µm, body grounded
     const VDD = 2 * V0;
     const slower = (t: DeviceTable, dv: number): DeviceTable => {
-      const axisNames = new Set(t.grid.axes.map((a) => a.name));
       const axes = t.grid.axes.map((a) =>
         a.name === 'vgs' ? { name: a.name, values: a.values.map((v) => v + dv) } : a,
       );
-      const quantities = new Map([...t.grid.quantities].filter(([k]) => !axisNames.has(k)));
-      return retag({ ...t, grid: makeGrid(axes, quantities) }, 'ss');
+      return retag({ ...t, grid: makeGrid(axes, t.grid.quantities) }, 'ss');
     };
     const pmos: DeviceTable = {
       ...dev,
@@ -2479,6 +2478,50 @@ describe('aggregateConditionRuns — the worst margin, and where', () => {
       rangeEnd: 'lo',
     });
     expect(agg.onLimit).toEqual([{ id: 'r', points: [{ key: key('ss') }] }]);
+  });
+
+  it('names a requirement that misses at every operating point, never one that another can meet', () => {
+    // The required gm of M3 sets V(bias), so not every value of the other two voltages can be tried.
+    const part = (name: string, nodes: string, over: object = {}) => ({
+      ...{ ...wired(name, 'n', nodes), L: 5e-7, W: 1e-5, region: 'none' as const },
+      ...over,
+    });
+    const file = (checks: FileSheet['checks'] = []): FileSheet => ({
+      ...{ formatVersion: 3, title: 'a pair that a required gm biases', checks },
+      imposed: { vdd: 1.2, in: 0.8, bias: 'find', bias9: 0.6 },
+      transistors: [
+        part('M1', 'out in tail gnd'),
+        part('M2', 'vdd in tail gnd'),
+        part('M3', 'tail bias gnd gnd'),
+        part('M9', 'vdd bias9 gnd gnd', { W: 2e-6 }),
+      ],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
+      required: { 'M3.gm': 2e-4 },
+    });
+    const run = (checks?: FileSheet['checks']) =>
+      runConditions(
+        linesOfFile(file(checks)),
+        soleDevice([retag(ekvTable(), 'tt', 27)]),
+        [key('tt')],
+        () => undefined,
+        undefined,
+        key('tt'),
+      );
+    const { values } = run()[0].result!;
+    const limit = { kind: 'critical', op: '>=' } as const;
+    const checks: FileSheet['checks'] = [
+      { ...limit, id: 'gm', lhs: 'M9.gm', rhs: values['M9__gm'] * 1.5 },
+      // The output of the point that was found is above this limit by more than half of it.
+      { ...limit, id: 'out', op: '<=', lhs: 'V(out)', rhs: values['V(out)'] / 3 },
+    ];
+    const runs = run(checks);
+    expect(runs[0].result!.checks.map((c) => [c.id, c.status])).toEqual([
+      ['gm', 'fail'],
+      ['out', 'fail'],
+    ]);
+    const { worst, tightest } = aggregateConditionRuns(runs);
+    expect(worst).toMatchObject({ id: 'gm', status: 'fail', marginPct: expect.closeTo(-1 / 3, 9) });
+    expect(tightest).toMatchObject({ id: 'gm' });
   });
 
   it('reports nothing on its limit when no check sits there', () => {

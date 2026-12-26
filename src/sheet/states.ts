@@ -814,10 +814,16 @@ export type Attributes =
 /** One item's status. A withheld item names the failed items it depends on, nearest first.
  *  `advisory` marks an item that is not ok and decides nothing: an advisory requirement, an
  *  equation that only advisory requirements read, or an equation withheld only on such equations
- *  (markAdvisory in items.ts). */
+ *  (markAdvisory in items.ts). `openBy` marks a miss at the only operating point that was found, where
+ *  another point can meet the item. It says why that is not known, and the miss decides nothing. */
 export type Status =
   | { readonly status: 'ok'; readonly attributes?: Attributes }
-  | { readonly status: 'failed'; readonly cause: Cause; readonly advisory?: true }
+  | {
+      readonly status: 'failed';
+      readonly cause: Cause;
+      readonly advisory?: true;
+      readonly openBy?: Cause;
+    }
   | { readonly status: 'withheld'; readonly on: readonly WithheldOn[]; readonly advisory?: true };
 
 export type Item = ItemRef & Status;
@@ -1191,7 +1197,14 @@ export const isFoundOutside = (c: Cause): boolean =>
 /** Whether a failed item has its number still in place, so that a reader may take it. A design that
  *  rests on a level the sheet marks as assumed was calculated on that value. */
 const keepsNumber = (c: Cause): boolean =>
-  (c.kind === 'not-determined' && c.data.why === 'assumed-level') || isFoundOutside(c);
+  (c.kind === 'not-determined' && c.data.why === 'assumed-level') ||
+  isFoundOutside(c) ||
+  isOneOfSeveral(c);
+
+/** Whether a voltage has its value at the only operating point that was found, where the circuit can have another
+ *  one that meets every requirement. */
+export const isOneOfSeveral = (c: Cause): boolean =>
+  c.kind === 'several-points' && c.data.points === 1;
 
 /** The kinds of item that hold a number another item reads. A requirement holds none: what it
  *  could not say is the verdict's business, and a reader of its margin reads its own status. Nor does
@@ -1217,11 +1230,12 @@ export const incompleteOn = (items: readonly Item[]): Item[] =>
   items.filter((i) => HOLDS_NUMBER.has(i.kind) && !hasNumber(i) && !decidesNothing(i));
 
 /** Whether a requirement's own margin may be read: it holds, or it fails on the numbers it has. A
- *  requirement that gives no number, is not read or is withheld has no margin to show. The one rule
- *  every reader of a requirement's margin applies, beside the point's verdict and its completeness. */
+ *  requirement that gives no number, is not read or is withheld has no margin to show, and a miss that another
+ *  operating point can meet is not the margin of the design. The one rule every reader of a requirement's margin
+ *  applies, beside the point's verdict and its completeness. */
 export const marginReadable = (i: Item): boolean =>
   i.kind === 'requirement' &&
-  (i.status === 'ok' || (i.status === 'failed' && i.cause.kind === 'fails'));
+  (i.status === 'ok' || (i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'));
 
 /** Whether every number of a run is there, from its items (incompleteOn). It answers completeness,
  *  not what the design is: a run where a hard requirement fails and a search also fails reads

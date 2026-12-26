@@ -23,6 +23,7 @@ import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import type { SheetResult } from './types';
 import type { NetlistDevice } from './spice';
+import { columnOf } from '../read';
 
 const run = (path: string): { doc: LinedSheet; res: SheetResult } => {
   const doc = sheet(path);
@@ -230,7 +231,7 @@ describe('the value of a capacitor', () => {
   });
 
   it('reads a column that the table of the transistor has beside the known ones', () => {
-    const own = withColumns(table, { cpar: table.grid.quantities.get('cgg')! });
+    const own = withColumns(table, { cpar: columnOf(table.grid, 'cgg')! });
     const { res, value } = drawn(loaded(ota, 'CL + in.cpar'), 'CL', own);
     expect(errors(res)).toEqual([]);
     // Such a column is read as it is, for the 0.5 µm width of the table.

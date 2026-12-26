@@ -282,14 +282,14 @@ export type DevicePolarity = 'n' | 'p' | 'unknown';
 /** The table's process namespace as supplied, or `''` when it declares none. Falls back to the
  *  legacy `extra` entry so a table stored before `# pdk:` was promoted groups with a freshly
  *  imported copy of the same file instead of forming a second, blank-namespace device. */
-export function pdkOf(t: AnyTable): string {
+export function pdkOf(t: Pick<AnyTable, 'meta'>): string {
   const declared = t.meta.pdk ?? extraScalar(t, 'pdk');
   return declared === undefined ? '' : String(declared).trim();
 }
 
 /** The grouping tuple: process namespace, device name, declared polarity — all normalized, so
  *  case and surrounding space never split one device into two. */
-function deviceKeyOf(t: AnyTable): [string, string, DevicePolarity] {
+function deviceKeyOf(t: Pick<AnyTable, 'id' | 'meta'>): [string, string, DevicePolarity] {
   return [
     pdkOf(t).toLowerCase(),
     t.id.device.trim().toLowerCase(),
@@ -422,6 +422,18 @@ export function groupDevices(
   tables: readonly AnyTable[],
   opts?: GroupDevicesOptions,
 ): CharacterizedDevice[] {
+  const members = new Map<string, AnyTable[]>();
+  for (const [i, uid] of groupedUids(tables).entries()) {
+    const list = members.get(uid);
+    if (list) list.push(tables[i]);
+    else members.set(uid, [tables[i]]);
+  }
+  return [...members].map(([uid, conditions]) => buildDevice(uid, conditions, opts));
+}
+
+/** The `CharacterizedDevice.deviceUid` that each of some tables has when they are grouped together
+ *  (groupDevices). It reads only who a table is, so a table whose file is not read yet can be among them. */
+export function groupedUids(tables: readonly Pick<AnyTable, 'id' | 'meta'>[]): string[] {
   const raw = tables.map(deviceKeyOf);
 
   // Declared namespaces per device name; a blank one joins the sole candidate.
@@ -448,25 +460,12 @@ export function groupDevices(
     set.add(k[2]);
     polsByGroup.set(group, set);
   }
-  const effKey = (k: readonly [string, string, DevicePolarity]): string => {
+  return raw.map((k) => {
     const pdk = effPdk(k);
     const pols = polsByGroup.get(JSON.stringify([pdk, k[1]]));
     const pol = k[2] !== 'unknown' ? k[2] : pols?.size === 1 ? [...pols][0] : 'unknown';
     return JSON.stringify([pdk, k[1], pol]);
-  };
-
-  const order: string[] = [];
-  const members = new Map<string, AnyTable[]>();
-  for (let i = 0; i < tables.length; i++) {
-    const uid = effKey(raw[i]);
-    const list = members.get(uid);
-    if (list) list.push(tables[i]);
-    else {
-      members.set(uid, [tables[i]]);
-      order.push(uid);
-    }
-  }
-  return order.map((uid) => buildDevice(uid, members.get(uid) ?? [], opts));
+  });
 }
 
 function buildDevice(
@@ -1266,9 +1265,10 @@ function heldFrom(
 
 /** What one checked point of a design gives a search (PointProbe). */
 export interface ProbedPoint {
-  /** Whether the point answers for its design: the engine calculated it, its run raised no error,
-   *  and the design rests on no assumed voltage. A value that only advisory requirements read raises
-   *  none, so the point still answers without it, and its verdict may then be undetermined. */
+  /** Whether the point answers for its design: the engine calculated it, its run raised no error, no
+   *  requirement misses that another operating point can meet, and the design rests on no assumed
+   *  voltage. A value that only advisory requirements read raises none, so the point still answers
+   *  without it, and its verdict may then be undetermined. */
   readonly answered: boolean;
   /** Whether it answers, and its verdict is not undetermined, for example because of a mistake in an
    *  equation that no requirement reads. */
@@ -1412,7 +1412,9 @@ export function pointProbe(
         rangeEnd === undefined
           ? made.result !== undefined && whyUnmeasured(made.result) === undefined
           : end !== undefined && rangeEndFinished(end);
-      const answered = measured && !prepared.assumptions.length;
+      // A miss that another operating point can meet says nothing about the design.
+      const isOpen = !!report?.items?.some((i) => i.status === 'failed' && i.openBy);
+      const answered = measured && !isOpen && !prepared.assumptions.length;
       const { verdict } = made.points.find((p) => p.rangeEnd === rangeEnd)?.verdict ?? {};
       return {
         answered,

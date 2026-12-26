@@ -1,5 +1,8 @@
 // The shared spine: canonical types every module builds against. Zero DOM imports.
 
+import type { BlockList } from './grid/block';
+import type { Column } from './grid/column';
+
 /** A scalar or a flat numeric column (one value per grid sample). */
 export type Value = number | Float64Array;
 
@@ -12,12 +15,51 @@ export interface Axis {
 /**
  * Dense N-D grid on typed arrays. Quantities are stored flat in row-major order
  * over `axes` (first axis varies slowest, last axis fastest). Every column length
- * equals the product of axis lengths (= prod(shape)).
+ * equals the product of axis lengths (= prod(shape)). An axis has no column here:
+ * `columnOf` gives any of the grid's columns by name, and makes that of an axis.
  */
 export interface Grid {
   readonly axes: readonly Axis[];
   readonly shape: readonly number[]; // axes.map(a => a.values.length)
-  readonly quantities: ReadonlyMap<string, Float64Array>; // canonical key -> flat column
+  readonly quantities: ReadonlyMap<string, Column>; // canonical key -> flat column
+}
+
+/**
+ * What a calculation has to know of all the values of a grid, one entry for each of its lengths. The import
+ * finds it (factsOf), so that a calculation reads only the lengths that it uses. A grid of which it isn't
+ * known is read whole where one of these answers is needed.
+ */
+export interface GridFacts {
+  /** The number of the rules that found them (hasCurrentFacts). */
+  readonly version: number;
+  /** The quantities that are drawn through their own columns (storedReads). */
+  readonly storedReads: readonly (readonly StoredRead[])[];
+  /** Whether each gds at vds = 0 fits the current at the next vds (stepFromZero). */
+  readonly gdsFits: readonly boolean[];
+  /** Whether each curve still falls as fast as in weak inversion at its weak end (endsInWeakInversion). */
+  readonly endsWeak: readonly boolean[];
+  /** The lowest and the highest gm/ID and V* over every stored voltage (heldByLength). No finite value gives
+   *  [Infinity, -Infinity]. */
+  readonly held: Readonly<Record<'gm_id' | 'vstar', readonly (readonly [number, number])[]>>;
+  /** Whether the first point of the vgs sweep carries more current than the last (strongFirst). */
+  readonly strongFirst: boolean;
+  /** A hash of the axes and of every value (valuesHash). */
+  readonly valuesHash: string;
+  /** What the app gave as the hash of the imported table before it had `valuesHash` (formerHash). A design that
+   *  was saved then names its table by it. */
+  readonly formerHash?: string;
+  /** What the data checks found in the values (findingsIn). */
+  readonly findings?: ValueFindings;
+}
+
+/** What the data checks found in the values of a table. */
+export interface ValueFindings {
+  /** The number of the rules that found them (hasCurrentFindings). */
+  readonly version: number;
+  /** The temperature that the file declared, or the designer [°C]. Two checks read it. Absent where they
+   *  took the default. */
+  readonly temp?: number;
+  readonly list: readonly QAWarning[];
 }
 
 /** Polarity record kept after canonicalizing PMOS sign conventions. */
@@ -134,6 +176,24 @@ export interface GridHeader extends Pick<Grid, 'axes' | 'shape'> {
   };
 }
 
+/** The names of the columns of a table, and of those that are axes, with their values where they are
+ *  known. A GridHeader is one. */
+export interface GridColumns {
+  readonly axes: readonly { readonly name: string; readonly values?: Float64Array }[];
+  readonly quantities: GridHeader['quantities'];
+}
+
+/** What the start of a file says of its table: who it is, and which columns it has. Nothing here comes
+ *  from a value, because none is read yet. Each table is one. */
+export interface TableStart {
+  readonly id: TableId;
+  readonly meta: TableMeta;
+  readonly grid: GridColumns;
+  /** Its comment lines and then its header row, as they are written. Absent for a table that comes from no
+   *  file. */
+  readonly lines?: readonly string[];
+}
+
 /** What a table says of itself, whether or not its values are in memory. */
 interface TableIdentity {
   readonly id: TableId;
@@ -142,6 +202,18 @@ interface TableIdentity {
   /** The pass-through columns the grid stores, carried through verbatim: `passthroughKeys(grid)`,
    *  the namespace's one reading of which columns those are. Absent when there are none. */
   readonly passthrough?: ReadonlySet<string>;
+  /** What stood above the numbers in its file (TableStart). */
+  readonly lines?: readonly string[];
+  /** Which CSV file it was read from (csvMarkOf). */
+  readonly csv?: CsvMark;
+}
+
+/** What tells one CSV file from another without reading it whole. */
+export interface CsvMark {
+  /** Its size [bytes]. */
+  readonly size: number;
+  /** A checksum of its first and its last bytes. */
+  readonly ends: number;
 }
 
 /** One characterized device table: a grid plus identity and metadata. */
@@ -153,15 +225,9 @@ export interface DeviceTable extends TableIdentity {
 
 /** A table without its values (headerOf). */
 export interface TableHeader extends TableIdentity {
-  readonly facts: ValueFacts;
-}
-
-/** What the values of a table give to the functions that read no value themselves. */
-export interface ValueFacts {
-  /** `tableContentHash` of the table. */
-  readonly contentHash: string;
-  /** `storedReads` of its grid. */
-  readonly storedReads: readonly StoredRead[];
+  readonly facts: GridFacts;
+  /** Where its values stand in their block (tableIn). Absent for a table whose values are in none. */
+  readonly parts?: BlockList;
 }
 
 /** A table with or without its values. A function that reads no value takes this type, so the

@@ -17,6 +17,7 @@ import { analyzeStructure, treeOf } from './structure';
 import { heldDocument, heldShape, olderForm } from './lines.fixtures';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
+import { columnOf } from '../read';
 
 const item = (res: SheetResult, name: string): Item | undefined =>
   res.items?.find((i) => i.name === name && !i.path.length);
@@ -111,7 +112,7 @@ describe('the structure gate', () => {
   });
 
   it('reads a pass-through column as a quantity of the device, where the table carries it', () => {
-    const id = table.grid.quantities.get('id') as Float64Array;
+    const id = columnOf(table.grid, 'id')!;
     const carrying: DeviceTable = {
       ...table,
       grid: {
@@ -142,7 +143,7 @@ describe('the structure gate', () => {
   it('reads a column with the name of a constant or of a param as a quantity of the transistor', () => {
     const { grid } = table;
     const filled = (value: number): Float64Array =>
-      new Float64Array(grid.quantities.get('id')!.length).fill(value);
+      new Float64Array(columnOf(grid, 'id')!.length).fill(value);
     const carrying: DeviceTable = {
       ...table,
       grid: {

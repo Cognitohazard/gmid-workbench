@@ -6,11 +6,20 @@ export * from './constants';
 export * from './namespace';
 export * from './units';
 export * from './grid';
-export { diodeGrid, fineGrid, interpolate, quantitiesOf, sliceGrid, storedReads } from './read';
+export {
+  columnOf,
+  diodeGrid,
+  fineGrid,
+  interpolate,
+  quantitiesOf,
+  sliceGrid,
+  storedReads,
+} from './read';
 export type { DiodeFold, Shift, ShiftBy, SlopeEnd } from './read';
 export { axisRead, curveAt, type AxisRead } from './read/axis';
 export * from './parse';
 export * from './import';
+export * from './tablefile';
 export * from './qa';
 export * from './expr';
 export * from './expr/typing';
@@ -37,6 +46,6 @@ export * from './corners/lengths';
 export * from './corners/selection';
 export * from './corners/table';
 export * from './corners/tableerror';
-export { headerOf, tableContentHash } from './content';
+export { tableContentHash } from './content';
 export * from './find';
 export * from './find/describe';

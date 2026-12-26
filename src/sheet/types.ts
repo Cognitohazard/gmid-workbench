@@ -1985,8 +1985,11 @@ export interface SetsGate {
 /** What the check of an ideal current source reads: its name, and more where it has less than 0 V. */
 export interface SourceRead {
   readonly name: string;
-  /** Its current, where it is negative, so that it flows from the second node of the source to its first. */
+  /** Its current, where it is negative, so that it flows from the second node of the source to its first. Also
+   *  where it `turns`. */
   readonly current?: number;
+  /** How far the error of the tables can move its current [A], where this can turn it round. */
+  readonly turns?: number;
   /** For a source that stands for a part outside the circuit, the node that it is on, with the range between the
    *  supplies that the node has to stay in. */
   readonly range?: NodeInRange;

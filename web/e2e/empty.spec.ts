@@ -23,10 +23,12 @@ test('empty states: the bench with no tables, and a tab with no panels, each off
   const empty = page.locator('[data-empty="no-tables"]');
   await expect(empty).toContainText('No tables loaded');
   await expect(empty).toContainText('Nothing leaves this machine');
-  // Load tables opens the file chooser, as the header's Load does.
-  const chooser = page.waitForEvent('filechooser');
+  // Load tables opens a menu with a folder or files, as the header's Load does.
   await empty.locator('[data-empty-load]').click();
-  await chooser;
+  await expect(empty.getByRole('menuitem')).toHaveText(['Folder', 'Files']);
+  await expect(empty.getByRole('menuitem', { name: 'Folder' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(empty.locator('[data-empty-load]')).toBeFocused();
   await page.screenshot({ path: `${SCREENS}/empty-bench.png` });
 
   await loadDemo(page);
@@ -119,7 +121,7 @@ test('disabled controls: a second condition frees the corner choices, and their 
   expect(new Set(ids).size).toBe(2);
 
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-ss.mostab.csv');
-  await page.locator('[data-import-screen="new"] [data-import-confirm]').click();
+  await confirmImport(page);
   await expect(sp.locator('[data-corner-why]')).toHaveCount(0);
   await expect(all).not.toHaveAttribute('aria-disabled', 'true');
   await expect(all).not.toHaveAttribute('aria-describedby');

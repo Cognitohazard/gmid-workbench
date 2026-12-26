@@ -4,6 +4,7 @@ import {
   confirmImport,
   expressionField,
   pickQuantity,
+  qaList,
   selectTable,
   typeExpression,
   chartMenu,
@@ -118,11 +119,10 @@ test('a table without the overlap capacitance says so where fT is read', async (
   await page
     .locator('.load input[type=file]')
     .setInputFiles('e2e/fixtures/demo-channel-cgg.mostab.csv');
-  await page.locator('[data-qa-toggle]').click();
-  const finding = page.locator('[data-qa-list] li', { hasText: 'channel-capacitance' });
+  await confirmImport(page);
+  const finding = (await qaList(page)).locator('[data-rule="channel-capacitance"]');
   await expect(finding).toContainText('leave out the overlap capacitance');
   await expect(finding).toContainText('Load a table that holds the total gate capacitance.');
-  await confirmImport(page);
 
   // A chart of fT says it, and one that reads no capacitance does not.
   const p0 = page.locator('.grid .panel').first();

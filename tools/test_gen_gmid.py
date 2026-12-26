@@ -14,7 +14,8 @@ near zero, coarse above, a full grid when non-uniform), the merge of the two DC 
 with the noise, that a table with a failed run says so in its header, and that the
 generator refuses another simulator version, a run where a part of a capacitance was not
 computed, and a flicker slope that is not one number. A length added to a finished table
-gives the file of a full run, or leaves the file alone.
+gives the file of a full run, or leaves the file alone. A table file always holds the
+numbers of the CSV beside it.
 """
 from __future__ import annotations
 
@@ -171,18 +172,20 @@ def check_defaults_and_matrix(p) -> None:
 
 
 @contextlib.contextmanager
-def fake_process(devices, run, sim="ngspice-0"):
-    """The process ``fake`` with one condition and these devices. ``run`` stands in for ngspice."""
+def fake_process(devices, run, sim="ngspice-0", pack=None):
+    """The process ``fake`` with one condition and these devices. ``run`` stands in for ngspice, and
+    ``pack`` for the command that makes a table file. Without it, that command is not there."""
     gen_gmid.MATRIX["fake"] = {
         "pdk": SimpleNamespace(name="fake", drain_um=0.3), "W_um": 1.0, "corners": ["tt"],
         "temps": [27.0], "vsb": [0.0, 0.3], "vds_step": lambda vdd: 0.5, "devices": devices,
     }
-    real = gen_gmid._run_one, gen_gmid.simulator
+    real = gen_gmid._run_one, gen_gmid.simulator, gen_gmid.packer
     gen_gmid._run_one, gen_gmid.simulator = run, lambda ngspice: sim
+    gen_gmid.packer = lambda: (pack, None if pack else "a test has no Node")
     try:
         yield
     finally:
-        gen_gmid._run_one, gen_gmid.simulator = real
+        gen_gmid._run_one, gen_gmid.simulator, gen_gmid.packer = real
         del gen_gmid.MATRIX["fake"]
 
 
@@ -323,6 +326,54 @@ def check_add_length(tmp) -> None:
         assert generate(tmp, "--only", "other__", "--add-length", "0.15") not in (0, None)
         assert generate(tmp, "--add-length", "0.15") == 2
         assert generate(tmp, "--only", "dev__", "--add-length", "inf") == 2
+
+
+def check_pack(tmp) -> None:
+    # Each finished CSV gets its table file. The stand-in for the command copies the CSV into it.
+    path = os.path.join(tmp, "fake", "dev__tt__27C.mostab.csv")
+    made = os.path.join(tmp, "fake", "dev__tt__27C.gmid")
+    copy = "import sys; p = sys.argv[1]; open(p[:-11] + '.gmid', 'w').write(open(p).read())"
+    works = [sys.executable, "-c", copy]
+    fails = [sys.executable, "-c", "raise SystemExit('the disk is full')"]
+    add = ("--only", "dev__", "--add-length", "0.15")
+
+    def dev(pack=works, run=points):
+        return fake_process([("dev", "n", 1.0, [0.1, 0.2])], run, pack=pack)
+
+    def same():
+        with open(path) as a, open(made) as b:
+            return a.read() == b.read()
+
+    with dev():
+        assert generate(tmp) == 0 and same()
+        assert generate(tmp, *add) == 0 and same(), "the table file is without the added length"
+
+    # A table file never stays beside a CSV with other numbers.
+    for why, said, pack, run in (
+            ("the command fails", "no table file: the disk is full", fails, points),
+            ("the command is not there", "a test has no Node", None, points),
+            ("the table fails the gate", "incomplete", works, lambda **kw: points(**kw)[:3])):
+        with dev():
+            assert generate(tmp) == 0 and same()
+        with dev(pack, run):
+            code, out = generate(tmp, said=True)
+        assert said in out and code == (0 if pack is None else 1), (why, code, out)
+        assert os.path.exists(path) and not os.path.exists(made), why
+    with dev():
+        assert generate(tmp) == 0
+    with dev(fails):
+        code, out = generate(tmp, *add, said=True)
+        assert code == 1 and "no table file" in out, out
+
+    # A CSV goes only where its table file is made.
+    with dev(fails):
+        assert generate(tmp, "--drop-csv") == 1 and os.path.exists(path)
+    with dev(None):
+        assert generate(tmp, "--drop-csv") == 2 and os.path.exists(path)
+    with dev():
+        assert generate(tmp, *add, "--drop-csv") == 2 and os.path.exists(path)
+        assert generate(tmp, "--drop-csv") == 0 and os.path.exists(made)
+        assert not os.path.exists(path)
 
 
 def check_fill(tmp) -> None:
@@ -509,6 +560,7 @@ def main() -> None:
         check_axis(p)
         check_failed_run(tmp)
         check_add_length(tmp)
+        check_pack(tmp)
         check_fill(tmp)
         check_simulator(tmp)
         check_capacitance(tmp)
@@ -518,7 +570,8 @@ def main() -> None:
           "gm/Id and noise factor bands, a default temperature and skipped checks are soft "
           "warns; a failed run is stamped in the header; drain axis and sweep/noise join hold; "
           "one flicker slope, one simulator version and every part of a capacitance are required; "
-          "a length joins a finished table or leaves it alone")
+          "a length joins a finished table or leaves it alone; a table file holds the numbers "
+          "of its CSV")
 
 
 if __name__ == "__main__":

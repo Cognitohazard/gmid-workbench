@@ -832,6 +832,8 @@ At a corner or at the end of an operating range, all sizes are known. The tool t
 
 What is left is every operating point within these limits. If nothing is left, also with the table error, the design has no operating point there. If one point is left, the tool takes it. If several are left, [the sheet chooses one](#several-operating-points). If the tool could not try every part of the ranges, it searches as at the design point. It also does this where KCL does not give the voltages, for example where a required `M5.gm` sets the gate voltage of the tail transistor. A voltage source whose value is a formula of a node voltage is another example. A note says so if it leaves out a voltage that another operating point could have.
 
+If a requirement fails at the point that the tool found, another operating point can satisfy it, and the verdict is undetermined. The sheet keeps the numbers of the point that it found. A requirement that does not depend on these voltages fails at every point, so it decides the verdict.
+
 ### Several operating points
 
 With known sizes, a latch or a Schmitt trigger can have several operating points. The tool finds them and calculates the sheet at each one. A point passes if each critical requirement holds there and each transistor is in its region:

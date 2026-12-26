@@ -106,6 +106,7 @@
     type ConditionKey,
     type CornerSelection,
     type SheetAxis,
+    type ConditionIssue,
     type ConditionRun,
     type ConditionSweep,
     type MissedCheck,
@@ -1165,6 +1166,17 @@
   }
   /** What stands between two parts of the line under the title. */
   const SEP = ' · ';
+  /** The issues of a condition that has no result for want of a table that the bench holds, but whose file is
+   *  not open. */
+  const closedIn = (r: ConditionRun): readonly ConditionIssue[] =>
+    (r.state === 'not-evaluated' ? r.issues : []).filter(
+      (i) =>
+        i.kind === 'absent-condition' &&
+        i.missing === 'condition' &&
+        bench.isClosed(i.device, r.key),
+    );
+  /** Whether the design waits for such a table where it is sized. */
+  const isClosed = $derived(!!homeRun && closedIn(homeRun).length > 0);
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
     const sized = runs.find((r) => r.design === 'sized');
     // Only a run the engine sized around the missing devices: one refused for another reason too
@@ -1174,6 +1186,7 @@
     const by = new Map<string, string[]>();
     for (const i of sized.issues) {
       if (i.kind !== 'absent-condition' || i.block === undefined) continue;
+      if (closedIn(sized).includes(i)) continue;
       const name =
         i.missing === 'device'
           ? describeBinding(i.device)
@@ -1378,7 +1391,11 @@
     };
   });
   const sheetVerdict = $derived(
-    waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
+    waiting
+      ? undefined
+      : openItems || (isClosed && !agg.verdict)
+        ? 'undetermined'
+        : agg.verdict?.verdict,
   );
   /** Whether that verdict still waits for the table error of the requirements that decide it. */
   const isComparing = $derived(!waiting && !openItems && agg.verdict?.notCompared === true);
@@ -1948,15 +1965,31 @@
     const here = refKey !== undefined && sameCondition(r.key, refKey);
     const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
     if (e) return rangeEndLines(e);
-    return pointReason({
-      run: r,
-      index: r.points.indexOf(pt),
+    const closed = closedIn(r);
+    if (r.state === 'not-evaluated' && closed.length) {
+      const text = `${capital(notOpen(closed))}, so this condition has no result.`;
+      const others = r.issues.filter((i) => !closed.includes(i));
+      const line: Line = [{ kind: 'text', text }];
+      return others.length ? [line, ...linesFor({ ...r, issues: others }, 0)] : [line];
+    }
+    return linesFor(r, r.points.indexOf(pt));
+  };
+  const notOpen = (closed: readonly ConditionIssue[]): string =>
+    closed.length === 1
+      ? `the table of ${devicesOf(closed)} is not open`
+      : `the tables of ${devicesOf(closed)} are not open`;
+  const devicesOf = (issues: readonly ConditionIssue[]): string =>
+    andWords([...new Set(issues.flatMap((i) => ('device' in i ? [i.device] : [])))]);
+  /** The core's text for a point of a run. */
+  const linesFor = (run: ConditionRun, index: number): readonly Line[] =>
+    pointReason({
+      run,
+      index,
       device: primary,
       doc: rr.doc,
       nameBinding: describeBinding,
       base: sizedRun,
     }).lines;
-  };
   /** The corners with no answer, where they leave the verdict undetermined although the design has
    *  its answer where it is sized. The ones of a condition that share a reason are said once, and by
    *  the condition alone where every point of it does. */
@@ -1997,12 +2030,16 @@
   );
   /** The devices that have no table at a condition, in a few words that follow its name. */
   const absentTables = (r: ConditionRun): Line | undefined => {
-    const names = (r.state === 'not-evaluated' ? r.issues : []).flatMap((i) =>
-      i.kind === 'absent-condition' && i.missing === 'condition' ? [i.device] : [],
+    const absent = (r.state === 'not-evaluated' ? r.issues : []).filter(
+      (i) => i.kind === 'absent-condition' && i.missing === 'condition',
     );
-    return names.length
-      ? [{ kind: 'text', text: `no table of ${andWords([...new Set(names)])} there` }]
-      : undefined;
+    if (!absent.length) return undefined;
+    const closed = closedIn(r);
+    const text =
+      closed.length === absent.length
+        ? `${notOpen(closed)} there`
+        : `no table of ${devicesOf(absent.filter((i) => !closed.includes(i)))} there`;
+    return [{ kind: 'text', text }];
   };
   /** The first corner where the sized design has no operating point. The line names it where no
    *  requirement fails with a value. Where the circuit has to hold a voltage, `text` gives it. */
@@ -2489,9 +2526,13 @@
   /** What the line says in words after the verdict and its place, and what opens from its "why". */
   /** Whether a table that is not there or a part without a law keeps numbers of a sheet file away. */
   const isStopped = $derived(
-    !!rows &&
-      missingDevices.length + missingTypes.length + unchosenTypes.length + rows.unsupported.length >
-        0,
+    isClosed ||
+      (!!rows &&
+        missingDevices.length +
+          missingTypes.length +
+          unchosenTypes.length +
+          rows.unsupported.length >
+          0),
   );
   /** The end of a statement about a point of the line: ` at ss, −40 °C` where the sheet is checked at several. */
   const atPoint = (at: ErrorPoint): string => {
@@ -5450,6 +5491,7 @@
       onclick={bench.openLoad}
       data-load-missing>{name}</button
     >{/snippet}
+  {#if isClosed}{SEP}tables not open{/if}
   {#each missingDevices as m (m.name)}{SEP}no table for {@render load(m.name, m.blocks)}{/each}
   {#each missingTypes as m (m.name)}{SEP}no {@render load(`${m.type} table`, m.blocks)}{/each}
   {#each unchosenTypes as m (m.type)}<span data-bind-type
@@ -5931,7 +5973,7 @@
   <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
        words the run gives for it. A run that started and did not complete shows what it
        calculated before it stopped, said as such. -->
-  {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
+  {#if refRun && refRun.state === 'not-evaluated' && !refRun.result && closedIn(refRun).length < refRun.issues.length}
     <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
       {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
         <p class="sissue">{@render line(l)}</p>

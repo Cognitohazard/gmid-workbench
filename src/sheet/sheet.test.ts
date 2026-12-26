@@ -18,7 +18,7 @@ import { importMostab } from '../import';
 import { sizeDevice, integratedNoise, mismatch } from '../device';
 import { fixTable } from '../series';
 import { makeGrid } from '../grid';
-import { diodeGrid } from '../read';
+import { columnOf, diodeGrid } from '../read';
 import { lookup } from '../lookup';
 import { foldedDemo } from '../lookup/fold.fixtures';
 import { derivedFallbacks, fallbackMessage } from '../derive';
@@ -3246,8 +3246,8 @@ describe('diode-connected givens', () => {
     );
     const fold = diodeGrid(wide);
     expect(fold.clamped).toBe(true);
-    const vds = fold.grid.quantities.get('vds')!;
-    const gm = fold.grid.quantities.get('gm')!;
+    const vds = columnOf(fold.grid, 'vds')!;
+    const gm = columnOf(fold.grid, 'gm')!;
     // At vgs = 1.1 the axis stops at 0.8: both the coordinate and the data say 0.8.
     expect(vds[3]).toBeCloseTo(0.8, 12);
     expect(gm[3]).toBeCloseTo(0.8, 12);

@@ -207,11 +207,18 @@ const assumed = (t: AnyTable, field: string, text: string): string =>
  * two holding one table it set aside. The label part is the bare identity, never deviceKey's marked
  * one: a uid is a stored key.
  */
-export function tableUid(t: AnyTable): string {
+export const tableUid = (t: AnyTable): string => uidWith(t, tableContentHash(t));
+
+/** The uid that the app gave a table before its present content hash, where the table has one
+ *  (GridFacts.formerHash). */
+export const formerUid = (t: AnyTable): string | undefined =>
+  t.facts?.formerHash && uidWith(t, t.facts.formerHash);
+
+function uidWith(t: AnyTable, hash: string): string {
   const parts = Object.entries(conditionOf(t.id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([n, v]) => conditionPart(n, v));
-  return `${[t.id.device, ...parts].join(' · ')}#${tableContentHash(t)}`;
+  return `${[t.id.device, ...parts].join(' · ')}#${hash}`;
 }
 
 /** Coerce an untrusted persisted list of conditions (the bench's chosen set). Keys are stored

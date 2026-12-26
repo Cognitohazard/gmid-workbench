@@ -794,7 +794,7 @@ has, and each name leads to its field or its row:
 - What is to correct, and then what is left to set.
 - A value to find that nothing sets, for example `Undetermined at tt · 1 choice open: gm/ID of M3`.
 - A table that is missing and each part without a law, for example `Undetermined at tt · no table for nch` or
-  `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the import.
+  `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the menu `Load tables`.
 - A circuit for which no operating point was found, and this is not proved, for example
   `Undetermined at tt · no operating point found`. Where the circuit has to hold a voltage, the line gives it
   with the input that moves, for example `Undetermined at ff · no V(vinn) found for V(out) = 400 mV`. `found`
@@ -970,7 +970,8 @@ A requirement does not choose a point in two cases, and this sentence is then le
 - `81 operating points, and the tool compares at most 32`
 
 If the tool could not try every voltage, and the point that it found misses a requirement, the line says `Undetermined
-at tt · another operating point is possible`. The reason opens from `why`.
+at tt · another operating point is possible`. The reason opens from `why`. It names the voltages that were not tried.
+The sheet still shows the numbers of the point that it found, with the missed requirement in red.
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
@@ -1511,7 +1512,7 @@ screen. A star marks the nominal condition, and a ring marks the condition on th
 (`.chip.cond.on`). The last chip, `…`, opens a menu with two actions. One makes the condition on
 the screen the nominal condition, or clears that choice. The other, `Conditions of every table…`,
 opens the import screen on every loaded table. The gear shows a dot while the browser stores any
-data, so stored data is never hidden.
+data, also the place of a folder, so stored data is never hidden.
 
 ### Fields and buttons
 
@@ -2272,25 +2273,84 @@ process corner and the temperature have defaults, and you can change them. A val
 filled in shows in grey until you type over it, so a guess never looks like a declaration. The
 screen has one column for each dimension of the condition. You can add a dimension, for example a
 supply voltage, and you can remove one. The screen opens on new files before they join the bench,
-and it opens again on the tables that the bench holds. If you choose other files while the screen
-is open, it starts again with their tables.
+and it opens again on the tables that the bench holds. For new files, it opens at once, because the app
+reads only the start of each file for it. If you choose more files while the screen is open, their rows join
+its end, and what you typed stays (`join` in `ImportScreen.svelte`).
 
-The rows are grouped by the process that their file declares. Each row shows the file, the
-process, the device, the polarity and the value in each dimension. Where a device has tables of
-several finger widths, a column `Finger` gives that of each file, and it can't be typed over
-(`rowFingers`). Two files at one condition then don't look like doubles. The row ends with a count of the
-data-quality findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`).
-A click on the count lists the findings under the row, each with the code of its rule. A file that
-is not imported has a line of its own, which names the file, the lines or the column at fault, and
-the fix (`notImported` in `importscreen.ts`). A clean
-table reads ✓ and `no warnings`. The importer names a table after its file when the file gives no
-device name. If you clear the device name of a row, Confirm refuses that row with the reason
-`a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then
-marked invalid, and the reason stands under the row. The bench applies no row while any row is
-refused.
+The rows are grouped by the process that their file declares. Each row shows the file, the process, the
+device, the polarity and the value in each dimension. Where a device has tables of several finger widths,
+a column `Finger` gives that of each file, and it can't be typed over (`rowFingers`). Two files at one
+condition then don't look like doubles. The row of a loaded table ends with a count of the data-quality
+findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`). A click on the count
+lists the findings under the row, each with the code of its rule. A clean table reads ✓ and `no warnings`.
+The row of a new file says nothing about its data, because the app has not read the values yet. A file
+that is not imported has a line of its own, which names the file, the lines or the column at fault, and
+the fix (`notImported` in `importscreen.ts`). The importer names a table after its file when the file
+gives no device name. If you clear the device name of a row, Confirm refuses that row with the reason
+`a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then marked
+invalid, and the reason stands under the row. The bench applies no row while any row is refused.
+
+After Import, the app reads the files in the background, and you can go on with your work
+(`tableimport.svelte.ts`). It reads a few files at once, and two cores of the processor stay free for your
+work. The tables join the bench in the order of the files, each as soon as it is read. A line above the
+data-quality line says how far the reading is, as in `Reading 3 of 30 files · nch.csv · about 5 min left`
+(`ImportLine.svelte`). It names the first file whose table is not on the bench yet. The line shows the
+time left after the first file. A thin bar shows the share of all bytes. On a phone, the line leaves out the
+name of the file. A reading of less than 0.4 s shows no line.
+
+- Files that you choose during the reading join the end of the list. `Stop` ends the reading, and the tables
+  that are read stay. The line then says, for example, `Stopped. 12 of 30 files are loaded.`
+- The line goes away by itself, unless a file gave no table. Then it says
+  `28 of 30 files are loaded. 2 could not be read.`, and it stays until you close it. A press on the last part
+  lists each file with its reason. A file that the import screen refused is in the same list. One failed file
+  alone stands in the line itself. Red marks what failed, and amber marks what differs.
+- The bench goes over to the first new table when nothing is loaded yet. It also does so when you have not
+  clicked or typed since Import. Otherwise your table stays active, so a file that takes minutes never
+  changes what you look at.
+- A file can have a comment below its data that gives another corner, for example. The table then takes that
+  corner, unless you typed one on the import screen. The line then says
+  `30 files are loaded. 1 differs from the import screen.` The list names the file with both, as in
+  `nch.csv · ss, 85 °C, from a comment below its data · the import screen showed tt, 27 °C`.
+- Safari can't read a file in parts when the app is opened from a file. A file that is too large to read
+  at once is then named, and the line says how to load it.
+
+A device table is a `.gmid` file or a CSV file. The app reads a `.gmid` file where it is, so it opens at once
+and the browser stores no copy of it. `Load tables` opens a menu with `Folder` and `Files`, and you can also drop
+both on the page (`LoadMenu.svelte`). In a browser that can't find a folder again, the menu has only `Files`.
+In a folder, the app leaves out each CSV that a `.gmid` file there was made from.
+
+A line under the header speaks of your files only where you can do something (`tableline.ts`). Each folder has
+its own line, and all files that you chose alone share one. A button does what the line asks for, and a press
+on the count lists the names.
+
+- `18 tables are in the folder sky130-tables.` and `Open` stand there when the browser asks again if the app may
+  read the folder. A sheet that needs one of these tables then reads `Undetermined at tt · tables not open`, and
+  shows no calculated number.
+- `The folder sky130-tables moved or has another name.` leads to `Choose folder`. The tables stay on the bench,
+  because the app finds each one by its content and not by its name.
+- `1 file in sky130-tables now holds another table.` leads to `Use it`. The app never uses another table without
+  this press.
+- `6 CSV files in sky130-tables differ from their .gmid files.` leads to `Read them`, which opens the import screen
+  for these files. The app can't tell which file is newer, so the line does not say it. `×` hides the line until
+  one of the files changes.
+- `The file of nfet_01v8 at tt is damaged. Replace it, or load the CSV.` has no button.
+
+The browser stores a table from a CSV itself, and stores at most 1 GB of all tables together. The import screen
+says where new CSV files need more, before it reads them (`saveoffer.ts`). A ticked box then offers to write each
+table as a `.gmid` file beside its CSV, as in
+`save as .gmid in sky130-tables · about 2.7 GB, and this browser keeps at most 1 GB`. The size is an estimate from
+the size of the CSV files, so it says `about`. Without the tick, the line adds that the tables that do not fit are
+gone when you close the page. The page then asks before it closes. The same box stands there for a CSV that
+differs from its `.gmid` file, and says how many files it replaces. A browser that can't write into a folder gives
+each `.gmid` file as a download.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
+Its device tables have one group for each folder, one for files that you chose alone, and one for the tables that
+the browser stores (`StoredTables.svelte`). Each device is one row, which opens to its conditions. `Remove` takes
+the tables of a folder off the bench, and your files stay. `Delete` stands only where the browser has the copy.
+`Save as .gmid` moves a table from the browser into a folder, and it replaces no file of another table.
+`Save as CSV` stands at a table that has a `.gmid` file.
 The kept designs of a sheet stand under that sheet. The lines that you pasted for the netlist export
 are there under `Lines of your process`.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
@@ -2323,7 +2383,7 @@ At 1280 px, the header is one row of height `--h-header`. When the first row can
 chips and the condition chips, they move together to a second row. Above 600 px, Load and the gear
 stay on the first row. At 600 px and below, the header has two rows. The first row holds the title,
 Load and the process, and the second row holds the chips. At that width, the header labels hide but
-keep their accessible names. A menu then spans the window, so it never opens past the right edge.
+keep their accessible names, and `Load tables` reads `Load`. A menu then spans the window, so it never opens past the right edge.
 
 Each panel sets its layout from its own width, with container queries. In the sheet panel, each group of the Design tab is a container of its own, so its rows take their
 narrow form when the group is narrow. The width of a panel changes

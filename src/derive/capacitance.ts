@@ -4,6 +4,7 @@
 
 import type { DeviceTable } from '../types';
 import { strides } from '../grid';
+import { columnOf } from '../read';
 
 /** The columns that the overlap belongs in. */
 export const GATE_CAPACITANCES = ['cgg', 'cgs', 'cgd'] as const;
@@ -37,7 +38,7 @@ export function gateCapacitance(table: DeviceTable): GateCapacitance | undefined
     column,
     why,
   });
-  const cgd = grid.quantities.get('cgd');
+  const cgd = columnOf(grid, 'cgd');
   if (!cgd) return unknown('cgd', 'the table has no cgd column');
   if (cgd.every((c) => c === 0)) return undefined;
   if (meta.W === undefined || !(meta.W > 0)) return unknown('w', 'the table has no # W: header');

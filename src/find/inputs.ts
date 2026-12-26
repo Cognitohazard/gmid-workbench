@@ -4,7 +4,8 @@
 import { PATH_SEP } from '../sheet/types';
 import type { AnyTable, ConditionKey } from '../types';
 import { conditionKeyId } from '../condition';
-import { ContentHash, contentText, tableContentHash, withoutWords } from '../content';
+import { contentText, tableContentHash, withoutWords } from '../content';
+import { ContentHash } from '../hash';
 import {
   pointProbe,
   type CharacterizedDevice,

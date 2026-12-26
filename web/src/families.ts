@@ -37,7 +37,7 @@ import {
   type SheetDoc,
   type SheetRefIndex,
 } from '@gmid/mostab-core';
-import { tableUid } from './dashboard';
+import { formerUid, tableUid } from './dashboard';
 import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
 
 /**
@@ -66,6 +66,9 @@ export interface Bench {
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
   readonly corners: CornerSelection;
   readonly setCorners: (selection: CornerSelection) => void;
+  /** Whether the bench holds the table of a device at a condition, and its values can't be read now. `device` is
+   *  the name in a run. */
+  readonly isClosed: (device: string, key: ConditionKey) => boolean;
   /** Open the header's Load tables picker: a panel that needs a table offers it where it says so. */
   readonly openLoad: () => void;
 }
@@ -135,6 +138,9 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
     byDevice.set(f.deviceUid, f);
     for (const t of f.conditions) {
       byTable.set(tableUid(t), f);
+      // A sheet that was saved with an earlier build names the table by the uid of that build.
+      const former = formerUid(t);
+      if (former) byTable.set(former, f);
       // Each member's OWN identity aliases to its device too: a binding stored before an
       // under-declared member merged into a declared sibling names the pre-merge identity,
       // and the device it means is still loaded. Safe — identical own-identities always land
@@ -159,7 +165,7 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
  *  Their finger widths are still loaded, so none is read for a transistor that states none. */
 export function readable(
   device: CharacterizedDevice | undefined,
-  unread: ReadonlySet<string>,
+  unread: { readonly has: (uid: string) => boolean },
 ): CharacterizedDevice | undefined {
   if (!device || !device.conditions.some((t) => unread.has(tableUid(t)))) return device;
   const conditions = device.conditions.map((t): AnyTable =>
@@ -167,6 +173,22 @@ export function readable(
   );
   return { ...device, conditions };
 }
+
+/** Bench.isClosed for the devices of the bench and the tables whose values can't be read. */
+export const closedTables =
+  (
+    devices: readonly CharacterizedDevice[],
+    unread: { readonly has: (uid: string) => boolean },
+  ): Bench['isClosed'] =>
+  (name, key) =>
+    devices.some(
+      (d) =>
+        // A run can add the finger width to the name.
+        (name === d.device || name.startsWith(`${d.device} · `)) &&
+        d.conditions.some(
+          (t) => unread.has(tableUid(t)) && sameCondition(conditionKeyOf(t.id), key),
+        ),
+    );
 
 /** What a sheet reads of the bench. */
 export interface SheetDevices {
