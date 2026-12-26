@@ -96,7 +96,7 @@ A command draws the schematic of a SPICE or CDL netlist as an SVG picture. For e
 
 ```sh
 npm ci
-npm run build      # writes dist/draw.mjs
+npm run build      # writes dist/draw.mjs, among other files
 node dist/draw.mjs amp.spice amp.svg
 ```
 
@@ -131,7 +131,7 @@ The core package, `@gmid/mostab-core`, is a pure TypeScript library with no DOM.
 
 ```sh
 npm ci
-npm run build      # writes dist/index.js, its type declarations, and dist/draw.mjs
+npm run build      # writes dist/index.js and its type declarations, among other files
 ```
 
 Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. From another directory, import `dist/index.js` by its path. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
@@ -289,7 +289,7 @@ The app makes no network request after the page loads, and it collects no teleme
 
 ## Development
 
-The repository has three packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `@gmid/circuit-drawing`, in `drawing/`, draws the schematic of a circuit from its connections, and other programs can use it by itself. The command that draws a netlist is in `cli/` at the root. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
+The repository has three packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `@gmid/circuit-drawing`, in `drawing/`, draws the schematic of a circuit from its connections, and other programs can use it by itself. The command that draws a netlist and the one that makes [table files](docs/mostab-format.md#table-files) are in `cli/` at the root. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
 
 Core, from the repository root:
 
@@ -299,7 +299,7 @@ npm test           # Vitest: the numeric and golden tests
 npm run typecheck  # tsc --noEmit
 npm run lint       # ESLint
 npm run format:check
-npm run build      # dist/index.js and dist/draw.mjs for plain Node
+npm run build      # dist/index.js and the commands draw.mjs and table.mjs, for plain Node
 ```
 
 Web, from `web/`, after `npm ci` at the root:

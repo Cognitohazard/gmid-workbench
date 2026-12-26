@@ -24,7 +24,7 @@ Core (run from the repository root):
 
 - `npm test` — Vitest, the numeric and golden tests. Run it after each change to `src/`, `drawing/` or `cli/`.
 - `npm run typecheck` — `tsc --noEmit` on the core, on `drawing/` and on `cli/`
-- `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it. It also writes `dist/draw.mjs`, the command that draws a netlist (`scripts/build-draw.mjs`).
+- `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it. It also writes the two commands of `cli/`, `dist/draw.mjs` and `dist/table.mjs` (`scripts/build-commands.mjs`).
 - `npm run lint` — ESLint on `src/`, `cli/`, `drawing/src/`, `web/src/` and `web/e2e/`
 - `npm run format:check` — Prettier check. `npm run format` fixes the format.
 - `npm run structure` — refuses an import from a higher layer, a new circle of imports, and code that nothing uses
@@ -48,6 +48,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `constants.ts` — physical constants, and the constants that the expression engine knows
 - `namespace.ts` — the canonical base quantities, the standard definitions of derived quantities, and the header aliases
 - `parse/` → `import/` — parses mostab CSV. Each import goes through one function, `importMostab`.
+- `tablefile/` — writes and opens the table file, which holds everything of a CSV and is read part by part. It also writes the CSV again
 - `grid/` — dense N-dimensional grid on typed arrays, and the two forms of a stored column
 - `read/` — reads a table between its stored points along a smooth curve, takes slices of it, and shifts a read by its estimated error
 - `expr/` — a small expression engine on top of jsep. `derive/` — derived quantities, calculated with `expr/`
@@ -60,7 +61,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 
 `drawing/src/` takes a circuit as a plain list of parts and ports. It gives the places of the parts, the lines of each node, and the dots, ports and names, on one grid. `parts.ts` and `matched.ts` hold rules about circuits that the core reads too: which way current passes a transistor, which node is a supply, which resistors carry no direct current, and which transistors are drawn to match. A change to one of these rules can alter a result of the core.
 
-`cli/` is the command that draws a netlist. `schematic.ts` joins the netlist reader and the drawing and is pure, and `draw.ts` reads the arguments and the files.
+`cli/` has two commands. `draw.ts` draws a netlist, and `schematic.ts` joins the netlist reader and the drawing for it and is pure. `table.ts` makes a table file from a CSV, and a CSV from a table file.
 
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
 
@@ -76,7 +77,7 @@ Each kind of fact is written in one file. Other files link to that file and do n
 - `docs/sheet-format-updates.md` — how to update a sheet or a script that was written for an earlier format
 - `docs/terms.md` — the meaning of each project term, with its word on the screen and its key in the sheet file
 - `docs/ui.md` — the decisions about the user interface, the design language and the rules for text on the screen
-- `docs/mostab-format.md` — the CSV format of the device tables
+- `docs/mostab-format.md` — the CSV format of the device tables, and the form of a table file
 - `src/namespace.ts` — the one definition of each derived quantity
 
 The calls, the rulings, the roadmap and the known faults are on the private direction page. The direction page is not in the repository, so a committed file never repeats what it holds. The reason for a decision goes beside the decision, in the file for its kind.

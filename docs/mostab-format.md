@@ -460,6 +460,100 @@ A check that reads a column the file does not carry is not run, and says so as i
 is not checked, and the same where `vds` holds a single value. A skipped check is
 never reported as a passed one.
 
+## Table files
+
+A table can also be a file with the extension `.gmid`. Such a file holds each header line and each
+number of the CSV in about an eighth of the size. It also says where the numbers of each column at
+each length are. A program can therefore open it without reading the numbers, and then read only those
+that a calculation needs. The CSV stays the format for the exchange of tables, because any simulator
+can write it.
+
+`npm run build` in the root of the repository writes the command `dist/table.mjs`, which runs with
+Node 20 or later:
+
+```sh
+node dist/table.mjs pack nch__tt__27C.mostab.csv   # writes nch__tt__27C.gmid
+node dist/table.mjs csv nch__tt__27C.gmid          # writes the CSV again
+```
+
+`pack` compares every number of the new file with the CSV before it gives the file its name, and it
+leaves the CSV where it is. The CSV that `csv` writes has the same header lines and the same numbers.
+Its rows are in the order `l`, `vds`, `vsb`, `vgs`, where `vgs` changes from row to row. The values of
+a signed PMOS export come back as magnitudes.
+
+The rest of this section describes the file, for a program that reads it without this repository. The
+file has three pieces, which follow each other without a gap. Each binary number in it has its lowest
+byte first.
+
+**The first line** is text of 48 bytes, for example `gm/ID Workbench table 1 1624 b1c5b242`. Spaces
+and a `\n` fill it up. After the name come the version of the form, the size of the header in bytes,
+and the checksum of the header in hexadecimal digits.
+
+**The header** is JSON in UTF-8. Spaces at its end fill it up to a multiple of 8 bytes, and they count
+in its size. A number that JSON cannot write is a text, such as `"Infinity"` or `"-0"`. A reader passes
+over a field that it does not know.
+
+| Field | Content |
+|-|-|
+| `lines` | The comment lines of the CSV, and then its header row |
+| `csv` | The size of the CSV in bytes, and a checksum of its ends. Together they tell whether a CSV beside the file is the one that the file was made from. |
+| `axes` | The name and the values of each axis, in the order `l`, `vds`, `vsb`, `vgs`. The values of the last axis change from number to number. |
+| `columns` | The canonical key of each column in the block |
+| `starts` | Where each part starts in the block, and the end of the last part, in bytes |
+| `sums` | The checksum of each part |
+| `hash` | A hash of the axes and of every number, by which a saved design finds its table |
+| `formerHash` | The hash that the tool used before, for designs that were saved then |
+| `facts` | What the tool has to know of all numbers of a length, such as the range of its gm/ID |
+| `findings` | What the QA pass found in the numbers, with the version of its checks |
+
+`csv`, `formerHash`, `facts` and `findings` can be absent. The tool finds the last two again where they
+are absent or come from another version of its rules.
+
+**The block** holds the numbers. Each column has one part for each length. The parts of the first
+column come first, in the order of the lengths. A table without an `l` column has one part for each
+column. A part starts with two whole numbers of 32 bits, the form of the part and the count `n` of the
+values that it holds in full. In form 1, the values in full are floating-point numbers of 32 bits, and
+in forms 2 and 3 they have 64 bits. These arrays follow:
+
+1. the `n` values in full
+2. a checksum for each row, in 32 bits. A row is one sweep of the last axis.
+3. in forms 1 and 2, the place among the values in full at which each row starts, and the end of the
+   last row, as whole numbers of 32 bits
+4. in forms 1 and 2, one signed byte for each value of the part
+
+Zeros fill the part up to a multiple of 8 bytes.
+
+**The numbers of a row** are in full in form 3. In forms 1 and 2, a byte of -128 marks a value in full.
+In form 1, that value is the number of six digits nearest to the 32-bit number. Each other value comes
+from a curve through the values in full of its row:
+
+1. If the values in full all have the same sign and none is 0, take the natural logarithm of their
+   magnitudes. Otherwise take the values themselves.
+2. Draw the cubic spline through them along the last axis. Its slope at each end is that of the
+   parabola through the three points nearest to the end. Two points give a straight line.
+3. If the curve runs on logarithms, take the exponential of it, with the sign of the values in full.
+4. Round the magnitude of the result to six significant digits, and add the byte in units of the sixth
+   digit. A result that rounds up to the next power of ten keeps the unit that it had before.
+
+The number of the CSV is the 64-bit number nearest to that decimal number. Logarithms and
+exponentials can differ in their last bit from one computer to another. A value that such a difference
+could change is therefore in full.
+
+**The checksums** have 32 bits. Start with `h` = 0x811c9dc5. For each word `w` of 32 bits, replace `h` by
+(`h` xor `w`) · 0x01000193 modulo 2³², and then by `h` xor (`h` >> 15). The checksum of a row runs over
+its numbers as 64-bit numbers, and those of a part and of the header run over all their bytes.
+`csv.ends` runs over 131072 bytes, the first 65536 bytes of the CSV and then its last 65536 bytes. Of a
+smaller CSV, each half is the whole CSV and then zeros.
+
+**The hash** has 64 bits, written in 16 hexadecimal digits. Its lower half is calculated as the
+checksums are. Its upper half starts with 0x5bf03635 and multiplies by 0x5bd1e995. Both run over each
+axis and then over each column of the block. For each of these they take the text `name:count`, one step for
+each character, and then the numbers in 64 bits.
+
+A reader refuses a file with a higher version than it knows. It also compares the checksum of the
+header, and the size of the file with the end of the last part. When it reads a part, it compares the
+checksum of the part. Any difference means that the file is damaged or not complete.
+
 ## Example
 
 A complete, valid file (grid: 2 lengths × 1 vds × 3 vgs = 6 rows):
