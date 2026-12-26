@@ -905,9 +905,9 @@ A verdict is about the design with the values that it has. It does not say if ot
 
 | Verdict | Meaning |
 |---|---|
-| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. |
+| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. It is also the verdict where all sizes are typed and the circuit can't give a required current. |
 | `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't hold a required voltage, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
-| `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required current, gm or ratio. |
+| `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
 | `borderline` | What fails misses by less than the [table error](#table-error). |
 | `compliant` | Every critical requirement holds. |
 
