@@ -11,6 +11,7 @@ import {
   drawMap,
   expectInLibrary,
   loadDemo,
+  reloadDemo,
   loadDemoNoVsb,
   loadDemoPair,
   openAddMenu,
@@ -83,8 +84,7 @@ test('design sheet: add, evaluate to a mix of pass and fail, recompute on an edi
   await expect(headroom).toHaveAccessibleName('met');
 
   // The edited sheet is there again after a reload. "1u" reads 1 µ once the field is left.
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   const again = lastPanel(page);
   await expect(valueField(again, 'gm/ID of M1')).toHaveValue('8');
   await expect(outcome(requirement(again, 'headroom'))).toHaveAccessibleName('met');
@@ -114,8 +114,7 @@ for (const title of [
     await expect(lastPanel(page).locator('.pchart canvas')).toBeVisible();
     await expect(lastPanel(page).locator('.feas')).toContainText('compliant');
 
-    await page.reload();
-    await loadDemo(page);
+    await reloadDemo(page);
     await sheetTab(lastPanel(page), 'sweep');
     await expect(lastPanel(page).locator('.swsel select')).toHaveValue('gm_id');
     await expect(lastPanel(page).locator('.pchart canvas')).toBeVisible();
@@ -141,10 +140,8 @@ test('tab rename: inline edit commits on Enter and persists', async ({ page }) =
   await expect(page.locator('.tabs .tabedit')).toHaveCount(0);
   await expect(page.locator('.tabs .tab').first()).toHaveText('Bias sweep');
 
-  // The rename lives in the persisted layout: reload, re-load the demo (the device is never
-  // persisted), and the renamed tab restores.
-  await page.reload();
-  await loadDemo(page);
+  // The rename lives in the persisted layout: reload, and the renamed tab restores.
+  await reloadDemo(page);
   await dashMenu(page);
   await expect(page.locator('.tabs .tab').first()).toHaveText('Bias sweep');
 });
@@ -156,7 +153,7 @@ test('device swap keeps the tabs of the designer, with the sheet in them', async
   await expect(widthOf(lastPanel(page), 'M1')).toHaveText('1.085\u00a0µm');
 
   // The second device carries half the current per width, so the sheet is sized on it with other numbers.
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.gmid');
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_half');
   await expect(page.locator('.grid .panel')).toHaveCount(5);
@@ -262,7 +259,7 @@ test('design sheet: a p-channel table with signed voltages sizes the loads, with
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-demo.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-demo.gmid');
   await confirmImport(page);
   await selectTable(page, 'nmos_demo');
   await addSheet(page, '5T OTA');
@@ -405,8 +402,7 @@ test('My library: the sheets of an earlier version are kept, and each one says w
   );
   await closeSettings(page);
   await removeFromLibrary(page, 'later');
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   await expectInLibrary(page, 'later', false);
   await expectInLibrary(page, 'two-of-one');
   await removeFromLibrary(page, 'two-of-one');
@@ -487,8 +483,7 @@ test('My library: a loaded sheet joins it, a block can use it, and a sheet that 
     await expect(verdictOf(lastPanel(page))).toHaveAttribute('data-verdict', 'compliant');
   };
   await isRight();
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   await expectInLibrary(page, 'my-top');
   await isRight();
   // The open sheet holds a copy of its block, so it stays right without the one in the library.
@@ -849,8 +844,7 @@ test('dashboard: a stored layout with a chart that can not be read stays as it i
   const layout = await storedLayout(page);
   layout.tabs[0].panels[4].xExpr = { expr: '' };
   await storeLayout(page, layout);
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   const line = page.locator('[data-layout-lost]');
   await expect(line).toContainText('tabs[0].panels[4]');
   await expect(page.locator('.grid .panel')).toHaveCount(4);
@@ -883,8 +877,7 @@ test('design sheet: an open sheet that can not be read again is named and stays 
     open: 'one',
   };
   await storeLayout(page, layout);
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   const line = page.locator('[data-layout-lost]');
   await expect(line).toContainText('the sheet Damaged');
   await expect(page.locator('.sheet')).toHaveCount(0);

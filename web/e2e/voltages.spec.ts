@@ -6,7 +6,7 @@ import { confirmImport, loadDemo, loadSheetFile, openAddMenu } from './helpers';
 // of the transistor that was clicked.
 
 const SCREENS = 'e2e/__screens__';
-const TABLES = ['demo-coarse.mostab.csv', 'pmos-demo-coarse.mostab.csv'];
+const TABLES = ['demo-coarse.gmid', 'pmos-demo-coarse.gmid'];
 const COMPLETE = { ...OTA, imposed: { ...OTA.imposed, vinn: 'V_vinp' } };
 
 interface InVoltages extends Opened {

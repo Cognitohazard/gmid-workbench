@@ -5,8 +5,8 @@ import { addSheet, confirmImport, selectCondition } from './helpers';
 // The line under the title: the verdict, the tightest requirement and the transistor that is closest to
 // leaving saturation, or the first requirement that fails.
 
-const TT = ['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv'];
-const SS = ['e2e/fixtures/demo-ss.mostab.csv', 'e2e/fixtures/pmos-twin-ss.mostab.csv'];
+const TT = ['e2e/fixtures/demo.gmid', 'e2e/fixtures/pmos-twin.gmid'];
+const SS = ['e2e/fixtures/demo-ss.gmid', 'e2e/fixtures/pmos-twin-ss.gmid'];
 
 async function set(sp: Locator, values: Record<string, string>) {
   for (const [name, text] of Object.entries(values)) await typeValue(sp, name, text);

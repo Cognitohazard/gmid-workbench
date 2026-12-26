@@ -4,6 +4,7 @@ import {
   addSheet,
   closeSettings,
   loadDemo,
+  reloadDemo,
   openSettings,
   pickQuantity,
   sheetList,
@@ -53,8 +54,7 @@ test('a sheet opens in the sheets view; the viewer holds charts only; one sheet 
   await expect(shown(page)).toHaveCount(1);
 
   // The view is kept with the layout: a reload opens on the sheets.
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   await expect(sheetsTab(page)).toHaveAttribute('aria-selected', 'true');
   await expect(titleOf(page)).toHaveValue('Single NMOS gm/ID sizing');
 });
@@ -95,8 +95,7 @@ test('a layout of an earlier version, with sheets in its tabs, opens with its sh
   await typeValue(shown(page), 'V(net_1)', '0.8');
 
   // The edit is stored in the layout of this version, and the earlier one is as it was.
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   expect(await openTitles(page)).toEqual(['Stage A', 'Stage B', OTA.title]);
   await expect(valueField(shown(page), 'V(net_1)')).toHaveValue('800 m');
   expect(await page.evaluate(() => localStorage.getItem('gmid.dash.v3'))).toBe(layout);

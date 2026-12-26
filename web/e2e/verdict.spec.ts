@@ -88,7 +88,7 @@ test('verdict reason: a name that names a row on the panel brings that row into 
 });
 
 /** A table that has low drain voltages too. */
-const FROM_ZERO = 'e2e/fixtures/demo.mostab.csv';
+const FROM_ZERO = 'demo';
 
 test('verdict reason: a transistor past the end of its table is named, and its name opens its row', async ({
   page,
@@ -115,7 +115,7 @@ test('verdict reason: a requirement that fails inside a block is named under the
       blocks: [{ name: 'X1', ref: 'stage', ports: { in: 'in', out: 'out' } }],
       sheets: [{ name: 'stage', sheet: stage('Stage', 0.2) }],
     },
-    [FROM_ZERO],
+    [table(FROM_ZERO)],
   );
   await expect(panel.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
@@ -130,7 +130,7 @@ test('verdict reason: a requirement that fails inside a block is named under the
 test('a transistor whose sheet states no region: the verdict says that saturation is the default', async ({
   page,
 }) => {
-  const { panel } = await open(page, stage('A transistor in triode', 0.2), [FROM_ZERO]);
+  const { panel } = await open(page, stage('A transistor in triode', 0.2), [table(FROM_ZERO)]);
   await expect(panel.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
     'non-compliant',

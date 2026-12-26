@@ -34,7 +34,7 @@ const appKeys = (page: Page): Promise<string[]> =>
   page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('gmid.')));
 
 async function loadHalf(page: Page) {
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.gmid');
   await confirmImport(page);
   await expect(deviceOption(page, 'nmos_half')).toHaveCount(1);
 }

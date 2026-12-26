@@ -10,6 +10,7 @@ import {
   pickSweep,
   selectCondition,
   sheetTab,
+  reloadDemo,
 } from './helpers';
 
 // The conditions and the ends of the ranges that the sheets are checked at. The chips name each corner,
@@ -88,7 +89,7 @@ test('two ranges give four corners, named on their chips, and stay across a relo
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.gmid', 'demo-ss.gmid');
   const sp = await sheetWithAxes(page);
 
   // Each corner's chip names the value of each input at that corner, and no two read the same.
@@ -114,8 +115,7 @@ test('two ranges give four corners, named on their chips, and stay across a relo
   await expect(corners.locator('[data-corner-count]')).toHaveText('6 corners');
 
   // The ends and the selection survive a reload.
-  await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await reloadDemo(page, 2);
   const sp2 = page.locator('.grid .panel').last();
   await expect(valueField(sp2, 'Lowest V(out)')).toHaveValue('480 m');
   await expect(sp2.locator(`[data-corner-axis="${B}"] input`)).not.toBeChecked();
@@ -139,7 +139,7 @@ test('a sweep asks at the ends of the operating range only when switched on, and
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await loadTables(page, 'demo.mostab.csv');
+  await loadTables(page, 'demo.gmid');
   const sp = await sheetWithAxes(page);
 
   // The sweep: off by default, and the chart says the range is not checked.
@@ -202,7 +202,7 @@ test('the run the app sends is the selection: its conditions, its base, and the 
     }) as Promise<Run>;
 
   await page.goto('/');
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.gmid', 'demo-ss.gmid');
   const sp = await sheetWithAxes(page);
   const corners = sp.locator('[data-corners]');
   await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
@@ -229,7 +229,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
+  await loadTables(page, 'demo-coarse.gmid', 'demo-ss-coarse.gmid');
   await selectCondition(page, 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -258,23 +258,20 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
 
   // One chosen condition, not held: the design was sized there.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss] });
-  await page.reload();
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
+  await reloadDemo(page, 2);
   let sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
 
   // The same, held: the nominal design held at ss.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss], sheetCornerHold: true });
-  await page.reload();
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
+  await reloadDemo(page, 2);
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
 
   // Every condition.
   await rewrite({ sheetCornerMode: 'all', sheetCornerKeys: undefined, sheetCornerHold: undefined });
-  await page.reload();
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
+  await reloadDemo(page, 2);
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -284,8 +281,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
 
   // Following the clicked table, which nothing stored: the nominal alone.
   await rewrite({ sheetCornerMode: 'active' });
-  await page.reload();
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
+  await reloadDemo(page, 2);
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -322,17 +318,12 @@ const sheetPanels = (page: Page) =>
 /** Two tables loaded (tt and ss) and `n` sheet panels added at tt. */
 async function benchWithSheets(page: Page, n: number) {
   await page.goto('/');
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
+  await loadTables(page, 'demo-coarse.gmid', 'demo-ss-coarse.gmid');
   await selectCondition(page, 'tt');
   for (let i = 0; i < n; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(n);
   await expect(sheetPanels(page).last().locator('[data-corners]')).toBeVisible();
 }
-
-const reloadBench = async (page: Page) => {
-  await page.reload();
-  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
-};
 
 test('a stored bench whose panels chose differently runs every condition any of them ran, and says so', async ({
   page,
@@ -344,7 +335,7 @@ test('a stored bench whose panels chose differently runs every condition any of 
     { sheetCornerMode: 'all' },
     { sheetCornerMode: 'chosen', sheetCornerKeys: [ss] },
   ]);
-  await reloadBench(page);
+  await reloadDemo(page, 2);
   const [first, second] = [sheetPanels(page).first(), sheetPanels(page).last()];
   // The union: every condition, so the panel that ran them all checks no less than it did.
   await expect(first.locator('[data-corner-conditions]')).toHaveAttribute(
@@ -373,7 +364,7 @@ test('a stored panel that followed the active table runs at the condition the be
   // The stored bench records ss as the active table.
   await selectCondition(page, 'ss@-40');
   await storeOldFields(page, [{ sheetCornerMode: 'active' }]);
-  await reloadBench(page);
+  await reloadDemo(page, 2);
   let sp = sheetPanels(page).last();
   await expect(sp.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
@@ -383,7 +374,7 @@ test('a stored panel that followed the active table runs at the condition the be
   // A stored bench that does not record the active table: the nominal, and the note says so.
   await storeOldFields(page, [{ sheetCornerMode: 'active' }]);
   await page.evaluate(() => localStorage.removeItem('gmid.tables'));
-  await reloadBench(page);
+  await reloadDemo(page, 2);
   sp = sheetPanels(page).last();
   await expect(sp.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -404,7 +395,7 @@ test('a stored panel that chose no condition runs the nominal, and the note stay
   const errors = watchErrors(page);
   await benchWithSheets(page, 1);
   await storeOldFields(page, [{ sheetCornerMode: 'chosen', sheetCornerKeys: [] }]);
-  await reloadBench(page);
+  await reloadDemo(page, 2);
   const sp = sheetPanels(page).last();
   await expect(sp.locator('.scond')).toHaveText('at tt');
   const note = sp.locator('[data-corner-migrated]');
@@ -412,11 +403,11 @@ test('a stored panel that chose no condition runs the nominal, and the note stay
   await expect(note.locator('[data-corner-now]')).toHaveText('tt, sized at tt');
   await page.screenshot({ path: `${SCREENS}/corners-migrated-note.png` });
   // It stays across a reload until the user dismisses it, and a dismissal stays dismissed.
-  await reloadBench(page);
+  await reloadDemo(page, 2);
   await expect(sheetPanels(page).last().locator('[data-corner-migrated]')).toBeVisible();
   await sheetPanels(page).last().locator('[data-corner-migrated-dismiss]').click();
   await expect(sheetPanels(page).last().locator('[data-corner-migrated]')).toHaveCount(0);
-  await reloadBench(page);
+  await reloadDemo(page, 2);
   await expect(sheetPanels(page).last().locator('.scond')).toHaveText('at tt');
   await expect(sheetPanels(page).last().locator('[data-corner-migrated]')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -459,8 +450,7 @@ test('a stored panel that chose several conditions, unchanged in what it ran, sa
       ],
     },
   ]);
-  await page.reload();
-  await loadAll();
+  await reloadDemo(page, 3);
   const sp = sheetPanels(page).last();
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(3);
   await expect(sp.locator('[data-corner-migrated]')).toHaveCount(0);
@@ -491,8 +481,7 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
     { sheetCornerMode: 'all' },
     { sheetCornerMode: 'chosen', sheetCornerKeys: [{ corner: 'ff', temp: -40 }] },
   ]);
-  await page.reload();
-  await loadBoth();
+  await reloadDemo(page, 2);
   const [first, second] = [sheetPanels(page).first(), sheetPanels(page).last()];
   // Every condition, sized at ff where the second panel sized it, and every one evaluated.
   await expect(first.locator('[data-corner-conditions]')).toHaveAttribute(
@@ -528,8 +517,7 @@ async function benchWithoutNominal(page: Page, n: number) {
   await expect(sheetPanels(page)).toHaveCount(n);
   await expect(sheetPanels(page).last().locator('[data-corners]')).toBeVisible();
   return async () => {
-    await page.reload();
-    await loadBoth();
+    await reloadDemo(page, 2);
   };
 }
 
@@ -602,7 +590,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.gmid', 'demo-ss.gmid');
   const sp = await sheetWithAxes(page);
   const corners = sp.locator('[data-corners]');
   await corners.locator(`[data-corner-axis="${B}"] input`).uncheck();
@@ -620,8 +608,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
   await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
 
   // Reloaded, the stored exclusion reads the same.
-  await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await reloadDemo(page, 2);
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator(`[data-corner-axis="${B}"] input`)).not.toBeChecked();
   await expect(sp2.locator('[data-corner-axis="C2"] input')).toBeChecked();

@@ -121,7 +121,7 @@ test('at 400 px the QA strip is one line, and the tables it names never read ali
     .locator('.load input[type=file]')
     .setInputFiles(
       ['proc-a-nmos', 'proc-a-pmos', 'proc-b-nmos', 'proc-b-pmos', 'proc-a-nmos-ss'].map(
-        (f) => `e2e/fixtures/${f}.mostab.csv`,
+        (f) => `e2e/fixtures/${f}.gmid`,
       ),
     );
   await confirmImport(page);
@@ -304,7 +304,7 @@ test('Load is a button in the tab order whose menu opens the file chooser', asyn
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: 'Files' })).toBeFocused();
   await page.keyboard.press('Enter');
-  await (await chooser).setFiles('e2e/fixtures/demo-coarse.mostab.csv');
+  await (await chooser).setFiles('e2e/fixtures/demo-coarse.gmid');
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('.load input[type=file]')).toHaveAttribute(
@@ -320,7 +320,7 @@ test('the QA summary counts the deviceâ€™s findings and opens to another tableâ€
   await loadDemo(page);
   // A second table claiming the same condition: each table validates on its own, and the device
   // reports the duplicate. The summary counts it and does not read clean.
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-tt-alt.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-tt-alt.gmid');
   await confirmImport(page);
   const qa = page.locator('[data-qa]');
   await expect(qa.locator('[data-qa-checked]')).toHaveText('2 tables checked');
@@ -339,7 +339,7 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-clean.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-clean.gmid');
   await confirmImport(page);
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
