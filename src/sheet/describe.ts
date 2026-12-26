@@ -1211,7 +1211,7 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
     ...(d.stage === 'physical' && a && (a[0] !== span[0] || a[1] !== span[1])
       ? [t`No solution lies ${spanText(a[0], a[1], d.unit)}, the range in the sheet.`]
       : []),
-    d.between
+    d.between && d.stage !== 'physical'
       ? t`The tool read ${String(d.between.length + 2)} values ${spanText(span[0], span[1], d.unit)}, ${what}.`
       : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
     ...d.ends.flatMap((e, k): Line[] => {

@@ -2,9 +2,13 @@
 // calculates only a part of the circuit, and goes to one end of the range alone. So a repeat on the same
 // table has to give the miss of the search itself. Otherwise that difference would count as an error.
 
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
+import { makeGrid } from '../grid';
+import { columnOf } from '../read';
+import type { DeviceTable } from '../types';
 import { cornerCheckDoc } from './coverage';
+import { lineText, textOf } from './describe';
 import { evaluateLines } from './eval';
 import { readSheet } from './file';
 import { ota } from './file/circuits.fixtures';
@@ -12,6 +16,7 @@ import { onSource } from './followers.fixtures';
 import { runSheet, withParams } from './index';
 import { sheet, table } from './library.fixtures';
 import type * as Margin from './proofmargin';
+import type { Item } from './states';
 import type { SheetResult } from './types';
 
 /** The miss of each search with a proof, and the one that its repeat gives on the table as it is. */
@@ -62,6 +67,45 @@ const nearSupply = (): SheetResult => {
 const foldedCascode = (): SheetResult =>
   runSheet(withParams(sheet('otas/folded-cascode-ota.json'), { VDD: 1.2 }), table);
 
+/** The realistic device with only these stored V_DS. */
+function atVds(...kept: number[]): DeviceTable {
+  const full = ekvTable();
+  const { axes, shape, quantities } = full.grid;
+  const k = axes.findIndex(({ name }) => name === 'vds');
+  const stride = shape.slice(k + 1).reduce((a, b) => a * b, 1);
+  const isKept = [...axes[k].values].map((v) => kept.some((x) => Math.abs(v - x) < 1e-9));
+  const some = (_: number, i: number): boolean => isKept[Math.floor(i / stride) % shape[k]];
+  const grid = makeGrid(
+    axes.map((a, i) => (i === k ? { ...a, values: a.values.filter((_, v) => isKept[v]) } : a)),
+    new Map([...quantities.keys()].map((name) => [name, columnOf(full.grid, name)!.filter(some)])),
+  );
+  return { ...full, grid };
+}
+
+/** A PMOS and an NMOS that both feed node a, at 0.5 V, with their gates at node b. As V(b) rises, the PMOS gives
+ *  less and the NMOS more, so their sum is least at a voltage between. The resistor R_a takes the current. */
+const twoWays = (Ra: number, device: DeviceTable): SheetResult => {
+  const on = { g: 'b', L: 5e-7, region: 'none' };
+  const file = ota({
+    transistors: [
+      { name: 'M0', type: 'p', d: 'a', s: 'vdd', b: 'vdd', W: 8e-6, ...on },
+      { name: 'M1', type: 'n', d: 'vdd', s: 'a', b: 'a', W: 2e-6, ...on },
+    ],
+    elements: [
+      { name: 'R_a', kind: 'R', between: ['a', 'gnd'], value: Ra },
+      { name: 'R_b', kind: 'R', between: ['b', 'vdd'], value: 3e5 },
+      { name: 'R_x', kind: 'R', between: ['a', 'b'], value: 'r_x' },
+    ],
+    params: [
+      { name: 'r_x', owner: 'choice', value: 'find', unit: 'Ohm', range: { min: 1e3, max: 1e8 } },
+    ],
+    ports: ['vdd'],
+    imposed: { vdd: 1.8 },
+    required: { 'V(a)': 0.5 },
+  });
+  return evaluateLines(readSheet(file).lines!, device, undefined, { rangePoint: 'none' });
+};
+
 /** Each repeat gave the miss of its search. */
 const expectSame = (): void => {
   expect(repeats.length).toBeGreaterThan(0);
@@ -80,6 +124,7 @@ it.each<[string, () => SheetResult]>([
   // The relation reads the typed current of M1 and nothing else of it, and M1 still needs its gate voltage.
   ['a typed current below its part', () => withResistor(4)],
   ['a typed current above its part', () => withResistor(6)],
+  ['a balance that is closest to zero between the ends', () => twoWays(3e3, ekvTable())],
 ])('is the same proof on the same table, for %s', (_, run) => {
   expect(run().verdict?.verdict).toBe('infeasible');
   expectSame();
@@ -91,4 +136,29 @@ it('is the same proof on the same table, for a circuit with fixed sizes', () => 
   const held = evaluateLines(doc, table, undefined, { cornerCheck: true });
   expect(held.designPoint?.verdict).toBe('no-operating-point');
   expectSame();
+});
+
+describe('a balance that is closest to zero between the ends of its range', () => {
+  /** What the item of V(b) says of the point where it came closest. */
+  const closest = (r: SheetResult): string | undefined => {
+    const item = r.items!.find(({ name }) => name === 'V(b)') as Extract<
+      Item,
+      { status: 'failed' }
+    >;
+    const text = textOf(item.cause, item).body.map(lineText);
+    return text.find((line) => line.startsWith('It is closest'))?.replace(/\s/g, ' ');
+  };
+
+  it('has to miss by more than the error of the tables there, and not only at the ends', () => {
+    expect(twoWays(2440, ekvTable()).verdict?.verdict).toBe('feasible');
+    const r = twoWays(2440, atVds(0, 0.2, 0.6, 1.8));
+    expect(r.verdict?.verdict).toBe('borderline');
+    expect(closest(r)).toContain('at V(b) = 1.28 V, where 1.02 times as much');
+  });
+
+  it('is read where the proof divided its range too', () => {
+    const r = twoWays(3e5, ekvTable());
+    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(closest(r)).toContain('at V(b) = 1.69 V');
+  });
 });

@@ -483,6 +483,9 @@ interface SearchedEnds {
   endsRead: boolean;
   /** The value was found by a search of its own, and not in a pair or a group. */
   alone: boolean;
+  /** The point between the two where the relation comes closer to zero than at both, if a proof read one
+   *  (closestBetween). */
+  between?: Probe;
 }
 
 /**
@@ -575,7 +578,7 @@ function proofOnTable(
     const proof = sizedProofOf(ctx, u, ctx.searchedEnds.get(u.id) as SearchedEnds);
     return aboutFull(ctx, proof.shown ? { ...proof, ...bySource } : proof);
   }
-  const { why, parts } = nest ? readParts(ctx, u, nest, nest.range.range) : partsIn(ctx, u);
+  const { why, parts } = partsIn(ctx, u, nest, nest?.range.range);
   if (why) return not(why);
   // How far the inner node of a pair has to go beyond a source is not read, so nothing compares it with the
   // error of the tables.
@@ -598,8 +601,8 @@ function proofOnTable(
   });
 }
 
-/** What the error of the tables says of the proof of the search of `u`. The miss of a ratio is taken on its
- *  logarithm. A ratio of two currents can be a million, and still be off by a small part of itself alone. */
+/** What the error of the tables says of the proof of the search of `u`: at the end of the range where the relation
+ *  is closest to zero, and at a point between the ends where it is closer still (closestBetween). */
 function marginOf(
   ctx: SolveContext,
   u: Unknown,
@@ -607,34 +610,75 @@ function marginOf(
   { outside = [] }: Extract<ProofDirection, { shown: true }>,
   relation: RelationData,
 ): ReturnType<typeof withinTableError> {
-  const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
+  const ends = ctx.searchedEnds.get(u.id) as SearchedEnds;
+  const { lo, hi } = ends;
   const [closest, other] =
     Math.abs(lo.g as number) <= Math.abs(hi.g as number) ? [lo, hi] : [hi, lo];
-  const devices = devicesBehind(ctx.run.circuit, [`p:${u.id}`], closest.pass, other.pass);
   // A part of the proof can be that a transistor is outside its region, which the relation need not read.
   const regions = outside.map(({ device }) => device && device + PATH_SEP);
-  // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
-  const onLog = isRatio(relation) && (closest.g as number) > -1;
-  const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
-  const margin = withinTableError(
-    read(closest.g as number),
-    devices,
-    (shift, onlyMiss) => {
-      const ends = { closest: closest.x, other: other.x, regions };
-      const g = missOnShifted(ctx, u, nest, shift, ends, onlyMiss);
-      return typeof g === 'number' ? read(g) : g;
-    },
-    (of) => withOwnLength(ctx.run.circuit.tree, of),
-  );
   // A sized design can be simulated as it is. A design without sizes needs a larger table.
   const isSized = ctx.run.options.cornerCheck;
-  const { open } = margin;
-  const source = open?.kind === 'table-error' ? open.source : margin.source;
-  const hint = source &&
-    isSized && { source: source.simulate ? source : { ...source, simulate: 'design' as const } };
-  if (open?.kind !== 'table-error') return { ...margin, ...hint };
-  const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
-  return { open: { ...open, ...miss, ...hint } };
+  // The miss of a ratio is taken on its logarithm. A ratio of two currents can be a million, and still be off
+  // by a small part of itself alone.
+  const marginAt = (at: Probe, between?: number): ReturnType<typeof withinTableError> => {
+    // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
+    const onLog = isRatio(relation) && (at.g as number) > -1;
+    const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
+    const margin = withinTableError(
+      read(at.g as number),
+      devicesBehind(ctx.run.circuit, [`p:${u.id}`], at.pass, other.pass),
+      (shift, onlyMiss) => {
+        const where = { closest: closest.x, other: other.x, between, regions };
+        const g = missOnShifted(ctx, u, nest, shift, where, onlyMiss);
+        return typeof g === 'number' ? read(g) : g;
+      },
+      (of) => withOwnLength(ctx.run.circuit.tree, of),
+    );
+    const { open } = margin;
+    const source = open?.kind === 'table-error' ? open.source : margin.source;
+    const hint = source &&
+      isSized && { source: source.simulate ? source : { ...source, simulate: 'design' as const } };
+    if (open?.kind !== 'table-error') return { ...margin, ...hint };
+    const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
+    return { open: { ...open, ...miss, ...hint } };
+  };
+  const margin = marginAt(closest);
+  const between = closestBetween(ctx, u, nest, relation, ends);
+  const inside = between && marginAt(between, between.x);
+  if (!inside || (margin.open && !inside.open)) return margin;
+  ends.between = between;
+  return inside;
+}
+
+/** The point between the ends of the range of `u` where its relation is closest to zero, of those at which the
+ *  proof divided the range (Part.inside), if an end is not closer. A relation that only rises or only falls is
+ *  closest at an end, and a part where a transistor is outside its region says nothing about the relation. */
+function closestBetween(
+  ctx: SolveContext,
+  u: Unknown,
+  nest: Unknown | undefined,
+  relation: RelationData,
+  { lo, hi }: SearchedEnds,
+): Probe | undefined {
+  // At fixed sizes, the proof does not divide the range.
+  if (ctx.run.options.cornerCheck) return undefined;
+  const { parts } = partsIn(ctx, u, nest, nest?.range.range);
+  if (parts[0].way && parts.every(({ way }) => way === parts[0].way)) return undefined;
+  const { probe } = searcher(ctx, u, { also: [], ...(nest ? { nest } : {}) });
+  const missOf = (g = Infinity): number =>
+    Math.abs(isRatio(relation) ? Math.log1p(Math.max(g, -1)) : g);
+  let best: Probe | undefined;
+  let least = Math.min(missOf(lo.g), missOf(hi.g));
+  for (const { at, inside = [], outside } of parts) {
+    if (outside !== undefined) continue;
+    for (const x of [...at, ...inside]) {
+      const p = probe(x);
+      if (missOf(p?.g) >= least) continue;
+      best = p;
+      least = missOf(p?.g);
+    }
+  }
+  return best;
 }
 
 /**
@@ -643,14 +687,20 @@ function marginOf(
  * undefined where the relation has no number there. What the search rests on is found first, because it
  * moves with the table too. The proof makes the relation go one way or keep its sign from there on, so the
  * other end is not looked for: a point on the way to it stands for it. With `onlyMiss`, the proof is not
- * repeated.
+ * repeated. With `between`, the relation is read at that point and nothing is repeated, because the proof is
+ * about the whole range.
  */
 function missOnShifted(
   { run }: SolveContext,
   { id }: Unknown,
   nest: Unknown | undefined,
   shift: TableShift,
-  { closest, other, regions }: { closest: number; other: number; regions: readonly string[] },
+  {
+    closest,
+    other,
+    between,
+    regions,
+  }: { closest: number; other: number; between?: number; regions: readonly string[] },
   onlyMiss = false,
 ): number | 'unproved' | undefined {
   const circuit = onShiftedTable(run.circuit, shift);
@@ -669,6 +719,7 @@ function missOnShifted(
   const u = { ...open, lo: lowest, hi: highest };
   const how: How = { also: [], ...(inner ? { nest: inner } : {}) };
   const s = searcher(ctx, u, how);
+  if (between !== undefined) return s.probe(between)?.g;
   const bound = s.probe(closest < other ? u.lo : u.hi);
   if (onlyMiss && bound?.g !== undefined) return bound.g;
   let within = s.probe((closest + other) / 2);
@@ -845,22 +896,25 @@ interface PartsRead {
   readonly parts: readonly Part[];
   /** Where each value that was searched before can be (knownBefore). */
   readonly known: ReadonlyMap<string, Span>;
+  /** The parts follow the inner value of a pair. */
+  readonly isPair: boolean;
   /** Why the parts are no proof, whatever they show. */
   readonly why?: ProofReason;
 }
 
 /** What is shown of the roots of the search of `u`, read once for each search. With `nest`, the inner value
  *  of a pair, `u` is the outer one. Its relation waits on the inner value, so only a transistor outside its
- *  region shows that a part holds no root. */
-function partsIn(ctx: SolveContext, u: Unknown, nest?: Unknown): PartsRead {
-  let read = ctx.parts.get(u.id);
-  if (!read) ctx.parts.set(u.id, (read = readParts(ctx, u, nest)));
+ *  region shows that a part holds no root. With `inner`, the range of the inner value, the parts follow it as
+ *  `u` moves, and the first one that shows nothing stands for all. */
+function partsIn(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range): PartsRead {
+  const known = ctx.parts.get(u.id);
+  if (known && known.isPair === !!inner) return known;
+  const read = readParts(ctx, u, nest, inner);
+  ctx.parts.set(u.id, read);
   return read;
 }
 
-/** Reads what is shown of the roots of the search of `u` over the range that the wiring allows. With
- *  `inner`, the range of the inner value `nest`, the parts follow it as `u` moves, and the first one that
- *  shows nothing stands for all. */
+/** Reads what is shown of the roots of the search of `u` over the range that the wiring allows (partsIn). */
 function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range): PartsRead {
   const before = knownBefore(ctx, u, nest);
   const asked: PartsAsked = {
@@ -871,7 +925,7 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
   };
   const why = freeNodeOf(ctx, u) ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
   const parts = rootParts(asked, u.range.range, !!inner);
-  return { known: before.known, parts, ...(why ? { why } : {}) };
+  return { known: before.known, parts, isPair: !!inner, ...(why ? { why } : {}) };
 }
 
 /** The node that lets the voltage `u` pass an end of the range that its wiring gives, if there is one: the
@@ -1738,9 +1792,16 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const data = s.data();
     const proof = proofOf(ctx, u, { also, nest }, { data, endsRead });
     const { held } = (data.stage === 'physical' && ctx.noneFromSizes.get(u.id)) || {};
+    const { between } = ctx.searchedEnds.get(u.id) as SearchedEnds;
     return s.fail(
       noSolutionCause(
-        { ...data, ...(held?.length ? { held } : {}), ends: stretch(), ended: { kind: 'sign' } },
+        {
+          ...data,
+          ...(held?.length ? { held } : {}),
+          ends: stretch(),
+          ...(between ? { between: [s.endOf(between)] } : {}),
+          ended: { kind: 'sign' },
+        },
         endsRead,
         proof,
       ),
