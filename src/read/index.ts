@@ -39,7 +39,7 @@ import {
 } from '../grid';
 import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
-import { leftOut, type LeftOut, type Shift } from './shift';
+import { acrossGap, leftOut, type LeftOut, type Shift } from './shift';
 import {
   isSlopeOf,
   slopeEnd,
@@ -704,7 +704,7 @@ class FineTable {
           gds,
           logs,
         );
-        by = miss * left.share * 4 * t * (1 - t);
+        by = miss * left.share * acrossGap(t);
       }
     }
     // Where the table lacks a value the miss needs, there is nothing to move by.
