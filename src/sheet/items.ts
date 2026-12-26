@@ -15,6 +15,7 @@ import {
   rangePoints,
   OWN_DEVICE,
   PROVIDE_SEP,
+  addressOf,
   MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
   engineCheck,
@@ -452,7 +453,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
                       data: {
                         why: 'not-found',
                         names: [p.name],
-                        message: `no value was found for "${p.name}"`,
+                        message: `no value was found for "${addressOf(p.name)}"`,
                       },
                     }
                   : // Validation's own finding, which every run of the sheet carries on this item.

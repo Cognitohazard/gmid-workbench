@@ -14,9 +14,10 @@ import { NO_WARN, evalFinite } from './scalar';
 import { partsOf } from './structure';
 import {
   PATH_SEP,
-  PROVIDE_SEP,
+  addressOf,
   joinProvide,
   prefixBlockPath,
+  withDots,
   type SheetBlockReport,
 } from './types';
 
@@ -105,9 +106,9 @@ export function typedReadWarnings(
       if (said.has(key)) return [];
       said.add(key);
       const seen = (at: string, what: string): string => (at === from ? what : `${at}${what}`);
-      const quantity = seen(sheet, left.replaceAll(PROVIDE_SEP, PATH_SEP));
+      const quantity = seen(sheet, withDots(left));
       const message =
-        `${name} reads ${seen(typed.sheet, typed.name)}, which is ${quantityText(wants, unit)}, but ` +
+        `${name} reads ${seen(typed.sheet, addressOf(typed.name))}, which is ${quantityText(wants, unit)}, but ` +
         `${quantity} is ${apartText(has, wants, unit)} at this point. Write ${quantity} in ${name} to ` +
         `use the value of the circuit.`;
       return [

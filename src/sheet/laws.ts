@@ -9,7 +9,7 @@ import type { Same } from './halves';
 import { isLine } from './lines';
 import type { Law, RelationData } from './states';
 import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
-import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
+import { GROUND, PATH_SEP, PROVIDE_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
 import { nodeId, type VoltageStatement } from './voltages';
 
@@ -18,7 +18,7 @@ export type LineLaw = Extract<Law, { kind: 'line' }>;
 /** That two expressions of the sheet at `path` are equal. The lines have `M1__gm` for what the file
  *  writes as `M1.gm`. */
 export function lineLaw(left: string, right: string, path: string): LineLaw {
-  const [x, y] = [left, right].map((side) => side.replaceAll(PROVIDE_SEP, PATH_SEP));
+  const [x, y] = [left, right].map(withDots);
   return { kind: 'line', left: x, right: y, path };
 }
 

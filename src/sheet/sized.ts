@@ -47,12 +47,13 @@ import {
   ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
-  PROVIDE_SEP,
+  addressOf,
   blockPath,
   joinProvide,
   prefixBlockPath,
   sameStructure,
   structureOrigin,
+  withDots,
   type SheetBlockReport,
   type SizingReport,
 } from './types';
@@ -611,12 +612,14 @@ export const keptWarnings = (
   values: Readonly<Record<string, number>>,
 ): QAWarning[] =>
   (sized?.kept ?? []).flatMap(({ sheet, name, value, unit, by }) => {
-    const moved = by.filter((from) => isApart(values[from.name], from.value)).map((x) => x.name);
+    const moved = by
+      .filter((from) => isApart(values[from.name], from.value))
+      .map((x) => addressOf(x.name));
     if (!moved.length) return [];
     const last = moved[moved.length - 1];
     const names =
       moved.length > 1 ? `${moved.slice(0, -1).join(', ')} and ${last} move` : `${last} moves`;
-    const quantity = name.replaceAll(PROVIDE_SEP, PATH_SEP);
+    const quantity = withDots(name);
     return [
       prefixBlockPath(sheet.split(PATH_SEP).slice(0, -1), {
         rule: 'sheet-kept-number',

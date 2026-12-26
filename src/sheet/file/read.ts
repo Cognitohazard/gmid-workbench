@@ -13,7 +13,6 @@ import { readsNode } from '../../expr';
 import { fingerFaults, type FingerFault } from '../fingers';
 import { andList } from '../../units';
 import { FINGERS } from '../../namespace';
-import type { QAWarning } from '../../types';
 import { countStatements } from '../count';
 import { setBy } from '../setters';
 import { statesWiring, wireOk } from '../flat';
@@ -34,12 +33,10 @@ import {
 import {
   FORMAT_VERSION,
   GIVENS_KEYS,
-  GROUND,
-  MAX_BLOCK_DEPTH,
   PATH_SEP,
   SOURCE_CHECK_ID,
   TERMINALS,
-  childPath,
+  addressOf,
   isObject,
   joinProvide,
   type DeviceNodes,
@@ -50,15 +47,18 @@ import {
 } from '../types';
 import {
   BOTH_WAYS,
+  DESIGN,
   FILE_VERSION,
+  PROJECT,
   FIND,
   QUANTITIES,
   SHEET,
-  type EntryKind,
   type Expression,
   type FileBlock,
   type FileCheck,
   type FileCheckKind,
+  type FileDesign,
+  type FileProject,
   type FileElement,
   type FileEquation,
   type FileHeadroom,
@@ -69,32 +69,33 @@ import {
   type FileSized,
   type FileTransistor,
   type Named,
-  type Shape,
 } from './form';
 import { sizesOf, withCopies } from './copies';
+import { targetIn } from './address';
+import {
+  check,
+  keyOf,
+  type Checked,
+  type Entry,
+  type FileFinding,
+  type NotYet,
+  type Place,
+} from './check';
 import { LISTS_OF, at as valueAt, listOf, refOf, type Lists } from './entries';
 import { fieldWords } from './fields';
-import { withJoinedNames, withReads } from './names';
+import { join, type Joined } from './join';
+import { withJoinedNames } from './names';
+import { movedOf, movedText, withoutMoved } from './split';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
-/** One thing that is wrong with a file. `location` is the name of the entry. */
-export interface FileFinding extends QAWarning {
-  readonly location: string;
-  /** The way to the entry, or to the key of it, that is wrong. */
-  readonly path: EntryPath;
-}
-
-/** An entry of a file, or a key of one. */
-type Place = Pick<FileFinding, 'location' | 'path'>;
-
-/** Something that the file states and that the calculation doesn't read yet, with a message that says
- *  so. A sheet with one of them can't be calculated. */
-export type NotYet = Pick<FileFinding, 'location' | 'path' | 'message'>;
+export type { FileFinding, NotYet, Place } from './check';
 
 export interface FileRead {
   /** The file as it is written, with everything that it holds. Absent for a text that can't be read
    *  and for a file that is not a sheet of this format. */
   readonly file?: FileSheet;
+  /** The design as it is written, where there is one. */
+  readonly design?: FileDesign;
   /** What the calculation reads, with the lines of each block whose sheet is in the file. A part that a
    *  finding names is left out. One that `notYet` names is there only where the count of the statements
    *  reads it. So with one of the two, the lines are not yet the design of the file. */
@@ -103,156 +104,6 @@ export interface FileRead {
   readonly notYet: readonly NotYet[];
   /** The `ref` of each block whose sheet is not in the file, so that it can be filled in. */
   readonly notInFile: readonly Place[];
-}
-
-// ---------------------------------------------------------------------------------------------
-// The check of each key
-// ---------------------------------------------------------------------------------------------
-
-/** Where a value stands: the way to it, the name of its entry, and its own name in a sentence. */
-interface Where extends Place {
-  readonly says: string;
-}
-
-/** An entry as the check has read it: where it stands, its kind, and the entry as written. */
-interface Entry extends Where {
-  readonly kind: EntryKind;
-  readonly written: Readonly<Record<string, unknown>>;
-}
-
-interface Checked {
-  readonly sheet: FileSheet;
-  readonly findings: readonly FileFinding[];
-  readonly entries: Map<object, Entry>;
-  readonly report: (at: Place, message: string) => void;
-}
-
-const WRONG = Symbol('wrong');
-
-const isSheet = (kind: EntryKind): boolean => kind === SHEET;
-
-/** The place of a key of an entry. A key of a sheet is an entry of its own. */
-const keyOf = ({ path, location, kind }: Omit<Entry, 'written'>, ...keys: string[]): Place => ({
-  path: [...path, ...keys],
-  location: isSheet(kind) ? childPath(location, String(keys.at(-1))) : location,
-});
-
-const inWords = (x: unknown): string =>
-  Array.isArray(x) ? 'a list' : isObject(x) ? 'an object' : x === '' ? 'empty' : String(x);
-
-function check(raw: Readonly<Record<string, unknown>>): Checked {
-  const findings: FileFinding[] = [];
-  const entries = new Map<object, Entry>();
-
-  const report = ({ path, location }: Place, message: string): void =>
-    void findings.push({ rule: 'sheet-file', severity: 'error', message, location, path });
-
-  /** The value without the parts that are wrong, or WRONG where nothing is left of it. `sheet` is
-   *  the sheet that holds it. */
-  const read = (value: unknown, shape: Shape, at: Where, sheet: Where): unknown => {
-    if ('single' in shape) return read(value, isObject(value) ? shape.or : shape.single, at, sheet);
-    const wrong = (takes: string, fix?: string): typeof WRONG => {
-      report(at, fix ?? `${at.says} is ${inWords(value)}. It takes ${takes}.`);
-      return WRONG;
-    };
-    if ('is' in shape) return shape.is(value) ? value : wrong(shape.takes, shape.fix?.(value));
-    if ('list' in shape) {
-      if (!Array.isArray(value)) return wrong('a list');
-      return value
-        .map((item: unknown, i) => {
-          const says = `entry ${i + 1} of ${at.says}`;
-          return read(item, shape.list, { ...at, path: [...at.path, i], says }, sheet);
-        })
-        .filter((item) => item !== WRONG);
-    }
-    if (!isObject(value)) return wrong('an object');
-    if ('entry' in shape) return readEntry(value, shape.entry(value), at, sheet);
-    // The names in a key of the sheet are entries of their own, such as a node in `imposed`.
-    const own = at.path.length === sheet.path.length + 1;
-    return Object.fromEntries(
-      Object.entries(value).flatMap(([name, item]) => {
-        const location = own ? childPath(sheet.location, name) : at.location;
-        const here = { path: [...at.path, name], location, says: `${name} in ${at.says}` };
-        if (shape.by && read(name, shape.by, here, sheet) === WRONG) return [];
-        const right = read(item, shape.names, here, sheet);
-        return right === WRONG ? [] : [[name, right]];
-      }),
-    );
-  };
-
-  /** The keys of an entry that are right, or WRONG where one that it needs is not. */
-  const readEntry = (
-    value: Record<string, unknown>,
-    kind: EntryKind,
-    at: Where,
-    sheet: Where,
-  ): unknown => {
-    const { noun, keys } = kind;
-    // Each copy of a sheet stands three steps further down: `sheets`, its index and `sheet`.
-    if (isSheet(kind) && at.path.length / 3 > MAX_BLOCK_DEPTH) {
-      report(at, `${at.says} is more than ${MAX_BLOCK_DEPTH} blocks deep. Remove it.`);
-      return WRONG;
-    }
-    // An entry in a list of the sheet has a name of its own. Any other is a part of its entry.
-    const i = at.path.length === sheet.path.length + 2 ? at.path.at(-1) : undefined;
-    // The nearest sheet is enough to name an entry. The location has the whole way.
-    const of = sheet.says && noun !== SHEET.noun ? ` of ${sheet.says}` : '';
-    const name = [value.name, value.id].find((x) => typeof x === 'string' && x.trim() !== '');
-    const where: Where =
-      typeof i !== 'number'
-        ? at
-        : {
-            path: at.path,
-            location: childPath(sheet.location, String(name ?? at.path.at(-2))),
-            says: `${noun} ${String(name ?? i + 1)}${of}`,
-          };
-    const right: [string, unknown][] = [];
-    for (const [key, item] of Object.entries(value)) {
-      // The sheet in a copy has the name of the copy.
-      const says = key === 'sheet' ? where.says : `${key}${where.says && ` of ${where.says}`}`;
-      const here = { ...keyOf({ ...where, kind }, key), says };
-      if (!Object.hasOwn(keys, key)) {
-        report(here, `${key} is not a key of ${where.says || 'a sheet'}.`);
-        continue;
-      }
-      const left = read(item, keys[key], here, isSheet(kind) ? where : sheet);
-      if (left !== WRONG) right.push([key, left]);
-    }
-    const out = Object.fromEntries(right);
-    const missing = Object.keys(keys).filter((k) => keys[k].needed && !Object.hasOwn(out, k));
-    for (const key of missing)
-      if (!Object.hasOwn(value, key))
-        report(where, `${where.says || 'The sheet'} needs the key ${key}.`);
-    entries.set(out, { ...where, kind, written: value });
-    if (isSheet(kind)) leaveOutSecond(out, where);
-    // The rest of a sheet can be shown without a title. Any other entry says nothing any more.
-    return missing.length && !isSheet(kind) ? WRONG : out;
-  };
-
-  /** Leaves out each part of a sheet that has the name of an earlier one, because an expression can't
-   *  tell the two apart. */
-  const leaveOutSecond = (sheet: Record<string, unknown>, { says }: Where): void => {
-    const first = new Map<string, string>();
-    for (const list of LISTS_OF.part) {
-      const parts = sheet[list] as readonly { readonly name: string }[] | undefined;
-      if (!parts) continue;
-      sheet[list] = parts.filter((part) => {
-        const at = entries.get(part) as Entry;
-        const place = `${Number(at.path.at(-1)) + 1} of ${list}`;
-        const earlier = first.get(part.name);
-        if (earlier === undefined) {
-          first.set(part.name, place);
-          return true;
-        }
-        const both = `Entry ${earlier} and entry ${place}${says && ` in ${says}`}`;
-        report(at, `${both} both have the name ${part.name}. Rename one.`);
-        return false;
-      });
-    }
-  };
-
-  const top: Where = { path: [], location: '', says: '' };
-  return { sheet: readEntry(raw, SHEET, top, top) as FileSheet, findings, entries, report };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -386,67 +237,6 @@ function nodesOf(t: FileTransistor): DeviceNodes | undefined {
 
 const isPlaced = (t: FileTransistor): t is FilePlaced => t.placed !== undefined;
 
-/** Whether an expression reads the voltages of nodes in `ports` and nothing else. */
-function isAtPorts(expr: string, ports: readonly string[]): boolean {
-  const inside: boolean[] = [];
-  withReads(expr, (name, of) => {
-    inside.push(of !== 'node' || !(name === GROUND || ports.includes(name)));
-    return name;
-  });
-  return inside.length > 0 && !inside.includes(true);
-}
-
-/**
- * A sheet as a part of the sheet that uses it as a block. The marked parts of its test bench are not
- * there, and neither is an equation or a requirement that reads them. A value that reads them is open,
- * so that the sheet around it can set it. That sheet also states the voltages of the ports, and what
- * holds for the design as a whole. A port keeps the mark `find`, for where that sheet leaves it open.
- */
-export function inParent(file: FileSheet): FileSheet {
-  const { feedback: _, goal: __, sigmas: ___, found: ____, ...rest } = file;
-  const { ports = [], imposed = {}, required = {}, elements, transistors, blocks } = rest;
-  const parts = [...(elements ?? []), ...(transistors ?? []), ...(blocks ?? [])];
-  const bench = new Set(parts.filter((part) => part.testbench).map((part) => part.name));
-  const stays = (part: { testbench?: boolean }): boolean => !part.testbench;
-
-  let equations = rest.equations ?? [];
-  /** The equations that aren't there. Another one can read them. */
-  const without = new Set<string>();
-  /** Whether each of the expressions says the same without the test bench. */
-  const isInside = (...expressions: (Expression | undefined)[]): boolean => {
-    let isOutside = false;
-    for (const e of expressions)
-      withReads(String(e ?? ''), (name, of) => {
-        isOutside ||= of === 'part' ? bench.has(name) : of === 'value' && without.has(name);
-        return name;
-      });
-    return !isOutside;
-  };
-  for (let before = -1; before !== equations.length;) {
-    before = equations.length;
-    equations = equations.filter((e) => isInside(e.expr) || !without.add(e.name));
-  }
-  const only = (all: Readonly<Record<string, Expression>>, isIn: (left: string) => boolean) =>
-    Object.fromEntries(
-      Object.entries(all).filter(([left, value]) => isIn(left) && isInside(left, value)),
-    );
-  return {
-    ...rest,
-    params: rest.params?.map((p) => {
-      if (isInside(p.value)) return p;
-      const { value: _value, ...open } = p;
-      return open;
-    }),
-    imposed: only(imposed, (node) => !ports.includes(node) || imposed[node] === FIND),
-    required: only(required, (left) => !isAtPorts(left, ports)),
-    equations,
-    checks: rest.checks?.filter((c) => isInside(c.lhs, c.rhs)),
-    elements: elements?.filter(stays) ?? [],
-    transistors: transistors?.filter(stays) ?? [],
-    blocks: blocks?.filter(stays) ?? [],
-  };
-}
-
 /** What every ideal current source needs: at least 0 V from the node that its current leaves to the node
  *  where the current arrives. */
 function sourceCheck({ name, between: [from, to] }: SheetElement): SheetCheck {
@@ -490,16 +280,20 @@ function partLeftOut(
 }
 
 function linesOfFile(
-  { sheet: file, entries, report }: Checked,
+  top: Joined,
+  { entries, report }: Pick<Checked<FileSheet>, 'entries' | 'report'>,
   isBlock = false,
 ): Required<Pick<FileRead, 'lines' | 'notYet' | 'notInFile'>> {
-  const notYet: NotYet[] = [];
-  const notInFile: Place[] = [];
+  const { sheet: file } = top;
+  // The sheet of a block is read for each of its places, and says each thing once.
+  const notYet = new Map<string, NotYet>();
+  const notInFile = new Map<string, Place>();
   const at = (entry: object): Entry => entries.get(entry) as Entry;
   const later = (entry: object, ...keys: string[]): void => {
     const of = at(entry).says;
     const message = `The tool does not calculate with ${keys.join(' ')}${of && ` of ${of}`} yet.`;
-    notYet.push({ ...keyOf(at(entry), ...keys), message });
+    const place = keyOf(at(entry), ...keys);
+    notYet.set(String(place.path), { ...place, message });
   };
 
   /** One entry in the keys of the lines, or none where a key that it needs can't be in them. */
@@ -528,13 +322,13 @@ function linesOfFile(
   };
 
   /** The expressions of a key that holds several by name. */
-  const expressions = (held: object = {}): [string, string][] =>
-    Object.entries(held).map(([name, value]: [string, Expression]) => [name, said(value)]);
+  const expressions = (held: Readonly<Record<string, Expression | null>> = {}) =>
+    Object.entries(held).map(([name, value]): [string, string] => [name, said(value!)]);
 
   /** What stands in place of a value. One that is there and wrong is a finding, and not open. */
   const openAs = (p: FileParam): LinedVar['open'] => {
     if (p.value === FIND) return 'find';
-    return Object.hasOwn(at(p).written, 'value') ? undefined : 'empty';
+    return p.value !== undefined || Object.hasOwn(at(p).written, 'value') ? undefined : 'empty';
   };
   const valueLine = (p: FileParam, words: string | undefined): LinedVar => {
     const [stated] = line<Partial<LinedVar>, FileParam>(p, IN_LINES.param);
@@ -658,7 +452,7 @@ function linesOfFile(
     isBlock: boolean,
   ): UnsupportedPart[] =>
     LISTS_OF.part.flatMap((list) => {
-      const written = at(whole).written[list];
+      const written = valueAt(at(whole).written, [list]);
       const isHeld = new Set(held[list].map((part) => at(part).path.at(-1)));
       const names = new Set(held[list].map(({ name }) => name));
       if (written !== undefined && !Array.isArray(written))
@@ -673,31 +467,25 @@ function linesOfFile(
 
   /** What the design must reach, as the lines write both sides. */
   const requiredOf = (sheet: FileSheet): [string, string][] =>
-    Object.entries(sheet.required ?? {}).map(([left, right]) => [said(left), said(right)]);
+    expressions(sheet.required).map(([left, right]) => [said(left), right]);
 
-  /** The lines of each copy that a block of the sheet uses, by the name that the block gives. */
-  const copiesOf = (sheet: FileSheet): Map<string, LinedSheet> => {
-    const { written } = at(sheet);
+  /** Names each copy of a sheet that no block uses, or that is there twice. */
+  const checkCopies = (sheet: FileSheet): void => {
+    const written = valueAt(at(sheet).written, ['blocks']);
     // A block that is left out for a mistake of its own still uses its sheet.
-    const used = Array.isArray(written.blocks) ? written.blocks : [];
-    const copies = new Map<string, LinedSheet>();
+    const used = Array.isArray(written) ? written : [];
+    const names = new Set<string>();
     for (const copy of sheet.sheets ?? []) {
       const { name } = copy;
-      if (copies.has(name)) report(at(copy), `Sheet ${name} is there twice. Keep one of the two.`);
+      if (names.has(name)) report(at(copy), isTwice(name));
       else if (!used.some((b) => isObject(b) && b.ref === name))
         report(at(copy), `No block uses sheet ${name}. Remove it.`);
-      else copies.set(name, sheetLines(copy.sheet, true));
+      else names.add(name);
     }
-    return copies;
   };
 
-  const sheetLines = (whole: FileSheet, isBlock = false): LinedSheet => {
-    const sheet = isBlock ? inParent(whole) : whole;
-    entries.set(sheet, at(whole));
-    sheet.params?.forEach((p, i) => {
-      const of = at(whole.params![i]);
-      entries.set(p, p === whole.params![i] ? of : { ...of, written: { ...p } });
-    });
+  const sheetLines = ({ sheet, whole, blocks: inside }: Joined, isBlock = false): LinedSheet => {
+    checkCopies(whole);
     const { params = [], equations = [], checks = [], elements = [] } = sheet;
     const blocks = blocksOf(sheet.blocks ?? []);
     const [rest] = line<LinedSheet, FileSheet>(sheet, IN_LINES.sheet);
@@ -712,14 +500,11 @@ function linesOfFile(
     );
     const testbench = elements.flatMap((e) => (e.testbench ? [e.name] : []));
     const words = fieldWords(sheet);
-    const copies = copiesOf(sheet);
-    for (const b of whole.blocks ?? [])
-      if (b.ref !== undefined && !copies.has(b.ref)) notInFile.push(keyOf(at(b), 'ref'));
     const lined = blocks.map((b, i): LinedBlock => {
       const [rest] = line<LinedBlock, FileBlock>(b, IN_LINES.block);
       const passed = b.params && Object.fromEntries(expressions(b.params));
-      const own = b.ref === undefined ? undefined : copies.get(b.ref);
-      const doc = own && withDevices(b, own);
+      const own = inside.get(b.name);
+      const doc = own && withDevices(b, sheetLines(own, true));
       return {
         ...rest,
         at: i,
@@ -729,6 +514,11 @@ function linesOfFile(
         ...(doc ? { doc } : {}),
       };
     });
+    for (const b of whole.blocks ?? []) {
+      const place = keyOf(at(b), 'ref');
+      const isThere = whole.sheets?.some(({ name }) => name === b.ref);
+      if (b.ref !== undefined && !isThere) notInFile.set(String(place.path), place);
+    }
     const transistors = transistorLines(sheet.transistors ?? [], blocks.length);
     const lines = new Set(transistors.map(({ name }) => name));
     const inLines = {
@@ -776,28 +566,35 @@ function linesOfFile(
     };
   };
 
-  const lines = sheetLines(file, isBlock);
-  if (isBlock) return { lines, notYet, notInFile };
+  const lines = sheetLines(top, isBlock);
+  const others = (): Pick<FileRead, 'notYet' | 'notInFile'> => ({
+    notYet: [...notYet.values()],
+    notInFile: [...notInFile.values()],
+  });
+  if (isBlock) return { lines, ...others() };
   const whole = withCopies(lines);
   // Two blocks can have one sheet, and the finger widths of a loop have one fault.
   const told = new Set<string>();
-  const { written } = at(file);
+  const written = at(file).written as FileSheet;
   for (const fault of fingerFaults(whole)) {
-    const path = pathOf(written as unknown as FileSheet, fault.at);
+    const isTop = fault.at.list === 'params' && fault.at.sheet === '';
+    const param = isTop ? file.params?.find((p) => p.name === fault.at.name) : undefined;
+    const given = param && at(param).given?.value;
+    const path = given?.path ?? pathOf(written, fault.at);
     const id = fault.loop ? [...fault.loop].sort().join() : String(path);
     // The count names a choice without a value, and the structure a name that is declared twice.
     if (fault.why === 'open' || fault.why === 'twice' || !path || told.has(id)) continue;
     told.add(id);
     const entry = [...entries.values()].find((e) => String(e.path) === String(path.slice(0, -1)));
-    const place = keyOf(entry ?? at(file), String(path.at(-1)));
+    const place = given ?? keyOf(entry ?? at(file), String(path.at(-1)));
     const message = fingerMessage(fault, String(valueAt(written, path)));
-    if (fault.why === 'find') notYet.push({ ...place, message });
+    if (fault.why === 'find') notYet.set(String(path), { ...place, message });
     else report(place, message);
   }
   const goal = file.goal as { min?: Expression; max?: Expression } | undefined;
   const searched = searchedLength(whole);
   if (goal && !isFollowed(whole, goal.min ?? goal.max, searched)) later(file, 'goal');
-  if (searched === undefined) return { lines: whole, notYet, notInFile };
+  if (searched === undefined) return { lines: whole, ...others() };
   const { for: inputs = '', values = {} } = file.found ?? {};
   const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
   const params = whole.params.map((p): LinedVar => {
@@ -806,7 +603,7 @@ function linesOfFile(
     const prefer = goal?.max === searched ? 'max' : 'min';
     return { ...rest, prefer, ...(found ? { found } : {}) };
   });
-  return { lines: { ...whole, params }, notYet, notInFile };
+  return { lines: { ...whole, params }, ...others() };
 }
 
 /** Whether a goal on `expr` is one that the calculation follows. It is where it names the length that the
@@ -896,6 +693,8 @@ const sizesIn = ({ transistors, blocks }: Pick<LinedSheet, 'transistors' | 'bloc
 // The file
 // ---------------------------------------------------------------------------------------------
 
+const isTwice = (name: string): string => `Sheet ${name} is there twice. Keep one of the two.`;
+
 const refused = (message: string, path: EntryPath = []): FileRead => ({
   findings: [
     { rule: 'sheet-file', severity: 'error', message, location: String(path[0] ?? ''), path },
@@ -904,20 +703,53 @@ const refused = (message: string, path: EntryPath = []): FileRead => ({
   notInFile: [],
 });
 
-/** Reads a sheet that is already data, such as a file that a script has parsed. */
-export function readSheet(raw: unknown): FileRead {
-  if (!isObject(raw)) return refused('The file is not a sheet. Load a sheet file.');
-  if (raw.formatVersion !== FILE_VERSION)
-    return refused(`The sheet is not in format version ${FILE_VERSION}.`, ['formatVersion']);
-  const checked = check(raw);
-  const { findings } = checked;
-  const { lines, notYet, notInFile } = linesOfFile(checked);
-  const file = raw as unknown as FileSheet;
+/** Why data is no file of one kind in this format, or undefined. */
+const problemOf = (raw: unknown, what: 'sheet' | 'design' | 'project'): FileRead | undefined =>
+  !isObject(raw)
+    ? refused(`The file is not a ${what}. Load a ${what} file.`)
+    : raw.formatVersion !== FILE_VERSION
+      ? refused(`The ${what} is not in format version ${FILE_VERSION}.`, ['formatVersion'])
+      : undefined;
+
+/**
+ * Reads a sheet that is already data, such as a file that a script has parsed, with the numbers of a design.
+ * A sheet that comes without a design can have numbers of its own.
+ */
+export function readSheet(raw: unknown, numbers?: unknown): FileRead {
+  const problem = problemOf(raw, 'sheet');
+  if (problem) return problem;
+  const file = raw as FileSheet;
+  if (numbers === undefined) return readBoth(file, check<FileSheet>({ ...file }, SHEET));
+  const notDesign = problemOf(numbers, 'design');
+  // Each number has one place, so a sheet with a design has none of its own.
+  const moved = movedOf(file).filter(({ to }) => to[0] !== 'metadata');
+  const checked = check<FileSheet>({ ...withoutMoved(file, moved) }, SHEET);
+  for (const m of moved)
+    checked.report({ path: m.path, location: String(m.to[1] || m.to[0]) }, movedText(m));
+  if (notDesign) {
+    for (const { path, location, message } of notDesign.findings)
+      checked.report({ path, location, inDesign: true }, message);
+    return readBoth(file, checked);
+  }
+  const design = numbers as FileDesign;
+  return { ...readBoth(file, checked, check<FileDesign>({ ...design }, DESIGN)), design };
+}
+
+/** A sheet and its design after the check of each key. */
+function readBoth(
+  file: FileSheet,
+  sheet: Checked<FileSheet>,
+  design?: Checked<FileDesign>,
+): FileRead {
+  const { lines, notYet, notInFile } = linesOfFile(join(sheet, design), sheet);
+  const findings = [...sheet.findings, ...(design?.findings ?? [])];
   return { file, lines: withLeftOut(lines, [...findings, ...notYet]), findings, notYet, notInFile };
 }
 
-const withLeftOut = (lines: LinedSheet, said: readonly NotYet[]): LinedSheet => {
-  const leftOut = said.map(({ location, message, path: [list, , key] }): LeftOut => {
+/** The lines with what they leave out. A warning leaves out nothing that the sheet has. */
+const withLeftOut = (lines: LinedSheet, said: readonly (NotYet | FileFinding)[]): LinedSheet => {
+  const wrong = said.filter((f) => !('severity' in f) || f.severity === 'error');
+  const leftOut = wrong.map(({ location, message, path: [list, , key] }): LeftOut => {
     const isValue = key === 'name' && (list === 'params' || list === 'equations');
     return { location, message, ...(isValue && { isValue }) };
   });
@@ -926,8 +758,44 @@ const withLeftOut = (lines: LinedSheet, said: readonly NotYet[]): LinedSheet => 
 
 /** The lines of a sheet as a part of the sheet that uses it as a block. The second copies in it have no
  *  sheet yet (withCopies), because only the whole circuit says where the first ones stand. */
-export const linesInParent = (file: FileSheet): LinedSheet =>
-  linesOfFile(check(file as unknown as Record<string, unknown>), true).lines;
+export function linesInParent(file: FileSheet): LinedSheet {
+  const checked = check<FileSheet>({ ...file }, SHEET);
+  return linesOfFile(join(checked, undefined, true), checked, true).lines;
+}
+
+/** A project file, as far as it is right. */
+export interface ProjectRead {
+  /** Each design of the file, read with its sheet. */
+  readonly designs: readonly FileRead[];
+  /** What is wrong with the file itself, and not with one of its sheets or designs. */
+  readonly findings: readonly FileFinding[];
+}
+
+/** Reads a file with sheets and designs that is already data. */
+export function readProject(raw: unknown): ProjectRead {
+  const problem = problemOf(raw, 'project');
+  if (problem) return { designs: [], findings: problem.findings };
+  const { right, entries, report, findings } = check<Partial<FileProject>>(
+    { ...(raw as FileProject) },
+    PROJECT,
+  );
+  const sheets = new Map<string, FileSheet>();
+  for (const copy of right.sheets ?? []) {
+    if (sheets.has(copy.name)) report(entries.get(copy)!, isTwice(copy.name));
+    else sheets.set(copy.name, copy.sheet);
+  }
+  const designs = (right.designs ?? []).map((design) => {
+    const sheet = sheets.get(design.sheet);
+    if (sheet) return readSheet(sheet, design);
+    const checked = check<FileDesign>({ ...design }, DESIGN);
+    const place = { path: ['sheet'], location: 'sheet' };
+    // A design that doesn't name its sheet right has a finding already.
+    if (checked.right.sheet !== undefined)
+      checked.report(place, `The file has no sheet ${design.sheet} for this design.`);
+    return { design, findings: checked.findings, notYet: [], notInFile: [] };
+  });
+  return { designs, findings };
+}
 
 /** Reads the text of a sheet file. */
 export function readText(source: string): FileRead {
@@ -972,9 +840,16 @@ export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined
     return [...path, list, written ?? name];
   }
   if (list === 'headroom' || list === FINGER) return [...path, list];
+  const address = addressOf(name);
+  if (list === 'params' && address !== name) {
+    // A number that has no name in the file stands for the key that a tie would have.
+    const to = targetIn(within, address, path.length > 0);
+    if (!to || 'refused' in to) return undefined;
+    return [...path, ...('path' in to ? to.path : ['blocks', to.block, 'params', to.rest])];
+  }
   const index = indexIn(within, list, name);
   if (index < 0) return undefined;
-  const keys = key === undefined ? [] : list === 'blocks' ? ['params', key] : [key];
+  const keys = key === undefined ? [] : list === 'blocks' ? ['params', addressOf(key)] : [key];
   return [...path, list, index, ...keys];
 }
 

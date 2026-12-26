@@ -1853,6 +1853,7 @@ describe('validateSheet — composition', () => {
       formatVersion: 3,
       title: 'c',
       params: [{ name: 'p', owner: 'spec', value: Number.NaN }], // non-finite param ⇒ child error
+      equations: [{ name: 'q', expr: '2*p' }],
     };
     const w = validateSheet(readSheet(around('kid', child)).lines!);
     expect(w.some((x) => x.rule === 'sheet-param' && x.message.includes('block "kid":'))).toBe(
