@@ -38,7 +38,7 @@ describe('the next length', () => {
   it('is a length, or the reason that none follows', () => {
     expect(withSpaces(nextText(1.4e-6))).toBe('1.4 µm');
     expect((['table', 'range', 'apart'] as const).map(nextText)).toEqual([
-      ...['longest in the table', 'end of your range', 'no shared length'],
+      ...['longest in the table', 'end of your range', 'longest shared length'],
     ]);
   });
 });

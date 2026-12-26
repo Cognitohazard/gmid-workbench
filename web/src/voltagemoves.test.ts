@@ -3,7 +3,7 @@
 import type { SheetSensitivity } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withSpaces } from './filevalues.fixtures';
-import { movesOf, moveText } from './voltagemoves';
+import { firstOf, movesOf, moveText } from './voltagemoves';
 
 const row = (param: string, value: number, moves: Record<string, number>): SheetSensitivity =>
   ({
@@ -47,5 +47,12 @@ describe('the choices that move a headroom', () => {
       { param: 'L_b', volts: -0.03, next: 2e-6 },
       { param: 'L_a', volts: 0.002, next: 1.4e-6 },
     ]);
+  });
+
+  it('show three of each group at first, so many other choices hide no length', () => {
+    const moves = [5, 4, 3, 2].map((volts) => ({ param: `gm_id_${volts}`, volts }));
+    const lengths = [9, 8, 7, 6].map((volts) => ({ param: `L_${volts}`, volts, next: 1e-6 }));
+    expect(firstOf([...moves, ...lengths])).toEqual([...moves.slice(0, 3), ...lengths.slice(0, 3)]);
+    expect(firstOf(moves.slice(0, 1))).toEqual(moves.slice(0, 1));
   });
 });

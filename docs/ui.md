@@ -1014,11 +1014,11 @@ point than it needs. A point where the headroom of a transistor is not known is 
 
 **A click on a transistor shows what moves its headroom.** Each choice stands there as its own field, with the
 change under `if it rises 1 %`. The lengths follow under `if L rises to the next length`, and each one names
-that length, as in `at 1.4 µm +2.31 mV`. In both groups the largest change comes first. Five choices show, and
-`more` shows the others. A choice that moves nothing is left out. The changes are calculated after the click.
-After an edit, the old ones stay in grey until the new ones are there. They are hatched where nothing can be
-calculated. A number typed there is the same edit as in the row, with the same undo. A link to a field that is
-not there goes to `Rows`.
+that length, as in `at 1.4 µm +2.31 mV`. In both groups the largest change comes first. Three choices of each
+group show, and `more` shows the others. A choice that moves nothing is left out. The changes are calculated
+after the click. After an edit, the old ones stay in grey until the new ones are there. They are hatched where
+nothing can be calculated. A number typed there is the same edit as in the row, with the same undo. A link to
+a field that is not there goes to `Rows`.
 
 The picture takes the width that it has, up to 9.25 rem for each branch of the signal path. In `Voltages` the
 right column of the tab is wider than in the other two views, so a folded cascode OTA fits at 1280 px. Where not
@@ -1859,7 +1859,7 @@ Where no length follows, the `next L` column gives the reason in words, and the 
 
 - `longest in the table` means that a table has no longer length.
 - `end of your range` means that the next length lies beyond the range that you typed.
-- `no shared length` means that no longer length is in the tables of all the transistors that share it.
+- `longest shared length` means that the tables of the transistors that share it have no longer length in common.
 
 **One requirement orders the rows of each group,** the largest change first. At first it is the one that the line
 under the title names. That column is read at the end of the operating range where the requirement is

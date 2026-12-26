@@ -19,6 +19,12 @@ const digits = (volts: number): string => {
 export const moveText = (volts: number): string =>
   `${volts < 0 ? '−' : '+'}${digits(volts)}${UNIT_SPACE}mV`;
 
+/** The first three choices of `moves` and its first three lengths. */
+export const firstOf = (moves: readonly Move[]): Move[] =>
+  [false, true].flatMap((isLength) =>
+    moves.filter(({ next }) => (next !== undefined) === isLength).slice(0, 3),
+  );
+
 /** The choices that move it, the largest change first, and then the lengths in the same order, because their
  *  steps are larger. A change that would read 0 is left out. */
 export function movesOf(rows: readonly SheetSensitivity[], transistor: string): Move[] {

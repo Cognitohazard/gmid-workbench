@@ -80,13 +80,16 @@ test('each branch is a column to scale, and a click shows what moves a headroom'
   await least.getByRole('button').click();
   await expect(design.locator('[data-moves]')).toHaveAttribute('data-moves', name);
 
-  // Five choices show at first, those with the largest change before the others. The lengths come last,
-  // each with the length that it rises to.
+  // Three choices of each group show at first, those with the largest change before the others. The lengths
+  // come last, each with the length that it rises to.
   await box('M1').getByRole('button').click();
   const choices = design.locator('[data-moves="M1"] [data-move]');
+  const lengths = choices.filter({ has: page.locator('.effect', { hasText: 'at' }) });
   await expect(choices).toHaveCount(5);
+  await expect(lengths).toHaveCount(2);
   await design.locator('[data-moves="M1"]').getByRole('button', { name: '1 more' }).click();
   await expect(choices).toHaveCount(6);
+  await expect(lengths).toHaveCount(2);
   const texts = await choices.locator('.effect').allInnerTexts();
   const firstLength = texts.findIndex((text) => text.startsWith('at'));
   expect(firstLength).toBeGreaterThan(0);

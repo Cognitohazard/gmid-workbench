@@ -28,7 +28,7 @@ export const inGroups = <T>(all: readonly T[], isLength: (x: T) => boolean): Gro
 const NO_NEXT = {
   table: 'longest in the table',
   range: END_WORDS.range,
-  apart: 'no shared length',
+  apart: 'longest shared length',
 } as const;
 
 /** The next length, or why there is none. */

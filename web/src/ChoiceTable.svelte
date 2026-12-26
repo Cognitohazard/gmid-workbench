@@ -550,6 +550,10 @@
       font-size: var(--head);
       color: var(--muted);
     }
+    /* Where no length follows, there is no change beside the words. */
+    td.next:not(.m) {
+      grid-column-end: change-end;
+    }
     .track {
       grid-area: bar;
       margin-inline: -0.25rem;

@@ -29,7 +29,7 @@
   import { CONTROL_HELP } from './help';
   import { escapeHtml, htmlPlain, qLabel } from './labels';
   import Help from './Help.svelte';
-  import { movesOf, moveText } from './voltagemoves';
+  import { firstOf, movesOf, moveText } from './voltagemoves';
   import {
     HATCH,
     placesOf,
@@ -150,10 +150,9 @@
     pickedBox !== undefined && saturationOf(pickedBox)?.region?.is === 'triode',
   );
   const moves = $derived(pickedBox && effects.rows && movesOf(effects.rows, nameOf(pickedBox)));
-  /** How many choices show at first. */
-  const FIRST = 5;
+  /** The transistor whose list is open in full. */
   let moreOf = $state<string>();
-  const shownMoves = $derived(moves?.slice(0, moreOf === picked ? undefined : FIRST) ?? []);
+  const shownMoves = $derived((moreOf === picked ? moves : moves && firstOf(moves)) ?? []);
 
   const has = (is: (b: VoltageBox) => boolean): boolean => !!picture?.boxes.some(is);
   const least = $derived(values.leastHeadroom);
