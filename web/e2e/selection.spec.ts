@@ -70,7 +70,7 @@ async function sheetWithAxes(page: Page) {
   await loadSheetFile(page, STAGE);
   const sp = page.locator('.grid .panel').last();
   // The first result moves the rows, so the buttons are used after it.
-  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible', { timeout: 20_000 });
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible');
   await typeRange(sp, 'imposed.out', 'V(out)', '480m', '720m');
   await typeRange(sp, 'elements.0', 'load capacitor CL', '1.6p', '2.4p');
   return sp;
@@ -93,7 +93,7 @@ test('two ranges give four corners, named on their chips, and stay across a relo
 
   // Each corner's chip names the value of each input at that corner, and no two read the same.
   const chips = sp.locator('.sedge[data-corner]');
-  await expect(chips).toHaveCount(4, { timeout: 30_000 });
+  await expect(chips).toHaveCount(4);
   await expect(chips.first()).toHaveAttribute('data-corner', `${A}=lo,${B}=lo`);
   await expect(chips.first()).toContainText(`${A} = `);
   await expect(chips.first()).toContainText(`, ${B} = `);
@@ -109,7 +109,7 @@ test('two ranges give four corners, named on their chips, and stay across a relo
   await expect(corners.locator('[data-corner-left-out]')).toHaveText(
     `${B} stays at its design value`,
   );
-  await expect(chips).toHaveCount(2, { timeout: 30_000 });
+  await expect(chips).toHaveCount(2);
   await corners.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(corners.locator('[data-corner-count]')).toHaveText('6 corners');
 
@@ -147,17 +147,14 @@ test('a sweep asks at the ends of the operating range only when switched on, and
   await pickSweep(sp, 'gm_id');
   const sw = sp.locator('[data-sweep-range]');
   await expect(sw).not.toBeChecked();
-  await expect(sp.locator('[data-range-not-checked]')).toBeVisible({ timeout: 30_000 });
+  await expect(sp.locator('[data-range-not-checked]')).toBeVisible();
   await sp.locator('.pchart').scrollIntoViewIfNeeded();
   await sp.screenshot({ path: `${SCREENS}/sweep-range-off.png` });
   await sw.check();
-  await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0, { timeout: 30_000 });
+  await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0);
   // The legend carries the range ends once the sweep lands.
   await expect(sp.locator('.skey')).toContainText(
     /worst margin at CL\u00a0=\u00a0[^,]+, V\(out\)\u00a0=\u00a0/,
-    {
-      timeout: 60_000,
-    },
   );
   // The chart is drawn again for the new answer, not left on the node the old one replaced.
   await expect(sp.locator('.pchart canvas')).toBeVisible();

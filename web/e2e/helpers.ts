@@ -104,7 +104,7 @@ export async function confirmImport(page: Page) {
   const screen = page.locator('[data-import-screen="new"]');
   await screen.locator('[data-import-confirm]').click();
   await expect(screen).toHaveCount(0);
-  await expect(page.locator('.load')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+  await expect(page.locator('.load')).toHaveAttribute('aria-busy', 'false');
 }
 
 // Load a sheet into a SheetPanel from its grouped picker by title. Match the title as a
@@ -113,9 +113,7 @@ export async function pickSheet(panel: Locator, title: string) {
   const sel = panel.locator('.shead select.rm');
   const value = await sel.locator('option', { hasText: title }).first().getAttribute('value');
   await sel.selectOption(value);
-  await expect
-    .poll(() => panel.getByLabel('Title of the sheet').inputValue(), { timeout: 20_000 })
-    .toContain(title);
+  await expect.poll(() => panel.getByLabel('Title of the sheet').inputValue()).toContain(title);
   await takeExample(panel);
 }
 
@@ -124,7 +122,7 @@ export async function pickSheet(panel: Locator, title: string) {
 export async function takeExample(panel: Locator) {
   await expect(panel.locator('[data-file-design]')).toBeVisible();
   // The button stands beside the values that are left to set, which the first calculation gives.
-  await expect(panel.locator('.sbusy')).toHaveCount(0, { timeout: 20_000 });
+  await expect(panel.locator('.sbusy')).toHaveCount(0);
   const button = panel.locator('[data-use-example]');
   if (await button.isVisible()) await button.click();
 }

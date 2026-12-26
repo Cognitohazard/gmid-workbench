@@ -293,7 +293,7 @@ test('a netlist of more than 100 transistors shows its text first', async ({ pag
   await expect(drawing(page)).toHaveText('Drawing the circuit…');
   // The page answers while the circuit is drawn.
   await model(page, 'power_sw').locator('select').selectOption({ label: 'nmos_demo' });
-  await expect(drawn(page, 'MN50')).toBeVisible({ timeout: 30_000 });
+  await expect(drawn(page, 'MN50')).toBeVisible();
   const pane = await drawing(page)
     .locator('[data-schematic]')
     .evaluate((e) => e.scrollWidth - e.clientWidth);

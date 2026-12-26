@@ -282,7 +282,7 @@ test('viewer: all lengths at once take a logarithmic colour scale, and the choic
   const at = (bar!.y + bar!.height - (mid!.y + mid!.height / 2)) / bar!.height;
   expect(at).toBeCloseTo(Math.log(0.56 / 0.15) / Math.log(2 / 0.15), 1);
   await page.reload();
-  await expect(p0.locator('.cbar')).toBeVisible({ timeout: 15_000 });
+  await expect(p0.locator('.cbar')).toBeVisible();
   await chartMenu(p0);
   await view.click();
   await expect(p0.locator('.cbar')).toHaveCount(0);
@@ -507,9 +507,6 @@ test('viewer: a ticked table with no curve at the lengths that are on is named',
 test('margin chart: lines styled by check kind, and the span the engine could not calculate is hatched', async ({
   page,
 }) => {
-  // The sweep below also checks each design at the ends of the operating range. It takes about
-  // 23 s of the default 30 s, so a slower runner overruns it; the waits in this test allow 60 s.
-  test.slow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
@@ -525,11 +522,9 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await pickSweep(sp, 'CM_dc');
   // Check each design at the ends of the operating range too, so the range ends' curves join.
   await sp.locator('[data-sweep-range]').check();
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   const key = sp.locator('.skey');
-  await expect(key).toContainText('worst margin at CM_dc\u00a0=\u00a01.35\u00a0V', {
-    timeout: 60_000,
-  });
+  await expect(key).toContainText('worst margin at CM_dc\u00a0=\u00a01.35\u00a0V');
 
   // A check's line by its id; a range end's by the words of its curve.
   const item = (id: string) =>
@@ -631,7 +626,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   const sp = page.locator('.grid .panel').last();
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'gm_id');
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm/ID');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
   await expect(sp.locator('[data-uncalculated-note]')).toHaveCount(0);
@@ -747,7 +742,7 @@ test('margin chart: the physical limits are one line, the tightest of them, with
   await pickSweep(sp, 'I_tail');
   const key = sp.locator('.skey');
   const entry = key.locator('[data-key-group="physical"] .kitem');
-  await expect(entry).toBeVisible({ timeout: 60_000 });
+  await expect(entry).toBeVisible();
   // One entry for every physical limit, and one line drawn for them.
   await expect(entry).toHaveCount(1);
   const n = Number(await entry.getAttribute('data-limits'));
@@ -850,9 +845,9 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'I_tail');
   // The tail-current sweep is drawn: its key is up.
-  await expect(sp.locator('.skey .kitem').first()).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.skey .kitem').first()).toBeVisible();
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-x-ticks', /^\d+$/, { timeout: 60_000 });
+  await expect(chart).toHaveAttribute('data-x-ticks', /^\d+$/);
   expect(Number(await chart.getAttribute('data-x-ticks'))).toBeGreaterThanOrEqual(2);
   // Narrow, the chart keeps its labels, with room to spare for a wider font than this machine's:
   // the names could be set a quarter wider and the plot would still keep its least width.
@@ -908,7 +903,7 @@ test('chart: an axis whose unit is a pure number reads plain numbers, never a pr
   // gmb/gm is a ratio of like quantities: its ticks read 0.1, 0.2, as its value reads everywhere.
   await pickQuantity(p0.locator('.qpick').first(), 'gmb_gm');
   const chart = p0.locator('.pchart').first();
-  await expect(chart).toHaveAttribute('data-y-ticks', /\d/, { timeout: 30_000 });
+  await expect(chart).toHaveAttribute('data-y-ticks', /\d/);
   const ticks = JSON.parse((await chart.getAttribute('data-y-ticks')) ?? '[]') as string[];
   expect(ticks.length).toBeGreaterThan(1);
   for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
@@ -924,7 +919,7 @@ test('chart: a custom expression, its unit undeclared, reads plain ticks as its 
   await pickQuantity(p0.locator('.qpick').first(), '__custom__');
   await typeExpression(expressionField(p0, 'Y'), 'gmb/gm');
   const chart = p0.locator('.pchart').first();
-  await expect(chart).toHaveAttribute('data-y-ticks', /\d/, { timeout: 30_000 });
+  await expect(chart).toHaveAttribute('data-y-ticks', /\d/);
   const ticks = JSON.parse((await chart.getAttribute('data-y-ticks')) ?? '[]') as string[];
   expect(ticks.length).toBeGreaterThan(1);
   for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
@@ -1012,7 +1007,7 @@ test('margin chart: a line past 100 % runs on in its strip, never along the cut,
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'Ib');
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-strips', /req A/, { timeout: 60_000 });
+  await expect(chart).toHaveAttribute('data-strips', /req A/);
   const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
   // Each line crosses the cut and runs on inside its strip: past it, never flat along it.
   expect(strips.px).toBe(20);
@@ -1064,7 +1059,7 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'V_x');
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-bounds', /far/, { timeout: 60_000 });
+  await expect(chart).toHaveAttribute('data-bounds', /far/);
   // "far" lies wholly in the strip above, at full weight, with its smallest margin printed.
   const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
   const far = strips.lines.find((l) => l.name === 'far')!;
@@ -1161,7 +1156,7 @@ test('margin chart: where the names fall back to the key, the key says each clip
   await pickSweep(sp, 'Ib');
   const chart = sp.locator('.pchart');
   // The names fall back to the key, and each clip is still marked where it happens.
-  await expect(chart).toHaveAttribute('data-clip-ticks', /^[1-9]\d*$/, { timeout: 60_000 });
+  await expect(chart).toHaveAttribute('data-clip-ticks', /^[1-9]\d*$/);
   await expect(chart).toHaveAttribute('data-end-labels', '');
   // One tick wherever a line crosses the cut into its strip or back.
   const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
