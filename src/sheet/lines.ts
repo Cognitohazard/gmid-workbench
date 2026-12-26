@@ -133,6 +133,8 @@ export interface LinedVar extends SheetVar {
   readonly open?: 'empty' | 'find';
   /** In a sized design at another condition, the value that the design has. Its search starts there. */
   readonly inDesign?: number;
+  /** Set for a number of a sized design, which its lines read by this name. No result shows the name. */
+  readonly isNumber?: true;
 }
 
 /** A part of the circuit whose nodes are known, and its currents are not: one that no table and no law here
