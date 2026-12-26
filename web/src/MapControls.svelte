@@ -3,38 +3,34 @@
   // it, the conditions that it checks, and the button that draws it.
   import { GOAL } from '@gmid/mostab-core';
   import { disabledWhy } from './disabled';
-  import { CONTROL_HELP } from './help';
+  import { CONTROL_HELP, NOT_YET } from './help';
   import type { MapHost } from './mapHost.svelte';
   import ResultOptions from './ResultOptions.svelte';
 
   let {
     host,
-    colour = $bindable(),
     results,
     at,
     onAt,
-    notReady,
   }: {
     host: MapHost;
-    /** The result that colours the map, the gate area, or '' for nothing. */
-    colour: string;
     /** The results of the sheet, by name. */
     results: readonly string[];
     /** The conditions of the sheet in words. */
     at: string;
     /** Opens the choice of the conditions. */
     onAt: (e: MouseEvent) => void;
-    /** Why no map can be drawn now. */
-    notReady: string;
   } = $props();
 
+  /** Why no map can be drawn now. */
+  const notReady = $derived(host.unmapped ? CONTROL_HELP.analysisUndetermined : NOT_YET);
   const left = $derived(host.map?.rowsLeft);
   const done = $derived(host.map?.rows.length ?? 0);
 </script>
 
 <label title={CONTROL_HELP.mapColour}>
   colour
-  <select data-map-colour bind:value={colour}>
+  <select data-map-colour bind:value={host.colour}>
     <option value="">none</option>
     <option value={GOAL}>{GOAL}</option>
     <ResultOptions names={results} />
