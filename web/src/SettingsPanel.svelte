@@ -1,12 +1,12 @@
 <script lang="ts" module>
   export type SettingsSection = 'stored' | 'solver' | 'appearance' | 'export';
-  /** A sheet on the dashboard, kept with the layout, and the designs of it that were kept. */
+  /** A sheet on the dashboard, kept with the layout, with the designs of the designer. */
   export type SheetRow = {
     id: string;
     title: string;
     tab: string;
     bytes: number;
-    kept: readonly { at: number; bytes: number }[];
+    designs: readonly { id: string; title: string; bytes: number }[];
   };
   /** The device picks the process switch remembered for one pair of processes. */
   export type PicksRow = { key: string; label: string; text: string };
@@ -24,7 +24,6 @@
   import StoredTables from './StoredTables.svelte';
   import { plural } from './importscreen';
   import { keptBytes, tablesOf, type TableGroup } from './tablelist';
-  import { keptNames } from './clock';
   import { CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
@@ -51,7 +50,7 @@
     onDeleteTables,
     onSaveTables,
     onDeleteSheet,
-    onDeleteKept,
+    onDeleteDesign,
     onDeleteEverything,
     onClearTables,
     picks = [],
@@ -72,7 +71,7 @@
     onDeleteTables: (keys: readonly string[]) => void;
     onSaveTables: ComponentProps<typeof StoredTables>['onSave'];
     onDeleteSheet: (id: string) => void;
-    onDeleteKept: (id: string, at: number) => void;
+    onDeleteDesign: (id: string, design: string) => void;
     /** Resolves once the stored tables are deleted (or the delete has failed and said so). */
     onDeleteEverything: () => Promise<void>;
     /** Take every table off the bench and delete the stored copies, keeping the layout. */
@@ -150,7 +149,7 @@
    *  slider does not move under the pointer as everything rescales. */
   let uiZoomDrag = $derived(settings.fontUi);
 
-  const HELD_KEPT =
+  const HELD_DESIGN =
     'keep the restored layout first (the line above the dashboard): until then the stored copy keeps this design';
   const size = (b: number | undefined): string =>
     b === undefined ? 'size unknown' : formatQuantity(b, 'B');
@@ -328,21 +327,21 @@
                 data-delete-sheet>Delete</button
               >
             </div>
-            {@const names = keptNames(s.kept.map((k) => k.at))}
-            {#each s.kept as { at, bytes }, i (at)}
-              <div class="row" data-stored-kept={at}>
-                <span class="k">{names[i]}</span>
+            <!-- The only design of a sheet goes with the sheet. -->
+            {#each s.designs.length > 1 ? s.designs : [] as { id, title, bytes } (id)}
+              <div class="row" data-stored-design={id}>
+                <span class="k">{title}</span>
                 <span class="note">{s.title} · {size(bytes)}</span>
                 <span class="sp"></span>
                 <button
                   class="btn"
-                  use:disabledWhy={sheetsHeld ? HELD_KEPT : null}
+                  use:disabledWhy={sheetsHeld ? HELD_DESIGN : null}
                   onclick={() => {
-                    onDeleteKept(s.id, at);
+                    onDeleteDesign(s.id, id);
                     afterDelete();
                   }}
-                  title="Remove this kept design. The sheet stays as it is."
-                  data-delete-kept>Delete</button
+                  title="Remove this design. The sheet and its other designs stay."
+                  data-delete-design>Delete</button
                 >
               </div>
             {/each}
@@ -770,9 +769,6 @@
     margin-top: 1rem;
     display: flex;
     justify-content: flex-end;
-  }
-  .danger-btn {
-    color: var(--fail);
   }
   .banner {
     display: flex;

@@ -25,14 +25,7 @@ import {
   sheetFile,
   tableContentHash,
 } from '@gmid/mostab-core';
-import {
-  opened,
-  sourceOf,
-  storedReport,
-  type SheetReport,
-  type Shelf,
-  type StoredSheet,
-} from './opensheet';
+import { openPair, storedDesigns, type DesignList, type StoredContext } from './designs';
 
 // Canonical axis names the core's import seam guarantees (the `axis: true` base
 // quantities in src/namespace.ts: vgs/l/vds/vsb). The gm/ID methodology sweeps VGS and
@@ -239,14 +232,6 @@ export function sanitizeConditionKeys(v: unknown): ConditionKey[] {
   return out;
 }
 
-/** A design that the designer kept, with the sheet as it was. It has no results, because these come from the
- *  tables that are loaded when it is compared. */
-export interface KeptDesign {
-  /** When it was kept, in ms. No two of one sheet have the same time, so it is also its name. */
-  readonly at: number;
-  readonly pair: sheetFile.Pair;
-}
-
 /** Every curve of a family in one chart, on the colour scale. A family of up to LARGE_FAMILY values is
  *  always picked. */
 export interface Legend {
@@ -266,12 +251,8 @@ export interface Panel {
   // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
   // four values spread over the family (openingFamily). Lengths are chosen for the whole tab (Tab.lengths).
   slots?: (number | null)[];
-  // render === 'sheet': the sheet that it shows, with the design that holds the numbers
-  pair?: sheetFile.Pair;
-  // What the conversion of the sheet from an earlier format changed, until the designer removes it.
-  report?: SheetReport;
-  // The designs of the sheet that the designer kept to compare with, in the order of their times.
-  kept?: KeptDesign[];
+  // render === 'sheet': the sheet that it shows, with its designs
+  designs?: DesignList;
   // render === 'sheet': what the Sweep tab varies, by the name of a param or by its address in the design;
   // '' = nothing
   sheetSweep?: string;
@@ -293,7 +274,8 @@ export const EMPTY_SHEET: sheetFile.Pair = sheetFile.emptyPair({
 });
 
 /** The title of the sheet in a panel. */
-export const sheetTitle = ({ pair }: Panel): string => pair?.sheet.title || UNTITLED;
+export const sheetTitle = ({ designs }: Panel): string =>
+  (designs && openPair(designs).sheet.title) || UNTITLED;
 
 /** A named starting point for a panel, so the user picks a canonical plot instead of
  *  typing expressions. `family` absent ⇒ the device's default family (L when present). */
@@ -423,12 +405,10 @@ export type CornersBefore =
 /** What the loader knows about the bench a stored layout is restored onto: the condition of the
  *  table the stored bench records as active, and the nominal condition of its device and the
  *  conditions it holds. */
-export interface RestoreContext {
+export interface RestoreContext extends Partial<StoredContext> {
   active?: ConditionKey;
   nominal?: ConditionKey;
   loaded?: readonly ConditionKey[];
-  /** The sheets that a block of a stored sheet can use. */
-  shelf?: Shelf;
 }
 
 function cornersBeforeOf(p: Record<string, unknown>, active?: ConditionKey): CornersBefore {
@@ -607,45 +587,6 @@ export function reseatDashboard(dash: Dashboard, dev: AnyTable): Dashboard {
   return san;
 }
 
-/** The kept designs of a sheet with `pair` as one more. Nothing is added where one of them is the same. */
-export function withKept(
-  kept: readonly KeptDesign[],
-  pair: sheetFile.Pair,
-  now: number,
-): readonly KeptDesign[] {
-  if (keptAs(kept, pair)) return kept;
-  return [...kept, { at: Math.max(now, (kept.at(-1)?.at ?? 0) + 1), pair }];
-}
-
-/** The kept design that is the same as `pair`. */
-export function keptAs(kept: readonly KeptDesign[], pair: sheetFile.Pair): KeptDesign | undefined {
-  const text = JSON.stringify(pair);
-  return kept.find((design) => JSON.stringify(design.pair) === text);
-}
-
-/** The kept designs of a stored sheet. One that can't be read is recorded in `lost`. */
-function sanitizeKept(v: unknown, shelf: Shelf, at: string, lost?: string[]): KeptDesign[] {
-  if (v === undefined) return [];
-  if (!Array.isArray(v)) {
-    lost?.push(at);
-    return [];
-  }
-  return v.flatMap((stored: ({ at?: unknown } & StoredSheet) | null, i): KeptDesign[] => {
-    const design = stored && opened(sourceOf(stored), shelf);
-    if (typeof stored?.at === 'number' && design && 'pair' in design)
-      return [{ at: stored.at, pair: design.pair }];
-    lost?.push(`${at}[${i}]`);
-    return [];
-  });
-}
-
-/** The title of a stored sheet, as a text names the sheet. */
-const titleIn = ({ pair, file, sheet }: StoredSheet): string | undefined => {
-  const stored = (pair as Partial<sheetFile.Pair> | undefined)?.sheet ?? file ?? sheet;
-  const title = (stored as { title?: unknown } | undefined)?.title;
-  return typeof title === 'string' && title ? `the sheet ${title}` : undefined;
-};
-
 /** A sheet file as an earlier version of the app stored it, apart from the layout: its panel, its place
  *  among the sheets, and whether it is the one that is shown. */
 interface StoredFile {
@@ -691,7 +632,7 @@ export function sanitizeDashboard(
     lost?.push('tabs');
     return null;
   }
-  const { shelf = { library: new Map() } } = context;
+  const { shelf = { library: new Map() }, exampleOf = () => undefined } = context;
   const str = (v: unknown, fallback: string) => (typeof v === 'string' && v ? v : fallback);
   const tabs: Tab[] = [];
   const migrating = o.corners === undefined;
@@ -714,14 +655,9 @@ export function sanitizeDashboard(
     const legend = sanitizeLegend(pp.legend);
     const slots = sanitizeSlots(pp.slots);
     const render = pp.render === 'table' ? 'table' : pp.render === 'sheet' ? 'sheet' : 'chart';
-    const sheet = render === 'sheet' ? opened(sourceOf(pp), shelf) : undefined;
-    if (sheet && 'refused' in sheet) {
-      lost?.push(titleIn(pp) ?? at);
-      return undefined;
-    }
-    const pair = sheet?.pair;
-    const report = sheet?.report ?? storedReport(pp.report);
-    const kept = pair ? sanitizeKept(pp.kept, shelf, `${at}.kept`, lost) : [];
+    const designs =
+      render === 'sheet' ? storedDesigns(pp, { shelf, exampleOf }, at, lost) : undefined;
+    if (render === 'sheet' && !designs) return undefined;
     const sheetSweep =
       render === 'sheet' && typeof pp.sheetSweep === 'string' ? pp.sheetSweep : undefined;
     const sheetSweep2 =
@@ -748,9 +684,7 @@ export function sanitizeDashboard(
       ...(pp.yScale === 'log' || pp.yScale === 'lin' ? { yScale: pp.yScale } : {}),
       ...(legend ? { legend } : {}),
       ...(slots ? { slots } : {}),
-      ...(pair ? { pair } : {}),
-      ...(pair && report ? { report } : {}),
-      ...(kept.length ? { kept } : {}),
+      ...(designs ? { designs } : {}),
       ...(sheetSweep ? { sheetSweep } : {}),
       ...(sheetSweep2 ? { sheetSweep2 } : {}),
       ...(cornersBefore ? { cornersBefore } : {}),

@@ -553,8 +553,8 @@ and it never repeats for each transistor. Where no table of the design gives one
 
 ### The sheet panel
 
-The head row holds the sheet selector, the title, the verdict badge, the count of compliant corners,
-the Export menu and Close. The verdict line comes next, and the tabs follow it. These three stay
+The head row holds the list of the sheets, the title, [the list of the designs](#the-designs-of-a-sheet),
+the verdict badge, the count of compliant corners, the Export menu and Close. The verdict line comes next, and the tabs follow it. These three stay
 at the top of the sheet's scroll box, so the verdict is in view in every tab, at every width and at
 any scroll. The warnings and the prompts for missing tables come under the tabs, above the content
 of each tab.
@@ -595,6 +595,41 @@ present numbers become the example. It has no tick at first.
 
 The Export menu has an entry for each: `design, with its sheet` and `sheet, without numbers`. The first one
 is a single file, so it opens where the library does not have the sheet.
+
+### The designs of a sheet
+
+One sheet can have several designs, for example one for an ADC buffer and one for a bias loop. The list
+beside the title has them, after the word `design` (`DesignPicker.svelte`). One of them is open, and the whole
+panel is about that one. A click on another one opens it. The rules about the list are in `designs.ts`.
+
+- **Order.** Your designs come first, in the order in which they were made. Then come `example`, for a sheet
+  that has one in its library, and `+ design` below a line.
+- **What differs.** The choices in which a design differs from the open one stand at the right of its line, as
+  in [the list of `Compare`](#two-designs-side-by-side). A design without numbers says `empty` there.
+  While the open design has no numbers, nothing stands there, because every number differs.
+- **Names.** A new design is `design 1`, `design 2` and so on. The line of the open design has `rename` at its
+  right. A click on that line, or Enter, turns the button into a text field. Enter keeps the name, and so does
+  leaving the field. Escape or an empty text keeps the earlier one. A name that another design has gets a number
+  after it, as in `ADC buffer (2)`.
+- **`+ design`** opens a design without numbers. It keeps the tables of the transistors, because a new design
+  is usually for the same process.
+- **`example`** has the numbers of the library, and it never changes. When you change something while it is open,
+  the change goes into a new design of yours.
+- **A changed equation, tie or name** belongs to the sheet. The open design gets it, and the other designs keep
+  the sheet that they had, so no result changes without you. The title and the notes are the same for all of them.
+- **`Undo`** takes back a change of the open design. Each design has its own changes, so `Undo` never opens
+  another design.
+- **Another process** moves the tables of the open design only.
+
+`delete` stands in the panel of `Compare`, where you see what goes. It asks in its place, as in
+`Delete ADC buffer?`. Close asks too where two or more designs of yours have numbers, as in
+`Close 5T OTA with its 3 designs?`, because no `Undo` brings a closed sheet back. Both questions put the focus on
+`Cancel`, and Escape cancels (`AskInPlace.svelte`).
+
+The list of the sheets, at the left of the title, is the same control (`SheetPicker.svelte`). In every list of
+this kind, the letters that you type go to the entry that starts with them (`QuantityPicker.svelte`). In a window
+of 640 px or less, the two lists of the head row span the panel. What is too long for its line then goes on below
+the name.
 
 ### The Design tab of a sheet with a circuit
 
@@ -1980,22 +2015,23 @@ The setting has the same words on each screen, from one constant in the core
 ### Two designs side by side
 
 A sheet with a circuit has the buttons `Keep` and `Compare` beside `Undo`, in the bar over its rows
-(`KeepAndCompare.svelte`). `Keep` stores the present design, which is the sheet with the copies of its
-blocks and the time. The button then says `Kept` until the next change, so no design is stored two times.
-A kept design has no results. Both designs are calculated with the tables that are loaded now, so a
-difference never comes from a table.
+(`KeepAndCompare.svelte`). `Keep` adds a copy of the open design to
+[the designs of the sheet](#the-designs-of-a-sheet), and the open one stays open. The copy has its time as its name,
+as in `kept 14:20`, with the date where that is not today. The button then says `Kept` until the next change, so no
+design is stored two times. A design has no results. Both designs are calculated with the tables that are loaded
+now, so a difference never comes from a table.
 
 `Compare` opens a panel under the bar (`Compare.svelte`). It is not a dialog, and it stays open while you
 change a row beside it. Escape in the panel or on the button closes it, and the cursor returns to the
 button. The list `Compare with` has these entries:
 
 - `before the last change` is the design that `Undo` gives back.
-- `kept 14:20` is a kept design with its time, and with its date where that is not today. The panel opens
-  with the design that was kept last, or else with the one before the last change.
+- The other designs of the sheet have the order of their list, with `example` last. The panel opens with the last
+  design of yours, or else with the one before the last change.
 - Each other open sheet with a circuit stands under its title, with `open sheet` beside it.
 - `a netlist…` opens [the comparison with a netlist](#the-comparison-with-a-netlist).
 
-Beside the name of an earlier design stand the choices in which it differs from the present one, for
+Beside the name of a design stand the choices in which it differs from the present one, for
 example `gm/ID of MP 10, of M1 15`. After three choices the list gives only a count.
 
 The columns of the table are the other design, `now` and `difference`. The rows come in this order:
@@ -2036,9 +2072,8 @@ nominal condition of its own process, so `tt` can stand beside `typical`. The ot
 name and temperature. A condition that only one process has is left out of both columns, and a line under
 the table names it.
 
-`Use the kept design` puts a kept design in the place of the present one, and `Undo` takes that back.
-`delete` removes it. The kept designs are stored with their sheet, so they come back after a reload.
-They close with it. Stored data in the settings lists each of them.
+`delete` removes a design of yours, after a question. The designs are stored with their sheet, so they come back
+after a reload. Stored data in the settings lists each one of a sheet that has several.
 
 ### The comparison with a netlist
 
@@ -2370,7 +2405,7 @@ the browser stores (`StoredTables.svelte`). Each device is one row, which opens 
 the tables of a folder off the bench, and your files stay. `Delete` stands only where the browser has the copy.
 `Save as .gmid` moves a table from the browser into a folder, and it replaces no file of another table.
 `Save as CSV` stands at a table that has a `.gmid` file.
-The kept designs of a sheet stand under that sheet. The lines that you pasted for the netlist export
+The designs of a sheet that has several stand under that sheet. The lines that you pasted for the netlist export
 are there under `Lines of your process`.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
@@ -2411,9 +2446,9 @@ with the window, the grid and the font settings.
 The Viewer puts the fields beside the charts above 760 px. In a narrower window, the fields come first,
 then the charts one below the other, and all of it scrolls together. The Viewer holds no sheet.
 
-The Sheets view shows one sheet at a time, which you select by its title. When a sheet file is open, a
-library sheet or an empty sheet that you pick from that list opens as one more sheet. The file then keeps
-its changes and its kept designs. A picked sheet takes the place of a sheet that has no part yet.
+The Sheets view shows one sheet at a time, which you select by its title. A library sheet or an empty sheet that
+you pick from that list opens as one more sheet, and the present one keeps its designs. A picked sheet takes the
+place of a sheet that has no part yet.
 
 The sheet has its own scroll box, so the page itself never scrolls and the tabs of the views stay in
 place. From a sheet panel width of 64 rem, the Design tab shows its groups in two columns, and below it in one. The

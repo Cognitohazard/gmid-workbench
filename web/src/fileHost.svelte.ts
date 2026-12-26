@@ -1,10 +1,11 @@
-// An open sheet with its design: what the screen shows of the two, and each change of them with its undo. The
-// bench has the sheet and the design. This host reads them there and writes them there, and keeps only the
-// earlier ones.
+// An open sheet with its open design: what the screen shows of the two, and each change of them with its undo.
+// The bench has the sheet and its designs. This host reads them there and writes them there, and keeps only the
+// earlier ones. Each design has changes of its own, so an undo never opens another design.
 //
 // Call once during component init.
 
 import { addressOf, sheetFile } from '@gmid/mostab-core';
+import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Show } from './canvas';
 import type { Drawings } from './drawaside';
@@ -27,7 +28,15 @@ const MOST_CHANGES = 200;
 
 export interface FileHostOpts {
   readonly pair: () => Pair;
-  readonly store: (pair: Pair) => void;
+  /** The id of the open design. */
+  readonly id: () => string;
+  /** The number of the version of the sheet, which counts the changes of the sheet. */
+  readonly changed: () => number;
+  /** Stores a change. The id is another one after it where the change gives a new design. An undo gives the
+   *  number that the version had. */
+  readonly store: (pair: Pair, changed?: number) => void;
+  /** Another design was opened, or another sheet. */
+  readonly onOther?: () => void;
   /** What the tables and the calculation tell of the sheet. */
   readonly known?: () => Known;
   /** The sheet as it was made and what takes it back, such as the import of a netlist. `undo` does that
@@ -92,16 +101,34 @@ function hasRange(pair: Pair, path: Path): boolean {
   return sheetFile.statedAt(pair, path.slice(0, -1))[key] !== undefined;
 }
 
-export function fileHost({ pair: opened, store, known, made }: FileHostOpts): FileHost {
+interface MadeChange {
+  /** The design that it changed. */
+  readonly of: string;
+  readonly before: Pair;
+  /** The number of the version of the sheet before the change. */
+  readonly changed: number;
+  readonly after: string;
+  readonly path: Path;
+}
+
+export function fileHost({
+  pair: opened,
+  id,
+  changed,
+  store,
+  onOther,
+  known,
+  made,
+}: FileHostOpts): FileHost {
   // The bench keeps its state in proxies, and the functions of the core read a sheet many times.
   const pair = $derived($state.snapshot(opened()) as Pair);
 
-  let changes = $state.raw<readonly { before: Pair; after: string; path: Path }[]>([]);
+  let changes = $state.raw<readonly MadeChange[]>([]);
   const text = $derived(textOf(pair));
   /** The change that `undo` takes back. After a change from outside this host there is none, because
    *  `undo` would take that one back too. */
   const lastChange = $derived.by(() => {
-    const change = changes.at(-1);
+    const change = changes.findLast(({ of }) => of === id());
     return change?.after === text ? change : undefined;
   });
   /** What takes the whole sheet back, while it is as it was made. */
@@ -121,21 +148,44 @@ export function fileHost({ pair: opened, store, known, made }: FileHostOpts): Fi
 
   function make(change: sheetFile.Change): string | undefined {
     if ('refused' in change) return change.refused;
-    const after = textOf(change.pair);
-    if (after === text) return undefined;
-    changes = [...(lastChange ? changes : []), { before: pair, after, path: change.path }].slice(
-      -MOST_CHANGES,
-    );
+    if (textOf(change.pair) === text) return undefined;
+    const [before, number] = [pair, changed()];
+    const others = lastChange ? changes : changes.filter(({ of }) => of !== shown);
     last = placeAt(change.pair, change.path);
     store(change.pair);
+    const isNew = id() !== shown;
+    shown = id();
+    const { title } = pair.design;
+    const own = isNew ? { ...before, design: { ...before.design, title } } : before;
+    const entry = { of: shown, before: own, changed: number, after: text, path: change.path };
+    changes = [...others, entry].slice(-MOST_CHANGES);
     return undefined;
   }
 
-  function takeBack({ before }: { before: Pair }): void {
-    changes = changes.slice(0, -1);
+  function takeBack(change: MadeChange): void {
+    changes = changes.filter((c) => c !== change);
     last = undefined;
-    store(before);
+    store(change.before, change.changed);
   }
+
+  /** Closes the fields that the designer opened in the rows. */
+  function closeFields(): void {
+    quantities.clear();
+    places.clear();
+    turns = [];
+  }
+
+  /** The design that the open fields and the last place belong to. */
+  let shown = id();
+  $effect.pre(() => {
+    if (id() === shown) return;
+    shown = id();
+    untrack(() => {
+      last = undefined;
+      closeFields();
+      onOther?.();
+    });
+  });
 
   const canvas = $state<CanvasState>({
     view: 'rows',
@@ -216,9 +266,7 @@ export function fileHost({ pair: opened, store, known, made }: FileHostOpts): Fi
         return;
       }
       takeBack(lastChange);
-      quantities.clear();
-      places.clear();
-      turns = [];
+      closeFields();
     },
   };
 }

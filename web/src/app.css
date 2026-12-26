@@ -271,6 +271,9 @@ input[type='radio'] {
 .btn.quiet:hover {
   background: var(--accent-tint);
 }
+.btn.danger-btn {
+  color: var(--fail);
+}
 .btn[disabled],
 .btn:disabled,
 .btn[aria-disabled='true'] {

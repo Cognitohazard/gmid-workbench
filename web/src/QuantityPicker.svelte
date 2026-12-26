@@ -19,6 +19,8 @@
     detailHtml?: string;
     /** Whether a line separates it from the entry before it. */
     isApart?: boolean;
+    /** The name of the group that starts with it. */
+    group?: string;
   }
 
   let {
@@ -28,7 +30,9 @@
     heading,
     hasCustom = true,
     placeholder,
+    shownHtml,
     isWide = false,
+    isInHead = false,
     onPick,
   }: {
     value: string;
@@ -41,9 +45,14 @@
     hasCustom?: boolean;
     /** What the closed list shows while nothing is picked. */
     placeholder?: string;
+    /** What the closed list shows, where `options` is a function. */
+    shownHtml?: string;
     /** Whether the list takes the width of its place, with the detail of the picked entry. Its label
      *  stands beside it, so the open list has no heading. */
     isWide?: boolean;
+    /** Whether it stands in the head row of a panel. Its label stands beside it there too. On a phone the
+     *  open list is as wide as that row, which must be positioned. */
+    isInHead?: boolean;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
 
@@ -72,9 +81,26 @@
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
   });
+  /** The letters that were typed, and when the last one was. */
+  let typed = '';
+  let typedAt = -Infinity;
+  /** Letters that are typed without a pause move the focus to the next entry that starts with them. */
+  function goTo(e: KeyboardEvent, items: readonly HTMLButtonElement[], from: number): void {
+    const isNew = e.timeStamp - typedAt > 1000;
+    // A space alone picks the entry.
+    if (isNew && e.key === ' ') return;
+    e.preventDefault();
+    typed = (isNew ? '' : typed) + e.key.toLowerCase();
+    typedAt = e.timeStamp;
+    const start = Math.max(0, isNew ? from + 1 : from);
+    [...items.slice(start), ...items.slice(0, start)]
+      .find((item) => item.textContent?.trim().toLowerCase().startsWith(typed))
+      ?.focus();
+  }
   // Keyboard model while open: Escape closes (returning focus to the trigger); the
-  // arrows and Home/End rove focus through the option buttons, wrapping. Attached to
-  // the trigger and the listbox — focus is always on one of them while open.
+  // arrows and Home/End rove focus through the option buttons, wrapping; and letters go to the
+  // entry that starts with them. Attached to the trigger and the listbox — focus is always on
+  // one of them while open.
   function onKey(e: KeyboardEvent): void {
     if (!open) return;
     if (e.key === 'Escape') {
@@ -84,12 +110,17 @@
       trigger?.focus();
       return;
     }
-    if (!menu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    e.preventDefault();
+    if (!menu) return;
     // An entry the table cannot compute still takes focus, so its reason is read out with it.
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
-    if (items.length === 0) return;
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      goTo(e, items, i);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    if (items.length === 0) return;
     const next =
       e.key === 'Home'
         ? 0
@@ -116,6 +147,7 @@
 <span
   class="qpick"
   class:wide={isWide}
+  class:head={isInHead}
   bind:this={root}
   data-value={value}
   onfocusout={(e) => {
@@ -136,16 +168,20 @@
   >
     <span class="qsym"
       >{@html picked?.nameHtml ??
-        (isListed ? qLabel(value) : value || (placeholder ?? ''))}{#if picked?.detailHtml}<span
-          class="qdetail">{@html ` · ${picked.detailHtml}`}</span
+        shownHtml ??
+        (isListed
+          ? qLabel(value)
+          : value || (placeholder ?? ''))}{#if picked?.detailHtml && !isInHead}<span class="qdetail"
+          >{@html ` · ${picked.detailHtml}`}</span
         >{/if}</span
     >
     <span class="qcar" aria-hidden="true">▾</span>
   </button>
   {#if open}
     <ul class="qmenu" role="listbox" aria-label={heading} bind:this={menu} onkeydown={onKey}>
-      {#if heading && !isWide}<li class="qhead" role="presentation">{heading}</li>{/if}
+      {#if heading && !isWide && !isInHead}<li class="qhead" role="presentation">{heading}</li>{/if}
       {#each listed as o}
+        {#if o.group}<li class="qgroup" role="presentation">{o.group}</li>{/if}
         <!-- role=presentation: the exposed a11y tree must be listbox → option, without
              listitem wrappers in between. -->
         <li role="presentation" class:apart={o.isApart}>
@@ -256,7 +292,8 @@
     cursor: default;
     color: var(--muted);
   }
-  .qhead {
+  .qhead,
+  .qgroup {
     padding: 0.15rem 0.5rem;
     font: var(--t-note);
     color: var(--muted);
@@ -306,6 +343,9 @@
     font-weight: 400;
     color: var(--muted);
   }
+  .qopt .qdetail {
+    padding-left: calc(var(--s-3) - 0.4rem);
+  }
   .wide {
     flex: 1 1 0;
     min-width: 0;
@@ -328,5 +368,28 @@
     flex-wrap: wrap;
     justify-content: space-between;
     white-space: normal;
+  }
+  .head,
+  .head .qtrigger {
+    max-width: 100%;
+  }
+  .head .qtrigger {
+    min-height: var(--h-field);
+  }
+  @media (max-width: 640px) {
+    .head {
+      position: static;
+    }
+    /* The list stands below its button, from one side of the row to the other. */
+    .head .qmenu {
+      right: 0;
+      top: auto;
+      min-width: 0;
+      margin-top: calc(var(--h-field) + 2px);
+    }
+    .head .qopt {
+      flex-wrap: wrap;
+      white-space: normal;
+    }
   }
 </style>
