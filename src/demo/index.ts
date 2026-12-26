@@ -3,10 +3,10 @@
 // Pure and deterministic: same options in => same table out. Zero DOM imports.
 
 import type { Axis, DeviceTable } from '../types';
-import { conditionOf } from '../condition';
 import { UT, PHYS, GAMMA_DEFAULT } from '../constants';
 import { makeGrid, numbersOf, strides, valueAt } from '../grid';
 import { columnOf } from '../read';
+import { csvOf } from '../tablefile';
 
 /** Options for the synthetic generator; every field has a physical default. */
 export interface DemoOptions {
@@ -323,29 +323,8 @@ export function offAtZeroVds(table: DeviceTable): DeviceTable {
   return withColumns(table, { id: off('id'), gm: off('gm') });
 }
 
-/**
- * `table` as mostab CSV text: the identity and metadata headers the importer reads, then one row
- * per grid point. String(double) is the shortest form that reads back exactly.
- */
-export function toMostabCsv(table: DeviceTable): string {
-  const { grid, id, meta } = table;
-  const names = [...grid.axes.map((a) => a.name), ...grid.quantities.keys()];
-  const cols = names.map((n) => columnOf(grid, n)!);
-  const size = grid.shape.reduce((a, b) => a * b, 1);
-  const lines = [
-    '# mostab: 0.1',
-    `# device: ${id.device}`,
-    ...Object.entries(conditionOf(id)).map(([name, v]) => `# ${name}: ${v}`),
-  ];
-  if (meta.W != null) lines.push(`# W: ${meta.W}`);
-  if (meta.EF != null) lines.push(`# EF: ${meta.EF}`);
-  if (meta.simulator) lines.push(`# simulator: ${meta.simulator}`);
-  // The importer records polarity only from this declaration, never from data signs.
-  if (meta.polarity) lines.push(`# polarity: ${meta.polarity.device}`);
-  lines.push(names.map((n) => n.toUpperCase()).join(','));
-  for (let i = 0; i < size; i++) lines.push(cols.map((c) => String(c[i])).join(','));
-  return lines.join('\n') + '\n';
-}
+/** `table` as the text of a CSV. */
+export const toMostabCsv = (table: DeviceTable): string => [...csvOf(table)].join('');
 
 /**
  * A copy of `table` with named quantity columns multiplied — how a second characterization of

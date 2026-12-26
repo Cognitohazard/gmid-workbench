@@ -33,6 +33,7 @@ export const LAYERS = [
       'src/device',
       'src/qa',
       'src/import',
+      'src/tablefile',
       'src/series',
       'src/demo',
     ],

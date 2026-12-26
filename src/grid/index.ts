@@ -2,7 +2,7 @@
 // Pure and deterministic. Zero DOM imports.
 
 import type { Axis, Grid, GridFacts } from '../types';
-import { blockOf, columnsOf, type Block } from './block';
+import { columnsOf, type Block } from './block';
 import { lengthOf, type Column } from './column';
 
 export * from './column';

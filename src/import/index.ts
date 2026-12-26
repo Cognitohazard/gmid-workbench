@@ -9,6 +9,8 @@
 // Pure, deterministic, zero DOM imports.
 
 import type {
+  AnyTable,
+  CsvMark,
   DeviceTable,
   ImportError,
   ImportHints,
@@ -21,8 +23,9 @@ import { REQUIRED_KEYS } from '../namespace';
 import { blockOf, gridIn } from '../grid';
 import { withGateCapacitance } from '../derive';
 import { formerHash } from '../formerhash';
+import { sumOf } from '../hash';
 import { factsOf } from '../lookup';
-import { canonicalizeTable, validate } from '../qa';
+import { canonicalizeTable, findingsIn, validate } from '../qa';
 import { andList } from '../units';
 import type { WithConditionResult } from '../condition';
 
@@ -73,6 +76,19 @@ export function importStart(input: string | Bytes, hints?: ImportHints): StartRe
   return errors.length ? { ok: false, errors, keys, isCut: false } : start;
 }
 
+/** How much of each end of a CSV its mark reads [bytes]. */
+const END = 2 ** 16;
+
+/** What tells a CSV from another version of itself. A new sweep has other header lines or other numbers at its
+ *  end, and often the same size. */
+export function csvMarkOf(file: Bytes): CsvMark {
+  const size = file.length;
+  const ends = new Uint8Array(2 * END);
+  ends.set(file.subarray(0, Math.min(END, size)));
+  ends.set(file.subarray(Math.max(0, size - END), size), END);
+  return { size, ends: sumOf(ends) };
+}
+
 /** What an import does besides the reading. */
 export interface ImportOptions {
   /** Gives a table another identity before its data is checked, because the checks read it. */
@@ -113,19 +129,20 @@ export function importMostab(
     tables.push(changed.table);
   }
 
+  const mark = typeof input === 'string' ? {} : { csv: csvMarkOf(input) };
+  const packed = tables.map((t) => inBlock({ ...t, ...mark }, onPacked));
   const warnings = [
     ...parsed.dataset.warnings,
-    ...tables.flatMap((t) => validateFile(t, hints?.filename)),
+    ...packed.flatMap((t) => validateFile(t, hints?.filename)),
   ];
-  // The checks read every value, so the columns are packed after them.
-  return { ok: true, dataset: { tables: tables.map((t) => inBlock(t, onPacked)), warnings } };
+  return { ok: true, dataset: { tables: packed, warnings } };
 }
 
-/** The same table with its columns in one block (blockOf), and with what a calculation has to know of all its
+/** The same table with its columns in one block (blockOf), and with everything that takes a read of all its
  *  values. `onPacked` hears which share of the columns is packed. */
 export function inBlock(t: DeviceTable, onPacked?: (share: number) => void): DeviceTable {
   const { axes, quantities } = t.grid;
-  const facts = { ...factsOf(t), formerHash: formerHash(t) };
+  const facts = { ...factsOf(t), formerHash: formerHash(t), findings: findingsIn(t) };
   const block = blockOf(axes, quantities.values(), (n) => onPacked?.(n / quantities.size));
   return { ...t, grid: gridIn(axes, quantities.keys(), { block, facts }) };
 }
@@ -136,7 +153,7 @@ export function inBlock(t: DeviceTable, onPacked?: (share: number) => void): Dev
  * condition was changed after it was read (`withCondition`), the same findings its file would
  * have raised under that condition.
  */
-export function validateFile(table: DeviceTable, filename?: string): QAWarning[] {
+export function validateFile(table: AnyTable, filename?: string): QAWarning[] {
   return validate(table).map((w) =>
     w.rule === 'condition-left-out' && filename
       ? { ...w, message: `${filename}: ${w.message}` }

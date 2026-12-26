@@ -7,13 +7,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-const BUILD = fileURLToPath(new URL('../scripts/build-draw.mjs', import.meta.url));
+const BUILD = fileURLToPath(new URL('../scripts/build-commands.mjs', import.meta.url));
 
 describe('the command that draws a netlist', () => {
   let dir: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'gmid-draw-'));
-    const { status, stderr } = spawnSync(process.execPath, [BUILD, join(dir, 'draw.mjs')], {
+    const { status, stderr } = spawnSync(process.execPath, [BUILD, dir], {
       encoding: 'utf8',
     });
     expect([status, stderr]).toEqual([0, '']);

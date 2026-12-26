@@ -48,6 +48,18 @@ export interface GridFacts {
   /** What the app gave as the hash of the imported table before it had `valuesHash` (formerHash). A design that
    *  was saved then names its table by it. */
   readonly formerHash?: string;
+  /** What the data checks found in the values (findingsIn). */
+  readonly findings?: ValueFindings;
+}
+
+/** What the data checks found in the values of a table. */
+export interface ValueFindings {
+  /** The number of the rules that found them (hasCurrentFindings). */
+  readonly version: number;
+  /** The temperature that the file declared, or the designer [°C]. Two checks read it. Absent where they
+   *  took the default. */
+  readonly temp?: number;
+  readonly list: readonly QAWarning[];
 }
 
 /** Polarity record kept after canonicalizing PMOS sign conventions. */
@@ -177,6 +189,9 @@ export interface TableStart {
   readonly id: TableId;
   readonly meta: TableMeta;
   readonly grid: GridColumns;
+  /** Its comment lines and then its header row, as they are written. Absent for a table that comes from no
+   *  file. */
+  readonly lines?: readonly string[];
 }
 
 /** What a table says of itself, whether or not its values are in memory. */
@@ -187,6 +202,18 @@ interface TableIdentity {
   /** The pass-through columns the grid stores, carried through verbatim: `passthroughKeys(grid)`,
    *  the namespace's one reading of which columns those are. Absent when there are none. */
   readonly passthrough?: ReadonlySet<string>;
+  /** What stood above the numbers in its file (TableStart). */
+  readonly lines?: readonly string[];
+  /** Which CSV file it was read from (csvMarkOf). */
+  readonly csv?: CsvMark;
+}
+
+/** What tells one CSV file from another without reading it whole. */
+export interface CsvMark {
+  /** Its size [bytes]. */
+  readonly size: number;
+  /** A checksum of its first and its last bytes. */
+  readonly ends: number;
 }
 
 /** One characterized device table: a grid plus identity and metadata. */

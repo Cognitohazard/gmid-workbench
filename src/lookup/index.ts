@@ -14,17 +14,7 @@ import {
   LookupRangeError,
 } from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
-import {
-  orient,
-  orientFrom,
-  interp1,
-  lengthOf,
-  offHull,
-  strides,
-  valueAt,
-  type Fold,
-  type Oriented,
-} from '../grid';
+import { orient, orientFrom, interp1, offHull, type Fold, type Oriented } from '../grid';
 import {
   columnOf,
   dropBesideGaps,
@@ -38,7 +28,6 @@ import { formatQuantity, andList } from '../units';
 import {
   DERIVED_FORMS,
   cannotBindText,
-  derive,
   derivedForm,
   metaScalars,
   evalColumn,
@@ -47,6 +36,7 @@ import {
 import { heldByLength, strongFirst, type Inversion } from './facts';
 
 export {
+  NO_FACTS,
   endsInWeakInversion,
   factsOf,
   hasCurrentFacts,

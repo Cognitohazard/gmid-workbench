@@ -228,6 +228,14 @@ export function unreadHeader(meta: TableMeta, field: ReadField): [string, string
   return undefined;
 }
 
+/** The key and the value of a `# key: value` line, or nothing where a comment holds none. */
+export function headerIn(line: string): [key: string, value: string] | undefined {
+  const body = line.replace(/^#+/, '').trim();
+  const at = body.indexOf(':');
+  const value = body.slice(at + 1).trim();
+  return at < 0 || value === '' ? undefined : [body.slice(0, at).trim(), value];
+}
+
 /**
  * Parse a `# key: value` metadata comment line into the accumulator. A recognized header whose
  * value cannot be read — a number written with a unit or an engineering suffix (`# temp: 27C`,
@@ -236,13 +244,10 @@ export function unreadHeader(meta: TableMeta, field: ReadField): [string, string
  * exactly like a header the file never had.
  */
 function applyMetaLine(line: string, meta: ParsedMeta): void {
-  const body = line.replace(/^#+/, '').trim();
-  const idx = body.indexOf(':');
-  if (idx < 0) return;
-  const rawKey = body.slice(0, idx).trim();
+  const header = headerIn(line);
+  if (!header) return;
+  const [rawKey, value] = header;
   const key = rawKey.toLowerCase();
-  const value = body.slice(idx + 1).trim();
-  if (value === '') return;
   const unread = (): void => {
     (meta.extra ??= {})[rawKey] = value;
   };
@@ -436,16 +441,29 @@ function gridDefect(g: GridRows): ImportError {
   );
 }
 
-/** The header row of a file. */
-interface HeaderRow {
-  readonly ok: true;
+/** The columns that a header row names. */
+export interface HeaderColumns {
   readonly delimiter: string;
   /** Each cell as it is written. */
   readonly cells: readonly string[];
-  /** The key of the column that each cell names. */
-  readonly keys: readonly string[];
-  /** The same with the sign that its values take. */
+  /** The key of the column that each cell names, and whether the file holds its values with the opposite sign. */
   readonly columns: readonly { readonly key: string; readonly negate: boolean }[];
+}
+
+/** The columns that `line` names as the header row of a file. */
+export function headerColumns(line: string): HeaderColumns {
+  const delimiter = detectDelimiter(line);
+  const cells = line.split(delimiter);
+  return { delimiter, cells, columns: cells.map(canonicalizeHeader) };
+}
+
+/** The header row of a file. */
+interface HeaderRow extends HeaderColumns {
+  readonly ok: true;
+  /** The row as it is written. */
+  readonly line: string;
+  /** The key of each column. */
+  readonly keys: readonly string[];
   /** The axes among them, in the order of AXIS_KEYS. */
   readonly axes: readonly AxisKey[];
 }
@@ -458,9 +476,7 @@ function readHeaderRow(lines: Iterator<DataLine>): HeaderRow | (Refused & Pick<H
     return { ...fail(err('empty', none)), keys: [] };
   }
   const line = ownText(first.value.text);
-  const delimiter = detectDelimiter(line);
-  const cells = line.split(delimiter);
-  const columns = cells.map(canonicalizeHeader);
+  const { delimiter, cells, columns } = headerColumns(line);
   // Two columns with one key: nothing says which one counts.
   const keys = columns.map((c) => c.key);
   const second = keys.findIndex((key, i) => keys.indexOf(key) < i);
@@ -474,9 +490,27 @@ function readHeaderRow(lines: Iterator<DataLine>): HeaderRow | (Refused & Pick<H
     return { ...fail(err('duplicate-column', twice)), keys };
   }
   const axes = AXIS_KEYS.filter((k) => keys.includes(k));
-  if (axes.length) return { ok: true, delimiter, cells, keys, columns, axes };
+  if (axes.length) return { ok: true, line, delimiter, cells, keys, columns, axes };
   const none = 'The file has none of the columns l, vgs, vds and vsb.';
   return { ...fail(err('no-axes', none)), keys };
+}
+
+/** What stands above the numbers of a file, and the rows of numbers. */
+function openFile(input: string | Bytes): {
+  readonly meta: ParsedMeta;
+  /** Each comment line that is read so far. One can stand among the rows too. */
+  readonly comments: readonly string[];
+  readonly header: ReturnType<typeof readHeaderRow>;
+  readonly rows: Generator<DataLine>;
+} {
+  const meta: ParsedMeta = {};
+  const comments: string[] = [];
+  const rows = dataLines(input, (text) => {
+    const line = ownText(text);
+    comments.push(line);
+    applyMetaLine(line, meta);
+  });
+  return { meta, comments, header: readHeaderRow(rows), rows };
 }
 
 const noData = (): Refused =>
@@ -674,10 +708,8 @@ export type StartResult =
  * `parseMostabCsv`, so the table of the whole file can be another one.
  */
 export function parseMostabStart(input: string | Bytes, hints?: ImportHints): StartResult {
-  const meta: ParsedMeta = {};
-  const lines = dataLines(input, (text) => applyMetaLine(ownText(text), meta));
-  const header = readHeaderRow(lines);
-  const isCut = lines.next().done === true;
+  const { meta, comments, header, rows } = openFile(input);
+  const isCut = rows.next().done === true;
   const { keys } = header;
   if (!header.ok) return { ...header, isCut };
   if (isCut) return { ...noData(), keys, isCut };
@@ -688,7 +720,8 @@ export function parseMostabStart(input: string | Bytes, hints?: ImportHints): St
     axes: axes.map((name) => ({ name })),
     quantities: new Set(keys.filter((k) => !axes.includes(k))),
   };
-  return { ok: true, table: { id: identity.id, meta: identity.meta, grid } };
+  const lines = [...comments, header.line];
+  return { ok: true, table: { id: identity.id, meta: identity.meta, grid, lines } };
 }
 
 /**
@@ -703,9 +736,7 @@ export function parseMostabStart(input: string | Bytes, hints?: ImportHints): St
  *   non-axis quantity is assembled row-major into a Float64Array.
  */
 export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): ImportResult {
-  const meta: ParsedMeta = {};
-  const lines = dataLines(input, (text) => applyMetaLine(ownText(text), meta));
-  const header = readHeaderRow(lines);
+  const { meta, comments, header, rows: lines } = openFile(input);
   if (!header.ok) return { ok: false, errors: header.errors };
   const { delimiter, cells: rawHeaders, columns: headers, axes: presentAxisKeys } = header;
 
@@ -802,6 +833,7 @@ export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): Impo
     grid,
     meta: identity.meta,
     ...(passthrough.length > 0 ? { passthrough: new Set(passthrough) } : {}),
+    lines: [...comments, header.line],
   };
 
   const dataset: Dataset = { tables: [table], warnings: [] };

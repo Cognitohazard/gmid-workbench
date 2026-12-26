@@ -22,7 +22,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p drawing && tsc -p cli",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build": "node scripts/build-core.mjs && node scripts/build-draw.mjs",
+    "build": "node scripts/build-core.mjs && node scripts/build-commands.mjs",
     "lint": "eslint src cli drawing/src web/src web/e2e",
     "structure": "node scripts/structure.mjs",
     "format": "prettier --write .",

@@ -114,7 +114,18 @@ export function valuesHash(grid: Grid): string {
 /** The number of the rules that give the facts. A build whose rules give another fact for some table raises it
  *  (facts.test.ts), so that no calculation reads a fact of an earlier build. */
 const VERSION = 1;
-export const hasCurrentFacts = ({ facts }: TableHeader): boolean => facts.version === VERSION;
+export const hasCurrentFacts = ({ facts }: { facts: Pick<GridFacts, 'version'> }): boolean =>
+  facts.version === VERSION;
+
+/** Stands for the facts of a table until they are found again (hasCurrentFacts). */
+export const NO_FACTS: Omit<GridFacts, 'valuesHash'> = {
+  version: 0,
+  storedReads: [],
+  gdsFits: [],
+  endsWeak: [],
+  held: { gm_id: [], vstar: [] },
+  strongFirst: false,
+};
 
 /** The facts of a table, from all its values. */
 export function factsOf(table: DeviceTable): GridFacts {

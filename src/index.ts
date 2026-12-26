@@ -19,6 +19,7 @@ export type { DiodeFold, Shift, ShiftBy, SlopeEnd } from './read';
 export { axisRead, curveAt, type AxisRead } from './read/axis';
 export * from './parse';
 export * from './import';
+export * from './tablefile';
 export * from './qa';
 export * from './expr';
 export * from './expr/typing';
