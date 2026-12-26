@@ -212,12 +212,12 @@ export interface Standing {
   /** The voltages of known sizes for which not every value could be tried. */
   readonly untried?: readonly string[];
   readonly settings: Settings;
-  /** What the error of the tables says of a voltage between two nodes that is `volts`, below zero, in every
-   *  design that the sheet allows. Undefined where another design can have another voltage (marginBetween). */
+  /** What the error of the tables says of the voltage by which each of the nodes `high` is below each of the
+   *  nodes `low`, in every design that the sheet allows. Undefined where that is not shown (marginBetween). */
   readonly marginBetween?: (
     pass: Pass,
-    nodes: SourceNodes,
-    volts: number,
+    high: readonly string[],
+    low: readonly string[],
   ) => ProofMargin | undefined;
 }
 
@@ -802,17 +802,17 @@ export class Report {
       check,
       differenceText(high, low),
       isKnown ? upper - lower : undefined,
-      (volts) => ({
+      () => ({
         ...(current !== undefined && current < 0 ? { current } : {}),
         ...(range ? { range } : {}),
-        ...this.missOf(path, nodes, volts),
+        ...this.missOf(path, nodes),
       }),
     );
   }
 
   /** Why a current source between `nodes` has `volts` across it, less than 0 V, and whether no design exists
    *  because of it. */
-  private missOf(path: string, nodes: SourceNodes, volts: number): SourceMiss {
+  private missOf(path: string, nodes: SourceNodes): SourceMiss {
     const [high, low] = nodes;
     const { top } = this.pass.of.circuit;
     const [upper, lower] = [this.voltageFrom(path, high), this.voltageFrom(path, low)];
@@ -820,7 +820,7 @@ export class Report {
     const found = { nodes: [upper.from, lower.from], ...(takes.length ? { takes } : {}) };
     // At another condition the sizes are fixed, so nothing there says that no design exists.
     const isDesign = !isLine(top.at) && !top.at.sized;
-    const margin = isDesign && this.on.marginBetween?.(this.pass, nodes, volts);
+    const margin = isDesign && this.on.marginBetween?.(this.pass, [high], [low]);
     if (!margin) return found;
     const { open, source } = margin;
     if (!open) return { ...found, proved: source ? { source } : {} };
@@ -1530,7 +1530,7 @@ export class Report {
     if (!ends?.every((w) => this.isTyped(w)) || high === undefined || low === undefined) return [];
     const volts = high - low;
     if (volts >= -VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
-    const margin = this.on.marginBetween?.(this.pass, ends, volts);
+    const margin = this.on.marginBetween?.(this.pass, [ends[0]], [ends[1]]);
     if (!margin || margin.open) return [];
     const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
     const typed = ends.flatMap((w, i) =>
@@ -1558,9 +1558,8 @@ export class Report {
     );
     for (const { wire, volts, side, limit, least, most } of nodesBeyond(flat, currentOf, known)) {
       const isHigh = side === 'above';
-      const miss = isHigh ? limit.volts - volts : volts - limit.volts;
-      const ends = isHigh ? ([limit.wire, wire] as const) : ([wire, limit.wire] as const);
-      const margin = this.on.marginBetween?.(this.pass, ends, miss);
+      const [high, low] = isHigh ? [limit.by, [wire]] : [[wire], limit.by];
+      const margin = this.on.marginBetween?.(this.pass, high, low);
       if (!margin) continue;
       const { open, source } = margin;
       if (open && (open.error === undefined || open.gap)) continue;
