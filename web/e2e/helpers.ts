@@ -90,11 +90,12 @@ export async function loadDemoNoVsb(page: Page) {
 }
 
 /** Confirm the import screen a selection of tables opens, with the values it was opened with,
- *  and wait for it to close: the tables join the bench only then. */
+ *  and wait until its files are read: each table joins the bench only then. */
 export async function confirmImport(page: Page) {
   const screen = page.locator('[data-import-screen="new"]');
   await screen.locator('[data-import-confirm]').click();
   await expect(screen).toHaveCount(0);
+  await expect(page.locator('.load')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
 }
 
 // Load a sheet into a SheetPanel from its grouped picker by title. Match the title as a

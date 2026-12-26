@@ -7,6 +7,7 @@ import type {
   DerivedFallback,
   DeviceTable,
   Grid,
+  GridColumns,
   GridHeader,
   Scope,
   StoredRead,
@@ -77,7 +78,7 @@ const gridSize = (grid: Grid): number => grid.shape.reduce((a, b) => a * b, 1);
 /** What a grid holds for the derived layer: what a read of it gives (quantitiesOf), then the scalars
  *  passed in. */
 export const tableHolds =
-  (grid: GridHeader, scalars: Readonly<Record<string, number>>) =>
+  (grid: GridColumns, scalars: Readonly<Record<string, number>>) =>
   (name: string): boolean =>
     givesQuantity(grid, name) || Object.prototype.hasOwnProperty.call(scalars, name);
 
@@ -179,7 +180,7 @@ export interface FallbackNote {
  * is judged as if the table had none (see tableScope).
  */
 export function derivedFallbacks(
-  grid: GridHeader,
+  grid: GridColumns,
   scalars: Record<string, number> = {},
 ): FallbackNote[] {
   const has = tableHolds(grid, scalars);

@@ -83,15 +83,17 @@ export function makeGrid(axes: Axis[], quantities: ReadonlyMap<string, Column>):
   return Object.freeze({ axes: frozenAxes, shape, quantities: new Map(own) });
 }
 
-/** `grid` with each column in the smallest form that gives back every number of it (storedColumn). */
-export const packGrid = (grid: Grid): Grid =>
+/** `grid` with each column in the smallest form that gives back every number of it (storedColumn).
+ *  `onColumn` hears the number of columns that are packed. */
+export const packGrid = (grid: Grid, onColumn?: (packed: number) => void): Grid =>
   makeGrid(
     [...grid.axes],
     new Map(
-      [...grid.quantities].map(([key, col]) => [
-        key,
-        storedColumn(numbersOf(col), grid.axes[grid.axes.length - 1].values),
-      ]),
+      [...grid.quantities].map(([key, col], i) => {
+        const stored = storedColumn(numbersOf(col), grid.axes[grid.axes.length - 1].values);
+        onColumn?.(i + 1);
+        return [key, stored];
+      }),
     ),
   );
 

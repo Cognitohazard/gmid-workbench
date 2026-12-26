@@ -8,13 +8,21 @@
 // and raises no sign warnings; an UNDECLARED signed dump stays signed and QA warns.
 // Pure, deterministic, zero DOM imports.
 
-import type { DeviceTable, ImportError, ImportHints, ImportResult, QAWarning } from '../types';
-import { mostabHeaderKeys, parseMostabCsv, type Bytes } from '../parse';
+import type {
+  DeviceTable,
+  ImportError,
+  ImportHints,
+  ImportResult,
+  TableStart,
+  QAWarning,
+} from '../types';
+import { parseMostabCsv, parseMostabStart, type Bytes, type StartResult } from '../parse';
 import { REQUIRED_KEYS } from '../namespace';
 import { packGrid } from '../grid';
 import { withGateCapacitance } from '../derive';
 import { canonicalizeTable, validate } from '../qa';
 import { andList } from '../units';
+import type { WithConditionResult } from '../condition';
 
 /** The error of a file whose header lacks a required column; empty when none is missing. */
 function missingRequired(keys: readonly string[]): ImportError[] {
@@ -37,6 +45,40 @@ const WITHOUT_VGS: ReadonlySet<string> = new Set([
   'duplicate-grid-point',
 ]);
 
+/** Every independent error of a file: the required columns that it lacks, then those `found` in it. */
+function allErrors(keys: readonly string[], found: readonly ImportError[]): ImportError[] {
+  const hasVgs = keys.includes('vgs') || !keys.length;
+  return [
+    ...(keys.length ? missingRequired(keys) : []),
+    ...found.filter((e) => hasVgs || !WITHOUT_VGS.has(e.kind)),
+  ];
+}
+
+const columnKeys = ({ grid }: TableStart): string[] => [
+  ...grid.axes.map((a) => a.name),
+  ...grid.quantities.keys(),
+];
+
+/**
+ * The table of a file as the start of the file describes it, for a screen that asks about the table before
+ * the whole file is read. `importMostab` refuses each file that this refuses.
+ */
+export function importStart(input: string | Bytes, hints?: ImportHints): StartResult {
+  const start = parseMostabStart(input, hints);
+  if (!start.ok) return { ...start, errors: allErrors(start.keys, start.errors) };
+  const keys = columnKeys(start.table);
+  const errors = allErrors(keys, []);
+  return errors.length ? { ok: false, errors, keys, isCut: false } : start;
+}
+
+/** What an import does besides the reading. */
+export interface ImportOptions {
+  /** Gives a table another identity before its data is checked, because the checks read it. */
+  readonly change?: (table: DeviceTable) => WithConditionResult<DeviceTable>;
+  /** Hears which share of the columns is packed. This is the longer part of the work on a large file. */
+  readonly onPacked?: (share: number) => void;
+}
+
 /**
  * Import mostab CSV text/bytes into a Dataset: parse, canonicalize every table,
  * reject any table missing a required column, and attach the QA warnings. A file is refused with
@@ -44,32 +86,40 @@ const WITHOUT_VGS: ReadonlySet<string> = new Set([
  * Optional axes (l, vds, vsb) are NOT required here — a consumer that needs a particular
  * axis (e.g. a family chart over l) handles its absence itself.
  */
-export function importMostab(input: string | Bytes, hints?: ImportHints): ImportResult {
+export function importMostab(
+  input: string | Bytes,
+  hints?: ImportHints,
+  { change = (table) => ({ ok: true, table }), onPacked }: ImportOptions = {},
+): ImportResult {
   const parsed = parseMostabCsv(input, hints);
-  const keys = mostabHeaderKeys(input);
-  const missing = keys.length ? missingRequired(keys) : [];
-  if (!parsed.ok || missing.length) {
-    const others = parsed.ok ? [] : parsed.errors;
-    return {
-      ok: false,
-      errors: [
-        ...missing,
-        ...others.filter((e) => keys.includes('vgs') || !keys.length || !WITHOUT_VGS.has(e.kind)),
-      ],
-    };
+  if (!parsed.ok) {
+    const start = parseMostabStart(input, hints);
+    const keys = start.ok ? columnKeys(start.table) : start.keys;
+    return { ok: false, errors: allErrors(keys, parsed.errors) };
   }
-  // canonicalizeTable folds the value columns to magnitudes only when the source
-  // declared a signed polarity (meta.polarity.signedInput, set by the parser from
-  // `# polarity: p`); otherwise it is a no-op and the QA pass below FLAGS a signed
-  // PMOS dump rather than silently folding an undeclared one.
-  const tables = parsed.dataset.tables.map((t) => withGateCapacitance(canonicalizeTable(t)));
+  const tables: DeviceTable[] = [];
+  for (const t of parsed.dataset.tables) {
+    const missing = allErrors(columnKeys(t), []);
+    if (missing.length) return { ok: false, errors: missing };
+    // canonicalizeTable folds the value columns to magnitudes only when the source
+    // declared a signed polarity (meta.polarity.signedInput, set by the parser from
+    // `# polarity: p`); otherwise it is a no-op and the QA pass below FLAGS a signed
+    // PMOS dump rather than silently folding an undeclared one.
+    const changed = change(withGateCapacitance(canonicalizeTable(t)));
+    if (!changed.ok)
+      return { ok: false, errors: [{ kind: 'bad-identity', message: changed.error }] };
+    tables.push(changed.table);
+  }
 
   const warnings = [
     ...parsed.dataset.warnings,
     ...tables.flatMap((t) => validateFile(t, hints?.filename)),
   ];
   // The checks read every value, so the columns are packed after them.
-  const packed = tables.map((t) => ({ ...t, grid: packGrid(t.grid) }));
+  const packed = tables.map((t) => ({
+    ...t,
+    grid: packGrid(t.grid, (n) => onPacked?.(n / t.grid.quantities.size)),
+  }));
   return { ok: true, dataset: { tables: packed, warnings } };
 }
 

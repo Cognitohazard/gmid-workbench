@@ -5,7 +5,7 @@
 
 import { SLOPES_OF_GM } from '../namespace';
 import { strides, valueAt } from '../grid';
-import type { Grid, GridHeader } from '../types';
+import type { Grid, GridColumns, GridHeader } from '../types';
 
 /** How far the point on each side is meant to be [V]. A table holds about six digits, so points much
  *  closer than this show its rounding in the second slope. Points much further off miss the curve. */
@@ -42,15 +42,16 @@ const sidesOf = (vgs: Float64Array): readonly (Sides | undefined)[] =>
     return below === undefined || above === undefined ? undefined : { below, above };
   });
 
-/** The slopes of gm that a read of a stored grid gives beside its columns. */
-export function slopesGiven({ axes, quantities }: GridHeader): string[] {
-  const swept = axes.some((a) => a.name === 'vgs' && a.values.length > 2);
+/** The slopes of gm that a read of a stored grid gives beside its columns. An axis whose values are not
+ *  read yet counts as swept. */
+export function slopesGiven({ axes, quantities }: GridColumns): string[] {
+  const swept = axes.some((a) => a.name === 'vgs' && (a.values?.length ?? Infinity) > 2);
   if (!swept || !quantities.has('gm') || !quantities.has('id')) return [];
   return [...SLOPES_OF_GM.keys()].filter((key) => !quantities.has(key));
 }
 
 /** Whether the read calculates `key` on a stored grid, as a slope of gm. */
-export const isSlopeOf = (grid: GridHeader, key: string): boolean =>
+export const isSlopeOf = (grid: GridColumns, key: string): boolean =>
   SLOPES_OF_GM.has(key) && slopesGiven(grid).includes(key);
 
 /** The widest step of vgs [V] of a stored grid whose slopes of gm the read calculates, where it is too

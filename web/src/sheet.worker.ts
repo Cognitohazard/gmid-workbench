@@ -5,7 +5,7 @@
 
 import { jobRunner, type ToWorker, type WorkerReady } from './sheetjobs';
 
-const run = jobRunner((m) => self.postMessage(m));
+const run = jobRunner((m, handedOver = []) => self.postMessage(m, { transfer: handedOver }));
 self.onmessage = (e: MessageEvent<ToWorker>): void => run(e.data);
 
 self.postMessage({ ready: true } satisfies WorkerReady);

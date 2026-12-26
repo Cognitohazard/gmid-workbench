@@ -480,7 +480,7 @@ test('import screen: a stored table given another device takes its nominal desig
   expect(errors).toEqual([]);
 });
 
-test('import screen: rows are grouped by process, with their polarity and every QA finding', async ({
+test('import screen: rows are grouped by process, with their polarity, and a loaded table with every QA finding', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -519,19 +519,11 @@ test('import screen: rows are grouped by process, with their polarity and every 
     'The file has no id or gm column. A table needs the columns vgs, id and gm.',
   );
 
-  // Every QA finding is counted on its row and listed in place, none dropped.
-  const qa = row(page, 'raw.csv').locator('[data-qa-toggle]');
-  const count = Number((await qa.innerText()).match(/(\d+) warnings?/)![1]);
-  expect(count).toBeGreaterThan(0);
-  await qa.click();
-  await expect(qa).toHaveAttribute('aria-expanded', 'true');
-  const list = screen.locator('[data-qa-list="raw.csv"] li');
-  await expect(list).toHaveCount(count);
-  await expect(screen.locator('[data-qa-list="raw.csv"]')).toContainText('no-temp');
+  // The values of a new file are not read yet, so no row says that they are clean.
+  await expect(screen.locator('[data-qa]')).toHaveCount(0);
+  await expect(screen.locator('th', { hasText: 'QA' })).toHaveCount(0);
   await expect(screen.locator('[data-import-retention]')).toContainText('Stored in this browser');
   await screen.screenshot({ path: `${SCREENS}/import-screen-grouped.png` });
-  await qa.click();
-  await expect(screen.locator('[data-qa-list="raw.csv"]')).toHaveCount(0);
 
   // The row's error state: a blank device is refused on its row and nothing is applied.
   await row(page, 'a-tt.csv').locator('input[data-cell="device"]').fill(' ');
@@ -545,5 +537,20 @@ test('import screen: rows are grouped by process, with their polarity and every 
   await expect(screen).toBeVisible();
   await page.locator('[data-import-cancel]').click();
   await expect(page.getByText(/broken\.csv/)).toBeVisible();
+
+  // Every QA finding on a loaded table is counted on its row and listed in place, none dropped.
+  await choose(page, [{ name: 'raw.csv', text: demoWith({ drop: ['temp'] }) }]);
+  await confirmImport(page);
+  await openConditions(page);
+  const loaded = page.locator('[data-import-screen="stored"]');
+  const qa = loaded.locator('[data-qa-toggle]');
+  const count = Number((await qa.innerText()).match(/(\d+) warnings?/)![1]);
+  expect(count).toBeGreaterThan(0);
+  await qa.click();
+  await expect(qa).toHaveAttribute('aria-expanded', 'true');
+  await expect(loaded.locator('[data-qa-list] li')).toHaveCount(count);
+  await expect(loaded.locator('[data-qa-list]')).toContainText('no-temp');
+  await qa.click();
+  await expect(loaded.locator('[data-qa-list]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
