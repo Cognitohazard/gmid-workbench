@@ -199,6 +199,37 @@ describe('the rank count', () => {
     expect(left({ x: 1 })).not.toBe(left({ z: 1 }));
   });
 
+  it.each([3, 6, 9])('counts the currents of resistors that differ by %d decades', (decades) => {
+    // The currents into all nodes add up to zero, so one balance follows from the others. With a node on ground,
+    // none does.
+    let seed = decades;
+    const next = (): number => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+    for (let k = 0; k < 300; k++) {
+      const nodes = 3 + (k % 18);
+      const any = (): number => Math.floor(next() * nodes);
+      const ends = Array.from({ length: 2 * nodes }, (_, i) =>
+        i && i < nodes ? [i, Math.floor(next() * i)] : [any(), any()],
+      );
+      const rows = Array.from({ length: nodes }, (): Poly => new Map());
+      for (const [a, b] of ends) {
+        if (a === b) continue;
+        const between = poly({ [a]: 1, [b]: -1 });
+        const siemens = 10 ** (-decades * next());
+        rows[a] = add(rows[a], between, siemens);
+        rows[b] = add(rows[b], between, -siemens);
+      }
+      const order = rows.map((row) => [next(), row] as const).sort(([a], [b]) => a - b);
+      const all = order.map(([, row]) => row);
+      expect(rankOf(all).rank).toBe(nodes - 1);
+      expect(rankOf([...all, poly({ 0: 1 })]).rank).toBe(nodes);
+      // Without the last one, no balance follows from the others. A sum of two of them follows from these two.
+      const rest = all.slice(0, -1);
+      const of = [nodes - 3, nodes - 2];
+      const sum = add(rest[of[0]], rest[of[1]]);
+      expect(rankOf([...rest, sum]).sums).toEqual([{ row: nodes - 1, of }]);
+    }
+  });
+
   it('compares a coefficient with those of its own atom, because each has a unit of its own', () => {
     // A slew rate as a current over 1 pF, the current, and a statement that repeats the first one.
     const slew = poly({ SR: 1, I: -1e12 });
