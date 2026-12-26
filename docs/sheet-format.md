@@ -1804,8 +1804,9 @@ current law gives the last one. The engine uses it for the drain current of each
 current of each resistor, and it reads the netlist for this. It uses the law at each node that no source
 holds. An imposed voltage holds its node, because the ideal source there takes any current. At a port
 where the devices of the sheet can't both bring and take current, a circuit outside the sheet does, so
-the law gives nothing there. A voltage source carries what its two nodes need, so these two nodes balance
-together.
+the law gives nothing there. It gives nothing either at a port that a
+[feedback loop](#feedback-outside-the-sheet-feedback) drives, because the loop takes any current.
+A voltage source carries what its two nodes need, so these two nodes balance together.
 
 Widths that the sheet ties together say how a current divides. For example, the load `ld` of the 5T OTA
 has the width `ldr__W`. The currents of `ld` and `ldr` then have the ratio of their current densities,
@@ -2000,7 +2001,8 @@ node to the port that loop drives:
 ```
 
 The 5T OTA's output is held at `V_out_dc` by feedback through `vinn`: when `out` is too high, `vinn`
-rises and pulls `out` back. The sizing does not read it. The netlist export writes that loop (see
+rises and pulls `out` back. The loop gives the port its voltage, and it also supplies the current of a
+resistor that is connected there. The netlist export writes that loop (see
 [Simulating the wiring](#simulating-the-wiring)), and drives the remaining port at AC. Each key is
 a node listed in `levels`; each value is one of the sheet's `ports`, other than the node itself.
 Two entries can name one port only where one requirement reads both nodes. An entry that breaks this is
@@ -2657,7 +2659,8 @@ each neighbour is placed only by what holds it there:
 1. a voltage the wiring states through parameters the sheet does not solve — `gnd` at 0, an imposed
    node at its voltage, a node one relation from those whose relation reads only such parameters (at the
    design point, the drain of the pair under a cascode whose source node `V_a` is a plain input) —
-   at its value at the point asked about, a range end's settings included;
+   at its value at the point asked about, a range end's settings included. An expression such as `V_ref + dV`
+   counts with its value at that point, unless it depends on a value that is searched for;
 2. an ideal bias: a gate kept at a hold's value in a corner check (`"vbn": "V_a + casc_n__vgs"`): the value
    the run holds it at;
 3. a node whose voltage is another solved parameter: the outer end of where that parameter can

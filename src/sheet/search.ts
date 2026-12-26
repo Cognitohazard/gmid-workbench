@@ -84,6 +84,7 @@ import {
 import { causeMessage, stepsOf } from './describe';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
+import { paramsOfTree } from './validate';
 import { problemAt, unitOfRelation } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
@@ -112,7 +113,14 @@ import {
 import { slopesAt, stepped } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
-import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
+import {
+  endMissed,
+  rangesOfTree,
+  readWiringRanges,
+  searchRangeOf,
+  wiringOf,
+  type FoundRange,
+} from './ranges';
 import { onlyPoint, sizedParts, sizedVoltages, type SizedParts } from './sizedvoltages';
 import type { PointVoltage } from './operatingpoints';
 
@@ -158,15 +166,14 @@ export interface Run {
   /** What the check before the calculation withholds. The simplified circuit has the statements of the
    *  full one, so both read the one of the full circuit. */
   readonly gates: StructureGates;
-  /** The range read for each solved param, by path (rangesOfTree). */
-  readonly ranges: ReadonlyMap<string, FoundRange>;
   /** Where the top sheet's own solved params start, by name, in place of the middle of each range:
    *  the simplified circuit's values, where it found every one (see simplifiedStart). Only what the
    *  other members of a group are held at while one is searched; each search still brackets its
    *  own range and takes no starting value. A block's params start at the middle. */
   readonly start?: Readonly<Record<string, number>>;
-  /** The run repeats a proof of another one on a shifted table (missOnShifted). */
-  readonly isShifted?: true;
+  /** The run whose proof this one repeats on a shifted table (missOnShifted). The gates of this one calculate
+   *  only what the proof reads. The gates of the other one are those of the whole circuit. */
+  readonly repeats?: Run;
 }
 
 /** The simplifications a document declares on itself, by name: the ones its findings must not ask
@@ -354,14 +361,13 @@ function startInWiring(
   { run, calc, unknowns: all }: Pick<SolveContext, 'run' | 'calc' | 'unknowns'>,
   { unknowns, calculated }: OpenSheet,
   start: Readonly<Record<string, number>>,
+  valueOf: (id: string) => number | undefined,
 ): Start {
-  const { doc } = run.asked;
   const own = [...unknowns, ...calculated];
   const names = own.map((u) => u.p.name);
   const solved = new Set(names);
   const searched = new Set(unknowns.map((u) => u.p.name));
   const wiring = wiringOf(run.circuit, names);
-  const values = new Map(doc.params.map((p) => [p.name, p.value]));
   const byName = new Map(own.map((u) => [u.p.name, u]));
   // Read again until nothing more is refused: a param sent to the middle of its range bounds its
   // neighbours there, not at its simplified value.
@@ -383,7 +389,7 @@ function startInWiring(
           return [u.p.name, u.range.author ?? u.range.range];
         }),
       ),
-      (atom) => (solved.has(atom) ? undefined : values.get(atom)),
+      (atom) => (solved.has(atom) ? undefined : (valueOf(`p:${atom}`) ?? valueOf(atom))),
       (n) => (byName.get(n) as Unknown).p.unit,
       true,
     );
@@ -466,7 +472,7 @@ function proofOf(
 ): ProofDirection | undefined {
   const proof = proofOnTable(ctx, u, how, read);
   // A range that the wiring does not give proves nothing, whatever is shown of it.
-  if (!proof?.shown || ctx.run.isShifted || read.data.range.from !== 'wiring') return proof;
+  if (!proof?.shown || ctx.run.repeats || read.data.range.from !== 'wiring') return proof;
   const { open, source } = marginOf(ctx, u, how.nest, proof, read.data.relation);
   if (!open) return { ...proof, ...(source ? { source } : {}) };
   const { currentSource } = proof;
@@ -585,7 +591,7 @@ function missOnShifted(
 ): number | 'unproved' | undefined {
   const circuit = onShiftedTable(run.circuit, shift);
   const gates = onlyBehind(circuit, run.gates, [`p:${id}`], regions);
-  const { ctx, steps } = openSolve({ ...run, circuit, gates, isShifted: true });
+  const { ctx, steps } = openSolve({ ...run, circuit, gates, repeats: run });
   const refused = ctx.failed.length;
   const at = steps.findIndex(({ names }) => names.includes(id));
   if (at > 0) runSteps(ctx, steps.slice(0, at));
@@ -641,7 +647,7 @@ function marginBetween(
     (shift) => {
       const moved = onShiftedTable(circuit, shift);
       const gates = onlyBehind(moved, run.gates, ids);
-      const { ctx: on, steps } = openSolve({ ...run, circuit: moved, gates, isShifted: true });
+      const { ctx: on, steps } = openSolve({ ...run, circuit: moved, gates, repeats: run });
       const again = searched.length ? runSteps(on, findFromSizes(on, steps)) : evaluate(on);
       if (searched.some((name) => !rootOf(on, name))) return 'unproved';
       const voltageOf = (w: string): number =>
@@ -777,7 +783,7 @@ function freeNodeOf(
   { p, range: { wires = [], wiring } }: Unknown,
   sourcesHold = !!ctx.run.circuit.tree.isFromFile,
 ): Extract<ProofReason, { kind: 'free-node' }> | undefined {
-  if (!wiring || ctx.run.isShifted) return undefined;
+  if (!wiring || ctx.run.repeats) return undefined;
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
   const flat = flatCircuit(levels.values());
@@ -1197,6 +1203,8 @@ interface OpenSheet extends Solving {
 /** The solve of a circuit as it goes: where each solved param of the tree stands, by its path (see
  *  Standing). Each trial calculates the circuit with these values. */
 interface SolveContext extends Standing {
+  /** The range read for each solved param, by path (rangesOfTree). */
+  readonly ranges: ReadonlyMap<string, FoundRange>;
   readonly run: Run;
   readonly sheets: ReadonlyMap<string, OpenSheet>;
   calc: Calculation;
@@ -2441,7 +2449,8 @@ function nestedSearch(
  * withholds fails with the sheet.
  */
 function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): void {
-  const { ranges, gates, options } = ctx.run;
+  const { ranges } = ctx;
+  const { gates, options } = ctx.run;
   const { unsearched } = ctx.sheets.get(path) as Solving;
   const imposed = (n: string): boolean => isImposed(options.imposed, `${path}${n}`);
   const notFound = (n: string): void =>
@@ -2602,14 +2611,36 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
   return relation && read(relation);
 }
 
-/**
- * The transistors that the values known before any search put beyond their tables: the circuit
- * calculated once with no value for each param of `open`. No value that a search finds changes a
- * typed length or a typed voltage, so these transistors have no operating point at any trial.
- */
-function beyondBefore(run: Run, open: Iterable<string>): Set<string> {
-  const { sized } = calculationOf(run, open).run({});
-  return new Set([...sized].flatMap(([at, { report }]) => (report.outside?.length ? [at] : [])));
+/** What a circuit gives before any search. */
+interface Before {
+  /** The value of a param or of a node, by its unknown. One that depends on a search has none. */
+  readonly valueOf: (id: string) => number | undefined;
+  /** The transistors that are beyond their tables already. No value that a search finds changes a typed
+   *  length or a typed voltage, so these transistors have no operating point at any trial. */
+  readonly beyond: () => Set<string>;
+}
+
+/** The circuit of `run` calculated once, when something first reads it, with no value for any param that is
+ *  searched for. `sides` are the relations of its order. A proof on a shifted table calculates only what the
+ *  proof reads, and a node beside it can be held by something else, so the whole circuit is calculated. */
+function calculatedBefore(run: Run, { sides }: Calculation['order']): Before {
+  const { circuit, options } = run;
+  const searched = paramsOfTree(circuit.top.at as LinedSheet).flatMap(({ p, id }) =>
+    solvedRelation(p) && !isImposed(options.imposed, id) && !sides.get(id)?.calculated ? [id] : [],
+  );
+  let known: Pass | undefined;
+  const pass = (): Pass =>
+    (known ??= calculationOf({ ...run, gates: (run.repeats ?? run).gates }, searched).run({}));
+  return {
+    valueOf: (id) => {
+      const { of, values } = pass();
+      return values[of.order.cell.get(id) ?? -1];
+    },
+    beyond: () =>
+      new Set(
+        [...pass().sized].flatMap(([at, { report }]) => (report.outside?.length ? [at] : [])),
+      ),
+  };
 }
 
 /** Every param of `among` that waits on something not found (waitsOn), added to those not found, and
@@ -2803,6 +2834,8 @@ export interface Solution {
   otherParts(): CrossedPart[];
   /** The same solution, where the search of `param` has these other values. */
   withOthers(param: string, others: readonly OtherValue[]): Solution;
+  /** The range read for each solved param, by path (rangesOfTree). */
+  readonly ranges: ReadonlyMap<string, FoundRange>;
   /** Where the searches of the top sheet started, where the simplified circuit gave them a start. */
   readonly start?: Start;
   /** Where the top sheet settled: the slope of each param's relation at its root (tolOf), and the
@@ -2849,13 +2882,16 @@ function openSolve(run: Run): OpenSolve {
   const { circuit, gates, options, settings } = run;
   const sheets = new Map<string, OpenSheet>();
   const unknowns = new Map<string, Unknown>();
+  const calc = calculationOf(run, []);
+  const before = calculatedBefore(run, calc.order);
   const ctx: SolveContext = {
     run,
+    ranges: rangesOfTree(circuit, options.imposed ?? {}, before.valueOf),
     settings,
     gates,
     sheets,
     unknowns,
-    calc: calculationOf(run, []),
+    calc,
     last: {},
     budget: { left: settings.solveEvaluations },
     at: {},
@@ -2897,7 +2933,7 @@ function openSolve(run: Run): OpenSolve {
           !isImposed(options.imposed, id)
         );
       })
-      .map((p) => unknownOf(doc, path, p, run.ranges));
+      .map((p) => unknownOf(doc, path, p, ctx.ranges));
     const sheet = sheets.get(path) as OpenSheet;
     sheet.calculated = open.filter((u) => sides.get(u.id)?.calculated);
     sheet.unknowns = open.filter((u) => !sides.get(u.id)?.calculated);
@@ -2907,7 +2943,7 @@ function openSolve(run: Run): OpenSolve {
   // or through a device or an equation) is not searched: no value of it gives that block a value.
   // It waits on the block, as every other reader does, and the block's own item says why. So does one
   // whose relation reads a transistor that is beyond its table already.
-  if (unknowns.size) ctx.beyond = beyondBefore(run, [...ctx.unfound.keys(), ...unknowns.keys()]);
+  if (unknowns.size) ctx.beyond = before.beyond();
   withholdReaders(ctx, unknowns.keys(), true);
   for (const [path, sheet] of sheets)
     sheet.unknowns = sheet.unknowns.filter((u) => {
@@ -2921,7 +2957,7 @@ function openSolve(run: Run): OpenSolve {
 
   // A param held at the simplified circuit's value while the others of its group are searched only
   // where the full circuit's wiring allows that value; anywhere else at the middle of its range.
-  const start = run.start ? startInWiring(ctx, top, run.start) : undefined;
+  const start = run.start ? startInWiring(ctx, top, run.start, before.valueOf) : undefined;
   for (const u of unknowns.values()) {
     const from = start?.held[u.id];
     ctx.at[u.id] = from ?? middleOf(u);
@@ -3120,6 +3156,7 @@ export function solveTree(run: Run): Solution {
       otherParts: () => otherParts(ctx, steps),
       withOthers: (param, others) =>
         solutionOf({ ...on, others: new Map(on.others).set(param, others) }),
+      ranges: ctx.ranges,
       ...(start ? { start } : {}),
       ...(report.at('').res.solve?.kind === 'settled'
         ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } }
