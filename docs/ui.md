@@ -2350,9 +2350,9 @@ After Import, the app reads the files in the background, and you can go on with 
 (`tableimport.svelte.ts`). It reads a few files at once, and two cores of the processor stay free for your
 work. The tables join the bench in the order of the files, each as soon as it is read. A line above the
 data-quality line says how far the reading is, as in `Reading 3 of 30 files · nch.csv · about 5 min left`
-(`ImportLine.svelte`). It names the first file whose table is not on the bench yet. The app knows the time
-after the first file. A thin bar shows the share of all bytes. On a phone, the line leaves out the name of
-the file. A reading of less than 0.4 s shows no line.
+(`ImportLine.svelte`). It names the first file whose table is not on the bench yet. The line shows the
+time left after the first file. A thin bar shows the share of all bytes. On a phone, the line leaves out the
+name of the file. A reading of less than 0.4 s shows no line.
 
 - Files that you choose during the reading join the end of the list. `Stop` ends the reading, and the tables
   that are read stay. The line then says, for example, `Stopped. 12 of 30 files are loaded.`
@@ -2380,7 +2380,8 @@ its own line, and all files that you chose alone share one. A button does what t
 on the count lists the names.
 
 - `18 tables are in the folder sky130-tables.` and `Open` stand there when the browser asks again if the app may
-  read the folder. Every sheet then reads `Undetermined at tt · tables not open`, and shows no calculated number.
+  read the folder. A sheet that needs one of these tables then reads `Undetermined at tt · tables not open`, and
+  shows no calculated number.
 - `The folder sky130-tables moved or has another name.` leads to `Choose folder`. The tables stay on the bench,
   because the app finds each one by its content and not by its name.
 - `1 file in sky130-tables now holds another table.` leads to `Use it`. The app never uses another table without

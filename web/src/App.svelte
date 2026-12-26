@@ -902,7 +902,7 @@
     storedCount
       ? `Settings · ${plural(storedCount, 'table', 'tables')} stored in this browser`
       : storedPlaces.length
-        ? `Settings · this browser knows where ${plural(storedPlaces.length, 'table is', 'tables are')}`
+        ? `Settings · ${plural(storedPlaces.length, 'table', 'tables')} in your own files`
         : 'Settings',
   );
 
