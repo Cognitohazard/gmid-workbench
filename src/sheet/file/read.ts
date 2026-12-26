@@ -42,6 +42,7 @@ import {
   childPath,
   isObject,
   joinProvide,
+  sameStructure,
   type DeviceNodes,
   type SheetAxis,
   type SheetCheck,
@@ -97,7 +98,8 @@ export interface FileRead {
   readonly file?: FileSheet;
   /** What the calculation reads, with the lines of each block whose sheet is in the file. A part that a
    *  finding names is left out. One that `notYet` names is there only where the count of the statements
-   *  reads it. So with one of the two, the lines are not yet the design of the file. */
+   *  reads it. So with one of the two, the lines are not yet the design of the file. The lines are not to be
+   *  changed. For another design, change the file and read it again. */
   readonly lines?: LinedSheet;
   readonly findings: readonly FileFinding[];
   readonly notYet: readonly NotYet[];
@@ -911,9 +913,33 @@ export function readSheet(raw: unknown): FileRead {
     return refused(`The sheet is not in format version ${FILE_VERSION}.`, ['formatVersion']);
   const checked = check(raw);
   const { findings } = checked;
-  const { lines, notYet, notInFile } = linesOfFile(checked);
+  const { lines: own, notYet, notInFile } = linesOfFile(checked);
   const file = raw as unknown as FileSheet;
-  return { file, lines: withLeftOut(lines, [...findings, ...notYet]), findings, notYet, notInFile };
+  const lines = withLeftOut(own, [...findings, ...notYet]);
+  shareStructure(lines);
+  return { file, lines, findings, notYet, notInFile };
+}
+
+/** The sheets that were read, by their text without the typed values. A sheet that nothing else uses leaves the
+ *  memory, and its text with it. */
+const READ = new Map<string, WeakRef<LinedSheet>>();
+const FORGET = new FinalizationRegistry<string>((text) => {
+  if (!READ.get(text)?.deref()) READ.delete(text);
+});
+
+/** Notes which sheet that was read before states the same except for its typed values (sameStructure). What the
+ *  tool searches for and in which order depends on none of them, and finding it can take longer than the
+ *  calculation. So an edit of a number doesn't choose it again. */
+function shareStructure(lines: LinedSheet): void {
+  const untyped = (p: LinedVar): LinedVar => (Number.isFinite(p.value) ? { ...p, value: 0 } : p);
+  const text = JSON.stringify(lines, (key, x: unknown) =>
+    // The values that a sheet sets in a block stand under the same key, as an object.
+    key === 'params' && Array.isArray(x) ? (x as LinedVar[]).map(untyped) : x,
+  );
+  const first = READ.get(text)?.deref();
+  if (first) return sameStructure(lines, first);
+  READ.set(text, new WeakRef(lines));
+  FORGET.register(lines, text);
 }
 
 const withLeftOut = (lines: LinedSheet, said: readonly NotYet[]): LinedSheet => {
