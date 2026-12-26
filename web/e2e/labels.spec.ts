@@ -236,6 +236,8 @@ test('a corner that gives no answer decides the verdict, and the line names it a
 test('over several conditions the line names the first corner with no answer, and the rest under why', async ({
   page,
 }) => {
+  // The whole test takes about 21 s alone, so the usual limit of 30 s is short on a busy machine.
+  test.setTimeout(60_000);
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
@@ -251,8 +253,11 @@ test('over several conditions the line names the first corner with no answer, an
   await typeValue(sp, 'offset', '30m');
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  // The six points of two conditions took 4.4 s in a run of this test alone. A busy machine
+  // needs longer.
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 4 of 6 corners · 2 undetermined',
+    { timeout: 20_000 },
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
@@ -447,7 +452,10 @@ test('a design checked at another condition is feasible only where both conditio
     'offset',
   );
   // One corner without an answer at either condition leaves the sheet undetermined.
+  // The six points took 3.2 s in a run of this test alone, and a busy machine needs longer.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined', {
+    timeout: 20_000,
+  });
   await expect(lead).toContainText(/^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V/);
 });
