@@ -28,7 +28,6 @@ import {
   withTableErrors,
   type CharacterizedDevice,
   type ConditionAggregate,
-  type ConditionIssue,
   type ConditionKey,
   type ConditionRun,
   type CornerSelection,
@@ -40,7 +39,7 @@ import {
   type Verdict,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
-import { designVerdict } from './designresults';
+import { closedIn, designVerdict, homeRunOf } from './designresults';
 import { errorHost, type ErrorHost, type ErrorPoint, type ErrorQuestion } from './errorHost.svelte';
 import type { Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
@@ -196,10 +195,7 @@ export interface Calculation {
   /** The verdict of the sheet over every point that is checked, and how many of them comply. Both are of
    *  the last complete run, so the badge, the line under the title and the count change together. */
   readonly agg: ConditionAggregate;
-  /** The issues of a condition that has no result for want of a table that the bench holds, but whose file
-   *  is not open. */
-  closedIn(run: ConditionRun): readonly ConditionIssue[];
-  /** Whether the design waits for such a table where it is sized. */
+  /** Whether the design waits, where it is sized, for a table of the bench whose file can't be read now. */
   readonly isClosed: boolean;
   /** Whether the verdict comes from the result, and that result is older than the values on the screen. */
   readonly isOld: boolean;
@@ -440,7 +436,7 @@ export function calculationHost({
   );
   const firstRun = $derived((runs.length === 0 || wasOpen) && evaluator.busy('run'));
   const several = $derived(runs.length > 1);
-  const homeRun = $derived(runs.find((r) => r.design === 'sized') ?? runs[0]);
+  const homeRun = $derived(homeRunOf(runs));
   const refRun = $derived.by((): ConditionRun | undefined =>
     holding && single ? runs.find((r) => sameCondition(r.key, single)) : homeRun,
   );
@@ -465,22 +461,10 @@ export function calculationHost({
   // ── The verdict on the screen, as the core gives it: one word over every point that is checked
   // (ConditionAggregate.verdict), in the badge, in the line under the title and in what is exported.
   const agg = $derived(aggregateConditionRuns(runs));
-  const closedIn = (r: ConditionRun): readonly ConditionIssue[] =>
-    (r.state === 'not-evaluated' ? r.issues : []).filter(
-      (i) =>
-        i.kind === 'absent-condition' &&
-        i.missing === 'condition' &&
-        bench.isClosed(i.device, r.key),
-    );
-  const isClosed = $derived(!!homeRun && closedIn(homeRun).length > 0);
+  const isClosed = $derived(closedIn(homeRun, bench.isClosed).length > 0);
   const isOld = $derived(!firstRun && !waiting && !openItems && runs.length > 0 && !answeredRun);
   const isUnanswered = $derived(isOld && !evaluator.busy('run'));
-  const decided = $derived(
-    waiting
-      ? undefined
-      : (designVerdict(openItems, agg.verdict) ??
-          (isClosed ? { verdict: 'undetermined' as const } : undefined)),
-  );
+  const decided = $derived(waiting ? undefined : designVerdict(openItems, agg.verdict, isClosed));
   const sheetVerdict = $derived(decided?.verdict);
   const isComparing = $derived(decided?.notCompared === true);
   const badgeVerdict = $derived(isUnanswered ? 'not-calculated' : shownAs(decided));
@@ -596,7 +580,6 @@ export function calculationHost({
     get agg() {
       return agg;
     },
-    closedIn,
     get isClosed() {
       return isClosed;
     },

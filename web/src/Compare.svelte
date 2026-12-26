@@ -174,6 +174,7 @@
       { counted, rows },
       paired ? runs.filter((r) => paired.isPaired(r.key)) : runs,
       present,
+      bench.isClosed,
       errors,
     ),
   );

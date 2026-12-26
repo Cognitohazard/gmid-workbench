@@ -212,6 +212,7 @@
     type DesignList,
   } from './designs';
   import { outsideText } from './correct';
+  import { closedIn } from './designresults';
 
   let {
     designs,
@@ -306,7 +307,6 @@
   const { runs, firstRun, several, homeRun, refRun, refKey, result, shownPoint } =
     $derived(calculation);
   const { lastAnswer: runsAnswer, answeredRun, undecided } = $derived(calculation);
-  const { closedIn } = calculation;
   const { agg, openItems, isClosed, isOld, isUnanswered } = $derived(calculation);
   const { sheetVerdict, isComparing, badgeVerdict, shownVerdict } = $derived(calculation);
 
@@ -739,7 +739,7 @@
     const by = new Map<string, string[]>();
     for (const i of sized.issues) {
       if (i.kind !== 'absent-condition' || !i.transistors) continue;
-      if (closedIn(sized).includes(i)) continue;
+      if (closedIn(sized, bench.isClosed).includes(i)) continue;
       const name =
         i.missing === 'device'
           ? describeBinding(i.device)
@@ -1339,7 +1339,7 @@
     const here = refKey !== undefined && sameCondition(r.key, refKey);
     const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
     if (e) return rangeEndLines(e);
-    const closed = closedIn(r);
+    const closed = closedIn(r, bench.isClosed);
     if (r.state === 'not-evaluated' && closed.length) {
       const text = `${capital(notOpen(closed))}, so this condition has no result.`;
       const others = r.issues.filter((i) => !closed.includes(i));
@@ -1408,7 +1408,7 @@
       (i) => i.kind === 'absent-condition' && i.missing === 'condition',
     );
     if (!absent.length) return undefined;
-    const closed = closedIn(r);
+    const closed = closedIn(r, bench.isClosed);
     const text =
       closed.length === absent.length
         ? `${notOpen(closed)} there`
@@ -3477,7 +3477,7 @@
   <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
        words the run gives for it. A run that started and did not complete shows what it
        calculated before it stopped, said as such. -->
-  {#if refRun && refRun.state === 'not-evaluated' && !refRun.result && closedIn(refRun).length < refRun.issues.length}
+  {#if refRun && refRun.state === 'not-evaluated' && !refRun.result && closedIn(refRun, bench.isClosed).length < refRun.issues.length}
     <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
       {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
         <p class="sissue">{@render line(l)}</p>

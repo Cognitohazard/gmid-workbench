@@ -46,13 +46,15 @@ const tableAt = (corner: string, temp: number, pdk?: string, device = 'nmos_demo
 const [device] = groupDevices([tableAt('tt', 27), tableAt('ss', -40)]);
 
 const NOMINAL: CornerSelection = { ...ALL_CORNERS, conditions: [{ corner: 'tt', temp: 27 }] };
+/** What the bench says where each table can be read (Bench.isClosed). */
+const isOpen = () => false;
 /** A sheet with its calculation at the selected conditions. */
 function designOf(file: FileSheet, selection: CornerSelection = NOMINAL): Design {
   const design = countedDesign(pairOf(file))!;
   const { lines } = design.counted;
   const { keys, base, doc } = selectionRun(device, lines, selection);
   const runs = runConditions(doc, device, keys, () => device, base);
-  return calculatedDesign(design, runs, device);
+  return calculatedDesign(design, runs, device, isOpen);
 }
 
 const cellText = (cell: ResultCell): string =>
@@ -161,6 +163,15 @@ describe('the results of two designs', () => {
     `);
   });
 
+  it('are undetermined without a table that the design is sized with, where only its file is closed', () => {
+    const design = countedDesign(pairOf(amplifier()));
+    const hot = { corner: 'tt', temp: 125 };
+    const runs = runConditions(design.counted.lines, device, [hot], () => device, hot);
+    const verdictWith = (isClosed: boolean) =>
+      calculatedDesign(design, runs, device, () => isClosed).verdict;
+    expect([verdictWith(true), verdictWith(false)]).toEqual(['undetermined', 'not-calculated']);
+  });
+
   it('name the condition of the worst point where several are checked', () => {
     const all = designOf(amplifier(), ALL_CORNERS);
     expect(all.runs).toHaveLength(2);
@@ -184,7 +195,7 @@ describe('the results of two designs', () => {
         verdict: { ...p.verdict!, verdict: 'borderline' as const, notCompared: undefined },
       })),
     }));
-    const near = calculatedDesign(missed, runs, device, {
+    const near = calculatedDesign(missed, runs, device, isOpen, {
       check: () => ({ within: { margin: '−1 %', error: '2 %' } }),
     });
     expect(near.verdict).toBe('borderline');
@@ -216,7 +227,7 @@ describe('the results of two designs', () => {
       ...runs.filter((r) => r.design === 'sized'),
       { ...run, design: 'checked' as const, key: { corner: 'ss', temp: -40 } },
     ]);
-    const mixed = calculatedDesign(missed, several, device);
+    const mixed = calculatedDesign(missed, several, device, isOpen);
     expect(mixed.verdict).toBe('undetermined');
     expect(whyNot(mixed, device)?.text).toBe('The left side of gain gives no number.');
   });
@@ -229,7 +240,7 @@ describe('the results of two designs', () => {
       const file = JSON.parse(JSON.stringify(damaged)) as FileSheet;
       if (!sheetFile.readSheet(file as unknown).lines) continue;
       const design = countedDesign(pairOf(file));
-      const other = calculatedDesign(design, [], device);
+      const other = calculatedDesign(design, [], device, isOpen);
       resultRows(other, now, true);
       resultRows(now, other, false);
     }

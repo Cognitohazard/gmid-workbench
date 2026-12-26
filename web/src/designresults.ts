@@ -21,6 +21,7 @@ import {
   type CharacterizedDevice,
   type Compared,
   type ConditionAggregate,
+  type ConditionIssue,
   type ConditionKey,
   type ConditionRun,
   type CornerSelection,
@@ -34,7 +35,7 @@ import {
 import { limitHtml } from './differences';
 import { differenceText, rangeText } from './eng';
 import type { ErrorHost } from './errorHost.svelte';
-import { channelOf, describeBinding, devicePdk } from './families';
+import { channelOf, describeBinding, devicePdk, type Bench } from './families';
 import {
   countedOf,
   fileRows,
@@ -134,12 +135,29 @@ export function countedDesign(pair: sheetFile.Pair): Pick<Design, 'counted' | 'r
 }
 
 /** The verdict of a design: undetermined while something in its sheet is left open, else the one over every
- *  point that is checked. */
+ *  point that is checked. Without any point, it is undetermined where the design waits for a table whose file
+ *  can't be read now (`isClosed`). */
 export const designVerdict = (
   open: OpenEntries | undefined,
   over: ConditionAggregate['verdict'],
+  isClosed: boolean,
 ): (Compared & { readonly verdict: DesignVerdict }) | undefined =>
-  open ? { verdict: 'undetermined' } : over;
+  open || (isClosed && !over) ? { verdict: 'undetermined' } : over;
+
+/** The run where a design is sized, else the first. */
+export const homeRunOf = (runs: readonly ConditionRun[]): ConditionRun | undefined =>
+  runs.find((r) => r.design === 'sized') ?? runs[0];
+
+/** The issues of a condition that has no result for want of a table that the bench holds, but whose file can't
+ *  be read now. */
+export const closedIn = (
+  run: ConditionRun | undefined,
+  isClosed: Bench['isClosed'],
+): readonly ConditionIssue[] =>
+  (run?.state === 'not-evaluated' ? run.issues : []).filter(
+    (i) =>
+      i.kind === 'absent-condition' && i.missing === 'condition' && isClosed(i.device, run!.key),
+  );
 
 /** The name of a checked point as a value shows it, such as "ss 125 °C, VDD = 1.62 V". */
 function pointNames(
@@ -160,18 +178,22 @@ function pointNames(
     ].join(', ');
 }
 
-/** A design with what its calculation gives. `primary` is the device that names the conditions. The runs have
- *  their verdicts after the comparison with the errors of the table, and `errors` gives a miss that is smaller
- *  than its error. */
+/** A design with what its calculation gives. `primary` is the device that names the conditions, and `isClosed`
+ *  tells which tables can't be read now. The runs have their verdicts after the comparison with the errors of
+ *  the table, and `errors` gives a miss that is smaller than its error. */
 export function calculatedDesign(
   { counted, rows }: Pick<Design, 'counted' | 'rows'>,
   runs: readonly ConditionRun[],
   primary: CharacterizedDevice | undefined,
+  isClosed: Bench['isClosed'],
   errors?: Pick<ErrorHost, 'check'>,
 ): Design {
-  const run = runs.find((r) => r.design === 'sized') ?? runs[0];
+  const run = homeRunOf(runs);
   const result = run?.result;
-  const verdict = shownAs(designVerdict(openEntries(rows), aggregateConditionRuns(runs).verdict));
+  const over = aggregateConditionRuns(runs).verdict;
+  const verdict = shownAs(
+    designVerdict(openEntries(rows), over, closedIn(run, isClosed).length > 0),
+  );
   if (!result) return { counted, rows, runs, verdict };
   return {
     ...{ counted, rows, runs, result, verdict },
