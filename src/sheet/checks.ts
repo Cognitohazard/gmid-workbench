@@ -16,6 +16,7 @@ import {
   type CheckOp,
   type CheckResult,
   type CheckStatus,
+  type Region,
   type SheetDoc,
   type SizingReport,
   type SourceCheck,
@@ -238,6 +239,13 @@ function regionCheck(
 export function headroomAt(line: TransistorLine, sized: Partial<Sized>): number | undefined {
   const { region, margin } = regionCheck(line, sized, 0);
   return region === 'saturation' && Number.isFinite(margin) ? margin : undefined;
+}
+
+/** The stated region that a transistor is not in, by its drain-source voltage. Undefined where it is in it, and
+ *  where the region check has no number. */
+export function missedRegion(line: TransistorLine, sized: Partial<Sized>): Region | undefined {
+  const { region, status } = regionCheck(line, sized, 0);
+  return status === 'fail' ? region : undefined;
 }
 
 /**

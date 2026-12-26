@@ -404,6 +404,11 @@ The operating point and the scale of a design are defined in
 givens, `gm_id`, `ft`, `gm_gds`, `av0`, `vstar` and `vgs` fix the operating point. See
 [The givens](sheet-format.md#the-givens-givens).
 
+A circuit with fixed sizes can have several operating points, for example a latch. The line under the title then says
+how many more there are, and the result lists them in `operatingPoints`. The words `the circuit leaves this operating
+point` mean that the smallest disturbance grows there (`leavesPoint`). See
+[Several operating points](sheet-format.md#several-operating-points).
+
 ## Operating range
 
 The operating range is the range that a sheet claims to work across. A corner check evaluates the sized

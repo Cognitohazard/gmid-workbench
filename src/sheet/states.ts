@@ -7,6 +7,7 @@ import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types
 import type {
   CheckKind,
   CheckOp,
+  PointsStanding,
   Region,
   SizingReport,
   SolveRange,
@@ -498,8 +499,21 @@ export interface NoPointData {
     }[];
     readonly source: { readonly path: readonly string[]; readonly name: string };
   };
+  /** There is none where each transistor is inside its table. This voltage of a transistor lies outside its table
+   *  at a place where a solution is not ruled out. */
+  readonly outside?: OutsideTable;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
+}
+
+/** Node voltages that are not the same at every operating point of a circuit with fixed sizes, where nothing says
+ *  which of these points is meant. */
+export interface SeveralPointsData extends PointsStanding {
+  readonly members: readonly SearchData[];
+  /** How many operating points the circuit has, or how many were found. */
+  readonly points: number;
+  /** Not every value of these voltages could be tried, and no operating point that was found passes. */
+  readonly untried?: true;
 }
 
 /** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give
@@ -680,6 +694,7 @@ export type Cause =
   | { readonly kind: 'no-crossing'; readonly data: NoCrossingData }
   | { readonly kind: 'none-in-range'; readonly data: NoneInRangeData }
   | { readonly kind: 'no-point'; readonly data: NoPointData }
+  | { readonly kind: 'several-points'; readonly data: SeveralPointsData }
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
   | { readonly kind: 'statement-false'; readonly data: StatementFalseData }
@@ -699,6 +714,7 @@ export const CAUSES: readonly CauseName[] = [
   'no-crossing',
   'none-in-range',
   'no-point',
+  'several-points',
   'did-not-settle',
   'limit',
   'statement-false',
@@ -726,6 +742,7 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'no-crossing': ['search'],
   'none-in-range': ['search'],
   'no-point': ['search'],
+  'several-points': ['search'],
   'did-not-settle': ['search'],
   limit: ['search'],
   'statement-false': ['search'],
@@ -869,7 +886,10 @@ const isUnfound = (c: Cause): boolean => {
   const searches =
     c.kind === 'no-solution' || c.kind === 'no-crossing' || c.kind === 'none-in-range'
       ? [c.data]
-      : c.kind === 'no-point' || c.kind === 'did-not-settle' || c.kind === 'limit'
+      : c.kind === 'no-point' ||
+          c.kind === 'several-points' ||
+          c.kind === 'did-not-settle' ||
+          c.kind === 'limit'
         ? c.data.members
         : c.kind === 'cannot-evaluate' && c.data.unevaluable
           ? [c.data.unevaluable.member]

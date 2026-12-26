@@ -78,6 +78,9 @@ export type NoSolution =
 export interface Solved {
   /** The frequency [Hz]. Zero is DC. */
   readonly f: number;
+  /** At DC, whether the determinant of the conductances is negative. Each row has the current out of a node that no
+   *  source holds, and each column the voltage of such a node. */
+  readonly isNegative?: boolean;
   /** The voltage of every node. */
   readonly voltages: (drive: Drive) => NodeValues | NoSolution;
   /** What one ampere into each node adds to an output. The output is a sum of node voltages, each with
@@ -160,6 +163,7 @@ export function solveAt(circuit: SmallSignalCircuit, f: number): Solved | NoSolu
 
   return {
     f,
+    ...(f === 0 ? { isNegative: matrix.isNegative() } : {}),
     voltages: ({ moves = new Map(), currents = new Map() }) => {
       for (const node of moves.keys()) if (!held.has(node)) return { kind: 'not-held', node };
       const away = beyond(currents.keys());
@@ -305,6 +309,15 @@ class Matrix {
       }
     }
     return undefined;
+  }
+
+  /** Whether the determinant of a real matrix is negative, once it is factored. */
+  isNegative(): boolean {
+    const signs = Array.from(
+      this.swaps,
+      (other, k) => this.re[k * this.n + k] < 0 !== (other !== k),
+    );
+    return signs.filter(Boolean).length % 2 === 1;
   }
 
   /** Solves the balances for the currents `x`, which become the voltages. */

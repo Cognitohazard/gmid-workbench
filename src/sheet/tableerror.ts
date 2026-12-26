@@ -6,9 +6,10 @@
 // wherever a reader sees it. Every other number takes the error of a mark, because the wider one is far too
 // large for some of them. Pure; zero DOM.
 
+import { isAlwaysNegative } from '../smallsignal/leaves';
 import type { DeviceTable } from '../types';
 import { sidesOf } from './checks';
-import { answered, evaluatePartly, type HeldDesign, type Tables } from './held';
+import { answered, conductancesOf, evaluatePartly, type HeldDesign, type Tables } from './held';
 import { withOwnLength } from './proofmargin';
 import { decidesNothing, type FailsData, type Item, type ItemRef } from './states';
 import { treeOf } from './structure';
@@ -61,6 +62,9 @@ export interface PointTableErrors {
   /** Where most of the error of the first critical requirement that fails comes from. Only where each one that
    *  fails misses by less than the error of its margin. */
   readonly source?: ErrorSource;
+  /** The conductances show that the circuit leaves the point, however far the reads of the tables are off
+   *  (SheetResult.leavesPoint). */
+  readonly leavesPoint?: true;
 }
 
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
@@ -130,13 +134,20 @@ const sideName = (path: string, side: string): string =>
 
 /** The point of a design that errors are calculated at, with what the run that is checked gave there: a
  *  RangeEndReport, or a SheetResult with no value set for its design point. */
-export interface PointRun extends Pick<RangeEndReport, 'set' | 'items' | 'blocks'> {
+export interface PointRun extends Pick<
+  RangeEndReport,
+  'set' | 'items' | 'blocks' | 'operatingPoints' | 'leavesPoint'
+> {
   readonly solved?: Readonly<Record<string, number>>;
 }
 
-/** The solved values that a run searched for and did not find, by their paths. */
-const notFoundIn = ({ items = [] }: Pick<SheetResult, 'items'>): string[] =>
-  items.flatMap((i) => (i.kind === 'search' && i.status !== 'ok' ? [checkKey(i)] : []));
+/** The solved values that a run found, and the paths of those that it searched for and did not find. */
+const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items'>) => ({
+  near: solvedValuesIn(run),
+  notFound: (run.items ?? []).flatMap((i) =>
+    i.kind === 'search' && i.status !== 'ok' ? [checkKey(i)] : [],
+  ),
+});
 
 /** The result of a held design at one point, and its calculation with the devices on almost the same tables.
  *  The solved values of the run are known, so each calculation starts beside them. */
@@ -145,9 +156,14 @@ function solvedAt(
   point: PointRun,
 ): { readonly stored: SheetResult; readonly solve: (tables: Tables) => SheetResult } {
   const { set } = point;
-  const stored = evaluatePartly(design, set, undefined, solvedValuesIn(point), notFoundIn(point));
-  const [near, notFound] = [solvedValuesIn(stored), notFoundIn(stored)];
-  return { stored, solve: (tables) => evaluatePartly(design, set, tables, near, notFound) };
+  const stored = evaluatePartly(design, set, undefined, besideOf(point));
+  const beside = besideOf(stored);
+  // Another table can give the circuit another number of operating points. The one of this design can be gone then.
+  const nearPoints = point.operatingPoints?.points.map((at) => at.voltages) ?? [beside.near];
+  return {
+    stored,
+    solve: (tables) => evaluatePartly(design, set, tables, { ...beside, nearPoints }),
+  };
 }
 
 /**
@@ -221,11 +237,41 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
   const [first, ...others] = items.filter((i) => failsOf(i) && !decidesNothing(i));
   const isOpen = (i: Item): boolean =>
     Math.abs(failsOf(i)!.margin) < (errors.checks[checkKey(i)]?.margin.error ?? 0);
+  const leaves = point.leavesPoint && isLeft(design, point);
   const source =
     first && [first, ...others].every(isOpen)
       ? sourceOfMargin(design, point, checkKey(first), errors)
       : undefined;
-  return source ? { ...errors, source } : errors;
+  return {
+    ...errors,
+    ...(source ? { source } : {}),
+    ...(leaves ? { leavesPoint: true } : {}),
+  };
+}
+
+/** Whether a held design leaves its operating point with every error that the tables allow. The error of a
+ *  conductance is the largest change that a shift of one table makes, once the node voltages are found again. The
+ *  errors of all transistors and axes add up, because the moves of two transistors could cancel. */
+function isLeft(design: HeldDesign, point: PointRun): boolean {
+  const { set } = point;
+  const { stored, solve } = solvedAt(design, point);
+  const { axes, gaps } = shiftsOf(spansOf(design, stored), false);
+  if (gaps.verdict.length) return false;
+  const circuit = conductancesOf(design, set, stored);
+  if (!circuit) return false;
+  const errors = circuit.terms.map(() => 0);
+  for (const { axis, verdict, devices } of axes)
+    for (const device of devices) {
+      const runs = [...verdict].map((by) => {
+        const tables: Tables = (d, t) => (d === device ? shifted(t, { axis, by }) : t);
+        return conductancesOf(design, set, solve(tables), tables);
+      });
+      errors.forEach((_, k) => {
+        const moves = runs.map((run) => Math.abs((run?.terms[k].g ?? NaN) - circuit.terms[k].g));
+        errors[k] += Math.max(...moves);
+      });
+    }
+  return errors.every(Number.isFinite) && isAlwaysNegative(circuit, errors);
 }
 
 /** Where each transistor of an evaluated design is read. */

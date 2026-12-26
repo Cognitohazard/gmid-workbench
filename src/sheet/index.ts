@@ -170,6 +170,7 @@ export {
 export * from './states';
 export * from './verdict';
 export * from './describe';
+export * from './pointstext';
 export * from './sensitivity';
 export * from './properties';
 export * from './examples';

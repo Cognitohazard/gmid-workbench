@@ -1761,6 +1761,10 @@ export interface RangeEndReport {
    *  the end: the design point gives no design, the design rests on an assumed voltage, or
    *  validation refused the end's entry. */
   verdict?: Verdict<SizedVerdict>;
+  /** The operating points of the circuit at this end, and whether it leaves the one that is read here (see
+   *  SheetResult). */
+  operatingPoints?: OperatingPointsReport;
+  leavesPoint?: SheetResult['leavesPoint'];
 }
 
 /**
@@ -2202,6 +2206,13 @@ export interface SheetResult {
    *  (RangeEndReport.verdict). Absent on a corner check whose list is one sheet item that is not
    *  ok. */
   designPoint?: Verdict<SizedVerdict>;
+  /** The operating points of the circuit, where its known sizes give several. Absent where there is one, and where
+   *  not every range of the voltages was tried. */
+  operatingPoints?: OperatingPointsReport;
+  /** The circuit leaves this operating point by itself, because the smallest disturbance grows (leaves.ts). It is
+   *  shown with the error of the tables, or `not-compared` with it yet. It decides no verdict. Absent where the
+   *  conductances don't show it. That is no proof that the circuit stays at the point. */
+  leavesPoint?: true | 'not-compared';
   /** The sheet solved on its simplified circuit, beside this result and never part of it (see
    *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
    *  solves something; absent on corner checks, range ends and runs that hold solved values. */
@@ -2489,18 +2500,55 @@ export interface OtherValue {
    *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
    *  requirement fails. The device, the source and the param
    *  go by their paths in the circuit. */
-  breaks?:
-    | { kind: 'region'; device: string; region: Region }
-    | { kind: 'source'; source: string }
-    | {
-        kind: 'range';
-        param: string;
-        value: number;
-        unit?: string;
-        end: 'min' | 'max';
-        limit: number;
-      }
-    | { kind: 'requirement'; at: ItemRef; data: FailsData };
+  breaks?: Miss;
+}
+
+/** What does not hold in a design. */
+export type Miss =
+  | { kind: 'region'; device: string; region: Region }
+  | { kind: 'source'; source: string }
+  | {
+      kind: 'range';
+      param: string;
+      value: number;
+      unit?: string;
+      end: 'min' | 'max';
+      limit: number;
+    }
+  | { kind: 'requirement'; at: ItemRef; data: FailsData };
+
+/** A transistor that is not in its stated region. */
+export type RegionMiss = Extract<Miss, { kind: 'region' }>;
+
+/** What holds at several operating points of one circuit. */
+export interface PointsStanding {
+  /** At how many of them everything holds, and whether a region alone fails at each of the others. Absent where
+   *  that is known of none. */
+  readonly passing?: { readonly fits: number; readonly by: 'region' | 'requirement' };
+  /** At how many of them the sheet could not be calculated, and nothing is known to fail there. Absent where
+   *  there is none. */
+  readonly unknown?: number;
+}
+
+/** Every operating point of a circuit whose known sizes give several. */
+export interface OperatingPointsReport extends PointsStanding {
+  /** The place in `points` of the one that this result is calculated at. Absent where none is taken, and the
+   *  verdict is then undetermined. */
+  readonly shown?: number;
+  readonly points: readonly ListedPoint[];
+}
+
+/** One operating point of several. */
+export interface ListedPoint {
+  /** The voltages that were found together, by the paths of their params. */
+  readonly voltages: Readonly<Record<string, number>>;
+  /** The voltage of every node, by its name [V], and only those that were found together where the sheet has no
+   *  numbers there. Absent where the sheet was not calculated at this point. */
+  readonly nodes?: Readonly<Record<string, number>>;
+  /** What all sources of the sheet deliver together there [A]. Absent where the wiring gives no number. */
+  readonly supplyCurrent?: number;
+  /** What does not hold there. Absent where the sheet was not calculated at this point. */
+  readonly misses?: readonly Miss[];
 }
 
 /**
@@ -2513,6 +2561,7 @@ export interface OtherValue {
  *    where they stood, which says nothing about the set;
  *  - `sweeps`: such a set was still moving after the fixed number of sweeps;
  *  - `no-point`: in a circuit with fixed sizes, no values of the set satisfy Kirchhoff's current law;
+ *  - `several-points`: such a circuit has several operating points, and nothing says which one is meant;
  *  - `verification`: read from the final evaluation, a relation was outside its tolerance;
  *  - `malformed`: the declarations cannot be solved as written (see constraintProblem).
  */
@@ -2523,6 +2572,7 @@ export type NotSettledWhy =
   | 'member'
   | 'sweeps'
   | 'no-point'
+  | 'several-points'
   | 'verification'
   | 'malformed';
 

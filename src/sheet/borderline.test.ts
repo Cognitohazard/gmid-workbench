@@ -476,7 +476,7 @@ it('a design is calculated alike from voltages that are near and from voltages t
   const sheet = gainAbove(0);
   const design = holdDesign(sheet, run(sheet), coarse, () => undefined, undefined);
   const nodes = (near?: Readonly<Record<string, number>>) => {
-    const { values } = evaluatePartly(design, {}, undefined, near);
+    const { values } = evaluatePartly(design, {}, undefined, { near });
     return ['V(tail)', 'V(out)'].map((name) => values[name]);
   };
   const [tail, out] = nodes();
@@ -493,7 +493,7 @@ it('a value that is known on almost the same table is followed and not searched 
   const calculated = vi.spyOn(Calculation.prototype, 'run');
   const count = (near?: Readonly<Record<string, number>>): number => {
     calculated.mockClear();
-    expect(evaluatePartly(design, {}, undefined, near).values.x).toBeCloseTo(3, 4);
+    expect(evaluatePartly(design, {}, undefined, { near }).values.x).toBeCloseTo(3, 4);
     return calculated.mock.calls.length;
   };
   // This search starts at the value of the design, so it is a short one too.

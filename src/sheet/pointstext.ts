@@ -1,0 +1,128 @@
+// The text of the operating points of one circuit, for a screen and for a script. Pure; zero DOM.
+
+import { nodeOfName, nodeVoltageName } from '../expr';
+import { formatQuantity, withMinus } from '../units';
+import { choosesText, notTakenClause, t, unknownName, type Line } from './describe';
+import { mostApartFirst } from './severalpoints';
+import {
+  PATH_SEP,
+  PROVIDE_SEP,
+  type ListedPoint,
+  type OperatingPointsReport,
+  type PointsStanding,
+} from './types';
+
+/** The least difference of a node voltage that a reader is shown [V]. */
+const LEAST_VOLTAGE = 1e-3;
+/** The least ratio of two supply currents that a reader is shown. */
+const LEAST_RATIO = 10;
+/** The most voltages that a line names. */
+const MOST_NAMED = 3;
+
+/** The operating points of a circuit in words. */
+export interface PointsText {
+  /** How many there are beside the one that the sheet shows, or how many in all where it shows none. */
+  readonly count: number;
+  /** What follows this count in a line: a voltage at each other point, or how many points the sheet permits. */
+  readonly rest: Line;
+  /** The sentences above the list. */
+  readonly sentences: readonly Line[];
+  /** One row for each node that tells the points apart, the largest difference first, with its voltage at each
+   *  point. The first value is that of the point that the sheet shows, where it shows one. Then the supply
+   *  current, where it differs much. Empty where the sheet was not calculated at each point. */
+  readonly rows: readonly { readonly name: string; readonly values: readonly string[] }[];
+}
+
+/** The operating points of a circuit in words. `isLeft` says that the circuit leaves the one that is shown. */
+export function pointsText(
+  { shown, points, ...standing }: OperatingPointsReport,
+  isLeft = false,
+): PointsText {
+  const own = shown === undefined ? undefined : points[shown];
+  const all = { points: points.length, ...standing };
+  const [first, ...others] = own ? [own, ...points.filter((p) => p !== own)] : points;
+  const at = (p: ListedPoint, node: string): number => p.nodes?.[node] ?? NaN;
+  const nodes = Object.keys(first.nodes ?? {}).filter((node) => {
+    const far = others.map((p) => Math.abs(at(p, node) - at(first, node)));
+    return !far.some(Number.isNaN) && Math.max(...far) > LEAST_VOLTAGE;
+  });
+  // The same voltage that the reason of the failed search names.
+  const [found] = mostApartFirst(Object.keys(first.voltages), (name) =>
+    points.map((p) => p.voltages[name]),
+  );
+  const apart = mostApartFirst(
+    nodes,
+    (node) => points.map((p) => at(p, node)),
+    own ? undefined : nodeOfParam(found),
+  );
+  const named = apart.at(0);
+  if (named !== undefined) others.sort((a, b) => at(a, named) - at(b, named));
+  const listed = [first, ...others];
+  const reason = own ? shownSentence(standing) : choosesText(all, nameOfParam(found));
+  const currents = listed.map((p) => p.supplyCurrent ?? NaN);
+  return {
+    count: own ? others.length : points.length,
+    rest: own ? othersClause(others, named) : notTakenClause(all),
+    sentences: [
+      t`KCL holds at each of them.`,
+      ...(reason ? [reason] : []),
+      ...(own && isLeft ? [t`There, any disturbance grows.`] : []),
+    ],
+    rows: [
+      ...apart.map((node) => ({
+        name: node,
+        values: listed.map((p) => voltageText(at(p, node))),
+      })),
+      ...(Math.max(...currents) > LEAST_RATIO * Math.min(...currents)
+        ? [{ name: 'supply current', values: currents.map((i) => formatQuantity(i, 'A')) }]
+        : []),
+    ],
+  };
+}
+
+/** A voltage closer to zero than this is only the rounding of the calculation [V]. */
+const ROUNDING = 1e-9;
+
+const voltageText = (v: number): string =>
+  withMinus(formatQuantity(Math.abs(v) < ROUNDING ? 0 : v, 'V'));
+
+/** The voltage of a node of the flat circuit, as the sheet names it. */
+function nameOf(node: string): Line {
+  const path = node.split(PROVIDE_SEP);
+  return unknownName({ unknown: nodeVoltageName(path.pop()!), path });
+}
+
+/** A param by its path, as the sheet names it. */
+function nameOfParam(name: string): Line {
+  const path = name.split(PATH_SEP);
+  return unknownName({ unknown: path.pop()!, path });
+}
+
+/** The node of the flat circuit whose voltage a param is. */
+function nodeOfParam(name: string): string | undefined {
+  const path = name.split(PATH_SEP);
+  const node = nodeOfName(path.pop()!);
+  return node && [...path, node].join(PROVIDE_SEP);
+}
+
+/** The voltage of one node at the points that the sheet doesn't show. */
+function othersClause(others: readonly ListedPoint[], node: string | undefined): Line {
+  if (node === undefined) return [];
+  const values = [...new Set(others.map((p) => voltageText(p.nodes![node])))];
+  const text =
+    values.length > MOST_NAMED
+      ? `${values.slice(0, MOST_NAMED).join(', ')} …`
+      : values.join(', ').replace(/, ([^,]*)$/, ' or $1');
+  return t`: ${nameOf(node)} = ${text}`;
+}
+
+/** Why the sheet shows the point that it shows. */
+const shownSentence = ({ passing, unknown }: PointsStanding): Line => {
+  if (unknown)
+    return t`The one that the sheet shows could not be calculated. None of the others meets every requirement.`;
+  if (!passing)
+    return t`None of them meets every requirement. The sheet shows the one that misses the least.`;
+  return passing.by === 'region'
+    ? t`The sheet shows the one with every transistor in its stated region.`
+    : t`The sheet shows the one that meets every requirement.`;
+};

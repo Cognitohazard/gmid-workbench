@@ -4,16 +4,32 @@
 //
 // Pure; zero DOM.
 
+import { conductancesAt } from '../smallsignal/leaves';
+import type { SmallSignalCircuit } from '../smallsignal/solve';
 import type { DeviceTable } from '../types';
 import { boundTo, evaluateLines } from './eval';
 import { cornerCheckDoc } from './coverage';
 import { devicesOf } from './devices';
-import { openCircuit, type Circuit, type DeviceResolver } from './circuit';
+import {
+  openCircuit,
+  withSearches,
+  type Asked,
+  type Circuit,
+  type DeviceResolver,
+} from './circuit';
 import { belowOf, isLine, mapMembers, type LinedSheet } from './lines';
+import type { SolveOptions } from './search';
 import type { Settings } from './settings';
 import { atRangeEnd } from './sized';
 import { hasDesign } from './states';
-import { childPath, OWN_DEVICE, withParams, withoutRange, type SheetResult } from './types';
+import {
+  childPath,
+  OWN_DEVICE,
+  solvedValuesIn,
+  withParams,
+  withoutRange,
+  type SheetResult,
+} from './types';
 
 /** Which table a device is given: the one it is bound to, by its block path. */
 export type Tables = (device: string, table: DeviceTable) => DeviceTable;
@@ -70,27 +86,37 @@ export function evaluateHeld(
   return design.complete ? evaluatePartly(design, set, tables) : undefined;
 }
 
-/** The same also where a value that it holds was not recorded. What rests on that value has no number then.
- *  `near` has the solved values of the design on almost the same tables, and `notFound` the ones that were not
- *  found there (SolveOptions). */
-export function evaluatePartly(
+/** The sheet of a held design with the params in `set` at those values, and what gives each of its devices a
+ *  table. */
+function askedAt(
   design: HeldDesign,
   set: Readonly<Record<string, number>>,
   tables: Tables = AS_STORED,
-  near?: Readonly<Record<string, number>>,
-  notFound?: readonly string[],
-): SheetResult {
+): Asked {
   const give = (device: string): DeviceTable | undefined => {
     const t = design.tables.get(device);
     return t && tables(device, t);
   };
-  const resolve: DeviceResolver = Object.assign(give, { wasSized: true as const });
-  const sheet = withParams(atRangeEnd(design.sheet, set), set);
-  return evaluateLines(sheet, give(OWN_DEVICE), resolve, {
+  return {
+    doc: withParams(atRangeEnd(design.sheet, set), set),
+    table: give(OWN_DEVICE),
+    resolveDevice: Object.assign(give, { wasSized: true as const }),
+  };
+}
+
+/** The same also where a value that it holds was not recorded. What rests on that value has no number then.
+ *  `beside` says what the design has on almost the same tables. */
+export function evaluatePartly(
+  design: HeldDesign,
+  set: Readonly<Record<string, number>>,
+  tables?: Tables,
+  beside: Pick<SolveOptions, 'near' | 'nearPoints' | 'notFound'> = {},
+): SheetResult {
+  const { doc, table, resolveDevice } = askedAt(design, set, tables);
+  return evaluateLines(doc, table, resolveDevice, {
     cornerCheck: true,
     operatingPoint: true,
-    ...(near ? { near } : {}),
-    ...(notFound ? { notFound } : {}),
+    ...beside,
     settings: design.settings,
   });
 }
@@ -104,6 +130,17 @@ export const circuitOf = ({ sheet, tables }: HeldDesign): Circuit =>
       wasSized: true as const,
     }),
   });
+
+/** The conductances of a held design at the operating point that `run` found, on the tables of that run. */
+export function conductancesOf(
+  design: HeldDesign,
+  set: Readonly<Record<string, number>>,
+  run: SheetResult,
+  tables?: Tables,
+): SmallSignalCircuit | undefined {
+  const asked = askedAt(design, set, tables);
+  return conductancesAt(openCircuit({ ...asked, doc: withSearches(asked) }), solvedValuesIn(run));
+}
 
 /** The evaluation where every device and search of it gave a result, and undefined otherwise. */
 export const answered = (res: SheetResult | undefined): SheetResult | undefined =>

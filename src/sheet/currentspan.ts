@@ -17,7 +17,7 @@
 // current flows backward. Pure; zero DOM.
 
 import { fineLines, type FineLines, type PointAxis, type Shift } from '../read';
-import type { DeviceTable } from '../types';
+import type { DeviceTable, OutsideTable } from '../types';
 import { errorOf, type CurrentError } from './currenterror';
 import { turnsOf, type Turns } from './currentturns';
 import type { Limits } from './cut';
@@ -561,6 +561,28 @@ export const lackingAxis = ({
   (bodyOnSource ? ['vds'] : ['vds', 'vsb']).find(
     (name) => !table.grid.axes.some((a) => a.name === name && a.values.length > 1),
   );
+
+/** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
+ *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward, because no table
+ *  holds that. */
+export function farthestOutside(
+  { polarity, table }: Pick<SizedTransistor, 'polarity' | 'table'>,
+  at: Readonly<Record<'d' | 'g' | 's' | 'b', number>>,
+): Pick<OutsideTable, 'quantity' | 'asked' | 'held'> | undefined {
+  const signs = signsOf(polarity, axesOf(table));
+  if (typeof signs === 'string' || (at.d - at.s) * (polarity === 'p' ? -1 : 1) < 0)
+    return undefined;
+  const volts = { vgs: at.g - at.s, vds: at.d - at.s, vsb: at.b - at.s };
+  const reads = (['vgs', 'vds', 'vsb'] as const).flatMap((quantity) => {
+    const { values = [] } = table.grid.axes.find((a) => a.name === quantity) ?? {};
+    if (values.length < 2) return [];
+    const asked = (quantity === 'vsb' ? signs.k : signs.m) * volts[quantity];
+    const held: [number, number] = [Math.min(...values), Math.max(...values)];
+    return [{ by: Math.max(held[0] - asked, asked - held[1]), read: { quantity, asked, held } }];
+  });
+  const [farthest] = reads.sort((a, b) => b.by - a.by);
+  return farthest?.by > EDGE ? farthest.read : undefined;
+}
 
 /** The limits of the current of one transistor, or undefined where its table does not say which way its
  *  voltages count, or how far it can be off. */

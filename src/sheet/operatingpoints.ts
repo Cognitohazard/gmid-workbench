@@ -14,6 +14,7 @@ import {
   type SizedTransistor,
 } from './currentspan';
 import {
+  firstLeft,
   isSomeLeft,
   solutionsOf,
   type CutOptions,
@@ -82,8 +83,9 @@ export interface CircuitPart {
   /** The values to find in it. */
   readonly values: ReadonlySet<string>;
   /** Its transistors, each with what its limits are read from (SizedTransistor). */
-  readonly devices: readonly (Pick<SizedTransistor, 'table' | 'L' | 'bodyOnSource'> & {
+  readonly devices: readonly (Pick<SizedTransistor, 'polarity' | 'table' | 'L' | 'bodyOnSource'> & {
     readonly device: string;
+    readonly wires: FlatDevice['wires'];
   })[];
   /** The nodes at them. */
   readonly nodes: ReadonlySet<string>;
@@ -104,6 +106,8 @@ export interface OpenVoltages {
   /** Whether an operating point can be left with these limits of the currents. Undefined where the limits of a
    *  current are not known, or where not every range could be tried. */
   readonly canHaveOne: (asked: readonly string[]) => boolean | undefined;
+  /** The voltage of each node at one place that can't be removed, or undefined where none was found. */
+  readonly oneLeft: (asked: readonly string[]) => ReadonlyMap<string, number> | undefined;
 }
 
 /** The voltages of a circuit, or undefined where a value of a voltage source or a voltage that the circuit is
@@ -158,12 +162,15 @@ export function openVoltages(
     };
     return terms.isKnown ? { problem, needed, names } : undefined;
   };
+  /** The nodes whose voltages follow from these values. */
+  const nodesAt = (needed: ReadonlySet<string>): string[] =>
+    [...volts.nodes].filter((w) => valuesIn(w).every((x) => needed.has(x)));
   const pointsFor = (asked: readonly string[]): OperatingPoints => {
     const of = problemFor(asked);
     if (!of) return { points: [], isAll: false };
     const { problem, needed, names } = of;
     const { found, isAll } = solutionsOf(problem, CUT);
-    const nodes = [...volts.nodes].filter((w) => valuesIn(w).every((x) => needed.has(x)));
+    const nodes = nodesAt(needed);
     const placeOf = placeIn(names);
     const voltageAt = (w: string, { values: at, around }: Solution): PointVoltage => {
       const [place, range] = [placeOf(formOf(w)), { low: 0, high: 0 }];
@@ -187,8 +194,10 @@ export function openVoltages(
         device.wires.some((on) => of.some(({ devices }) => devices.has(nameOf(device, on))));
       const devices = circuit.flat.devices.filter(isIn).map((device) => {
         const { table, L } = circuit.sizedOn(device);
-        const bodyOnSource = device.wires.every(({ b, s }) => b === s);
-        return { device: device.name, table: table!, L, bodyOnSource };
+        const { name, wires } = device;
+        const bodyOnSource = wires.every(({ b, s }) => b === s);
+        const polarity = polarityOf(device);
+        return { device: name, wires, polarity, table: table!, L, bodyOnSource };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -196,6 +205,13 @@ export function openVoltages(
     canHaveOne: (asked) => {
       const of = problemFor(asked);
       return of && isSomeLeft(of.problem, LEFT);
+    },
+    oneLeft: (asked) => {
+      const of = problemFor(asked);
+      const { part } = of ? firstLeft(of.problem, LEFT) : {};
+      if (!of || !part) return undefined;
+      const [places, middle] = [placeIn(of.names), part.low.map((x, i) => (x + part.high[i]) / 2)];
+      return new Map(nodesAt(of.needed).map((w) => [w, valueAt(places(formOf(w)), middle)]));
     },
   };
 }
@@ -332,6 +348,8 @@ function rangeOf(
 }
 
 // --- the currents -----------------------------------------------------------------------------------
+
+const polarityOf = ({ line }: FlatDevice): 'n' | 'p' => (line.polarity === 'p' ? 'p' : 'n');
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
@@ -546,7 +564,7 @@ class TermList {
     const device = this.#circuit.flat.devices[index];
     const { table, W, L } = this.#circuit.sizedOn(device);
     const limits = currentLimits({
-      polarity: device.line.polarity === 'p' ? 'p' : 'n',
+      polarity: polarityOf(device),
       table: table!,
       W: W!,
       L,

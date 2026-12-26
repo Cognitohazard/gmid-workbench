@@ -803,6 +803,9 @@ has, and each name leads to its field or its row:
   `Undetermined at tt · no operating point found`. Where the circuit has to hold a voltage, the line gives it
   with the input that moves, for example `Undetermined at ff · no V(vinn) found for V(out) = 400 mV`. `found`
   tells that this is no proof.
+- A circuit with several operating points, of which the sheet permits more than one, for example
+  `Undetermined at tt · 3 operating points, and 2 have every transistor in its stated region`.
+  [The list of the points](#several-operating-points) opens from the number.
 - A search without a result, for example `Undetermined at tt · no value found for V(tail)`. The reasons
   open from `why`.
 
@@ -938,6 +941,53 @@ phone.
 
 Tab goes from transistor to transistor down a branch, and then to the next branch. A screen reader reads the
 picture as a table with the branch, the transistor, V_DS, V_DSAT and the headroom.
+
+### Several operating points
+
+A circuit with fixed sizes can have several operating points, for example a latch. The sheet shows one of them, and
+the line under the title names the others:
+
+`Feasible at tt · least headroom M1 263 mV · 2 more operating points: V(outn) = 684.8 mV or 1.654 V`
+
+- The line gives the voltage of the node that differs the most. It gives three voltages at most and then `…`.
+- `2 more operating points` opens a list under the line. The list is closed at first, because the verdict does not
+  depend on it.
+- One or two sentences above the list say why the sheet shows this point, for example `The sheet shows the one with
+  every transistor in its stated region.` If each point misses something, they are `None of them meets every
+  requirement. The sheet shows the one that misses the least.`
+- The list has one row for each node whose voltage differs by more than 1 mV, with the largest difference first. The
+  column `shown` stands first. A row `supply current` follows where that current differs by more than a factor
+  of 10, as it does in a bias circuit that can stay off.
+- Where the sheet is checked at several conditions, the condition follows the voltages, for example `at ss, −40 °C`.
+  In the table of the conditions, the detail of a row gives the number of the points.
+
+Where the sheet permits more than one point, it shows none of them. The line says how many there are, the list has no
+column `shown`, and the sentence above it says what chooses one: `Add a requirement on V(outn) to choose one.` If
+several nodes differ by the same amount, the list begins with the node that this sentence names. The reasons under
+`why` don't repeat this, and the line has no `why` where nothing else stands there.
+
+A requirement does not choose a point in two cases, and this sentence is then left out. The line gives the reason:
+
+- `3 operating points, and 1 could not be calculated`
+- `81 operating points, and the tool compares at most 32`
+
+If the tool could not try every voltage, and the point that it found misses a requirement, the line says `Undetermined
+at tt · another operating point is possible`. The reason opens from `why`.
+
+**A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
+shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
+
+`Feasible at tt · the circuit leaves this operating point · 2 more: V(outn) = 684.8 mV or 1.654 V`
+
+- The words stand in the line for each verdict that has numbers, also where only this one point was found. They
+  follow a missed requirement.
+- They have no colour, because amber means borderline and red means a miss.
+- The sentence `There, any disturbance grows.` follows above the list.
+- The screen never says that a circuit stays at a point, because [the
+  calculation](sheet-format.md#several-operating-points) cannot show that.
+
+If the tool could not try every voltage, and the point that it found meets every requirement, a note under Details says
+that another operating point is possible.
 
 ### How far a value from outside can go
 
@@ -1100,7 +1150,8 @@ also reads `compliant` (`conditionVerdict` in `src/corners/index.ts`). The detai
 gives the margin of the requirement that binds. Where no margin was read, it gives the reason. The
 detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 For a circuit without an operating point, the detail has the words of the line under the title, and
-`why` holds the whole reason.
+`why` holds the whole reason. Where the circuit has several operating points at a condition, their number follows
+the margin, for example `saturation of M1 +193 mV · 3 operating points`.
 
 A block card shows the worst verdict of its own block over every point that is checked (`blockOver` in
 `src/corners/index.ts`). It counts only the requirements of that block, so the card that fails shows
