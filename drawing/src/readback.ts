@@ -71,10 +71,16 @@ function afterLoose(d: Drawing, segments: readonly Segment[]): (Point & { node: 
  *  has no arrow. */
 const isAlike = (kind: Part['kind']): boolean => /^(R|L|C|mos|bipolar)$/.test(kind);
 
-/** What each terminal of a part is called, from what its symbol shows: the upper one, the lower one and
- *  the gate. A box shows the names itself. */
-function terminalNames({ part, shape }: PlacedPart): string[] {
-  const { name, kind } = part;
+/** The parts that a symbol stands for: its own part, and the equal ones in parallel with it. */
+const partsOf = ({ part }: PlacedPart): string[] => [
+  part.name,
+  ...('parallel' in part ? (part.parallel ?? []) : []),
+];
+
+/** What each terminal of the part `name` is called, from what its symbol shows: the upper one, the lower one
+ *  and the gate. A box shows the names itself. */
+function terminalNames({ part, shape }: PlacedPart, name: string): string[] {
+  const { kind } = part;
   if (shape) return shape.pins.map((p) => `${name}.${p.name}`);
   if (isAlike(kind)) return [name, name, `${name}.${kind === 'mos' ? 'g' : 'b'}`];
   if (kind === 'n') return [`${name}.d`, `${name}.s`, `${name}.g`];
@@ -113,7 +119,8 @@ export function readBack(d: Drawing): ReadNode[] {
   const pointOf = (x: number, y: number): string => `point ${x} ${y}`;
   for (const p of d.parts)
     terminalsOf(p).forEach(({ x, y }, i) => {
-      terminals.push({ name: terminalNames(p)[i], point: pointOf(x, y) });
+      for (const name of partsOf(p))
+        terminals.push({ name: terminalNames(p, name)[i], point: pointOf(x, y) });
       // A line over a terminal connects to it, also where it only passes.
       meet(x, y, [pointOf(x, y)]);
     });
@@ -306,11 +313,13 @@ function bodiesOf(d: Drawing): Map<string, readonly string[]> {
   };
   const [supply, ground] = [only('top', []), only('bottom', [GROUND])];
   return new Map(
-    d.parts.flatMap(({ part }) => {
+    d.parts.flatMap((p) => {
+      const { part } = p;
       if (!('gate' in part)) return [];
       const usual =
         part.kind === 'p' ? supply : part.kind === 'mos' ? [...ground, ...supply] : ground;
-      return [[part.name, part.body === undefined ? usual : [part.body]]];
+      const at = part.body === undefined ? usual : [part.body];
+      return partsOf(p).map((name) => [name, at] as const);
     }),
   );
 }

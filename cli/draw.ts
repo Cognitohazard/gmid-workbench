@@ -19,6 +19,7 @@ Draws the schematic of a SPICE or CDL netlist, and prints a report as JSON.
   --no-symmetry      Matched transistors can stand off the axis of their amplifier, where
                      that makes the lines shorter.
   --no-gate-lines    No line runs through a transistor to join the gates of a row.
+  --line-jumps       A small arc takes a line over each line that it crosses and does not join.
   --help             Shows this text.
 
 The exit code is 0 where the picture was drawn and shows what was read, 1 where it does
@@ -43,6 +44,7 @@ function askedBy(args: string[]): Asked | undefined {
       sizes: { type: 'boolean', default: false },
       'no-symmetry': { type: 'boolean', default: false },
       'no-gate-lines': { type: 'boolean', default: false },
+      'line-jumps': { type: 'boolean', default: false },
       help: { type: 'boolean' },
     },
   });
@@ -59,7 +61,11 @@ function askedBy(args: string[]): Asked | undefined {
       ...values.pmos.map((model) => [model, 'p'] as const),
     ]),
     sizes: values.sizes,
-    style: { symmetry: !values['no-symmetry'], gateLines: !values['no-gate-lines'] },
+    style: {
+      symmetry: !values['no-symmetry'],
+      gateLines: !values['no-gate-lines'],
+      lineJumps: values['line-jumps'],
+    },
   };
 }
 
