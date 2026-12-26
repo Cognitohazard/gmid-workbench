@@ -540,6 +540,21 @@ ${MODELS}`;
     ]);
   });
 
+  it('gives two widths one size where they differ by the rounding of a search', () => {
+    const pair = `.subckt amp inp inn vc vb outp outn vss
+MT t vb vss vss nch W=4u L=1u
+M1 a inp t vss nch W=1.405604u L=0.5u
+M2 b inn t vss nch W=1.405604u L=0.5u
+M3 outn vc a vss nch W=0.528737u L=0.5u
+M4 outp vc b vss nch W=0.528736u L=0.5u
+.ends
+${MODELS}`;
+    expect(sized(sheet(`title\n${pair}`)).map((t) => t.W)).toEqual([
+      ...[undefined, undefined, 'M1.W'],
+      ...[undefined, 'M3.W'],
+    ]);
+  });
+
   it('ties no two transistors that share a supply only, also behind a source', () => {
     const stages = (rail: string): unknown[] =>
       sized(

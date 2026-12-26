@@ -13,7 +13,14 @@ export { circuitToDraw, railsIn, sidesOf, type Column, type DrawnPart } from './
 export type { Kept, KeptPlace, KeptPort } from './keep';
 export { halvesOf, type Halves } from './halves';
 export { grouped } from './grouped';
-export { isMirror, matchesOf, shareTail, type Match, type PlacedTransistor } from './matched';
+export {
+  isMirror,
+  isSameRatio,
+  matchesOf,
+  shareTail,
+  type Match,
+  type PlacedTransistor,
+} from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
 export type { Bipolar, Box, Circuit, Component, Part, Side, Terminal, Transistor } from './parts';
 export { SHAPES, transformOf, type Shape } from './shapes';

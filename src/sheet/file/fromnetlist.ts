@@ -10,7 +10,14 @@
 //
 // Pure; zero DOM.
 
-import { grouped, isSupply, matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
+import {
+  grouped,
+  isSameRatio,
+  isSupply,
+  matchesOf,
+  railsIn,
+  type Part,
+} from '@gmid/circuit-drawing';
 import { CONSTANT_LABELS } from '../../constants';
 import { fingerOfTables, fingerText, isSameFinger } from '../../finger';
 import { amount, over, same, times } from '../../netlist/amount';
@@ -349,7 +356,9 @@ function tiesOf(
   };
   const tie = (t: Transistor, of: Transistor): void => {
     const r = ratio(of, t);
-    if (r !== undefined) ties.set(t, { of, times: Number(r.toPrecision(6)) });
+    if (r === undefined) return;
+    const whole = Math.round(r);
+    ties.set(t, { of, times: isSameRatio(r, whole) ? whole : Number(r.toPrecision(6)) });
   };
 
   const matches = matchesOf(wiringOf(transistors, components), isRail, (a, b) => {
@@ -359,10 +368,10 @@ function tiesOf(
     return p.value !== undefined && p.value === q.value ? 1 : undefined;
   });
   const smallest = (group: readonly Transistor[]): Transistor | undefined =>
-    group.reduce<Transistor | undefined>(
-      (x, y) => (x !== undefined && ratio(x, y)! > 1 - 1e-6 ? x : y),
-      undefined,
-    );
+    group.reduce<Transistor | undefined>((x, y) => {
+      const r = x && ratio(x, y)!;
+      return r !== undefined && (r > 1 || isSameRatio(r, 1)) ? x : y;
+    }, undefined);
   // A transistor can stand in a mirror and on another one, and then the two are one group.
   const { find, union } = unionFind();
   const mirrors = matches.filter((m) => m.kind === 'mirror');
