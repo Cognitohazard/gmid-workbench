@@ -2,10 +2,12 @@
 // the change. The table error of a design needs this: the design is known, and each table is then read a
 // little differently (tableshift.ts).
 //
-// Each value has one relation. What the relation misses at the known values, over its slope there, says how far
-// its own value has to move. Moving one value changes the relations of the others a little, so what is left is
-// read again. This never searches for a solution: it takes only one that is beside the known one, and gives up
-// otherwise. Pure; zero DOM.
+// Each value has one relation. The slopes of all relations at the known values are one set of linear equations,
+// as in a small-signal circuit. It says how far the values have to move together to take away what the relations
+// miss. What is left is read again. This never searches for a solution: it takes only one that is beside the known
+// one, and gives up otherwise. Pure; zero DOM.
+
+import { Matrix } from '../smallsignal/matrix';
 
 /** What the relation of each value misses, or undefined where one of them has no number. */
 export type Misses = (values: readonly number[]) => readonly number[] | undefined;
@@ -19,25 +21,49 @@ export type Tolerance = (value: number, index: number) => number;
 const [FAR, SLOPE_OVER] = [20_000, 1000];
 
 /** The largest move of a step is at most this part of the one before, so what is left after a step is at most
- *  as large as the step. The move of FAR is then used up after 15 steps. Two steps are almost always enough.
- *  Two voltages that carry the same current, as the tail and the mirror node of an OTA, can each change the
- *  relation of the other by as much as its own. The steps then shrink too slowly, and the caller searches. */
+ *  as large as the step. The move of FAR is then used up after 15 steps. Two steps are almost always enough. */
 const SHRINKS = 0.5;
 
-/** By how much the relation of each value changes with that value alone, at `values`. Undefined where one of
- *  them has no slope. */
+/** The slopes of the relations at known values. */
+export interface Slopes {
+  /** By how much each relation changes, for each unit of its own tolerance, where every value moves by its
+   *  tolerance. */
+  readonly within: readonly number[];
+  /** How far each value moves to take away what the relations miss. */
+  moves(misses: readonly number[]): readonly number[];
+}
+
+/** The slopes of the relations at `values`. Undefined where a relation has no number beside them, or where the
+ *  slopes don't tell the values apart. */
 export function slopesAt(
   values: readonly number[],
   misses: Misses,
   tolerance: Tolerance,
-): readonly number[] | undefined {
+): Slopes | undefined {
   const here = misses(values);
-  const slopes = values.map((value, i) => {
-    const by = SLOPE_OVER * tolerance(value, i);
-    const moved = here && misses(values.map((x, j) => (j === i ? x + by : x)));
-    return moved ? (moved[i] - here[i]) / by : NaN;
-  });
-  return slopes.every((s) => Number.isFinite(s) && s !== 0) ? slopes : undefined;
+  if (!here) return undefined;
+  const within = values.map(() => 0);
+  const matrix = new Matrix(values.length);
+  for (const [j, value] of values.entries()) {
+    const by = SLOPE_OVER * tolerance(value, j);
+    const moved = misses(values.map((x, i) => (i === j ? x + by : x)));
+    if (!moved) return undefined;
+    moved.forEach((miss, i) => {
+      const slope = (miss - here[i]) / by;
+      matrix.add(i, j, slope, 0);
+      within[i] += (Math.abs(slope) * tolerance(value, j)) / tolerance(values[i], i);
+    });
+  }
+  if (matrix.factor() !== undefined) return undefined;
+  return {
+    within,
+    moves: (now) => {
+      const x = matrix.vector();
+      x.re.set(now.map((miss) => -miss));
+      matrix.solve(x);
+      return [...x.re];
+    },
+  };
 }
 
 /** The values beside `known` at which every relation holds, or undefined where steps along the slopes don't
@@ -45,7 +71,7 @@ export function slopesAt(
 export function stepped(
   known: readonly number[],
   misses: Misses,
-  slopes: readonly number[],
+  slopes: Slopes,
   tolerance: Tolerance,
 ): readonly number[] | undefined {
   /** The largest of some moves from `values`, in tolerances. */
@@ -53,8 +79,9 @@ export function stepped(
     Math.max(...moves.map((d, i) => Math.abs(d) / tolerance(values[i], i)));
   let values = known;
   for (let last = Infinity; ;) {
-    const step = misses(values)?.map((miss, i) => -miss / slopes[i]);
-    if (!step) return undefined;
+    const missed = misses(values);
+    if (!missed) return undefined;
+    const step = slopes.moves(missed);
     const now = size(step, values);
     if (last < Infinity && now <= 1) return values;
     if (!(now <= SHRINKS * last)) return undefined;
