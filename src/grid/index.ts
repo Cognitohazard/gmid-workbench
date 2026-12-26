@@ -2,7 +2,7 @@
 // Pure and deterministic. Zero DOM imports.
 
 import type { Axis, Grid } from '../types';
-import { lengthOf, type Column } from './column';
+import { lengthOf, numbersOf, storedColumn, type Column } from './column';
 
 export * from './column';
 
@@ -82,6 +82,18 @@ export function makeGrid(axes: Axis[], quantities: ReadonlyMap<string, Column>):
   }
   return Object.freeze({ axes: frozenAxes, shape, quantities: new Map(own) });
 }
+
+/** `grid` with each column in the smallest form that gives back every number of it (storedColumn). */
+export const packGrid = (grid: Grid): Grid =>
+  makeGrid(
+    [...grid.axes],
+    new Map(
+      [...grid.quantities].map(([key, col]) => [
+        key,
+        storedColumn(numbersOf(col), grid.axes[grid.axes.length - 1].values),
+      ]),
+    ),
+  );
 
 /**
  * One monotone curve oriented for inversion: the finite (x, y) pairs ordered by

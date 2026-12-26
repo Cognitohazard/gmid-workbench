@@ -521,6 +521,11 @@
       const checked = await checkTable(table).catch(() => undefined);
       const i = tables.findIndex((d) => tableUid(d.table) === uid);
       if (!checked || i < 0) continue;
+      // This build does not read the stored values as the earlier one wrote them, so none of them is used.
+      if (checked === 'changed') {
+        unread.add(uid);
+        continue;
+      }
       tables[i] = { ...tables[i], ...checked, checkedBy: CHECKS_BUILD };
       if (tables[i].stored) void putEntry(uid, entryIn(tables[i]));
     }

@@ -502,7 +502,8 @@ body needs a file that sweeps `vds` or `vsb` — see
 3. Include at least `vgs`, `id`, `gm`; add `gds` and `cgg` if at all possible, and
    any further quantities you have — unknown columns are carried through. Write each
    capacitance as a total, with the overlap (see [Capacitances](#capacitances)).
-4. Use SI units everywhere; `vsb = -vbs`.
+4. Use SI units everywhere; `vsb = -vbs`. Six significant digits are enough. The tool keeps
+   every digit that you write, but a column with longer numbers takes about four times the memory.
 5. Stamp `# device:`, `# corner:`, `# temp:`, `# W:`, `# simulator:`, and — for PMOS
    especially — `# polarity:`.
 6. Keep the vgs step at or below 10 mV, and make sure every axis combination is

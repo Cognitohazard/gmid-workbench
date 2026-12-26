@@ -449,3 +449,48 @@ test('table values: the findings of another build stay until the table is checke
   await expect(page.locator('[data-qa-checked]')).toBeAttached();
   expect((await seen()).reads).toEqual([]);
 });
+
+test('table values: a table that does not read back after an update of the app is named and not used', async ({
+  page,
+}) => {
+  // A table with six digits, as a simulator writes it.
+  const csv = toMostabCsv(generateDemoDevice(FEW)).replace(/[\d.]+(e[+-]?\d+)?(?=[,\n])/g, (n) =>
+    String(Number(Number(n).toPrecision(6))),
+  );
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles(file('demo.csv', csv));
+  await confirmImport(page);
+  await showView(page, 'sheets');
+  await storedBoth(page, 1);
+  // What the browser holds, as if an earlier build had stored the curves in another way.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const open = indexedDB.open('gmid');
+        open.onsuccess = () => {
+          const tx = open.result.transaction(['tables', 'entries'], 'readwrite');
+          const table = tx.objectStore('tables').openCursor();
+          table.onsuccess = () => {
+            if (!table.result) return;
+            const record = table.result.value;
+            const { units } = record.table.grid.quantities.get('id');
+            const i = units.findIndex((u: number) => u > -127 && u !== 0);
+            units[i] -= 1;
+            table.result.update(record);
+          };
+          const entry = tx.objectStore('entries').openCursor();
+          entry.onsuccess = () => {
+            if (!entry.result) return;
+            const { value } = entry.result;
+            entry.result.update({
+              ...value,
+              entry: { ...value.entry, checkedBy: 'another build' },
+            });
+          };
+          tx.oncomplete = () => (open.result.close(), resolve());
+        };
+      }),
+  );
+  await page.reload();
+  await expect(page.locator('[data-store-unread]')).toContainText('nmos_demo');
+});
