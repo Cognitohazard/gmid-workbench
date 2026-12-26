@@ -26,6 +26,8 @@ export interface SheetBounds extends Bounds {
   /** Each transistor whose current is known to flow against its line, by its path, with the nodes that the
    *  current flows between. */
   readonly exchanged: ReadonlyMap<string, readonly [from: string, to: string]>;
+  /** The nodes that the current of a transistor flows between, as its line draws it. */
+  readonly drawnBetween: (path: string) => readonly [from: string, to: string] | undefined;
 }
 
 /** The rounding of a current that others leave, as a part of the largest current of the sheet. */
@@ -120,15 +122,15 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
       isNew = learnFromCurrents(bounds, rounding);
       if (!isNew) isNew = learnFromVoltages(bounds);
     }
+  const drawnBetween: SheetBounds['drawnBetween'] = (path) => places.get(currentOf(path))?.[0];
   const exchanged = new Map(
     flat.devices.flatMap(({ at: { path } }) => {
-      const [drawn] = places.get(currentOf(path)) ?? [];
-      return drawn && directionOf(path) === -1
-        ? [[path, [drawn[1], drawn[0]] as const] as const]
-        : [];
+      const [from, to] = drawnBetween(path) ?? [];
+      const isKnown = from !== undefined && to !== undefined && directionOf(path) === -1;
+      return isKnown ? [[path, [to, from] as const] as const] : [];
     }),
   );
-  return { ...boundsNow(false), directionOf, exchanged };
+  return { ...boundsNow(false), directionOf, exchanged, drawnBetween };
 }
 
 /** The unknown that stands for the current of a transistor. */

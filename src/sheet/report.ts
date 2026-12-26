@@ -1473,21 +1473,24 @@ export class Report {
     return [{ ref, cause: { kind: 'impossible', data } }];
   }
 
-  /** The same for a transistor between two typed voltages that would give it a negative V_DS. A node whose
-   *  voltage follows from other values is compared with its wiring (beyondWiring). */
+  /** The same for a transistor between two typed voltages that would turn its V_DS round. A node whose voltage
+   *  follows from other values is compared with its wiring (beyondWiring). */
   private negativeDrain(path: string, { leftOut }: LinedSheet): MissedValue[] {
     const { tree } = this.pass.of.circuit;
-    const ends = tree.endsOf(`d:${path}vds`);
+    // The table can hold V_DS with either sign, so the line says which node has to be the higher one.
+    const ends = this.bounds.drawnBetween(path);
     const [high, low] = (ends ?? []).map((w) => this.voltageOf(w));
     if (!ends?.every((w) => this.isTyped(w)) || high === undefined || low === undefined) return [];
-    const value = high - low;
-    if (value >= -VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
+    const past = low - high;
+    if (past <= VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
     const margin = this.on.marginBetween?.(this.pass, [ends[0]], [ends[1]]);
     if (!margin || margin.open) return [];
     const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
     const typed = ends.flatMap((w, i) =>
       w === GROUND ? [] : [{ name: `V(${node(w)})`, value: [high, low][i], unit: 'V' }],
     );
+    // The message gives V_DS with the sign that the table and the result have.
+    const value = tree.endsOf(`d:${path}vds`)?.[0] === ends[0] ? -past : past;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
     const data = { why: 'negative', value, unit: 'V', typed } as const;
     return [{ ref, cause: { kind: 'impossible', data } }];
