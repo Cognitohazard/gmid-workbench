@@ -6,7 +6,7 @@ import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault 
 import { OP_SELECTORS } from '../device';
 import { nodeCapacitanceName, nodeIn, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import { UNIT_SPACE, andList, withMinus } from '../units';
+import { UNIT_SPACE, andList, spellUnit, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
 import {
   apartText,
@@ -46,6 +46,7 @@ import {
   splitProvide,
   withAddresses,
   type CheckOp,
+  type MissingEnd,
   type OtherValue,
   type SimplificationCost,
   type SimplificationRead,
@@ -2523,6 +2524,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
       return each((n) => t`No search has found a value for ${n}.`);
     // A solved or held param with no range: in the words of the warnings about what reads it.
     case 'range-missing':
+      if (d.missing) return d.missing.map((m) => t`${nm(m.name)} has no ${m.end}.`);
       return each((n) => t`${n} has no range to search.`);
     case 'decision-twice':
       return [
@@ -4139,6 +4141,23 @@ function notReadFix(d: NotReadData): Line | undefined {
   return undefined;
 }
 
+/** What the unit of a value says that it is, for the quantities that nothing in a circuit or a table
+ *  gives a range. A ratio has no unit. */
+const QUANTITY_OF_UNIT: Readonly<Record<string, string>> = {
+  m: 'a width',
+  A: 'a current',
+  Ω: 'a resistance',
+  1: 'a ratio',
+};
+
+/** How to complete ranges that have only one end, and why each needs the other one. */
+function missingEndFix(missing: readonly MissingEnd[]): Line {
+  const kinds = [...new Set(missing.map(({ unit = '1' }) => QUANTITY_OF_UNIT[spellUnit(unit)]))];
+  const kind = kinds.length === 1 ? kinds[0] : undefined;
+  const many = missing.length > 1;
+  return t`Type ${many ? 'each of them' : 'one'}, because the tool has no range of its own for ${kind ?? (many ? 'them' : 'it')}.`;
+}
+
 function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Line | undefined {
   const names = andLines(d.names.map((n) => [nm(n)]));
   switch (d.why) {
@@ -4151,6 +4170,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'not-found':
       return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
+      if (d.missing) return missingEndFix(d.missing);
       return d.names.length
         ? t`Give ${names} a range, with its minimum below its maximum.`
         : undefined;
@@ -4761,11 +4781,19 @@ const failedClause = (f: FailedAt): Line => {
     : t`${ownClause(f)} at range end ${nm(f.end)}`;
 };
 
+/** "x has no range to search", or "x has no minimum" where the range has the other end. */
+const rangeMissingClause = (d: NotDeterminedData, path: FailedAt['path']): Line => {
+  const where = path.length ? t` in block ${blockSegment(path)}` : '';
+  return d.missing
+    ? andLines(d.missing.map((m) => t`${nm(m.name)}${where} has no ${m.end}`))
+    : t`${andLines(d.names.map((n) => [nm(n)]))}${where} ${d.names.length > 1 ? 'have' : 'has'} no range to search`;
+};
+
 const ownClause = (f: FailedAt): Line =>
   isWithinTableError(f.cause)
     ? withinErrorClause(f)
     : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
-      ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+      ? rangeMissingClause(f.cause.data, f.path)
       : isOfSimplified(f.cause)
         ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${withheldClause(pointerTo(f))}`
         : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));

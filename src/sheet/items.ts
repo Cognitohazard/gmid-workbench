@@ -1617,6 +1617,7 @@ const decisionCause = (
     names: d.names,
     message: w.message,
     ...(d.sizes ? { sizes: d.sizes } : {}),
+    ...(d.missing ? { missing: d.missing } : {}),
     ...stage,
   },
 });

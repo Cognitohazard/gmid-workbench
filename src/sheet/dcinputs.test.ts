@@ -508,7 +508,7 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
 
   it('needs a range to re-solve the node in', () => {
     expect(errors(onNode({ hold: 'X + vgs', min: undefined }))).toContainEqual(
-      expect.stringMatching(/X has no range to search/),
+      expect.stringMatching(/X has no minimum\. Type one\./),
     );
   });
 

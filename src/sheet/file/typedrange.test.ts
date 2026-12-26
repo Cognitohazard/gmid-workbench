@@ -131,7 +131,7 @@ const loaded = (P1: number, m1: object = {}): FileSheet => ({
   required: { P1 },
 });
 
-describe('a typed range with one end', () => {
+describe('the typed range of a quantity of a transistor', () => {
   // The gate is above each source of the circuit, so only the gm/ID of the table limits it. The table has
   // gm/IDs on both sides of 8 and 16, and lengths on both sides of 0.6 µm.
   const amplifier = (name: string, unit: string, range: object, over: object): FileSheet => ({
@@ -163,28 +163,46 @@ describe('a typed range with one end', () => {
     expect(res.values.g).toBeCloseTo(found, 4);
   });
 
-  it('goes on across the table where it holds no solution, and names the end that the value misses', () => {
-    const res = twice({ min: 18 });
+  it.each([
+    [{ min: 18 }, /needs g = 16\s\/V, but its range starts at 18\s\/V\.$/],
+    [{ min: 18, max: 25 }, /needs g = 16\s\/V, but its range starts at 18\s\/V\.$/],
+    [{ min: 9, max: 12 }, /needs g = 16\s\/V, but its range ends at 12\s\/V\.$/],
+    [{ min: 50, max: 60 }, /needs g = 16\s\/V, but its range starts at 50\s\/V\.$/],
+  ])('of a gm/ID goes on across the table where %j holds no solution', (range, text) => {
+    const res = twice(range);
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(reason(res)[0]).toMatch(/needs g = 16\s\/V, but its range starts at 18\s\/V\.$/);
-    const long = run(amplifier('L1', 'm', { min: 1.5e-6 }, { required: { 'L1*L1': 3.6e-13 } }));
-    expect(long.values.L1).toBeCloseTo(6e-7, 12);
-    expect(reason(long)[0]).toMatch(/needs L1 = 600\snm, but its range starts at 1\.5\sµm\.$/);
+    expect(res.values.g).toBeCloseTo(16, 4);
+    expect(reason(res)[0]).toMatch(text);
   });
 
-  it('needs its other end where no table and no circuit gives it', () => {
-    const res = run(
-      amplifier(
-        'W1',
-        'm',
-        { max: 1e-5 },
-        {
+  it.each([
+    [{ min: 1.5e-6 }, /needs L1 = 600\snm, but its range starts at 1\.5\s.m\.$/],
+    [{ min: 1.5e-6, max: 2e-6 }, /needs L1 = 600\snm, but its range starts at 1\.5\s.m\.$/],
+    [{ min: 3e-6, max: 5e-6 }, /needs L1 = 600\snm, but its range starts at 3\s.m\.$/],
+  ])('of a length goes on across the table where %j holds no solution', (range, text) => {
+    const res = run(amplifier('L1', 'm', range, { required: { 'L1*L1': 3.6e-13 } }));
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.L1).toBeCloseTo(6e-7, 12);
+    expect(reason(res)[0]).toMatch(text);
+  });
+
+  it('of a width needs both ends, because no table and no circuit gives them', () => {
+    const wide = (range: object): SheetResult =>
+      run(
+        amplifier('W1', 'm', range, {
           required: { 'M1.gm': 1e-4 },
           transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, id: 1e-5, W: 'W1' }],
-        },
-      ),
-    );
-    expect(reason(res)[0]).toMatch(/W1 has no range to search/);
+        }),
+      );
+    const why = 'because the tool has no range of its own for a width.';
+    expect(reason(wide({ max: 1e-5 }))).toEqual(['W1 has no minimum.', `Type one, ${why}`]);
+    expect(reason(wide({ min: 1e-6 }))).toEqual(['W1 has no maximum.', `Type one, ${why}`]);
+    expect(reason(wide({}))[0]).toBe('W1 has no range to search.');
+    // A range that holds no solution is not widened either.
+    const small = wide({ min: 1e-9, max: 2e-9 });
+    expect(small.verdict?.verdict).toBe('undetermined');
+    expect(small.values.W1).toBeUndefined();
+    expect(reason(small)[0]).toMatch(/at any W1 that it tried, from 1\snm to 2\snm\.$/);
   });
 });
 

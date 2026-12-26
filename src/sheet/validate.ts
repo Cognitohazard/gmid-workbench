@@ -985,7 +985,7 @@ export const paramsOfTree = (sheet: LinedSheet): TreeParam[] =>
     }));
   });
 
-/** A solved or held param that states no range and may go without one (openRanges). */
+/** A solved or held param that may go without a typed range (openRanges). */
 export interface OpenParam extends TreeParam {
   /** The quantity that it is of some transistors, where it is their length or their gm/ID. */
   readonly sets?: { readonly quantity: 'l' | 'gm_id'; readonly of: readonly Level[] };
@@ -1001,21 +1001,30 @@ export interface OpenParam extends TreeParam {
  * else — a current, a ratio, a resistance — is the design's scale, which only its author can say where
  * to look for.
  */
-export function openRanges(
+export const openRanges = (sheet: LinedSheet): readonly OpenParam[] =>
+  withRangeRead(
+    sheet,
+    paramsOfTree(sheet).filter(({ p }) => !ranged(p)),
+  );
+
+/** The solved and held params among `params` whose range is read: each length and each gm/ID, whose table
+ *  holds more than a typed range, and each voltage that states no range (openRanges). */
+export function withRangeRead(
   sheet: LinedSheet,
-  params: readonly TreeParam[] = paramsOfTree(sheet),
+  params: readonly TreeParam[],
 ): readonly OpenParam[] {
-  const rangeless = params.filter(({ p }) => (solvedRelation(p) || holds(p)) && !ranged(p));
-  if (!rangeless.length) return [];
+  const solved = params.filter(({ p }) => solvedRelation(p) || holds(p));
+  if (!solved.length) return [];
   const lengths = setBy(sheet, 'L');
   const gmIds = setBy(sheet, 'gm_id');
   const wired = flattened(sheet);
-  return rangeless.flatMap((x): OpenParam[] => {
+  return solved.flatMap((x): OpenParam[] => {
     const ofLength = lengths.get(x.id);
     if (ofLength) return [{ ...x, sets: { quantity: 'l', of: ofLength } }];
     const ofGmId = gmIds.get(x.id);
     if (ofGmId) return [{ ...x, sets: { quantity: 'gm_id', of: ofGmId } }];
-    return wired && (x.p.unit === undefined || x.p.unit === 'V') ? [x] : [];
+    const isVoltage = x.p.unit === undefined || x.p.unit === 'V';
+    return wired && isVoltage && !ranged(x.p) ? [x] : [];
   });
 }
 
@@ -1338,6 +1347,7 @@ function paramProblems(doc: LinedSheet, open: ReadonlySet<SheetVar>): QAWarning[
             ? 'twice'
             : 'missing',
         names: issue.params,
+        ...(issue.missing ? { missing: issue.missing } : {}),
       },
     });
   }

@@ -14,6 +14,7 @@ import type {
   NodeInRange,
   SourceRead,
   VoltageFrom,
+  MissingEnd,
 } from './types';
 import type { ProofDirection, TableErrorReason } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
@@ -151,6 +152,9 @@ export interface NotDeterminedData {
    *  found, with its fix. `why` is the first's. `names` are the first's on an equation's item, and
    *  on the sheet's own item the solved params the problems withhold. */
   readonly structure?: readonly StructureProblem[];
+  /** For values whose typed range has only one end, and that need both: each value and the end that
+   *  is missing. */
+  readonly missing?: readonly MissingEnd[];
   /** For a search range outside the range its wires permit: each range, and the wires'. */
   readonly ranges?: readonly {
     readonly name: string;

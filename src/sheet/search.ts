@@ -2580,7 +2580,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
     });
   let first = !gate?.design;
   for (let issue = nextIssue(); issue; issue = nextIssue()) {
-    const { params: names, message } = issue;
+    const { params: names, message, missing } = issue;
     for (const n of names) {
       notFound(n);
       unsearched.set(n, issue.range ? 'no-range' : 'declaration');
@@ -2589,7 +2589,10 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
     // says it has nowhere to be searched. Any other declaration problem is the sheet's.
     if (first && issue.range)
       fail(
-        { kind: 'not-determined', data: { why: 'range-missing', names, message } },
+        {
+          kind: 'not-determined',
+          data: { why: 'range-missing', names, message, ...(missing ? { missing } : {}) },
+        },
         { params: names },
       );
     else if (first)

@@ -13,7 +13,7 @@ import { REF, flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
 import { solvedRelation, type LinedSheet } from './lines';
 import { quantityText, rangeText } from './quantity';
-import { openRanges, paramsOfTree, spelled, type OpenParam } from './validate';
+import { paramsOfTree, spelled, withRangeRead, type OpenParam } from './validate';
 import { nodeId } from './voltages';
 import { loopsOf, rowOf, type NodePlan } from './plan';
 
@@ -321,8 +321,8 @@ export function readWiringRanges(
  * The range that is read for each solved param of the tree, by its path, and for each held one that
  * states no range. It is read once at the top of the tree, where the whole netlist is. A param that is
  * the voltage of a node gets the range that the nodes around it permit, wherever in the tree it is
- * declared. A param with no range of its own (openRanges) that is the length or the gm/ID of a device
- * gets the values that its tables hold. A voltage with no range of its own that no node limits runs from
+ * declared. One that is the length or the gm/ID of a device (withRangeRead) gets the values that its
+ * tables hold. A voltage with no range of its own that no node limits runs from
  * 0 V to the largest V_DS that a table of the circuit holds. `imposed` holds the params that the run sets,
  * by path. `valueOf` gives the value of a param or of a node at this point, by its unknown, where no search
  * is behind it.
@@ -350,7 +350,7 @@ export function rangesOfTree(
 ): ReadonlyMap<string, FoundRange> {
   const sheet = circuit.top.at as LinedSheet;
   const params = paramsOfTree(sheet);
-  const open = new Map(openRanges(sheet, params).map((x) => [x.id, x]));
+  const open = new Map(withRangeRead(sheet, params).map((x) => [x.id, x]));
   const typed = new Map<string, string>();
   const reach = new Map<string, [number, number]>();
   const asked = params.filter(({ p, id, atom }) => {
@@ -487,6 +487,13 @@ function rangeWithEnds(p: SheetVar, what: string, read: FoundRange | undefined):
   const own = { param, range: author, from: 'author' as const, author };
   const first = `${what} is searched in the author's range`;
   if (!read) return { ...own, note: first };
+  if (found?.from === 'table') {
+    const whole = `${HELD[found.quantity ?? 'l']}, ${span(found.range)}`;
+    const isApart = author[1] <= found.range[0] || author[0] >= found.range[1];
+    return isApart
+      ? { ...found, param, note: `${what}: its range ${span(author)} lies outside ${whole}` }
+      : { ...own, ...found, note: `${first} ${span(author)}, and then over ${whole}` };
+  }
   const wires = read.wires ? { wires: read.wires } : {};
   if ('why' in read) {
     const { why } = read;

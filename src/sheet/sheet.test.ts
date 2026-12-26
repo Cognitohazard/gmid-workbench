@@ -663,10 +663,16 @@ describe('evaluateSheet — closing a bias loop', () => {
     it('refuses a param that solves for something with no range to search in', () => {
       // Without min and max there is nothing to search; the stored value would become a guess the
       // answer depends on, which is exactly what a solve must never have.
-      for (const range of [{}, { min: 0.05 }, { min: 0.6, max: 0.05 }, { min: 0.3, max: 0.3 }]) {
+      const none =
+        'vstar_est has no range to search. Give it a range, with its minimum below its maximum.';
+      for (const [range, message] of [
+        [{}, none],
+        [{ min: 0.05 }, 'vstar_est has no maximum. Type one.'],
+        [{ max: 0.6 }, 'vstar_est has no minimum. Type one.'],
+        [{ min: 0.6, max: 0.05 }, none],
+        [{ min: 0.3, max: 0.3 }, none],
+      ] as const) {
         const doc = solving({ name: 'vstar_est', value: 0.3, ...range, solveFor: 'vstar_actual' });
-        const message =
-          'vstar_est has no range to search. Give it a range, with its minimum below its maximum.';
         expect(
           validateSheet(doc)
             .filter((w) => w.severity === 'error')

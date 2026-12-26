@@ -212,6 +212,12 @@ export type FindingAbout =
       readonly decision: 'missing' | 'unmoved' | 'range' | 'twice';
       readonly names: readonly string[];
       readonly sizes?: readonly string[];
+      /** The end that each range leaves out, where each one has exactly one end. */
+      readonly missing?: readonly {
+        readonly name: string;
+        readonly end: 'minimum' | 'maximum';
+        readonly unit?: string;
+      }[];
     }
   | ({ readonly kind: 'netlist' } & NetlistAbout)
   | EntryAbout;

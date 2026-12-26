@@ -365,13 +365,29 @@ export function declarationWhy(
   return twice ? 'decision-twice' : 'decision-missing';
 }
 
+/** The one end that a typed range leaves out, for a value that has no range of its own: the value, the
+ *  end, and its unit. */
+export interface MissingEnd {
+  readonly name: string;
+  readonly end: 'minimum' | 'maximum';
+  readonly unit?: string;
+}
+
+/** The end that the typed range of `p` leaves out, where it states exactly one. */
+const missingEnd = ({ name, unit, min, max }: SheetVar): MissingEnd[] => {
+  const [low, high] = [Number.isFinite(min), Number.isFinite(max)];
+  return low === high
+    ? []
+    : [{ name, end: low ? 'maximum' : 'minimum', ...(unit === undefined ? {} : { unit }) }];
+};
+
 /** constraintProblem with the params it is about — what a failed solve names as its unknowns. A
  *  problem that every one of several params shares is said once, naming them all, so an author
  *  fixes the document in one pass rather than one param per run. */
 export function constraintIssue(
   params: readonly SheetVar[],
   open: OpenRange = () => ({ ok: false }),
-): { params: string[]; message: string; range?: true } | null {
+): { params: string[]; message: string; range?: true; missing?: readonly MissingEnd[] } | null {
   /** Each of `ps` that states no range and may not go without one, with why no range could be
    *  read for it where that is known. */
   const rangeless = (ps: readonly SheetVar[]): { p: SheetVar; why?: string }[] =>
@@ -384,14 +400,21 @@ export function constraintIssue(
   const needsRange = (need: readonly { p: SheetVar; why?: string }[]) => {
     const many = need.length > 1;
     const ps = need.map((n) => n.p);
-    return rangeIssue(
-      ps,
-      `${andList(ps.map((p) => p.name))} ${many ? 'have' : 'has'} no range to search. ` +
-        `Give ${many ? 'each of them' : 'it'} a range, with its minimum below its maximum.` +
-        need
-          .flatMap((n) => (n.why ? [` No range is known for ${n.p.name}: ${n.why}.`] : []))
-          .join(''),
-    );
+    // Where the tables or the circuit would give a range and could not, the reason says more.
+    const missing = need.flatMap((n) => (n.why ? [] : missingEnd(n.p)));
+    return {
+      ...rangeIssue(
+        ps,
+        missing.length === ps.length
+          ? missing.map((m) => `${m.name} has no ${m.end}. Type one.`).join(' ')
+          : `${andList(ps.map((p) => p.name))} ${many ? 'have' : 'has'} no range to search. ` +
+              `Give ${many ? 'each of them' : 'it'} a range, with its minimum below its maximum.` +
+              need
+                .flatMap((n) => (n.why ? [` No range is known for ${n.p.name}: ${n.why}.`] : []))
+                .join(''),
+      ),
+      ...(missing.length === ps.length ? { missing } : {}),
+    };
   };
   const issue = (p: SheetVar | readonly SheetVar[], message: string) => ({
     params: (Array.isArray(p) ? p : [p]).map((q: SheetVar) => q.name),
