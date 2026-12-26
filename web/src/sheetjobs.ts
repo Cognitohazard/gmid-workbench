@@ -62,7 +62,6 @@ import {
 import { describeBinding } from './families';
 import { broughtUpToDate } from './earliertables';
 import {
-  checkedEntry,
   partReader,
   readFile,
   readTable,

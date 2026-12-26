@@ -14,13 +14,7 @@
 // contexts) degrades to in-memory only, and the write and delete calls report whether they
 // took effect so the page can say so instead of showing a table as stored when it is not.
 
-import {
-  hasCurrentFacts,
-  isBlockList,
-  type AnyTable,
-  type QAWarning,
-  type TableHeader,
-} from '@gmid/mostab-core';
+import { isBlockList, type AnyTable, type QAWarning, type TableHeader } from '@gmid/mostab-core';
 
 const DB = 'gmid';
 /** The values of the tables. */
@@ -239,8 +233,7 @@ const saneEntry = ({ table, warnings }: Partial<TableEntry> = {}): boolean =>
   saneHeader(table) &&
   table.grid.quantities instanceof Set &&
   isBlockList(table.parts ?? {}, table.grid.axes, table.grid.quantities.size) &&
-  !!table.facts &&
-  hasCurrentFacts(table);
+  !!table.facts;
 
 /** Whether what a restored table says of itself is sound: real, finite, strictly ascending axis vectors, and a
  *  `shape` that agrees with them. */

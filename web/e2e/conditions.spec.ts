@@ -54,7 +54,7 @@ interface Stored {
   extra: Record<string, unknown>;
 }
 
-/** Every stored table, read straight from IndexedDB. */
+/** What the browser holds of every stored table beside its values, read straight from IndexedDB. */
 const stored = (page: Page): Promise<Stored[]> =>
   page.evaluate(
     () =>
@@ -62,19 +62,19 @@ const stored = (page: Page): Promise<Stored[]> =>
         const req = indexedDB.open('gmid');
         req.onsuccess = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains('tables')) return (db.close(), resolve([]));
-          const store = db.transaction('tables').objectStore('tables');
+          if (!db.objectStoreNames.contains('entries')) return (db.close(), resolve([]));
+          const store = db.transaction('entries').objectStore('entries');
           const keys = store.getAllKeys();
           const vals = store.getAll();
           vals.onsuccess = () => {
             db.close();
             resolve(
               vals.result.map((r, i) => {
-                const t = r.table;
+                const t = r.entry.table;
                 return {
                   key: String(keys.result[i]),
                   device: t.id.device,
-                  condition: t.id.condition ?? { corner: t.id.corner, temp: t.id.temp },
+                  condition: t.id.condition,
                   temp: t.meta.temp,
                   filled: t.meta.filled ?? [],
                   unset: t.meta.unset ?? [],

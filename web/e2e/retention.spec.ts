@@ -214,8 +214,8 @@ test('retention: a table stored before import dates were recorded restores and s
   await openSettings(page, 'stored');
   const bare = row(page, 'bare_dev');
   await expect(bare).toHaveAttribute('data-stored', 'stored');
-  // Three axis values and three columns of three, eight bytes each.
-  await expect(bare.locator('[data-stored-size]')).toHaveText('96\u00a0B');
+  // Two columns with a head, three numbers and a checksum, in eight bytes each.
+  await expect(bare.locator('[data-stored-size]')).toHaveText('80\u00a0B');
   await expect(bare.locator('[data-stored-date]')).toHaveText('import date not recorded');
 });
 

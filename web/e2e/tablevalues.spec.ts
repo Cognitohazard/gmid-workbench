@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { columnOf, importMostab, tableContentHash } from '../../src/index';
+import {
+  columnOf,
+  importMostab,
+  tableContentHash,
+  type Condition,
+  type DeviceTable,
+} from '../../src/index';
+import { formerHash } from '../../src/formerhash';
 import {
   generateDemoDevice,
   scaleQuantities,
@@ -139,6 +146,84 @@ const deletedElsewhere = (page: Page, key: string): Promise<void> =>
     key,
   );
 
+/** Change a few bytes in each part of the values that the browser holds of one table. */
+const damaged = (page: Page, key: string): Promise<void> =>
+  page.evaluate(async (k) => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const open = indexedDB.open('gmid');
+      open.onsuccess = () => resolve(open.result);
+    });
+    const tables = (mode: IDBTransactionMode) =>
+      db.transaction('tables', mode).objectStore('tables');
+    const done = <T>(r: IDBRequest<T>) =>
+      new Promise<T>((resolve) => (r.onsuccess = () => resolve(r.result)));
+    const record = await done(tables('readonly').get(k));
+    const bytes = new Uint8Array(await record.values.arrayBuffer());
+    for (let i = 0; i < bytes.length; i += 64) bytes[i] ^= 1;
+    await done(tables('readwrite').put({ ...record, values: new Blob([bytes]) }, k));
+    db.close();
+  }, key);
+
+/** `table` at another condition. */
+const at = (table: DeviceTable, condition: Condition): DeviceTable => ({
+  ...table,
+  id: { ...table.id, condition },
+});
+
+/** Write a store as the first build that had one wrote it, with the table of a file at one condition under
+ *  each of `keys`. Gives that table. */
+async function earlierStore(
+  page: Page,
+  keys: readonly string[] | ((t: DeviceTable) => string[]),
+): Promise<DeviceTable> {
+  const text = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8');
+  const read = importMostab(new TextEncoder().encode(text));
+  if (!read.ok) throw new Error('the fixture does not import');
+  const [table] = read.dataset.tables;
+  // A page of the same origin without the app, so the store is there before the app opens it.
+  await page.route('**/before', (r) => r.fulfill({ contentType: 'text/html', body: '' }));
+  await page.goto('/before');
+  await page.evaluate(
+    async ({ id, meta, axes, shape, columns, passthrough, records }) => {
+      const grid = {
+        axes: axes.map((a) => ({ name: a.name, values: Float64Array.from(a.values) })),
+        shape,
+        quantities: new Map(columns.map(([k, v]) => [k, Float64Array.from(v)])),
+      };
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('gmid', 1);
+        open.onerror = () => reject(open.error);
+        open.onupgradeneeded = () => open.result.createObjectStore('tables');
+        open.onsuccess = () => {
+          const tx = open.result.transaction('tables', 'readwrite');
+          const importedAt = Date.UTC(2026, 0, 2);
+          for (const { key, condition } of records) {
+            const t = { id: { ...id, condition }, meta, passthrough: new Set(passthrough), grid };
+            tx.objectStore('tables').put({ v: 1, table: t, importedAt }, key);
+          }
+          tx.oncomplete = () => (open.result.close(), resolve());
+        };
+      });
+    },
+    {
+      id: { device: table.id.device },
+      meta: JSON.parse(JSON.stringify(table.meta)) as typeof table.meta,
+      axes: table.grid.axes.map((a) => ({ name: a.name, values: [...a.values] })),
+      shape: [...table.grid.shape],
+      // It stored the coordinates of every point as columns too.
+      columns: [...table.grid.quantities.keys(), ...table.grid.axes.map((a) => a.name)].map(
+        (k): [string, number[]] => [k, [...columnOf(table.grid, k)!]],
+      ),
+      passthrough: [...(table.passthrough ?? [])],
+      records: (typeof keys === 'function' ? keys(table) : keys).map((key, i) => ({
+        key,
+        condition: CONDITIONS[i],
+      })),
+    },
+  );
+  return table;
+}
+
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -216,62 +301,14 @@ test('table values: a chart reads its table and its overlays when they are drawn
 test('table values: a store that an earlier build wrote opens with every table, and gets its entries', async ({
   page,
 }) => {
-  const text = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8');
-  const read = importMostab(new TextEncoder().encode(text));
-  if (!read.ok) throw new Error('the fixture does not import');
-  const [table] = read.dataset.tables;
-  // A page of the same origin without the app, so the store is there before the app opens it.
-  await page.route('**/before', (r) => r.fulfill({ contentType: 'text/html', body: '' }));
-  await page.goto('/before');
-  await page.evaluate(
-    async ({ id, meta, axes, shape, columns, passthrough }) => {
-      const table = (corner: string) => ({
-        id: { ...id, condition: { corner, temp: 27 } },
-        meta,
-        passthrough: new Set(passthrough),
-        grid: {
-          axes: axes.map((a) => ({ name: a.name, values: Float64Array.from(a.values) })),
-          shape,
-          quantities: new Map(columns.map(([k, v]) => [k, Float64Array.from(v)])),
-        },
-      });
-      await new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('gmid', 1);
-        open.onerror = () => reject(open.error);
-        open.onupgradeneeded = () => open.result.createObjectStore('tables');
-        open.onsuccess = () => {
-          const tx = open.result.transaction('tables', 'readwrite');
-          const importedAt = Date.UTC(2026, 0, 2);
-          for (const corner of ['tt', 'ss'])
-            tx.objectStore('tables').put(
-              { v: 1, table: table(corner), importedAt },
-              `old-${corner}`,
-            );
-          tx.oncomplete = () => (open.result.close(), resolve());
-        };
-      });
-    },
-    {
-      id: { device: table.id.device },
-      meta: JSON.parse(JSON.stringify(table.meta)) as typeof table.meta,
-      axes: table.grid.axes.map((a) => ({ name: a.name, values: [...a.values] })),
-      shape: [...table.grid.shape],
-      // It stored the coordinates of every point as columns too.
-      columns: [...table.grid.quantities.keys(), ...table.grid.axes.map((a) => a.name)].map(
-        (k): [string, number[]] => [k, [...columnOf(table.grid, k)!]],
-      ),
-      passthrough: [...(table.passthrough ?? [])],
-    },
-  );
+  const table = await earlierStore(page, ['old-tt', 'old-ss']);
 
   const seen = await watch(page);
   await page.goto('/');
   await expect(conditionChips(page)).toHaveCount(2);
   await storedBoth(page, 2);
   // Each is under the name that this build gives to the same file.
-  const names = ['tt', 'ss'].map((corner) =>
-    tableContentHash({ ...table, id: { ...table.id, condition: { corner, temp: 27 } } }),
-  );
+  const names = CONDITIONS.slice(0, 2).map((c) => tableContentHash(at(table, c)));
   const keys = (await stored(page)).tables;
   expect(keys.map((key) => key.split('#').at(-1)).sort()).toEqual(names.sort());
   await expect(page.locator('.grid .panel .cell[role=figure]').first()).toBeVisible();
@@ -283,6 +320,60 @@ test('table values: a store that an earlier build wrote opens with every table, 
   expect((await seen()).reads).toEqual([]);
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-row] [data-stored-date]').first()).toContainText('2026');
+});
+
+test('table values: a page that closes while it stores the tables of an earlier build again loses none', async ({
+  page,
+}) => {
+  // The list of an earlier build names each table by the hash of that build.
+  let before: string[] = [];
+  await earlierStore(page, (t) => {
+    before = CONDITIONS.map(
+      (c) => `${t.id.device} · ${c.corner} · ${c.temp}°C#${formerHash(at(t, c))}`,
+    );
+    return before;
+  });
+  await page.evaluate(
+    (order) =>
+      localStorage.setItem(
+        'gmid.tables',
+        JSON.stringify({ v: 2, order, active: 0, nominalByFamily: {}, names: {} }),
+      ),
+    before,
+  );
+  // The store takes three tables, and the next write doesn't end before the page closes.
+  await page.addInitScript(() => {
+    const { transaction } = IDBDatabase.prototype;
+    let left = sessionStorage.getItem('closed') ? Infinity : 3;
+    IDBDatabase.prototype.transaction = function (...args: Parameters<typeof transaction>) {
+      if (args[1] !== 'readwrite' || left-- > 0) return transaction.apply(this, args);
+      const never = () => ({});
+      return {
+        objectStore: () => ({ put: never, delete: never, count: never }),
+      } as unknown as IDBTransaction;
+    };
+  });
+  await page.goto('/');
+  await expect(page.locator('[data-store-renewing]')).toHaveText(
+    '3 of 9 tables are done. This happens once.',
+  );
+  await page.screenshot({ path: 'e2e/__screens__/tables-renewed.png' });
+  // A table that is imported meanwhile writes the list.
+  await loadDemo(page);
+  const listed = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('gmid.tables')!).order as string[]);
+  await expect.poll(async () => (await listed()).length).toBe(before.length + 1);
+
+  page.on('dialog', (d) => void d.accept());
+  await page.evaluate(() => sessionStorage.setItem('closed', 'yes'));
+  await page.reload();
+  await expect.poll(async () => (await stored(page)).tables.length).toBe(9);
+  await expect(conditionChips(page)).toHaveCount(9);
+  // Each is there once, under its present name, and the list says so.
+  const { tables } = await stored(page);
+  expect(tables.filter((k) => before.includes(k))).toEqual([]);
+  await expect.poll(async () => (await listed()).sort()).toEqual(tables.sort());
+  await expect(page.locator('[data-store-skipped]')).toHaveCount(0);
 });
 
 test('table values: the list that an earlier build writes deletes no stored table', async ({
@@ -313,50 +404,55 @@ test('table values: the list that an earlier build writes deletes no stored tabl
   expect(await page.evaluate(() => localStorage.getItem('gmid.devreg'))).toBeNull();
 });
 
-test('table values: a table that another tab deleted is named, and a sheet that needs it is undetermined', async ({
-  page,
-}) => {
-  const files = eighteenTables().slice(0, 4);
-  await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles(files);
-  await confirmImport(page);
-  await designateNominal(page, 'tt');
-  await showView(page, 'sheets');
-  await storedBoth(page, 4);
-  const { tables } = await stored(page);
-  await page.reload();
-  await expect(conditionChips(page)).toHaveCount(2);
-  await deletedElsewhere(
+const LOST = {
+  'that another tab deleted': deletedElsewhere,
+  'whose stored values are damaged': damaged,
+};
+for (const [what, lose] of Object.entries(LOST))
+  test(`table values: a table ${what} is named, and a sheet that needs it is undetermined`, async ({
     page,
-    tables.find((k) => k.startsWith('pmos_twin') && /\btt\b/.test(k))!,
-  );
+  }) => {
+    const files = eighteenTables().slice(0, 4);
+    await page.goto('/');
+    await page.locator('.load input[type=file]').setInputFiles(files);
+    await confirmImport(page);
+    await designateNominal(page, 'tt');
+    await showView(page, 'sheets');
+    await storedBoth(page, 4);
+    const { tables } = await stored(page);
+    await page.reload();
+    await expect(conditionChips(page)).toHaveCount(2);
+    await lose(
+      page,
+      tables.find((k) => k.startsWith('pmos_twin') && /\btt\b/.test(k))!,
+    );
 
-  await openAddMenu(page);
-  await page.getByRole('menuitem', { name: '5T OTA' }).first().click();
-  const note = page.locator('[data-store-unread]');
-  await expect(note).toContainText('could not read the stored values of pmos_twin · tt');
-  await expect(note).toContainText('Load the file again');
-  const verdict = page.locator('.sheetslot:not([hidden]) .panel [data-feasibility]');
-  await expect(verdict).toHaveAttribute('data-verdict', 'undetermined');
-  await page.screenshot({ path: 'e2e/__screens__/table-unread.png' });
+    await openAddMenu(page);
+    await page.getByRole('menuitem', { name: '5T OTA' }).first().click();
+    const note = page.locator('[data-store-unread]');
+    await expect(note).toContainText('could not read the stored values of pmos_twin · tt');
+    await expect(note).toContainText('Load the file again');
+    const verdict = page.locator('.sheetslot:not([hidden]) .panel [data-feasibility]');
+    await expect(verdict).toHaveAttribute('data-verdict', 'undetermined');
+    await page.screenshot({ path: 'e2e/__screens__/table-unread.png' });
 
-  // A chart of that table goes, and does not leave the curves of the table before it.
-  await showView(page, 'viewer');
-  const figure = page.locator('.grid .panel .cell[role=figure]');
-  await expect(figure.first()).toBeVisible();
-  await selectTable(page, 'pmos_twin', 'tt');
-  await expect(page.locator('.grid .panel .perr').first()).toContainText('could not read');
-  await expect(figure).toHaveCount(0);
-  await page.screenshot({ path: 'e2e/__screens__/chart-unread.png' });
+    // A chart of that table goes, and does not leave the curves of the table before it.
+    await showView(page, 'viewer');
+    const figure = page.locator('.grid .panel .cell[role=figure]');
+    await expect(figure.first()).toBeVisible();
+    await selectTable(page, 'pmos_twin', 'tt');
+    await expect(page.locator('.grid .panel .perr').first()).toContainText('could not read');
+    await expect(figure).toHaveCount(0);
+    await page.screenshot({ path: 'e2e/__screens__/chart-unread.png' });
 
-  // Its file loaded again ends both.
-  await page.locator('.load input[type=file]').setInputFiles(files[1]);
-  await confirmImport(page);
-  await expect(note).toHaveCount(0);
-  await expect(figure.first()).toBeVisible();
-  await showView(page, 'sheets');
-  await expect(verdict).toHaveText(/feasible|non-compliant/);
-});
+    // Its file loaded again ends both.
+    await page.locator('.load input[type=file]').setInputFiles(files[1]);
+    await confirmImport(page);
+    await expect(note).toHaveCount(0);
+    await expect(figure.first()).toBeVisible();
+    await showView(page, 'sheets');
+    await expect(verdict).toHaveText(/feasible|non-compliant/);
+  });
 
 test('table values: a table for this session only leaves no record, and works as a stored one', async ({
   page,
@@ -448,49 +544,4 @@ test('table values: the findings of another build stay until the table is checke
   await expect(conditionChips(page)).toHaveCount(1);
   await expect(page.locator('[data-qa-checked]')).toBeAttached();
   expect((await seen()).reads).toEqual([]);
-});
-
-test('table values: a table that does not read back after an update of the app is named and not used', async ({
-  page,
-}) => {
-  // A table with six digits, as a simulator writes it.
-  const csv = toMostabCsv(generateDemoDevice(FEW)).replace(/[\d.]+(e[+-]?\d+)?(?=[,\n])/g, (n) =>
-    String(Number(Number(n).toPrecision(6))),
-  );
-  await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles(file('demo.csv', csv));
-  await confirmImport(page);
-  await showView(page, 'sheets');
-  await storedBoth(page, 1);
-  // What the browser holds, as if an earlier build had stored the curves in another way.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        const open = indexedDB.open('gmid');
-        open.onsuccess = () => {
-          const tx = open.result.transaction(['tables', 'entries'], 'readwrite');
-          const table = tx.objectStore('tables').openCursor();
-          table.onsuccess = () => {
-            if (!table.result) return;
-            const record = table.result.value;
-            const { units } = record.table.grid.quantities.get('id');
-            const i = units.findIndex((u: number) => u > -127 && u !== 0);
-            units[i] -= 1;
-            table.result.update(record);
-          };
-          const entry = tx.objectStore('entries').openCursor();
-          entry.onsuccess = () => {
-            if (!entry.result) return;
-            const { value } = entry.result;
-            entry.result.update({
-              ...value,
-              entry: { ...value.entry, checkedBy: 'another build' },
-            });
-          };
-          tx.oncomplete = () => (open.result.close(), resolve());
-        };
-      }),
-  );
-  await page.reload();
-  await expect(page.locator('[data-store-unread]')).toContainText('nmos_demo');
 });

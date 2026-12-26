@@ -44,7 +44,6 @@ import {
   type DeviceOutline,
   type FromWorker,
   type JobKind,
-  type JobProgress,
   type JobReply,
   type JobRequest,
   type JobResults,
@@ -219,6 +218,7 @@ export const renewTable = (renew: DeviceTable): Promise<ReadTable> =>
 /** How much the calculations of the page keep of what they read from the tables [bytes]. */
 const LIMIT = 2 ** 31;
 /** The workers that calculate now. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is rendered reads it
 const calculating = new Set<Port>();
 
 /** Gives each worker that calculates, and the page, an equal share of the limit. A worker that is busy gets
