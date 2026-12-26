@@ -606,7 +606,8 @@ panel is about that one. A click on another one opens it. The rules about the li
   that has one in its library, and `+ design` below a line.
 - **What differs.** The choices in which a design differs from the open one stand at the right of its line, as
   in [the list of `Compare`](#two-designs-side-by-side). A design without numbers says `empty` there.
-  While the open design has no numbers, nothing stands there, because every number differs.
+  While the open design has no numbers, nothing stands there, because every number differs. `older version`
+  follows at each design whose sheet [is not the newest version](#a-newer-version-of-the-sheet).
 - **Names.** A new design is `design 1`, `design 2` and so on. The line of the open design has `rename` at its
   right. A click on that line, or Enter, turns the button into a text field. Enter keeps the name, and so does
   leaving the field. Escape or an empty text keeps the earlier one. A name that another design has gets a number
@@ -630,6 +631,31 @@ The list of the sheets, at the left of the title, is the same control (`SheetPic
 this kind, the letters that you type go to the entry that starts with them (`QuantityPicker.svelte`). In a window
 of 640 px or less, the two lists of the head row span the panel. What is too long for its line then goes on below
 the name.
+
+### A newer version of the sheet
+
+A design keeps the sheet that it had when you change an equation, a tie or a name in another design. When you
+open it, the mark `newer version` stands after the list of designs (`DesignVersion.svelte`). A click opens a panel
+below the mark, over the views. It shows what differs between the two versions of the sheet
+(`VersionPanel.svelte`). Escape closes it, and the cursor returns to the mark.
+
+- **The columns** are `this design` and `newer version`. Below the second one stand the designs that use the newer
+  version. It names two of them, then `and 2 more`.
+- **The rows** have one heading for each kind of difference, namely equations, connections, blocks, transistors,
+  outside the circuit, components, values and requirements. Only what differs has a row. The two forms of a wide equation stand one
+  below the other.
+- **No result stands in the panel**, because a version of a sheet is another way to calculate the same circuit. One
+  line below the rows tells when the verdict changes, as in `With the newer version, bias loop is non-compliant:
+  A_v`. The name of the requirement closes the panel and leads to its field. Where the newer version gives no
+  answer, the line has the reason instead, as in `bias loop is undetermined: Av gives no number.`
+- **`Update`** puts the open design on the newer version, with its own numbers. The sheet can set a quantity that
+  the design has as a number, or it can have no such part. A line above the buttons then names the number, as in
+  `Update takes out L of M5 500 nm.`, and `Undo` brings it back.
+- **`Keep own version`** turns the mark into the grey `own version`. Its panel has one button, `Use the newer
+  version`. The blue mark returns when the sheet changes again.
+
+The example has no mark, because it belongs to the sheet in the library. The rules about the versions are in
+`designs.ts` and `newerversion.ts`.
 
 ### The Design tab of a sheet with a circuit
 

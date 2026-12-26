@@ -1,0 +1,79 @@
+// The calculation of a design that is not the open one, for a panel that shows the two beside each other. It
+// runs while the panel is open, with the tables that are loaded now.
+//
+// Call once during component init.
+
+import {
+  selectionRun,
+  type CharacterizedDevice,
+  type ConditionRun,
+  type CornerSelection,
+  type sheetFile,
+} from '@gmid/mostab-core';
+import { calculatedDesign, countedDesign, type Design } from './designresults';
+import type { Bench } from './families';
+import { SheetEvaluator } from './sheetEvaluator.svelte';
+import { solverSettings } from './solver.svelte';
+
+export interface OtherDesignOpts {
+  /** The sheet with its design. A new object asks for a new calculation. */
+  readonly pair: () => sheetFile.Pair | undefined;
+  /** The device that names the conditions. */
+  readonly primary: () => CharacterizedDevice | undefined;
+  readonly corners: () => CornerSelection;
+  readonly bench: () => Bench;
+}
+
+export interface OtherDesign {
+  /** The design with the results that it has so far. */
+  readonly design: Design | undefined;
+  readonly isCalculating: boolean;
+}
+
+export function otherDesign({ pair, primary, corners, bench }: OtherDesignOpts): OtherDesign {
+  const evaluator = new SheetEvaluator('job');
+  $effect(() => () => evaluator.dispose());
+  const counted = $derived.by(() => {
+    const shown = pair();
+    return shown && countedDesign(shown);
+  });
+  const asked = $derived.by(() => {
+    const device = primary();
+    return device && counted && selectionRun(device, counted.counted.lines, corners());
+  });
+  /** Everything that the calculation reads. It is a new object when any of it changes, so an answer to
+   *  this object is about the inputs as they are now. */
+  const asking = $derived({
+    asked,
+    primary: primary(),
+    settings: solverSettings(),
+    tables: bench().revision,
+  });
+  let answer = $state.raw<{ readonly to: unknown; readonly runs: readonly ConditionRun[] }>();
+  $effect(() => {
+    const to = asking;
+    if (!to.asked?.keys.length || !to.primary) {
+      evaluator.cancel('run');
+      return;
+    }
+    const { doc, keys, base } = to.asked;
+    evaluator.request(
+      { kind: 'run', doc, keys: [...keys], ...(base ? { base } : {}), settings: to.settings },
+      { bench: bench(), primary: to.primary, about: to },
+      (runs, from) => (answer = { to: from.about, runs }),
+      () => (answer = { to, runs: [] }),
+    );
+  });
+  /** The runs of the design. Undefined while they are calculated. */
+  const runs = $derived(!asked?.keys.length ? [] : answer?.to === asking ? answer.runs : undefined);
+  const design = $derived(counted && calculatedDesign(counted, runs ?? [], primary()));
+
+  return {
+    get design() {
+      return design;
+    },
+    get isCalculating() {
+      return runs === undefined;
+    },
+  };
+}

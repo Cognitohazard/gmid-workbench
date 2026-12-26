@@ -32,6 +32,8 @@ export interface ListedDesign {
   /** The version of the sheet that it is calculated with. */
   readonly version: string;
   readonly design: sheetFile.FileDesign;
+  /** The newer version that the designer declined for it. */
+  readonly keptAgainst?: string;
   /** What the conversion from an earlier format changed. */
   readonly report?: SheetReport;
 }
@@ -101,6 +103,33 @@ export function isKept(designs: DesignList): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Two versions of the sheet
+// ---------------------------------------------------------------------------------------------
+
+/** The version of the sheet that changed last. */
+export const newestVersion = ({ versions }: DesignList): SheetVersion => versions.at(-1)!;
+
+/** Whether a design is calculated with an earlier version of the sheet. The example belongs to the sheet of the
+ *  library, so it is never one. */
+export const isOlder = (designs: DesignList, { id, version }: ListedDesign): boolean =>
+  id !== EXAMPLE && version !== newestVersion(designs).version;
+
+/** What the open design says of its version of the sheet. */
+export function openMark(designs: DesignList): sheetFile.VersionMark | undefined {
+  const design = openDesign(designs);
+  if (!isOlder(designs, design)) return undefined;
+  return design.keptAgainst === newestVersion(designs).version ? 'own version' : 'newer version';
+}
+
+/** The list after the designer declined the newest version of the sheet for the open design. */
+export const withOwnVersion = (designs: DesignList): DesignList => ({
+  ...designs,
+  list: designs.list.map((d) =>
+    d.id === designs.open ? { ...d, keptAgainst: newestVersion(designs).version } : d,
+  ),
+});
+
+// ---------------------------------------------------------------------------------------------
 // Titles
 // ---------------------------------------------------------------------------------------------
 
@@ -161,10 +190,10 @@ function added(
   { versions, list, open }: DesignList,
   { sheet, design }: Pair,
   id: string,
-  report?: SheetReport,
+  rest: Pick<ListedDesign, 'report' | 'keptAgainst'> = {},
 ): DesignList {
   const version = sheetFile.versionOf(sheet);
-  const entry = { id, version, design, ...(report ? { report } : {}) };
+  const entry = { id, version, design, ...rest };
   const own = list.filter((d) => d.id !== EXAMPLE);
   return {
     versions: versions.some((v) => v.version === version)
@@ -187,7 +216,7 @@ export function designsOf(
   const hasTitle = design.title !== sheet.title && design.title !== EXAMPLE;
   const title = hasTitle ? design.title : nextTitle([]);
   const id = uid();
-  const one = added(NONE, { sheet, design: { ...design, title } }, id, report);
+  const one = added(NONE, { sheet, design: { ...design, title } }, id, report && { report });
   const example = exampleOf(design.sheet);
   const both = example
     ? added(one, { ...example, design: { ...example.design, title: EXAMPLE } }, EXAMPLE)
@@ -198,7 +227,7 @@ export function designsOf(
 /** The list with one more design, which is open and has no numbers yet. It reads the same tables as the
  *  design that was open. */
 export function withEmpty(designs: DesignList): DesignList {
-  const { sheet } = designs.versions.at(-1)!;
+  const { sheet } = newestVersion(designs);
   const { sheet: name, tables } = openDesign(designs).design;
   const { design } = sheetFile.emptyPair(sheet, name);
   const title = nextTitle(designs.list);
@@ -257,7 +286,7 @@ export function withPair(
   const last =
     version === before.version
       ? versionFor(designs, before).changed
-      : designs.versions.at(-1)!.changed + 1;
+      : newestVersion(designs).changed + 1;
   const { title } = sheet;
   // A sheet that is not in a library has its title as its name.
   const nameOf = (name: string): string => (name === before.design.sheet ? design.sheet : name);
@@ -322,11 +351,14 @@ export function storedDesigns(
   if (panel.designs === undefined) return earlierDesigns(panel, context, at, lost);
   const stored = fieldsOf<DesignList>(panel.designs);
   const sheets = listOf<SheetVersion>(stored.versions);
-  const read = listOf<ListedDesign>(stored.list).flatMap(({ id, version, design, report }, i) => {
-    const sheet = sheets.find((v) => v.version === version)?.sheet;
+  const read = listOf<ListedDesign>(stored.list).flatMap((entry, i) => {
+    const { id, version: was, design, keptAgainst } = entry;
+    const sheet = sheets.find((v) => v.version === was)?.sheet;
     const loaded = opened(sourceOf({ pair: { sheet, design } }), context.shelf);
-    if (typeof id === 'string' && 'pair' in loaded)
-      return [{ id, was: version, pair: loaded.pair, report: storedReport(report) }];
+    if (typeof id === 'string' && 'pair' in loaded) {
+      const [{ pair }, report] = [loaded, storedReport(entry.report)];
+      return [{ id, was, pair, version: sheetFile.versionOf(pair.sheet), report, keptAgainst }];
+    }
     lost.push(nameIn('design', design, `${at}.designs.list[${i}]`));
     return [];
   });
@@ -335,15 +367,22 @@ export function storedDesigns(
     return undefined;
   }
   // Two versions can have one label by now. Their entry is then the one that changed last.
-  const versions = sheets.reduce<readonly SheetVersion[]>((before, { version, changed }, i) => {
-    const sheet = read.find(({ was }) => was === version)?.pair.sheet;
-    const number = Number.isFinite(changed) ? Number(changed) : i;
-    return sheet
-      ? withVersion(before, { version: sheetFile.versionOf(sheet), changed: number, sheet })
-      : before;
-  }, []);
+  const versions = sheets.reduce<readonly SheetVersion[]>(
+    (before, { version: was, changed }, i) => {
+      const of = read.find((d) => d.was === was);
+      const number = Number.isFinite(changed) ? Number(changed) : i;
+      return of
+        ? withVersion(before, { version: of.version, changed: number, sheet: of.pair.sheet })
+        : before;
+    },
+    [],
+  );
   const list = read.reduce<DesignList>(
-    (designs, { id, pair, report }) => added(designs, pair, id, report),
+    (designs, { id, pair, report, keptAgainst: was }) => {
+      const keptAgainst = read.find((d) => d.was === was)?.version;
+      const rest = { ...(report && { report }), ...(keptAgainst && { keptAgainst }) };
+      return added(designs, pair, id, rest);
+    },
     { ...NONE, versions },
   );
   const open = read.find(({ id }) => id === stored.open) ?? read[0];

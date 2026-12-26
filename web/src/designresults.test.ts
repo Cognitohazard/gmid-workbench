@@ -18,8 +18,10 @@ import {
   calculatedDesign,
   countedDesign,
   pairedConditions,
+  missedIn,
   primaryFor,
   resultRows,
+  whyNot,
   widthRows,
   type Design,
   type ResultCell,
@@ -165,6 +167,24 @@ describe('the results of two designs', () => {
     expect(inLine(resultRows(all, all, true)[0])).toMatchInlineSnapshot(
       `"A0 ≥ 15 | pass 19.88 at tt, V(out) = 700 mV | pass 19.88 at tt, V(out) = 700 mV | 0 %"`,
     );
+  });
+
+  it('say why a verdict is what it is, by the missed requirements or by the first point without an answer', () => {
+    const [first] = checks;
+    const missed = designOf(amplifier({ checks: [{ ...first, rhs: '1000' }] }));
+    expect(missed.verdict).toBe('non-compliant');
+    expect(missedIn(missed).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
+    expect(whyNot(missed, device)).toBeUndefined();
+
+    const at = (lhs: string): Design => designOf(amplifier({ checks: [{ ...first, lhs }] }));
+    const open = at('A0*sqrt(-1)');
+    expect(open.verdict).toBe('undetermined');
+    expect(whyNot(open, device)).toEqual({ text: 'The left side of gain gives no number.' });
+    expect(whyNot(at('A0*sqrt(1 - V(out))'), device)).toEqual({
+      at: expect.stringMatching(/^V\(out\)\s=\s1\.1\sV$/),
+      text: 'The left side of gain gives no number.',
+    });
+    expect([missedIn(now), whyNot(now, device)]).toEqual([[], undefined]);
   });
 
   it('can be shown for any damaged file that can be read', () => {

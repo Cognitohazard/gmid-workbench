@@ -21,7 +21,6 @@
   import Differences from './Differences.svelte';
   import {
     calculatedDesign,
-    countedDesign,
     pairedConditions,
     primaryFor,
     resultRows,
@@ -33,9 +32,8 @@
   import { devicePdk, type Bench } from './families';
   import { MARKS, type CountedFile, type FileRows } from './filerows';
   import { escapeHtml } from './labels';
+  import { otherDesign } from './otherDesign.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
-  import { SheetEvaluator } from './sheetEvaluator.svelte';
-  import { solverSettings } from './solver.svelte';
   import { LOOK } from './verdict';
 
   let {
@@ -138,11 +136,8 @@
     else chosen = value;
   }
 
-  // ── The calculation of the other design. It ends with the panel.
-  const evaluator = new SheetEvaluator('job');
-  $effect(() => () => evaluator.dispose());
+  // ── The calculation of the other design
   const pair = $derived(choice && ($state.snapshot(choice.pair) as sheetFile.Pair));
-  const other = $derived(pair && countedDesign(pair));
   const present = $derived(bench.primary);
   /** The device that names the process of each of the two, the other design first. */
   const processes = $derived(
@@ -162,43 +157,14 @@
         )
       : undefined,
   );
-  const asked = $derived(
-    primary && other
-      ? selectionRun(primary, other.counted.lines, paired?.selection ?? bench.corners)
-      : undefined,
-  );
-  /** Everything that the calculation reads. It is a new object when any of it changes, so an answer to
-   *  this object is about the inputs as they are now. */
-  const asking = $derived({
-    asked,
-    primary,
-    settings: solverSettings(),
-    tables: bench.revision,
+  const other = otherDesign({
+    pair: () => pair,
+    primary: () => primary,
+    corners: () => paired?.selection ?? bench.corners,
+    bench: () => bench,
   });
-  let answer = $state.raw<{ readonly to: unknown; readonly runs: readonly ConditionRun[] }>();
-  $effect(() => {
-    const to = asking;
-    if (!to.asked?.keys.length || !to.primary) {
-      evaluator.cancel('run');
-      return;
-    }
-    const { doc, keys, base } = to.asked;
-    evaluator.request(
-      { kind: 'run', doc, keys: [...keys], ...(base ? { base } : {}), settings: to.settings },
-      { bench, primary: to.primary, about: to },
-      (runs, from) => (answer = { to: from.about, runs }),
-      () => (answer = { to, runs: [] }),
-    );
-  });
-  /** The runs of the other design. Undefined while they are calculated. */
-  const otherRuns = $derived(
-    !asked?.keys.length ? [] : answer?.to === asking ? answer.runs : undefined,
-  );
 
   // ── The two columns
-  const one = $derived<Design | undefined>(
-    other && calculatedDesign(other, otherRuns ?? [], primary),
-  );
   const now = $derived(
     calculatedDesign(
       { counted, rows },
@@ -208,11 +174,12 @@
   );
   /** Whether each of the two is being calculated. The two columns then stand at different conditions, or
    *  one of them at an earlier change, so no row has a difference. */
-  const waits = $derived([otherRuns === undefined, isCalculating] as const);
+  const waits = $derived([other.isCalculating, isCalculating] as const);
   // What each column had before that. It stays in grey until the new numbers are there.
   let lastOne: { readonly of: string; readonly design: Design } | undefined;
   let lastNow: Design | undefined;
   const shownOne = $derived.by(() => {
+    const one = other.design;
     if (!one || !choice) return undefined;
     if (waits[0]) return lastOne?.of === choice.value ? lastOne.design : one;
     lastOne = { of: choice.value, design: one };
