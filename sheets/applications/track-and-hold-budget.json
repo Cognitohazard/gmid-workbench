@@ -1,108 +1,59 @@
 {
+  "formatVersion": 3,
   "title": "Track & hold budget",
   "description": "A track-and-hold front end sized from its two hard limits: the $kT/C$ sampled-noise floor sets the sampling capacitor, and the sampling switch sets the tracking bandwidth. The capacitor comes first ($C_s \\geq kT/v_n^2$). Then one NMOS switch is sized by its width, and its on-resistance follows from its current at a small $V_{DS}$. The netlist holds the track phase near its end. The gate is at VDD, the source is at the input voltage $V_{in}$, and $C_s$ on the drain is still vds_test above the input. So the current of the switch at that instant is the current that discharges $C_s$. Tracking settles as $\\tau = R_{on}*C_s$ and must resolve to the sampling accuracy within the track phase. Charge injection is an estimate from the channel charge that goes to $C_s$. The sheet assumes a simple NMOS switch. A simulation covers a bootstrapped or complementary switch and the real clock edge.",
-  "polarity": "n",
   "params": [
     {
       "name": "vn_kTC_target",
       "label": "kT/C noise",
-      "value": 7e-5,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "sampled thermal-noise RMS budget; sets the kT/C floor on C_s"
     },
     {
       "name": "C_s",
       "label": "sampling capacitor",
-      "value": 1e-12,
-      "min": 1e-13,
-      "max": 1e-11,
+      "owner": "choice",
       "unit": "F",
-      "role": "choice",
       "note": "sampling capacitor; larger lowers kT/C noise but slows tracking"
     },
     {
       "name": "VDD",
       "label": "supply",
-      "value": 1.2,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "supply, and the gate voltage of the switch in the track phase",
-      "class": "independent"
+      "note": "supply, and the gate voltage of the switch in the track phase"
     },
     {
       "name": "V_in",
       "label": "input voltage",
-      "value": 0.1,
-      "min": 0,
-      "max": 1.2,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the input voltage at the end of the track phase. An input at ground is the easiest case for the switch. A higher input leaves less gate drive, so the on-resistance rises and the switch settles more slowly. On sky130 at the typical corner and 27 °C, the shipped switch settles in time up to about 0.19 V, and it turns off at an input of about 0.5 V",
-      "class": "independent"
+      "note": "the input voltage at the end of the track phase. An input at ground is the easiest case for the switch. A higher input leaves less gate drive, so the on-resistance rises and the switch settles more slowly. On sky130 at the typical corner and 27 °C, the switch of the example settles in time up to about 0.19 V, and it turns off at an input of about 0.5 V"
     },
     {
       "name": "vds_test",
       "label": "triode probe V_DS",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the voltage that is still across the switch, small enough for the triode on-resistance. It is signed to the table axis",
-      "class": "independent"
+      "note": "the voltage that is still across the switch, small enough for the triode on-resistance."
     },
-    {
-      "name": "W_sw",
-      "label": "switch width",
-      "value": 5e-6,
-      "min": 1e-6,
-      "max": 5e-5,
-      "unit": "m",
-      "role": "choice",
-      "note": "switch width; wider lowers Ron but injects more charge"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 1.8e-7,
-      "min": 1.8e-7,
-      "max": 1e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "minimum channel length for a fast switch"
-    },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "minimum channel length for a fast switch" },
     {
       "name": "eps_settle",
       "label": "settling accuracy",
-      "value": 0.001,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "tracking settling accuracy; sets the number of time constants"
     },
-    {
-      "name": "T_track",
-      "label": "track time",
-      "value": 5e-9,
-      "unit": "s",
-      "role": "spec",
-      "note": "time available in the track phase"
-    },
-    {
-      "name": "qinj_target",
-      "label": "charge injection",
-      "value": 0.005,
-      "unit": "V",
-      "role": "spec",
-      "note": "charge-injection error budget on C_s"
-    }
+    { "name": "T_track", "label": "track time", "owner": "spec", "unit": "s", "note": "time available in the track phase" },
+    { "name": "qinj_target", "label": "charge injection", "owner": "spec", "unit": "V", "note": "charge-injection error budget on C_s" }
   ],
-  "givens": {
-    "L": "L",
-    "W": "W_sw",
-    "vgs": "VDD - V_in",
-    "vds": "vds_test",
-    "vsb": "V_in",
-    "region": "triode"
-  },
+  "imposed": { "ck": "VDD", "in": "V_in", "out": "V_in + vds_test" },
+  "transistors": [
+    { "name": "sw", "label": "Sampling switch", "type": "n", "d": "out", "g": "ck", "s": "in", "b": "gnd", "region": "triode", "L": "L" }
+  ],
+  "elements": [{ "name": "Cs", "kind": "C", "between": ["out", "gnd"], "value": "C_s" }],
   "equations": [
     {
       "name": "C_s_min",
@@ -112,25 +63,15 @@
     },
     {
       "name": "Ron",
-      "expr": "vds_test/id",
+      "expr": "vds_test/sw.id",
       "unit": "ohm",
       "note": "on-resistance from the current at a small drain-source voltage; estimate, because the on-resistance changes while the input moves"
     },
-    {
-      "name": "tau_track",
-      "expr": "Ron*C_s",
-      "unit": "s",
-      "note": "tracking time constant"
-    },
-    {
-      "name": "N_tau_req",
-      "expr": "ln(1/eps_settle)",
-      "unit": "1",
-      "note": "time constants needed to settle to eps_settle"
-    },
+    { "name": "tau_track", "expr": "Ron*C_s", "unit": "s", "note": "tracking time constant" },
+    { "name": "N_tau_req", "expr": "ln(1/eps_settle)", "unit": "1", "note": "time constants needed to settle to eps_settle" },
     {
       "name": "dV_qinj",
-      "expr": "cgg*(vgs - vth)/(2*C_s)",
+      "expr": "sw.cgg*(sw.vgs - sw.vth)/(2*C_s)",
       "unit": "V",
       "note": "charge-injection step: half the channel inversion charge cgg*(vgs - vth) onto C_s, the same form as the sampling-switch sheet; estimate, sim owns the clock edge"
     }
@@ -139,7 +80,7 @@
     {
       "id": "ktc-noise",
       "label": "kT/C noise",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "C_s",
       "op": ">=",
       "rhs": "C_s_min",
@@ -148,7 +89,7 @@
     {
       "id": "track-settling",
       "label": "track settling",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "T_track",
       "op": ">=",
       "rhs": "N_tau_req*tau_track",
@@ -157,31 +98,11 @@
     {
       "id": "charge-injection",
       "label": "charge injection",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "dV_qinj",
       "op": "<=",
       "rhs": "qinj_target",
       "note": "channel-charge dump onto C_s; estimate-grade, sim signs off with the real clock"
-    }
-  ],
-  "formatVersion": 2,
-  "nodes": {
-    "d": "out",
-    "g": "ck",
-    "s": "in",
-    "b": "gnd"
-  },
-  "levels": {
-    "ck": "VDD",
-    "in": "V_in",
-    "out": "V_in + vds_test"
-  },
-  "elements": [
-    {
-      "name": "Cs",
-      "kind": "C",
-      "between": ["out", "gnd"],
-      "value": "C_s"
     }
   ]
 }

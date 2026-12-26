@@ -1,0 +1,19 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "examples/nmos-noise-and-matching",
+  "values": {
+    "I_bias": 1e-5,
+    "L": { "value": 8e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "f_lo": 1,
+    "f_hi": 1e6,
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "vstar_floor": 0.12,
+    "vn_target": 4.5e-5,
+    "vos_target": 0.015,
+    "n_sigma": 3,
+    "V_ds": 0.6
+  }
+}

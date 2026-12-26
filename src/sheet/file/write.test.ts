@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES, example } from './file.fixtures';
 import type { FileSheet } from './form';
-import { readText } from './read';
+import { readSheet } from './read';
 import { writeSheet } from './write';
 
 const written = (sheet: Record<string, unknown>): string =>
@@ -11,8 +11,7 @@ const written = (sheet: Record<string, unknown>): string =>
 
 describe('writeSheet', () => {
   it.each(Object.entries(EXAMPLES))('writes %s back as it was read', (_name, text) => {
-    const { file } = readText(text);
-    expect(file && writeSheet(file)).toBe(text);
+    expect(writeSheet(JSON.parse(text) as FileSheet)).toBe(text);
   });
 
   it('writes the keys in one order, whatever order they come in', () => {
@@ -50,7 +49,7 @@ describe('writeSheet', () => {
   "found": { "for": "a1", "values": { "L1": 6.15e-7, "V(vinn)": 1.096 } }
 }
 `;
-    const { file, findings } = readText(text);
+    const { file, findings } = readSheet(JSON.parse(text));
     expect(findings).toEqual([]);
     expect(writeSheet(file!)).toBe(text);
   });

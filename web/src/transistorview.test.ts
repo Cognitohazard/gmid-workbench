@@ -1,10 +1,11 @@
 // The transistors of a sheet file as the Viewer shows them: the five-transistor OTA with its pair, its
 // load and its tail mirror.
 
-import { sheetFile } from '@gmid/mostab-core';
+import { nameAt, type sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { OTA } from '../e2e/circuit';
-import { fileRows } from './filerows';
+import { countedOf, fileRows } from './filerows';
+import { pairOf } from './pairs.fixtures';
 import { viewedTransistors, viewedValue } from './transistorview';
 
 type FileSheet = sheetFile.FileSheet;
@@ -12,9 +13,7 @@ type FileSheet = sheetFile.FileSheet;
 const FILE = { ...OTA, imposed: { ...OTA.imposed, vinn: 'V_vinp' } } as unknown as FileSheet;
 
 function opened(change: (file: FileSheet) => FileSheet = (file) => file) {
-  const file = change(structuredClone(FILE));
-  const { lines, findings } = sheetFile.readSheet(file);
-  const counted = { file, lines: lines!, findings, count: sheetFile.countStatements(lines!) };
+  const counted = countedOf(pairOf(change(structuredClone(FILE))))!;
   const rows = fileRows(counted);
   const rowOf = (name: string) =>
     rows.groups.flatMap((g) => g.rows).find((row) => row.name === name)!;
@@ -49,11 +48,7 @@ describe('the entries', () => {
   });
 
   it('names those whose width is a multiple', () => {
-    const { file, lines, findings } = (() => {
-      const read = sheetFile.readSheet(FILE);
-      return { file: FILE, lines: read.lines!, findings: read.findings };
-    })();
-    const rows = fileRows({ file, lines, findings, count: sheetFile.countStatements(lines) });
+    const rows = fileRows(countedOf(pairOf(FILE))!);
     expect(viewedTransistors(rows, () => undefined).map((t) => t.scaled)).toEqual([[], [], ['M5']]);
   });
 });
@@ -61,7 +56,7 @@ describe('the entries', () => {
 describe('a value', () => {
   it('has a field where the designer chooses it, with the name of the choice', () => {
     const { value } = opened();
-    expect(value('M1', 'gm_id')).toMatchObject({ number: 12, choice: 'gm_id_M1' });
+    expect(value('M1', 'gm_id')).toMatchObject({ number: 12, choice: nameAt('M1.gm_id') });
     expect(value('M1', 'gm_id').field?.id).toBe('transistors.0.gm_id');
     expect(value('M1', 'l')).toMatchObject({ number: 5e-7, choice: 'L_M1' });
   });

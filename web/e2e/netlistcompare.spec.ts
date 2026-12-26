@@ -1,8 +1,8 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { loadDemoPair, pickSheet, addSheet } from './helpers';
 
-// The comparison of a sheet with a netlist: opened from the line under the checks, it lists every
-// place where the two circuits differ, and the line then carries the result.
+// The comparison of a sheet with a netlist: opened from the list of `Compare`, it lists every place
+// where the two circuits differ. The line beside the wiring then carries the result, and opens it again.
 
 const SCREENS = 'e2e/__screens__';
 
@@ -44,18 +44,27 @@ const OTHER = 'PLUS MINUS VOUT IB VDD VSS';
 async function sheetPanel(page: Page, title = '5T OTA'): Promise<Locator> {
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, title);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, title);
   await expect(sp.locator('[data-wiring]')).toHaveText('wiring clean');
   return sp;
 }
 const line = (sp: Locator): Locator => sp.locator('[data-netlist-compare]');
+const compare = (sp: Locator): Locator => sp.getByRole('button', { name: 'Compare', exact: true });
+/** Opens the comparison with a netlist, and gives the picker for its file. */
+async function openPicker(page: Page, sp: Locator) {
+  await compare(sp).click();
+  const panel = sp.locator('[data-compare-panel]');
+  await panel.locator('.qtrigger').click();
+  const netlist = panel.getByRole('option', { name: 'a netlist…' });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), netlist.click()]);
+  return chooser;
+}
 const dialog = (page: Page): Locator => page.locator('[data-netlist-dialog]');
 
-/** Give the comparison a file, through the picker that the action opens. */
+/** Give the comparison a file. */
 async function openFile(page: Page, sp: Locator, text: string, name = 'ota.spice') {
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), line(sp).click()]);
+  const chooser = await openPicker(page, sp);
   await chooser.setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
   await expect(dialog(page)).not.toHaveAttribute('data-netlist-dialog', 'open');
 }
@@ -96,7 +105,7 @@ const SAME = 'The sheet and the netlist are the same circuit.';
 test('a sheet is the circuit of the netlist that the app writes from it', async ({ page }) => {
   const errors = watchErrors(page);
   const sp = await sheetPanel(page);
-  await expect(line(sp)).toHaveText('compare with a netlist');
+  await expect(line(sp)).toHaveCount(0);
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
   const text = await page.locator('[data-spice-text]').innerText();
@@ -129,12 +138,12 @@ test('a sheet is the circuit of the netlist that the app writes from it', async 
   );
   await dlg.screenshot({ path: `${SCREENS}/netlist-notes.png` });
 
-  // Escape closes it and gives focus back to the line, which now carries the result.
+  // Escape closes it and gives focus back to the button. The line now carries the result.
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
   await expect(line(sp)).toHaveText('✓ same circuit as 5t-ota.sp');
   await expect(line(sp)).toHaveAttribute('data-netlist-compare', 'same');
-  await expect(line(sp)).toBeFocused();
+  await expect(compare(sp)).toBeFocused();
   // The line opens the result again, with no question for a file.
   await line(sp).click();
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'compared');
@@ -142,7 +151,7 @@ test('a sheet is the circuit of the netlist that the app writes from it', async 
 
   // Another sheet has not been compared yet.
   await pickSheet(sp, 'Two-stage Miller OTA');
-  await expect(line(sp)).toHaveText('compare with a netlist');
+  await expect(line(sp)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -176,7 +185,7 @@ test('each difference is a row that opens, and names what to look at again', asy
     'n-channel transistor',
     /^look at .* and \d+ more results$/,
   ]);
-  await expect(cells(width)).toHaveText([/W of tail$/, /^1\s× bias$/, /^2\s× bias$/]);
+  await expect(cells(width)).toHaveText([/W of tail$/, /^1\s× bias\.ref$/, /^2\s× bias\.ref$/]);
 
   // A click anywhere on the row lands on its button, so the test has to force it on a cell. In the
   // open row the full sentence takes the place of the short line.
@@ -192,7 +201,7 @@ test('each difference is a row that opens, and names what to look at again', asy
   await opener.focus();
   await page.keyboard.press('Enter');
   await expect(opener).toHaveAttribute('aria-expanded', 'true');
-  await expect(width).toContainText('W = bias__W');
+  await expect(width).toContainText(/tail has [\d.]+\sµm and bias\.ref has [\d.]+\sµm/);
   await page.keyboard.press('Space');
   await expect(opener).toHaveAttribute('aria-expanded', 'false');
   await cells(width).nth(2).click({ force: true });
@@ -332,7 +341,7 @@ test('a device that the names do not tell apart is asked about', async ({ page }
   await expect(nmos.locator('[data-same-device="false"]')).toBeFocused();
   await expect(answers).toContainText('nmos_demo is not sky130_fd_pr__nfet_01v8');
   await expect(cells(dlg.locator('[data-difference]'))).toHaveText([
-    /device of \w+ and 3 more$/,
+    /device of bias\.ref and 3 more$/,
     'nmos_demo',
     'sky130_fd_pr__nfet_01v8',
   ]);
@@ -366,7 +375,7 @@ M4 c
   await openFile(page, sp, pair, 'pair.spice');
   const dlg = dialog(page);
   const parts = question(page, 'parts');
-  await expect(parts).toContainText('in (1) and in (2) can each be XA or XB.');
+  await expect(parts).toContainText('in and in_b can each be XA or XB.');
   // Three of the lines that were not read stand in the open, and the closed line has all of them.
   await expect(dlg.locator('[data-not-read] .remark')).toHaveCount(3);
   await expect(dlg.locator('[data-not-read]')).toContainText(
@@ -395,7 +404,7 @@ test('a model that nothing tells about is asked about, and pasted text is read',
   const errors = watchErrors(page);
   const sp = await sheetPanel(page);
   // The picker is cancelled, and the text is pasted.
-  await Promise.all([page.waitForEvent('filechooser'), line(sp).click()]);
+  await openPicker(page, sp);
   const dlg = dialog(page);
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'open');
   await expect(dlg.locator('[data-netlist-take]')).toHaveAttribute('aria-disabled', 'true');
@@ -520,10 +529,9 @@ test('a size that is missing on either side is not compared, and the line says s
   await page.keyboard.press('Escape');
   await expect(line(sp)).toHaveText('same circuit as ota.spice, not all sizes compared');
 
-  // A gm/ID that the table does not reach leaves the load of the sheet without a width.
-  const gmid = sp.locator('.svar[data-param="gm_id_ld"] .num');
-  await gmid.fill('60');
-  await gmid.blur();
+  // A supply that is too low leaves transistors of the sheet without a width.
+  await sp.getByLabel(/^V\(vdd\)/).fill('0.5');
+  await page.keyboard.press('Enter');
   await expect(sp.locator('[data-feasibility]')).not.toHaveAttribute(
     'data-verdict',
     /^(feasible|non-compliant)$/,

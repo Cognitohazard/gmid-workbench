@@ -423,6 +423,15 @@ export function describeBinding(binding: string): string {
   return id.pdk ? `${id.device} · ${id.pdk}` : id.device;
 }
 
+/** What a menu says of a stored binding that it doesn't offer. A sheet from before devices were named
+ *  holds the id of one table, which still finds its device. */
+export function bindingWords(binding: string, deviceOf: DeviceLookup): string {
+  const device = deviceOf(binding);
+  return device
+    ? `${deviceLabel(device)} · stored by table`
+    : `${describeBinding(binding)} (not loaded)`;
+}
+
 /** Everything about one device that a projection or a designation display reads: its identity,
  *  its members, and what it calls nominal — the condition AND how it came by it, because pinning
  *  the condition the automatic rule had already chosen changes nothing but the answer to "who

@@ -33,7 +33,12 @@ import {
 import { flatCircuit, statesWiring } from '../flat';
 import { equalNodes } from '../halves';
 import { sanitizeSheet, sheetRefusal } from '../load';
-import { resolveSheetRefs, type SheetRefHit, type SheetRefIndex } from '../resolve';
+import {
+  buildSheetRefIndex,
+  resolveSheetRefs,
+  type SheetRefHit,
+  type SheetRefIndex,
+} from '../resolve';
 import { treeOf, type SheetTree } from '../structure';
 import {
   DESCRIPTIVE_KEYS,
@@ -57,6 +62,7 @@ import {
 } from '../types';
 import { asBlock, type BlockSheet } from './asblock';
 import { withCopies } from './copies';
+import { isSheetFile } from './entries';
 import {
   FILE_VERSION,
   FIND,
@@ -76,8 +82,9 @@ import {
   type FileSized,
   type FileTransistor,
 } from './form';
+import { copyOf, type Library } from './library';
 import { meanVoltage, nodeVoltage, withJoinedNames, withNames, withSizes } from './names';
-import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
+import { currentCount, heldBySource, heldOutside, loopPorts, nodeValues } from './nodevoltages';
 import { addRequired, asFileLines, isBias, type OldLines } from './oldlines';
 import { withNewNames, type OldNames, type Renamed } from './oldnames';
 import { readSheet } from './read';
@@ -87,11 +94,9 @@ import { readSheet } from './read';
 // ---------------------------------------------------------------------------------------------
 
 export interface ConvertOptions {
-  /** The sheets that a block can name in `ref`. One that is a file of this format comes as it is, with
-   *  the sheets that it carries. */
-  readonly library?: SheetRefIndex;
-  /** The version of a sheet of the library, which a copy taken from there keeps. */
-  readonly versionOf?: (ref: string) => string | undefined;
+  /** The sheets that a block can name in `ref`. One that is a file of this format holds the sheets of
+   *  its blocks. */
+  readonly library?: Library;
   /** The name of the sheet in the library, where it is from there. */
   readonly path?: string;
 }
@@ -118,9 +123,11 @@ export interface Removed {
 }
 
 /** Why something is still to set: one statement too many, something that nothing sets, a search without
- *  a range, a sheet that the library doesn't have, a part of the old sheet that can't be read, or a
- *  statement that has no form in the new file. */
-export type ToSetWhy = 'too many' | 'not set' | 'no range' | 'no sheet' | 'damaged' | 'no form';
+ *  a range, a sheet that the library doesn't have, a part of the old sheet that can't be read, a
+ *  statement that has no form in the new file, or an end of the operating range that moved several values
+ *  together. The new sheet isn't checked at such an end. */
+export type ToSetWhy =
+  'too many' | 'not set' | 'no range' | 'no sheet' | 'damaged' | 'no form' | 'not checked';
 
 /** Something that the designer still has to decide. */
 export interface ToSet {
@@ -131,24 +138,15 @@ export interface ToSet {
   readonly why: ToSetWhy;
 }
 
-/** The ends of a slider of a choice, which the designer can accept as its range. */
-export interface Sweep {
-  readonly sheet?: string;
-  readonly choice: string;
-  readonly min: number;
-  readonly max: number;
-}
-
 export interface ConversionReport {
   readonly removed: readonly Removed[];
   readonly toSet: readonly ToSet[];
-  readonly sweeps: readonly Sweep[];
   /** What has a new name, because the new file can't have the old one. */
   readonly renamed: readonly (Renamed & { readonly sheet?: string })[];
 }
 
 export interface Converted {
-  /** Absent for a file that can't be read as a sheet, with the reason in `refused`. */
+  /** Absent for data that can't be read as a sheet, with the reason in `refused`. */
   readonly file?: FileSheet;
   readonly refused?: string;
   readonly report: ConversionReport;
@@ -156,33 +154,54 @@ export interface Converted {
 
 /**
  * The sheet file of a sheet in an earlier format. Each sheet that its blocks use comes with it, each
- * converted as if it were used alone. A file of this format comes back as it is.
+ * converted as if it were used alone.
  */
 export function convertSheet(raw: unknown, options: ConvertOptions = {}): Converted {
-  const report: Run['report'] = { removed: [], toSet: [], sweeps: [], renamed: [] };
-  if (isNew(raw)) return { file: raw, report };
+  const report: Run['report'] = { removed: [], toSet: [], renamed: [] };
   const refused = sheetRefusal(raw);
   if (refused !== undefined) return { refused, report };
   const lost: string[] = [];
   const doc = sanitizeSheet(raw, 0, lost);
   if (!doc) return { refused: 'The file is not a sheet. Load a sheet file.', report };
-  const { library = new Map() } = options;
-  const run: Run = { ...options, library, report };
-  run.report.toSet.push(...lost.map((what): ToSet => ({ what, why: 'damaged' })));
+  const library = buildSheetRefIndex(
+    [...(options.library ?? [])].flatMap(([path, sheet]) => {
+      const usable = isSheetFile(sheet) ? (sheet as unknown as SheetDoc) : undamaged(sheet);
+      return usable ? [{ path, doc: usable }] : [];
+    }),
+  );
+  const run: Run = { library, report };
+  run.report.toSet.push(
+    ...lost.map((path): ToSet => ({ what: lostName(raw, path), why: 'damaged' })),
+  );
   // A sheet in the library that is a file of this format needs no conversion (readBlock).
-  const old = new Map([...library].filter(([, hit]) => !isNew(sheetOf(hit))));
+  const old = new Map([...library].filter(([, hit]) => !isSheetFile(sheetOf(hit))));
   const whole = resolveSheetRefs(doc, old).doc;
   return { file: new Conversion(whole, doc, run, options.path).file, report };
 }
 
-const isNew = (sheet: unknown): sheet is FileSheet =>
-  isObject(sheet) && sheet.formatVersion === FILE_VERSION;
+/** A damaged description or note by the name of its entry, as `M1.note`. Any other damaged part keeps its
+ *  path, because the designer has to find it in the file. */
+function lostName(raw: unknown, path: string): string {
+  const [, list, index, key] = /^(\w+)\[(\d+)\]\.(\w+)$/.exec(path) ?? [];
+  if (!DESCRIPTIVE_KEYS.has(key)) return path;
+  const name = (raw as Record<string, readonly { name?: unknown }[]>)[list][Number(index)].name;
+  return typeof name === 'string' ? `${name}.${key}` : path;
+}
+
+/** A sheet in an earlier format, or undefined for one that loses something when it is read. Its blocks
+ *  are then listed as ones without a sheet. */
+function undamaged(sheet: unknown): SheetDoc | undefined {
+  if (sheetRefusal(sheet) !== undefined) return undefined;
+  const lost: string[] = [];
+  const doc = sanitizeSheet(sheet, 0, lost);
+  return lost.length ? undefined : doc;
+}
 
 const sheetOf = (hit: SheetRefHit | undefined): unknown =>
   hit && 'doc' in hit ? hit.doc : undefined;
 
 /** What the conversions of a sheet and of its blocks share. */
-interface Run extends ConvertOptions {
+interface Run {
   readonly library: SheetRefIndex;
   readonly report: { -readonly [K in keyof ConversionReport]: ConversionReport[K][number][] };
 }
@@ -221,12 +240,6 @@ export const OWN_NAMES: Readonly<Record<string, string>> = {
 };
 const OWN_NAME = 'M1';
 const ownName = (path = ''): string => heldIn(OWN_NAMES, path) ?? OWN_NAME;
-
-/** The outputs in the library that the test bench holds, because no gate of the sheet can move them and
- *  each current source of the sheet is ideal. */
-const HELD_OUTPUTS: Readonly<Record<string, readonly string[]>> = {
-  'applications/gm-c-filter-pole': ['outp', 'outn'],
-};
 
 // ---------------------------------------------------------------------------------------------
 // One sheet
@@ -281,7 +294,8 @@ interface Copy {
   readonly name: string;
   /** The sheet as it came. Two blocks with one text use one copy. */
   readonly text: string;
-  readonly libraryVersion?: string;
+  /** Whether the library has it, and not the old sheet itself. */
+  readonly isLibrary: boolean;
   readonly file: FileSheet;
   readonly as: BlockSheet;
   readonly gatePorts?: readonly string[];
@@ -347,7 +361,7 @@ class Conversion {
     private readonly stored: SheetDoc,
     private readonly run: Run,
     /** The name in the library, or in `sheets`. */
-    private readonly path: string | undefined,
+    path: string | undefined,
     /** The name of the copy in the report. */
     private readonly copy?: string,
   ) {
@@ -534,13 +548,11 @@ class Conversion {
    *  outputs of equal halves have one statement for their mean, because one voltage gives the other. */
   private typedNodes(): { imposed: [string, string][]; required: [string[], string][] } {
     const levels = this.wired ? Object.entries(this.lines.levels ?? {}) : [];
-    const bySource = heldBySource(
-      this.tree,
-      levels.map(([node]) => node),
-    );
-    const byBench = heldIn(HELD_OUTPUTS, this.path ?? '') ?? [];
+    const nodes = levels.map(([node]) => node);
+    const bySource = heldBySource(this.tree, nodes);
+    const fromOutside = heldOutside(this.tree, nodes, bySource);
     const isImposed = ([node, expr]: [string, string]): boolean =>
-      byBench.includes(node) || (bySource.has(node) && this.typed(expr));
+      (bySource.has(node) || fromOutside.has(node)) && this.typed(expr);
     const others = levels.filter((level) => !isImposed(level));
     const typed = new Map(others);
     const equal = equalNodes(flatCircuit(this.tree.levels.values()));
@@ -968,13 +980,13 @@ class Conversion {
   /** Reads the sheet of a block, once for each sheet, and gives it a name in this file. A sheet of
    *  this format from the library stays as it is, and any other is converted. */
   private readBlock({ name: block, ref, at }: LinedBlock): void {
-    const { library, versionOf } = this.run;
+    const { library } = this.run;
     const hit = ref === undefined ? undefined : library.get(ref);
     const found = sheetOf(hit);
-    const doc = this.old.blocks?.[at]?.doc ?? (isNew(found) ? found : undefined);
+    const doc = this.old.blocks?.[at]?.doc ?? (isSheetFile(found) ? found : undefined);
     if (!doc || this.blocks.has(block)) return;
     // A file with a mistake in it is not used, and its block is listed as one without a sheet.
-    if (isNew(doc) && readSheet(doc).findings.length) return;
+    if (isSheetFile(doc) && readSheet(doc).findings.length) return;
     // The library has a sheet under its whole path, and a `ref` can also give the last part alone.
     const path = (hit && [...library].find(([, sheet]) => sheet === hit)?.[0]) ?? ref;
     const text = JSON.stringify(doc);
@@ -990,13 +1002,13 @@ class Conversion {
       let own = ownName(path);
       let gatePorts: readonly string[] | undefined;
       let names: OldNames | undefined;
-      if (isNew(doc)) file = doc;
+      if (isSheetFile(doc)) file = doc;
       else {
         const stored = embedded ?? (hit && 'doc' in hit ? hit.doc : doc);
         ({ file, own, gatePorts, names } = new Conversion(doc, stored, this.run, path, inReport));
       }
-      const libraryVersion = embedded || path === undefined ? undefined : versionOf?.(path);
-      copy = { name, text, libraryVersion, file, as: asBlock(file, own), gatePorts, names };
+      const isLibrary = !embedded && path !== undefined;
+      copy = { name, text, isLibrary, file, as: asBlock(file, own), gatePorts, names };
       this.copies.set(name, copy);
     }
     this.blocks.set(block, copy);
@@ -1006,7 +1018,7 @@ class Conversion {
     const { name, ref, device, ports, nodes } = block;
     const copy = this.blocks.get(name);
     if (!copy) this.toSet({ what: name, is: ref, why: 'no sheet' });
-    if (nodes !== undefined) this.toSet({ what: name, is: JSON.stringify(nodes), why: 'no form' });
+    if (nodes !== undefined) this.toSet({ what: `${name}.nodes`, why: 'no form' });
     const params: [string, Expression][] = [];
     for (const [key, expr] of Object.entries(block.params ?? {})) {
       const is = this.say(expr, false);
@@ -1038,6 +1050,16 @@ class Conversion {
     return only({ id, label, kind, lhs, op, rhs, tolPct, displayUnit, justification, note });
   }
 
+  /** Whether a requirement says that a gm/ID is below the most that the table reaches. The tool says so
+   *  by itself, because it sizes no transistor above that. */
+  private isLimit({ lhs, op, rhs }: FileCheck, transistors: readonly FileTransistor[]): boolean {
+    const of = transistors.find(({ name }) => rhs === `${name}.ceiling`);
+    const stated = of && 'gm_id' in of ? of.gm_id : undefined;
+    if (!of || op !== '<=' || (lhs !== `${of.name}.gm_id` && lhs !== stated)) return false;
+    this.removed({ what: `${of.name}.gm_id`, why: 'limit' });
+    return true;
+  }
+
   /** The name of each scalar that this sheet provides. One that is not a name of the new sheet gets an
    *  equation of its old name, so that a parent can read it. */
   private provides(): string[] | undefined {
@@ -1064,15 +1086,11 @@ class Conversion {
     return undefined;
   }
 
-  /** The ends of each slider. No result reads them. */
+  /** The ends of each slider, which stay the ends of a sweep. No result reads them. */
   private sweeps(): Record<string, FileRange<number>> | undefined {
-    const out: [string, FileRange<number>][] = [];
-    for (const { name, min, max, role, range } of this.lines.params) {
-      if (this.gone.has(name) || (min === undefined && max === undefined)) continue;
-      out.push([name, only({ min, max })]);
-      if (role !== 'spec' && !range && min !== undefined && max !== undefined)
-        this.run.report.sweeps.push(only({ sheet: this.copy, choice: name, min, max }));
-    }
+    const out = this.lines.params
+      .filter((p) => !this.gone.has(p.name) && (p.min !== undefined || p.max !== undefined))
+      .map(({ name, min, max }) => [name, only({ min, max })] as const);
     return out.length ? Object.fromEntries(out) : undefined;
   }
 
@@ -1100,12 +1118,13 @@ class Conversion {
       ...doc.equations.map((e) => only({ ...e, expr: this.result(e.expr, e.name) })),
       ...this.equations,
     ];
-    const checks = doc.checks.map((c) => this.check(c));
-    for (const end of doc.operatingRange ?? [])
-      this.toSet({ what: end.name, is: JSON.stringify(end.set), why: 'no form' });
+    const checks = doc.checks
+      .map((c) => this.check(c))
+      .filter((c) => !this.isLimit(c, transistors));
+    for (const { name } of doc.operatingRange ?? []) this.toSet({ what: name, why: 'not checked' });
     for (const { name } of doc.analyses ?? []) this.removed({ what: name, why: 'unread' });
-    const sheets = [...this.copies.values()].map(({ name, libraryVersion, file }): FileCopy =>
-      only({ name, libraryVersion, sheet: file }),
+    const sheets = [...this.copies.values()].map(({ name, isLibrary, file }): FileCopy =>
+      isLibrary ? copyOf(name, file) : { name, sheet: file },
     );
     const some = <T>(list: readonly T[]): T[] | undefined => (list.length ? [...list] : undefined);
     const names = <T>(map: ReadonlyMap<string, T>): Record<string, T> | undefined =>

@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { ldoSheet } from '../../src/sheet/file/fromnetlist.fixtures';
+import { projectOf } from '../../src/sheet/file';
+import { ldoPair } from '../../src/sheet/file/fromnetlist.fixtures';
 import { confirmImport, loadSheetFile } from './helpers';
 
 // The requirements and the equations of a sheet file as lines: what a line becomes when it is typed,
@@ -33,7 +34,7 @@ async function openLdo(page: Page): Promise<void> {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
-  await loadSheetFile(page, ldoSheet());
+  await loadSheetFile(page, projectOf(ldoPair()));
   await expect(equations(page)).toBeVisible();
 }
 
@@ -416,7 +417,7 @@ for (const width of [1280, 400])
     for (const part of [line, message(page), page.getByRole('button', { name: /^use M0/ })])
       await inWindow(part);
     // Only what reads the line has no number now.
-    await expect(row('I_q').getByRole('img', { name: 'I_q waits for its equation' })).toBeVisible();
+    await expect(row('Iq').getByRole('img', { name: 'I_q waits for its equation' })).toBeVisible();
     await expect(row('PM').locator('.value')).toHaveText('57.47 °');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });

@@ -59,7 +59,7 @@
   const { name: IGNORED, held: HELD, gate: GATE, typed: TYPED } = SIMPLIFICATION_LABEL;
   const GROUPS = ['block', 'transistor'] as const;
 
-  const file = $derived(counted.file);
+  const { file, pair } = $derived(counted);
   const free = $derived(freePlaces(file));
   /** The row that waits for a typed V_DS, where the design has none to start at. */
   let waiting = $state<string>();
@@ -76,21 +76,21 @@
   }
 
   function add(place: CoveredPlace): void {
-    onChange(ignoredIn(file, place));
+    onChange(ignoredIn(pair, place));
     void focus('[data-covers]', idFor(place));
   }
   function move(from: CoveredPlace, to: CoveredPlace): void {
-    onChange(movedTo(file, from, to));
+    onChange(movedTo(pair, from, to));
     void focus('[data-covers]', idFor(to));
   }
   function remove(place: CoveredPlace): void {
-    onChange(withoutStatement(file, place));
+    onChange(withoutStatement(pair, place));
     void focus('[data-ignore]');
   }
   function hold({ place, held }: SimplifiedRow, isTyped: boolean): void {
     const start = isTyped ? drainOfDesign(counted.lines, place, values.numberOf) : undefined;
     waiting = isTyped && start === undefined ? held.id : undefined;
-    onChange(ignoredIn(file, place, start));
+    onChange(ignoredIn(pair, place, start));
     if (isTyped) onFocusField(held.id);
   }
 
@@ -98,7 +98,7 @@
    *  the control before it. */
   function type({ place, held }: SimplifiedRow, typed: string): string | undefined {
     const hadCursor = document.activeElement?.getAttribute('data-field') === held.id;
-    const refused = onChange(sheetFile.typeValue(file, held.path, typed));
+    const refused = onChange(sheetFile.typeValue(pair, held.path, typed));
     if (refused !== undefined || typed.trim() !== '') return refused;
     waiting = undefined;
     if (hadCursor) void focus('[data-held]', idFor(place));

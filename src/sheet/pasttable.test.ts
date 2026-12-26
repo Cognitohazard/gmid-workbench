@@ -9,10 +9,10 @@ import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
 import { describe as wordsOf, findingLines, lineText, standardProblems } from './describe';
 import { evaluateLines } from './eval';
-import { converted, wired } from './file/circuits.fixtures';
+import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
-import { libraryEntries } from './library.fixtures';
+import { wholeFile } from './library.fixtures';
 import type { Item } from './states';
 import { cutTable } from './stretches.fixtures';
 import { columnOf } from '../read';
@@ -144,8 +144,7 @@ describe('a V_GS below the table during a search', () => {
   });
 
   it('leaves no tail voltage for a differential pair with its input too low', () => {
-    const { path, doc } = libraryEntries().find((e) => e.path.endsWith('five-transistor-ota'))!;
-    const ota = converted(path, doc);
+    const ota = wholeFile('otas/five-transistor-ota');
     const params = ota.params!.map((p) => (p.name === 'CM_dc' ? { ...p, value: 0.27 } : p));
     const res = run(linesOfFile({ ...ota, params }));
     expect(res.verdict?.verdict).toBe('infeasible');

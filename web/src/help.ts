@@ -156,15 +156,17 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'The check holds but by less than the near-miss margin (5\u00a0% unless the solver settings say otherwise) — a near-miss worth a look. A spec set by its own givens snaps to amber instead of coin-flipping pass/fail on rounding.',
   checkNa: `A side of this check has no number, so the check is ${VERDICT_WORDS['not-calculated']}. It never counts as a pass. A critical requirement with no number leaves the verdict ${VERDICT_WORDS.undetermined}, unless a different one fails. An advisory requirement with no number decides nothing.`,
   provide:
-    'Names this block exposes to a parent sheet. The parent reads each as child__name and writes its own math over it — scalar composition, no circuit solving.',
+    'The values of a block that the sheet around it can read. Its equations write them with the name of the block, such as bias.gm.',
   copyResults:
-    'Copy every computed value of this sheet (and its children, child__-prefixed) as name/value text — the numbers, where the ⤓ json export is the recipe. Comment lines (#) above them carry the verdict and the condition it was asked at, and everything the numbers rest on that the sheet did not state: noise estimated or read by a lesser form, a corner or temperature filled in, a bias left at its default, an assumed input, a coordinate read at the edge of the table, and every warning.',
+    'Copy every calculated value of this sheet and of its blocks as text, with one name and its number on each line. Comment lines (#) above them carry the verdict and the condition it was asked at, and everything the numbers rest on that the sheet did not state: noise estimated or read by a lesser form, a corner or temperature filled in, a bias left at its default, an assumed input, a coordinate read at the edge of the table, and every warning.',
   refBlock:
     'This block is included by reference from the sheet library — its internals live on the referenced sheet and track its edits (unless the document also embeds a pinned copy, which then wins). Param overrides still apply; detach to make a local editable copy.',
   detachRef:
     'Replace the reference with an embedded copy of the resolved sheet. Locally editable from then on, but edits to the library sheet no longer flow in.',
+  exportDesign:
+    'Download one file with this design and its sheet, also those of its blocks. The file opens the same design on another computer.',
   exportSheet:
-    'Download this sheet as JSON, exactly as authored — references stay references (share it alongside the sheets it refers to).',
+    'Download the circuit, the equations and the ties without your numbers. The file opens as an empty design.',
   restoreAccept:
     'Evaluate the sheet as this build could restore it, without the pieces it could not read. That makes the restored sheet your document: the stored one is replaced, as by any edit. Export the stored copy first to keep it.',
   restoreHeld:
@@ -178,7 +180,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   exportFlat:
     'Download a flattened copy: every referenced block inlined. Self-contained and frozen — later edits to the library sheets it referenced no longer change it.',
   userSheets:
-    'Sheets you imported (.json). They join the picker and the reference library: a sheet can name one as user/<name> (or its bare name) in a `ref`. Kept across reloads. A stored sheet this build cannot read whole is listed with what it could not read, kept as it was stored, and neither offered nor resolved by reference until it is imported again.',
+    'The sheets that you loaded from a file. They stay in this browser after a reload, and the menu of a new sheet lists them. A block can use one of them as user/<name>. A sheet that can’t be read stays as it was stored, with the reason.',
   givensBias:
     'The operating point (vds/vsb, signed) this block is sized at. gds shifts ~4–5× across vds, so each device states its own; body bias (vsb) defaults to 0. Edit to override. Clearing the body bias reverts it to 0; the drain bias cannot be left empty.',
   givensAssumed:

@@ -12,8 +12,8 @@ import {
   spiceProcessOf,
 } from './spiceprocess';
 import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
-import { resolveSheetRefs, runSheet } from './index';
-import { atHalfMicron, REFS, wideTable } from './library.fixtures';
+import { runSheet } from './index';
+import { atHalfMicron, wideTable } from './library.fixtures';
 
 const table = wideTable();
 
@@ -143,7 +143,7 @@ describe('two names of transistors', () => {
 });
 
 describe('a netlist written in a process’s form', () => {
-  const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+  const doc = atHalfMicron('otas/five-transistor-ota.json');
   const net = sizedNetlist(doc, runSheet(doc, table));
   const model = (d: NetlistDevice): string =>
     d.polarity === 'p' ? 'sky130_fd_pr__pfet_01v8' : 'sky130_fd_pr__nfet_01v8';
@@ -163,7 +163,7 @@ describe('a netlist written in a process’s form', () => {
     const xs = lines(text).filter((l) => l.startsWith('X'));
     expect(xs).toHaveLength(net.devices.reduce((n, d) => n + d.placements.length, 0));
     for (const d of net.devices) {
-      const x = xs.find((l) => l.startsWith(`XM${d.path} `))!.split(/\s+/);
+      const x = xs.find((l) => l.startsWith(`XM${d.path.replace('.', '_')} `))!.split(/\s+/);
       expect(x.slice(5)).toEqual([
         model(d),
         `L=${Number((d.L! * 1e6).toPrecision(6))}`,
@@ -250,7 +250,7 @@ describe('a netlist written in a process’s form', () => {
 describe('each transistor as fingers of the width of its table', () => {
   // Three widths on one finger width: that width, ten times it, and 7.3 times it, which is not a whole
   // multiple and is written as 7 copies of 1.0429 times the finger width.
-  const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+  const doc = atHalfMicron('otas/five-transistor-ota.json');
   const five = sizedNetlist(doc, runSheet(doc, table));
   const on = (Wf: number, isKnown = true): SizedNetlist => ({
     ...five,
@@ -276,7 +276,7 @@ describe('each transistor as fingers of the width of its table', () => {
       pdk: () => 'sky130',
     });
     expect(cardLines(text)).toEqual([
-      'XMbias vbn vbn 0 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1',
+      'XMbias_ref vbn vbn 0 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1',
       'XMtail tail vbn 0 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=10',
       'XMin out vinn tail 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1.04286 nf=1 m=7',
     ]);
@@ -288,7 +288,7 @@ describe('each transistor as fingers of the width of its table', () => {
   it('writes gf180mcu cards in u-suffixed microns with m copies of a 10 um finger', () => {
     const text = spiceText(on(10e-6), { model: () => 'nfet_03v3', pdk: () => 'gf180mcu' });
     expect(cardLines(text)).toEqual([
-      'XMbias vbn vbn 0 0 nfet_03v3 L=0.5u W=10u nf=1 m=1',
+      'XMbias_ref vbn vbn 0 0 nfet_03v3 L=0.5u W=10u nf=1 m=1',
       'XMtail tail vbn 0 0 nfet_03v3 L=0.5u W=10u nf=1 m=10',
       'XMin out vinn tail 0 nfet_03v3 L=0.5u W=10.4286u nf=1 m=7',
     ]);
@@ -296,7 +296,7 @@ describe('each transistor as fingers of the width of its table', () => {
 
   it('writes generic M cards with m for a process the export does not know', () => {
     expect(cardLines(spiceText(on(2e-6)))).toEqual([
-      'Mbias vbn vbn 0 0 nmos W=2u L=0.5u m=1',
+      'Mbias_ref vbn vbn 0 0 nmos W=2u L=0.5u m=1',
       'Mtail tail vbn 0 0 nmos W=2u L=0.5u m=10',
       'Min out vinn tail 0 nmos W=2.08571u L=0.5u m=7',
     ]);
@@ -315,7 +315,7 @@ describe('each transistor as fingers of the width of its table', () => {
     });
     // The first is too narrow in itself. The others have 8 and 6 copies in place of 10 and 7.
     expect(cardLines(text)).toEqual([
-      'Mbias vbn vbn 0 0 nmos W=1u L=0.5u m=1',
+      'Mbias_ref vbn vbn 0 0 nmos W=1u L=0.5u m=1',
       'Mtail tail vbn 0 0 nmos W=1.25u L=0.5u m=8',
       'Min out vinn tail 0 nmos W=1.21667u L=0.5u m=6',
     ]);
@@ -328,11 +328,11 @@ describe('each transistor as fingers of the width of its table', () => {
   it('writes one device of the full width where the finger width is not known, and says so', () => {
     const text = spiceText(on(1e-6, false));
     expect(cardLines(text)).toEqual([
-      'Mbias vbn vbn 0 0 nmos W=1u L=0.5u m=1',
+      'Mbias_ref vbn vbn 0 0 nmos W=1u L=0.5u m=1',
       'Mtail tail vbn 0 0 nmos W=10u L=0.5u m=1',
       'Min out vinn tail 0 nmos W=7.3u L=0.5u m=1',
     ]);
-    expect(text).toContain('* the finger width of bias, tail, in is not known, so each is one');
+    expect(text).toContain('* the finger width of bias.ref, tail, in is not known, so each is one');
   });
 
   it('writes one narrow copy below the finger width, and rounds at half a finger', () => {
@@ -343,7 +343,7 @@ describe('each transistor as fingers of the width of its table', () => {
     const devices = net.devices.map((d, i) => ({ ...d, W: ws[i], L: ls[i] }));
     const text = spiceText({ ...net, devices });
     expect(cardLines(text)).toEqual([
-      'Mbias vbn vbn 0 0 nmos W=0.3u L=0.5u m=1',
+      'Mbias_ref vbn vbn 0 0 nmos W=0.3u L=0.5u m=1',
       'Mtail tail vbn 0 0 nmos W=1.49u L=0.6u m=1',
       'Min out vinn tail 0 nmos W=0.75u L=0.7u m=2',
     ]);

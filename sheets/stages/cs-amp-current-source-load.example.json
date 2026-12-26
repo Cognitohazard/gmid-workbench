@@ -1,0 +1,31 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/cs-amp-current-source-load",
+  "values": {
+    "VDD": 1.8,
+    "GBW_target": 1e7,
+    "CL": 2e-12,
+    "Av_target": 15,
+    "vn_target": 2e-8,
+    "cdd_per_um": 3.5e-16,
+    "gbw_margin": { "value": 0.25, "range": { "min": 0, "max": 1 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "V(out)": {
+      "value": 0.9,
+      "note": "output DC voltage; sets both devices' operating vds. The input device and the current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the stage holds it here"
+    },
+    "load.L": {
+      "value": 5e-7,
+      "range": { "min": 1.8e-7, "max": 2e-6 },
+      "note": "longer load L raises the load's output resistance (and the gain)"
+    },
+    "load.gm_id": {
+      "value": 8,
+      "range": { "min": 4, "max": 14 },
+      "note": "load inversion: lower gm/ID costs headroom but adds less noise (noise scales with the load's gm)"
+    }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.2, "max": 1.6 } } }
+}

@@ -6,7 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { evaluateSheet, runSheet, withheldIn, withParams } from './index';
-import { loadLibrary, table, REFS } from './library.fixtures';
+import { table } from './library.fixtures';
+import { wholeOlder } from './file/older.fixtures';
 import { lineText, textOf, verdictText } from './describe';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -340,9 +341,7 @@ describe('a failed top-level search withholds what it did not find', () => {
       evaluateSheet(rangeless)
         .warnings.filter((w) => w.severity === 'error')
         .map((w) => w.message),
-    ).toEqual([
-      'solved param "x" needs finite min < max — they are the range it is searched in, not slider bounds',
-    ]);
+    ).toEqual(['x has no range to search. Give it a range, with its minimum below its maximum.']);
     // Its own item says the same: no range to search, and how to give it one.
     const own = runSheet(rangeless).items?.find(
       (i) => i.kind === 'search' && i.name === 'x' && i.status === 'failed',
@@ -395,7 +394,7 @@ describe('withheldIn — the structured guard a display blanks a field by', () =
 });
 
 describe('what a failed search does not touch is still searched', () => {
-  const tail = loadLibrary().find((s) => s.file === 'otas/differential-pair-tail.json')!.doc;
+  const tail = wholeOlder('otas/differential-pair-tail');
   const kk: SheetVar = {
     name: 'kk',
     value: 0,
@@ -419,7 +418,7 @@ describe('what a failed search does not touch is still searched', () => {
   it.each([true, false])(
     'finds a param that reads nothing unfound, declared first: %s',
     (first) => {
-      const res = runSheet(withKk(first), table, undefined, REFS);
+      const res = runSheet(withKk(first), table);
       expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_tail' });
       expect(res.withheld?.V_tail).toBe('V_tail');
       expect(res.values.kk).toBeCloseTo(1.5, 6);
@@ -469,7 +468,7 @@ describe('what a failed search does not touch is still searched', () => {
       ...doc,
       params: doc.params.map((p) => (p.name === 'V_tail' ? { ...p, min: 2.5, max: 3 } : p)),
     };
-    const res = runSheet(refused, table, undefined, REFS);
+    const res = runSheet(refused, table);
     expect(res.solve).toMatchObject({
       kind: 'not-settled',
       why: 'malformed',

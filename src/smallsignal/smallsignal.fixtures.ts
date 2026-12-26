@@ -134,7 +134,8 @@ export function sharesOf(
 }
 
 /** The largest sum of currents at a free node, relative to the largest current of a term there. `v` has the
- *  voltages, and no current enters from outside. */
+ *  voltages, and no current enters from outside. A node whose largest current is below 1e-12 of the largest
+ *  in the circuit carries no signal, such as a node of a bias block, and only rounding remains there. */
 export function imbalanceOf(circuit: SmallSignalCircuit, v: NodeValues, f: number): number {
   const sums = new Map<string, { sum: [number, number]; most: number }>();
   for (const term of circuit.terms) {
@@ -151,5 +152,8 @@ export function imbalanceOf(circuit: SmallSignalCircuit, v: NodeValues, f: numbe
       sums.set(node, at);
     }
   }
-  return Math.max(...[...sums.values()].map(({ sum, most }) => Math.hypot(...sum) / (most || 1)));
+  const nodes = [...sums.values()];
+  const largest = Math.max(...nodes.map(({ most }) => most));
+  const carrying = nodes.filter(({ most }) => most > 1e-12 * largest);
+  return Math.max(0, ...carrying.map(({ sum, most }) => Math.hypot(...sum) / most));
 }

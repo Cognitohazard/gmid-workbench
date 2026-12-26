@@ -21,7 +21,7 @@ import {
 import { REF, type FlatCircuit } from './flat';
 import type { Forms } from './forms';
 import { lawOf, quantityLaw } from './laws';
-import { add, atomPoly, factorsOf, replaced, scale, type Poly } from './linear';
+import { add, atomPoly, factorsOf, picked, replaced, scale, type Poly } from './linear';
 import { productOf, times, type Product, type Sums } from './products';
 import type { Law } from './states';
 import type { Level } from './structure';
@@ -477,7 +477,7 @@ export function chooseGivers(
       // The sum is written over what gives its currents, so it has a number also where a transistor that
       // carries one of them is outside its table.
       const form = [...sum].reduce<Poly>((f, [by, c]) => add(f, amountOf(by), c), new Map());
-      const plain = new Map([...sum].map(([by, c]) => [terms.get(by)!, c]));
+      const plain = picked(sum, (by) => terms.get(by));
       const full = plainVoltage(form, ids);
       // What gives one of its currents can read the current itself, which makes a loop of the two.
       const isLoop = !!full && Object.values(full.binds).includes(id);

@@ -3,7 +3,6 @@
 
 import { describe, expect, it } from 'vitest';
 import { loadLibrary } from '../sheet/library.fixtures';
-import type { NetlistElement, SheetDoc } from '../sheet';
 import { spiceText } from '../sheet/spice';
 import {
   differencesIn,
@@ -124,10 +123,13 @@ describe('one change in the netlist of the two-stage OTA', () => {
   });
 
   it('a current probe in series, which is a source of 0 V', () => {
-    const r = change(['Mld2 out vbn', 'Mld2 out_i vbn'], plus('Vprobe out out_i 0'));
+    const r = change(['Mld2_load out vbn', 'Mld2_load out_i vbn'], plus('Vprobe out out_i 0'));
     expect(isSameCircuit(r)).toBe(true);
     // An input of 0 V at DC is a source and not a probe.
-    const ac = change(['Mld2 out vbn', 'Mld2 out_i vbn'], plus('Vprobe out out_i 0 AC 1'));
+    const ac = change(
+      ['Mld2_load out vbn', 'Mld2_load out_i vbn'],
+      plus('Vprobe out out_i 0 AC 1'),
+    );
     expect(counts(ac)).toEqual({ nodes: 1 });
     expect(ac.nodeDifferences[0].between).toEqual(['Vprobe']);
   });
@@ -163,11 +165,10 @@ describe('one change in the netlist of the two-stage OTA', () => {
   });
 
   it('a resistor with both ends on one node in the sheet too', () => {
-    const idle = load('multistage/two-stage-miller-ota.json', (d) => {
-      (d as { elements?: unknown }).elements = [
-        { name: 'R1', kind: 'R', between: ['o1', 'o1'], value: '1e3', class: 'independent' },
-      ];
-    });
+    const idle = load('multistage/two-stage-miller-ota.json', (f) => ({
+      ...f,
+      elements: [{ name: 'R1', kind: 'R', between: ['o1', 'o1'], value: 1e3 }],
+    }));
     const own = spiceText(idle.net);
     expect(own).toMatch(/^RR1 +o1 +o1 /m);
     expect(counts(compare(idle, own))).toEqual({});
@@ -224,9 +225,9 @@ describe('one change in the netlist of the two-stage OTA', () => {
   });
 
   it('a transistor less', () => {
-    const r = change(['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', '']);
+    const r = change(['Mld2_load out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', '']);
     expect(counts(r)).toEqual({ onlySheet: 1 });
-    expect(r.onlySheet).toEqual(['ld2']);
+    expect(r.onlySheet).toEqual(['ld2.load']);
   });
 
   it('a mirror of 2 in place of 3', () => {
@@ -235,8 +236,8 @@ describe('one change in the netlist of the two-stage OTA', () => {
     expect(r.sizeDifferences[0]).toMatchObject({
       relation: 'mirror',
       of: 'W',
-      part: 'ld2',
-      reference: 'bias',
+      part: 'ld2.load',
+      reference: 'bias.ref',
     });
     expect(r.sizeDifferences[0].ratio.sheet).toBeCloseTo(3, 5);
     expect(r.sizeDifferences[0].ratio.netlist).toBeCloseTo(2, 5);
@@ -245,13 +246,20 @@ describe('one change in the netlist of the two-stage OTA', () => {
   it('a mirror of the right ratio with one wide finger', () => {
     const r = change(['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u m=1']);
     expect(counts(r)).toEqual({ sizes: 1 });
-    expect(r.sizeDifferences[0]).toMatchObject({ of: 'fingers', part: 'ld2', reference: 'bias' });
+    expect(r.sizeDifferences[0]).toMatchObject({
+      of: 'fingers',
+      part: 'ld2.load',
+      reference: 'bias.ref',
+    });
     expect(isSameCircuit(change(['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u nf=3']))).toBe(true);
   });
 
   it('transistors with fingers of another width than those of their tables', () => {
     const mirror = change(
-      ['Mbias vbn vbn 0 0 nmos W=1.03142u L=0.5u', 'Mbias vbn vbn 0 0 nmos W=1.03142u L=0.5u nf=4'],
+      [
+        'Mbias_ref vbn vbn 0 0 nmos W=1.03142u L=0.5u',
+        'Mbias_ref vbn vbn 0 0 nmos W=1.03142u L=0.5u nf=4',
+      ],
       ['tail vbn 0 0 nmos W=1.03142u L=0.5u', 'tail vbn 0 0 nmos W=1.03142u L=0.5u nf=4'],
       ['W=1.03142u L=0.5u m=3', 'W=2.06284u L=0.5u nf=8 m=1.5'],
     );
@@ -259,7 +267,10 @@ describe('one change in the netlist of the two-stage OTA', () => {
     expect(mirror.fingerDifferences[0]).toEqual({
       sheet: 1e-5,
       netlist: [expect.closeTo(1.03142e-6 / 4, 12)],
-      parts: { sheet: ['bias', 'tail', 'ld2'], netlist: ['Mbias', 'Mtail', 'Mld2'] },
+      parts: {
+        sheet: ['bias.ref', 'ld2.load', 'tail'],
+        netlist: ['Mbias_ref', 'Mld2_load', 'Mtail'],
+      },
     });
   });
 
@@ -274,7 +285,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
 
   it('one length of a mirror and one width of a pair', () => {
     const length = change(['W=1.03142u L=0.5u m=3', 'W=1.03142u L=1u m=3']);
-    expect(length.sizeDifferences.map((d) => [d.of, d.part])).toEqual([['L', 'ld2']]);
+    expect(length.sizeDifferences.map((d) => [d.of, d.part])).toEqual([['L', 'ld2.load']]);
     const width = change(['tail 0 nmos W=0.68977u', 'tail 0 nmos W=0.9u']);
     expect(width.sizeDifferences.map((d) => [d.relation, d.of])).toEqual([['pair', 'W']]);
     expect(heads(c, width)).toEqual([
@@ -297,10 +308,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
   it('a capacitor that only the netlist has: a difference where the sheet states such parts', () => {
     const line = plus('Cx mir 0 1p');
     expect(change(line).extra).toEqual([{ side: 'netlist', part: 'Cx', difference: true }]);
-    const bare = load('multistage/two-stage-miller-ota.json', (d) => {
-      const all = d as { elements?: NetlistElement[] };
-      all.elements = all.elements?.filter((e) => !['R', 'C'].includes(e.kind));
-    });
+    const bare = load('multistage/two-stage-miller-ota.json', (f) => ({ ...f, elements: [] }));
     const r = compare(bare, edited(twoStageText(bare), line));
     expect(r.extra).toEqual([{ side: 'netlist', part: 'Cx', difference: false }]);
     expect(isSameCircuit(r)).toBe(true);
@@ -320,7 +328,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
 
   it('a size that the file gives no value for', () => {
     const named = change(
-      ['Mbias vbn vbn 0 0 nmos W=1.03142u', 'Mbias vbn vbn 0 0 nmos W=w0'],
+      ['Mbias_ref vbn vbn 0 0 nmos W=1.03142u', 'Mbias_ref vbn vbn 0 0 nmos W=w0'],
       ['Mtail tail vbn 0 0 nmos W=1.03142u', 'Mtail tail vbn 0 0 nmos W=w0'],
       ['W=1.03142u L=0.5u m=3', 'W=w0 L=0.5u m=3'],
     );
@@ -329,11 +337,14 @@ describe('one change in the netlist of the two-stage OTA', () => {
     const two = change(['W=1.03142u L=0.5u m=3', 'W=w2 L=0.5u']);
     expect(counts(two)).toEqual({});
     expect(two.notCompared).toEqual(
-      ['bias', 'tail'].map((part) => ({
+      [
+        ['bias.ref', 'ld2.load'],
+        ['ld2.load', 'tail'],
+      ].map(([part, reference]) => ({
         relation: 'mirror',
         part,
-        reference: 'ld2',
-        missing: [{ side: 'netlist', part: 'Mld2' }],
+        reference,
+        missing: [{ side: 'netlist', part: 'Mld2_load' }],
       })),
     );
     expect(isSameCircuit(two)).toBe(false);
@@ -425,18 +436,18 @@ describe('a circuit that fits in more than one way', () => {
 
   it('leaves the two halves of a differential pair undecided', () => {
     const r = compare(pair, text);
-    expect(r.undecided).toEqual([{ sheet: ['in (1)', 'in (2)'], netlist: ['Min_0', 'Min_1'] }]);
+    expect(r.undecided).toEqual([{ sheet: ['in', 'in_b'], netlist: ['Min', 'Min_b'] }]);
     expect(r.ports.find((p) => p.port === 'vinp')!.by).toBe('undecided');
   });
 
   it('is decided by one pair of parts or by one port', () => {
-    const byPart = compare(pair, text, { parts: [['in (1)', 'Min_1']] });
+    const byPart = compare(pair, text, { parts: [['in', 'Min_b']] });
     const byPort = compare(pair, text, { ports: [['vinp', 'in']] });
     for (const r of [byPart, byPort]) {
       expect(r.undecided).toEqual([]);
-      expect(r.pairs.find((p) => p.sheet === 'in (1)')!.netlist).toBe('Min_1');
+      expect(r.pairs.find((p) => p.sheet === 'in')!.netlist).toBe('Min_b');
     }
-    expect(byPart.pairs.find((p) => p.sheet === 'in (1)')!.by).toBe('choice');
+    expect(byPart.pairs.find((p) => p.sheet === 'in')!.by).toBe('choice');
   });
 });
 
@@ -475,7 +486,7 @@ M8 out ib vdd vdd pmos W=16u L=0.5u
     const r = compare(five, twoStages);
     expect(r.state).toBe('another-circuit');
     // A pair that the designer makes says that it is the circuit after all.
-    expect(compare(five, twoStages, { parts: [['bias', 'M3']] }).state).toBe('compared');
+    expect(compare(five, twoStages, { parts: [['bias.ref', 'M3']] }).state).toBe('compared');
   });
 
   it('is none where the netlist only has more parts', () => {
@@ -596,10 +607,10 @@ describe('the devices of the two sides', () => {
 
 describe('a sheet that is not finished', () => {
   it('is compared without the sizes that it does not have', () => {
-    const raw = (d: SheetDoc): void => {
-      delete (d.params.find((p) => p.name === 'gm_id_s2') as { value?: number }).value;
-    };
-    const c = load('multistage/two-stage-miller-ota.json', raw);
+    const c = load('multistage/two-stage-miller-ota.json', (f) => ({
+      ...f,
+      transistors: f.transistors!.map((t) => (t.name === 's2' ? { ...t, gm_id: undefined } : t)),
+    }));
     const r = compare(c, twoStageText(load('multistage/two-stage-miller-ota.json')));
     expect(counts(r)).toEqual({});
     const open = r.sheet.filter((d) => !d.W).map((d) => d.id);
@@ -610,9 +621,12 @@ describe('a sheet that is not finished', () => {
   });
 
   it('names a transistor that has no nodes', () => {
-    const c = load('otas/five-transistor-ota.json', (d) => {
-      delete d.blocks!.find((b) => b.name === 'tail')!.nodes;
-    });
+    const c = load('otas/five-transistor-ota.json', (f) => ({
+      ...f,
+      transistors: f.transistors!.map((t) =>
+        t.name === 'tail' ? { ...t, d: undefined, g: undefined, s: undefined, b: undefined } : t,
+      ),
+    }));
     const r = compare(c, subcircuit(load('otas/five-transistor-ota.json'), 'vinp vinn out vdd'));
     expect(r.unwired).toEqual(['tail']);
     expect(r.onlyNetlist).toEqual(['Mtail']);

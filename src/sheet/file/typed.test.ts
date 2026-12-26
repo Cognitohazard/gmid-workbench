@@ -5,7 +5,6 @@ import {
   componentField,
   freeName,
   limitField,
-  namedValue,
   nodeField,
   quantityField,
   readEquation,
@@ -37,21 +36,6 @@ describe('the name of a typed number', () => {
     expect(freeName('L_M1', new Set())).toBe('L_M1');
     expect(freeName('L_M1', new Set(['L_M1', 'L_M1_2']))).toBe('L_M1_3');
     expect(freeName('pi', new Set())).toBe('pi_2');
-  });
-
-  it('is that of a value, which is open without a number', () => {
-    const field = quantityField('M1', 'L');
-    expect(namedValue(field, 1e-6, new Set(['L_M1']))).toEqual({
-      name: 'L_M1_2',
-      owner: 'choice',
-      value: 1e-6,
-      unit: 'm',
-    });
-    expect(namedValue(field, undefined, new Set())).toEqual({
-      name: 'L_M1',
-      owner: 'choice',
-      unit: 'm',
-    });
   });
 });
 

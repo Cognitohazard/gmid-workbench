@@ -11,17 +11,18 @@ import { sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
 import { fixOf, lineText, standardProblems, textOf } from './describe';
+import { cornerCheckDoc } from './coverage';
 import { evaluateLines } from './eval';
 import { ota, wired } from './file/circuits.fixtures';
 import { readSheet, type FileSheet } from './file';
-import { olderFollower } from './followers.fixtures';
-import { evaluateSheet, runSheet, withParams } from './index';
-import { heldDocument } from './lines.fixtures';
-import { REFS, sheet, shortTable } from './library.fixtures';
+import { olderFollower, onSource } from './followers.fixtures';
+import { runSheet, withParams } from './index';
+import { sheet, withNumbers } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { withinTableError } from './proofmargin';
 import type { Cause } from './states';
 import { shiftsOf, type AxisShifts, type DeviceSpan, type TableShift } from './tableshift';
-import type { SheetDoc, SheetResult } from './types';
+import type { SheetResult } from './types';
 
 const VDS = { min: 0, max: 1.5, step: 0.1 };
 const VSB = { min: 0, max: 0.9, step: 0.1 };
@@ -153,10 +154,10 @@ it('a proof stays where the shift takes most of the range of a node away', () =>
 describe('a corner check', () => {
   it('has the same margin', () => {
     // The hardware of a follower that has an operating point, asked with a lower gate.
-    const at = (gate: number): SheetDoc => withParams(olderFollower(gate), { L_m: 7e-7 });
-    const base = evaluateSheet(at(0.6), kinked, undefined);
+    const at = (gate: number): LinedSheet => onSource(gate, { L: 7e-7 });
+    const base = evaluateLines(at(0.6), kinked, undefined);
     const point = (gate: number) =>
-      evaluateSheet(heldDocument(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
+      evaluateLines(cornerCheckDoc(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
         .designPoint?.verdict;
     expect(point(NEEDED - 0.1)).toBe('no-operating-point');
     expect(point(NEEDED - 0.04)).toBe('borderline');
@@ -167,14 +168,19 @@ it('a proof keeps the region of a transistor that its relation does not read', (
   // The tail node of the pair is at most 0.9 V, so the gates take at most 1.56 V. With the tail node below
   // 50 mV, the pair needs drain-source voltages beyond the table. The tail transistor is out of saturation
   // there, so no design has the node there.
-  const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+  const toSupply = generateDemoDevice({
+    vgs: { min: 0, max: 1.8, step: 0.01 },
+    vds: { min: 0, max: 1.2, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.05 },
+  });
+  const doc = withNumbers(sheet('otas/five-transistor-ota.json'), {
     CM_dc: 1.7,
-    gm_id_in: 18,
+    'in.gm_id': 18,
     V_out_dc: 0.9,
   });
-  const r = runSheet(doc, shortTable, undefined, REFS);
+  const r = runSheet(doc, toSupply);
   expect(r.verdict?.verdict).toBe('infeasible');
-  const item = r.items?.find((i) => i.kind === 'search' && i.name === 'V_tail');
+  const item = r.items?.find((i) => i.kind === 'search' && i.name === 'V(tail)');
   expect(item?.status === 'failed' && item.cause).toMatchObject({
     kind: 'no-solution',
     data: { direction: { shown: true, outside: [{ device: 'tail' }] } },

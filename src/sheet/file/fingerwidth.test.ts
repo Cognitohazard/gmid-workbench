@@ -11,7 +11,9 @@ import { treeOf } from '../structure';
 import { ota, settings, sizesOf } from './circuits.fixtures';
 import { without } from './remove';
 import type { FileSheet, FileSized } from './form';
+import { filled } from './pair';
 import { readSheet } from './read';
+import { split } from './split';
 
 /** The OTA with other keys for some transistors. A key that is undefined goes. */
 const otaWith = (over: Readonly<Record<string, object>>, sheet: object = {}): FileSheet =>
@@ -133,14 +135,14 @@ describe('the finger width in a sheet file', () => {
     });
     expect(fingers(file)).toEqual({ M1: 4e-6, M2: 4e-6, M3: 1e-6, M4: 1e-6, M5: 1e-6 });
     // The second one is a transistor of its own without the first one.
-    const [M2] = without(file, ['transistors', 0]).transistors as FileSized[];
+    const [M2] = filled(without(split(file), ['transistors', 0])).transistors as FileSized[];
     expect(M2).toMatchObject({ name: 'M2', Wf: 4e-6, L: 5e-7, gm_id: 15 });
   });
 
   it('stays with a tied transistor when the first one goes', () => {
     const wf = (own: unknown): unknown => {
       const file = otaWith({ M1: { Wf: 4e-6 }, M2: { Wf: own } }, { Wf: 1e-6 });
-      return (without(file, ['transistors', 0]).transistors as FileSized[])[0].Wf;
+      return (filled(without(split(file), ['transistors', 0])).transistors as FileSized[])[0].Wf;
     };
     expect(wf('M1.Wf')).toBe(4e-6);
     expect(wf(undefined)).toBeUndefined();

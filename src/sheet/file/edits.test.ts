@@ -3,34 +3,34 @@
 
 import { describe, expect, it } from 'vitest';
 import { runConditions } from '../../corners';
-import { REFS, sheet } from '../library.fixtures';
+import { sheet, withNumbers } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import type { SheetResult } from '../types';
 import { sizedDesign } from '../sized';
 import { structureOrigin, withParams } from '../types';
-import { converted, wired } from './circuits.fixtures';
+import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
 import { device } from './sized.fixtures';
 
 const [typical] = device.keys;
 /** The result at each condition, with the table errors of what a sheet misses. */
 const run = (lines: LinedSheet, keys = device.keys): SheetResult[] =>
-  runConditions(lines, device, keys, () => device, REFS, typical).map(({ result }) => result!);
+  runConditions(lines, device, keys, () => device, undefined, typical).map(({ result }) => result!);
 
 describe('a sheet that misses a requirement', () => {
   it.each<[string, Record<string, number>, Record<string, number>]>([
-    ['otas/five-transistor-ota', { Av_target: 4000 }, { I_tail: 3e-5, gm_id_in: 13 }],
+    ['otas/five-transistor-ota', { Av_target: 4000 }, { I_tail: 3e-5, 'in.gm_id': 13 }],
     ['otas/telescopic-cascode-ota', { Av_target: 4e6 }, { gm_id_casc: 11 }],
-    ['otas/folded-cascode-ota', { Av_target: 4e6 }, { gm_id_in: 13 }],
-    ['otas/current-mirror-ota', { Av_target: 4e4 }, { gm_id_in: 13 }],
+    ['otas/folded-cascode-ota', { Av_target: 4e6 }, { 'in.gm_id': 13 }],
+    ['otas/current-mirror-ota', { Av_target: 4e4 }, { 'in.gm_id': 13 }],
     // At this supply, one transistor is outside its table.
     ['otas/inverter-based-ota', { SR_target: 8e8 }, { VDD: 2.8 }],
     ['multistage/class-ab-output-monticelli', { swing_target: 1.4 }, { L_n: 4.5e-7, L_p: 4.5e-7 }],
   ])('has the results of the edited sheet alone: %s', (path, missed, edit) => {
-    const lines = withParams(linesOfFile(converted(path, sheet(`${path}.json`))), missed);
+    const lines = withNumbers(sheet(`${path}.json`), missed);
     const [before] = run(lines, [typical]);
     expect(before.verdict?.verdict).not.toBe('feasible');
-    const edited = withParams(lines, edit);
+    const edited = withNumbers(lines, edit);
     const [now] = run(edited, [typical]);
     expect(now.values).not.toEqual(before.values);
     // A copy of the sheet shares nothing with the sheet that it was edited from.
@@ -76,10 +76,9 @@ describe('an edit that changes what follows from what in the sized design', () =
   });
 
   it('takes a transistor out of its table, and the next one brings it back', () => {
-    const path = 'otas/five-transistor-ota';
-    const lines = linesOfFile(converted(path, sheet(`${path}.json`)));
-    const out = [{ gm_id_in: 14 }, { gm_id_in: 90 }, { gm_id_in: 13 }].map((edit) => {
-      const edited = withParams(lines, edit);
+    const lines = sheet('otas/five-transistor-ota.json');
+    const out = [14, 90, 13].map((gm_id) => {
+      const edited = withNumbers(lines, { 'in.gm_id': gm_id });
       const now = run(edited);
       expect(now).toEqual(run(structuredClone(edited)));
       return now[0].verdict?.verdict;

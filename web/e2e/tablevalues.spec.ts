@@ -32,6 +32,7 @@ import {
   selectTable,
   showView,
   sizingFields,
+  takeExample,
   typeSizing,
 } from './helpers';
 
@@ -257,6 +258,7 @@ test('table values: a start with 18 stored tables reads none, and a sheet reads 
   await openAddMenu(page);
   await page.getByRole('menuitem', { name: '5T OTA' }).first().click();
   const sp = page.locator('.sheetslot:not([hidden]) .panel');
+  await takeExample(sp);
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/, {
     timeout: 60_000,
   });
@@ -430,10 +432,12 @@ for (const [what, lose] of Object.entries(LOST))
 
     await openAddMenu(page);
     await page.getByRole('menuitem', { name: '5T OTA' }).first().click();
+    const sp = page.locator('.sheetslot:not([hidden]) .panel');
+    await takeExample(sp);
     const note = page.locator('[data-store-unread]');
     await expect(note).toContainText('could not read the stored values of pmos_twin · tt');
     await expect(note).toContainText('Load the file again');
-    const verdict = page.locator('.sheetslot:not([hidden]) .panel [data-feasibility]');
+    const verdict = sp.locator('[data-feasibility]');
     await expect(verdict).toHaveAttribute('data-verdict', 'undetermined');
     await page.screenshot({ path: 'e2e/__screens__/table-unread.png' });
 

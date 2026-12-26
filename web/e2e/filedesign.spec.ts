@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { inPanel, OTA, type Opened } from './circuit';
-import { addSheet, loadDemo, loadSheetFile, pickQuantity, pickSheet } from './helpers';
+import { loadDemo, loadSheetFile, openAddMenu, pickQuantity } from './helpers';
 
 // The Design tab of a sheet that has its circuit: each value has a field in the row of its part, and the
 // line under the title names what is left to set and what is wrong.
@@ -188,11 +188,12 @@ test('a value to find names what sets it', async ({ page }) => {
   // It can have no range that it must work over.
   await expect(row('imposed.vinn').getByRole('button', { name: '+ range' })).toHaveCount(0);
 
-  // A current that follows from the others needs no range to look in.
+  // One statement sets one value, so another one sets the current. The tool searches for that current,
+  // so it has a range to look in.
   await pickQuantity(row('transistors.0').locator('.qpick'), 'id');
   await type('ID of M1', 'find');
-  await expect(row('transistors.0').locator('[data-note]')).toHaveText('V(out) sets it');
-  await expect(row('transistors.0').locator('[data-range]')).toHaveCount(0);
+  await expect(row('transistors.0').locator('[data-note]')).toHaveText('gm/ID of M3 sets it');
+  await expect(row('transistors.0').locator('[data-range]')).toBeVisible();
 });
 
 /** A transistor with a load resistor of 50 kΩ. The power in it is highest at 12 µA, where the output is at
@@ -374,6 +375,65 @@ test('a name opens the connections of its part', async ({ page }) => {
   await expect(row('elements.2')).toHaveCount(0);
 });
 
+test('what the author wrote about a row and its values stands where the row is open', async ({
+  page,
+}) => {
+  const noted = (list: readonly { name?: string; id?: string }[], name: string, note: string) =>
+    list.map((e) => ((e.name ?? e.id) === name ? { ...e, note } : e));
+  const { design, row } = await openOta(page, {
+    ...OTA,
+    params: [
+      ...noted(noted(OTA.params, 'L_M1', 'longer lowers $V_{os}$'), 'SR_min', 'for a step'),
+      { name: 'n_sigma', owner: 'choice', value: 3, note: 'the yield' },
+    ],
+    transistors: noted(OTA.transistors, 'M1', 'the input pair'),
+    equations: noted([...OTA.equations, { name: 'x', expr: 'n_sigma*SR' }], 'SR', 'both edges'),
+    checks: noted(OTA.checks, 'sr', 'into the load'),
+  });
+  const notes = design.locator('[data-author-note]');
+  await expect(notes).toHaveCount(0);
+
+  const form = design.getByRole('button', { name: 'form of M1' });
+  await form.click();
+  await expect(notes).toHaveText(['the input pair', 'L: longer lowers Vos']);
+  await form.click();
+  // A tooltip has the note of a requirement and of a value, also while the row is closed.
+  const requirement = row('checks.0');
+  await expect(requirement.locator('.name')).toHaveAttribute('title', 'into the load\nfor a step');
+  await requirement.getByRole('button', { name: 'change SR' }).click();
+  await expect(notes).toHaveText(['into the load', 'for a step']);
+  await page.keyboard.press('Escape');
+  await row('equations.0').getByRole('button', { name: 'change SR' }).click();
+  await expect(notes).toHaveText(['both edges']);
+  await page.keyboard.press('Escape');
+
+  const value = design.getByRole('button', { name: 'nsigma' });
+  await expect(value).toHaveAttribute('title', 'the yield');
+  await value.click();
+  await expect(value.locator('xpath=..')).toContainText('n_sigma');
+  await expect(notes).toHaveText(['the yield']);
+});
+
+test('the name of a block opens the tables of the transistors in it', async ({ page }) => {
+  const { design } = await openOta(page, {
+    ...{ formatVersion: 3, title: 'an OTA as a block' },
+    blocks: [{ name: 'X1', ref: 'ota', ports: {} }],
+    sheets: [{ name: 'ota', sheet: OTA }],
+  });
+  const name = design.getByRole('button', { name: 'X1', exact: true });
+  await name.click();
+  const form = design.getByRole('form', { name: 'X1' });
+  await expect(form.getByRole('combobox')).toHaveCount(6);
+  const table = form.getByLabel('table of M1');
+  await expect(table).toBeFocused();
+  await table.selectOption({ label: 'nmos_demo' });
+  await expect(table).not.toHaveValue('');
+  await design.locator('[data-file-undo]').click();
+  await expect(table).toHaveValue('');
+  await design.getByRole('button', { name: 'close' }).click();
+  await expect(name).toBeFocused();
+});
+
 test('a sheet with a circuit is there again after a reload', async ({ page }) => {
   const { type } = await openOta(page);
   await type('V(vinn)', '1.1');
@@ -385,9 +445,8 @@ test('a sheet with a circuit is there again after a reload', async ({ page }) =>
 test('an empty sheet starts a circuit part by part', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await addSheet(page);
-  const { panel, design, line, row } = inPanel(page);
-  await pickSheet(panel, 'Empty sheet');
+  await (await openAddMenu(page)).locator('[data-new="empty"]').click();
+  const { design, line, row } = inPanel(page);
   await design.getByRole('button', { name: '+ transistor' }).click();
   const form = design.getByRole('form', { name: 'New transistor' });
   await form.getByLabel('drain').fill('d');

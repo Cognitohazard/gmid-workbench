@@ -20,6 +20,10 @@ function sequence(seed: number): () => number {
 
 const still = (x: number): Span => ({ value: [x, x], slope: [0, 0] });
 
+/** Whether the calculation leaves a transistor out because its current is not above zero. */
+const isReversed = (pass: Pass): boolean =>
+  [...pass.sized.values()].some(({ report }) => report.error?.includes('id must be > 0'));
+
 /** The quantities `ids` whose value or slope lies outside what a stretch says, in some stretches of the
  *  searched value `name` within `range`. `held` counts the ones that lie inside. Every value of `names`
  *  that is searched too stays where `pass` has it. */
@@ -60,6 +64,8 @@ export function outsideSpans(
       if (ys.every((y) => y === undefined) && /[:.](L|vds|vsb)$/.test(id)) continue;
       // A transistor past an end of its table is not calculated, and a stretch still has bounds for it.
       if (over.past && ys.some((y) => y === undefined)) continue;
+      // Neither is one whose branch would carry a current the other way.
+      if (ys.some((y, k) => y === undefined && isReversed(passes[k]))) continue;
       const where = `${name} ${id} ${at.join('..')}`;
       if (!ys.every((y) => y !== undefined)) {
         failed.push(`${where}: no value`);

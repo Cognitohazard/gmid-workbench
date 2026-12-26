@@ -7,14 +7,14 @@ import type { DeviceTable } from '../types';
 import { evaluateSheet } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { describe as describeItem } from './describe';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { loadLibrary, table } from './library.fixtures';
 import { structureGates } from './gate';
 import type { FileParam, FileSheet } from './file';
 import { amplifier, linesOfFile, oneTransistor, sought } from './file/file.fixtures';
+import { wholeOlder } from './file/older.fixtures';
 import type { LinedSheet } from './lines';
 import { analyzeStructure, treeOf } from './structure';
 import { heldDocument, heldShape, olderForm } from './lines.fixtures';
-import { resolvedSheet } from './resolve';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
 import { columnOf } from '../read';
@@ -60,18 +60,6 @@ const unknown: FileSheet = {
 /** The older form of `algebra`. */
 const olderAlgebra = (equations: SheetDoc['equations'], params: SheetDoc['params']): SheetDoc =>
   olderForm({ title: 'algebra', polarity: 'n', params, equations, checks: [] });
-/** The older form of `sized`, whose transistor is the sheet's own. */
-const olderSized = (equations: SheetDoc['equations'], params: SheetDoc['params'] = []): SheetDoc =>
-  olderForm({
-    title: 'sized',
-    polarity: 'n',
-    formatVersion: 2,
-    nodes: 'none',
-    params: [{ name: 'b', value: 2 }, ...params],
-    givens: { L: '0.5e-6', id: '1e-6', gm_id: '10', vds: '0.6' },
-    equations,
-    checks: [],
-  });
 
 describe('the structure gate', () => {
   it('withholds an equation that reads a name nothing defines, and what reads it, and evaluates the rest', () => {
@@ -152,63 +140,39 @@ describe('the structure gate', () => {
     expect(deviceItem(off)?.status).toBe('ok');
   });
 
-  it('reads a column under the name the sizing gives it, and no other', () => {
-    // A column named like a constant is in scope only as table__<name>; any other column only
-    // under its own name.
-    const id = columnOf(table.grid, 'id')!;
-    const withK: DeviceTable = {
-      ...table,
-      grid: {
-        ...table.grid,
-        quantities: new Map([
-          ...table.grid.quantities,
-          ['k', id.map((v) => v * 3)],
-          ['xcol', id.map((v) => v * 2)],
-        ]),
-      },
-      passthrough: new Set(['k', 'xcol']),
-    };
-    const affixed = runSheet(olderSized([{ name: 'kk', expr: 'table__k*b' }]), withK);
-    expect(affixed.structure).toBeUndefined();
-    expect(Number.isFinite(affixed.values.kk)).toBe(true);
-    // A sheet file reads it under the same name, as a quantity of the transistor.
-    const ofM1 = runSheet(sized([{ name: 'kk', expr: 'M1.table.k*b' }]), withK);
-    expect(ofM1.structure).toBeUndefined();
-    expect(ofM1.values.kk).toBe(affixed.values.kk);
-    const notAffixed = runSheet(olderSized([{ name: 'xx', expr: 'table__xcol*b' }]), withK);
-    expect(item(notAffixed, 'xx')).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'unresolved', names: ['table__xcol'] } },
-    });
-  });
-
-  it('reads a column whose name the sheet already uses under its affixed name, as the sizing does', () => {
-    // The sheet has a param called xcol, so the sizing puts the column of that name in scope as
-    // table__xcol; the gate reads it there too, and under its own name the param.
-    const id = columnOf(table.grid, 'id')!;
+  it('reads a column with the name of a constant or of a param as a quantity of the transistor', () => {
+    const { grid } = table;
+    const filled = (value: number): Float64Array =>
+      new Float64Array(columnOf(grid, 'id')!.length).fill(value);
     const carrying: DeviceTable = {
       ...table,
       grid: {
-        ...table.grid,
-        quantities: new Map([...table.grid.quantities, ['xcol', id.map((v) => v * 2)]]),
+        ...grid,
+        quantities: new Map([...grid.quantities, ['k', filled(5)], ['xcol', filled(7)]]),
       },
-      passthrough: new Set(['xcol']),
+      passthrough: new Set(['k', 'xcol']),
     };
-    const own = runSheet(
-      olderSized([{ name: 'both', expr: 'table__xcol*xcol' }], [{ name: 'xcol', value: 3 }]),
-      carrying,
-    );
-    expect(own.structure).toBeUndefined();
-    expect(Number.isFinite(own.values.both)).toBe(true);
-    const ofM1 = runSheet(
+    const res = runSheet(
       sized(
-        [{ name: 'both', expr: 'M1.xcol*xcol' }],
+        [
+          { name: 'kk', expr: 'M1.table.k*b' },
+          { name: 'both', expr: 'M1.xcol*xcol' },
+        ],
         [{ name: 'xcol', owner: 'choice', value: 3 }],
       ),
       carrying,
     );
-    expect(ofM1.structure).toBeUndefined();
-    expect(ofM1.values.both).toBe(own.values.both);
+    expect(res.structure).toBeUndefined();
+    // The column k holds 5 and b is 2. The column xcol holds 7 and the param is 3.
+    expect(res.values.kk).toBeCloseTo(10, 9);
+    expect(res.values.both).toBeCloseTo(21, 9);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-passthrough')).toMatchObject([
+      {
+        message: expect.stringContaining(
+          'the table\'s "k" column is read as "M1.table.k"',
+        ) as string,
+      },
+    ]);
   });
 
   it('withholds equations that define each other, naming the loop', () => {
@@ -487,7 +451,7 @@ describe('the structure gate', () => {
     // The telescopic OTA solved on its simplified circuit, with and without a solved param whose
     // relation reads only VDD. The simplified circuit neither searches it nor reports it, so the
     // full circuit keeps its starting values, and the param is refused once, by the full circuit.
-    const ota = sheet('otas/telescopic-cascode-ota.json');
+    const ota = wholeOlder('otas/telescopic-cascode-ota');
     const simplified = { ...ota, simplifications: ['no-channel-length-modulation'] } as SheetDoc;
     const withZz: SheetDoc = olderForm({
       ...simplified,
@@ -496,8 +460,8 @@ describe('the structure gate', () => {
         { name: 'zz', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'VDD', rhs: '2' } },
       ],
     });
-    const base = runSheet(simplified, table, undefined, REFS);
-    const res = runSheet(withZz, table, undefined, REFS);
+    const base = runSheet(simplified, table);
+    const res = runSheet(withZz, table);
     expect(base.simplified?.outcome).toBe('found');
     expect(res.simplified?.outcome).toBe('found');
     expect(res.simplified?.values).toEqual(base.simplified?.values);
@@ -610,19 +574,9 @@ describe('the structure gate', () => {
     expect(b.withheld).toEqual(a.withheld);
   });
 
-  it('finds nothing on any library sheet, at the design point or held', () => {
+  it('finds nothing on any library sheet, at the design point or at a range end', () => {
     for (const { file, doc } of loadLibrary()) {
-      const read = resolvedSheet(doc, REFS).doc;
-      for (const d of [read, heldShape(read)]) {
-        const r = analyzeStructure(d);
-        expect(
-          { over: r.over, under: r.under, cycles: r.cycles, unresolved: r.unresolved },
-          file,
-        ).toEqual({ over: [], under: [], cycles: [], unresolved: [] });
-      }
-    }
-    for (const { file, doc } of loadLibrary()) {
-      const res = runSheet(doc, table, undefined, REFS);
+      const res = runSheet(doc, table);
       expect(res.structure, file).toBeUndefined();
       for (const e of res.rangeEnds ?? []) expect(e.items?.some(gated), file).toBe(false);
     }

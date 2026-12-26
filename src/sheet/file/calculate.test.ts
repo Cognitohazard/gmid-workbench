@@ -1,6 +1,5 @@
-// The calculation of a sheet file. Each sheet of the library gives the numbers that it gives in the
-// earlier format, though the file states no search. A sheet with a statement too few or too many names it
-// first, and has a number only for what does not depend on it.
+// The calculation of a sheet file, which states no search. A sheet with a statement too few or too many
+// names it first, and has a number only for what does not depend on it.
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo, withColumns } from '../../demo';
@@ -21,12 +20,14 @@ import {
 import { evaluateLines } from '../eval';
 import { runTrial as runSheet } from '../trial.fixtures';
 import { olderLdo } from '../ldo.fixtures';
-import { libraryEntries, REFS, table } from '../library.fixtures';
+import { designOf, LIBRARY, linesWithLibrary, table, wholeFile } from '../library.fixtures';
 import { noValueText } from '../items';
 import { isImposed, type Item } from '../states';
 import { verdictOf } from '../verdict';
 import { treeOf } from '../structure';
-import type { SheetResult } from '../types';
+import { validateSheet } from '../validate';
+import type { LinedSheet } from '../lines';
+import { structureOrigin, type SheetResult } from '../types';
 import {
   apart,
   converted,
@@ -37,47 +38,142 @@ import {
   withoutMirrorBias,
 } from './circuits.fixtures';
 import { BOTH_WAYS } from './form';
-import type { FileChoice, FileParam, FileSheet, FileSized, FileSpec, FileTransistor } from './form';
-import { readSheet, readText } from './read';
+import { asValue } from './held';
+import type {
+  DesignValue,
+  FileChoice,
+  FileParam,
+  FileSheet,
+  FileSized,
+  FileSpec,
+  FileTransistor,
+} from './form';
+import { readSheet } from './read';
+import { split } from './split';
 
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
   evaluateLines(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
 
 describe('a circuit of the earlier format, as a file', () => {
-  for (const { path, doc } of [...libraryEntries(), { path: 'an LDO', doc: olderLdo }])
-    it(`has the numbers of ${path}`, () => {
-      const old = runSheet(doc, table, undefined, REFS, { settings });
-      const res = calculated(converted(path, doc));
-      const [was, is] = [sizesOf(old), sizesOf(res)];
-      const far: string[] = [];
-      for (const [name, x] of was) {
-        const y =
-          is.get(name) ??
-          [...is].find(([n]) => !was.has(n) && n.split('.').slice(0, -1).join('.') === name)?.[1];
-        for (const q of ['W', 'L', 'id', 'vgs'] as const) {
-          const [a, b] = [x[q], y?.[q]] as [number, number];
-          if (!(apart(a, b) <= 1e-9)) far.push(`${name}.${q}: ${a} is ${b}`);
-        }
+  it('has the numbers that it has in that format', () => {
+    const old = runSheet(olderLdo, table, undefined, undefined, { settings });
+    const res = calculated(converted('an LDO', olderLdo));
+    const [was, is] = [sizesOf(old), sizesOf(res)];
+    const far: string[] = [];
+    for (const [name, x] of was) {
+      const y =
+        is.get(name) ??
+        [...is].find(([n]) => !was.has(n) && n.split('.').slice(0, -1).join('.') === name)?.[1];
+      for (const q of ['W', 'L', 'id', 'vgs'] as const) {
+        const [a, b] = [x[q], y?.[q]] as [number, number];
+        if (!(apart(a, b) <= 1e-9)) far.push(`${name}.${q}: ${a} is ${b}`);
       }
-      // The region of a small sheet's transistor is a check of that transistor in the file.
-      for (const c of old.checks) {
-        if (c.id === 'region') continue;
-        const d = res.checks.find((x) => x.id === c.id);
-        if (!(apart(c.lhsValue, d?.lhsValue as number) <= 1e-9))
-          far.push(`${c.id}: ${c.lhsValue} is ${d?.lhsValue}`);
-      }
-      expect(far).toEqual([]);
-    });
+    }
+    // The region of a small sheet's transistor is a check of that transistor in the file.
+    for (const c of old.checks) {
+      if (c.id === 'region') continue;
+      const d = res.checks.find((x) => x.id === c.id);
+      if (!(apart(c.lhsValue, d?.lhsValue as number) <= 1e-9))
+        far.push(`${c.id}: ${c.lhsValue} is ${d?.lhsValue}`);
+    }
+    expect(far).toEqual([]);
+  });
 });
 
 describe('the searches of a circuit', () => {
-  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
-    'find each voltage by itself in %s',
-    (path, doc) => {
-      const { graph } = treeOf(readSheet(converted(path, doc)).lines!);
-      expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
-    },
-  );
+  it.each([...LIBRARY.keys()])('find each voltage by itself in %s', (path) => {
+    const { graph } = treeOf(readSheet(wholeFile(path)).lines!);
+    expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
+  });
+});
+
+describe('a sheet that differs from another one in typed values', () => {
+  const linesOf = (file: FileSheet): LinedSheet => readSheet(file).lines!;
+  /** A sheet with one value and one expression that it states. */
+  const amplifier = (I: Partial<FileChoice>, area = 'M1.W*M1.L'): FileSheet =>
+    ota({
+      params: [{ name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A', ...I } as FileParam],
+      equations: [{ name: 'area', expr: area }],
+    });
+
+  it('is planned together with it', () => {
+    const first = linesOf(amplifier({}));
+    expect(treeOf(linesOf(amplifier({ value: 3e-5 }))).graph).toBe(treeOf(first).graph);
+  });
+
+  it('is planned by itself where anything else differs', () => {
+    const first = linesOf(amplifier({}));
+    const others = [
+      amplifier({ range: { min: 1e-6, max: 1e-4 } }),
+      amplifier({ value: 'find' }),
+      amplifier({}, '2*M1.W*M1.L'),
+      { ...amplifier({}), imposed: { vdd: 1.8, inp: 1, inn: 1, vb: 'find' as const } },
+    ];
+    for (const file of others) expect(structureOrigin(linesOf(file))).not.toBe(first);
+  });
+
+  it.each([...LIBRARY])('has the results that it has by itself: %s', (path, file) => {
+    const design = designOf(path)!;
+    const scaled = (x: Parameters<typeof asValue>[0]): DesignValue => {
+      const v = asValue(x);
+      return typeof v.value === 'number' ? { ...v, value: 1.02 * v.value } : v;
+    };
+    const values = Object.fromEntries(
+      Object.entries(design.values ?? {}).map(([at, x]) => [at, scaled(x)]),
+    );
+    const [first, edited] = [design, { ...design, values }].map((d) => linesWithLibrary(file, d));
+    expect(edited.params).not.toEqual(first.params);
+    expect(treeOf(edited).graph).toBe(treeOf(first).graph);
+    // A copy that no read has seen has no other sheet to share with.
+    const alone = structuredClone(edited);
+    const [a, b] = [edited, alone].map((x) =>
+      evaluateLines(x, table, undefined, { settings, rangePoint: 'none' }),
+    );
+    expect(a.values).toEqual(b.values);
+    expect(a.checks).toEqual(b.checks);
+    expect(a.verdict).toEqual(b.verdict);
+    expect(sizesOf(a)).toEqual(sizesOf(b));
+  });
+
+  it('keeps no proof that rests on the values of the other one', () => {
+    const run = (lines: LinedSheet) =>
+      evaluateLines(lines, table, undefined, { settings, rangePoint: 'none' });
+    /** A pair whose gm asks for a tail current of 2*I_ref. The tail current ends at 10 µA. */
+    const pair = (title: string, { I_ref, ratio }: Record<'I_ref' | 'ratio', number>): LinedSheet =>
+      linesOf(
+        ota({
+          title,
+          required: { '2*M1.gm': '60*I_ref' },
+          params: [
+            { name: 'I_ref', owner: 'spec', value: I_ref, unit: 'A' },
+            { name: 'ratio', owner: 'choice', value: ratio, unit: 'S/A' },
+            {
+              ...{ name: 'I_tail', owner: 'choice', value: 'find', unit: 'A' },
+              range: { min: 1e-6, max: 1e-5 },
+            } as FileChoice,
+          ],
+          transistors: ota().transistors!.map((t) =>
+            t.name === 'M3' ? ({ ...t, gm_id: 'ratio' } as FileTransistor) : t,
+          ),
+        }),
+      );
+    // The first one needs 20 µA. In the second one, the gm/ID of the mirror is past its table.
+    const [high, past] = [
+      { I_ref: 1e-5, ratio: 10 },
+      { I_ref: 2e-6, ratio: 60 },
+    ];
+    for (const [title, first, next, verdict] of [
+      ['down', high, past, 'undetermined'],
+      ['up', past, high, 'infeasible'],
+    ] as const) {
+      run(pair(title, first));
+      const edited = pair(title, next);
+      expect(structureOrigin(edited)).not.toBe(edited);
+      const [is, alone] = [edited, structuredClone(edited)].map(run);
+      expect(is.verdict!.verdict).toBe(verdict);
+      expect(is.verdict).toEqual(alone.verdict);
+    }
+  });
 });
 
 describe('a circuit with the choices of its designer and nothing more', () => {
@@ -304,8 +400,7 @@ describe('the statement that sizes a transistor', () => {
     ['mirrors-bias/degenerated-current-mirror', 'ref', 'gm'],
     ['mirrors-bias/beta-multiplier-bias', 'm1', 'gm'],
   ])('of %s can be another one: %s states its %s in place of its gm/ID', (path, name, quantity) => {
-    const { doc } = libraryEntries().find((e) => e.path === path)!;
-    const file = converted(path, doc);
+    const file = wholeFile(path);
     const was = calculated(file).values;
     const transistors = file.transistors!.map((t) => {
       const { gm_id: _, ...rest } = t as FileSized;
@@ -345,7 +440,7 @@ describe('a transistor that states only its length and its current', () => {
 describe('an amplifier with a fixed width for each transistor', () => {
   /** A sheet with the widths, the lengths and the inputs of its finished design as numbers. */
   const withSizes = (path: string): [FileSheet, SheetResult['values']] => {
-    const file = converted(path, libraryEntries().find((e) => e.path === path)!.doc);
+    const file = wholeFile(path);
     const { values } = calculated(file);
     const inputs = file.ports!.filter((p) => file.imposed?.[p] === undefined);
     const fixed = {
@@ -586,8 +681,7 @@ describe('what a sheet requires', () => {
 
   it('holds within the tolerance of a search', () => {
     const path = 'applications/sc-settling-to-ota-spec';
-    const { doc } = libraryEntries().find((e) => e.path === path)!;
-    const [beta] = calculated(converted(path, doc)).required!;
+    const [beta] = calculated(wholeFile(path)).required!;
     expect(beta.name).toBe('beta');
     expect(beta.difference).toBe(beta.value - beta.required);
     expect(Math.abs(beta.difference / beta.required)).toBeLessThan(1e-9);
@@ -704,14 +798,6 @@ describe('something in a file that its lines leave out', () => {
     expect(verdict?.verdict).toBe('undetermined');
     expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
     expect(values).toEqual(calculated(ota(gain(20))).values);
-  });
-
-  it('can be a second key of one name in the text', () => {
-    const text = JSON.stringify(ota()).replace('"title"', '"title":"first","title"');
-    const { warnings, verdict } = evaluateLines(readText(text).lines!, table);
-    expect(verdict?.verdict).toBe('undetermined');
-    const errors = warnings.filter((w) => w.severity === 'error').map((w) => w.message);
-    expect(errors).toEqual(['The key title is written twice. Keep one of the two.']);
   });
 
   /** Expects the numbers of the whole sheet where the current of a part at the output changes nothing, and
@@ -1322,6 +1408,10 @@ describe('a sheet with a mistake', () => {
 
   it('is calculated beside a voltage of a node that no part is on yet', () => {
     const unused = ota({ imposed: { ...ota().imposed, vcc: 1.2 } });
+    const namedIn = (sheet: FileSheet): string[] =>
+      runSheet(readSheet(sheet).lines!, table, undefined, undefined, { settings }).warnings.flatMap(
+        ({ message }) => (message.includes('vcc') ? [message] : []),
+      );
     const { 'V(vcc)': vcc, ...values } = calculated(unused).values;
     expect(vcc).toBe(1.2);
     expect(values).toEqual(calculated(ota()).values);
@@ -1335,6 +1425,22 @@ describe('a sheet with a mistake', () => {
           'Nothing connects to node vcc, so its voltage has no effect. Connect a part to the node, ' +
           'correct the name vcc, or remove its voltage.',
       }),
+    ]);
+    // It has an effect where an expression reads it.
+    const { equations } = ota();
+    const twice = { name: 'twice', expr: 'V(vcc)*2', unit: 'V' };
+    for (const read of [
+      { ...unused, imposed: { ...unused.imposed, vdd: 'V(vcc)*1.5' } },
+      { ...unused, equations: [...equations!, twice] },
+    ])
+      expect(namedIn(read)).toEqual([]);
+    // One that is still empty has no unit yet.
+    const { sheet, design } = split(unused);
+    expect(sheet.imposed!.vcc).toBeNull();
+    const { 'V(vcc)': _, ...others } = design.values!;
+    const lines = readSheet(sheet, { ...design, values: others }).lines!;
+    expect(validateSheet(lines).map(({ message }) => message)).toEqual([
+      expect.stringMatching(/^Nothing connects to node vcc/),
     ]);
     const [first, second] = [stacked(), stacked({ imposed: { vdd: 1.8 } })].map((r) => r.values);
     expect(first.M2__vsb).toBeCloseTo(first.M1__vgs, 9);
@@ -1619,11 +1725,7 @@ describe('a sheet with a statement too few or too many', () => {
 
   it('keeps the stated current of a transistor whose bias is left to set', () => {
     const file = changed('M5', 'gm_id');
-    expect(said(file)).toEqual([
-      'undetermined',
-      'No statement gives V(vb), and the tool does not pick a value from the requirements yet. ' +
-        'Give it a value, or a statement that sets it.',
-    ]);
+    expect(said(file)).toEqual(['undetermined', 'gm/ID of M5 is left to set. Give it a value.']);
     // The pair and the mirror carry shares of that current, so they have their sizes.
     const [whole, res] = [calculated(ota()), calculated(file)].map(sizesOf);
     for (const name of ['M1', 'M2', 'M3', 'M4'])
@@ -1679,10 +1781,7 @@ describe('a sheet with a statement too few or too many', () => {
   const circuits: [string, FileSheet][] = [
     ['the five-transistor OTA', ota()],
     ...['otas/five-transistor-ota', 'otas/telescopic-cascode-ota', 'stages/cascode-cs-amp'].map(
-      (path): [string, FileSheet] => [
-        path,
-        converted(path, libraryEntries().find((e) => e.path === path)!.doc),
-      ],
+      (path): [string, FileSheet] => [path, wholeFile(path)],
     ),
   ];
   it.each(circuits)('has a number only where the count finds one: %s', (_, file) => {
@@ -1751,15 +1850,15 @@ describe('a sheet with a statement too few or too many', () => {
     });
     const both = waiting({ params, transistors: changed('M5', 'gm_id').transistors });
     expect(rowsOf(both)).toEqual({
-      y: 'Not calculated, because the width of M5 and I_tail are left to set.',
-      gate: 'Not calculated, because the width of M5 and I_tail are left to set.',
+      y: 'Not calculated, because gm/ID of M5 and I_tail are left to set.',
+      gate: 'Not calculated, because gm/ID of M5 and I_tail are left to set.',
     });
     // The result has it for each name, those of a transistor included.
     const { waitsFor = {} } = calculated(both);
     const names = (of: string) =>
       waitsFor[of]?.map(({ why, at }) => [why, lineText(placeLine(at))]);
     expect(names('M5__vgs')).toEqual([
-      ['left', 'the width of M5'],
+      ['left', 'gm/ID of M5'],
       ['left', 'I_tail'],
     ]);
     // The current and gm/ID of M1 give its gm, whatever the size of M5 is.
@@ -1840,16 +1939,12 @@ it('names the voltage that a transistor waits for, where its search finds none',
 });
 
 it('names the voltage that was not found where a transistor waits for another one', () => {
-  const { path, doc } = libraryEntries().find((e) => e.path === 'otas/folded-cascode-ota')!;
-  const sheet = converted(path, doc);
+  const sheet = wholeFile('otas/folded-cascode-ota');
   // At so low an input, the pair can't carry its current.
-  Object.assign(
-    sheet.params!.find((p) => 'operatingRange' in p)!,
-    {
-      operatingRange: { min: 0.3, max: 1.05 },
-    },
+  const params = sheet.params!.map((p) =>
+    'operatingRange' in p ? { ...p, operatingRange: { min: 0.3, max: 1.05 } } : p,
   );
-  const { lines } = readSheet(sheet);
+  const { lines } = readSheet({ ...sheet, params });
   const [low] = evaluateLines(lines!, table, undefined, { settings }).rangeEnds!;
   // The search for the drain voltage of the input pair fails, so its tail voltage is not calculated either.
   for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])

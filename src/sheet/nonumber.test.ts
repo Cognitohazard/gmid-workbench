@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { runSheet } from './index';
 import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
-import { REFS, sheet, table } from './library.fixtures';
+import { sheet, table, withNumbers } from './library.fixtures';
 import { olderForm } from './lines.fixtures';
 import { noNumberIn } from './nonumber';
 import type { DeviceTable } from '../types';
@@ -104,10 +104,9 @@ describe('a value, a device and a block input that give no number', () => {
 describe('a hold that reads a transistor whose parent gives it no number', () => {
   it('is no finding of its own: the value with no number is the only one', () => {
     const follower = sheet('multistage/flipped-voltage-follower.json');
-    const params = follower.params.map((p) => (p.name === 'gm_id_in' ? { ...p, value: NaN } : p));
-    const res = runSheet({ ...follower, params }, table, undefined, REFS);
+    const res = runSheet(withNumbers(follower, { 'in.gm_id': NaN }), table);
     expect(errors(res)).toHaveLength(1);
-    expect(errors(res)[0]).toContain('gm_id_in');
+    expect(errors(res)[0]).toContain('in.gm_id');
   });
 });
 

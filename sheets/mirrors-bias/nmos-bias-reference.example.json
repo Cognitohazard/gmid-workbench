@@ -1,0 +1,17 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/nmos-bias-reference",
+  "values": {
+    "VDD": 1.8,
+    "I_ref": 2e-5,
+    "ref.L": {
+      "value": 5e-7,
+      "note": "the reference's length. A mirror copies a current density at one length, so a composing sheet gives its mirror outputs the same one"
+    },
+    "ref.gm_id": {
+      "value": 10,
+      "note": "inversion level of the reference, which every mirror output on its gate inherits: a higher V* costs headroom at each output's drain and buys matching"
+    }
+  }
+}

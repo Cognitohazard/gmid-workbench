@@ -2,12 +2,12 @@
 // calculated, and it has the number of the finished sheet. No search is tried for what waits.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apart, converted, settings } from './circuits.fixtures';
+import { apart, settings } from './circuits.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 import type * as Currents from '../currents';
 import { evaluateLines } from '../eval';
-import { sheet, table } from '../library.fixtures';
+import { table, wholeFile } from '../library.fixtures';
 import type { SheetResult } from '../types';
 
 /** How many choices of the searches were tried: each one starts from the currents of the circuit. */
@@ -46,7 +46,7 @@ const OTAS = [
 ];
 
 describe.each(OTAS)('%s with empty values', (path) => {
-  const file = converted(path, sheet(`${path}.json`));
+  const file = wholeFile(path);
 
   it('tries no more searches than the finished sheet', () => {
     calculated(file);
@@ -71,7 +71,7 @@ describe.each(OTAS)('%s with empty values', (path) => {
 });
 
 it('finds the source of a transistor whose gm/ID is typed and whose current is empty', () => {
-  const file = converted(OTAS[4], sheet(`${OTAS[4]}.json`));
+  const file = wholeFile(OTAS[4]);
   const { values } = calculated(file);
   const waiting = calculated(without(file, (name) => name === 'I_tail'));
   expect(apart(waiting.values['V(sp)'], values['V(sp)'])).toBeLessThan(1e-6);

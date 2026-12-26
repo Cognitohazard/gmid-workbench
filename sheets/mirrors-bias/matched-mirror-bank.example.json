@@ -1,0 +1,19 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/matched-mirror-bank",
+  "values": {
+    "VDD": 1.8,
+    "I_unit": 1e-5,
+    "N_legs": { "value": 8, "range": { "min": 1, "max": 64 } },
+    "L": { "value": 2e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_m": { "value": 8, "range": { "min": 4, "max": 14 } },
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "err_target": 0.05,
+    "match_target": 0.5,
+    "n_sigma": 3,
+    "V(out)": { "value": 0.9, "note": "DC voltage of the shared output rail" }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.05, "max": 1.6 } } }
+}

@@ -1,0 +1,19 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/flipped-voltage-follower",
+  "values": {
+    "VDD": 1.8,
+    "V_out": { "value": 0.3, "range": { "min": 0.1, "max": 0.4 } },
+    "Rout_target": 100,
+    "I_in": { "value": 5e-5, "range": { "min": 5e-6, "max": 5e-4 } },
+    "fb.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "fb.gm_id": {
+      "value": 10,
+      "range": { "min": 6, "max": 18 },
+      "note": "feedback device inversion: at the branch current I_in it sets gm_fb, hence the loop gain"
+    },
+    "in.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "in.gm_id": { "value": 10, "range": { "min": 6, "max": 18 }, "note": "input device inversion (sets gm_in)" }
+  }
+}

@@ -1,819 +1,306 @@
 {
+  "formatVersion": 3,
   "title": "Two-stage OTA, cascode compensation",
-  "description": "The Ahuja (cascode) variant of the two-stage Miller OTA: the compensation cap $C_c$ returns to a low-impedance cascode node instead of directly across the second stage. Routing the compensation current through the common-gate cascode blocks the feedforward path, so the right-half-plane zero that plagues plain Miller compensation is removed. In its place the half of the signal current that enters at the cascode's source makes a left-half-plane zero at $2(g_m + g_{mb})_{casc}/C_c$, which gives back most of the second pole's lag at the crossover, and above it the cascode and the second stage form a lightly damped pair of poles near $\\sqrt{g_{m2}(g_m + g_{mb})_{casc}/(C_1 C_L)}$, where the loop gain can peak again. The phase margin therefore reads high: the peak loop gain is the figure that says whether the loop gain comes back above 1 after its first crossing, and the gain margin how much it has to spare where the phase reaches -180°. The stage structure mirrors the plain Miller OTA (stage-1 input pair + mirror load, stage-2 common source + load); the added cascode devices carry the stage-1 branch currents, and the one on the output side provides the node $C_c$ returns through. The first stage is drawn with both of its sides, because they do not sit at the same voltages. On the diode side the mirror device's drain is its own gate, one diode drop below the supply, and the cascode and the input device stack under that node. On the output side the mirror's output device and the cascode share a drain that is the second stage's gate, so it sits one second-stage $V_{GS}$ below the supply instead. The stage is drawn at rest, as the feedback around the amplifier holds it: the stage-1 output sits at the second stage's gate, and the two inputs sit apart by whatever offset that takes. The currents are stated the way the circuit sets them: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, the two input devices are one width and carry what the tail delivers between them, each its own share, and the second stage carries what its load delivers: the load is a second mirror output of the same reference, on its gate at $K_2$ times its width, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device is handed it. The mirror's output device takes its diode-side partner's width and gate and carries what the table gives at its own drain voltage. The pair is sized on its output side, and the share is solved, by a design constraint, so that the currents at the stage-1 output balance: the output-side cascode passes up exactly what the mirror's output device returns. The output-side cascode takes the diode-side cascode's width and carries the current of the input device below it, and the node under it is solved by a second design constraint: it sits where that cascode needs the gate voltage the two cascodes share. That gate's bias is not drawn. The diode-side cascode's drain-source voltage, V_casc, is stated at the design point and carries a hold, and the gate node the two cascodes share is held at the voltage that hold keeps, the mirror node less V_casc plus that cascode's $V_{GS}$; where the design is held at another condition the gate stays there and V_casc is solved again under it. The tail node, the share and that node read each other, so the engine settles the three together by repeated one-unknown searches. Wherever the two voltages differ, the two input devices need different gate-source voltages for their currents, and the systematic-offset equation reports that difference directly. Entered from the COMMON MODE like the 5T: the input pair's tail node is solved by a third design constraint so the produced $CM_{in}$, the tail node plus the gate-source voltage of the transistor on the non-inverting input, equals $CM_{dc}$. The two input gates are the sheet's ports, driven by the application. The pole and phase-margin equations are ESTIMATE-grade small-signal approximations; the simulator owns stability sign-off. On the demo NMOS table the polarity-inverted devices keep their sign params at +1.",
-  "polarity": "n",
+  "description": "The Ahuja (cascode) variant of the two-stage Miller OTA: the compensation cap $C_c$ returns to a low-impedance cascode node instead of directly across the second stage. Routing the compensation current through the common-gate cascode blocks the feedforward path, so the right-half-plane zero that plagues plain Miller compensation is removed. In its place the half of the signal current that enters at the cascode's source makes a left-half-plane zero at $2(g_m + g_{mb})_{casc}/C_c$, which gives back most of the second pole's lag at the crossover, and above it the cascode and the second stage form a lightly damped pair of poles near $\\sqrt{g_{m2}(g_m + g_{mb})_{casc}/(C_1 C_L)}$, where the loop gain can peak again. The phase margin therefore reads high: the peak loop gain is the figure that says whether the loop gain comes back above 1 after its first crossing, and the gain margin how much it has to spare where the phase reaches -180°. The stage structure mirrors the plain Miller OTA (stage-1 input pair + mirror load, stage-2 common source + load); the added cascode devices carry the stage-1 branch currents, and the one on the output side provides the node $C_c$ returns through. The first stage is drawn with both of its sides, because they do not sit at the same voltages. On the diode side the mirror device's drain is its own gate, one diode drop below the supply, and the cascode and the input device stack under that node. On the output side the mirror's output device and the cascode share a drain that is the second stage's gate, so it sits one second-stage $V_{GS}$ below the supply instead. The stage is drawn at rest, as the feedback around the amplifier holds it: the stage-1 output sits at the second stage's gate, and the two inputs sit apart by whatever offset that takes. The currents are stated the way the circuit sets them: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, the two input devices are one width and carry what the tail delivers between them, each its own share, and the second stage carries what its load delivers: the load is a second mirror output of the same reference, on its gate at $K_2$ times its width, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device is handed it. The mirror's output device takes its diode-side partner's width and gate and carries what the table gives at its own drain voltage. The pair is sized on its output side, and its two sides share the tail current so that the currents at the stage-1 output balance: the output-side cascode passes up exactly what the mirror's output device returns. The output-side cascode takes the diode-side cascode's width and carries the current of the input device below it, and the node under it sits where that cascode needs the gate voltage the two cascodes share. That gate's bias is not drawn. You type the diode-side cascode's drain-source voltage, V_casc, at the design point. The gate node that the two cascodes share then sits at the mirror node less V_casc plus that cascode's $V_{GS}$. At another condition the gate stays at that voltage, and V_casc follows from it. Wherever the two voltages differ, the two input devices need different gate-source voltages for their currents, and the systematic-offset equation reports that difference directly. The input pair's tail node sits where $CM_{in}$, the tail node plus the gate-source voltage of the transistor on the non-inverting input, equals $CM_{dc}$. The two input gates are the sheet's ports, driven by the application. The pole and phase-margin equations are ESTIMATE-grade small-signal approximations; the simulator owns stability sign-off.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
-    {
-      "name": "CL",
-      "label": "load capacitance",
-      "value": 5e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "output load capacitance"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F", "note": "output load capacitance" },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 100,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
-      "note": "two-stage DC gain target: 100 (40 dB), a 1 % static error in unity feedback, is a loose floor for a general-purpose two-stage amplifier, which commonly reaches 60 to 80 dB. An example, to be replaced with the design's own spec"
+      "note": "two-stage DC gain target: 100 (40 dB), a 1 % static error in unity feedback, is a loose floor for a general-purpose two-stage amplifier, which commonly reaches 60 to 80 dB."
     },
     {
       "name": "GBW_target",
       "label": "GBW",
-      "value": 5e6,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "unity-gain bandwidth target into the 5 pF load: a few megahertz is the range of a general-purpose two-stage amplifier biased at tens of microamps. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target into the load: a few megahertz is the range of a general-purpose two-stage amplifier biased at tens of microamps."
     },
     {
       "name": "PM_target",
       "label": "phase margin",
-      "value": 60,
+      "owner": "spec",
       "unit": "deg",
-      "role": "spec",
       "note": "phase-margin target; cascode comp removes the RHP zero so a higher target is realistic. Estimate-grade"
     },
     {
       "name": "GM_target",
       "label": "gain margin",
-      "value": 6,
+      "owner": "spec",
       "unit": "dB",
-      "role": "spec",
-      "note": "gain-margin target: 6 dB, a loop gain of one half where the phase reaches -180°, is the usual floor for an amplifier closed in unity feedback. An example, to be replaced with the design's own spec"
+      "note": "gain-margin target: 6 dB, a loop gain of one half where the phase reaches -180°, is the usual floor for an amplifier closed in unity feedback."
     },
     {
       "name": "SR_target",
       "label": "slew rate",
-      "value": 5e6,
+      "owner": "spec",
       "unit": "V/s",
       "displayUnit": "V/µs",
-      "role": "spec",
-      "note": "slew-rate target: 5 V/us moves a 1 V step in 200 ns, in keeping with a few-megahertz general-purpose amplifier driving 5 pF. An example, to be replaced with the design's own spec"
+      "note": "slew-rate target: 5 V/us moves a 1 V step in 200 ns, in keeping with a few-megahertz general-purpose amplifier driving 5 pF."
     },
     {
       "name": "C1_est",
       "label": "stage-1 output capacitance",
-      "value": 0.5e-12,
+      "owner": "spec",
       "unit": "F",
-      "role": "spec",
       "note": "stage-1 output node cap (stage-2 gate + parasitics + wiring); refine from the stage-2 cgg plus extraction"
     },
     {
       "name": "CM_dc",
       "label": "input CM",
-      "value": 1.0,
-      "min": 0.7,
-      "max": 1.3,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the input common mode the application presents, which is the voltage of the non-inverting input vinp. The engine places the tail node so the sheet sits exactly here; sweep it to trace the common-mode axis. This sheet claims no operating range; see the single-stage OTAs for the pattern.",
-      "class": "independent"
-    },
-    {
-      "name": "V_tail",
-      "label": "tail node",
-      "value": 0.4,
-      "min": 0.1,
-      "max": 0.5,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": { "lhs": "CM_in", "rhs": "CM_dc" },
-      "note": "the input pair's tail node. Solved rather than set: searched between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. Fixes the pair's body bias and drain-source voltage in one stroke. An end of the range where the relation does not evaluate — on a process whose PMOS diode eats most of the rail, the top of the range, where the pair has no drain-source voltage under the mirror diode drop — is stepped inward silently, and the searched range is reported only if the search then fails. This variant stacks the cascode in the same budget, which is why V_casc is kept low; raising gm_id_ld1 for a smaller diode drop is the other choice that gives the input devices room"
+      "note": "the input common mode the application presents, which is the voltage of the non-inverting input vinp. This sheet has no operating range, so the tool checks the design at this common mode only"
     },
     {
       "name": "Cc",
       "label": "compensation capacitor",
-      "value": 3e-12,
-      "min": 0.5e-12,
-      "max": 20e-12,
+      "owner": "choice",
       "unit": "F",
-      "role": "choice",
       "note": "cascode compensation cap: sets the dominant pole, and with it a GBW of about gm1/(2*pi*Cc)"
     },
     {
       "name": "I1",
       "label": "reference current",
-      "value": 20e-6,
-      "min": 4e-6,
-      "max": 200e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the bias reference is programmed to — the one current on the sheet that is typed. The tail device mirrors it 1:1 and the second-stage load K2:1 through the shared gate, and each delivers it less its own drain-voltage error (the tail node normally sits below the reference's diode drop, the output above it); the slew limits and the supply current are computed from what is delivered, not from this number",
-      "class": "independent"
+      "note": "the current the bias reference is programmed to — the one current on the sheet that is typed. The tail device mirrors it 1:1 and the second-stage load K2:1 through the shared gate, and each delivers it less its own drain-voltage error (the tail node normally sits below the reference's diode drop, the output above it); the slew limits and the supply current are computed from what is delivered, not from this number"
     },
     {
       "name": "K2",
       "label": "stage-2 mirror ratio",
-      "value": 3,
-      "min": 1,
-      "max": 16,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
       "note": "mirror ratio of the second-stage load, as a width ratio: the load sits on the bias reference's gate at K2 times its width and at its length, so it is a mirror output of that reference and the device that sets the stage-2 current. It delivers K2 times I1 less its drain-voltage error — its drain is the output, above the reference's diode drop — and the second-stage device carries what it delivers. Raising it buys stage-2 slew and a higher second pole for supply current"
     },
     {
       "name": "out_share",
       "label": "output-side share",
-      "value": 0.5,
-      "min": 0.01,
-      "max": 0.99,
+      "owner": "choice",
+      "value": "find",
       "unit": "1",
-      "role": "choice",
-      "designConstraint": { "lhs": "ino__id", "rhs": "ld1o__id" },
-      "note": "the share of the tail current the pair's output-side device carries at rest — solved, not set. The stage-1 output is a high-impedance node, held where it is by the feedback around the amplifier, so in the resting circuit the current the output-side cascode passes up from the input device below it is exactly the current the mirror's output device returns: the engine searches for the share at which the two are equal, the current law at the stage-1 output. The diode-side device carries the rest, so the two add up to what the tail delivers by construction. It is searched between 0.01 and 0.99, a share of the tail current that leaves each device some of it; the stored value is never read"
+      "range": { "min": 0.01, "max": 0.99 },
+      "note": "the share of the tail current the pair's output-side device carries at rest. The stage-1 output is a high-impedance node, held where it is by the feedback around the amplifier. So at rest the output-side cascode passes up exactly the current that the mirror's output device returns, which is KCL at the stage-1 output. The diode-side device carries the rest, so the two add up to what the tail delivers by construction."
     },
     {
       "name": "gm_id_tail",
       "label": "gm/ID of tail",
-      "value": 14,
-      "min": 4,
-      "max": 16,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "inversion level of the bias reference, which the tail device and the second-stage load inherit through the shared gate: a higher V* costs headroom at the tail node and output swing at the load. Set weak, at 14, because the tail node sits only about 0.2 V above ground on a sky130 tt realization: at 10 the tail device leaves saturation at the slow corner when warm"
+      "note": "inversion level of the bias reference, which the tail device and the second-stage load inherit through the shared gate: a higher V* costs headroom at the tail node and output swing at the load. Keep it high, because the tail node sits only about 0.2 V above ground on sky130 at the typical corner. At 10 the tail device leaves saturation at the slow corner when it is hot"
     },
     {
       "name": "L_tail",
       "label": "L of tail",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "length of the bias reference, the tail device and the second-stage load, which mirror at one length: longer shrinks each mirror's drain-voltage error and the load's output conductance"
     },
     {
       "name": "gm_id_in",
       "label": "gm/ID of in",
-      "value": 12,
-      "min": 6,
-      "max": 18,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "input-pair inversion, set on the output-side device; the diode-side device copies its width and carries the rest of the tail current"
     },
-    {
-      "name": "gm_id_ld1",
-      "label": "gm/ID of ld1",
-      "value": 8,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "stage-1 mirror-load inversion, set on the diode side and inherited by the output side through the shared gate"
-    },
-    {
-      "name": "gm_id_casc",
-      "label": "gm/ID of casc",
-      "value": 10,
-      "min": 4,
-      "max": 16,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "cascode device inversion, set on the diode-side cascode; the output-side cascode takes its width and its gate"
-    },
-    {
-      "name": "gm_id_s2",
-      "label": "gm/ID of s2",
-      "value": 12,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "stage-2 device inversion"
-    },
-    {
-      "name": "L_in",
-      "label": "L of in",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_ld1",
-      "label": "L of ld1",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_casc",
-      "label": "L of casc",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_s2",
-      "label": "L of s2",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
+    { "name": "L_in", "label": "L of in", "owner": "choice", "unit": "m" },
+    { "name": "L_ld1", "label": "L of ld1", "owner": "choice", "unit": "m" },
+    { "name": "L_casc", "label": "L of casc", "owner": "choice", "unit": "m" },
     {
       "name": "V_out2",
       "label": "stage-2 output voltage",
-      "value": 0.9,
-      "min": 0.6,
-      "max": 1.2,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "stage-2 output DC voltage. The stage-2 device and its current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here",
-      "class": "independent"
+      "note": "stage-2 output DC voltage. The stage-2 device and its current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here"
     },
     {
       "name": "V_casc",
       "label": "diode-side cascode V_DS",
-      "value": 0.25,
-      "min": 0.1,
-      "max": 0.6,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "drain-source voltage of the diode-side cascode, whose drain is the mirror node. Stated at this design point, and kept low: the mirror's diode drop, this cascode and the input device under it share what is left above the tail node, and on a sky130 tt realization with the PMOS devices on the pfet table that is about 0.6 V, so at 0.4 V the input devices sat in triode. Where the design is held fixed (another process condition), the gate bias above this node is what stays put and the node is re-solved under it, between min and max: from 0.1 V up to the 0.6 V the stack can give it, which keeps the search starting where the input device under it still has a drain-source voltage at the cold slow corner",
-      "hold": "V_mir - V_casc + casc__vgs"
-    },
-    {
-      "name": "V_casco",
-      "label": "output-side cascode V_DS",
-      "value": 0.5,
-      "min": 0.1,
-      "max": 0.7,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "V1 - V_casco + casco__vgs",
-        "rhs": "V_mir - V_casc + casc__vgs"
-      },
-      "note": "drain-source voltage of the output-side cascode, whose drain is the stage-1 output and whose source is the low-impedance node Cc returns through. Solved rather than set: the two cascodes share one gate, so this is searched between min and max (the range it is searched in, not slider bounds) until the output-side cascode's gate voltage equals the diode-side cascode's. An end of the range where the relation does not evaluate — the max, where it leaves the input device under this cascode no drain-source voltage — is stepped inward silently, and the searched range is reported only if the search then fails"
-    },
-    {
-      "name": "out_sign",
-      "label": "V_DS sign of out (+1 n-style, −1 signed p)",
-      "value": 1,
-      "unit": "1",
-      "role": "spec",
-      "note": "vds sign of the stage-2 device table: +1 N-style, -1 signed-PMOS",
-      "convention": "axis-sign"
-    },
-    {
-      "name": "ld1o_sign",
-      "label": "V_DS sign of ld1o (+1 n-style, −1 signed p)",
-      "value": 1,
-      "unit": "1",
-      "role": "spec",
-      "note": "vds sign of the table the stage-1 mirror's output device reads: +1 for an N-style axis, -1 for a signed-PMOS axis. The diode side needs none — its drain follows its own gate in whichever convention its table uses. Read both sides of the mirror from the same table: the gate voltage they share is passed in that table's convention",
-      "convention": "axis-sign"
+      "note": "drain-source voltage of the diode-side cascode, whose drain is the mirror node. Keep it low: this cascode and the input device under it share what the mirror's diode drop leaves above the tail node, and that is about 0.5 V on sky130 at the typical corner with the numbers of the example. At another condition the gate bias of the cascode stays at its voltage, and this drain-source voltage follows from it"
     },
     {
       "name": "vos_sys_target",
       "label": "systematic offset",
-      "value": 1e-3,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "systematic input offset budget. The offset is set by how far the second stage's gate-source voltage sits from the stage-1 mirror's diode drop, referred to the input through the first-stage gain, so this is the budget for leaving the two unequal: 50 mV between them at a first-stage gain of 50 is 1 mV"
     }
   ],
+  "ports": ["vinp", "vinn", "vcas"],
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vcas": "find" },
+  "required": { "V(out)": "V_out2", "ld1.id": "tail.id*(1 - out_share)", "V(mir) - V(xd)": "V_casc" },
+  "feedback": { "out": "vinn" },
   "blocks": [
     {
       "name": "bias",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I1", "L_ref": "L_tail", "gm_id_ref": "gm_id_tail" },
-      "ports": { "vdd": "vdd", "vb": "vbn" }
-    },
-    {
-      "name": "tail",
-      "doc": {
-        "title": "Tail current source",
-        "description": "The tail device, on the bias reference's gate at the reference's width: a 1:1 mirror of the programmed current, with $V_{tail}$ as its drain-source voltage. Its current is read off the table rather than typed — the reference sits at its own diode drop and this device at $V_{tail}$, so it delivers the programmed current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. It has to stay saturated, and it leaves saturation when $V_{tail}$ falls below its own $V_{dsat}$, which is what sets the low end of the usable common-mode range.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "W_t",
-            "label": "W of t",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the bias reference's width — a 1:1 copy"
-          },
-          {
-            "name": "vgs_t",
-            "label": "V_GS of t",
-            "value": 0.6,
-            "unit": "V",
-            "role": "spec",
-            "note": "the bias reference's gate voltage — the gate node the two share"
-          },
-          {
-            "name": "L_t",
-            "label": "L of t",
-            "value": 0.5e-6,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_t",
-            "label": "V_DS of t",
-            "value": 0.4,
-            "unit": "V",
-            "role": "spec",
-            "note": "the tail node"
-          }
-        ],
-        "givens": {
-          "L": "L_t",
-          "W": "W_t",
-          "vgs": "vgs_t",
-          "vds": "vds_t",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["id"]
-      },
-      "params": {
-        "W_t": "bias__W",
-        "vgs_t": "bias__vgs",
-        "L_t": "L_tail",
-        "vds_t": "V_tail"
-      },
-      "nodes": { "d": "tail", "g": "vbn", "s": "gnd", "b": "gnd" }
+      "ports": { "vdd": "vdd", "vb": "vbn" },
+      "params": { "VDD": "VDD", "I_ref": "I1", "ref.L": "L_tail", "ref.gm_id": "gm_id_tail" }
     },
     {
       "name": "ld2",
       "ref": "multistage/stage2-current-source-load",
-      "params": { "Wx": "K2*bias__W", "vgsx": "bias__vgs", "Lx": "L_tail", "vx": "V_out2" },
-      "ports": { "out": "out", "vb": "vbn" }
+      "ports": { "out": "out", "vb": "vbn" },
+      "params": { "Wx": "K2*bias.ref.W", "Lx": "L_tail" }
+    }
+  ],
+  "transistors": [
+    {
+      "name": "tail",
+      "label": "Tail current source",
+      "type": "n",
+      "d": "tail",
+      "g": "vbn",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L_tail",
+      "W": "bias.ref.W",
+      "note": "The tail device, on the bias reference's gate at the reference's width: a 1:1 mirror of the programmed current, with $V_{tail}$ as its drain-source voltage. Its current is read off the table rather than typed — the reference sits at its own diode drop and this device at $V_{tail}$, so it delivers the programmed current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. It has to stay saturated, and it leaves saturation when $V_{tail}$ falls below its own $V_{dsat}$, which is what sets the low end of the usable common-mode range.\nW: the bias reference's width — a 1:1 copy"
     },
     {
       "name": "ld1",
-      "doc": {
-        "title": "Stage-1 mirror-load device, diode side",
-        "description": "The diode-connected side of the stage-1 current-mirror load. It carries the current of the input device and the cascode below it — what the tail delivers less the output-side device's share — and its drain is its gate, so it sits one $V_{GS}$ below the supply whatever the stage-1 output does. That gate is the mirror node: this device's width and gate voltage are what the output side copies.",
-        "polarity": "p",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" }
-        ],
-        "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "diode": true },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "vgs", "id", "W", "gds"]
-      },
-      "params": { "Ix": "tail__id*(1 - out_share)", "Lx": "L_ld1", "gx": "gm_id_ld1" },
-      "nodes": { "d": "mir", "g": "mir", "s": "vdd", "b": "vdd" }
+      "label": "Stage-1 mirror-load device, diode side",
+      "type": "p",
+      "d": "mir",
+      "g": "mir",
+      "s": "vdd",
+      "b": "vdd",
+      "L": "L_ld1",
+      "note": "The diode-connected side of the stage-1 current-mirror load. It carries the current of the input device and the cascode below it — what the tail delivers less the output-side device's share — and its drain is its gate, so it sits one $V_{GS}$ below the supply whatever the stage-1 output does. That gate is the mirror node: this device's width and gate voltage are what the output side copies."
     },
     {
       "name": "s2",
-      "doc": {
-        "title": "Stage-2 common-source device",
-        "description": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC voltage; its gm sets the second pole and its gate cap dominates the stage-1 output node.",
-        "polarity": "p",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.9,
-            "unit": "V",
-            "role": "spec",
-            "note": "signed to this table's axis convention"
-          }
-        ],
-        "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "gds", "cgg", "vgs"]
-      },
-      "params": {
-        "Ix": "ld2__id",
-        "Lx": "L_s2",
-        "gx": "gm_id_s2",
-        "vx": "out_sign*(VDD - V_out2)"
-      },
-      "nodes": { "d": "out", "g": "o1", "s": "vdd", "b": "vdd" }
+      "label": "Stage-2 common-source device",
+      "type": "p",
+      "d": "out",
+      "g": "o1",
+      "s": "vdd",
+      "b": "vdd",
+      "note": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC voltage; its gm sets the second pole and its gate cap dominates the stage-1 output node."
     },
     {
       "name": "ld1o",
-      "doc": {
-        "title": "Stage-1 mirror-load device, output side",
-        "description": "The output side of the stage-1 mirror load, on the diode side's gate at the diode side's width. Its drain is the stage-1 output, and that node is the second stage's gate, so this device sits one second-stage $V_{GS}$ below the supply rather than one diode drop. Its current is read off the table at that drain voltage rather than typed: wherever the two voltages differ it is not the diode side's current, and the difference is the larger part of the systematic offset the sheet reports. Its output conductance loads the first-stage gain.",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "Wx",
-            "label": "width",
-            "value": 0.3e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the diode side's width — a 1:1 copy"
-          },
-          {
-            "name": "vgsx",
-            "label": "V_GS",
-            "value": 0.7,
-            "unit": "V",
-            "role": "spec",
-            "note": "the diode side's gate voltage — the mirror node the two share, in the sign convention of the diode side's table"
-          },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.57,
-            "unit": "V",
-            "role": "spec",
-            "note": "the supply down to the stage-1 output, signed to this table's axis convention"
-          }
-        ],
-        "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
-        "equations": [],
-        "checks": [],
-        "provides": ["gm", "ro", "id"]
-      },
-      "params": {
-        "Wx": "ld1__W",
-        "vgsx": "ld1__vgs",
-        "Lx": "L_ld1",
-        "vx": "ld1o_sign*abs(s2__vgs)"
-      },
-      "nodes": { "d": "o1", "g": "mir", "s": "vdd", "b": "vdd" }
+      "label": "Stage-1 mirror-load device, output side",
+      "type": "p",
+      "d": "o1",
+      "g": "mir",
+      "s": "vdd",
+      "b": "vdd",
+      "L": "L_ld1",
+      "W": "ld1.W",
+      "note": "The output side of the stage-1 mirror load, on the diode side's gate at the diode side's width. Its drain is the stage-1 output, and that node is the second stage's gate, so this device sits one second-stage $V_{GS}$ below the supply rather than one diode drop. Its current is read off the table at that drain voltage rather than typed: wherever the two voltages differ it is not the diode side's current, and the difference is the larger part of the systematic offset the sheet reports. Its output conductance loads the first-stage gain.\nW: the diode side's width — a 1:1 copy"
     },
     {
       "name": "ino",
-      "doc": {
-        "title": "Stage-1 input-pair device, output side",
-        "description": "The input device on the stage-1 output side, sized at its share of what the tail delivers. The pair's two devices share a width and a source; the share is set by the current law at the stage-1 output. Its source sits at the tail node — that is its body bias — and its drain is the source of the output-side cascode, which holds it within a few millivolts of the diode-side device's drain. Its width is what its partner on the diode side copies; its gate-source voltage differs from its partner's by the input offset that holds the stage-1 output where it is.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "Ix",
-            "label": "current",
-            "value": 10e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "Lx",
-            "label": "length",
-            "value": 0.5e-6,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gx",
-            "label": "gm/ID",
-            "value": 12,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.37,
-            "unit": "V",
-            "role": "spec",
-            "note": "from the output-side cascode's source down to the tail node"
-          },
-          {
-            "name": "vsbx",
-            "label": "V_SB",
-            "value": 0.4,
-            "unit": "V",
-            "role": "spec",
-            "note": "the tail node"
-          }
-        ],
-        "givens": {
-          "L": "Lx",
-          "id": "Ix",
-          "gm_id": "gx",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "ro", "vgs", "vdsat", "W", "id"]
-      },
-      "params": {
-        "Ix": "tail__id*out_share",
-        "Lx": "L_in",
-        "gx": "gm_id_in",
-        "vx": "VDD - abs(s2__vgs) - V_casco - V_tail",
-        "vsbx": "V_tail"
-      },
-      "nodes": { "d": "xo", "g": "vinp", "s": "tail", "b": "gnd" }
+      "label": "Stage-1 input-pair device, output side",
+      "type": "n",
+      "d": "xo",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd",
+      "L": "L_in",
+      "gm_id": "gm_id_in",
+      "note": "The input device on the stage-1 output side, sized at its share of what the tail delivers. The pair's two devices share a width and a source; the share is set by the current law at the stage-1 output. Its source sits at the tail node — that is its body bias — and its drain is the source of the output-side cascode, which holds it within a few millivolts of the diode-side device's drain. Its width is what its partner on the diode side copies; its gate-source voltage differs from its partner's by the input offset that holds the stage-1 output where it is."
     },
     {
       "name": "in",
-      "doc": {
-        "title": "Stage-1 input-pair device, diode side",
-        "description": "The input device on the mirror's diode side, in one branch with the cascode and the diode-connected mirror device above it. It is the output-side device's width, carrying the rest of what the tail delivers: a matched pair is one width, so its width is copied, and its current is given, which makes this a width-and-current sizing — the table is inverted at that current density for the gate-source voltage it takes. Its source sits at the tail node like its partner's, and its drain sits one cascode drop BELOW the mirror node, so its drain-source voltage is what is left after both the mirror diode drop and V_casc. Wherever its current or its drain differs from its partner's, its gate-source voltage differs too, and that difference is the input offset the sheet reports.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "Wx",
-            "label": "width",
-            "value": 0.9e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the output-side device's width — the pair is matched"
-          },
-          {
-            "name": "Ix",
-            "label": "current",
-            "value": 10e-6,
-            "unit": "A",
-            "role": "spec",
-            "note": "what the tail delivers less the output-side device's share"
-          },
-          {
-            "name": "Lx",
-            "label": "length",
-            "value": 0.5e-6,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.37,
-            "unit": "V",
-            "role": "spec",
-            "note": "from the diode-side cascode's source down to the tail node"
-          },
-          {
-            "name": "vsbx",
-            "label": "V_SB",
-            "value": 0.4,
-            "unit": "V",
-            "role": "spec",
-            "note": "the tail node"
-          }
-        ],
-        "givens": {
-          "L": "Lx",
-          "W": "Wx",
-          "id": "Ix",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["gm", "vgs", "vdsat", "cgg", "id", "ro"]
-      },
-      "params": {
-        "Wx": "ino__W",
-        "Ix": "ld1__id",
-        "Lx": "L_in",
-        "vx": "VDD - abs(ld1__vgs) - V_casc - V_tail",
-        "vsbx": "V_tail"
-      },
-      "nodes": { "d": "xd", "g": "vinn", "s": "tail", "b": "gnd" }
+      "label": "Stage-1 input-pair device, diode side",
+      "type": "n",
+      "d": "xd",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd",
+      "L": "L_in",
+      "W": "ino.W",
+      "note": "The input device on the mirror's diode side, in one branch with the cascode and the diode-connected mirror device above it. It is the output-side device's width, carrying the rest of what the tail delivers: a matched pair is one width, so its width is copied, and its current is given, which makes this a width-and-current sizing — the table is inverted at that current density for the gate-source voltage it takes. Its source sits at the tail node like its partner's, and its drain sits one cascode drop BELOW the mirror node, so its drain-source voltage is what is left after both the mirror diode drop and V_casc. Wherever its current or its drain differs from its partner's, its gate-source voltage differs too, and that difference is the input offset the sheet reports.\nW: the output-side device's width — the pair is matched"
     },
     {
       "name": "casc",
-      "doc": {
-        "title": "Cascode device, diode side",
-        "description": "The common-gate cascode in the diode-side branch, between the input device and the mirror node, carrying the current of the input device below it. It is sized here for its inversion level; its width and its gate voltage are what the output-side cascode shares.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "Ix",
-            "label": "current",
-            "value": 10e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "Lx",
-            "label": "length",
-            "value": 0.5e-6,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gx",
-            "label": "gm/ID",
-            "value": 10,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.4,
-            "unit": "V",
-            "role": "spec",
-            "note": "signed to this table's axis convention"
-          },
-          {
-            "name": "vsbx",
-            "label": "V_SB",
-            "value": 0.3,
-            "unit": "V",
-            "role": "spec",
-            "note": "the source stands on the input device's drain node, not the bulk"
-          }
-        ],
-        "givens": {
-          "L": "Lx",
-          "id": "Ix",
-          "gm_id": "gx",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "vgs", "W", "gmb", "ro"]
-      },
-      "params": {
-        "Ix": "in__id",
-        "Lx": "L_casc",
-        "gx": "gm_id_casc",
-        "vx": "V_casc",
-        "vsbx": "VDD - abs(ld1__vgs) - V_casc"
-      },
-      "nodes": { "d": "mir", "g": "vcas", "s": "xd", "b": "gnd" }
+      "label": "Cascode device, diode side",
+      "type": "n",
+      "d": "mir",
+      "g": "vcas",
+      "s": "xd",
+      "b": "gnd",
+      "L": "L_casc",
+      "note": "The common-gate cascode in the diode-side branch, between the input device and the mirror node, carrying the current of the input device below it. It is sized here for its inversion level; its width and its gate voltage are what the output-side cascode shares."
     },
     {
       "name": "casco",
-      "doc": {
-        "title": "Compensation cascode device, output side",
-        "description": "The common-gate cascode in the output-side branch, between the input device and the stage-1 output; the compensation cap returns to its low-impedance source, so the feedforward path (and the RHP zero) is blocked. It is the diode-side cascode's width on the diode-side cascode's gate, and it carries the current of the input device below it. Its drain sits at the second stage's gate rather than at the mirror node, so its source settles a little away from the diode-side cascode's — the node this sheet solves.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "Wx",
-            "label": "width",
-            "value": 0.6e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the diode-side cascode's width — the two are matched"
-          },
-          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.5,
-            "unit": "V",
-            "role": "spec",
-            "note": "from the stage-1 output down to this device's source"
-          },
-          {
-            "name": "vsbx",
-            "label": "V_SB",
-            "value": 0.7,
-            "unit": "V",
-            "role": "spec",
-            "note": "the source stands on the output-side input device's drain node, not the bulk"
-          }
-        ],
-        "givens": {
-          "L": "Lx",
-          "W": "Wx",
-          "id": "Ix",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["gm", "gmb", "ro", "vgs"]
-      },
-      "params": {
-        "Wx": "casc__W",
-        "Ix": "ino__id",
-        "Lx": "L_casc",
-        "vx": "V_casco",
-        "vsbx": "VDD - abs(s2__vgs) - V_casco"
-      },
-      "nodes": { "d": "o1", "g": "vcas", "s": "xo", "b": "gnd" }
+      "label": "Compensation cascode device, output side",
+      "type": "n",
+      "d": "o1",
+      "g": "vcas",
+      "s": "xo",
+      "b": "gnd",
+      "L": "L_casc",
+      "W": "casc.W",
+      "note": "The common-gate cascode in the output-side branch, between the input device and the stage-1 output; the compensation cap returns to its low-impedance source, so the feedforward path (and the RHP zero) is blocked. It is the diode-side cascode's width on the diode-side cascode's gate, and it carries the current of the input device below it. Its drain sits at the second stage's gate rather than at the mirror node, so its source settles a little away from the diode-side cascode's.\nW: the diode-side cascode's width — the two are matched"
     }
+  ],
+  "elements": [
+    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" },
+    { "name": "Cc", "kind": "C", "between": ["xo", "out"], "value": "Cc" }
   ],
   "equations": [
     {
       "name": "CM_in",
-      "expr": "V_tail + ino__vgs",
+      "expr": "V(tail) + ino.vgs",
       "unit": "V",
-      "note": "the input common mode that this bias produces: the tail node plus the gate-source voltage of the transistor on vinp, the non-inverting input. It is an output here, not a setting. The feedback holds the inverting input vinn at the systematic offset vos_sys from it. It rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
+      "note": "the input common mode that this bias produces: the tail node plus the gate-source voltage of the transistor on vinp, the non-inverting input. It is a result, not a setting. The feedback holds the inverting input vinn at the systematic offset vos_sys from it. It equals CM_dc, because the tail node settles where it does"
     },
     {
       "name": "V_mir",
-      "expr": "VDD - abs(ld1__vgs)",
+      "expr": "VDD - abs(ld1.vgs)",
       "unit": "V",
       "note": "the stage-1 mirror node — the diode side's drain and the gate the two mirror devices share, one diode drop below the supply"
     },
     {
       "name": "V1",
-      "expr": "VDD - abs(s2__vgs)",
+      "expr": "VDD - abs(s2.vgs)",
       "unit": "V",
-      "note": "stage-1 output DC. Derived, not typed: this node is the second stage's gate, so it sits one second-stage gate-source voltage below the supply (abs() keeps both table conventions working). It is the drain of the mirror's output device and of the output-side cascode, and it is not the mirror node: the two voltages differ by the difference between the second stage's gate-source voltage and the mirror's diode drop"
+      "note": "stage-1 output DC. Derived, not typed: this node is the second stage's gate, so it sits one second-stage gate-source voltage below the supply. It is the drain of the mirror's output device and of the output-side cascode, and it is not the mirror node: the two voltages differ by the difference between the second stage's gate-source voltage and the mirror's diode drop"
     },
     {
       "name": "gm1",
-      "expr": "(in__gm*ld1o__gm/ld1__gm + ino__gm)/2",
+      "expr": "(in.gm*ld1o.gm/ld1.gm + ino.gm)/2",
       "unit": "S",
       "note": "stage-1 transconductance, before the cascode nodes and the mirror's diode node take their share. Each input device turns half the differential input into current: the diode-side half reaches the output through the mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives through its cascode. It is one input device's $g_m$ where the two sides sit at the same voltages, and with $C_c$ it sets the bandwidth"
     },
-    {
-      "name": "gm2",
-      "expr": "s2__gm",
-      "unit": "S",
-      "note": "stage-2 transconductance sets the second pole"
-    },
+    { "name": "gm2", "expr": "s2.gm", "unit": "S", "note": "stage-2 transconductance sets the second pole" },
     {
       "name": "gm_casc",
-      "expr": "casco__gm + casco__gmb",
+      "expr": "casco.gm + casco.gmb",
       "unit": "S",
       "note": "transconductance of the output-side cascode seen from its source, the node Cc returns through: gm + gmb, because that source moves while the body stays at ground. The node's impedance is its inverse"
     },
     {
       "name": "Rout1",
-      "expr": "par(casco__ro*(1 + gm_casc*ino__ro) + ino__ro, ld1o__ro)",
+      "expr": "par(casco.ro*(1 + gm_casc*ino.ro) + ino.ro, ld1o.ro)",
       "unit": "ohm",
       "note": "stage-1 output resistance: looking down, the output-side input device's ro under its cascode, raised to ro_casc*(1 + (gm + gmb)_casc*ro_in) + ro_in because the cascode's source moves with the current and its body does not; looking up, the mirror output device's ro, which then sets most of it"
     },
     {
       "name": "k_casco",
-      "expr": "(gm_casc + 1/casco__ro)/(gm_casc + 1/casco__ro + 1/ino__ro)",
+      "expr": "(gm_casc + 1/casco.ro)/(gm_casc + 1/casco.ro + 1/ino.ro)",
       "unit": "1",
       "note": "the share of the output side's signal current that the cascode takes at its source. The current divides between the conductance into that source, gm + gmb + 1/ro, and the gds of the input device under it"
     },
     {
       "name": "k_casc",
-      "expr": "(casc__gm + casc__gmb + 1/casc__ro)/(casc__gm + casc__gmb + 1/casc__ro + 1/in__ro)",
+      "expr": "(casc.gm + casc.gmb + 1/casc.ro)/(casc.gm + casc.gmb + 1/casc.ro + 1/in.ro)",
       "unit": "1",
       "note": "the same share on the diode side"
     },
     {
       "name": "gm1_out",
-      "expr": "(in__gm*k_casc*ld1o__gm/(ld1__gm + ld1__gds) + ino__gm*k_casco)/2",
+      "expr": "(in.gm*k_casc*ld1o.gm/(ld1.gm + ld1.gds) + ino.gm*k_casco)/2",
       "unit": "S",
       "note": "the part of the stage-1 transconductance that reaches the stage-1 output: each half less what its cascode node takes, and the diode side's half less what the mirror diode device's own gds takes"
     },
@@ -825,22 +312,12 @@
     },
     {
       "name": "Rout",
-      "expr": "1/(s2__gds + ld2__gds)",
+      "expr": "1/(s2.gds + ld2.load.gds)",
       "unit": "ohm",
       "note": "the resistance the amplifier presents at its output — stage two's own output conductance in parallel with its load device's. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
     },
-    {
-      "name": "Av2",
-      "expr": "gm2*Rout",
-      "unit": "V/V",
-      "note": "stage-2 common-source gain into its own and the load conductances"
-    },
-    {
-      "name": "Av",
-      "expr": "Av1*Av2",
-      "unit": "V/V",
-      "note": "two-stage DC gain (product of the stage gains)"
-    },
+    { "name": "Av2", "expr": "gm2*Rout", "unit": "V/V", "note": "stage-2 common-source gain into its own and the load conductances" },
+    { "name": "Av", "expr": "Av1*Av2", "unit": "V/V", "note": "two-stage DC gain (product of the stage gains)" },
     {
       "name": "p1",
       "expr": "1/(2*pi*(Rout1*(C1_est + k_casco*Cc*Av2) + Rout*(CL + Cc)))",
@@ -893,7 +370,7 @@
       "name": "PM",
       "expr": "90 + (atan(wu/wz) - atan(wu/wzr))*180/pi - (wu < wn ? atan(wu*wn/(Q2*(wn^2 - wu^2))) : pi - atan(wu*wn/(Q2*(wu^2 - wn^2))))*180/pi",
       "unit": "deg",
-      "note": "ESTIMATE: the phase margin at that crossing: 90° plus the left-half-plane zero's lead, less the pair's lag and the right-half-plane zero's. The zero gives back most of what the pair takes, so this compensation reads high (116.1° simulated at the defaults). It sees the first crossing only: where the pair's peak lifts the loop gain back above 1, the circuit is less stable than this says, and loop_peak is the figure that shows it. Simulated at the defaults the loop gain comes back up to 2.1 near 52 MHz and falls through 1 again with 13° to spare. Small-signal approximation — the simulator owns stability sign-off"
+      "note": "ESTIMATE: the phase margin at that crossing: 90° plus the left-half-plane zero's lead, less the pair's lag and the right-half-plane zero's. The zero gives back most of what the pair takes, so this compensation reads high (116.1° simulated on sky130 with the numbers of the example). It sees the first crossing only: where the pair's peak lifts the loop gain back above 1, the circuit is less stable than this says, and loop_peak is the figure that shows it. In a simulation on sky130 with the numbers of the example, the loop gain comes back up to 2.1 near 52 MHz and falls through 1 again with 13° to spare. Small-signal approximation — the simulator owns stability sign-off"
     },
     {
       "name": "x180",
@@ -901,17 +378,12 @@
       "unit": "1",
       "note": "where the loop's phase reaches -180°, as a multiple of wn. With the dominant pole's 90° spent, the pair's lag past 90°, atan(Q2*(x^2 - 1)/x), has to equal the zero's lead less the right-half-plane zero's lag; equating their tangents gives Q2*b*x^4 + (Q2*(a - b) - 1 + a*b)*x^2 - Q2*a = 0, with a = wz/wn and b = wn/wzr, solved here for x^2. As Q2 grows it tends to sqrt(2), whatever CL and Cc"
     },
-    {
-      "name": "w180",
-      "expr": "x180*wn",
-      "unit": "rad/s",
-      "note": "that frequency in rad/s"
-    },
+    { "name": "w180", "expr": "x180*wn", "unit": "rad/s", "note": "that frequency in rad/s" },
     {
       "name": "gain_margin",
       "expr": "-20*log10((wc/w180)*sqrt(1 + (w180/wz)^2)*sqrt(1 + (w180/wzr)^2)/sqrt((1 - x180^2)^2 + (x180/Q2)^2))",
       "unit": "dB",
-      "note": "ESTIMATE: the gain margin, the loop gain at w180 as a loss, from the same poles and zeros. It comes to about the loop gain's level above the zero, wc/wz, about gm1/(2*gm_casc), so the input pair's gm against the cascode's gm + gmb sets it, and Cc hardly moves it. Terms this leaves out, the mirror's pole and the second stage's gate-to-drain coupling, less the damping the stage-1 output conductance gives the pair, take about 1.6 dB more in simulation: 4.5 dB at the defaults"
+      "note": "ESTIMATE: the gain margin, the loop gain at w180 as a loss, from the same poles and zeros. It comes to about the loop gain's level above the zero, wc/wz, about gm1/(2*gm_casc), so the input pair's gm against the cascode's gm + gmb sets it, and Cc hardly moves it. Terms this leaves out, the mirror's pole and the second stage's gate-to-drain coupling, less the damping the stage-1 output conductance gives the pair, take about 1.6 dB more in simulation: 4.5 dB on sky130 with the numbers of the example"
     },
     {
       "name": "wpk",
@@ -923,35 +395,35 @@
       "name": "loop_peak",
       "expr": "Q2*(wc/wz)*sqrt(1 + (wz/wpk)^2)*sqrt(1 + (wpk/wzr)^2)/sqrt(1 - 1/(4*Q2^2))",
       "unit": "1",
-      "note": "ESTIMATE: how high the loop gain rises again at the pair, after its first crossing, from the same poles and zeros. Above the zero the dominant pole and the zero, (wc/w)*sqrt(1 + (w/wz)^2) = (wc/wz)*sqrt(1 + (wz/w)^2), level off at wc/wz, about gm1/(2*gm_casc), and the pair multiplies that by about Q2 near wn, so the peak is about Q2*wc/wz. This row is the transfer function's own magnitude at wpk: there the pair's factor is Q2/sqrt(1 - 1/(4*Q2^2)), and the right-half-plane zero adds sqrt(1 + (w/wzr)^2). The other factors are nearly flat across the pair, so the true maximum is within 0.1 % of this at the defaults. Above 1, the loop gain falls back through 1 above the pair with far less phase to spare than PM, which reads the first crossing only. At the defaults on the sky130 tables this reads 1.67, near 28 MHz; simulated 2.06 near 52 MHz, falling through 1 again at 63.2 MHz with 13° of margin. The estimate runs 1.8 dB under the simulation here, as gain_margin runs 1.6 dB over it: the terms that row's note names are left out of both. Where Q2 is 1/sqrt(2) or less the pair does not peak, and this does not evaluate"
+      "note": "ESTIMATE: how high the loop gain rises again at the pair, after its first crossing, from the same poles and zeros. Above the zero the dominant pole and the zero, (wc/w)*sqrt(1 + (w/wz)^2) = (wc/wz)*sqrt(1 + (wz/w)^2), level off at wc/wz, about gm1/(2*gm_casc), and the pair multiplies that by about Q2 near wn, so the peak is about Q2*wc/wz. This row is the transfer function's own magnitude at wpk: there the pair's factor is Q2/sqrt(1 - 1/(4*Q2^2)), and the right-half-plane zero adds sqrt(1 + (w/wzr)^2). The other factors are nearly flat across the pair, so the true maximum is within 0.1 % of this in the example. Above 1, the loop gain falls back through 1 above the pair with far less phase to spare than PM, which reads the first crossing only. On sky130 with the numbers of the example, this reads 1.67, near 28 MHz; simulated 2.06 near 52 MHz, falling through 1 again at 63.2 MHz with 13° of margin. The estimate runs 1.8 dB under the simulation here, as gain_margin runs 1.6 dB over it: the terms that row's note names are left out of both. Where Q2 is 1/sqrt(2) or less the pair does not peak, and this does not evaluate"
     },
     {
       "name": "SR",
-      "expr": "min(tail__id/Cc, ld2__id/CL)",
+      "expr": "min(tail.id/Cc, ld2.load.id/CL)",
       "unit": "V/s",
       "note": "the smaller slew limit: the current the tail device delivers charging Cc, or the current the second-stage load delivers charging CL"
     },
     {
       "name": "vos_sys",
-      "expr": "abs(in__vgs - ino__vgs)",
+      "expr": "abs(in.vgs - ino.vgs)",
       "unit": "V",
       "note": "input-referred systematic offset — the difference of the two input devices' gate-source voltages at rest, read directly: the input offset the feedback holding the output, and with it the second stage's gate, has to apply. The mirror's output device sits at the second stage's gate voltage instead of the mirror's diode drop, so it returns a different current than its diode side carries, and the output-side input device has to carry that current instead of an even share; the cascodes hold the two input devices' drains within millivolts of each other, so the currents are the larger part of it. It is zero when the second stage's gate-source voltage equals the mirror's diode drop — the classic condition that the second-stage device and the mirror devices run at one current density"
     },
     {
       "name": "cgg2",
-      "expr": "s2__cgg",
+      "expr": "s2.cgg",
       "unit": "F",
       "note": "stage-2 gate capacitance — the dominant term in the stage-1 output cap C1_est"
     },
     {
       "name": "cgg_in",
-      "expr": "in__cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance one input terminal presents — the gate capacitance of a single input device. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it, so a driving stage sees more than this. No check reads it"
     },
     {
       "name": "I_q",
-      "expr": "tail__id + ld2__id",
+      "expr": "tail.id + ld2.load.id",
       "unit": "A",
       "note": "estimate: quiescent supply current — the current the tail device delivers plus the current the second-stage load delivers. The reference branch that programs the tail and the load is shared bias infrastructure, typically one reference feeding several stages, and is not counted here. The datasheet line for comparing designs; no check reads it"
     }
@@ -960,7 +432,7 @@
     {
       "id": "gain-spec",
       "label": "gain",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "Av",
       "op": ">=",
       "rhs": "Av_target",
@@ -969,7 +441,7 @@
     {
       "id": "sr-spec",
       "label": "slew rate",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "SR",
       "op": ">=",
       "rhs": "SR_target",
@@ -978,7 +450,7 @@
     {
       "id": "gbw-spec",
       "label": "GBW",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
@@ -987,7 +459,7 @@
     {
       "id": "pm-spec",
       "label": "phase margin",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "PM",
       "op": ">=",
       "rhs": "PM_target",
@@ -996,52 +468,37 @@
     {
       "id": "gain-margin",
       "label": "gain margin",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "gain_margin",
       "op": ">=",
       "rhs": "GM_target",
-      "note": "the gain margin meets its target. Like the phase margin, it is an estimate from the same poles and zero, and a simulation confirms the stability. At the defaults on the sky130 tables this estimate reads 6.1 dB, and the simulation found 4.5 dB; since the estimate runs 1.6 dB above the simulation, a pass by less than that may still fall short. Cc hardly moves the margin, here or in simulation: it follows the input pair's gm against the output-side cascode's gm + gmb, and in simulation the input pair's side moves it most (gm_id_in 8 with Cc 2 pF, which holds the bandwidth, gave 8.4 dB)"
+      "note": "the gain margin meets its target. Like the phase margin, it is an estimate from the same poles and zero, and a simulation confirms the stability. On sky130 with the numbers of the example, this estimate reads 6.1 dB, and the simulation found 4.5 dB; since the estimate runs 1.6 dB above the simulation, a pass by less than that may still fall short. Cc hardly moves the margin, here or in simulation: it follows the input pair's gm against the output-side cascode's gm + gmb, and in simulation the input pair's side moves it most (on sky130, the example with gm_id_in 8 and Cc 2 pF, which holds the bandwidth, gave 8.4 dB)"
     },
     {
       "id": "loop-gain-peak",
       "label": "loop-gain peak",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "loop_peak",
       "op": "<=",
-      "rhs": "1",
-      "note": "the loop gain does not come back up to 1 after its first crossing, so the phase margin at that crossing is the whole story. Stated as the peak rather than as the margin at the last crossing because the peak follows from the pair the sheet already states, its wn and Q2, and the level above the zero, in closed form, while the last crossing is the largest root of a cubic in (w/wn)^2 and falls on the steep side of the pair, where the phase swings fastest and the margin is least certain (the estimate puts it at 19° near 33 MHz on sky130, the simulation 13° at 63.2 MHz). Like the two margins, it is an estimate. It reads 1.8 dB under the simulation (1.67 against 2.06 at the defaults), so a design that fails here is likely to fail in the simulation too. By the same closed forms Q2 = Cc/(CL + Cc)*sqrt(gm2*CL/(gm_casc*C1_est)): the input pair's gm against the cascode's gm + gmb sets the level the pair lifts, as it sets the gain margin, and unlike the gain margin Cc moves the peak too, through Q2"
+      "note": "the loop gain does not come back up to 1 after its first crossing, so the phase margin at that crossing is the whole story. Stated as the peak rather than as the margin at the last crossing because the peak follows from the pair the sheet already states, its wn and Q2, and the level above the zero, in closed form, while the last crossing is the largest root of a cubic in (w/wn)^2 and falls on the steep side of the pair, where the phase swings fastest and the margin is least certain (the estimate puts it at 19° near 33 MHz on sky130, the simulation 13° at 63.2 MHz). Like the two margins, it is an estimate. It reads 1.8 dB under the simulation (1.67 against 2.06 in the example), so a design that fails here is likely to fail in the simulation too. By the same closed forms Q2 = Cc/(CL + Cc)*sqrt(gm2*CL/(gm_casc*C1_est)): the input pair's gm against the cascode's gm + gmb sets the level the pair lifts, as it sets the gain margin, and unlike the gain margin Cc moves the peak too, through Q2"
     },
     {
       "id": "input-sat-margin",
       "label": "input headroom",
-      "unit": "V",
       "kind": "advisory",
-      "lhs": "min(V_mir - V_casc - V_tail - in__vdsat, V1 - V_casco - V_tail - ino__vdsat)",
+      "lhs": "min(V_mir - (V(mir) - V(xd)) - V(tail) - in.vdsat, V1 - (V(o1) - V(xo)) - V(tail) - ino.vdsat)",
       "op": ">=",
-      "rhs": "0.1",
       "note": "each input device has what is left under its cascode, and this watches whichever has less room. Trips when the tail node is pushed so high that device runs out of drain-source voltage — lower gm/ID on the mirror spends less of the supply above it"
     },
     {
       "id": "systematic-offset",
       "label": "systematic offset",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "vos_sys",
       "op": "<=",
       "rhs": "vos_sys_target",
-      "note": "the systematic input offset stays inside its budget. The stage-1 output sits at the second stage's gate, V1 = VDD - |vgs_s2|, while the mirror node sits at VDD - |vgs_ld1|, and the offset grows with the distance between the two — the classic W/L-ratio condition. Retune gm_id_s2 or gm_id_ld1 until the two gate-source voltages agree and the offset falls to zero"
+      "note": "the systematic input offset stays inside its budget. The stage-1 output sits at the second stage's gate, V1 = VDD - |vgs_s2|, while the mirror node sits at VDD - |vgs_ld1|, and the offset grows with the distance between the two — the classic W/L-ratio condition. Change the gm/ID of s2 or of ld1 until the two gate-source voltages agree and the offset falls to zero"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "levels": {
-    "vdd": "VDD",
-    "vinp": "CM_dc",
-    "out": "V_out2",
-    "vcas": "V_mir - V_casc + casc__vgs"
-  },
-  "elements": [
-    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" },
-    { "name": "Cc", "kind": "C", "between": ["xo", "out"], "value": "Cc" }
-  ],
-  "ports": ["vinp", "vinn"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

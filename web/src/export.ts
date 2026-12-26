@@ -18,3 +18,13 @@ export function download(filename: string, href: string, revoke = false): void {
   a.click();
   if (revoke) URL.revokeObjectURL(href);
 }
+
+/** Saves a text as a JSON file with the name of what it holds, such as `5t-ota.json`. */
+export function saveJson(title: string, text: string): void {
+  const name = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const blob = new Blob([text], { type: 'application/json' });
+  download(`${name || 'sheet'}.json`, URL.createObjectURL(blob), true);
+}

@@ -6,10 +6,9 @@ import { runConditions } from '../../corners';
 import { findLengths, foundFor, foundIsCurrent, searchLengths, withFindResult } from '../../find';
 import { lineText, standardProblems, verdictReason } from '../describe';
 import { runSheet } from '../index';
-import { libraryEntries, REFS, table } from '../library.fixtures';
+import { table, wholeFile } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import type { SheetDoc, SheetResult } from '../types';
-import { converted } from './circuits.fixtures';
 import { amplifier } from './file.fixtures';
 import type { FileParam, FileSheet } from './form';
 import { readSheet } from './read';
@@ -34,9 +33,9 @@ const linesOf = (file: FileSheet): LinedSheet => {
 const lineOf = (file: FileSheet, name = 'L_in') =>
   linesOf(file).params.find((p) => p.name === name)!;
 const search = (sheet: SheetDoc | LinedSheet, keys = [TT]) =>
-  findLengths(sheet, device, keys, noOther, REFS, TT);
+  findLengths(sheet, device, keys, noOther, undefined, TT);
 const run = (lines: LinedSheet): SheetResult =>
-  runConditions(lines, device, [TT], noOther, REFS, TT)[0].result!;
+  runConditions(lines, device, [TT], noOther, undefined, TT)[0].result!;
 const reasons = (file: FileSheet): string[] => {
   const { verdict, items } = run(linesOf(file));
   expect(verdict!.verdict).toBe('undetermined');
@@ -197,7 +196,7 @@ describe('the search on a sheet file', () => {
     expect(kept.params).toEqual(withFindResult(lines, result).params);
     expect(run(kept).verdict!.verdict).toBe('feasible');
     const inputs = (l: LinedSheet, keys = [TT]): string =>
-      foundFor(l, device, keys, noOther, REFS, TT);
+      foundFor(l, device, keys, noOther, undefined, TT);
     expect(foundIsCurrent(kept, inputs(kept))).toBe(true);
     expect(foundIsCurrent(kept, inputs(kept, [TT, SS]))).toBe(false);
     const checks = [{ ...amplifier().checks![0], rhs: 20 }];
@@ -231,16 +230,31 @@ describe('the search on a sheet file', () => {
   });
 
   it.each([
-    ['otas/five-transistor-ota', 'L_ld', 'min'],
-    ['otas/five-transistor-ota', 'L_in', 'max'],
-  ] as const)('finds in %s the %s of the earlier form, from its %s', (path, name, prefer) => {
-    const { doc } = libraryEntries().find((e) => e.path === path)!;
-    const params = doc.params.map((p) => (p.name === name ? { ...p, prefer } : p));
-    const old = search({ ...doc, params });
-    const now = search(linesOf(converted(path, { ...doc, params })));
-    expect(now.lengths[0].value).toBe(old.lengths[0].value);
-    expect(now.lengths[0].by?.id).toBe(old.lengths[0].by?.id);
-  });
+    ['L_ld', 1e-6, 5e-7],
+    ['L_in', 1e-6, 5e-7],
+  ])(
+    'finds the shortest %s of a library amplifier that keeps the offset',
+    (name, length, shorter) => {
+      const file = wholeFile('otas/five-transistor-ota');
+      const at = (value: number | 'find', goal?: FileSheet['goal']): LinedSheet =>
+        linesOf({
+          ...file,
+          ...(goal && { goal }),
+          params: file.params!.map((p) =>
+            p.name === name
+              ? { ...p, value }
+              : p.name === 'vos_target'
+                ? { ...p, value: 0.025 }
+                : p,
+          ) as FileParam[],
+        });
+      const [found] = search(at('find', { min: name })).lengths;
+      expect(found).toMatchObject({ value: length, by: { id: 'offset-spec' } });
+      const failed = (value: number) => run(at(value)).verdict!.failed.map((f) => f.name);
+      expect(failed(length)).toEqual([]);
+      expect(failed(shorter)).toEqual(['offset-spec']);
+    },
+  );
 
   it('takes the lines, and says so for a whole file', () => {
     const file = open(['L_in']) as unknown as SheetDoc;

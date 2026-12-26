@@ -76,7 +76,8 @@ describe('the sentence of a difference', () => {
       ),
       five.doc,
     );
-    expect(plain(d.look[1])).toMatch(/^Look at mirror current error, Rout, .* again, because/);
+    // The sheet requires a current that gives mir_err, and calls that value the mirror current error.
+    expect(plain(d.look[1])).toMatch(/^Look at mirror current error, .*Rout.* again, because/);
   });
 
   it('says so where nothing reads the node', () => {
@@ -92,13 +93,15 @@ describe('the sentence of a difference', () => {
   });
 
   it('names a transistor that only the sheet has', () => {
-    expect(only(['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', ''])).toMatchObject({
-      head: 'ld2 is only in the sheet.',
+    expect(only(['Mld2_load out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', ''])).toMatchObject({
+      head: 'ld2.load is only in the sheet.',
       sheet: ['n-channel, drain at out, gate at vbn and source at gnd'],
       netlist: ['no such part'],
     });
-    expect(only(['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3', 'Mld2 out vbn 0'])).toMatchObject({
-      head: 'ld2 is only in the sheet, or in a line that was not read.',
+    expect(
+      only(['Mld2_load out vbn 0 0 nmos W=1.03142u L=0.5u m=3', 'Mld2_load out vbn 0']),
+    ).toMatchObject({
+      head: 'ld2.load is only in the sheet, or in a line that was not read.',
     });
   });
 
@@ -123,21 +126,21 @@ describe('the sentence of a difference', () => {
 
   it('writes a ratio as the sheet does, and the sizes of the netlist', () => {
     expect(only(['m=3', 'm=2'])).toMatchObject({
-      head: 'W of ld2 is 3 × bias in the sheet and 2 × bias in the netlist.',
-      sheet: ['W = K2*bias__W'],
-      netlist: ['Mld2 has 2.063 µm and Mbias has 1.031 µm'],
+      head: 'W of ld2.load is 3 × bias.ref in the sheet and 2 × bias.ref in the netlist.',
+      sheet: ['ld2.load has 3.094 µm and bias.ref has 1.031 µm'],
+      netlist: ['Mld2_load has 2.063 µm and Mbias_ref has 1.031 µm'],
     });
     expect(only(['W=1.03142u L=0.5u m=3', 'W=1.03142u L=1u m=3'])).toMatchObject({
-      head: 'ld2 and bias have the same L in the sheet, not in the netlist.',
-      netlist: ['Mld2 has 1 µm and Mbias has 500 nm'],
+      head: 'ld2.load and bias.ref have the same L in the sheet, not in the netlist.',
+      netlist: ['Mld2_load has 1 µm and Mbias_ref has 500 nm'],
     });
   });
 
   it('writes the fingers of a mirror, and what to do', () => {
     expect(only(['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u'])).toEqual({
-      head: "ld2 has fingers of 3.094 µm and bias of 1.031 µm, so their currents don't follow W.",
-      sheet: ['W of ld2 is 3 × bias'],
-      netlist: ['Mld2 is 1 × 3.094 µm', 'Mbias is 1 × 1.031 µm'],
+      head: "ld2.load has fingers of 3.094 µm and bias.ref of 1.031 µm, so their currents don't follow W.",
+      sheet: ['W of ld2.load is 3 × bias.ref'],
+      netlist: ['Mld2_load is 1 × 3.094 µm', 'Mbias_ref is 1 × 1.031 µm'],
       look: ['Draw both with the same finger width.'],
     });
   });
@@ -214,16 +217,16 @@ describe('the row of a difference', () => {
     expect.stringMatching(new RegExp(`^look at ${names} and \\d+ more results?$`));
 
   it('has the ratio of a width or a length', () => {
-    expect(row(['m=3', 'm=2'])).toEqual([['W of ld2', '3 × bias', '2 × bias']]);
+    expect(row(['m=3', 'm=2'])).toEqual([['W of ld2.load', '3 × bias.ref', '2 × bias.ref']]);
     expect(row(['W=1.03142u L=0.5u m=3', 'W=1.03142u L=1u m=3'])).toEqual([
-      ['L of ld2', '1 × bias', '2 × bias'],
+      ['L of ld2.load', '1 × bias.ref', '2 × bias.ref'],
     ]);
   });
 
   it('has the width of a finger, and keeps the sentence with the consequence', () => {
     const r = compare(c, edited(text, ['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u']));
     expect(rows(c, r)).toEqual([
-      ['finger width of ld2', '1.031 µm', '3.094 µm, and 1.031 µm in bias'],
+      ['finger width of ld2.load', '1.031 µm', '3.094 µm, and 1.031 µm in bias.ref'],
     ]);
     expect(differenceTexts(r, c.doc)[0].row.headSaysMore).toBe(true);
   });
@@ -240,7 +243,7 @@ describe('the row of a difference', () => {
       width: 'all-fingers',
     }));
     expect(rows(five, compareWith(five, circuit, { table }))).toEqual([
-      [expect.stringMatching(/^device of \w+ and 3 more$/), 'nfet_01v8', 'nfet_01v8_lvt'],
+      [expect.stringMatching(/^device of [\w.]+ and 3 more$/), 'nfet_01v8', 'nfet_01v8_lvt'],
       ['device of ldr and ld', 'pfet_01v8', 'pfet_01v8_lvt'],
     ]);
   });
@@ -300,15 +303,18 @@ describe('the row of a difference', () => {
     expect(row(plus('XZ1 out vbn missing_cell'))).toEqual([
       ['XZ1', 'no such part', 'XZ1 out vbn missing_cell', looks('.*')],
     ]);
-    expect(row(['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', ''])).toEqual([
-      ['ld2', 'n-channel transistor', 'no such part'],
+    expect(row(['Mld2_load out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', ''])).toEqual([
+      ['ld2.load', 'n-channel transistor', 'no such part'],
     ]);
     expect(row(['CCc o1 out 3p\n', ''])).toEqual([['Cc', '3 pF from o1 to out', 'no such part']]);
   });
 
   it('does not say that a part is missing where a line was not read', () => {
-    const r = compare(c, edited(text, ['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3', 'Mld2 out']));
-    expect(rows(c, r)).toEqual([['ld2', 'n-channel transistor', 'not found']]);
+    const r = compare(
+      c,
+      edited(text, ['Mld2_load out vbn 0 0 nmos W=1.03142u L=0.5u m=3', 'Mld2_load out']),
+    );
+    expect(rows(c, r)).toEqual([['ld2.load', 'n-channel transistor', 'not found']]);
     const [d] = differenceTexts(r, c.doc);
     expect(d.row.headSaysMore).toBe(true);
     expect(d.netlist.map(plain)).toEqual(['not found']);
@@ -350,7 +356,7 @@ describe('what was found', () => {
     expect(found(edited(text, ['m=3', 'm=2']))[1]).toBe('W or L differs in 1 of 8.');
     expect(found(text.replace(/L=0.5u/g, 'L=0.4u'))[1]).toBe('W or L differs in all 8.');
     expect(found(edited(text, ['W=1.03142u L=0.5u m=3', 'W=w2 L=0.5u']))[2]).toBe(
-      'Mld2 has no number for W or L, so its ratios are not compared.',
+      'Mld2_load has no number for W or L, so its ratios are not compared.',
     );
   });
   it('names the parts that fit in more than one way', () => {
@@ -360,7 +366,7 @@ describe('what was found', () => {
       subcircuit(pair, 'a b c d vdd').replace(/\b(vin|out)([pn])\b/g, 'x$1$2'),
     );
     expect(r.undecided.map((g) => plain(undecidedText(g)))).toEqual([
-      'in (1) and in (2) can each be Min_0 or Min_1.',
+      'in and in_b can each be Min or Min_b.',
     ]);
   });
 });

@@ -8,8 +8,8 @@
   import { htmlPlain } from '../../src/labels';
   import { finished, NUMBERS, RESULTS } from './ldo';
 
-  let file = $state.raw<sheetFile.FileSheet>(finished());
-  const host = fileHost({ file: () => file, store: (next) => (file = next) });
+  let pair = $state.raw<sheetFile.Pair>(finished());
+  const host = fileHost({ pair: () => pair, store: (next) => (pair = next) });
 
   // A number that a line has to give waits for that line, as in a calculated design.
   const valueFor = (name: string): ShownValue | undefined =>

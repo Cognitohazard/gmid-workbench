@@ -5,7 +5,7 @@
 //
 // It reads a document and its finished result and nothing else: no table, no evaluation, no
 // solve. Wires are named the way the flat circuit names them (flat.ts, docs/sheet-format.md,
-// "Naming the nodes"): a child that wires itself joins the top sheet's namespace through its port
+// "Nodes"): a child that wires itself joins the top sheet's namespace through its port
 // map, every other wire of it is spelt `block__wire`, and `gnd` is the same wire everywhere. Pure;
 // zero DOM.
 //

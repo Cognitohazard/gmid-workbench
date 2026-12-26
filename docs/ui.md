@@ -19,8 +19,9 @@ for each loaded [condition](terms.md#condition) of the selected device, for exam
 loaded tables. The third row holds the tabs of the views.
 
 The app has three views. The Viewer sizes one transistor from any two quantities that you give, and it
-shows the charts of its table beside the fields. It can also show a transistor of an open sheet. The Sheets view shows one sheet. A sheet is a design that the
-designer writes as equations and choices, and the engine evaluates it from the tables. The Picker
+shows the charts of its table beside the fields. It can also show a transistor of an open sheet. The Sheets view shows one design with its
+[sheet](terms.md#sheet). The sheet has the circuit, the equations and the requirements, and the
+[design](terms.md#design) has the numbers of the designer. The Picker
 searches the library of sheets for a circuit that meets your specification.
 
 The sheet panel starts with the verdict. The five verdicts are feasible, borderline, non-compliant, infeasible
@@ -28,8 +29,7 @@ and undetermined, and `CLAUDE.md` defines each one. The engine can also check a 
 is a design with fixed sizes, at a different condition. Each point that is checked gives its own
 verdict, for example compliant when each requirement holds there. The verdict of the sheet follows
 the worst point. Under the verdict, four tabs divide
-the panel. The Design tab has two columns. The design column holds the targets
-and the choices, and the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
+the panel. The Design tab has the requirements and the equations beside the parts of the circuit, and each row has its result. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab shows how far each choice can move, and how the results move with it.
 The Details tab holds the values, the node voltages, the operating points and the notes.
 
@@ -312,26 +312,23 @@ to be physically possible. The colour of the left edge shows the group. Each row
 a signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 %
 and at 100 %.
 
-**The saturation of all the transistors is one row, the first of the physical limits.** It shows the
-transistor with the least [headroom](terms.md#headroom), for example `saturation of tail`. The row
-gives the drain-source voltage, V_DSAT and the difference in millivolts, because a designer budgets
-a supply in millivolts. The bar and the near-miss colour stay relative, as for every check. The name
-of the row opens a list of every transistor in saturation. The list gives the headroom at the design
-point, the least headroom and the corner where it occurs. A transistor that fails takes the row, because its
-headroom is the least. A sheet with no transistor in saturation has no such row. Every other text that gives the
-margin of a saturation check also gives it in millivolts (`checkMarginText` in
-`src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share one axis.
+**A transistor that leaves saturation, or is narrower than its table allows, says so under its own
+row.** The line shows the point where the transistor is worst, for example `✗ saturation −59 mV at ff,
+125 °C`. A headroom is in millivolts, because a designer budgets a supply in millivolts. A width shows
+the value, the [smallest width](terms.md#smallest-width) of the table and the difference, as in
+`✗ smallest width 380 nm / 420 nm −9.5 %`. A width is the same at every corner, so this line names no
+corner. These rules hold:
 
-**The [smallest width](terms.md#smallest-width) of all the transistors is one row, directly below
-saturation.** It shows the transistor with the smallest margin, for example `smallest width of cbp`
-with `310 nm / 420 nm  −26 %`. The second line reads `W ≥ smallest width of the table`. The name of
-the row opens a list of every transistor that is checked, the smallest margin first. The list gives
-the width and the limit of the table. A sheet whose tables give no smallest width has no such row.
+- A miss that is smaller than the table error has ◐ in place of ✗, and the error stands behind it.
+- A transistor that passes shows nothing. The verdict line under the title has the least
+  [headroom](terms.md#headroom), and the Voltages view has that of each transistor.
+- A transistor inside a block has its line under the row of the block, with its name, as in
+  `✗ saturation of ref −12 mV`.
 
-A width is the same at every corner, so the row names no worst corner. A width that is too small
-shows its values once, at the design point. Any other corner names what else fails there. Where
-nothing else fails, it reads `smallest width of cbp, the same at every corner` (`cornerMiss` in
-`SheetPanel.svelte`).
+Every other text that gives the margin of a saturation check also gives it in millivolts
+(`checkMarginText` in `src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share
+one axis. A corner names what fails there. Where nothing but a width fails, it reads `smallest width of
+cbp, the same at every corner` (`cornerMiss` in `SheetPanel.svelte`).
 
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
@@ -451,50 +448,6 @@ glyph, border and fill, so you can tell them apart without colour:
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate, or whose verdict waits for the table error.
 
-### The input range
-
-The input range is a row of Physical limits, on a sheet that has an
-[input common-mode voltage](sheet-format.md#input-range). It stands directly below the rows for the
-saturation and the smallest width of the transistors. It gives the voltages at which every transistor
-stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second range is
-the one that the sheet asks for. The margin is the smaller distance between their ends. The row is a
-result and not a check, so it has no part in the verdict and in the counts of checks.
-
-The second line of the row is a bar from ground to the supply (`InputRangeBar.svelte`). It has the
-marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
-from `BarTrack.svelte`:
-
-- The clear part is the input range. In the grey part a transistor is out of saturation. Where the
-  sheet makes a headroom critical, the grey part starts where a transistor has less than that headroom.
-  The text then says so, for example `Transistor inr has less than 50 mV of headroom above 1.345 V.`
-- The hatched part was not calculated, because a table ends there or because the design gives no
-  answer.
-- A bracket is an end of the range. The name of the transistor that sets it stands outside the
-  bracket, and a click on the name opens the card of the transistor.
-- The line with two ends is the range that the sheet asks for.
-- The open diamond is the input voltage that the designer typed. A filled diamond marks only a value
-  that the app found.
-
-These rules hold for the row:
-
-- ✓ and ✗ say whether the range that the sheet asks for lies inside the input range. Over several
-  conditions they follow the worst one, and the second line names it, for example
-  `worst −30 mV at ss · −40 °C`.
-- An end that no transistor sets has no bracket. The word at that end of the bar is `ground` or
-  `supply`.
-- The end of a table is not an end of the circuit. The value then reads `≥ 1.775 V`, and the word on
-  the bar is `table`. When the sheet asks for more than the table holds, the row has no mark. Its
-  margin reads `not calculated`, and `why` names the end of the table.
-- When the two ends cross, no input voltage was found that works. The value reads `none found`, and
-  the whole bar is grey.
-- A sheet that asks for no range shows the input range alone, with no mark and no margin.
-- A check that compares the input voltage with an end of the range asked for has no row while it
-  holds, because the bar shows the same. When it fails, its row shows.
-- A name with no room outside its bracket goes on a line above the bar.
-- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`). It
-  also comes after the verdict, where the verdict waits for the table error.
-  After an edit the old range stays in grey, with no mark, until the new one is known.
-
 ### The table error
 
 A device is usually read between two stored points of its table, so a number can be off by a small
@@ -560,7 +513,7 @@ of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules h
 - The headings of the checks, the values and the operating points say `calculating table error`.
   Without it, a missing mark would read as a small error. Over several conditions the heading of the
   checks counts them, as in `2 of 5 conditions`.
-- The condition on the screen comes first. During a drag of a slider nothing starts.
+- The condition on the screen comes first. While you type a number, nothing starts.
 - When the calculation fails, the headings say `table error not calculated`, and `why` gives the
   reason.
 
@@ -600,11 +553,8 @@ of each tab.
 
 Four tabs divide the rest of the panel:
 
-- Design holds the design column and the result column. The design column has the targets first,
-  because a design starts from what it must meet. The spec, the choices and the values that a search
-  finds (`Found`) follow. Then come the simplification, the operating range and the composed blocks. The
-  result column has the condition controls, the checks, the corners, the wiring line, the noise
-  source and the current that each node with an imposed voltage delivers.
+- Design holds [the fields of the design](#the-design-tab-of-a-sheet-with-a-circuit), each with its
+  result. The requirements come first, because a design starts from what it must meet.
 - Sweep holds the sweep control, the margin chart and the map of two choices.
 - Sensitivity holds the table of the choices with their feasible ranges. Below it, two closed lists
   hold all the results by choice and the results by device property.
@@ -614,10 +564,33 @@ Four tabs divide the rest of the panel:
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
 
+### A sheet and its design
+
+A sheet has no typed numbers, and the numbers of the designer are the design. The panel shows the two
+together, and a change goes into the part that it belongs to:
+
+- A number in a field goes into the design. A name, an expression or a connection goes into the sheet. So
+  a number in the field of a tied value unties it, because a tie belongs to the sheet.
+- The sheet says if a requirement starts as critical or advisory. The box in its row changes that for the
+  design alone, so another design of the same sheet keeps its own.
+- The table of each transistor belongs to the design, so one sheet fits every process.
+
+**A library sheet opens empty.** No number is then there that you didn't choose. The line under the title
+counts what is left to set. `Use the example's numbers` stands beside the count and fills in the design that
+the library has for the sheet. The button is there only while the design is empty and an example exists, and
+`Undo` takes the numbers out again. A block that you add brings no numbers either.
+
+**A file opens as what it has.** A sheet file opens empty, and a file with a design opens with its numbers. A
+file in an earlier format has both in one, so the app takes them apart and opens the two. A sheet that you load
+or save stands under `My library`, with its numbers as its example. In `Save to library`, a box says if the
+present numbers become the example. It has no tick at first.
+
+The Export menu has an entry for each: `design, with its sheet` and `sheet, without numbers`. The first one
+is a single file, so it opens where the library does not have the sheet.
+
 ### The Design tab of a sheet with a circuit
 
-A sheet in format version 3 holds its circuit, so its Design tab has one row for each part
-(`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
+A sheet holds its circuit, so its Design tab has one row for each part (`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
 equations, which are [typed as lines](#the-lines-of-a-sheet-with-a-circuit). The right column has
 these groups:
 
@@ -638,6 +611,8 @@ these groups:
   `untie` gives the second input a value of its own, with the same number. In the row of the second
   input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
+- `Blocks` has the values that the sheet gives to each block. A value has one field, so the row of a block
+  leaves out each one that has its field elsewhere, such as the supply.
 
 Below the equations, the left column can also ignore the drain effects of the transistors and show the
 values of [the simplified circuit](#the-simplified-circuit).
@@ -645,9 +620,26 @@ values of [the simplified circuit](#the-simplified-circuit).
 The name of a transistor opens [its curves in the Viewer](#a-transistor-of-a-sheet-in-the-viewer). The
 `⋯` beside it opens the form with its name, its connections and its table. The two are apart, because
 you look at curves often and change a connection rarely. The name of a node, a component or a value from
-outside opens its form. The cursor returns to the button when the form closes. Where a transistor has a
+outside opens its form. The name of a block opens a form with the table of each transistor in it, for
+example `table of ref`. The cursor returns to the button when the form closes. Where a transistor has a
 connection or a table left to set, the line under the title leads to its form. Undo takes back each
 change of the sheet.
+
+The note of a transistor, a block, a requirement, an equation or a value shows where you open its row to
+change it. The row itself has no sign for it. These rules hold:
+
+- The notes stand in full under the form or the opened line, that of the row before those of its values. In
+  the row of a transistor or a block, the note of a value starts with the name of its field, for example
+  `L: longer lowers the offset`.
+- A value that several rows show has its note in the first of them that has a field for it.
+- A name under `Other values` opens its note, and with it the name in the file, for example `n_sigma`.
+- The note of a requirement or of such a value is also the tooltip of its name.
+
+The range of a typed choice stands in the same place, above the notes, for example `L from 180 n to 2 µ m`.
+A row shows a range only while its field says `find`, because a range at every typed value would crowd the
+sheet. An empty end sets no limit, so only the table limits the value there. No table limits a current, so
+without both ends the Sensitivity tab reads `no range given`. A given value, such as the supply, has `must
+work over` in place of a range.
 
 A field has one of three states, and one function decides it for every group (`stateOf` in
 `filerows.ts`):
@@ -679,12 +671,12 @@ because the tool takes only one of them:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
 
 One length can be left to the requirements. [The search](#a-length-found-from-the-requirements) finds the
-shortest length at which they pass, or the longest where the sheet has the goal `{ "max": "L_in" }`. It
-starts by itself, as for a sheet without a circuit, and these rules hold:
+shortest length at which they pass, or the longest where the design has the goal `{ "max": "L_in" }`. It
+starts by itself, and these rules hold:
 
 - Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
   its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
-  again`. After a reload it reads `found`, because the file holds the length and not its reason.
+  again`. After a reload it reads `found`, because the design holds the length and not its reason.
 - A grey line under the row can say that a length between two of the table could pass too, for example
   `A length near 850 nm could pass too. Simulate it to find out.` Nothing is wrong there, so it has no
   warning colour. It has no button, because a simulator makes the table. Where a length of another
@@ -758,8 +750,8 @@ hold:
   table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
   it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
   there`.
-- A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
-  Sensitivity tab and the Sweep tab say `gm/ID of M1`.
+- A number of the design has its address as its name, such as `M1.gm_id`. The Sensitivity tab and the Sweep
+  tab say `gm/ID of M1`.
 - A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
   the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V, but its range ends at
   0.5 V.` A copied result has no rows, so it keeps the name of the file.
@@ -887,6 +879,8 @@ One component draws every schematic of the app (`Schematic.svelte`), so the canv
   of such a transistor stands above the line and its number below. No dot stands at a gate that the line
   passes. A gate on a supply or a ground keeps a line of its own, so that a transistor connected as a
   diode shows its loop.
+- **Two lines that do not join cross straight,** without an arc over the crossing. A dot marks each
+  connection, so a crossing without a dot is none.
 
 ### The voltages of a sheet with a circuit
 
@@ -1026,83 +1020,41 @@ of its column.
 
 ### A length found from the requirements
 
-You can give a channel length to a search. It tries the lengths of the table from the end that you
-prefer, and it stops at the first one at which every critical requirement passes
-([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
-The screen says `find` and `found`, because the app already has a view called Picker.
+You can leave a channel length to a search, with `find` in its field. It tries the lengths of the table from
+one end, and it stops at the first one at which every critical requirement passes
+([its rules](sheet-format.md#a-length-found-from-the-requirements)). The screen says `find` and `found`,
+because the app already has a view called Picker. The rows of the Design tab say
+[what sets the length](#the-design-tab-of-a-sheet-with-a-circuit).
 
-**One list sets who chooses the length.** Each length has a list beside its value with `typed`,
-`shortest` and `longest` (`.sprefer` in `SheetPanel.svelte`). A choice of `shortest` or `longest`
-starts the search, and the sheet keeps the length that you typed. When you choose `typed` again, the
-number on the screen stays and becomes yours to edit.
-
-**A bar takes the place of the slider** (`LengthBar.svelte`). Its scale is logarithmic, because a
-table stores short lengths closer together. Each mark has one meaning:
-
-- The clear part is what the requirements allow, and the grey part is what they remove.
-- The hatched part was not calculated. The piece between the last length that passes and the next one,
-  which fails, is hatched too.
-- A bracket is a limit, and its open side is what the requirement allows.
-- The diamond is the found length.
-- The arrow at one end shows the end that you prefer.
-
-**The line under the bar names the requirement that sets the length** (`.sfound`), for example
-`gain sets it`. Over several conditions it also names the condition. After a search that an edit
-started, it gives the earlier length, for example `was 500 nm`. In the checks table, that requirement
-says `sets L of ld` (`.rsets`). Only a requirement of the sheet itself has a row that can say so. The
-saturation of a transistor in a block has none, so only the line under the bar names it. A found length on its limit takes no warning colour, because the
-preferred end puts it there.
-
-When a typed range sets the length, the line reads `your range sets it`. When the table ends first,
-it reads `no requirement limits it`.
-
-**The reasons open from `why`** (`LengthWhy.svelte`). They are a large bar that names each limit, the
-sentences of the result, and a table. The table gives what each requirement allows and its margin at
-both ends of the range. So you can see when a different choice is the cure. The sentences name the next
-length of the table, where a requirement fails. They never say that a length is the shortest possible,
-because one between these two could pass. Where the two calculated designs show such a length, the last
-sentence names it, for example `A length near 850 nm could pass too. Simulate it to find out.` The two
-fields of the range are here. They are empty until you type a limit, and they show the ends of the table in
-grey.
+A found length on its limit takes no warning colour, because the preferred end puts it there. When a typed
+range sets the length, the line under the field reads `your range sets it`. When the table ends first, it
+reads `no requirement limits it`. The texts never say that a length is the shortest possible, because one
+between two lengths of the table could pass.
 
 **The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
-It starts when you finish an edit, and when the tables or the checked conditions change. A drag of a
-slider starts it on release. A new edit cancels the running search. A sheet that you open starts no
-search while its stored length belongs to its inputs.
+It starts when you finish an edit, and when the tables or the checked conditions change. A new edit cancels
+the running search. A design that you open starts no search while its stored length belongs to its inputs.
 
 **While the search runs, no number looks like the answer:**
 
 - The numbers at the earlier length stay on the screen in grey, with no pass or fail mark
   (`.waiting`). The verdict reads `not calculated`.
 - The sentence under the head row says what is being found, and at which length the numbers are.
-- The length stands in a dashed box, with `finding · 6 tried · stop` under it.
 - The netlist export and Copy results refuse, and give that reason.
 - `stop`, `find again` and `why` are one button whose word changes, so the keyboard focus stays on it.
-- The found length and the verdict come first. The limit on the other side follows, and that part of
-  the bar is hatched until then.
 
 After `stop`, the line reads `out of date · find again`. The verdict is then the one at the length on
-the screen, and the sentence under the head row says that this length is out of date. The SPICE
-export refuses, and tells you to find the length again or to choose `typed`.
+the screen, and the sentence under the head row says that this length is out of date.
 
 **A chart says at which found length it is.** A sweep and a map keep the found length, because a
 search at each point takes seconds. An edit finds it again, so the design after the edit can differ
-from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). The first sentence of the result starts with it, for example `With L of ld at
-345 nm, the sheet is feasible for …`. A sweep or a map of the length itself has neither, because it
-keeps no length.
+from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). The first
+sentence of the result starts with it, for example `With L of ld at 345 nm, the sheet is feasible for …`. A
+sweep or a map of the length itself has neither, because it keeps no length.
 
-**Two lengths have an order.** Their lines read `1st · gain sets it` and `2nd · gain sets it`. The open
-reasons let you change the order, and the length that a later one has while an earlier one is found.
-When no length is found, the reasons name the typed length of each later one, and the fix offers to
-start it at a different length. They never say that one works, because none was tried.
-While the first search runs, the line of the second says what it waits for.
-
-**When no length passes, the value reads `none` and the verdict is undetermined.** A length that waits
-for one that was not found reads `—`, because no search ran for it. For a conflict, the bar shows the
-two limits with a dashed gap between them, and the verdict line names both requirements. Each
-value that needs the length says `Not calculated, because no L of ld was found.`
-
-In a bar narrower than 400 px, the labels give only the lengths, and the table names the requirements.
+**When no length passes, the value reads `none` and the verdict is undetermined.** The verdict line names the
+requirements that conflict. Each value that needs the length says `Not calculated, because no L of ld was
+found.`
 
 ### Corners
 
@@ -1550,10 +1502,6 @@ header names all of them, such as `nch · 1, 4 µm finger`. The condition chips 
 width on the screen, so a click on one never changes the finger width. A switch to another process
 shows the finger width nearest to the one on the screen.
 
-A sheet of the library has no field for a finger width. Where its device has tables of several, the
-message says only `Remove the tables of the other widths.`, because a message never asks for a field
-that the screen doesn't have.
-
 A condition chip (`.chip.cond`) is a button that selects the condition on the
 screen. A star marks the nominal condition, and a ring marks the condition on the screen
 (`.chip.cond.on`). The last chip, `…`, opens a menu with two actions. One makes the condition on
@@ -1751,14 +1699,14 @@ answers both (`ChoiceTable.svelte`), with one row for each choice. A row has the
 [feasible range](terms.md#feasible-range) and one column for each requirement.
 
 **The range stands between the names of its two limits.** The name on the left sets the lowest value,
-and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) has the marks of the
-[bar of a found length](#a-length-found-from-the-requirements), and both take them from
-`BarTrack.svelte`:
+and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) takes its marks from `BarTrack.svelte`, as every other bar of a range does:
 
 - The clear part is the feasible range, and the grey part is not feasible. The hatched part was not
   calculated. A length has such a piece between its last value that passes and the next one, which fails.
 - A bracket is a limit. An end with no bracket is an end of the values that were searched. When you
   point at it, it reads `end of your range`, `end of the table` or `end of the sweep range`.
+- Where no requirement limits a side and the end is one that you typed, `end of your range` stands there as
+  a link. It opens the row of the value in the Design tab, with the cursor in the field of that end.
 - The diamond is the present value. It is open for a value that you typed and filled for a found
   length.
 - A length, a current and a range of a decade or more have a logarithmic scale. gm/ID has a linear
@@ -1996,19 +1944,8 @@ These rules hold:
   no design. The badge then says `⊘ infeasible`, and the line starts with `With drain effects ignored`. A
   grey sentence stands below the line, because the proof is about a circuit that the designer simplified:
   `Drain effects are ignored here. With them, the tool found no design and no proof.` Its `ignored here` is a
-  link to this section. In a sheet of an earlier format it is plain text. The section then says nothing of the
-  full circuit, because the line gives what the tool found for it.
-
-In a sheet of an earlier format, the control that declares a simplification sits in the design column,
-after the spec. The simplified report (`SimplifiedReport.svelte`) is its own panel in the result column,
-under the checks. It has a dotted `--sim` border, and its heading has the `--sim-tint` ground. Only the
-values of the simplified circuit are italic and marked ≈. The values of the full circuit stay upright.
-
-There, the sheet has the control, and so does each block, which covers that block and the blocks below
-it. Sometimes a group of searches does not settle, and the simplification would separate them. The panel
-then names the group and offers a button that declares the simplification on the sheet. The engine never
-declares a simplification itself. After the declaration, an `info` banner says what changed and offers
-Undo. Undo stays only until the next change to the sheet.
+  link to this section. The section then says nothing of the full circuit, because the line gives what the
+  tool found for it.
 
 The setting has the same words on each screen, from one constant in the core
 ([Words](#words)).
@@ -2207,10 +2144,12 @@ focus is on the row of a model, its transistors light up in the drawing and its 
 - **The drawing** (`CircuitDrawing.svelte`) comes from the connections alone. A transistor whose type is
   open has no arrow and is blue. The answer gives it its arrow, and every other part stays in its place.
   Where current passes the transistor the other way than it was drawn, the circuit is drawn new.
-- **A box** stands for a part that the file does not define. In a circuit of more than 30 transistors,
-  each call of a circuit of the file is a box too, because the letters would get too small. A click on
-  such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
-  blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
+- **A box** stands for a part that the file does not define. A name with `npn` or `pnp` gives a bipolar
+  transistor in place of the box, and a note says which order of the nodes it assumes. In a circuit of
+  more than 30 transistors, each call of a circuit of the file is a box too, because the letters would
+  get too small. A click on such a box shows its circuit in the same place, and a path such as `ldo › XA
+  ota` leads back. The box is blue while a transistor inside it has an open type, and it lights up with
+  the transistors inside it.
 - **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
   full blue. A box under the pointer has a pale fill, and a box with the focus has the ring of
   every field around it.
@@ -2441,9 +2380,8 @@ stay on the first row. At 600 px and below, the header has two rows. The first r
 Load and the process, and the second row holds the chips. At that width, the header labels hide but
 keep their accessible names, and `Load tables` reads `Load`. A menu then spans the window, so it never opens past the right edge.
 
-Each panel sets its layout from its own width, with container queries. In the sheet panel, each
-column of the Design tab is a container of its own, so a table in the result column takes its
-narrow form when the column is narrow. The width of a panel changes
+Each panel sets its layout from its own width, with container queries. In the sheet panel, each group of the Design tab is a container of its own, so its rows take their
+narrow form when the group is narrow. The width of a panel changes
 with the window, the grid and the font settings.
 
 The Viewer puts the fields beside the charts above 760 px. In a narrower window, the fields come first,
@@ -2451,17 +2389,12 @@ then the charts one below the other, and all of it scrolls together. The Viewer 
 
 The Sheets view shows one sheet at a time, which you select by its title. When a sheet file is open, a
 library sheet or an empty sheet that you pick from that list opens as one more sheet. The file then keeps
-its changes and its kept designs. A picked sheet takes the place of a sheet that is still empty, and of a
-sheet in the earlier format.
+its changes and its kept designs. A picked sheet takes the place of a sheet that has no part yet.
 
 The sheet has its own scroll box, so the page itself never scrolls and the tabs of the views stay in
-place. From a sheet
-panel width of 64 rem, the Design tab shows the design column and the result column side by side.
-The result column is sticky under the tabs. When the result is taller than the window, the result column scrolls by
-itself, so the checks stay beside the choices that you change. Below 64 rem, a Design and Result
-switch under the tabs shows one column at a time. The menu of library sheets
-gives titles and no verdict. A verdict at the default values of a sheet is about a specification that
-the designer did not give, so it would read as a recommendation.
+place. From a sheet panel width of 64 rem, the Design tab shows its groups in two columns, and below it in one. The
+menu of library sheets gives titles and no verdict, because a sheet has no verdict without the numbers of a
+design.
 
 A layout that the browser stored can hold sheets in its tabs. On load, those sheets move to the
 Sheets view in the order of the tabs (`sanitizeDashboard` in `dashboard.ts`). They come after the
@@ -2472,7 +2405,7 @@ view.
 
 Text on the screen uses the words of an analog designer. The sheet file and the scripting names keep
 the keys of the sheet format, also where the screen uses a different word. [Terms](terms.md) gives
-the meaning of each project term, with its word on the screen and its key in the sheet file. A
+the meaning of each project term, with its word on the screen and its key in the file. A
 verdict word always has the meaning that `CLAUDE.md` gives it. Write each label, message and note by
 the rules in "Writing for a reader with no context" in `CLAUDE.md`.
 

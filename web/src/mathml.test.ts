@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { equationHtml } from './mathml';
 import { qLabel } from './labels';
+import { withJoinedNames } from '../../src/sheet/file';
 
 /** The drawing as one line of text: a fraction as [a / b], a root as √[a], a power as a^[b] and a
  *  subscript as a_b. Every tag must be closed. */
@@ -163,8 +164,9 @@ describe('equationHtml', () => {
       else if (node && typeof node === 'object')
         for (const [key, v] of Object.entries(node)) {
           if (['expr', 'lhs', 'rhs'].includes(key) && typeof v === 'string') {
-            expect(equationHtml(v), v).not.toContain('<code>');
-            read(equationHtml(v, 3));
+            const expr = withJoinedNames(v);
+            expect(equationHtml(expr), v).not.toContain('<code>');
+            read(equationHtml(expr, 3));
             if (key === 'expr') equations++;
           } else walk(v);
         }

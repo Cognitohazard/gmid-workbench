@@ -11,7 +11,7 @@ describe('the picture', () => {
   it.each(Object.entries(CIRCUITS))(
     'has each part, port, dot and jump of %s',
     (_, { parts, ports }) => {
-      const d = drawCircuit(circuitOf(parts, ports));
+      const d = drawCircuit(circuitOf(parts, ports), {}, { lineJumps: true });
       const svg = svgOf(d);
       for (const name of Object.keys(parts)) expect(svg).toContain(`<g data-part="${name}">`);
       expect(count(svg, /<circle/g)).toBe(d.dots.length + d.ports.length);

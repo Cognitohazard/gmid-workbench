@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { expect, type Page, type Locator } from '@playwright/test';
+import { projectOf, type FileDesign, type FileSheet } from '../../src/sheet/file';
 import { inPanel, N, P, table, type Opened } from './circuit';
 
 // Fixture-pairing rule: the three nch_lvt fixtures are NOT freely combinable. sample.mostab.csv
@@ -111,6 +113,20 @@ export async function pickSheet(panel: Locator, title: string) {
   const sel = panel.locator('.shead select.rm');
   const value = await sel.locator('option', { hasText: title }).first().getAttribute('value');
   await sel.selectOption(value);
+  await expect
+    .poll(() => panel.getByLabel('Title of the sheet').inputValue(), { timeout: 20_000 })
+    .toContain(title);
+  await takeExample(panel);
+}
+
+/** Puts the numbers of its example into a sheet of the library, which opens without numbers. A sheet of My
+ *  library has no example, and it stays as it opens. */
+export async function takeExample(panel: Locator) {
+  await expect(panel.locator('[data-file-design]')).toBeVisible();
+  // The button stands beside the values that are left to set, which the first calculation gives.
+  await expect(panel.locator('.sbusy')).toHaveCount(0, { timeout: 20_000 });
+  const button = panel.locator('[data-use-example]');
+  if (await button.isVisible()) await button.click();
 }
 
 // Open one tab of a sheet panel. The Design tab is open when a sheet loads, so a test opens the
@@ -124,21 +140,20 @@ export async function sheetTab(
   await expect(button).toHaveAttribute('aria-selected', 'true');
 }
 
+/** Picks what the Sweep tab varies, by its name in the sheet or its address in the design, such as
+ *  `in.gm_id`. With `up`, a second value gives a map. */
+export async function pickSweep(panel: Locator, across: string, up?: string): Promise<void> {
+  await panel.locator('.swsel select').first().selectOption(across);
+  if (up !== undefined) await panel.locator('.swsel2 select').selectOption(up);
+}
+
 /** Pick two choices in the Sweep tab, draw their map, and wait until each row is calculated. */
 export async function drawMap(panel: Locator, across: string, up: string) {
   await sheetTab(panel, 'sweep');
-  await panel.locator('.swsel select').selectOption(across);
-  await panel.locator('.swsel2 select').selectOption(up);
+  await pickSweep(panel, across, up);
   await panel.locator('[data-draw-map]').click();
   await expect(panel.locator('[data-draw-map]')).toHaveCount(0, { timeout: 120_000 });
   return panel.locator('[data-choice-map]');
-}
-
-// Below a panel width of 64 rem, the Design tab shows one column at a time. Show the design
-// column or the result column.
-export async function sheetSide(panel: Locator, side: 'design' | 'result') {
-  await panel.locator(`[data-side-switch] [data-side="${side}"]`).click();
-  await expect(panel.locator('[data-column="' + side + '"]')).toBeVisible();
 }
 
 // Open the Export menu of a sheet panel and click Copy results.
@@ -400,11 +415,20 @@ export async function openAddMenu(page: Page): Promise<Locator> {
   return page.locator('[data-add-sheet]');
 }
 
-/** Open a new design sheet, as the designer does: the first one of the whole library. */
-export async function addSheet(page: Page) {
+/** Open a new design sheet, as the designer does: a sheet of the library or of My library, by its title.
+ *  A sheet of the library gets the numbers of its example, unless it has to stay `empty`. */
+export async function addSheet(
+  page: Page,
+  title = 'Single NMOS gm/ID sizing',
+  { empty = false } = {},
+) {
   const menu = await openAddMenu(page);
+  const panels = page.locator('.sheet');
+  const before = await panels.count();
   await menu.locator('[data-new="all"]').click();
-  await menu.getByRole('menuitem', { name: 'Single NMOS gm/ID sizing' }).click();
+  await menu.getByRole('menuitem', { name: title }).first().click();
+  await expect(panels).toHaveCount(before + 1);
+  if (!empty) await takeExample(panels.last());
 }
 
 /** The header chip of one condition of the device the bench reads (its exact label). */
@@ -508,8 +532,21 @@ export async function splitAcrossLines(el: Locator, pattern: RegExp): Promise<st
   );
 }
 
-/** Imports one sheet from a file that holds `doc`. */
-export async function loadSheetFile(page: Page, doc: { title: string }): Promise<void> {
+/** A sheet of the library with the numbers of its example, in one file with another title. `change` alters
+ *  the two parts. */
+export function libraryFile(
+  path: string,
+  title: string,
+  change: (parts: { sheet: FileSheet; design: FileDesign }) => void,
+): object {
+  const read = (end = '') => JSON.parse(readFileSync(`../sheets/${path}${end}.json`, 'utf8'));
+  const parts = { sheet: { ...read(), title }, design: { ...read('.example'), sheet: title } };
+  change(parts);
+  return projectOf(parts);
+}
+
+/** Imports one sheet from a file that holds `doc`: a sheet, or a sheet with its design. */
+export async function loadSheetFile(page: Page, doc: object): Promise<void> {
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'sheet.json',
     mimeType: 'application/json',
@@ -531,35 +568,3 @@ export async function open(
   await expect(opened.design).toBeVisible();
   return opened;
 }
-
-const quantities = [
-  { name: 'L', value: 5e-7, unit: 'm' },
-  { name: 'I_bias', value: 1e-5, unit: 'A' },
-];
-/** An undetermined design whose reason no field gives: an equation puts 1.5 V across block `in`, and
- *  the demo table ends at 1.2 V. */
-export const DRAIN_BY_EQUATION = {
-  title: 'Drain at twice a typed voltage',
-  polarity: 'n',
-  formatVersion: 2,
-  params: [...quantities, { name: 'V_half', value: 0.75, unit: 'V', class: 'independent' }],
-  levels: { out: '2*V_half' },
-  ports: ['in'],
-  blocks: [
-    {
-      name: 'in',
-      params: { L: 'L', I_bias: 'I_bias', V_drain: '2*V_half' },
-      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-      doc: {
-        title: 'device',
-        polarity: 'n',
-        params: [...quantities, { name: 'V_drain', value: 0.6, unit: 'V' }],
-        givens: { L: 'L', id: 'I_bias', gm_id: '10', vds: 'V_drain' },
-        equations: [],
-        checks: [],
-      },
-    },
-  ],
-  equations: [],
-  checks: [],
-};

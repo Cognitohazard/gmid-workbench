@@ -33,12 +33,10 @@
   import { linesText } from './netlistrows';
   import { allKept, keepLines } from './processlines.svelte';
   import { KEY_LABELS, storedKeys } from './storage';
-  import {
-    droppedUserSheets,
-    removeUserSheet,
-    userSheetBytes,
-    userSheets,
-  } from './sheetlib.svelte';
+  import { earlierSheets } from './earliersheets';
+  import { saveJson } from './export';
+  import { opened } from './opensheet';
+  import { mySheets, removeMySheet, shelf } from './sheetlib.svelte';
 
   let {
     open = $bindable(false),
@@ -123,7 +121,25 @@
     tables.flatMap((g) => (g.kind === 'browser' ? tablesOf(g).filter((t) => t.stored) : [])),
   );
   const storedCount = $derived(storedTables.length + lostTables.length);
-  const imported = $derived(userSheets());
+  /** The sheets in an earlier format, each with the reason where it could not be converted. */
+  const earlier = $derived.by(() => {
+    void version;
+    if (!open) return [];
+    return earlierSheets().map((sheet) => {
+      const read = opened(sheet.stored, shelf());
+      return { ...sheet, why: 'refused' in read ? read.refused : undefined };
+    });
+  });
+  /** Whether the question about the deletion of all of them is open. */
+  let asksEarlier = $state(false);
+  function deleteEarlier(): void {
+    // Each deletion writes the list again, so the next one is read from it.
+    for (let [next] = earlierSheets(); next; [next] = earlierSheets()) next.remove();
+    asksEarlier = false;
+    afterDelete();
+  }
+  /** The size of a value in the browser's storage, which has two bytes for each character. */
+  const jsonBytes = (stored: unknown): number => 2 * (JSON.stringify(stored) ?? '').length;
 
   let confirming = $state(false);
   $effect(() => {
@@ -183,6 +199,15 @@
     );
   }
 </script>
+
+{#snippet saveButton(name: string, stored: unknown)}
+  <button
+    class="btn"
+    onclick={() => saveJson(name, JSON.stringify(stored, null, 2) + '\n')}
+    title="Save what is stored as a file"
+    data-save-stored>Save</button
+  >
+{/snippet}
 
 <dialog
   bind:this={dialog}
@@ -355,33 +380,76 @@
             <p class="none">No line is kept.</p>
           {/each}
 
-          <h4 class="sh" title={CONTROL_HELP.userSheets}>Sheets you imported</h4>
-          {#each imported as s (s.name)}
-            <div class="row" data-stored-import={s.name}>
-              <span class="k v" title={s.doc.title}>{s.name}</span>
-              <span class="note">{size(userSheetBytes(s))}</span>
-              <!-- Restored with pieces this build could not read: not offered or resolved by
-                   reference, and kept as stored, so the loss never replaces the saved document. -->
-              {#if s.lost}<span class="note dropped" data-sheet-lost
-                  >not offered — the stored copy could not be read whole: {s.lost.join(', ')}</span
-                >{/if}
+          <h4 class="sh" title={CONTROL_HELP.userSheets}>My library</h4>
+          {#each mySheets() as s, i (i)}
+            {@const name = s.name || 'Sheet without a name'}
+            <div class="row" data-stored-import={name}>
+              <span class="k v" title={s.loaded?.pair.sheet.title}>{name}</span>
+              <span class="note">{size(jsonBytes(s.loaded?.pair ?? s.unread?.stored))}</span>
               <span class="sp"></span>
+              {#if s.unread}
+                {@render saveButton(name, s.unread.stored)}
+              {/if}
               <button
                 class="btn"
                 onclick={() => {
-                  removeUserSheet(s.name);
+                  removeMySheet(s);
                   afterDelete();
                 }}
-                title="Remove this sheet from the library. Designs that refer to it can no longer be calculated."
+                title="Remove this sheet from My library. A design that uses it as a block has its own copy."
                 data-delete-import>Delete</button
               >
             </div>
+            {#if s.unread}<p class="none dropped" data-sheet-unread>{s.unread.why}</p>{/if}
           {:else}
-            <p class="none">No sheet has been imported.</p>
+            <p class="none">My library has no sheet.</p>
           {/each}
-          {#each droppedUserSheets() as d, i (i)}
-            <p class="none dropped" data-sheet-dropped>Not in the library: {d.why}</p>
-          {/each}
+
+          {#if earlier.length}
+            <h4 class="sh">
+              Sheets in an earlier format <span class="x">· kept from the conversion</span>
+            </h4>
+            {#each earlier as s, i (i)}
+              <div class="row" data-stored-earlier={s.title}>
+                <span class="k">{s.title}</span>
+                <span class="note"
+                  >{s.wasOpen ? 'open sheet · ' : ''}{size(jsonBytes(s.stored))}</span
+                >
+                <span class="sp"></span>
+                {@render saveButton(s.title, s.stored)}
+                <button
+                  class="btn"
+                  onclick={() => {
+                    s.remove();
+                    afterDelete();
+                  }}
+                  title="Delete this copy. The converted sheet stays."
+                  data-delete-earlier>Delete</button
+                >
+              </div>
+              {#if s.why && s.wasOpen}<p class="none dropped" data-earlier-unread>{s.why}</p>{/if}
+            {/each}
+            {#if earlier.length > 1}
+              {#if asksEarlier}
+                <div class="banner err" role="group" aria-labelledby="settings-earlier-text">
+                  <p id="settings-earlier-text">
+                    <b>Delete all {earlier.length} copies?</b> The converted sheets stay. This cannot
+                    be undone.
+                  </p>
+                  <span class="act">
+                    <button class="btn" onclick={() => (asksEarlier = false)}>Cancel</button>
+                    <button class="btn danger-btn" onclick={deleteEarlier} data-confirm-earlier
+                      >Delete all</button
+                    >
+                  </span>
+                </div>
+              {:else}
+                <button class="btn" onclick={() => (asksEarlier = true)} data-delete-all-earlier
+                  >Delete all</button
+                >
+              {/if}
+            {/if}
+          {/if}
 
           <h4 class="sh">
             Remembered device picks <span class="x">· asked once by the process switch</span>
@@ -544,8 +612,8 @@
           <div class="row">
             <span class="k">Sheet panel, export menu</span>
             <span class="note"
-              >downloads sheet JSON, as authored · flattened sheet JSON, every referenced block
-              written in</span
+              >downloads the design with its sheet, or the sheet without numbers · opens the netlist
+              for a simulator</span
             >
           </div>
           <div class="row">

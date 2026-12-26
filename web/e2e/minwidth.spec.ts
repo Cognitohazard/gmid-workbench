@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
+import { transistorRow, typeValue } from './circuit';
 import {
   addSheet,
   confirmImport,
   deviceDetails,
-  pickSheet,
   selectCondition,
   sheetTab,
   showView,
@@ -12,8 +12,8 @@ import {
   typeSizing,
 } from './helpers';
 
-// The smallest width that a table gives, where the app says what follows from it: the row of the
-// checks and its list, the corners, the note of a table that gives none, the device details and the
+// The smallest width that a table gives, where the app says what follows from it: the line under
+// the title, the corners, the note of a table that gives none, the device details and the
 // Sizer. The mirror's output has a quarter of the width of its reference, so it is the narrow one.
 
 const SCREENS = 'e2e/__screens__';
@@ -40,59 +40,42 @@ async function load(page: Page, corners: readonly string[], minWidth?: string) {
 
 /** The simple mirror at 4 µA with an output of a quarter of the reference's width. */
 async function mirror(page: Page) {
-  await addSheet(page);
+  await addSheet(page, 'Simple current mirror');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Simple current mirror');
-  for (const [name, v] of Object.entries({ I_in: '4u', K: '0.25', err_target: '0.4' })) {
-    const f = sp.locator(`.svar[data-param="${name}"] .num`);
-    await f.fill(v);
-    await f.press('Enter');
-  }
+  await typeValue(sp, 'Iref of ref', '4u');
+  await typeValue(sp, 'K', '0.25');
+  await typeValue(sp, 'current error', '0.4');
   return sp;
 }
 
-test('smallest width: one row gives the narrowest transistor, and a corner does not repeat it', async ({
+test('smallest width: the line under the title gives the narrowest transistor, and a corner does not repeat it', async ({
   page,
 }) => {
   await load(page, ['tt', 'ss'], '4.2e-7');
   const sp = await mirror(page);
 
-  const row = sp.locator('.srules [data-check$="min-width"]');
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText(
-    /✗\s*smallest width\s*142\.9\u00a0nm \/ 420\u00a0nm\s*−66\u00a0%/,
+  // The line under the title names the transistor, and a click leads to its row.
+  const line = sp.locator('[data-verdict-sentence]');
+  await expect(line).toContainText(
+    /Non-compliant at tt\s+✗\s*smallest width of out\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%/,
   );
-  await expect(sp.locator('[data-check-sub="min-width"]')).toHaveText(
-    /^\s*W ≥ smallest width of the table\s*$/,
+  await line.getByRole('button', { name: 'smallest width of out' }).click();
+  await expect(transistorRow(sp, 'out')).toHaveClass(/sflash/);
+  await expect(sp.locator('[data-miss]')).toHaveCount(1);
+  await expect(transistorRow(sp, 'out').locator('[data-miss]')).toHaveText(
+    /^\s*✗\s*smallest width 142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*$/,
   );
-  // It follows the row of the saturation limit.
-  const order = await sp
-    .locator('.srules [data-check]')
-    .evaluateAll((rows) => rows.map((r) => r.getAttribute('data-check')));
-  expect(order.indexOf('min-width')).toBe(order.indexOf('region') + 1);
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /Non-compliant at tt\s+✗\s*smallest width\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%/,
-  );
-
-  // The row opens the width of every transistor, the narrowest first.
-  await row.getByRole('button', { name: 'smallest width' }).click();
-  const list = sp.locator('[data-widths] [data-width]');
-  await expect(list).toHaveText([
-    /this sheet’s device\s*142\.9\u00a0nm\s*420\u00a0nm/,
-    /ref\s*571\.6\u00a0nm\s*420\u00a0nm/,
-  ]);
-  await sp.screenshot({ path: `${SCREENS}/smallest-width-list.png` });
 
   // The width is the same at every corner, so another corner gives its name and no values.
   await sp.getByRole('button', { name: /^all conditions/ }).click();
   await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
-    /smallest width −66\u00a0%/,
+    /smallest width of out −66\u00a0%/,
   );
   await expect(sp.locator('[data-corner-row^="ss"] .ccd')).toHaveText(
-    /^\s*smallest width, the same at every corner\s*$/,
+    /^\s*smallest width of out, the same at every corner\s*$/,
   );
   await expect(sp.locator('[data-verdict-sentence] .slead')).toHaveText(
-    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*$/,
+    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width of out\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*$/,
   );
   await sheetTab(sp, 'details');
   await expect(sp.locator('[data-widths-note]')).toHaveCount(0);
@@ -112,11 +95,10 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
   await expect(fields.locator('[data-size="ok"]')).toHaveText('✓');
 });
 
-test('smallest width: a table that gives none gets one note and no row', async ({ page }) => {
+test('smallest width: a table that gives none gets one note', async ({ page }) => {
   await load(page, ['tt']);
   const sp = await mirror(page);
   await expect(sp.locator('[data-verdict-sentence]')).toContainText('Feasible');
-  await expect(sp.locator('.srules [data-check$="min-width"]')).toHaveCount(0);
 
   await sheetTab(sp, 'details');
   await sp.locator('summary', { hasText: /^notes/ }).click();

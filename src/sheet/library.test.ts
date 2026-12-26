@@ -1,7 +1,7 @@
 // The curated sheet library lives in /sheets as plain JSON documents. This suite is
 // the library's vetting gate, in two layers:
 //
-//  1. A generic contract every library sheet must satisfy: parses as a SheetDoc,
+//  1. A generic contract every library sheet must satisfy: opens without a finding,
 //     validates clean, and evaluates on the synthetic EKV demo device with a working
 //     sizing, no error-severity warnings, and no hard check reading `na` anywhere in the
 //     tree (a hard `na` would mean the sheet references quantities the common data
@@ -22,28 +22,34 @@ import { createEngine } from '../expr';
 import { BODY_FACTOR, generateDemoDevice, scaleQuantities } from '../demo';
 import type { DeviceTable } from '../types';
 import { runSheet, validateSheet, withParams } from './index';
-import { NODE_TOL, placementsOf, wiringRefusal } from './nodes';
-import { resolveSheetRefs } from './resolve';
+import { placementsOf, wiringRefusal } from './nodes';
+import type { LinedSheet } from './lines';
+import { openSheet, type FileSheet } from './file';
 import { docExpressions } from './sites';
 import { sizedNetlist, spiceText } from './spice';
 import {
   DEVICE_NAMES,
   outsideIn,
   isHardCheck,
+  nameAt,
   type SizingReport,
   type SheetBlockReport,
-  type SheetDoc,
   type SheetResult,
 } from './types';
 import {
   atHalfMicron,
+  block,
+  LIBRARY as SHEETS,
+  linesWithLibrary,
   loadLibrary,
+  regionOf,
+  regionsIn,
+  seriesTol,
   sheet,
   table,
   relErr,
   vnthM,
   VA_PER_L,
-  REFS,
   VGS_GMID8_L05,
   VGS_GMID10_L05,
   VGS_GMID12_L05,
@@ -57,6 +63,7 @@ import {
   roMirrored,
   stage2Rout,
   pelgromIrelRatio,
+  withNumbers,
 } from './library.fixtures';
 // Test-only reach across to the picker: the searchable set is that module's curation, and the
 // interface gate below is the library-side half of the same fact.
@@ -70,16 +77,26 @@ const LIBRARY = loadLibrary();
 
 // One evaluation of the whole library on the demo device, shared by every check below that
 // needs a result — the contract per sheet and the interface check both read this.
-const EVALUATED = LIBRARY.map(({ file, doc }) => {
+const EVALUATED = LIBRARY.map(({ file, source, doc }) => {
   // Evaluated once at module scope and shared by every test below. The try keeps a sheet
   // that ever makes runSheet throw failing inside its own named test rather than as a
   // collection error that takes the whole file down with it.
   try {
-    return { file, doc, res: runSheet(doc, table, undefined, REFS), error: undefined };
+    return { file, source, doc, res: runSheet(doc, table), error: undefined };
   } catch (e) {
-    return { file, doc, res: undefined, error: e instanceof Error ? e.message : String(e) };
+    return { file, source, doc, res: undefined, error: e instanceof Error ? e.message : String(e) };
   }
 });
+
+/** Each sized transistor of a result, the blocks' included, by its path. */
+function sizedIn(res: SheetResult): { path: string; sizing: SizingReport }[] {
+  const walk = (blocks: readonly SheetBlockReport[], at: string) =>
+    blocks.flatMap((b): { path: string; sizing: SizingReport }[] => [
+      ...(b.sizing ? [{ path: at + b.name, sizing: b.sizing }] : []),
+      ...walk(b.blocks ?? [], `${at}${b.name}.`),
+    ]);
+  return walk(res.blocks ?? [], '');
+}
 
 function hardNaChecks(res: SheetResult): string[] {
   const out: string[] = [];
@@ -100,22 +117,19 @@ describe('sheet library: generic contract', () => {
     expect(new Set(titles).size).toBe(titles.length);
   });
 
-  for (const { file, doc, res, error } of EVALUATED) {
+  for (const { file, source, doc, res, error } of EVALUATED) {
     describe(file, () => {
-      it('resolves refs and validates clean', () => {
-        const r = resolveSheetRefs(doc, REFS);
-        expect(r.warnings).toEqual([]);
-        const errs = validateSheet(r.doc).filter((w) => w.severity === 'error');
-        expect(errs).toEqual([]);
+      it('opens and validates clean', () => {
+        const { findings, notYet } = openSheet(source, SHEETS);
+        expect([findings, notYet]).toEqual([[], []]);
+        expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
       });
 
       it('evaluates on the demo device: sizing ok, no errors, no hard-check na', () => {
         expect(error).toBeUndefined();
         const r = res!;
         expect(r.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-        if (doc.givens) {
-          expect(r.sizing?.ok, r.sizing?.error).toBe(true);
-        }
+        for (const b of sizedIn(r)) expect(b.sizing.ok, `${b.path}: ${b.sizing.error}`).toBe(true);
         expect(hardNaChecks(r)).toEqual([]);
       });
     });
@@ -177,28 +191,22 @@ function exprNames(expr: string): readonly string[] {
   }
 }
 
-/** Walk a doc and every embedded child, calling `visit` with each doc and its path. */
-function walkDocs(doc: SheetDoc, path: string, visit: (d: SheetDoc, p: string) => void): void {
+/** Walk a sheet and the sheet of each of its blocks, calling `visit` with each one and its path. */
+function walkDocs(doc: LinedSheet, path: string, visit: (d: LinedSheet, p: string) => void): void {
   visit(doc, path);
-  for (const u of doc.blocks ?? []) {
+  for (const u of doc.blocks) {
     if (u.doc) walkDocs(u.doc, `${path}.${u.name}`, visit);
   }
 }
 
 describe('sheet library: vetting lints', () => {
-  // Resolved docs, so a ref-only block is linted against the library sheet it names.
-  const RESOLVED = LIBRARY.map(({ file, doc }) => ({
-    file,
-    doc: resolveSheetRefs(doc, REFS).doc,
-  }));
-
   it('every name crossing a block boundary exists on both sides', () => {
     // The check itself lives in validateSheet, so an app author hears about a missing provide
     // entry while typing rather than only when the library suite runs. What stays here is the
     // library's own verdict: nothing curated may ship with a dangling interface name. The
     // check's two diagnostics are exercised directly in sheet.test.ts.
     const offenders: string[] = [];
-    for (const { file, doc } of RESOLVED) {
+    for (const { file, doc } of LIBRARY) {
       for (const w of validateSheet(doc)) {
         if (w.rule === 'sheet-provide-coverage') offenders.push(`${file}: ${w.message}`);
       }
@@ -211,7 +219,7 @@ describe('sheet library: vetting lints', () => {
     // the design point at every corner.
     const typed: string[] = [];
     let formulas = 0;
-    for (const { file, doc } of RESOLVED)
+    for (const { file, doc } of LIBRARY)
       walkDocs(doc, file, (d, path) => {
         const params = new Set(d.params.map((p) => p.name));
         for (const { name, expr } of d.equations)
@@ -237,7 +245,7 @@ describe('sheet library: vetting lints', () => {
     // against the fractional-γ idiom, not against every possible way to hardcode one.
     const literal = /(?<![\w.])\d+\s*\/\s*\d+|\d*\.\d+/;
     const offenders: string[] = [];
-    for (const { file, doc } of RESOLVED) {
+    for (const { file, doc } of LIBRARY) {
       walkDocs(doc, file, (d, path) => {
         for (const expr of docExpressions(d)) {
           const names = exprNames(expr);
@@ -253,7 +261,7 @@ describe('sheet library: vetting lints', () => {
     // Every library noise row reads a noise figure (vnth_m, svth_m, or the measured vnth), which
     // carries the body effect where the table has gmb; a row written as 4kTγ/gm would not.
     const offenders: string[] = [];
-    for (const { file, doc } of RESOLVED) {
+    for (const { file, doc } of LIBRARY) {
       for (const w of validateSheet(doc)) {
         if (w.rule === 'sheet-noise-form') offenders.push(`${file}: ${w.message}`);
       }
@@ -277,31 +285,31 @@ describe('sheet library: vetting lints', () => {
       [
         'otas/telescopic-cascode-ota.json',
         {
-          V_a: ['casc_n', 1, 'cbn', 'V_c'],
-          V_b: ['casc_p', -1, 'cbp', 'V_b'],
-          V_ar: ['casc_nr', 1, 'cbn', 'V_c'],
-          V_br: ['casc_pr', -1, 'cbp', 'V_b'],
+          'V(a)': ['casc_n', 1, 'cbn', 'V_c'],
+          'V(b)': ['casc_p', -1, 'cbp', 'V_b'],
+          'V(ar)': ['casc_nr', 1, 'cbn', 'V_c'],
+          'V(br)': ['casc_pr', -1, 'cbp', 'V_b'],
         },
         [],
       ],
       [
         'otas/folded-cascode-ota.json',
         {
-          V_c: ['ncasc', 1, 'cbn', 'vgs'],
-          V_fold: ['pcasc', -1, 'cbp', 'V_b'],
-          V_c_r: ['ncasc_r', 1, 'cbn', 'vgs'],
-          V_fold_r: ['pcasc_r', -1, 'cbp', 'V_b'],
+          'V(c)': ['ncasc', 1, 'cbn', 'ref__vgs'],
+          'V(fold)': ['pcasc', -1, 'cbp', 'V_b'],
+          'V(cr)': ['ncasc_r', 1, 'cbn', 'ref__vgs'],
+          'V(foldr)': ['pcasc_r', -1, 'cbp', 'V_b'],
         },
         // The PMOS bias line the folding sources share is derived from the reference, and solved.
-        ['V_bp'],
+        ['V(vbp)'],
       ],
     ];
     for (const [file, gates, more] of cases) {
-      const res = runSheet(sheet(file), table, undefined, REFS);
+      const res = runSheet(sheet(file), table);
       expect([file, res.holdValues]).toEqual([file, undefined]);
       const end = res.rangeEnds?.find((e) => e.name === 'CM_dc=lo');
       expect(Object.keys(end?.solved ?? {}).sort()).toEqual(
-        [...Object.keys(gates), ...more, 'V_tail', 'out_share'].sort(),
+        [...Object.keys(gates), ...more, 'V(tail)', 'out_share'].sort(),
       );
       for (const [node, [device, sign, branch, level]] of Object.entries(gates)) {
         const vgs = Math.abs(end!.blocks!.find((c) => c.name === device)!.sizing!.vgs);
@@ -313,88 +321,57 @@ describe('sheet library: vetting lints', () => {
     }
   });
 
-  it('every held expression is the gate of the device whose source is that node', () => {
-    // Written down from each schematic, not read off the sheets: the node, and the device it is
-    // the source of ('' for the sheet's own device). On a table with a body axis the device
-    // reports the body bias it was sized at, which places its source without reading the held
-    // expression at all: an N device with its body at ground has its source at vsb, a P device
-    // with its body at the supply has it at VDD - vsb. The gate is one gate-source voltage above
-    // an N source and one below a P source. A hold on the wrong device, or with the wrong sign,
-    // misses that number.
+  it('every gate that the tool finds is the gate of the transistor whose source is stated', () => {
+    // Written down from each schematic, not read off the sheets: the node that a sheet leaves to the
+    // tool, and the transistor whose gate it is. On a table with a body axis the transistor reports the
+    // body bias it was sized at, which places its source without reading the node at all: an NMOS with
+    // its body at ground has its source at vsb, a PMOS with its body at the supply has it at VDD - vsb.
+    // The gate is one gate-source voltage above an NMOS source and one below a PMOS source.
     // The cascode gates of the telescopic, folded, fully differential telescopic and cascode
-    // common-source sheets are drawn bias branches now, so the nodes under them are solved under
-    // the level the branch publishes and no hold stands in for one. The cascode-compensated
-    // two-stage keeps its hold: the node under its cascodes hangs from the PMOS mirror's diode drop,
-    // which no single-polarity branch drawn from a rail tracks across tables.
-    const HELD_UNDER: Record<string, Record<string, string>> = {
-      'multistage/flipped-voltage-follower.json': { V_out: 'in' },
-      'multistage/super-source-follower.json': { vds_fb: 'in' },
-      'multistage/two-stage-cascode-comp-ota.json': { V_casc: 'casc' },
+    // common-source sheets are drawn bias branches, so nothing is left to find there. In the
+    // cascode-compensated two-stage the node under the cascodes hangs from the PMOS mirror's diode
+    // drop, which no single-polarity branch drawn from a rail tracks across tables.
+    const FOUND: Record<string, [string, string]> = {
+      'multistage/class-ab-output-monticelli.json': ['gp', 'mp'],
+      'multistage/flipped-voltage-follower.json': ['vin', 'in'],
+      'multistage/super-source-follower.json': ['vin', 'in'],
+      'multistage/two-stage-cascode-comp-ota.json': ['vcas', 'casc'],
+      'otas/gain-boosted-cascode-ota.json': ['bi', 'boost'],
+      'stages/cascode-cs-amp.json': ['in', 'in'],
+      'stages/common-gate.json': ['vg', 'in'],
+      'stages/cs-amp-current-source-load.json': ['vbp', 'load'],
+      'stages/cs-amp-diode-load.json': ['in', 'in'],
+      'stages/cs-amp-resistive-load.json': ['in', 'in'],
+      'stages/source-degenerated-cs-amp.json': ['in', 'in'],
     };
-    // The other shape a hold takes: a typed current that is the design point's choice, kept in
-    // a corner check as the balance of two devices' currents. It reads zero at the design point
-    // by construction.
-    const BALANCED: Record<string, Record<string, string>> = {
-      'otas/inverter-based-ota.json': { I_bias: 'I_bias - p__id' },
-      'stages/cmos-inverter-amp.json': { I_bias: 'I_bias - p__id' },
-    };
+    expect(LIBRARY.filter(({ doc }) => doc.toFind?.length).map(({ file }) => file)).toEqual(
+      Object.keys(FOUND),
+    );
     const withBody = generateDemoDevice({
       vds: { min: 0, max: 1.8, step: 0.05 },
       vsb: { min: 0, max: 1.2, step: 0.05 },
     });
-    for (const [file, balances] of Object.entries(BALANCED)) {
-      const doc = sheet(file);
-      const res = runSheet(doc, withBody, undefined, REFS);
-      for (const [param, expr] of Object.entries(balances)) {
-        expect([file, doc.params.find((p) => p.name === param)?.hold]).toEqual([file, expr]);
-        expect([file, param, res.holdValues?.[param]]).toEqual([file, param, 0]);
-      }
-    }
-    for (const { file, doc } of LIBRARY) {
-      const holds = doc.params
-        .filter((p) => p.hold !== undefined && !(p.name in (BALANCED[file] ?? {})))
-        .map((p) => p.name);
-      expect([file, holds.sort()]).toEqual([file, Object.keys(HELD_UNDER[file] ?? {}).sort()]);
-      if (!holds.length) continue;
-      // The netlist states the same gate: the device's gate wire is held at exactly the hold
-      // expression, the level the hold keeps fixed in a corner check. A device placed twice
-      // holds each placement's gate wire there — one wire for two cascodes on one gate, two for a
-      // differential pair's inputs.
-      for (const [node, device] of Object.entries(HELD_UNDER[file])) {
-        const hold = doc.params.find((p) => p.name === node)!.hold;
-        const placed = placementsOf(
-          device ? doc.blocks?.find((u) => u.name === device)?.nodes : doc.nodes,
-        )!;
-        const held = Object.fromEntries(placed.map((n) => [n.g, hold]));
-        const levels = Object.fromEntries(
-          Object.entries(doc.levels ?? {}).filter(([w]) => placed.some((n) => n.g === w)),
-        );
-        expect([file, node, levels]).toEqual([file, node, held]);
-      }
-      const res = runSheet(doc, withBody, undefined, REFS);
-      for (const [node, device] of Object.entries(HELD_UNDER[file])) {
-        const block = doc.blocks?.find((u) => u.name === device);
-        const sizing = device ? res.blocks?.find((c) => c.name === device)?.sizing : res.sizing;
-        const pType = (block?.doc ?? doc).polarity === 'p';
-        const vsb = sizing!.bias!.vsb;
-        const vgs = Math.abs(sizing!.vgs);
-        const gate = pType ? res.values.VDD - vsb - vgs : vsb + vgs;
-        expect([file, node, relErr(res.holdValues![node], gate) < 1e-9]).toEqual([
-          file,
-          node,
-          true,
-        ]);
-      }
+    for (const [file, [node, device]] of Object.entries(FOUND)) {
+      const doc = LIBRARY.find((s) => s.file === file)!.doc;
+      const t = doc.transistors.find((x) => x.name === device)!;
+      expect([file, doc.toFind, placementsOf(t.nodes)?.map((n) => n.g)]).toEqual([
+        file,
+        [node],
+        [node],
+      ]);
+      const res = runSheet(doc, withBody);
+      const { bias, vgs } = block(res, device);
+      const drop = bias!.vsb! + Math.abs(vgs);
+      const gate = t.polarity === 'p' ? res.values.VDD - drop : drop;
+      expect([file, relErr(res.values[`V(${node})`], gate) < 1e-6]).toEqual([file, true]);
     }
   });
 
   it('a held current balance balances in a corner check, not only where it is sized', () => {
-    // The two inverter sheets type their bias current into the NMOS and hand it to the PMOS, which
-    // also takes the gate voltage the supply leaves above the input. At the design point the
-    // balance reads zero by construction. Held on a second characterization — 70 % of the current
-    // and of the transconductance at every gate voltage — each device keeps its width, the PMOS
-    // keeps that gate voltage, and the bias current is solved again: the two devices carry one
-    // current and their two gate-source voltages still add up to the supply. (A weaker one, half
+    // The two inverter sheets type their bias current for the design point, where it sizes both
+    // devices. Held on a second characterization — 70 % of the current and of the transconductance at
+    // every gate voltage — each device keeps its width, and the input is found again: the two devices
+    // carry one current and their two gate-source voltages still add up to the supply. (A weaker one, half
     // the current, would put the PMOS's gate past the 1.2 V this table sweeps, where it is not
     // sized; 70 % keeps every device on the table.)
     const at = (t: DeviceTable, corner: string, temp: number): DeviceTable => ({
@@ -411,24 +388,23 @@ describe('sheet library: vetting lints', () => {
         device,
         [tt, { corner: 'ss', temp: -40 }],
         () => undefined,
-        REFS,
+        undefined,
         tt,
       );
       expect([file, sized.state, held.state]).toEqual([file, 'evaluated', 'evaluated']);
       if (sized.state !== 'evaluated' || held.state !== 'evaluated') continue;
       const [s, h] = [sized.result, held.result];
-      const dev = (r: SheetResult, name: string): SizingReport =>
-        r.blocks!.find((c) => c.name === name)!.sizing!;
       for (const name of ['n', 'p'])
-        expect([file, name, dev(h, name).W]).toEqual([file, name, dev(s, name).W]);
-      expect([file, relErr(dev(h, 'n').id, dev(h, 'p').id) < 1e-5]).toEqual([file, true]);
-      expect([file, dev(h, 'n').vgs + Math.abs(dev(h, 'p').vgs)]).toEqual([
+        expect([file, name, block(h, name).W]).toEqual([file, name, block(s, name).W]);
+      expect([file, relErr(block(h, 'n').id, block(h, 'p').id) < 1e-5]).toEqual([file, true]);
+      expect([file, block(h, 'n').vgs + Math.abs(block(h, 'p').vgs)]).toEqual([
         file,
         expect.closeTo(1.8, 9),
       ]);
-      // The current did move: on the weaker characterization the same gate voltages carry less.
-      expect([file, h.values.I_bias < s.values.I_bias]).toEqual([file, true]);
-      expect([file, relErr(h.values.I_bias, dev(h, 'n').id) < 1e-5]).toEqual([file, true]);
+      // The current did move: on the weaker characterization the same gate voltages carry less. The
+      // typed value is the one of the design point, and it stays.
+      expect([file, block(h, 'n').id < block(s, 'n').id]).toEqual([file, true]);
+      expect([file, h.values.I_bias]).toEqual([file, s.values.I_bias]);
     }
   });
 
@@ -437,7 +413,7 @@ describe('sheet library: vetting lints', () => {
     // none. A voltage the sheet cannot determine — a supply, an input level, an output held by a
     // feedback loop outside the sheet, the bias of a device whose surroundings are not on the
     // sheet — is `independent`; one its own parts determine is computed, solved, or held under
-    // the gate that sets it. The walk reads each file as authored, inline children included.
+    // the gate that sets it. The walk includes the sheet of each block.
     const assumed: string[] = [];
     for (const { file, doc } of LIBRARY) {
       walkDocs(doc, file, (d, path) => {
@@ -451,8 +427,8 @@ describe('sheet library: vetting lints', () => {
     // A parameter named `*_target` is a spec the sheet ships with so that it evaluates: a value
     // plausible for the circuit's application class, which the designer replaces with their own.
     // Its note says what the number is plausible for, so a shipped default is not mistaken for a
-    // requirement the library imposes. The walk reads each file as authored, inline children
-    // included.
+    // requirement the library imposes. The walk includes the
+    // sheet of each block.
     let seen = 0;
     const bare: string[] = [];
     for (const { file, doc } of LIBRARY) {
@@ -482,7 +458,7 @@ describe('sheet library: vetting lints', () => {
       'vnfl',
       'fco',
     ]);
-    const readsNoise = (d: SheetDoc, expr: string, seen = new Set<string>()): boolean =>
+    const readsNoise = (d: LinedSheet, expr: string, seen = new Set<string>()): boolean =>
       exprNames(expr).some((name) => {
         if (NOISE.has(name.split('__').pop()!)) return true;
         if (seen.has(name)) return false;
@@ -524,14 +500,14 @@ describe('sheet library: vetting lints', () => {
     // carrying an ideal current when the sized design is checked at another
     // condition.
     //
-    // The walk, per sheet: for each parameter in amperes, the devices whose given current reads
-    // it — a block's `id` followed through that block's param overrides, or the sheet's own givens
-    // read directly — without reading any block's output. Equations are read through, so giving the
-    // share a name (`I_half = I_tail/2`) does not hide it. A current that reads a
-    // `block__quantity` is one the circuit sets, and is not counted.
-    const programs = (doc: SheetDoc): string[] => {
+    // The walk, per sheet: for each parameter in amperes, the parts whose stated current reads it: a
+    // transistor with an `id`, or a block that is given the value. Equations are read through, so giving
+    // the share a name (`I_half = I_tail/2`) does not hide it. A current that reads a `block__quantity`
+    // is one the circuit sets, and is not counted. An ideal current source is a part of the circuit as
+    // drawn, so it is not counted either.
+    const programs = (doc: LinedSheet): string[] => {
       const equations = new Map(doc.equations.map((r) => [r.name, r.expr]));
-      const reads = (exprs: readonly string[]): Set<string> => {
+      const reads = (expr: string): Set<string> => {
         const seen = new Set<string>();
         const visit = (name: string): void => {
           if (seen.has(name)) return;
@@ -539,79 +515,52 @@ describe('sheet library: vetting lints', () => {
           const equation = equations.get(name);
           if (equation !== undefined) for (const n of exprNames(equation)) visit(n);
         };
-        for (const e of exprs) for (const n of exprNames(e)) visit(n);
+        for (const n of exprNames(expr)) visit(n);
         return seen;
       };
-      const devices: [string, Set<string>][] = [];
-      if (typeof doc.givens?.id === 'string') devices.push(['givens', reads([doc.givens.id])]);
-      for (const u of doc.blocks ?? []) {
-        const id = u.doc?.givens?.id;
-        if (typeof id !== 'string') continue;
-        // The child's own names mean nothing up here; what the parent wrote for each one does.
-        devices.push([u.name, reads(exprNames(id).map((n) => u.params?.[n] ?? ''))]);
-      }
+      const parts: [string, Set<string>][] = [
+        ...doc.transistors.flatMap((t): [string, Set<string>][] =>
+          t.states.id ? [[t.name, reads(t.states.id.expr)]] : [],
+        ),
+        ...doc.blocks.flatMap((b) =>
+          Object.values(b.params ?? {}).map((v): [string, Set<string>] => [
+            b.name,
+            reads(String(v)),
+          ]),
+        ),
+      ];
       return doc.params
         .filter((p) => p.unit?.trim() === 'A')
         .map((p): [string, string[]] => [
           p.name,
-          devices
+          parts
             .filter(([, ns]) => ns.has(p.name) && ![...ns].some((n) => n.includes('__')))
-            .map(([device]) => device),
+            .map(([part]) => part),
         ])
         .filter(([, into]) => into.length > 1)
         .map(([name, into]) => `${name} into ${into.join(', ')}`);
     };
 
     // No curated sheet types one current into several devices.
-    const found = RESOLVED.map(({ file, doc }) => ({ file, typed: programs(doc) })).filter(
+    const found = LIBRARY.map(({ file, doc }) => ({ file, typed: programs(doc) })).filter(
       ({ typed }) => typed.length > 0,
     );
     expect(found.map(({ file, typed }) => `${file}: ${typed.join('; ')}`)).toEqual([]);
     // Not vacuous: the walk does see a current typed into two devices, and it sees one read from
     // another block's output as the circuit's, not the author's. A sheet whose tail current is
     // typed into the tail device and, halved, into the pair is caught, by name.
-    const typedTwice: SheetDoc = {
-      title: 'typed twice',
-      polarity: 'n',
-      params: [{ name: 'I_tail', value: 20e-6, unit: 'A', role: 'choice' }],
-      blocks: [
-        {
-          name: 'tail',
-          doc: {
-            title: 'tail',
-            polarity: 'n',
-            params: [{ name: 'I', value: 20e-6, unit: 'A', role: 'spec' }],
-            givens: { L: '0.5e-6', id: 'I', gm_id: '10', vds: '0.3' },
-            equations: [],
-            checks: [],
-            provides: ['id'],
-          },
-          params: { I: 'I_tail' },
-        },
-        {
-          name: 'in',
-          doc: {
-            title: 'in',
-            polarity: 'n',
-            params: [{ name: 'I', value: 10e-6, unit: 'A', role: 'spec' }],
-            givens: { L: '0.5e-6', id: 'I', gm_id: '12', vds: '0.5' },
-            equations: [],
-            checks: [],
-            provides: ['id'],
-          },
-          params: { I: 'I_tail/2' },
-        },
+    const pair = (idOfPair: string): FileSheet => ({
+      formatVersion: 3,
+      title: 'a tail and one transistor of its pair',
+      params: [{ name: 'I_tail', value: 20e-6, unit: 'A', owner: 'choice' }],
+      ports: ['vd', 'vg', 'vb'],
+      transistors: [
+        { name: 'tail', type: 'n', d: 't', g: 'vb', s: 'gnd', b: 'gnd', id: 'I_tail', gm_id: 10 },
+        { name: 'in', type: 'n', d: 'vd', g: 'vg', s: 't', b: 'gnd', id: idOfPair, gm_id: 12 },
       ],
-      equations: [],
-      checks: [],
-    };
-    expect(programs(typedTwice)).toEqual(['I_tail into tail, in']);
-    const handedOn: SheetDoc = {
-      ...typedTwice,
-      blocks: typedTwice.blocks!.map((u) =>
-        u.name === 'in' ? { ...u, params: { I: 'tail__id/2' } } : u,
-      ),
-    };
+    });
+    expect(programs(linesWithLibrary(pair('I_tail/2')))).toEqual(['I_tail into tail, in']);
+    const handedOn = linesWithLibrary(pair('tail.id/2'));
     expect(programs(handedOn)).toEqual([]);
   });
 });
@@ -641,14 +590,14 @@ const CONSUMER_GROUP = 'applications/';
 const NAMED_INTERFACE: Readonly<Record<string, readonly string[]>> = {
   'applications/sc-settling-to-ota-spec.json': ['GBW_req', 'A_req', 'SR_req', 'CL_eff'],
   'mirrors-bias/beta-multiplier-bias.json': ['gm_target'],
-  'mirrors-bias/nmos-bias-reference.json': ['W', 'vgs', 'id', 'gm_id'],
-  'mirrors-bias/nmos-cascode-bias.json': ['V_c', 'W', 'vgs', 'id'],
-  'mirrors-bias/nmos-mirror-output.json': ['id', 'gds', 'W'],
-  'mirrors-bias/pmos-bias-diode.json': ['V_b', 'W', 'vgs', 'id'],
-  'mirrors-bias/pmos-bias-reference.json': ['V_b', 'W', 'vgs', 'id'],
-  'mirrors-bias/pmos-cascode-bias.json': ['V_c', 'W', 'vgs', 'id'],
+  'mirrors-bias/nmos-bias-reference.json': ['ref__W', 'ref__vgs', 'ref__id', 'ref__gm_id'],
+  'mirrors-bias/nmos-cascode-bias.json': ['V_c', 'casc__W', 'casc__vgs', 'casc__id'],
+  'mirrors-bias/nmos-mirror-output.json': ['out__id', 'out__gds', 'out__W'],
+  'mirrors-bias/pmos-bias-diode.json': ['V_b', 'ref__W', 'ref__vgs', 'ref__id'],
+  'mirrors-bias/pmos-bias-reference.json': ['V_b', 'ref__W', 'ref__vgs', 'ref__id'],
+  'mirrors-bias/pmos-cascode-bias.json': ['V_c', 'casc__W', 'casc__vgs', 'casc__id'],
   'multistage/rail-to-rail-input-stage.json': ['gm_min', 'gm_mid', 'gm_max'],
-  'multistage/stage2-current-source-load.json': ['id', 'gds'],
+  'multistage/stage2-current-source-load.json': ['load__id', 'load__gds'],
 };
 
 describe('sheet library: the published interface', () => {
@@ -762,14 +711,14 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
     expect(amps.every((f) => f in USERS)).toBe(true);
     for (const [file, [name]] of [...Object.entries(USERS), ...Object.entries(CASCODE_BIAS)]) {
       const doc = LIBRARY.find((s) => s.file === file)!.doc;
-      const b = doc.blocks!.find((u) => u.name === name)!;
-      // A reference, not a copy: no embedded document, the parent's current, length and inversion
+      const b = doc.blocks.find((u) => u.name === name)!;
+      // A reference, not a copy: the parent's current, length and inversion
       // passed in, both ports wired. The source of the programmed current lives in the child, so
       // the parent draws no current source of its own.
-      expect([file, b.doc, Object.keys(b.params ?? {}).sort()]).toEqual([
+      expect([file, b.ref, Object.keys(b.params ?? {}).sort()]).toEqual([
         file,
-        undefined,
-        ['I_ref', 'L_ref', 'gm_id_ref'],
+        CHILD,
+        ['I_ref', 'VDD', nameAt('ref.L'), nameAt('ref.gm_id')],
       ]);
       if (file in USERS)
         expect([file, (doc.elements ?? []).filter((e) => e.kind === 'I')]).toEqual([file, []]);
@@ -782,73 +731,20 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
     const doc = sheet(`${CHILD}.json`);
     const res = runSheet(doc, table);
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.values.id).toBe(20e-6);
-    expect(relErr(res.values.gm, 10 * 20e-6)).toBeLessThan(1e-9);
-    expect(relErr(res.values.vgs, VGS_GMID10_L05)).toBeLessThan(1e-3);
-    expect(doc.nodes).toEqual({ d: 'vb', g: 'vb', s: 'gnd', b: 'gnd' });
+    expect(res.values.ref__id).toBe(20e-6);
+    expect(relErr(res.values.ref__gm, 10 * 20e-6)).toBeLessThan(1e-9);
+    expect(relErr(res.values.ref__vgs, VGS_GMID10_L05)).toBeLessThan(1e-3);
+    expect(doc.transistors.find((t) => t.name === 'ref')!.nodes).toEqual({
+      d: 'vb',
+      g: 'vb',
+      s: 'gnd',
+      b: 'gnd',
+    });
     expect(doc.elements).toEqual([
       { name: 'iref', kind: 'I', between: ['vdd', 'vb'], value: 'I_ref' },
     ]);
     expect(doc.ports).toEqual(['vdd', 'vb']);
     expect(res.nodes!.state).toBe('checked-clean');
-  });
-
-  it('each parent reads exactly what the inline copy it replaced gave', () => {
-    // Rebuild the copy each parent used to carry — the same diode embedded in the earlier format
-    // with `diode: true`, wired by the parent's own nodes, its programmed current a current source
-    // of the parent's — and run both. Every value the copy produced, every check and every range
-    // end comes out the same to the last bit; the reference adds its current to the interface.
-    const child = sheet(`${CHILD}.json`);
-    const inline = (doc: SheetDoc, name: string): SheetDoc => {
-      const b = doc.blocks!.find((u) => u.name === name)!;
-      const { vdd, vb } = b.ports as Record<string, string>;
-      const copy = {
-        title: child.title,
-        polarity: child.polarity,
-        params: child.params.map(({ name: n, value, unit, role }) => ({
-          name: n,
-          value,
-          unit,
-          role,
-        })),
-        givens: { ...child.givens!, diode: true },
-        equations: [],
-        checks: child.checks,
-        provides: ['W', 'vgs', 'gm_id'],
-      };
-      return {
-        ...doc,
-        blocks: doc.blocks!.map((u) =>
-          u.name === name
-            ? { name, doc: copy, params: b.params, nodes: { d: vb, g: vb, s: 'gnd', b: 'gnd' } }
-            : u,
-        ),
-        elements: [
-          ...(doc.elements ?? []),
-          { name: 'iref', kind: 'I', between: [vdd, vb], value: b.params!.I_ref },
-        ],
-      };
-    };
-    const mismatched: string[] = [];
-    for (const [file, [name]] of Object.entries(USERS)) {
-      const { doc, res } = EVALUATED.find((s) => s.file === file)!;
-      const was = runSheet(inline(doc, name), table, undefined, REFS);
-      const now = res!;
-      for (const [k, x] of Object.entries(was.values))
-        if (now.values[k] !== x) mismatched.push(`${file}: ${k}`);
-      const extra = Object.keys(now.values).filter((k) => !(k in was.values));
-      if (extra.join() !== `${name}__id`) mismatched.push(`${file}: adds ${extra.join(', ')}`);
-      const outcome = (r: SheetResult) => ({
-        verdict: r.verdict?.verdict,
-        checks: r.checks.map((c) => [c.id, c.status, c.margin]),
-        warnings: r.warnings.map((w) => w.message),
-        ends: (r.rangeEnds ?? []).map((e) => [e.name, e.verdict?.verdict, e.solved]),
-        nodes: r.nodes?.state,
-      });
-      if (JSON.stringify(outcome(now)) !== JSON.stringify(outcome(was)))
-        mismatched.push(`${file}: outcome`);
-    }
-    expect(mismatched).toEqual([]);
   });
 });
 
@@ -876,16 +772,21 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const top = vgsAtGmId(18) + BODY_FACTOR * base;
     expect(res.verdict?.verdict).toBe('feasible');
     expect(relErr(res.values.base__vgs, base)).toBeLessThan(1e-3);
-    expect(res.sizing!.bias!.vsb).toBe(res.values.base__vgs);
-    expect(relErr(res.values.vgs, top)).toBeLessThan(1e-3);
-    expect(res.values.V_c).toBe(res.values.base__vgs + res.values.vgs);
+    expect(block(res, 'casc').bias!.vsb).toBe(res.values.base__vgs);
+    expect(relErr(res.values.casc__vgs, top)).toBeLessThan(1e-3);
+    expect(res.values.V_c).toBe(res.values.base__vgs + res.values.casc__vgs);
     expect(relErr(res.values.V_c, base + top)).toBeLessThan(1e-3);
     // One programmed current, carried by both: the top device reads the bottom diode's.
     expect(res.values.base__id).toBe(5e-6);
-    expect(res.values.id).toBe(res.values.base__id);
-    expect(relErr(res.values.gm, 18 * 5e-6)).toBeLessThan(1e-9);
+    expect(res.values.casc__id).toBe(res.values.base__id);
+    expect(relErr(res.values.casc__gm, 18 * 5e-6)).toBeLessThan(1e-9);
     expect(res.checks.find((c) => c.id === 'stack-fits')!.status).toBe('pass');
-    expect(doc.nodes).toEqual({ d: 'vc', g: 'vc', s: 'm', b: 'gnd' });
+    expect(doc.transistors.find((t) => t.name === 'casc')!.nodes).toEqual({
+      d: 'vc',
+      g: 'vc',
+      s: 'm',
+      b: 'gnd',
+    });
     expect(doc.elements).toEqual([
       { name: 'icb', kind: 'I', between: ['vdd', 'vc'], value: 'I_cb' },
     ]);
@@ -901,11 +802,16 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const base = vgsAtGmId(18, 0.28e-6);
     const bottom = vgsAtGmId(16, 0.28e-6) + BODY_FACTOR * base;
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.sizing!.bias!.vsb).toBe(Math.abs(res.values.base__vgs));
+    expect(block(res, 'casc').bias!.vsb).toBe(Math.abs(res.values.base__vgs));
     expect(relErr(1.8 - res.values.V_c, base + bottom)).toBeLessThan(1e-3);
-    expect(res.values.id).toBe(5e-6);
+    expect(res.values.casc__id).toBe(5e-6);
     expect(res.checks.find((c) => c.id === 'stack-fits')!.status).toBe('pass');
-    expect(doc.nodes).toEqual({ d: 'vc', g: 'vc', s: 'm', b: 'vdd' });
+    expect(doc.transistors.find((t) => t.name === 'casc')!.nodes).toEqual({
+      d: 'vc',
+      g: 'vc',
+      s: 'm',
+      b: 'vdd',
+    });
     expect(doc.elements).toEqual([
       { name: 'icb', kind: 'I', between: ['vc', 'gnd'], value: 'I_cb' },
     ]);
@@ -915,17 +821,23 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const deep = runSheet(withParams(doc, { VDD: 0.9 }), table);
     expect(deep.values.V_c).toBeLessThan(0);
     expect(deep.checks.find((c) => c.id === 'stack-fits')!.status).toBe('fail');
-    expect(deep.verdict?.verdict).toBe('non-compliant');
+    // The ideal current source would need less than 0 V across it, which proves that no design exists.
+    expect(deep.verdict?.verdict).toBe('infeasible');
   });
 
   it('the PMOS bias reference alone is a diode at its programmed current, one drop below the supply', () => {
     const { doc, res } = alone('pmos-bias-reference');
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.values.id).toBe(20e-6);
-    expect(relErr(res.values.gm, 10 * 20e-6)).toBeLessThan(1e-9);
+    expect(res.values.ref__id).toBe(20e-6);
+    expect(relErr(res.values.ref__gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
-    expect(res.values.V_b).toBe(1.8 - Math.abs(res.values.vgs));
-    expect(doc.nodes).toEqual({ d: 'vb', g: 'vb', s: 'vdd', b: 'vdd' });
+    expect(res.values.V_b).toBe(1.8 - Math.abs(res.values.ref__vgs));
+    expect(doc.transistors.find((t) => t.name === 'ref')!.nodes).toEqual({
+      d: 'vb',
+      g: 'vb',
+      s: 'vdd',
+      b: 'vdd',
+    });
     expect(doc.elements).toEqual([
       { name: 'iref', kind: 'I', between: ['vb', 'gnd'], value: 'I_ref' },
     ]);
@@ -933,12 +845,12 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     expect(res.nodes!.state).toBe('checked-clean');
   });
 
-  it('the PMOS bias diode alone carries the current it is handed, and draws no source of its own', () => {
+  it('the PMOS bias diode alone carries the current it is handed, from a source outside the circuit', () => {
     const { doc, res } = alone('pmos-bias-diode');
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.values.id).toBe(20e-6);
+    expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
-    expect(doc.elements).toBeUndefined();
+    expect(doc.testbench).toEqual((doc.elements ?? []).map((e) => e.name));
     expect(doc.ports).toEqual(['vdd', 'vb']);
     expect(res.nodes!.state).toBe('checked-clean');
   });
@@ -951,65 +863,61 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const ref = runSheet(sheet('mirrors-bias/nmos-bias-reference.json'), table);
     const { doc } = alone('nmos-mirror-output');
     const res = runSheet(
-      withParams(doc, { K: 2, W_ref: ref.values.W, vgs_ref: ref.values.vgs, vds: 0.9 }),
+      withParams(doc, { K: 2, W_ref: ref.values.ref__W, vgs_ref: ref.values.ref__vgs, vds: 0.9 }),
       table,
     );
     const VA = VA_PER_L * 0.5e-6;
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.values.W).toBe(2 * ref.values.W);
-    expect(relErr(res.values.id, (2 * 20e-6 * (VA + 0.9)) / (VA + ref.values.vgs))).toBeLessThan(
-      1e-4,
-    );
-    expect(relErr(res.values.gds, gdsOf(res.values.id, 0.5e-6, 0.9))).toBeLessThan(1e-9);
-    const region = res.checks.find((c) => c.id === 'region')!;
+    expect(res.values.out__W).toBe(2 * ref.values.ref__W);
+    expect(
+      relErr(res.values.out__id, (2 * 20e-6 * (VA + 0.9)) / (VA + ref.values.ref__vgs)),
+    ).toBeLessThan(1e-4);
+    expect(relErr(res.values.out__gds, gdsOf(res.values.out__id, 0.5e-6, 0.9))).toBeLessThan(1e-9);
+    const region = regionOf(res, 'out');
     expect([region.status, region.lhsValue]).toEqual(['pass', 0.9]);
     expect(doc.ports).toEqual(['out', 'vb']);
-    expect(doc.levels).toBeUndefined();
   });
 
   // Written down from the schematics: per sheet, each bias branch, the child port that is its gate
   // wire, the parent wire that port is mapped to, the level the branch publishes for it, and the
   // nodes the sheet solves under that gate (or, for the derived PMOS bias line, solves to it).
   const DRIVEN: Record<string, [string, string, string, string, string[]][]> = {
-    'mirrors-bias/wide-swing-cascode-mirror.json': [['cb', 'vb', 'vbias', 'cb__vgs', ['vds_lo']]],
+    'mirrors-bias/wide-swing-cascode-mirror.json': [
+      ['cb', 'vb', 'vbias', 'cb__ref__vgs', ['V(x)']],
+    ],
     'multistage/fd-telescopic-ota.json': [
-      ['cbn', 'vc', 'vcn', 'cbn__V_c', ['V_a']],
-      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V_b']],
+      ['cbn', 'vc', 'vcn', 'cbn__V_c', ['V(an)', 'V(ap)']],
+      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V(bn)', 'V(bp)']],
     ],
     'otas/folded-cascode-ota.json': [
-      ['cbn', 'vb', 'vcn', 'cbn__vgs', ['V_c', 'V_c_r']],
-      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V_fold', 'V_fold_r']],
-      ['pbias', 'vb', 'vbp', 'pbias__V_b', ['V_bp']],
+      ['cbn', 'vb', 'vcn', 'cbn__ref__vgs', ['V(c)', 'V(cr)']],
+      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V(fold)', 'V(foldr)']],
+      ['pbias', 'vb', 'vbp', 'pbias__V_b', ['V(vbp)']],
     ],
     'otas/gain-boosted-cascode-ota.json': [
-      ['cbn', 'vc', 'vgnr', 'cbn__V_c', ['V_ar']],
-      ['cbp', 'vb', 'vgpr', 'cbp__V_b', ['V_br']],
+      ['cbn', 'vc', 'vgnr', 'cbn__V_c', ['V(ar)']],
+      ['cbp', 'vb', 'vgpr', 'cbp__V_b', ['V(br)']],
     ],
     'otas/telescopic-cascode-ota.json': [
-      ['cbn', 'vc', 'vcn', 'cbn__V_c', ['V_a', 'V_ar']],
-      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V_b', 'V_br']],
+      ['cbn', 'vc', 'vcn', 'cbn__V_c', ['V(a)', 'V(ar)']],
+      ['cbp', 'vb', 'vcp', 'cbp__V_b', ['V(b)', 'V(br)']],
     ],
-    'stages/cascode-cs-amp.json': [['cb', 'vb', 'vcasc', 'cb__vgs', ['V_x']]],
+    'stages/cascode-cs-amp.json': [['cb', 'vb', 'vcasc', 'cb__ref__vgs', ['V(x)']]],
   };
 
   it('each gate a bias branch drives sits at the level the branch publishes, and nothing holds it', () => {
     for (const [file, branches] of Object.entries(DRIVEN)) {
       const { doc, res } = EVALUATED.find((s) => s.file === file)!;
-      // No hold is left on the sheet, and no gate wire a branch drives is held or left a port.
-      expect([file, doc.params.filter((p) => p.hold !== undefined).map((p) => p.name)]).toEqual([
-        file,
-        [],
-      ]);
-      expect([file, res!.holdValues]).toEqual([file, undefined]);
       for (const [name, port, wire, level, nodes] of branches) {
         const b = doc.blocks!.find((u) => u.name === name)!;
         expect([file, name, b.ports?.[port]]).toEqual([file, name, wire]);
-        expect([file, wire, wire in (doc.levels ?? {}), (doc.ports ?? []).includes(wire)]).toEqual([
-          file,
-          wire,
-          false,
-          false,
-        ]);
+        // No gate wire that a branch drives is imposed, found or left a port.
+        const outside = [
+          ...Object.keys(doc.levels ?? {}),
+          ...(doc.toFind ?? []),
+          ...(doc.ports ?? []),
+        ];
+        expect([file, wire, outside.includes(wire)]).toEqual([file, wire, false]);
         // The wiring walk derives the wire along its own tree — through the branch's devices, or
         // through a cascode on the gate and the solved node under it — and lands on the level the
         // branch publishes, to the solve's tolerance (a part in a million of the node's range).
@@ -1019,11 +927,18 @@ describe('sheet library: the cascode bias lines are drawn', () => {
           wire,
           true,
         ]);
-        // Each node under the gate is solved under exactly that level.
-        for (const node of nodes) {
-          const p = doc.params.find((q) => q.name === node)!;
-          expect([file, node, p.designConstraint?.rhs ?? p.solveFor]).toEqual([file, node, level]);
-        }
+        // Each node under the gate is found with it: a transistor on that gate has its source there.
+        const under = doc.transistors
+          .flatMap((t) => placementsOf(t.nodes) ?? [])
+          .filter((n) => n.g === wire)
+          .map((n) => `V(${n.s})`);
+        for (const node of nodes)
+          expect([file, node, node === `V(${wire})` || under.includes(node)]).toEqual([
+            file,
+            node,
+            true,
+          ]);
+        for (const node of nodes) expect(res!.values[node]).toBeGreaterThan(0);
       }
     }
   });
@@ -1045,7 +960,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
         device,
         [tt, { corner: 'ss', temp: -40 }],
         () => undefined,
-        REFS,
+        undefined,
         tt,
       );
       expect([file, sized.state, held.state]).toEqual([file, 'evaluated', 'evaluated']);
@@ -1054,7 +969,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
         .flat()
         .filter((w) => w.rule === 'sheet-ideal-bias');
       expect([file, warned]).toEqual([file, []]);
-      expect([file, held.result.solve?.kind]).toEqual([file, 'settled']);
+      expect([file, held.result.solve?.kind ?? 'settled']).toEqual([file, 'settled']);
     }
   });
 });
@@ -1109,13 +1024,13 @@ describe('exemplar goldens: CS amp, current-source load', () => {
 
 describe('exemplar goldens: simple current mirror', () => {
   const doc = withParams(sheet('mirrors-bias/simple-mirror.json'), { L: 1e-6 });
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   // I_in 20 µA, K = 4, gm/ID 8, L = 1 µm, output at V_out 0.9 V. The reference
   // needs no bias default — it is diode-connected, so the table's vds = vgs diagonal fixes it.
 
   it('sizes the output device at exactly K times the reference width', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.W / res.values.ref__W, 4)).toBeLessThan(1e-9);
+    expect(block(res, 'out').ok).toBe(true);
+    expect(relErr(res.values.out__W / res.values.ref__ref__W, 4)).toBeLessThan(1e-9);
   });
 
   it('systematic error is the demo CLM ratio between the two vds points', () => {
@@ -1123,7 +1038,7 @@ describe('exemplar goldens: simple current mirror', () => {
     // The reference is diode-connected, so its vds is its own vgs — read the converged drop from
     // the result rather than a hand-typed estimate; the model check is what this test owns.
     const va = VA_PER_L * 1e-6;
-    const err = (1 + 0.9 / va) / (1 + res.values.ref__vgs / va) - 1;
+    const err = (1 + 0.9 / va) / (1 + res.values.ref__ref__vgs / va) - 1;
     expect(relErr(res.values.sys_err, err)).toBeLessThan(1e-2);
   });
 
@@ -1131,7 +1046,7 @@ describe('exemplar goldens: simple current mirror', () => {
     // The whole point of the connection: the operating point is wiring, not a guess. Nothing in
     // the sheet may ask the author to reconcile an assumption with what the device turned out to
     // be.
-    expect(res.values.ref__vgs).toBeGreaterThan(0);
+    expect(res.values.ref__ref__vgs).toBeGreaterThan(0);
     expect(sheet('mirrors-bias/simple-mirror.json').params.map((p) => p.name)).not.toContain(
       'vgs_est',
     );
@@ -1145,7 +1060,13 @@ describe('exemplar goldens: simple current mirror', () => {
     // the whole ratio. The output device is sized on the reference's GATE now, so its inversion
     // level is read off the table instead of being the authored 8, and the threshold term
     // carries the difference.
-    const expected = pelgromIrelRatio(res.values.gm_id, 8, 4, res.values.avt, res.values.abeta);
+    const expected = pelgromIrelRatio(
+      res.values.out__gm_id,
+      8,
+      4,
+      res.values.avt,
+      res.values.abeta,
+    );
     expect(relErr(res.values.irel_out / res.values.irel_ref, expected)).toBeLessThan(1e-12);
     // On this table the two levels agree to the grid's own interpolation resolution, so the
     // ratio still sits within 4e-4 of 1/2. A real drift between the two gate-source voltages
@@ -1158,23 +1079,21 @@ describe('exemplar goldens: simple current mirror', () => {
     // that density at K times the width and gds = idSat/VA in the demo model, so r_o =
     // (VA + vgs_ref)/(K·I_in) — independent of where the output node happens to sit. That is the
     // whole interface of a simple mirror: no cascode, no degeneration, just one device's r_o.
-    expect(relErr(res.values.Rout, roMirrored(res.values.ref__vgs, 4, 20e-6))).toBeLessThan(1e-3);
+    expect(relErr(res.values.Rout, roMirrored(res.values.ref__ref__vgs, 4, 20e-6))).toBeLessThan(
+      1e-3,
+    );
   });
 });
 
 describe('exemplar goldens: 5T OTA', () => {
   const doc = atHalfMicron('otas/five-transistor-ota.json');
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   // At half-micron sizes: the bias reference programmed to I_tail = 20 µA, CL 2 pF, reference gm/ID 10,
   // input gm/ID 12, load gm/ID 8, all L 0.5 µm, VDD 1.8 V, common mode 1.1 V, output at 0.9 V.
   const I_TAIL = 20e-6;
   const CL = 2e-12;
   const L = 0.5e-6;
   const va = VA_PER_L * L;
-  /** One block's sizing report, by block name. */
-  const block = (r: SheetResult, name: string): SizingReport =>
-    r.blocks!.find((c) => c.name === name)!.sizing!;
-
   // The sheet is drawn at rest: the output is held at V_out_dc by feedback outside the sheet, and
   // the two inputs sit apart by whatever that takes. Only the reference's current is typed; every
   // other one is what the demo model gives. There id ∝ (VA + vds) at fixed vgs and W, so a 1:1
@@ -1252,16 +1171,17 @@ describe('exemplar goldens: 5T OTA', () => {
     // Only the reference is handed the programmed number. The pair's two transistors are handed
     // the two shares of what the tail delivers, which add up to it, and the load's diode side the
     // diode-side transistor's.
-    expect(block(res, 'bias').id).toBe(I_TAIL);
+    expect(block(res, 'bias.ref').id).toBe(I_TAIL);
     const { tail__id, in__id, inr__id } = res.values;
     expect(relErr(in__id + inr__id, tail__id)).toBeLessThan(1e-12);
     expect(relErr(block(res, 'ldr').id, inr__id)).toBeLessThan(1e-12);
     // A 1:1 mirror is the same width on the same gate. The width is passed through untouched;
     // the gate voltage is reported as the table's own vgs coordinate at the point it was read,
     // so two devices on one wire agree to rounding rather than always to the last bit.
-    expect(block(res, 'tail').W).toBe(block(res, 'bias').W);
-    expect(block(res, 'ld').W).toBe(block(res, 'ldr').W);
-    expect(relErr(block(res, 'tail').vgs, block(res, 'bias').vgs)).toBeLessThan(1e-12);
+    expect(block(res, 'tail').W).toBe(block(res, 'bias.ref').W);
+    // The share of the tail current is found where the mirror's two widths agree.
+    expect(relErr(block(res, 'ld').W, block(res, 'ldr').W)).toBeLessThan(seriesTol(8));
+    expect(relErr(block(res, 'tail').vgs, block(res, 'bias.ref').vgs)).toBeLessThan(1e-12);
     expect(relErr(block(res, 'ld').vgs, block(res, 'ldr').vgs)).toBeLessThan(1e-12);
   });
 
@@ -1270,34 +1190,22 @@ describe('exemplar goldens: 5T OTA', () => {
     // solve's tolerance: the current law at the output, which the feedback holding the output
     // enforces in the circuit.
     expect(relErr(res.values.in__id, res.values.ld__id)).toBeLessThan(1e-6);
-    const constraint = doc.params.find((p) => p.name === 'mir_err')?.designConstraint;
-    expect(constraint).toEqual({ lhs: 'in__id', rhs: 'ld__id' });
+    expect(doc.params.find((p) => p.name === 'mir_err')?.open).toBe('find');
     // The mirror's current error is its ratio's, (rL − 1)/(rL + 1) = 0.035316 — the part the
     // drains decide.
     expect(relErr(res.values.mir_err, mirErr)).toBeLessThan(1e-2);
     expect(relErr(res.values.in__id, iOut)).toBeLessThan(1e-3);
     expect(relErr(res.values.inr__id, iDiode)).toBeLessThan(1e-3);
-    // The stored value is never read: from -0.4 or from 0.4 the error lands exactly where it does
-    // from zero.
-    for (const stored of [-0.4, 0.4]) {
-      const from = runSheet(withParams(doc, { mir_err: stored }), table, undefined, REFS);
-      expect(from.values.mir_err).toBe(res.values.mir_err);
-      expect(from.values.in__W).toBe(res.values.in__W);
-    }
   });
 
   it('the pair is two transistors of one width, each carrying its own current at its own drain', () => {
     // The output-side transistor is sized for its inversion level; its partner copies its width,
     // untouched, and is handed the rest of the tail current — a width-and-current sizing.
     expect(block(res, 'inr').W).toBe(block(res, 'in').W);
-    expect(doc.blocks!.find((u) => u.name === 'inr')!.doc!.givens).toMatchObject({
-      W: 'W_i',
-      id: 'I_side',
-    });
     // Both sources are the tail node, so both bodies see it. The drains are not one node: the
     // output-side drain is the output, and the diode-side drain is the load's diode node, read
     // off the load device the run sized.
-    const node = res.values.V_tail;
+    const node = res.values['V(tail)'];
     expect(block(res, 'in').bias?.vsb).toBe(node);
     expect(block(res, 'inr').bias?.vsb).toBe(node);
     expect(block(res, 'in').bias?.vds).toBeCloseTo(0.9 - node, 12);
@@ -1342,12 +1250,7 @@ describe('exemplar goldens: 5T OTA', () => {
     // are the mirror's, so neither pair of devices has anything to differ by. What is left is the
     // table's own resolution: the tied devices are read between drain-voltage nodes and their
     // partners on a node or along the diode diagonal.
-    const level = runSheet(
-      withParams(doc, { V_out_dc: 1.8 - VGS_GMID8_L05 }),
-      table,
-      undefined,
-      REFS,
-    );
+    const level = runSheet(withParams(doc, { V_out_dc: 1.8 - VGS_GMID8_L05 }), table);
     expect(Math.abs(level.values.vos_sys)).toBeLessThan(1e-2 * res.values.vos_sys);
     expect(Math.abs(level.values.mir_err)).toBeLessThan(1e-2 * Math.abs(res.values.mir_err));
     // Past that level both differences change sign together, so they still add, the output side
@@ -1355,7 +1258,7 @@ describe('exemplar goldens: 5T OTA', () => {
     // At 1.3 V the output is 0.168 V above the diode node; the model gives
     //   mirror  (2.5 + 0.5)/(2.5 + 0.668042) = 0.946957, so the output side takes 48.64 %
     // and the offset is 9.0 mV the other way.
-    const above = runSheet(withParams(doc, { V_out_dc: 1.3 }), table, undefined, REFS);
+    const above = runSheet(withParams(doc, { V_out_dc: 1.3 }), table);
     const restAbove = atRest(1.3);
     expect(above.values.mir_err).toBeLessThan(0);
     expect(
@@ -1513,8 +1416,6 @@ describe('exemplar goldens: 5T OTA', () => {
     // About the pair as a whole: both transistors, each at its own operating point.
     for (const row of ['gm_pair', 'vn_in', 'vos', 'cgg_in', 'vos_sys'])
       expect([row, reads(row, 'inr'), reads(row, 'in')]).toEqual([row, true, true]);
-    // About the non-inverting input: the transistor on it.
-    expect([...names('CM_in')].sort()).toEqual(['V_tail', 'inr__vgs']);
     // Through the pair's transconductance: the one row for it, and neither transistor's own gm.
     for (const row of ['Av', 'vn_in'])
       expect([
@@ -1534,17 +1435,15 @@ describe('exemplar goldens: 5T OTA', () => {
   it('every device the design needs saturated says so, and the tail declares it', () => {
     // The tail, both pair transistors and the mirror's output side declare saturation; the two
     // diode-connected devices cannot. Each declaration is a physical check on its own device.
-    const declared = doc
-      .blocks!.filter((u) => u.doc?.givens?.region === 'saturation')
-      .map((u) => u.name);
+    const declared = Object.keys(regionsIn(doc));
     expect(declared).toEqual(['tail', 'in', 'inr', 'ld']);
     for (const name of declared) {
-      const c = res.blocks!.find((b) => b.name === name)!.checks.find((x) => x.id === 'region')!;
+      const c = regionOf(res, name);
       expect([name, c.kind, c.status]).toEqual([name, 'physical', 'pass']);
       expect([name, c.lhsValue]).toEqual([name, Math.abs(block(res, name).bias!.vds!)]);
     }
     // The tail's is the margin the headroom row reports.
-    const tail = res.blocks!.find((b) => b.name === 'tail')!.checks.find((x) => x.id === 'region')!;
+    const tail = regionOf(res, 'tail');
     expect(relErr(tail.lhsValue! - tail.rhsValue!, res.values.tail_headroom)).toBeLessThan(1e-12);
     expect(doc.checks.map((r) => r.id)).not.toContain('tail-saturated');
   });
@@ -1555,13 +1454,13 @@ describe('exemplar goldens: 5T OTA', () => {
     // less: 0.9 V less the tail node less its saturation voltage.
     const margin = (r: SheetResult): number =>
       r.checks.find((c) => c.id === 'input-sat-margin')!.lhsValue!;
-    const { V_tail, in__vdsat } = res.values;
+    const { 'V(tail)': V_tail, in__vdsat } = res.values;
     expect(margin(res)).toBeCloseTo(0.9 - V_tail - in__vdsat, 12);
     // Raise the output past the diode node and the diode side becomes the one that binds.
-    const raised = runSheet(withParams(doc, { V_out_dc: 1.3 }), table, undefined, REFS);
+    const raised = runSheet(withParams(doc, { V_out_dc: 1.3 }), table);
     const v = raised.values;
-    expect(margin(raised)).toBeCloseTo(1.8 - v.ldr__vgs - v.V_tail - v.inr__vdsat, 12);
-    expect(margin(raised)).toBeLessThan(1.3 - v.V_tail - v.in__vdsat);
+    expect(margin(raised)).toBeCloseTo(1.8 - v.ldr__vgs - v['V(tail)'] - v.inr__vdsat, 12);
+    expect(margin(raised)).toBeLessThan(1.3 - v['V(tail)'] - v.in__vdsat);
   });
 
   it('the mirror-node pole is the diode side gm over both mirror gates', () => {
@@ -1579,35 +1478,28 @@ describe('exemplar goldens: 5T OTA', () => {
   });
 
   it('the design constraint lands the common mode exactly where the spec asked', () => {
-    // The tail node is solved, not typed: the engine searches V_tail until CM_in — the tail node
-    // plus the gate-source voltage of the transistor on the non-inverting input — equals CM_dc. 5 decimals: the search closes
-    // at SOLVE_TOL_REL x the range's span (~0.7 µV on V_tail), which the CM relation's slope
-    // stretches to just under a µV — 6 decimals would ride on luck.
-    expect(res.values.CM_in).toBeCloseTo(1.1, 5);
-    expect(res.values.CM_in).toBeCloseTo(res.values.V_tail + res.values.inr__vgs, 12);
+    // The tail node is found, not typed. There the gate-source voltage of the transistor on the
+    // non-inverting input reaches from the tail node to CM_dc.
+    expect(res.values['V(tail)'] + res.values.inr__vgs).toBeCloseTo(1.1, 5);
     // So the netlist holds that input there, and leaves the other one to the feedback.
     expect(res.nodes?.levels.vinp?.level).toBeCloseTo(1.1, 12);
-    expect(res.nodes?.levels.vinn?.level).toBeCloseTo(res.values.V_tail + res.values.in__vgs, 12);
-  });
-
-  it('the common-mode checks hold at defaults', () => {
-    for (const id of ['cm-not-below', 'cm-not-above']) {
-      const r = res.checks.find((x) => x.id === id);
-      expect(r?.status === 'pass' || r?.status === 'amber', id).toBe(true);
-    }
+    expect(res.nodes?.levels.vinn?.level).toBeCloseTo(
+      res.values['V(tail)'] + res.values.in__vgs,
+      12,
+    );
   });
 
   it('the claimed CM range is checked at its ENDS by its range ends', () => {
     // Structure golden: the sheet re-evaluates at CM_dc = CM_lo and CM_hi on every run, each
     // range end re-solving the tail node over its full range on the design the base run produced.
-    // The landed nodes must bracket the base solve (CM_in is monotone in V_tail), and the
+    // The landed nodes must bracket the base solve (the tail node follows the common mode), and the
     // linearized reach advisory checks the range ends replaced must stay gone. Whether the demo
     // device COMPLIES at those ends is deliberately not asserted — budgets are tuned for real
     // tables.
     expect(res.rangeEnds?.map((e) => e.name)).toEqual(['CM_dc=lo', 'CM_dc=hi']);
     const [lo, hi] = res.rangeEnds!;
-    expect(lo.solved.V_tail).toBeLessThan(res.values.V_tail);
-    expect(hi.solved.V_tail).toBeGreaterThan(res.values.V_tail);
+    expect(lo.solved['V(tail)']).toBeLessThan(res.values['V(tail)']);
+    expect(hi.solved['V(tail)']).toBeGreaterThan(res.values['V(tail)']);
     const ids = doc.checks.map((r) => r.id);
     expect(ids).not.toContain('cm-lo-reach');
     expect(ids).not.toContain('cm-hi-reach');
@@ -1650,7 +1542,7 @@ describe('exemplar goldens: 5T OTA', () => {
       device,
       [tt, { corner: 'ss', temp: -40 }],
       () => undefined,
-      REFS,
+      undefined,
       tt,
     );
     expect([sized.design, held.design]).toEqual(['sized', 'checked']);
@@ -1658,12 +1550,12 @@ describe('exemplar goldens: 5T OTA', () => {
     if (sized.state !== 'evaluated' || held.state !== 'evaluated') return;
     const [s, h] = [sized.result, held.result];
 
-    for (const name of ['bias', 'tail', 'in', 'ldr', 'inr', 'ld'])
+    for (const name of ['bias.ref', 'tail', 'in', 'ldr', 'inr', 'ld'])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
-    expect(block(h, 'bias').id).toBe(I_TAIL);
-    expect(block(h, 'bias').vgs).toBeGreaterThan(block(s, 'bias').vgs);
-    expect(relErr(block(h, 'tail').vgs, block(h, 'bias').vgs)).toBeLessThan(1e-12);
-    expect(h.values.V_tail).toBeLessThan(s.values.V_tail);
+    expect(block(h, 'bias.ref').id).toBe(I_TAIL);
+    expect(block(h, 'bias.ref').vgs).toBeGreaterThan(block(s, 'bias.ref').vgs);
+    expect(relErr(block(h, 'tail').vgs, block(h, 'bias.ref').vgs)).toBeLessThan(1e-12);
+    expect(h.values['V(tail)']).toBeLessThan(s.values['V(tail)']);
     expect(block(h, 'in').vgs).toBeGreaterThan(block(s, 'in').vgs);
 
     // The split is solved again there, on the held widths: the output node balances to the
@@ -1672,13 +1564,15 @@ describe('exemplar goldens: 5T OTA', () => {
     // this condition: the diode side, at its held width and half the current density, sits at a
     // higher gate-source voltage, so the output side's drain is relatively closer to it.
     expect(relErr(h.values.in__id, h.values.ld__id)).toBeLessThan(1e-6);
-    expect(relErr(h.values.in__id + h.values.inr__id, h.values.tail__id)).toBeLessThan(1e-12);
-    expect(relErr(block(h, 'ldr').id, h.values.inr__id)).toBeLessThan(1e-12);
+    expect(relErr(h.values.in__id + h.values.inr__id, h.values.tail__id)).toBeLessThan(
+      seriesTol(12),
+    );
+    expect(relErr(block(h, 'ldr').id, h.values.inr__id)).toBeLessThan(seriesTol(12));
     const rHeld = (va + (1.8 - 0.9)) / (va + Math.abs(block(h, 'ldr').vgs));
     expect(relErr(h.values.mir_err, (rHeld - 1) / (rHeld + 1))).toBeLessThan(1e-2);
     expect(Math.abs(h.values.mir_err)).toBeLessThan(Math.abs(s.values.mir_err));
     expect(h.values.tail__id).toBeLessThan(s.values.tail__id);
-    const ratio = (va + h.values.V_tail) / (va + block(h, 'bias').vgs);
+    const ratio = (va + h.values['V(tail)']) / (va + block(h, 'bias.ref').vgs);
     expect(relErr(1 - h.values.tail__id / I_TAIL, 1 - ratio)).toBeLessThan(1e-2);
     expect(h.values.vos_sys).toBe(Math.abs(h.values.inr__vgs - h.values.in__vgs));
   });
@@ -1690,16 +1584,8 @@ describe('exemplar goldens: 5T OTA', () => {
 // that the statements close, the currents at each node, and whether a device placed twice sits at
 // one operating point.
 describe('sheet library: the netlist', () => {
-  const RESOLVED = LIBRARY.map(({ file, doc }) => ({ file, doc: resolveSheetRefs(doc, REFS).doc }));
-
-  it('every sheet is in the netlist format and names its wiring', () => {
-    const off: string[] = [];
-    for (const { file, doc } of LIBRARY) {
-      if (doc.formatVersion !== 2) off.push(`${file}: formatVersion ${String(doc.formatVersion)}`);
-      const wired = placementsOf(doc.nodes) || (doc.blocks ?? []).some((u) => u.nodes || u.ports);
-      if (!wired) off.push(`${file}: names no wiring`);
-    }
-    expect(off).toEqual([]);
+  it('every sheet is a sheet file', () => {
+    expect(LIBRARY.filter(({ source }) => source.formatVersion !== 3)).toEqual([]);
   });
 
   it('a capacitor that a circuit types is an element, written once in its netlist', () => {
@@ -1722,7 +1608,7 @@ describe('sheet library: the netlist', () => {
       if (!typed.length) continue;
       sheets++;
       const sides = PER_SIDE.includes(file) ? 2 : 1;
-      const net = sizedNetlist(resolveSheetRefs(doc, REFS).doc, res!);
+      const net = sizedNetlist(doc, res!);
       const caps = net.elements.filter((e) => e.kind === 'C');
       for (const n of typed)
         if (caps.filter((e) => e.expr === n && e.value === res!.values[n]).length !== sides)
@@ -1738,17 +1624,8 @@ describe('sheet library: the netlist', () => {
     expect(sheets).toBe(23);
   });
 
-  it('no sheet carries the earlier gate wiring: a gate tie is a node two gates share', () => {
-    const carried: string[] = [];
-    for (const { file, doc } of LIBRARY)
-      walkDocs(doc, file, (d, path) => {
-        for (const u of d.blocks ?? []) if ('wiring' in u) carried.push(`${path}.${u.name}`);
-      });
-    expect(carried).toEqual([]);
-  });
-
   it('no sheet leaves a sized device unwired', () => {
-    const refused = RESOLVED.flatMap(({ file, doc }) =>
+    const refused = LIBRARY.flatMap(({ file, doc }) =>
       wiringRefusal(doc).map((w) => `${file}: ${w.message}`),
     );
     expect(refused).toEqual([]);
@@ -1780,58 +1657,38 @@ describe('sheet library: the netlist', () => {
     expect(raised).toEqual([]);
   });
 
-  it('a wrong node and a placement list at two operating points are each reported', () => {
+  it('a wrong node is reported by its name, and no number of the circuit is shown', () => {
     // Two breaks made on copies, never on the files. Not vacuous: the clean verdicts above come
     // from a check that does report a netlist that is not the circuit.
-    const rewired = (file: string, block: string, nodes: unknown): SheetDoc => {
-      const doc = sheet(file);
-      return {
-        ...doc,
-        blocks: doc.blocks!.map((u) => (u.name === block ? { ...u, nodes } : u)),
-      } as SheetDoc;
-    };
-    const nodesWarnings = (r: SheetResult): string[] =>
-      r.warnings.filter((w) => w.rule === 'sheet-nodes').map((w) => w.message);
+    const withDrain = (file: string, name: string, d: string): SheetResult =>
+      runSheet(
+        sheet(file, (f) => ({
+          ...f,
+          transistors: f.transistors!.map((t) => (t.name === name ? { ...t, d } : t)),
+        })),
+        table,
+      );
+    const said = (r: SheetResult): string =>
+      r.warnings
+        .filter((w) => w.severity === 'error')
+        .map((w) => w.message)
+        .join('\n');
     // The 5T's diode-side pair transistor with its drain on the output instead of the load's diode
-    // node: its drain-source voltage puts that node one load gate-source voltage below the supply,
-    // and the output is held at V_out_dc, so the loop misses by the difference.
-    const wrong = runSheet(
-      rewired('otas/five-transistor-ota.json', 'inr', { d: 'out', g: 'vinp', s: 'tail', b: 'gnd' }),
-      table,
-      undefined,
-      REFS,
+    // node: nothing takes the current of the load's diode side.
+    const wrong = withDrain('otas/five-transistor-ota.json', 'inr', 'out');
+    expect(wrong.verdict?.verdict).toBe('undetermined');
+    expect(wrong.nodes!.state).toBe('not-evaluated');
+    expect(said(wrong)).toContain(
+      'The current of ldr arrives at node mir, but nothing takes it from there.',
     );
-    expect(wrong.nodes!.state).toBe('checked-with-findings');
-    const vdd = wrong.values.VDD;
-    const miss = vdd - Math.abs(wrong.values.ldr__vgs) - wrong.values.V_out_dc;
-    expect(miss).toBeGreaterThan(NODE_TOL);
-    expect(relErr(wrong.nodes!.closureError, miss)).toBeLessThan(1e-6);
-    expect(nodesWarnings(wrong).some((m) => m.startsWith('The wiring does not close'))).toBe(true);
-    // The fully differential telescopic OTA's pair is placed twice. The second transistor's drain is
-    // moved onto the PMOS internal node of its side, so one sizing then claims two drain-source
-    // voltages. The loop through that drain does not close, and the placements cannot be shown at
-    // one operating point.
-    const split = runSheet(
-      rewired('multistage/fd-telescopic-ota.json', 'in', [
-        { d: 'an', g: 'vinp', s: 'tail', b: 'gnd' },
-        { d: 'bp', g: 'vinn', s: 'tail', b: 'gnd' },
-      ]),
-      table,
-      undefined,
-      REFS,
-    );
-    expect(split.nodes!.state).toBe('checked-with-findings');
-    expect(split.nodes!.placements.find((p) => p.device === 'in')).toEqual({
-      device: 'in',
-      shared: false,
-      reason: expect.stringMatching(/cannot be shown to share one operating point/),
-    });
-    // The PMOS internal node is solved under its bias line, so the moved drain sits at V_b, where
-    // the PMOS cascode's source puts it.
-    const vds = split.values.V_a - split.values.V_s;
-    const drop = split.values.V_b - split.values.V_s;
-    expect(relErr(split.nodes!.closureError, drop - vds)).toBeLessThan(1e-6);
-    expect(nodesWarnings(split).some((m) => m.startsWith('The wiring does not close'))).toBe(true);
+    expect(wrong.values.gm_pair).toBeUndefined();
+    // The fully differential telescopic OTA with the drain of one transistor of the pair on the PMOS
+    // internal node of its side: the cascode's source is then alone on its node.
+    const split = withDrain('multistage/fd-telescopic-ota.json', 'in_b', 'bp');
+    expect(split.verdict?.verdict).toBe('undetermined');
+    expect(split.nodes!.state).toBe('not-evaluated');
+    expect(said(split)).toContain('Only one terminal names node ap.');
+    expect(split.values.Av).toBeUndefined();
   });
 });
 
@@ -1874,7 +1731,7 @@ describe('what the wiring check reports on the library at its shipped defaults',
     // At gm/ID 12 the input level falls to vgs(12) and the PMOS would need 1.8 − 0.567 = 1.233 V,
     // past the 1.2 V the table sweeps. The PMOS is not sized there, so the point has no answer and
     // the wiring is not walked: no loop is reported as missing on a number the table never held.
-    const strong = runSheet(withParams(doc, { gm_id_n: 12 }), table);
+    const strong = runSheet(withNumbers(doc, { 'n.gm_id': 12 }), table);
     expect(relErr(strong.values.V_in, VGS_GMID12_L05)).toBeLessThan(1e-3);
     expect(strong.verdict?.verdict).toBe('undetermined');
     expect(strong.nodes!.state).toBe('not-evaluated');

@@ -1,0 +1,6 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/stage2-current-source-load",
+  "values": { "Wx": 3e-6, "vgsx": 0.61, "Lx": 5e-7, "vx": 0.9 }
+}

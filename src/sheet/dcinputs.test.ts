@@ -24,8 +24,8 @@ import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { heldShape, olderForm } from './lines.fixtures';
 import { blockPath, holdAsConstraint, holds, rangePoints } from './types';
 import { type SheetGivens, type SheetDoc, type SheetVar } from './types';
-import { loadLibrary, REFS, sheet, table, notACircuit } from './library.fixtures';
-import { resolveSheetRefs } from './resolve';
+import { olderLibrary, wholeOlder } from './file/older.fixtures';
+import { table, notACircuit } from './library.fixtures';
 import { columnOf } from '../read';
 
 /** A leaf that sizes one device with its drain bias taken from the param `vd`. */
@@ -509,7 +509,7 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
 
   it('needs a range to re-solve the node in', () => {
     expect(errors(onNode({ hold: 'X + vgs', min: undefined }))).toContainEqual(
-      expect.stringMatching(/hold param "X" needs finite min < max/),
+      expect.stringMatching(/X has no range to search/),
     );
   });
 
@@ -808,7 +808,7 @@ describe('sheet-dc-inputs — the solve relation is followed upstream', () => {
 
 describe('sheet-dc-inputs — curated reference sheets', () => {
   const classes = (path: string) => {
-    const r = inputs(resolveSheetRefs(sheet(path), REFS).doc);
+    const r = inputs(wholeOlder(path));
     const sorted = (xs: string[]) => [...xs].sort();
     return {
       independent: sorted(r.independent),
@@ -921,13 +921,13 @@ const bothWays = (doc: SheetDoc, p: string): [boolean, boolean] => [
 ];
 
 describe('what a device rests on and what a param moves agree on which params reach a device', () => {
-  const lib = (file: string) => resolveSheetRefs(sheet(file), REFS).doc;
+  const lib = (file: string) => wholeOlder(file);
 
   it('on every curated sheet and example, for every voltage or classed param', () => {
     const corpus = [
-      ...loadLibrary().map(({ file, doc }) => ({
+      ...olderLibrary().map(({ file }) => ({
         name: file,
-        doc: resolveSheetRefs(doc, REFS).doc,
+        doc: wholeOlder(file),
       })),
       ...EXAMPLES.map((doc) => ({ name: doc.title, doc })),
     ];
@@ -1112,10 +1112,10 @@ describe('SheetResult.assumptions', () => {
     // inverter at its trip point, which is not on the sheet, so V_out is stated beside the
     // supply. The input level is the NMOS's own gate-source voltage — an output of its sizing,
     // which the PMOS reads — and not a param, so it is not among the DC inputs at all.
-    const doc = sheet('stages/cmos-inverter-amp.json');
-    const res = runSheet(doc, table, undefined, REFS);
+    const doc = wholeOlder('stages/cmos-inverter-amp.json');
+    const res = runSheet(doc, table);
     expect(res.assumptions).toEqual([]);
-    const r = inputs(resolveSheetRefs(doc, REFS).doc);
+    const r = inputs(doc);
     expect(r.independent).toEqual(['VDD', 'V_out']);
     expect([...r.independent, ...r.assumed, ...r.solved]).not.toContain('V_in');
   });

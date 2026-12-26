@@ -1,0 +1,18 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "applications/track-and-hold-budget",
+  "values": {
+    "vn_kTC_target": 7e-5,
+    "C_s": { "value": 1e-12, "range": { "min": 1e-13, "max": 1e-11 } },
+    "VDD": 1.2,
+    "V_in": 0.1,
+    "vds_test": 0.05,
+    "L": { "value": 1.8e-7, "range": { "min": 1.8e-7, "max": 1e-6 } },
+    "eps_settle": 0.001,
+    "T_track": 5e-9,
+    "qinj_target": 0.005,
+    "sw.W": { "value": 5e-6, "range": { "min": 1e-6, "max": 5e-5 }, "note": "switch width; wider lowers Ron but injects more charge" }
+  },
+  "metadata": { "sweeps": { "V_in": { "min": 0, "max": 1.2 } } }
+}

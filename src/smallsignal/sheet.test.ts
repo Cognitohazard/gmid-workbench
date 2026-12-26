@@ -8,18 +8,9 @@ import { cornerCheckDoc } from '../sheet/coverage';
 import { evaluateLines } from '../sheet/eval';
 import { readSheet, type FileElement, type FileSheet } from '../sheet/file';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
-import {
-  BODY_FACTOR,
-  REFS,
-  gdsOf,
-  loadLibrary,
-  relErr,
-  sheet,
-  table,
-} from '../sheet/library.fixtures';
-import { linesOf, type LinedSheet } from '../sheet/lines';
-import { resolvedSheet } from '../sheet/resolve';
-import { solvedValuesIn, withParams, type SheetDoc } from '../sheet/types';
+import { BODY_FACTOR, gdsOf, loadLibrary, relErr, sheet, table } from '../sheet/library.fixtures';
+import type { LinedSheet } from '../sheet/lines';
+import { solvedValuesIn, withParams } from '../sheet/types';
 import type { DeviceTable } from '../types';
 import {
   ALL_SHARES,
@@ -41,8 +32,6 @@ import { solveAt } from './solve';
 const charged = withShares(TO_GATE);
 const allCharged = withShares(ALL_SHARES);
 
-const linesIn = (doc: SheetDoc): LinedSheet => linesOf(resolvedSheet(doc, REFS).doc);
-
 /** The calculation of a sheet at the values that its searches find. */
 function passOf(doc: LinedSheet, on: DeviceTable = table): Pass {
   const imposed = solvedValuesIn(evaluateLines(doc, on));
@@ -55,7 +44,7 @@ const passes = new Map<DeviceTable, Map<string, Pass>>();
 function libraryPass(file: string, on: DeviceTable = table): Pass {
   const byFile = passes.get(on) ?? new Map<string, Pass>();
   passes.set(on, byFile);
-  const pass = byFile.get(file) ?? passOf(linesIn(sheet(file)), on);
+  const pass = byFile.get(file) ?? passOf(sheet(file), on);
   byFile.set(file, pass);
   return pass;
 }
@@ -113,7 +102,11 @@ describe('the amplifiers of the library', () => {
   });
 
   it('move the two outputs of matched halves equally when both inputs move', () => {
-    const circuit = libraryCircuit('multistage/fd-telescopic-ota.json', allCharged);
+    // With every width fixed, the table is read the same way for both halves. At the design point, one half
+    // is sized from its gm/ID and the other is read at that width, and their gm differ by about 0.02 %.
+    const amplifier = sheet('multistage/fd-telescopic-ota.json');
+    const { doc } = cornerCheckDoc(amplifier, evaluateLines(amplifier, allCharged));
+    const circuit = given(circuitIn(doc, allCharged));
     for (const f of [0, 1e8]) {
       const both = voltagesAt(circuit, f, moving({ vinp: 1, vinn: 1 }));
       expect(apart(both.get('outp')!, both.get('outn')!)).toBeLessThan(1e-9);
@@ -198,14 +191,15 @@ describe('the circuit of a sheet', () => {
     expect(relErr(ripple, 1 / (1 + 5e4 * gdsOf(2e-5, 1e-6, 0.8)))).toBeLessThan(1e-3);
   });
 
-  it('names each placement of a transistor that has two, on its own nodes', () => {
+  it('gives each transistor of a matched pair its own nodes', () => {
     const circuit = libraryCircuit('multistage/fd-telescopic-ota.json');
-    const gm = circuit.terms.filter((t) => t.quantity === 'gm' && t.part.startsWith('in['));
+    const gm = circuit.terms.filter((t) => t.quantity === 'gm' && /^in(_b)?$/.test(t.part));
     expect(gm.map(({ part, outOf, plus }) => [part, outOf, plus])).toEqual([
-      ['in[0]', 'an', 'vinp'],
-      ['in[1]', 'ap', 'vinn'],
+      ['in', 'an', 'vinp'],
+      ['in_b', 'ap', 'vinn'],
     ]);
-    expect(gm[0].g).toBe(gm[1].g);
+    // The second one is read at the width of the first, which was sized from its gm/ID.
+    expect(relErr(gm[1].g, gm[0].g)).toBeLessThan(1e-3);
   });
 
   it('reads a transistor of a block inside a block', () => {

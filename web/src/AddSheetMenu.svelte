@@ -1,9 +1,10 @@
 <script lang="ts">
   // The menu under `+ sheet`: a new sheet from a netlist, an empty one, the sheets that the designer
   // imported, and the examples. `all …` puts the whole library in the place of the few examples.
-  import type { SheetDoc } from '@gmid/mostab-core';
+  import { disabledWhy } from './disabled';
   import Menu from './Menu.svelte';
-  import { FIRST_EXAMPLES, SHEET_MENU, type SheetLibraryGroup } from './library';
+  import { FIRST_EXAMPLES, SHEET_MENU, type SheetGroup } from './library';
+  import type { LoadedSheet } from './opensheet';
   import { myLibrary } from './sheetlib.svelte';
 
   let {
@@ -11,11 +12,14 @@
     onNetlist,
     onEmpty,
     onSheet,
+    onStored,
   }: {
     title: string;
     onNetlist: () => void;
     onEmpty: () => void;
-    onSheet: (doc: SheetDoc) => void;
+    onSheet: (sheet: LoadedSheet) => void;
+    /** Opens the list of the stored data, which says why a sheet can't be read. */
+    onStored: () => void;
   } = $props();
 
   let menu = $state<Menu>();
@@ -23,7 +27,7 @@
 
   const count = SHEET_MENU.reduce((n, g) => n + g.sheets.length, 0);
   const mine = $derived(myLibrary());
-  const groups = $derived<readonly SheetLibraryGroup[]>([
+  const groups = $derived<readonly SheetGroup[]>([
     ...(mine ? [mine] : []),
     ...(isWhole ? SHEET_MENU : [FIRST_EXAMPLES]),
   ]);
@@ -59,9 +63,21 @@
     {#each groups as { label, sheets } (label)}
       <div class="group" role="group" aria-label={label} data-group={label}>
         <div class="heading" aria-hidden="true">{label}</div>
-        {#each sheets as sheet, i (i)}{@render entry(sheet.title, () =>
-            take(() => onSheet(sheet)),
-          )}{/each}
+        {#each sheets as { title, open }, i (i)}
+          {#if open}
+            {@render entry(title, () => take(() => onSheet(open())))}
+          {:else}
+            <button
+              type="button"
+              class="entry"
+              role="menuitem"
+              tabindex="-1"
+              use:disabledWhy={"This sheet can't be read."}
+              data-unread>{title}</button
+            >
+            {@render entry('Stored data', () => take(onStored), 'stored')}
+          {/if}
+        {/each}
         {#if !isWhole && label === FIRST_EXAMPLES.label}
           <button
             type="button"

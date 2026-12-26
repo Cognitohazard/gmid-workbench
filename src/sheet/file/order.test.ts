@@ -1,11 +1,13 @@
 // Neither the order of the entries of a sheet file nor the names in it change a result.
 
 import { describe, expect, it } from 'vitest';
-import { apart, converted, sizesOf } from './circuits.fixtures';
+import { apart, sizesOf } from './circuits.fixtures';
 import { rename } from './change';
 import type { FileSheet } from './form';
+import { filled, type Pair } from './pair';
 import { file, ofLibrary } from './sized.fixtures';
-import { libraryEntries } from '../library.fixtures';
+import { split } from './split';
+import { LIBRARY, wholeFile } from '../library.fixtures';
 import type { SheetResult } from '../types';
 
 /** The same sheet with the entries of each list in the opposite order. */
@@ -33,19 +35,19 @@ function renamed(f: FileSheet): { readonly file: FileSheet; readonly was: Map<st
   ].filter((w): w is string => typeof w === 'string' && w !== 'gnd');
   const parts = [...transistors, ...elements, ...blocks].map((x) => x.name);
   const was = new Map<string, string>();
-  let file = f;
+  let pair: Pair = split(f);
   for (const [kind, names] of [
     ['node', nodes],
     ['part', parts],
   ] as const)
     [...new Set(names)].sort().forEach((name, i) => {
       const to = `${kind[0]}${String(999 - i)}x`;
-      const now = rename(file, kind, name, to);
+      const now = rename(pair, kind, name, to);
       if ('refused' in now) throw new Error(now.refused);
-      file = now.file;
+      pair = now.pair;
       was.set(to, name);
     });
-  return { file, was };
+  return { file: filled(pair), was };
 }
 
 describe('a library sheet with its entries in another order, and with other names', () => {
@@ -70,13 +72,21 @@ describe('a library sheet with its entries in another order, and with other name
     ['other names', renamed],
     ['both', (f) => renamed(reversed(f))],
   ];
-  const cases = libraryEntries().flatMap(({ path, doc }) =>
-    ways.map(([way, change]) => [way, path, doc, change] as const),
+  const results = new Map<string, readonly SheetResult[]>();
+  /** The results of a library sheet whose numbers stand in the fields. A name that says no more than its
+   *  field is gone then, as in a sheet that a designer renames. */
+  const inFields = (path: string): readonly SheetResult[] => {
+    const found = results.get(path) ?? file(filled(split(wholeFile(path))));
+    results.set(path, found);
+    return found;
+  };
+  const cases = [...LIBRARY.keys()].flatMap((path) =>
+    ways.map(([way, change]) => [way, path, change] as const),
   );
-  it.each(cases)('%s: %s', (_, path, doc, change) => {
-    const { file: other, was } = change(converted(path, doc));
+  it.each(cases)('%s: %s', (_, path, change) => {
+    const { file: other, was } = change(wholeFile(path));
     const now = file(other);
-    ofLibrary(path, doc).forEach((res, i) => {
+    (was.size ? inFields : ofLibrary)(path).forEach((res, i) => {
       const [[numbers, verdicts], [is, verdictsNow]] = [saidBy(res), saidBy(now[i], was)];
       expect(verdictsNow).toEqual(verdicts);
       expect([...is.keys()].sort()).toEqual([...numbers.keys()].sort());

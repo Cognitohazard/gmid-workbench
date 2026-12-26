@@ -1,11 +1,11 @@
 import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
-import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
-import { runSheet, withParams, type SheetDoc } from '../sheet';
-import { readSheet, type FileCheck } from '../sheet/file';
+import { lineText, standardProblems, type Line } from '../sheet/describe';
+import { runSheet, withParams } from '../sheet';
+import { readSheet, type FileCheck, type FileSheet } from '../sheet/file';
 import { linesOfFile, oneTransistor, sought } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
-import { REFS, sheet, table } from '../sheet/library.fixtures';
+import { sheet, table, withNumbers, wholeFile, namedIn } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
   aggregateConditionRuns,
@@ -511,7 +511,7 @@ group('the margins', () => {
 
 group('why a point has no verdict that passes', () => {
   /** The reason of each point of a run, by its range end. */
-  const reasons = (run: ConditionRun, doc: SheetDoc, base?: ConditionRun): string[][] =>
+  const reasons = (run: ConditionRun, doc: LinedSheet, base?: ConditionRun): string[][] =>
     run.points.map((_, index) =>
       lines(pointReason({ run, index, device: libraryDevice, doc, base: base?.result })),
     );
@@ -519,7 +519,7 @@ group('why a point has no verdict that passes', () => {
 
   it('gives the text of each item that the verdict rests on, and nothing where it complies', () => {
     const doc = sheet(file);
-    const [base] = runConditions(doc, libraryDevice, [tt], noDevices, REFS, tt);
+    const [base] = runConditions(doc, libraryDevice, [tt], noDevices, undefined, tt);
     base.points.forEach((p, k) => {
       const said = reasons(base, doc)[k];
       const failed = p.verdict?.failed ?? [];
@@ -531,7 +531,7 @@ group('why a point has no verdict that passes', () => {
   it('gives each point of a condition that was not run what stopped it', () => {
     const doc = sheet(file);
     const sf = key('sf', 27);
-    const runs = runConditions(doc, libraryDevice, [tt, sf], noDevices, REFS, tt);
+    const runs = runConditions(doc, libraryDevice, [tt, sf], noDevices, undefined, tt);
     const all = reasons(runs[1], doc, runs[0]);
     expect(all.length).toBeGreaterThan(1);
     for (const said of all)
@@ -545,45 +545,46 @@ group('why a point has no verdict that passes', () => {
     );
   });
 
-  it('says what validation found on a sheet that the engine did not run', () => {
-    const refused = (edit: (d: SheetDoc) => void): { run: ConditionRun; doc: SheetDoc } => {
-      const doc = structuredClone(sheet(file));
-      edit(doc);
-      const [run] = runConditions(doc, libraryDevice, [tt], noDevices, REFS, tt);
-      expect(run.state).toBe('not-evaluated');
-      return { run, doc };
+  it('says what is wrong with a sheet, at the design point and at another condition', () => {
+    const said = (change: (f: FileSheet) => FileSheet, index: number): string[] => {
+      const { lines: doc } = readSheet(change(wholeFile(file.replace('.json', ''))));
+      const keys = [tt, key('ff', -40)];
+      const runs = runConditions(doc!, libraryDevice, keys, noDevices, undefined, tt);
+      return reasons(runs[index], doc!, runs[0])[0];
     };
-    const said = (edit: (d: SheetDoc) => void): string[] => {
-      const { run, doc } = refused(edit);
-      return reasons(run, doc)[0];
-    };
-    const typed = (d: SheetDoc) => d.params.find((q) => q.class === 'independent')!;
-    const name = typed(sheet(file)).name;
-    expect(said((d) => d.checks.push({ ...d.checks[0] }))).toEqual(
-      expect.arrayContaining([
-        `Two checks have the scripting name ${sheet(file).checks[0].id}.`,
-        'Give each check its own scripting name.',
-      ]),
+    const twice = said((f) => ({ ...f, checks: [...f.checks!, f.checks![0]] }), 1);
+    expect(twice).toEqual([
+      `Two checks have the scripting name ${sheet(file).checks[0].id}.`,
+      'Give each check its own scripting name.',
+    ]);
+    const extra = said(
+      (f) => ({
+        ...f,
+        blocks: f.blocks!.map((b) => ({ ...b, params: { ...b.params, nope: '1' } })),
+      }),
+      0,
     );
-    const unmarked = said((d) => delete typed(d).class);
-    expect(unmarked).toEqual(
-      expect.arrayContaining([
-        `The sheet does not mark ${name} as independent or assumed.`,
-        `Mark ${name} independent where you choose it, or assumed where the circuit sets it.`,
-      ]),
+    expect(extra).toEqual([
+      'The engine cannot read block bias.',
+      'Block bias sets nope, but its sheet has no input of that name.',
+      'Correct the name nope, or remove it from block bias.',
+    ]);
+    // What the reader of the file found has no data, so the reason is in the words of the reader.
+    const unowned = said(
+      (f) => ({
+        ...f,
+        params: f.params!.map((p) =>
+          p.name === 'VDD' ? ({ name: p.name, value: 1.8 } as never) : p,
+        ),
+      }),
+      0,
     );
-    expect(unmarked.join(' ')).not.toContain(`No statement sets ${name}`);
-    // A finding with no data on what is wrong gives the reason in the words of the validation.
-    const { run } = refused((d) => Object.assign(typed(d), { class: 'guessed' }));
-    const unknown = pointReason({ run, index: 0 }).lines.map(lineText).join(' ');
-    expect(unknown).toContain('unknown class "guessed"');
-    expect(unknown).not.toContain('is not well formed');
+    expect(unowned[0]).toBe('value VDD needs the key owner.');
   });
 
   it('says that the design point has no design where a condition waits on it', () => {
-    const doc = sheet(file);
-    doc.params.find((q) => q.name === 'gm_id_in')!.value = 60;
-    const runs = runConditions(doc, libraryDevice, [tt, key('ff', -40)], noDevices, REFS, tt);
+    const doc = withNumbers(sheet(file), { 'in.gm_id': 60 });
+    const runs = runConditions(doc, libraryDevice, [tt, key('ff', -40)], noDevices, undefined, tt);
     for (const said of reasons(runs[1], doc, runs[0]))
       expect(said).toEqual(['The design point is undetermined.']);
     // At the condition where the design is sized, a range end waits on the design point.
@@ -706,7 +707,7 @@ group('why a condition was not run', () => {
     // child's input; the condition has no such item, so it goes on the block's own.
     const doc = sheet('otas/five-transistor-ota.json');
     doc.blocks![0].params = { ...doc.blocks![0].params, nope: '1' };
-    const run = runCondition(doc, libraryDevice, tt, noDevices, REFS);
+    const run = runCondition(doc, libraryDevice, tt, noDevices);
     expect(run.state === 'not-evaluated' && run.issues.map((i) => 'on' in i && i.on)).toEqual([
       [{ kind: 'sheet', path: ['bias'], name: '' }],
     ]);
@@ -739,29 +740,19 @@ group('the aggregate from real runs', () => {
       retag(scaleQuantities(table, { id: 0.3 }), 'ff', -40),
     ]);
     const doc = sheet('otas/folded-cascode-ota.json');
-    const [, held] = runConditions(doc, skewed, [tt, key('ff', -40)], noDevices, REFS, tt);
+    const [, held] = runConditions(doc, skewed, [tt, key('ff', -40)], noDevices, undefined, tt);
     expect(held.points[0].verdict?.verdict).toBe('undetermined');
     expect(lines(pointText({ run: held, index: 1, device: skewed, doc }))).toEqual([
       'At ff\u00a0·\u00a0−40\u00a0°C, range end CM_dc=lo sets CM_dc to 1\u00a0V.',
-      'The sized design is undetermined there, because transistor cbn is outside its table and transistor cbp is outside its table.',
+      'The sized design is undetermined there, because transistor cbn.ref is outside its table and transistor cbp.ref is outside its table.',
     ]);
   });
 
   group('a design point with no design', () => {
     const ff = key('ff', -40);
-    const withValue = (
-      file: string,
-      name: string,
-      value: (min?: number, max?: number) => number,
-    ) => {
-      const doc = sheet(file);
-      const p = doc.params.find((q) => q.name === name)!;
-      p.value = value(p.min, p.max);
-      return doc;
-    };
     /** The checked condition's issue, its text, and each range end of the design point. */
-    const checkedOver = (doc: SheetDoc) => {
-      const [base, held] = runConditions(doc, libraryDevice, [tt, ff], noDevices, REFS, tt);
+    const checkedOver = (doc: LinedSheet) => {
+      const [base, held] = runConditions(doc, libraryDevice, [tt, ff], noDevices, undefined, tt);
       expect(held.state).toBe('not-evaluated');
       const issues = held.state === 'not-evaluated' ? held.issues : [];
       expect(issues).toHaveLength(1);
@@ -776,9 +767,9 @@ group('the aggregate from real runs', () => {
       'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point is undetermined.';
 
     it('is said to have none where only the circuit without drain effects is proved', () => {
-      const low = withValue('otas/telescopic-cascode-ota.json', 'CM_dc', () => 0.3);
-      const said = (doc: SheetDoc): string[] => {
-        const runs = runConditions(doc, libraryDevice, [tt, ff], noDevices, REFS, tt);
+      const low = withParams(sheet('otas/degenerated-differential-pair.json'), { CM_dc: 0.3 });
+      const said = (doc: LinedSheet): string[] => {
+        const runs = runConditions(doc, libraryDevice, [tt, ff], noDevices, undefined, tt);
         return runs.flatMap((run) =>
           run.points.flatMap((_, index) => {
             if (index === 0 && run.key === tt) return [];
@@ -797,64 +788,49 @@ group('the aggregate from real runs', () => {
       expect(proved).toHaveLength(open.length);
     });
 
-    it('points each range end and the checked condition at the search that did not close', () => {
-      // An input pair biased so weakly that the tail search reads it beyond its table everywhere.
+    it('points each range end and the checked condition at the device outside its table', () => {
+      // An input pair biased so weakly that its table never holds that gm/ID.
       const { issue, text, ends } = checkedOver(
-        withValue('otas/five-transistor-ota.json', 'gm_id_in', () => 60),
+        withNumbers(sheet('otas/five-transistor-ota.json'), { 'in.gm_id': 60 }),
       );
-      const search = { kind: 'search', path: [], name: 'V_tail' };
-      expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [search] });
+      const device = { kind: 'device', path: ['in'], name: 'givens' };
+      expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
       expect(text[0]).toBe(clause);
       expect(ends).toHaveLength(2);
       for (const e of ends) {
         expect(e).toMatchObject({ set: {}, checks: [] });
         expect(e.items).toEqual([
-          expect.objectContaining({ status: 'withheld', on: [expect.objectContaining(search)] }),
+          expect.objectContaining({ status: 'withheld', on: [expect.objectContaining(device)] }),
         ]);
       }
     });
 
-    it('says what stopped the failed search at each value of the unknown it tried', () => {
-      const doc = withValue('otas/five-transistor-ota.json', 'gm_id_in', () => 60);
-      const search = runSheet(doc, table, undefined, REFS).items!.find(
-        (i) => i.kind === 'search' && i.name === 'V_tail',
-      )!;
-      expect(search.status).toBe('failed');
-      const said = search.status === 'failed' ? textOf(search.cause, search).lines : [];
-      expect(said.slice(1, 8)).toEqual([
-        'The constraint of V_tail gives no number at any value that the engine tried.',
-        'At V_tail = 0\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
-        'The table holds values of gm/ID from 2.6\u00a0S/A to 29.7\u00a0S/A.',
-        'At V_tail = 0.45\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
-        'The table holds values of gm/ID from 3\u00a0S/A to 29.7\u00a0S/A.',
-        'At V_tail = 0.9\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
-        'The table holds values of gm/ID from 3.4\u00a0S/A to 29.7\u00a0S/A.',
-      ]);
-    });
-
-    it('names the search with no crossing as what the checked condition waits on', () => {
+    it('names the search with no solution as what the checked condition waits on', () => {
       const { issue, text } = checkedOver(
-        withValue('mirrors-bias/widlar-current-source.json', 'R_s', (_, max) => max!),
+        withNumbers(sheet('mirrors-bias/widlar-current-source.json'), { 'V(out)': 0.01 }),
       );
       expect(issue).toMatchObject({
         kind: 'no-design',
         reason: 'no-design-at-base',
-        on: [{ kind: 'search', path: [], name: 'I_out' }],
+        on: [{ kind: 'search', path: [], name: 'V(src)' }],
       });
-      expect(text[0]).toBe(clause);
+      // This one is proved: no voltage of the source node meets KCL there.
+      expect(text[0]).toBe(
+        'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point has no design.',
+      );
     });
 
-    it('points each range end and the checked condition at a device outside its table', () => {
-      const doc = withParams(sheet('mirrors-bias/matched-mirror-bank.json'), {
-        V_out: 1.6,
+    it('names no verdict where a requirement fails and a device is outside its table', () => {
+      const doc = withNumbers(sheet('mirrors-bias/matched-mirror-bank.json'), {
+        'V(out)': 1.6,
         match_target: 0.02,
       });
-      doc.operatingRange = [{ name: 'lo', set: { V_out: '0.9' } }];
-      const { issue, text, ends } = checkedOver(doc);
-      const device = { kind: 'device', path: [], name: 'givens' };
+      const { issue, text, ends } = checkedOver({
+        ...doc,
+        operatingRange: [{ name: 'lo', set: { [namedIn(doc, 'V(out)')]: '0.9' } }],
+      });
+      const device = { kind: 'device', path: ['out'], name: 'givens' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
-      // A requirement that fails decides this design point (non-compliant) although its device is
-      // outside its table: the clause names no verdict.
       expect(text[0]).toBe(
         'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point has values the engine could not calculate.',
       );
@@ -868,11 +844,13 @@ group('the aggregate from real runs', () => {
   it('says no margin was read, not that none is calculated, where no run point has one', () => {
     // An equation with no value: the design point is calculated and undetermined, and still has a
     // design, so every point is run and none reads a margin.
-    const doc = sheet('otas/five-transistor-ota.json');
-    doc.equations.push({ name: 'y', expr: '1/0' });
+    const doc = sheet('otas/five-transistor-ota.json', (f) => ({
+      ...f,
+      equations: [...f.equations!, { name: 'y', expr: '1/0' }],
+    }));
     const keys = [tt, key('ss', 125), key('ff', -40)];
     const agg = aggregateConditionRuns(
-      runConditions(doc, libraryDevice, keys, noDevices, REFS, tt),
+      runConditions(doc, libraryDevice, keys, noDevices, undefined, tt),
     );
     expect(agg.marginPoints).toEqual({ read: 0, unreadable: 9, notCalculated: 0, total: 9 });
     expect(lines(tightestText(agg, libraryDevice))).toEqual([

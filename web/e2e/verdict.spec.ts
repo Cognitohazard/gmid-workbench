@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { N, table } from './circuit';
-import { DRAIN_BY_EQUATION, loadDemo, loadSheetFile, open, pickSheet, addSheet } from './helpers';
+import { N, requirement, stage, table } from './circuit';
+import { loadDemo, open, addSheet } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
@@ -81,124 +81,68 @@ test('verdict reason: a name that names a row on the panel brings that row into 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await addSheet(page);
+  await addSheet(page, 'Single NMOS gm/ID sizing');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Single NMOS gm/ID sizing');
   // At its defaults the sheet is non-compliant: headroom fails, and the reason names it.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  const link = sp.locator('[data-verdict-reason] [data-ref="requirement::headroom"]').first();
-  await expect(link).toBeVisible();
-  await link.click();
-  await expect(sp.locator('[data-item="requirement::headroom"]')).toHaveClass(/sflash/);
+  await sp.locator('[data-verdict-reason] [data-ref="requirement::headroom"]').first().click();
+  await expect(requirement(sp, 'headroom')).toHaveClass(/sflash/);
 });
 
-// One place for each fact: an item that failed inside a block is told in full in that block's
-// card. Under the sheet's badge only the verdict line names it, and the name links to the card.
-test('verdict reason: a failed item of a block is told in its card, and the badge links to it', async ({
+/** A table that has low drain voltages too. */
+const FROM_ZERO = 'demo.mostab.csv';
+
+test('verdict reason: a transistor past the end of its table is named, and its name opens its row', async ({
   page,
 }) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await loadSheetFile(page, DRAIN_BY_EQUATION);
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, DRAIN_BY_EQUATION.title);
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  // The verdict line names the item once.
-  await expect(sp.locator('[data-verdict-reason] .slead .sl')).toHaveCount(1);
-  const card = sp.locator('.suse[data-block="in"]');
-  // The card holds the item's own lines, with what was asked and what the table holds.
-  await expect(card.locator('[data-block-reason]')).toContainText('1.5\u00a0V');
-  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5\u00a0V');
-  await sp.locator('[data-verdict-reason] [data-ref="block:in"]').first().click();
-  await expect(card).toHaveClass(/sflash/);
+  const { panel, row } = await open(page, stage('Drain at twice a typed voltage', 3), [table(N)]);
+  await expect(panel.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  const reason = panel.locator('[data-verdict-reason]');
+  await expect(reason).toContainText('M1');
+  await reason.locator('[data-ref="block:M1"]').first().click();
+  await expect(row('transistors.0')).toHaveClass(/sflash/);
 });
 
 // A requirement that fails inside a block decides a non-compliant verdict, and the verdict line
-// does not name it: the badge's reason is the first line of its own text, linked to the card.
+// does not name it: the badge's reason is the first line of its own text, linked to the row.
 test('verdict reason: a requirement that fails inside a block is named under the badge', async ({
   page,
 }) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Gain-boosted cascode OTA');
-  const vdd = sp.locator('.svar[data-param="VDD"] .num');
-  await vdd.fill('1.0');
-  await vdd.blur();
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant', {
-    timeout: 30_000,
-  });
-  const reason = sp.locator('[data-verdict-reason]');
-  await expect(reason).toContainText('cbn');
-  const link = reason.locator('[data-ref="block:cbn"]').first();
-  await link.click();
-  await expect(sp.locator('.suse[data-block="cbn"]')).toHaveClass(/sflash/);
+  const { panel, row } = await open(
+    page,
+    {
+      ...{ formatVersion: 3, title: 'A block in triode' },
+      ports: ['in'],
+      imposed: { in: 'find', out: 0.2 },
+      blocks: [{ name: 'X1', ref: 'stage', ports: { in: 'in', out: 'out' } }],
+      sheets: [{ name: 'stage', sheet: stage('Stage', 0.2) }],
+    },
+    [table(FROM_ZERO)],
+  );
+  await expect(panel.locator('[data-feasibility]')).toHaveAttribute(
+    'data-verdict',
+    'non-compliant',
+  );
+  const reason = panel.locator('[data-verdict-reason]');
+  await expect(reason).toContainText('X1');
+  await reason.getByRole('button', { name: 'X1' }).first().click();
+  await expect(row('blocks.0')).toHaveClass(/sflash/);
 });
 
-test('a device whose sheet states no region: the verdict says that saturation is the default', async ({
+test('a transistor whose sheet states no region: the verdict says that saturation is the default', async ({
   page,
 }) => {
-  const params = [
-    { name: 'L', value: 5e-7, unit: 'm' },
-    { name: 'I_bias', value: 1e-5, unit: 'A' },
-    { name: 'V_out', value: 0.1, unit: 'V', class: 'independent' },
-  ];
-  const givens = { L: 'L', id: 'I_bias', gm_id: '10', vds: 'V_out' };
-  const nodes = { d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
-  const circuit = {
-    polarity: 'n',
-    formatVersion: 2,
-    params,
-    levels: { out: 'V_out' },
-    ports: ['in'],
-    equations: [],
-    checks: [],
-  };
-  const own = { ...circuit, title: 'Own device in triode', givens, nodes };
-  const inBlock = {
-    ...circuit,
-    title: 'Block device in triode',
-    blocks: [
-      {
-        name: 'in1',
-        params: { L: 'L', I_bias: 'I_bias', V_out: 'V_out' },
-        nodes,
-        doc: { title: 'device', polarity: 'n', params, givens, equations: [], checks: [] },
-      },
-    ],
-  };
-  await page.goto('/');
-  await loadDemo(page);
-  await page.locator('.load input[type=file]').setInputFiles(
-    [own, inBlock].map((d) => ({
-      name: `${d.title}.json`,
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(d)),
-    })),
+  const { panel } = await open(page, stage('A transistor in triode', 0.2), [table(FROM_ZERO)]);
+  await expect(panel.locator('[data-feasibility]')).toHaveAttribute(
+    'data-verdict',
+    'non-compliant',
   );
-  await addSheet(page);
-  const sheet = page.locator('.sheet').first();
-  for (const [title, part] of [
-    [inBlock.title, 'transistor in1'],
-    [own.title, 'the device of this sheet'],
-  ]) {
-    await pickSheet(page, title);
-    await expect(sheet.locator('[data-feasibility]')).toHaveAttribute(
-      'data-verdict',
-      'non-compliant',
-    );
-    const why = sheet.locator('[data-why]');
-    await why.locator('summary').click();
-    await expect(why).toContainText(
-      `The sheet states no region for ${part}, so the tool requires saturation.`,
-    );
-    await expect(why).toContainText(`Set region of ${part} to triode or none`);
-  }
-  // The check of the sheet's own device has a row, and its note says the same.
-  await sheet.locator('[data-note-toggle="region"]').click();
-  await expect(sheet.locator('[data-note="region"]')).toContainText('The sheet states no region');
+  const why = panel.locator('[data-why]');
+  await why.locator('summary').click();
+  await expect(why).toContainText(
+    'The sheet states no region for transistor M1, so the tool requires saturation.',
+  );
+  await expect(why).toContainText('Set region of transistor M1 to triode or none');
 });
 
 // The check of an ideal current source has no row, so the line under the badge says what it is about.

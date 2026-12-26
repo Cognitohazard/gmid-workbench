@@ -1,4 +1,5 @@
-// The fields of a sheet file in the Design tab. Each one has its text, its unit and its place in the file.
+// The fields of a sheet in the Design tab. Each one has its text, its unit and its place in the sheet. The
+// number that stands in it is in the design.
 //
 // A text whose name ends in `Html` is safe for {@html}, and every other one is plain.
 
@@ -11,9 +12,10 @@ import {
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
 
-const { at, entryOf, fieldAt, ownName, pathOf, unitsIn } = sheetFile;
+const { at, entryOf, fieldAt, ownName, pathOf, statedAt, unitsIn } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
 type Place = sheetFile.StatementPlace;
 type Change = sheetFile.Change;
@@ -21,6 +23,9 @@ type Units = ReturnType<typeof unitsIn>;
 
 /** A path of the file as one text. The element of a field or a row has it, so a link can go there. */
 export const idOf = (path: Path): string => path.join('.');
+
+/** The id of the row that a node has in `Nodes`. */
+export const nodeRowId = (node: string): string => `node.${node}`;
 
 /** `typed` holds what the designer typed, `empty` is left to set, and `find` leaves the value to the
  *  tool. */
@@ -45,7 +50,7 @@ export interface FieldView {
   readonly isLeft: boolean;
   /** The name that an expression reads the value by, where the tool finds it. */
   readonly found?: string;
-  /** The name of the value of the sheet that it is then, such as "L_in" for the L of M1. */
+  /** The name that the calculation has for it then, such as "L_in" for the L of M1. */
   readonly param?: string;
   /** Between which values the tool looks for one that it finds. */
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
@@ -85,24 +90,42 @@ export function valueOf(file: FileSheet, path: Path): Path | undefined {
 export const idAt = (file: FileSheet, place: Place): string =>
   place.sheet ? '' : idOf(pathOf(file, place) ?? []);
 
-/** The fields of a sheet file on the screen, and which of them shows a place of the file. */
+/** Whether a path leads to an end of a range, which stands beside the number of a field. */
+const isEnd = (path: Path): boolean =>
+  path.length > 3 && ['range', 'operatingRange'].includes(String(path[path.length - 2]));
+
+/** The fields of a sheet on the screen, and which of them shows a place of the sheet. */
 export class Fields {
   private readonly shown = new Map<string, FieldView>();
   private readonly missing: ReadonlySet<string>;
+  /** The sheet with each number in its field. */
+  private readonly file: FileSheet;
 
-  /** `unitOf` gives the unit of a result, or undefined where it is not known. */
+  /** `unitOf` gives the unit of a result, or undefined where it is not known. `withoutPrefix` holds the ids
+   *  of the numbers that only lack their prefix. Each keeps its digits as typed, "0.5" and not "500 mm". */
   constructor(
-    private readonly file: FileSheet,
+    private readonly pair: Pair,
     missing: readonly Place[] = [],
     private readonly unitOf: (name: string) => string | undefined = () => undefined,
+    private readonly withoutPrefix: ReadonlySet<string> = new Set(),
   ) {
-    this.missing = new Set(missing.map((place) => idAt(file, place)));
+    this.file = sheetFile.filled(pair);
+    this.missing = new Set(missing.map((place) => idAt(this.file, place)));
+  }
+
+  /** What stands at a path. The range of a value that has a name in the sheet stands beside the value, and
+   *  any other one beside its number in the design. */
+  private saidAt(path: Path): unknown {
+    if (!isEnd(path) || path[0] === 'params') return at(this.file, path);
+    const [key, end] = path.slice(-2) as ['range' | 'operatingRange', 'min' | 'max'];
+    return statedAt(this.pair, path.slice(0, -2))[key]?.[end];
   }
 
   /** The units of the number at `path`, or of the value `entry` that it reads. The limit of a result, or
    *  what the result must be, has the unit of the result where it states none. */
   unitsAt(path: Path, entry?: unknown): Units {
     const { file } = this;
+    if (isEnd(path) && path[0] !== 'params') return this.unitsAt(path.slice(0, -2));
     const units = entry
       ? unitsIn(entry)
       : (fieldAt(file, path) ?? sheetFile.unitsOfNumber(file, path) ?? {});
@@ -118,7 +141,7 @@ export class Fields {
    *  `missing`, which the count names. */
   add(path: Path, labelHtml: string, missing: Path = path): FieldView {
     const { file } = this;
-    const said = at(file, path);
+    const said = this.saidAt(path);
     const field = fieldAt(file, path);
     const definition = field && entryOf(file, 'value', said);
     const isOwn = definition !== undefined && ownName(file, path, field!) !== undefined;
@@ -129,7 +152,9 @@ export class Fields {
     const units = this.unitsAt(path, isNumber ? at(file, definition!) : undefined);
     const text =
       typeof held === 'number'
-        ? numberText(held, units, fieldText)
+        ? this.withoutPrefix.has(idOf(isNumber ? value : path))
+          ? String(held)
+          : numberText(held, units, fieldText)
         : typeof held === 'string'
           ? held
           : '';
@@ -138,10 +163,10 @@ export class Fields {
     // The tool looks for a length, a gm/ID or a voltage in the whole range that it can have. The count
     // misses the range of another value.
     const param = path[0] === 'params' ? path.slice(0, 2) : definition;
-    const range = param && state === 'find' ? [...param, 'range'] : undefined;
+    const range = state === 'find' && !isEnd(path) ? [...(param ?? path), 'range'] : undefined;
     const end = (key: 'min' | 'max', word: string): FieldView => ({
       ...this.add([...range!, key], `${word} ${labelHtml}`),
-      isLeft: isMissing && at(file, [...range!, key]) === undefined,
+      isLeft: isMissing && this.saidAt([...range!, key]) === undefined,
     });
     const view = {
       path,
@@ -154,12 +179,13 @@ export class Fields {
       number: typeof held === 'number' ? numberText(held, units, readText) : undefined,
       isLeft: isMissing && state === 'empty',
       found: state === 'find' ? this.nameAt(path, definition) : undefined,
-      param: param && state === 'find' ? String(at(file, [...param, 'name'])) : undefined,
+      param: state === 'find' ? statedAt(this.pair, path).name : undefined,
       range: undefined as FieldView['range'],
     };
     this.shown.set(view.id, view);
     // The two ends come after the field, as on the screen.
-    if (range && (isMissing || at(file, range) !== undefined))
+    const hasEnd = (key: string): boolean => this.saidAt([...range!, key]) !== undefined;
+    if (range && (isMissing || hasEnd('min') || hasEnd('max')))
       view.range = { min: end('min', 'Lowest'), max: end('max', 'Highest') };
     if (missing !== path) this.show(missing, view);
     if (isNumber) this.show(value, view, isOwn);

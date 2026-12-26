@@ -6,7 +6,7 @@
 
 import { pointProbe, type PointProbe } from '../corners';
 import { scalarScope } from '../expr';
-import type { SheetDoc } from '../sheet';
+import { nameIn, type SheetDoc } from '../sheet';
 import { NO_WARN, evalFinite } from '../sheet/scalar';
 import { placeBetween, searchedIn, type Steps } from './places';
 import { rangeAround, type FeasibleRange, type SheetAsked } from './range';
@@ -85,17 +85,19 @@ function failingAtAll(name: string, readings: Readings, { stops, value }: Steps)
 }
 
 /**
- * The numbers of the value `name` of `doc`, a sheet from a file, at which the design with its present sizes
+ * The numbers of the value `at` of `doc`, a sheet from a file, at which the design with its present sizes
  * passes every hard requirement. It is checked at every condition, and at the ends of the operating range
- * of every other value. An end of one of those that is written with `name`, such as `VDD - 0.45`, moves
+ * of every other value. An end of one of those that is written with it, such as `VDD - 0.45`, moves
  * with it. What the result says of the two ends is what a feasible range says. The search has no span, and
- * the result only the name, where the value is no number, or is zero with no range to work over.
+ * the result only the name, where the value is no number, or is zero with no range to work over. `at` names
+ * the value as in feasibleRange.
  */
-export function worksOver(name: string, ...asked: SheetAsked): WorksOver {
+export function worksOver(at: string, ...asked: SheetAsked): WorksOver {
   const [doc, device, keys, deviceOf, refs, base, opts] = asked;
+  const name = nameIn(doc, at);
   const probe = pointProbe(doc, device, keys, deviceOf, refs, base, opts, name);
   const p = probe.doc.params.find((q) => q.name === name);
-  if (!probe.doc.fromFile || !p || !Number.isFinite(p.value)) return { name };
+  if (!probe.doc.fromFile || !p || !Number.isFinite(p.value)) return { name: at };
 
   const values = { ...probe.at({}, probe.points[0]).run.result?.values };
   const scope = scalarScope(values);
@@ -106,7 +108,7 @@ export function worksOver(name: string, ...asked: SheetAsked): WorksOver {
   );
   const span = spanOf(p.value, p.unit, ends);
   const range = ends.length === 2 ? { asked: [ends[0], ends[1]] as const } : {};
-  if (!(span[0] < span[1])) return { name, ...range };
+  if (!(span[0] < span[1])) return { name: at, ...range };
 
   const { steps, scale } = placeBetween(...span, p.value);
   const repeats = repeating(probe, name, p.value, ends);
@@ -121,7 +123,7 @@ export function worksOver(name: string, ...asked: SheetAsked): WorksOver {
   const readings = new Readings(counted, { [name]: p.value });
   const got = rangeAround(p, readings, steps, 'nearest');
   const place = { ...range, searched: searchedIn({ steps, scale, ends: ['sweep', 'sweep'] }) };
-  if (!got.ends) return { name, ...place, ...got, fails: failingAtAll(name, readings, steps) };
+  if (!got.ends) return { name: at, ...place, ...got, fails: failingAtAll(name, readings, steps) };
   // The value one step beyond an end fails. An asked end closer than that step can have more digits.
   const [lo, hi] = got.ends.map(({ by, at }, k) => {
     const beyond = k === 0 ? steps.at(at) - 1 : steps.at(at) + 1;
@@ -130,5 +132,5 @@ export function worksOver(name: string, ...asked: SheetAsked): WorksOver {
       !!by && end !== undefined && (k === 0 ? steps.at(end) <= beyond : steps.at(end) >= beyond)
     );
   });
-  return { name, ...place, ...got, ...(range.asked ? { isShort: [lo, hi] as const } : {}) };
+  return { name: at, ...place, ...got, ...(range.asked ? { isShort: [lo, hi] as const } : {}) };
 }

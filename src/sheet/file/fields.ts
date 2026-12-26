@@ -1,5 +1,5 @@
-// The fields of a sheet: which typed number stands in which field, the unit and the scale of a result,
-// and what a file is with another number, expression or limit in a field.
+// The fields of a sheet: which field takes which number, the unit and the scale of a result, and what a
+// sheet is with another expression in an equation.
 //
 // A field has the path of its key in the file, such as ['transistors', 2, 'gm_id'].
 //
@@ -10,44 +10,26 @@ import { namespaceUnit } from '../../namespace';
 import { lineText, placeLine } from '../describe';
 import { FINGER } from '../lines';
 import { IDENTIFIER, isObject, splitProvide } from '../types';
-import {
-  appended,
-  at,
-  entryOf,
-  keysOf,
-  listOf,
-  namesIn,
-  readsOf,
-  sheetOf,
-  stated,
-  withEntry,
-  withRenamed,
-} from './entries';
+import { insideOf, targetIn } from './address';
+import { appended, at, entryOf, keysOf, listOf, sheetOf, stated, withEntry } from './entries';
 import {
   QUANTITIES,
-  type FileBlock,
   type FileCheck,
-  type FileChoice,
   type FileElement,
   type FileEquation,
   type FileParam,
   type FileSheet,
-  type FileSpec,
 } from './form';
 import { nodeOfVoltage, nodeRead, withJoinedNames } from './names';
-import { rescaled, scaleOf, scaleOfUnit, type Scale } from './scale';
+import { scaleOf, scaleOfUnit, type Scale } from './scale';
 import type { EntryPath } from './text';
 import {
   componentField,
   factorField,
-  freeName,
   limitField,
-  namedValue,
   nodeField,
   quantityField,
   type Field,
-  type Refused,
-  type TypedNumber,
   type UnitOf,
 } from './typed';
 
@@ -158,9 +140,8 @@ export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
   const entry = at(file, path.slice(0, 2));
   if (!isObject(entry) || typeof i !== 'number') return undefined;
   if (list === 'blocks' && key === 'params' && path.length === 4) {
-    const sheet = sheetOf(file, entry as Partial<FileBlock>);
-    const param = sheet && listOf(sheet, 'params').find((p) => p.name === name);
-    return { ...quantityField(String(entry.name), String(name)), ...unitsIn(param) };
+    const units = unitsInside(insideOf(file, i), String(name));
+    return { ...quantityField(String(entry.name), String(name)), ...units };
   }
   if (path.length !== 3) return undefined;
   if (list === 'transistors' && (key === FINGER || QUANTITIES.includes(String(key))))
@@ -171,10 +152,31 @@ export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
     return componentField(entry as unknown as FileElement);
   if (list === 'checks' && key === 'rhs') {
     const { lhs, op } = entry as unknown as FileCheck;
-    return limitField(String(lhs), op, resultsOf(file)(lhs).units);
+    const { units } = resultsOf(file)(lhs);
+    const { displayUnit = units.displayUnit } = unitsIn(entry);
+    const unit = isRatioIn(entry, units) ? RATIO : units.unit;
+    return limitField(String(lhs), op, { unit, displayUnit });
   }
   return undefined;
 }
+
+/** The units of what an address names in the sheet of a block. */
+function unitsInside(sheet: FileSheet | undefined, address: string): UnitOf {
+  const to = sheet && targetIn(sheet, address, true);
+  if (!to || 'refused' in to) return {};
+  const path = 'block' in to ? ['blocks', to.block, 'params', to.rest] : to.path;
+  if (path[0] === 'params') return unitsIn(at(sheet, path.slice(0, 2)));
+  const { unit, displayUnit } = fieldAt(sheet, path) ?? {};
+  return unitsIn({ unit, displayUnit });
+}
+
+/** The unit of a limit in decibels where the sheet states none for the result. */
+export const RATIO = 'V/V';
+
+/** Whether the limit of a requirement is shown in decibels, so that its result is a ratio, and the result has
+ *  no unit that says so. */
+export const isRatioIn = (check: unknown, { unit }: UnitOf): boolean =>
+  unit === undefined && at(check, ['displayUnit']) === 'dB';
 
 /** Each field of a sheet that states something, with its path. */
 export function fieldsOf(file: FileSheet): { path: EntryPath; field: Field }[] {
@@ -231,50 +233,6 @@ export function fieldWords(file: FileSheet): Map<string, string> {
   return words;
 }
 
-/** The sheet without the typed number `name`, if nothing reads it any more. */
-export function withoutUnread(file: FileSheet, name: string | undefined): FileSheet {
-  const definition = entryOf(file, 'value', name);
-  return definition && readsOf(file, name!) === 0 ? withEntry(file, definition, undefined) : file;
-}
-
-/** What a designer typed in the field of a number: the number, `find`, or nothing. */
-export type TypedValue = Pick<TypedNumber, 'units'> & Pick<FileChoice, 'value'>;
-
-/** The sheet with a value of its own in the field at `path`. Without `value` it is empty. */
-export function withNamed(
-  file: FileSheet,
-  path: EntryPath,
-  field: Field,
-  { value, units }: TypedValue = {},
-): FileSheet {
-  const definition = entryOf(file, 'value', ownName(file, path, field));
-  const { label, note } = (definition ? at(file, definition) : {}) as Partial<FileParam>;
-  const rest = definition ? withEntry(file, definition, undefined) : file;
-  const taken = new Set(namesIn(rest, 'value').map(String));
-  const named = namedValue({ ...field, ...units }, value, taken);
-  const entry = stated(Object.entries({ ...named, label, note })) as unknown as FileParam;
-  return withEntry(appended(rest, 'params', entry), path, named.name);
-}
-
-/** The sheet with each typed number in `names` under the name of the first field that still reads it, so
- *  `L_M1` is `L_M2` once M1 is gone. */
-export function withFieldNames(file: FileSheet, names: readonly (string | undefined)[]): FileSheet {
-  const taken = new Set(namesIn(file, 'value').map(String));
-  const to = new Map<string, string>();
-  const fields = fieldsOf(file);
-  for (const name of names) {
-    const reader = fields.find(({ path }) => name !== undefined && readAt(file, path) === name);
-    if (!reader || reader.field.name === name || !entryOf(file, 'value', name)) continue;
-    to.set(name!, freeName(reader.field.name, taken));
-    taken.add(to.get(name!)!);
-  }
-  return withRenamed(file, { value: to });
-}
-
-/** The value with another number, with `find`, or empty. */
-export const withNumber = (param: FileParam, { value, units }: TypedValue): FileParam =>
-  stated(Object.entries({ ...param, ...units, value })) as unknown as FileParam;
-
 /** Whether `path` leads to the drain voltage that a simplification types. */
 export const isDrainHeld = (path: EntryPath): boolean =>
   path[path.length - 3] === 'simplifications' && path[path.length - 1] === 'vds';
@@ -291,7 +249,7 @@ export function unitsOfNumber(file: FileSheet, path: EntryPath): UnitOf | undefi
 }
 
 // ---------------------------------------------------------------------------------------------
-// Expressions and limits
+// Expressions
 // ---------------------------------------------------------------------------------------------
 
 /** The sheet with the equation `name = expr` in place of the value or the equation `name`. */
@@ -319,57 +277,4 @@ export function withExpression(file: FileSheet, path: EntryPath, expr: string): 
   return scale(present.expr) === unit && scale(expr) !== unit
     ? withEntry(next, [...path, 'unit'], undefined)
     : next;
-}
-
-/** The numbers of a value on another scale, or undefined where one of them has no number there. */
-function onScale(param: FileParam, from: string, to: string): FileParam | undefined {
-  const { value, operatingRange, ...rest } = param as Partial<FileSpec>;
-  const numbers = [value, operatingRange?.min, operatingRange?.max].map((x) =>
-    typeof x === 'number' ? rescaled(x, from, to) : x,
-  );
-  if (numbers.some((x) => x !== undefined && !Number.isFinite(x))) return undefined;
-  const [is, min, max] = numbers;
-  const units: UnitOf =
-    from === 'dB' ? { unit: to, displayUnit: 'dB' } : { unit: to, displayUnit: undefined };
-  return stated(
-    Object.entries({
-      ...rest,
-      ...units,
-      value: is,
-      operatingRange: operatingRange && stated(Object.entries({ min, max })),
-    }),
-  ) as unknown as FileParam;
-}
-
-/**
- * The sheet after a change, with each typed limit on the scale of its result, or why a limit has no
- * number there. A designer can type `T0 >= 45 dB` before `T0 = dB(x)`, or make a ratio of T0 later. The
- * limit is 45 dB each time. A limit that the designer named stays, and so do an expression and a limit
- * that something else reads, because its number would change there too.
- */
-export function withLimits(before: FileSheet, after: FileSheet): FileSheet | Refused {
-  const was = resultsOf(before);
-  const is = resultsOf(after);
-  let next = after;
-  for (const [i, { lhs }] of listOf(after, 'checks').entries()) {
-    const old = was(lhs);
-    const { units, scale } = is(lhs);
-    if (scale === undefined || scale === old.scale) continue;
-    const path = ['checks', i, 'rhs'];
-    const field = fieldAt(after, path);
-    const name = field && ownName(after, path, field);
-    const place = entryOf(after, 'value', name);
-    if (place?.[0] !== 'params' || readsOf(after, name!) > 1) continue;
-    const limit = at(next, place) as FileParam;
-    if (typeof limit.value === 'string') continue;
-    // A limit without a unit was typed for the result as it was.
-    const from = unitsIn(limit).unit ?? (old.scale && (old.units.unit ?? '1'));
-    const to = scale === 'plain' ? (units.unit ?? 'V/V') : scale;
-    if (from === undefined || rescaled(1, from, to) === undefined) continue;
-    const other = onScale(limit, from, to);
-    if (!other)
-      return { refused: `The limit of ${String(lhs)} has no value in ${to}. Change it first.` };
-    next = withEntry(next, place, other);
-  }
-  return next;
 }

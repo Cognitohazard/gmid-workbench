@@ -7,6 +7,7 @@ import { currentsAt, flowsOneWay, type NodeCurrent } from '../balances';
 import { flatCircuit, portsOf, REF, type FlatElement } from '../flat';
 import { formsOf, signsOf, valueIn } from '../forms';
 import { add, atomPoly, canon, linearForm, rankOf, reducedBy, type Poly } from '../linear';
+import { unionFind } from '../nodes';
 import type { SheetTree } from '../structure';
 import { GROUND, PROVIDE_SEP } from '../types';
 import { nodeId, statementsOf } from '../voltages';
@@ -88,6 +89,28 @@ export function heldBySource(tree: SheetTree, typed: readonly string[]): Set<str
       return flowsOneWay(parts, currentOf) || parts.every(feedsOnly);
     }),
   );
+}
+
+/**
+ * The nodes among `typed` that only ideal current sources join to ground and to the nodes in `held`, such
+ * as the outputs of a pair with ideal loads and an ideal tail. A current source takes any voltage, so no
+ * part of the circuit sets the level of these nodes, and no gate can move it. A source outside the sheet
+ * has to hold them.
+ */
+export function heldOutside(
+  tree: SheetTree,
+  typed: readonly string[],
+  held: ReadonlySet<string>,
+): Set<string> {
+  const flat = flatCircuit(tree.levels.values());
+  const { find, union } = unionFind();
+  for (const node of held) union(GROUND, node);
+  for (const { wires } of flat.devices) for (const { d, s } of wires) union(d, s);
+  for (const { element, from, to } of flat.elements)
+    if (element.kind === 'R' || element.kind === 'V') union(from, to);
+  // The current of a part that is not supported is not known, so it can set a level.
+  for (const { currentAt } of flat.unsupported) for (const node of currentAt) union(GROUND, node);
+  return new Set(typed.filter((node) => find(node) !== find(GROUND)));
 }
 
 /** How many parts bring direct current to a node or take it from there. A node of gates has none. */

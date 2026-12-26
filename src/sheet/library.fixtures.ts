@@ -9,17 +9,17 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX } from '../demo';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
-import {
-  buildSheetRefIndex,
-  resolvedSheet,
-  type SheetRefEntry,
-  type SheetRefIndex,
-} from './resolve';
-import { unwired } from './lines.fixtures';
+import { linesOfFile, withSheets as withSheetsOf, withTyped } from './file/file.fixtures';
+import type { FileDesign, FileSheet } from './file';
+import type { LinedSheet } from './lines';
 import { gdsOf } from './library.math';
+import { SOLVE_TOL_REL } from './index';
 import {
   isHardCheck,
+  nameIn,
+  regionRequirement,
   withParams,
+  type SheetBlockReport,
   type SheetDoc,
   type SheetResult,
   type SizingReport,
@@ -34,65 +34,121 @@ export { relErr, par, va, gdsOf, pelgromIrelRatio } from './library.math';
 const SHEETS_DIR = fileURLToPath(new URL('../../sheets', import.meta.url));
 
 export interface LibrarySheet {
+  /** The path of the file, `group/name.json`. */
   file: string;
-  doc: SheetDoc;
+  /** What the file says. */
+  source: FileSheet;
+  /** The numbers of the example beside it. */
+  design: FileDesign;
+  /** The sheet with these numbers, as the engine reads it. */
+  doc: LinedSheet;
 }
 
-/** Every JSON document under sheets/<group>/, as parsed data. */
-export function loadLibrary(): LibrarySheet[] {
-  return readdirSync(SHEETS_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .flatMap((g) =>
-      readdirSync(join(SHEETS_DIR, g.name))
-        .filter((f) => f.endsWith('.json'))
-        .sort()
-        .map((f) => ({
-          file: `${g.name}/${f}`,
-          doc: JSON.parse(readFileSync(join(SHEETS_DIR, g.name, f), 'utf8')) as SheetDoc,
-        })),
-    );
+const dataOf = (path: string): unknown => JSON.parse(readFileSync(join(SHEETS_DIR, path), 'utf8'));
+const EXAMPLE = '.example.json';
+
+const PATHS = readdirSync(SHEETS_DIR, { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .flatMap((g) =>
+    readdirSync(join(SHEETS_DIR, g.name))
+      .filter((f) => f.endsWith('.json') && !f.endsWith(EXAMPLE))
+      .sort()
+      .map((f) => `${g.name}/${f}`),
+  );
+
+/** The library as the sheets by their paths without the extension, such as `otas/five-transistor-ota`.
+ *  A block names its sheet by this path, the Picker reports it, and a sheet is opened with it. */
+export const LIBRARY: ReadonlyMap<string, FileSheet> = new Map(
+  PATHS.map((file) => [file.replace(/\.json$/, ''), fileOf(file)]),
+);
+
+/** The numbers of the example of a library sheet, by its path with or without the extension. A test can
+ *  change the copy. */
+export const designOf = (path: string): FileDesign =>
+  dataOf(path.replace(/(\.json)?$/, EXAMPLE)) as FileDesign;
+
+/** Each sheet of the library with its path. */
+export const libraryEntries = (): { path: string; doc: FileSheet }[] =>
+  [...LIBRARY].map(([path, doc]) => ({ path, doc }));
+
+/** One sheet of the library as its file, by its `group/file.json` path. A test can change the copy. It has no
+ *  number that a designer types (designOf). */
+export function fileOf(path: string): FileSheet {
+  return dataOf(path) as FileSheet;
 }
 
-/** One library document by its `group/file.json` path. */
-export function sheet(path: string): SheetDoc {
-  return JSON.parse(readFileSync(join(SHEETS_DIR, path), 'utf8')) as SheetDoc;
+/** The library with the numbers of the examples typed into the sheets. */
+const TYPED: ReadonlyMap<string, FileSheet> = new Map(
+  [...LIBRARY].map(([path, file]) => [path, withTyped(file, designOf(path))]),
+);
+
+/** A sheet file as the engine reads it. Each block gets its sheet from the library where the file has none. A
+ *  file that comes without a design has its numbers in it, and so have the sheets of its blocks. A mistake in
+ *  the sheet is a mistake of the test. */
+export const linesWithLibrary = (sheet: FileSheet, design?: FileDesign): LinedSheet =>
+  linesOfFile(withSheets(sheet, design ? LIBRARY : TYPED), design);
+
+/** A sheet file with the sheet of each block in it, as a designer's file is. */
+export const withSheets = (sheet: FileSheet, library = LIBRARY): FileSheet =>
+  withSheetsOf(JSON.parse(JSON.stringify(sheet)) as FileSheet, library);
+
+/** One sheet of the library by its path without the extension, as one file. It has the sheet of each block, and
+ *  the numbers of its example. */
+export const wholeFile = (path: string): FileSheet =>
+  withTyped(withSheets(LIBRARY.get(path)!), designOf(path));
+
+/** One sheet of the library with the numbers of its example as the engine reads it, by its `group/file.json`
+ *  path. `change` alters it first, as one file that has the numbers in it. */
+export const sheet = (path: string, change?: (file: FileSheet) => FileSheet): LinedSheet =>
+  change
+    ? linesWithLibrary(change(wholeFile(path.replace(/\.json$/, ''))))
+    : linesWithLibrary(fileOf(path), designOf(path));
+
+/** The name under which the calculation has the number at an address, such as `in.gm_id`. An address that has
+ *  none is a mistake of the test. */
+export function namedIn(doc: Pick<LinedSheet, 'params'>, address: string): string {
+  const name = nameIn(doc, address);
+  if (!doc.params.some((p) => p.name === name))
+    throw new Error(`The sheet has no number at ${address}.`);
+  return name;
 }
+
+/** The sheet with other numbers, by their addresses. */
+export const withNumbers = (doc: LinedSheet, numbers: Record<string, number>): LinedSheet =>
+  withParams(
+    doc,
+    Object.fromEntries(Object.entries(numbers).map(([at, x]) => [namedIn(doc, at), x])),
+  );
+
+/** Every sheet of the library. The examples are left out, because each of them shows one step and the
+ *  conventions of the library do not hold for it. */
+export const loadLibrary = (): LibrarySheet[] =>
+  PATHS.filter((file) => !file.startsWith('examples/')).map((file) => ({
+    file,
+    source: fileOf(file),
+    design: designOf(file),
+    doc: sheet(file),
+  }));
 
 /** The sizes at which the tests work out their numbers for three OTA sheets. The shipped sizes
  *  follow the targets of each sheet on silicon, so they can change while these numbers stay. */
 const HALF_MICRON = {
-  'otas/five-transistor-ota.json': { gm_id_in: 12, gm_id_ld: 8, L_in: 0.5e-6, L_ld: 0.5e-6 },
-  'otas/differential-pair-tail.json': { gm_id_in: 12, L_in: 0.5e-6 },
-  'otas/telescopic-cascode-ota.json': { gm_id_in: 14, gm_id_casc: 10, L_in: 0.5e-6 },
+  'otas/five-transistor-ota.json': { 'in.gm_id': 12, gm_id_ld: 8, L_in: 0.5e-6, L_ld: 0.5e-6 },
+  'otas/differential-pair-tail.json': { 'in.gm_id': 12, L_in: 0.5e-6 },
+  'otas/telescopic-cascode-ota.json': { 'in.gm_id': 14, gm_id_casc: 10, L_in: 0.5e-6 },
 } as const;
 
 /** One of those three sheets at its half-micron sizes. */
-export const atHalfMicron = (path: keyof typeof HALF_MICRON): SheetDoc =>
-  withParams(sheet(path), HALF_MICRON[path]);
-
-/** The library keyed the way the app keys it: `group/name`, extension dropped. That id is what
- *  a `ref` names, what the picker reports, and what the curation lists are written in, so a
- *  suite comparing against any of those reads the library through this. */
-export function libraryEntries(): SheetRefEntry[] {
-  return loadLibrary().map(({ file, doc }) => ({ path: file.replace(/\.json$/, ''), doc }));
-}
-
-/** Ref index over the whole curated library — what the web app builds from its bundled
- *  sheets; library goldens resolve against it. */
-export const REFS: SheetRefIndex = buildSheetRefIndex(libraryEntries());
-
-/** A library sheet without its netlist (unwired), as the example of values that are found together.
- *  With the netlist, Kirchhoff's current law and the matched widths give each split of a current, and
- *  the node voltages of the library's amplifiers follow one after the other. */
-export const unwiredSheet = (doc: SheetDoc): SheetDoc => unwired(resolvedSheet(doc, REFS).doc);
+export const atHalfMicron = (path: keyof typeof HALF_MICRON): LinedSheet =>
+  withNumbers(sheet(path), HALF_MICRON[path]);
 
 /** A library amplifier with 1 GΩ from one of its nodes to ground, as the example of node voltages that
  *  are found together on a netlist. The current of the resistor does not scale with the tail current,
  *  so no ratio of currents separates the node from the others. */
-export const loadedAt = (node: string, doc: SheetDoc): SheetDoc => ({
-  ...doc,
+export const loadedAt = (node: string, file: FileSheet): FileSheet => ({
+  ...file,
   elements: [
-    ...(doc.elements ?? []),
+    ...(file.elements ?? []),
     { name: 'R_node', kind: 'R', between: [node, 'gnd'], value: 1e9 },
   ],
 });
@@ -256,16 +312,32 @@ export const notACircuit = (doc: SheetDoc): SheetDoc => ({
   nodes: 'none',
 });
 
-/** One block's sizing report, by block name. */
-export const block = (r: SheetResult, name: string): SizingReport =>
-  r.blocks!.find((c) => c.name === name)!.sizing!;
+/** What a run says of a transistor or a block, by its path, such as `tail` or `bias.ref`. */
+export const partOf = (r: Pick<SheetResult, 'blocks'>, path: string): SheetBlockReport => {
+  const [name, ...rest] = path.split('.');
+  const part = r.blocks!.find((b) => b.name === name)!;
+  return rest.length ? partOf(part, rest.join('.')) : part;
+};
 
-/** The saturation check a device's `region` declaration adds to its own results, by block. */
+/** The sizing report of a transistor, by its path. */
+export const block = (r: Pick<SheetResult, 'blocks'>, path: string): SizingReport =>
+  partOf(r, path).sizing!;
+
+/** The check that a transistor is in the region that it is held to, by its path. */
 export const regionOf = (
   r: Pick<SheetResult, 'blocks'>,
-  name: string,
-): SheetResult['checks'][number] =>
-  r.blocks!.find((c) => c.name === name)!.checks.find((c) => c.id === 'region')!;
+  path: string,
+): SheetResult['checks'][number] => partOf(r, path).checks.find((c) => c.id === 'region')!;
+
+/** The voltage of a node, by its name. */
+export const levelOf = (r: Pick<SheetResult, 'nodes'>, node: string): number =>
+  r.nodes!.levels[node].level;
+
+/** How far apart the currents of two transistors in series can be, relative to them, where the voltage of
+ *  the node between them is searched for. The search ends within SOLVE_TOL_REL of the range of the node,
+ *  which is at most the 1.8 V supply, and that voltage moves the current of a transistor with its source
+ *  on the node by gm + gmb. */
+export const seriesTol = (gmId: number): number => (1 + BODY_FACTOR) * gmId * 1.8 * SOLVE_TOL_REL;
 
 /** Every hard check that fails anywhere in an evaluation, the sheet's own by id and a block's
  *  as `block.id`. */
@@ -278,26 +350,16 @@ export const hardFailsIn = (r: Pick<SheetResult, 'checks' | 'blocks'>): string[]
   ),
 ];
 
-/** The blocks of a sheet that declare saturation, in document order. */
-export const declaredSaturated = (doc: SheetDoc): string[] =>
-  (doc.blocks ?? []).filter((u) => u.doc?.givens?.region === 'saturation').map((u) => u.name);
-
-/** A library sheet with its common-mode axis written as the two named range ends it replaces,
- *  `cm-lo` (CM_dc at CM_lo) and `cm-hi` (CM_dc at CM_hi): the form the tests of named ends
- *  edit, and the form the axis is checked against. */
-export const namedEnds = (doc: SheetDoc): SheetDoc => {
-  const { operatingAxes, ...rest } = doc;
-  const axis = operatingAxes?.find((a) => a.param === 'CM_dc');
-  if (!axis) return doc;
-  return {
-    ...rest,
-    operatingRange: [
-      { name: 'cm-lo', set: { CM_dc: axis.lo } },
-      { name: 'cm-hi', set: { CM_dc: axis.hi } },
-      ...(rest.operatingRange ?? []),
-    ],
-  };
-};
+/** The region that the engine holds each transistor of a sheet to, by the name of the transistor: the one
+ *  that the sheet states, else saturation. A diode-connected transistor has none, because its drain is
+ *  its gate. */
+export const regionsIn = (sheet: LinedSheet): Record<string, 'saturation' | 'triode'> =>
+  Object.fromEntries(
+    sheet.transistors.flatMap((t) => {
+      const held = regionRequirement(t);
+      return held ? [[t.name, held.region]] : [];
+    }),
+  );
 
 /**
  * `dev` with a vgs axis that records no direction: the gate voltage nearest zero moved just past it,

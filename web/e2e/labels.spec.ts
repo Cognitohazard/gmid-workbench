@@ -1,74 +1,62 @@
-// What the sheet panel reads in the designer's words: a check by its label in the verdict
-// sentence, a check over a formula in its short form, a field without the unit its label carries,
-// warnings that say the same of several blocks folded into one line, the corners checkbox naming
-// every corner it counts, the rows of the sensitivity tables, and the corners list naming every corner
-// the count counts over several conditions.
+// What the sheet panel reads in the designer's words: a requirement by its name in the verdict sentence,
+// a field without its unit, notes that say the same of several transistors folded into one line, the
+// corners checkbox naming every corner it counts, the rows of the sensitivity tables, and the corners list
+// naming every corner the count counts over several conditions.
 
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { partRow, requirement, typeValue, valueField } from './circuit';
 import {
   addSheet,
   confirmImport,
   loadDemo,
   loadDemoPair,
-  pickSheet,
   selectCondition,
   selectTable,
   splitAcrossLines,
-  sheetSide,
   sheetTab,
 } from './helpers';
 
 async function fiveT(page: Page) {
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+  // The tables have many points, so the first result can take some seconds.
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant', {
+    timeout: 20_000,
+  });
   return sp;
 }
 
-async function setParam(sp: Locator, name: string, value: string) {
-  const field = sp.locator(`.svar[data-param="${name}"] .num`);
-  await field.fill(value);
-  await field.press('Enter');
-}
-
-test('sheet panel: checks, fields and warnings read in the designer’s words', async ({ page }) => {
+test('sheet panel: requirements, fields and notes read in the designer’s words', async ({
+  page,
+}) => {
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
 
-  // The verdict sentence quotes the failing check by its label, and links to its row.
+  // The verdict sentence quotes the failing requirement by its name, and links to its row.
   const quoted = sp.locator('[data-verdict-reason] [data-ref="requirement::offset-spec"]').first();
   await expect(quoted).toHaveText('offset');
+  await quoted.click();
+  await expect(requirement(sp, 'offset')).toHaveClass(/sflash/);
 
-  // A check whose left side is a formula reads as its label against its limit; the whole relation
-  // opens with its note, on a click.
-  const sat = sp.locator('.srules tr:has([data-note-toggle="input-sat-margin"])');
-  await expect(sp.locator('[data-check-sub="input-sat-margin"] .rrel')).toHaveText(
-    'input headroom ≥ 100\u00a0mV',
-  );
-  await sat.locator('[data-note-toggle="input-sat-margin"]').click();
-  await expect(sp.locator('[data-note="input-sat-margin"]')).toContainText('relation min(');
-  // A check over a name reads as written. The distance around the sign is no text.
-  await expect(sp.locator('[data-check-sub="gain-spec"] .rrel')).toHaveText(/^Av≥Av/);
-
-  // A field shows its value with the prefix only; its label carries the unit.
-  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
+  // A field shows its value with the prefix only, and the unit stands beside it.
+  const load = valueField(sp, 'CL');
+  await expect(load).toHaveValue('2 p');
   // A field never wraps: it shows, and copies out, an ordinary space between number and prefix.
-  expect(await sp.locator('.svar[data-param="CL"] .num').inputValue()).not.toMatch(/\u00a0/);
-  await expect(sp.locator('.svar[data-param="CL"]')).toContainText('F');
+  expect(await load.inputValue()).not.toMatch(/\u00a0/);
+  await expect(partRow(sp, 'CL').locator('.unit')).toHaveText('F');
 
-  // The two p-channel blocks name no device and are bound to the one p-channel table loaded; the
-  // notes say so in one line, and no polarity warning is left.
+  // The two p-channel transistors name no table and are sized on the one p-channel table loaded. The
+  // notes say so in one line, and nothing warns about it.
+  await sheetTab(sp, 'details');
   const bound = sp.locator('[data-bound-note]');
   await expect(bound).toHaveCount(1);
   await expect(bound).toHaveText(
-    'blocks ldr and ld name no device and declare polarity p; they are sized on pmos_twin, the one p-channel device loaded',
+    'Transistors ldr and ld are sized on pmos_twin, the one p-channel device loaded.',
   );
-  await expect(bound.locator('code')).toHaveText(['ldr', 'ld', 'pmos_twin']);
-  await expect(
-    sp.locator('[data-warnings] .pwarn').filter({ hasText: 'names no device' }),
-  ).toHaveCount(0);
+  await expect(sp.locator('[data-warnings] .pwarn').filter({ hasText: 'pmos_twin' })).toHaveCount(
+    0,
+  );
 
   // The corners checkbox names each corner it counts: both ends and the design value.
   await expect(sp.locator('[data-corner-axis="CM_dc"]')).toHaveText(
@@ -214,21 +202,24 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await selectTable(page, 'nmos_demo');
   const sp = await fiveT(page);
   // With a relaxed offset target every corner complies.
-  await setParam(sp, 'vos_target', '30m');
+  await typeValue(sp, 'offset', '30m');
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 3 of 3 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   // No position of the tail node reaches the upper end of this common-mode range.
-  await setParam(sp, 'CM_hi', '1.7');
+  await typeValue(sp, 'Highest V(vinp)', '1.7');
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 2 of 3 corners · 1 undetermined',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Undetermined at CM_dc\u00a0=\u00a01\.7\u00a0V\s+No value of/,
+    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+·\s+no value found for V\(mir\)/,
   );
-  // The reason follows as a sentence of its own, in the engine's words.
-  await expect(lead.locator('[data-open-reason]')).toHaveText(/^No value of V_tail .+\.$/);
+  // The reason stands under "why", in the engine's words.
+  await sp.locator('[data-verdict-reason] summary').click();
+  await expect(sp.locator('[data-verdict-reason] [data-why]')).toContainText(
+    'The tool could not calculate the circuit at any V(mir) that it tried, from 0\u00a0V to 1.8\u00a0V.',
+  );
   // On a narrow window the undetermined chip wraps its reason; nothing is cut.
   await page.setViewportSize({ width: 400, height: 900 });
   // The line wraps around a name and its value, never inside them: "CM_dc = 1.7 V" and each
@@ -237,7 +228,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
     await splitAcrossLines(lead, /\w+\s=\s[\d.]+\s[pnµm]?V|[\d.]+\s[pnµm]?V|[\d.]+\s%/g),
   ).toEqual([]);
   const chip = sp.locator('.sedge[data-range-end][data-verdict="undetermined"]');
-  await expect(chip).toContainText('No value of V_tail makes CM_in equal to CM_dc');
+  await expect(chip).toContainText('The tool could not calculate the circuit at any V(mir)');
   const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
   expect(cut).toBe(false);
 });
@@ -257,8 +248,8 @@ test('over several conditions the line names the first corner with no answer, an
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
-  await setParam(sp, 'vos_target', '30m');
-  await setParam(sp, 'CM_hi', '1.7');
+  await typeValue(sp, 'offset', '30m');
+  await typeValue(sp, 'Highest V(vinp)', '1.7');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 4 of 6 corners · 2 undetermined',
@@ -318,7 +309,7 @@ test('sheet panel: a corner chip counts the advisory targets missed there, and k
   await loadDemoPair(page);
   const sp = await fiveT(page);
   // As an advisory requirement, the input headroom fails only at the top of the common-mode range.
-  await sp.locator('[data-critical="input-sat-margin"]').uncheck();
+  await valueField(sp, 'input headroom is critical').uncheck();
   const chip = sp.locator('.sedge[data-range-end]', { has: page.locator('[data-advisory-fails]') });
   await expect(chip).toHaveCount(1);
   await expect(chip.locator('[data-advisory-fails]')).toHaveText('✗ 1 target missed');
@@ -326,9 +317,7 @@ test('sheet panel: a corner chip counts the advisory targets missed there, and k
   await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('.sedge[data-design-point] [data-advisory-fails]')).toHaveCount(0);
   // With the offset met, the chip is compliant, and still says that a target is missed there.
-  const vos = sp.locator('.svar[data-param="vos_target"] .num');
-  await vos.fill('30m');
-  await vos.press('Enter');
+  await typeValue(sp, 'offset', '30m');
   await expect(chip).toHaveAttribute('data-verdict', 'compliant');
   await expect(chip).toContainText('compliant · ✗ 1 target missed ·');
 });
@@ -340,18 +329,12 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await loadDemoPair(page);
   const sp = await fiveT(page);
   // Meet every target except the GBW, at each end of the common-mode range.
-  for (const [name, v] of [
-    ['vos_target', '30m'],
-    ['CM_hi', '1.25'],
-    ['GBW_target', '100M'],
-  ]) {
-    const f = sp.locator(`.svar[data-param="${name}"] .num`);
-    await f.fill(v);
-    await f.press('Enter');
-  }
+  await typeValue(sp, 'offset', '30m');
+  await typeValue(sp, 'Highest V(vinp)', '1.25');
+  await typeValue(sp, 'GBW', '100M');
   const badge = sp.locator('[data-feasibility]');
   const sentence = sp.locator('[data-verdict-sentence]');
-  const row = sp.locator('.srules tr[data-check="gbw-spec"]');
+  const row = requirement(sp, 'GBW');
   const box = row.getByRole('checkbox', { name: 'GBW is critical' });
 
   // Advisory: the design is feasible, the headline names the miss, and its name opens the row.
@@ -360,7 +343,6 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await expect(sentence).toContainText(
     /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s*$/,
   );
-  await expect(row).not.toHaveClass(/hl/);
   const missed = await sentence.innerText();
   await sentence.locator('[data-ref="requirement::gbw-spec"]').click();
   await expect(row).toBeInViewport();
@@ -379,20 +361,17 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await expect(sentence).toContainText(
     /^\s*Non-compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz −\d+\u00a0%/,
   );
-  await expect(row).toHaveClass(/hl/);
 
   // Of two missed advisory targets, the line names the one missed at the design point, and the
   // count opens the row of the other.
   await box.uncheck();
-  await sp.locator('[data-critical="input-sat-margin"]').uncheck();
-  const hi = sp.locator('.svar[data-param="CM_hi"] .num');
-  await hi.fill('1.35');
-  await hi.press('Enter');
+  await valueField(sp, 'input headroom is critical').uncheck();
+  await typeValue(sp, 'Highest V(vinp)', '1.35');
   await expect(sentence).toContainText(
     /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s+1 more\s*$/,
   );
   await sentence.locator('[data-more-missed]').click();
-  await expect(sp.locator('[data-item="requirement::input-sat-margin"]')).toHaveClass(/sflash/);
+  await expect(requirement(sp, 'input headroom')).toHaveClass(/sflash/);
 });
 
 test('sheet panel at 400 px: the critical box stands at the right end of the name, and works', async ({
@@ -402,15 +381,14 @@ test('sheet panel at 400 px: the critical box stands at the right end of the nam
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
-  await sheetSide(sp, 'result');
-  const row = sp.locator('.srules tr[data-check="offset-spec"]');
+  const row = requirement(sp, 'offset');
   const box = row.getByRole('checkbox', { name: 'offset is critical' });
   await expect(box).toBeChecked();
   const at = await row.evaluate((r) => {
     const rect = (q: string) => r.querySelector(q)!.getBoundingClientRect();
-    const [name, value, input] = [rect('.rid'), rect('.rnum'), rect('input')];
+    const [name, value, input] = [rect('.name'), rect('.value'), rect('input[type=checkbox]')];
     return {
-      tap: rect('.rcrit label').width,
+      tap: rect('.critical').width,
       sameLine: input.top < name.bottom && input.bottom > name.top,
       below: value.top >= name.bottom - 1,
       right: input.right,
@@ -446,9 +424,9 @@ test('a design checked at another condition is feasible only where both conditio
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
-  await setParam(sp, 'Av_target', '15');
-  await setParam(sp, 'vos_target', '30m');
-  await setParam(sp, 'CM_hi', '1.2');
+  await typeValue(sp, 'gain', '15');
+  await typeValue(sp, 'offset', '30m');
+  await typeValue(sp, 'Highest V(vinp)', '1.2');
   // Check the design sized at tt at ss.
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
@@ -469,7 +447,7 @@ test('a design checked at another condition is feasible only where both conditio
     'offset',
   );
   // One corner without an answer at either condition leaves the sheet undetermined.
-  await setParam(sp, 'CM_hi', '1.7');
+  await typeValue(sp, 'Highest V(vinp)', '1.7');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(lead).toContainText(/^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V/);
 });

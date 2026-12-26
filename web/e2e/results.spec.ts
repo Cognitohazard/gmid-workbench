@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { whole } from './circuit';
-import { open, sheetTab } from './helpers';
+import { open, pickSweep, sheetTab } from './helpers';
 
 // The results of a sheet that has its circuit, in the lists that pick one or show all of them.
 
@@ -26,7 +26,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
   const { panel, line } = await open(page, whole());
   await expect(line).toContainText('Feasible at tt');
   await sheetTab(panel, 'sweep');
-  await panel.locator('.swsel select').first().selectOption('gm_id_M3');
+  await pickSweep(panel, 'M3.gm_id');
 
   // The list has the same names before and after the curves are calculated.
   const plot = panel.locator('[data-plot]');

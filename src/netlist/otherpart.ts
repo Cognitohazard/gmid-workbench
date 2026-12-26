@@ -15,6 +15,41 @@ const TERMINALS_OF: Readonly<Record<string, readonly string[]>> = {
 export const terminalName = (kind: string, i: number): string =>
   TERMINALS_OF[kind]?.[i] ?? String(i + 1);
 
+/** The type of a bipolar transistor that the name of a model states, as in `npn13G2` and `vpnp_10x10`. A
+ *  `pnpn` is a thyristor. */
+export const bipolarInName = (model: string): 'npn' | 'pnp' | undefined =>
+  /(?<![np])(?:npn|pnp)(?![np])/i.exec(model)?.[0].toLowerCase() as 'npn' | 'pnp' | undefined;
+
+/** The terminals of a bipolar transistor in the order of a SPICE line, with the port names that state them. */
+const BIPOLAR = [
+  ['collector', /^c(ol(l(ector)?)?)?$/i],
+  ['base', /^b(ase)?$/i],
+  ['emitter', /^e(mit(ter)?)?$/i],
+  ['substrate', /^s(ub(s(trate)?)?)?$/i],
+] as const;
+
+/** The nodes of a call of a bipolar transistor in the order collector, base, emitter and substrate, by the
+ *  names of its `ports`. A terminal that no port names is at the next node that is left. `assumed` then has
+ *  what each node of the line is read as. Undefined where the call is no bipolar transistor. */
+export function bipolarCall(
+  model: string,
+  nodes: readonly string[],
+  ports: readonly string[] = [],
+): { nodes: string[]; assumed?: string[] } | undefined {
+  if (!bipolarInName(model) || nodes.length < 3 || nodes.length > 4) return undefined;
+  const terminals = BIPOLAR.slice(0, nodes.length);
+  const named = terminals.map(([, name]) => ports.findIndex((port) => name.test(port)));
+  const left = [...nodes.keys()].filter((i) => !named.includes(i));
+  const order = named.map((i) => (i < 0 ? left.shift()! : i));
+  return {
+    nodes: order.map((i) => nodes[i]),
+    // The three nodes with a name tell which one the substrate is.
+    ...(named.slice(0, 3).includes(-1)
+      ? { assumed: [...nodes.keys()].map((i) => terminals[order.indexOf(i)][0]) }
+      : {}),
+  };
+}
+
 export const boxOf = (name: string, terminals: readonly Terminal[], text?: string): Box => ({
   name,
   kind: 'box',
@@ -37,8 +72,8 @@ export function otherPart(
   if (anode !== undefined && cathode !== undefined)
     return { name, kind: 'D', between: [anode, cathode] };
   if (c !== undefined && b !== undefined && e !== undefined) {
-    const stated = /npn|pnp/i.exec(type ?? '')?.[0].toLowerCase() as 'npn' | 'pnp' | undefined;
-    return { name, kind: stated ?? 'bipolar', c, b, e, ...(s === undefined ? {} : { s }) };
+    const kind = bipolarInName(type ?? '') ?? 'bipolar';
+    return { name, kind, c, b, e, ...(s === undefined ? {} : { s }) };
   }
   return boxOf(name, terminals, model);
 }

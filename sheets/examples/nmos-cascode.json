@@ -1,0 +1,49 @@
+{
+  "formatVersion": 3,
+  "title": "NMOS cascode (gain-boosted output)",
+  "description": "A common-source input device with a cascode device stacked on it, so both carry one current. The gain is the product of the two intrinsic gains. Sweep $g_m/I_D$ for the gain vs headroom window.",
+  "params": [
+    { "name": "I_bias", "label": "bias current", "owner": "spec", "unit": "A", "note": "branch current budget" },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "shared by both devices" },
+    { "name": "gm_id", "label": "gm/ID", "owner": "choice", "unit": "1/V", "note": "shared efficiency choice" },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F" },
+    { "name": "GBW_target", "label": "GBW", "owner": "spec", "unit": "Hz" },
+    { "name": "Av_target", "label": "gain", "owner": "spec", "unit": "V/V", "displayUnit": "dB", "note": "roughly av0^2 must clear this" },
+    { "name": "vstar_floor", "label": "V* floor", "owner": "spec", "unit": "V", "note": "per-stage saturation floor" },
+    {
+      "name": "V_x",
+      "label": "cascode source node",
+      "owner": "choice",
+      "unit": "V",
+      "note": "the node between the two devices: the input drain and the cascode source. You choose it at the design point. At another condition the gate voltage of the cascode stays, and this node follows from it"
+    }
+  ],
+  "ports": ["in", "vcasc"],
+  "imposed": { "out": null, "in": "find", "vcasc": "find" },
+  "required": { "V(x)": "V_x" },
+  "transistors": [
+    {
+      "name": "cs",
+      "label": "Common-source input device",
+      "type": "n",
+      "d": "x",
+      "g": "in",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id",
+      "id": "I_bias"
+    },
+    { "name": "M1", "type": "n", "d": "out", "g": "vcasc", "s": "x", "b": "gnd", "L": "L", "gm_id": "gm_id" }
+  ],
+  "equations": [
+    { "name": "Av", "expr": "M1.av0 * cs.av0", "unit": "V/V" },
+    { "name": "GBW", "expr": "cs.gm/(2*pi*CL)", "unit": "Hz" }
+  ],
+  "checks": [
+    { "id": "cs-headroom", "label": "input headroom", "kind": "critical", "lhs": "cs.vstar", "op": ">=", "rhs": "vstar_floor" },
+    { "id": "cascode-headroom", "label": "cascode headroom", "kind": "critical", "lhs": "M1.vstar", "op": ">=", "rhs": "vstar_floor" },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    { "id": "gbw-margin", "label": "GBW", "kind": "critical", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" }
+  ]
+}

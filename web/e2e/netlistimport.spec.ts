@@ -477,7 +477,7 @@ test('the menu of a new sheet works from the keyboard', async ({ page }) => {
   await page.keyboard.press('End');
   await expect(menu.getByRole('menuitem', { name: /^all \d+$/ })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(item('Single NMOS gm/ID sizing')).toBeFocused();
+  await expect(item('NMOS cascode (gain-boosted output)')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(addButton(page)).toBeFocused();

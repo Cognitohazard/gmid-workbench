@@ -20,13 +20,14 @@ import { makeGrid } from '../grid';
 import { validateDevices, validateDeviceConditions } from '../qa';
 import {
   loadLibrary,
-  REFS,
   sheet as librarySheet,
   table as libTable,
+  block,
   notACircuit,
   twoWayVgs,
   BODY_FACTOR,
   gmIdDemo,
+  withNumbers,
 } from '../sheet/library.fixtures';
 import { incompleteOn, isComplete, type Item } from '../sheet/states';
 import {
@@ -43,8 +44,16 @@ import {
   withParams,
 } from '../sheet';
 import { EXAMPLES } from '../sheet/examples';
+import type { FileSheet } from '../sheet/file';
 import { ota, wired } from '../sheet/file/circuits.fixtures';
-import { linesOfFile, m1Of, oneTransistor, sought } from '../sheet/file/file.fixtures';
+import {
+  linesOfFile,
+  m1Of,
+  oneTransistor,
+  searching,
+  sought,
+  linesOnTables,
+} from '../sheet/file/file.fixtures';
 import { olderForm } from '../sheet/lines.fixtures';
 import type {
   BindingNamer,
@@ -599,8 +608,8 @@ describe('namedBindings', () => {
       checks: [],
     });
 
-  it('collects only the blocks and transistors that name a device, with their paths', () => {
-    const doc = linesOfFile({
+  it('collects only the transistors that name a device, with their paths', () => {
+    const file: FileSheet = {
       formatVersion: 3,
       title: 'top',
       sheets: [
@@ -619,12 +628,13 @@ describe('namedBindings', () => {
       ports: ['d', 'g'],
       blocks: [
         { name: 'inherits', ref: 'part', ports: { d: 'd', g: 'g' } },
-        { name: 'tail', ref: 'part', ports: { d: 'd', g: 'g' }, device: 'mid' },
+        { name: 'tail', ref: 'part', ports: { d: 'd', g: 'g' } },
       ],
-    });
+    };
+    const doc = linesOnTables(file, { 'tail.M1': 'mid' });
     expect(namedBindings(doc).bindings).toEqual([
       { path: 'inherits.M2', binding: 'deep' },
-      { path: 'tail', binding: 'mid' },
+      { path: 'tail.M1', binding: 'mid' },
       { path: 'tail.M2', binding: 'deep' },
     ]);
   });
@@ -658,24 +668,31 @@ describe('namedBindings', () => {
 
 // --- one run, one condition --------------------------------------------------
 
-/** The constrained-node idiom the library writes: y = 2x + 1 solved to the typed spec T, with the
- *  claimed range [T_lo, T_hi] checked as range ends. Base T = 5 lands x = 2; the lo
- *  range end (T = 3) lands x = 1 and the hi range end (T = 7) lands x = 3. */
-const constrainedDoc = (over: Partial<SheetDoc> = {}): SheetDoc =>
-  olderForm({
-    title: 'constrained',
-    polarity: 'n',
-    params: [
-      { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-      { name: 'T', value: 5 },
-      { name: 'T_lo', value: 3 },
-      { name: 'T_hi', value: 7 },
-      { name: 'x_floor', value: 0.5 },
-    ],
-    equations: [{ name: 'y', expr: '2*x + 1' }],
-    checks: [{ id: 'floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-    ...over,
-  });
+/** A sheet that finds x from the requirement y = T, where y is 2x + 1. T is 5, so x is 2. At the range ends
+ *  T_lo and T_hi, x is 1 and 3. The requirement `floor` keeps x at `x_floor` or above. */
+const constrained = (
+  {
+    T = 5,
+    range = { min: 3, max: 7 },
+    floor = 0.5,
+  }: { T?: number; range?: { min: number; max: number }; floor?: number } = {},
+  over: Partial<sheetFile.FileSheet> = {},
+): LinedSheet =>
+  linesOfFile(
+    searching(
+      [
+        sought('x', 0, 10),
+        { name: 'T', owner: 'spec', value: T, operatingRange: range },
+        { name: 'x_floor', owner: 'spec', value: floor },
+      ],
+      { y: 'T' },
+      {
+        equations: [{ name: 'y', expr: '2*x + 1' }],
+        checks: [{ id: 'floor', kind: 'critical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
+        ...over,
+      },
+    ),
+  );
 
 describe('runCondition', () => {
   const primary = soleDevice([retag(dev, 'tt', 27), retag(dev, 'tt', 85)]);
@@ -1795,7 +1812,7 @@ describe('runCondition', () => {
         device,
         [key('tt'), key('ss', -40)],
         noDevices,
-        REFS,
+        undefined,
         key('tt'),
       );
       expect([sized.design, other.design], file).toEqual(['sized', 'checked']);
@@ -1827,26 +1844,26 @@ describe('runCondition', () => {
         both,
         [key('tt'), key('ff', -40)],
         noDevices,
-        REFS,
+        undefined,
         key('tt'),
       ).map((r) => r.result!);
-    /** A block's transistor, with the gm/ID that the demo model has at its gate-source voltage. The
+    /** A transistor of the sheet, with the gm/ID that the demo model has at its gate-source voltage. The
      *  fast process scales gm and the current alike, so one closed form serves both. */
-    const transistor = (r: SheetResult, block: string) => {
-      const { vgs, id, W, L, bias } = r.blocks!.find((b) => b.name === block)!.sizing!;
+    const transistor = (r: SheetResult, name: string) => {
+      const { vgs, id, W, L, bias } = block(r, name);
       return { gmId: gmIdDemo(vgs - BODY_FACTOR * (bias?.vsb ?? 0), L), id, W, L };
     };
 
     it.each([
-      ['mirrors-bias/simple-mirror.json', 'ref', 'irel_ref'],
+      ['mirrors-bias/simple-mirror.json', 'ref.ref', 'irel_ref'],
       ['mirrors-bias/cascode-current-mirror.json', 'ref', 'irel_ref'],
       ['mirrors-bias/wide-swing-cascode-mirror.json', 'ref', 'irel_ref'],
       ['mirrors-bias/degenerated-current-mirror.json', 'ref', 'irel_ref'],
-      ['mirrors-bias/matched-mirror-bank.json', 'unit', 'sigma_leg'],
-    ])('%s: the current spread of the reference transistor', (file, block, spread) => {
+      ['mirrors-bias/matched-mirror-bank.json', 'unit.ref', 'sigma_leg'],
+    ])('%s: the current spread of the reference transistor', (file, name, spread) => {
       const [tt, ff] = atBoth(file);
       for (const r of [tt, ff]) {
-        const { gmId, W, L } = transistor(r, block);
+        const { gmId, W, L } = transistor(r, name);
         const { avt, abeta } = r.values;
         const want = Math.hypot(gmId * avt, abeta) / Math.sqrt(2 * W * L);
         expect(Math.abs(r.values[spread] / want - 1)).toBeLessThan(2e-3);
@@ -1983,7 +2000,7 @@ describe('runCondition', () => {
   it('preflights a device named two levels down, and a device named through a reference', () => {
     // Both are blocks the top sheet never mentions: one nested inside an embedded child, one
     // materialized from the library. Neither may reach the engine unpreflighted.
-    const nested = linesOfFile(
+    const nested = linesOnTables(
       gainFile(20, {
         sheets: [
           {
@@ -1992,17 +2009,18 @@ describe('runCondition', () => {
               formatVersion: 3,
               title: 'mid',
               sheets: [{ name: 'inner', sheet: { ...oneTransistor({}), transistors: [tailOn()] } }],
-              blocks: [{ name: 'deep', ref: 'inner', device: 'deep-binding' }],
+              blocks: [{ name: 'deep', ref: 'inner' }],
             },
           },
         ],
         blocks: [{ name: 'mid', ref: 'mid' }],
       }),
+      { 'mid.deep.M2': 'deep-binding' },
     );
     const deep = runCondition(nested, primary, key('tt'), noDevices);
     expect(deep.state).toBe('not-evaluated');
     if (deep.state !== 'not-evaluated') return;
-    expect(deep.issues[0]).toMatchObject({ kind: 'absent-condition', block: 'mid.deep' });
+    expect(deep.issues[0]).toMatchObject({ kind: 'absent-condition', block: 'mid.deep.M2' });
 
     const refs = buildSheetRefIndex([
       {
@@ -2105,17 +2123,15 @@ describe('runCondition', () => {
   });
 
   it('refuses a run that did not complete, even though a hard check also failed', () => {
-    // Both signals are present at once: the design constraint cannot reach T = 0.5 (y = 2x + 1
-    // spans [1, 21] over the bracket), and `0 >= 1` fails outright. A run that could not be
-    // completed is not an infeasible design, so the check failure must not promote it to an
-    // evaluated verdict — while its diagnostics stay reachable.
-    const doc = constrainedDoc({
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-        { name: 'T', value: 0.5 },
-      ],
-      checks: [{ id: 'impossible', kind: 'physical', lhs: '0', op: '>=', rhs: '1' }],
-    });
+    // y is lowest at x = 5, where it is 1, so no x gives the required 0.5. y both falls and rises, so nothing
+    // is proved. The requirement that 0 is at least 1 fails too.
+    const doc = constrained(
+      { T: 0.5, range: { min: 0.5, max: 0.5 } },
+      {
+        equations: [{ name: 'y', expr: '(x - 5)*(x - 5) + 1' }],
+        checks: [{ id: 'impossible', kind: 'critical', lhs: 0, op: '>=', rhs: 1 }],
+      },
+    );
     const run = runCondition(doc, primary, key('tt'), noDevices);
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
@@ -2125,84 +2141,57 @@ describe('runCondition', () => {
     // The run is not complete, and says why. The requirement that fails still decides the verdict of
     // the point.
     expect(issueFindings(run).flatMap(findingLines).map(lineText)[0]).toBe(
-      'No value of x from 0 to 10 makes y equal to T.',
+      'The tool found no x that meets y = T.',
     );
-    expect(verdicts(run.points)).toEqual(['non-compliant']);
+    expect(verdicts(run.points)).toEqual(['non-compliant', undefined, undefined]);
     expect(why(run)[0]).toBe('impossible fails.');
     expect(aggregateConditionRuns([run]).verdict?.verdict).toBe('non-compliant');
   });
 
   it('is non-compliant where the design fails at one range end alone, and names the end', () => {
-    // Base T = 5 lands x = 2, clearing a 1.6 floor; the lo end holds the same hardware at
-    // T = 3, landing x = 1, which does not. The sheet follows its worst point, and each point keeps
-    // its own verdict.
-    const doc = constrainedDoc({
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-        { name: 'T', value: 5 },
-        { name: 'T_lo', value: 3 },
-        { name: 'x_floor', value: 1.6 },
-      ],
-      operatingRange: [{ name: 'lo', set: { T: 'T_lo' } }],
-    });
+    // x is 2 at the design point and 3 at the upper end, above the floor of 1.6. It is 1 at the lower end.
+    const doc = constrained({ floor: 1.6 });
     const run = runCondition(doc, primary, key('tt'), noDevices);
     expect(run.state).toBe('evaluated');
     if (run.state !== 'evaluated') return;
     expect(run.result.verdict).toMatchObject({
       verdict: 'non-compliant',
-      decidedBy: [{ rangeEnd: 'lo' }],
-      failed: [{ kind: 'requirement', end: 'lo', cause: { kind: 'fails' } }],
+      decidedBy: [{ rangeEnd: 'T=lo' }],
+      failed: [{ kind: 'requirement', end: 'T=lo', cause: { kind: 'fails' } }],
     });
-    expect(run.points.map((p) => p.rangeEnd)).toEqual([undefined, 'lo']);
-    expect(verdicts(run.points)).toEqual(['compliant', 'non-compliant']);
+    expect(run.points.map((p) => p.rangeEnd)).toEqual([undefined, 'T=lo', 'T=hi']);
+    expect(verdicts(run.points)).toEqual(['compliant', 'non-compliant', 'compliant']);
   });
 
   it('is undetermined where the design complies and a range end is undetermined', () => {
-    // Base T = 5 lands x = 2 and the floor passes; the lo end asks for T = 0.5, which
-    // y = 2x + 1 cannot reach over the bracket, so nothing is measured there. The end is
-    // undetermined, never a failure, never a pass, and never a reason to drop the run.
-    const doc = constrainedDoc({
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-        { name: 'T', value: 5 },
-        { name: 'T_bad', value: 0.5 },
-        { name: 'x_floor', value: 0.5 },
-      ],
-      operatingRange: [{ name: 'lo', set: { T: 'T_bad' } }],
-    });
+    // The lower end asks for y = 0.5, and y is at least 1 for every x from 0 to 10.
+    const doc = constrained({ range: { min: 0.5, max: 7 } });
     const run = runCondition(doc, primary, key('tt'), noDevices);
     expect(run.state).toBe('evaluated');
     if (run.state !== 'evaluated') return;
     expect(run.points.map((p) => [p.rangeEnd, p.verdict?.verdict])).toEqual([
       [undefined, 'compliant'],
-      ['lo', 'undetermined'],
+      ['T=lo', 'undetermined'],
+      ['T=hi', 'compliant'],
     ]);
     expect(aggregateConditionRuns([run]).verdict).toEqual({
       verdict: 'undetermined',
-      decidedBy: [{ key: key('tt'), rangeEnd: 'lo' }],
+      decidedBy: [{ key: key('tt'), rangeEnd: 'T=lo' }],
     });
     expect(verdictText(run.result.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because x has no solution in its search range at range end lo.',
+      'The verdict is undetermined, because no value was found for x at range end T=lo.',
     ]);
     // The end's own reason travels with its point.
-    expect(why(run, 1).join(' ')).toMatch(/^No value of x from 0 to 10 makes y equal to T\./);
+    expect(why(run, 1).join(' ')).toMatch(/^The tool found no x that meets y = T\./);
   });
 
   it('gives a refused condition one point with no verdict per point it was not asked at', () => {
-    const doc = constrainedDoc({
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-        { name: 'T', value: 5 },
-        { name: 'T_lo', value: 3 },
-        { name: 'x_floor', value: 0.5 },
-      ],
-      operatingRange: [{ name: 'lo', set: { T: 'T_lo' } }],
-    });
-    const run = runCondition(doc, primary, key('ff'), noDevices);
+    const run = runCondition(constrained(), primary, key('ff'), noDevices);
     expect(run.state).toBe('not-evaluated');
     expect(run.points.map((p) => [p.rangeEnd, p.verdict?.verdict])).toEqual([
       [undefined, undefined],
-      ['lo', undefined],
+      ['T=lo', undefined],
+      ['T=hi', undefined],
     ]);
     // Each point says what stopped the condition.
     expect(why(run)[0]).toMatch(/^The device nmos_demo has no table at ff/);
@@ -2629,7 +2618,7 @@ describe('worstPointByCheck — where each check is tightest', () => {
       device,
       [key('tt'), key('ss', -40)],
       () => undefined,
-      REFS,
+      undefined,
       key('tt'),
     );
     const worst = worstPointByCheck(runs);
@@ -2658,7 +2647,7 @@ describe('worstPointByCheck — where each check is tightest', () => {
       device,
       [key('tt'), key('ss', -40)],
       () => undefined,
-      REFS,
+      undefined,
       key('tt'),
     );
     expect(runs.map((r) => r.design)).toEqual(['sized', 'checked']);
@@ -2753,7 +2742,7 @@ describe('headroomOfRuns', () => {
   const ota = librarySheet('otas/five-transistor-ota.json');
   const nominal = soleDevice([libTable]);
   const at = nominal.keys[0];
-  const runs = runConditions(ota, nominal, [at], () => undefined, REFS, at);
+  const runs = runConditions(ota, nominal, [at], () => undefined, undefined, at);
 
   it('gives what the result of the one condition gives, with the condition of each point', () => {
     const [run] = runs;
@@ -2765,12 +2754,12 @@ describe('headroomOfRuns', () => {
   });
 
   it('counts a range end where another requirement has no number', () => {
-    const doc: SheetDoc = {
+    const doc: LinedSheet = {
       ...ota,
       equations: [...ota.equations, { name: 'root', expr: 'sqrt(CM_dc - CM_lo - 0.01)' }],
       checks: [...ota.checks, { id: 'root', kind: 'spec', lhs: 'root', op: '>=', rhs: '0' }],
     };
-    const open = runConditions(doc, nominal, [at], () => undefined, REFS, at);
+    const open = runConditions(doc, nominal, [at], () => undefined, undefined, at);
     const [lo] = open[0].result!.rangeEnds!;
     expect(lo.error).toContain('root');
     expect(headroomOfRuns(open, at)).toEqual(headroomOfRuns(runs, at));
@@ -2822,7 +2811,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
       valuesOf(tableAt(device, tt, undefined)),
       4,
       projectingResolver(noDevices, tt),
-      REFS,
+      undefined,
       { range: 'checked' },
     );
     const {
@@ -2830,7 +2819,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
       base,
       design,
       ...sweep
-    } = sweepAtCondition(doc, param, device, tt, noDevices, REFS, {
+    } = sweepAtCondition(doc, param, device, tt, noDevices, undefined, {
       base: tt,
       points: 4,
       range: 'checked',
@@ -2845,7 +2834,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
 
   it('takes its ends from the caller, and names what is missing', () => {
     const swept = (name: string, ends?: { min: number; max: number }) =>
-      sweepAtCondition(doc, name, device, ss, noDevices, REFS, { base: tt, points: 2, ends });
+      sweepAtCondition(doc, name, device, ss, noDevices, undefined, { base: tt, points: 2, ends });
     const [min, max] = [1.5e-5, 2e-5];
     expect(swept('I_tail', { min, max }).x).toEqual([min, max]);
     expect(swept('I_tail', { min: max, max: min })).toMatchObject({ x: [], none: 'no-ends' });
@@ -2853,7 +2842,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
   });
 
   it('reads, at every sample, the design sized at the base with that value and held here', () => {
-    const swept = sweepAtCondition(doc, param, device, ss, noDevices, REFS, {
+    const swept = sweepAtCondition(doc, param, device, ss, noDevices, undefined, {
       base: tt,
       points: 3,
     });
@@ -2864,7 +2853,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
         device,
         [ss],
         noDevices,
-        REFS,
+        undefined,
         tt,
       );
       expect(held.design).toBe('checked');
@@ -2887,7 +2876,9 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     ).toBe(true);
     expect(swept.verdicts.some((v) => v !== null)).toBe(true);
     // The sized design is not the design sized at ss: the two sweeps differ.
-    const sizedThere = sweepAtCondition(doc, param, device, ss, noDevices, REFS, { points: 3 });
+    const sizedThere = sweepAtCondition(doc, param, device, ss, noDevices, undefined, {
+      points: 3,
+    });
     expect(sizedThere.design).toBe('sized');
     expect(sizedThere.checks.map((c) => c.marginPct)).not.toEqual(
       swept.checks.map((c) => c.marginPct),
@@ -2896,7 +2887,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
 
   it('carries no margins where the base cannot be evaluated, and gives no sample a verdict', () => {
     // The base condition is not characterized: nothing is sized, so nothing is held.
-    const swept = sweepAtCondition(doc, param, device, ss, noDevices, REFS, {
+    const swept = sweepAtCondition(doc, param, device, ss, noDevices, undefined, {
       base: key('ff'),
       points: 2,
     });
@@ -3015,20 +3006,18 @@ describe('the verdict of a point beside its completeness', () => {
   const noDevices = (): undefined => undefined;
 
   it('reads a design that fails a requirement and is not complete as both', () => {
-    // The matched mirror bank with its output rail at the top of its range: the output device is
+    // The matched mirror bank with its output rail near the supply: the output device is
     // asked for 1.6 V across it, above the 1.2 V the table holds, so it is not sized and what reads
     // it is withheld, while the matching budget, which does not read it, fails outright at a limit
     // of 2 % of one element's current. The verdict is non-compliant, since a requirement that fails
     // decides it whatever else is unknown, and completeness says the run is not complete.
     const doc0 = librarySheet('mirrors-bias/matched-mirror-bank.json');
-    const max = doc0.params.find((p) => p.name === 'V_out')?.max;
-    expect(max).toBe(1.6);
     const [run] = runConditions(
-      withParams(doc0, { V_out: 1.6, match_target: 0.02 }),
+      withNumbers(doc0, { 'V(out)': 1.6, match_target: 0.02 }),
       at(libTable),
       [tt],
       noDevices,
-      REFS,
+      undefined,
       tt,
     );
     expect(run.state).toBe('not-evaluated');
@@ -3238,18 +3227,12 @@ describe('what a set of condition runs says as data', () => {
 
   it('says why a set of conditions was declined, as data', () => {
     // Several conditions and no base.
-    const [none] = runConditions(constrainedDoc(), primary, [tt, ss], noDevices);
+    const [none] = runConditions(constrained(), primary, [tt, ss], noDevices);
     expect(none.state === 'not-evaluated' && none.issues).toEqual([
       expect.objectContaining({ kind: 'no-design', reason: 'no-base' }),
     ]);
     // The base was not evaluated: T = 0.5 cannot be reached, so nothing is held at ss.
-    const unreachable = constrainedDoc({
-      params: [
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-        { name: 'T', value: 0.5 },
-      ],
-      checks: [],
-    });
+    const unreachable = constrained({ T: 0.5, range: { min: 0.5, max: 0.5 } }, { checks: [] });
     const [base, other] = runConditions(unreachable, primary, [tt, ss], noDevices, undefined, tt);
     expect(other.state === 'not-evaluated' && other.issues).toEqual([
       expect.objectContaining({ kind: 'no-design', reason: 'no-design-at-base', base: tt }),
@@ -3295,36 +3278,18 @@ describe('what a set of condition runs says as data', () => {
     ]);
   });
 
-  it('points a sheet that does not validate at the item the sheet itself shows, with its cause', () => {
-    const doc = constrainedDoc({
-      checks: [{ id: 'floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor', tolPct: -1 }],
-    });
-    const run = runCondition(doc, primary, tt, noDevices);
-    expect(run.state).toBe('not-evaluated');
-    if (run.state !== 'not-evaluated') return;
-    expect(run.issues.map((i) => i.kind)).toEqual(['invalid-sheet-or-ref']);
-    const on = run.issues[0].kind === 'invalid-sheet-or-ref' ? run.issues[0].on : [];
-    expect(on).toEqual([{ kind: 'requirement', path: [], name: 'floor' }]);
-    // The same item, failed with the same cause, as in the list the sheet's own run gives.
-    const mine = run.items?.find((i) => i.kind === 'requirement' && i.name === 'floor');
-    const sheets = runSheet(doc, valuesOf(tableAt(primary, tt, undefined))).items?.find(
-      (i) => i.kind === 'requirement' && i.name === 'floor',
-    );
-    expect(mine?.status).toBe('failed');
-    expect(mine).toEqual(sheets);
-  });
-
   it('runs a sheet that declares a name twice as runSheet does, and withholds what reads it', () => {
-    const base = constrainedDoc({});
-    const doc: SheetDoc = {
-      ...base,
-      equations: [
-        ...base.equations,
-        { name: 'twice', expr: '1' },
-        { name: 'twice', expr: '2' },
-        { name: 'reads', expr: 'twice+1' },
-      ],
-    };
+    const doc = constrained(
+      {},
+      {
+        equations: [
+          { name: 'y', expr: '2*x + 1' },
+          { name: 'twice', expr: '1' },
+          { name: 'twice', expr: '2' },
+          { name: 'reads', expr: 'twice+1' },
+        ],
+      },
+    );
     const run = runCondition(doc, primary, tt, noDevices);
     const alone = runSheet(doc, valuesOf(tableAt(primary, tt, undefined)));
     expect(run.result?.verdict?.verdict).toBe('undetermined');

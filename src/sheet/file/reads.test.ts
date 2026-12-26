@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REFS, loadLibrary } from '../library.fixtures';
+import { LIBRARY, wholeFile } from '../library.fixtures';
 import {
   replaceMissing,
   typeEquation,
@@ -8,24 +8,28 @@ import {
   typeValue,
   type Change,
 } from './change';
-import { convertSheet } from './convert';
 import { fieldsOf } from './fields';
 import { example } from './file.fixtures';
 import type { FileSheet } from './form';
 import type { EntryPath } from './text';
-import { ldoSheet } from './fromnetlist.fixtures';
+import { ldoPair } from './fromnetlist.fixtures';
+import { filled, type Pair } from './pair';
 import { lineReader, type ColumnsOf, type LineKind } from './reads';
+import { split } from './split';
 
-const fileOf = (change: Change): FileSheet => {
+const made = (change: Change): Pair => {
   if ('refused' in change) throw new Error(change.refused);
-  return change.file;
+  return change.pair;
 };
+/** What a change makes, with each number in its field, as the screen reads its lines. */
+const fileOf = (change: Change): FileSheet => filled(made(change));
 /** The LDO after some lines, typed one after the other. */
-const typed = (...lines: string[]): FileSheet =>
+const ldo = (...lines: string[]): Pair =>
   lines.reduce(
-    (file, line) => fileOf((/[<>]/.test(line) ? typeRequirement : typeEquation)(file, line)),
-    ldoSheet(),
+    (pair, line) => made((/[<>]/.test(line) ? typeRequirement : typeEquation)(pair, line)),
+    ldoPair(),
   );
+const typed = (...lines: string[]): FileSheet => filled(ldo(...lines));
 /** The lines as they stand: a name alone is one that nothing defines. */
 function shown(file: FileSheet): string[] {
   const { missing } = lineReader(file);
@@ -91,12 +95,12 @@ describe('the names that nothing defines', () => {
   });
 
   it('take another name everywhere at once', () => {
-    const file = typed('Rotu >= 1 k', 'Rout = M1.ro', 'x = 2*Rotu', 'y = Rotu^2');
-    const next = fileOf(replaceMissing(file, 'Rotu', 'Rout'));
+    const pair = ldo('Rotu >= 1 k', 'Rout = M1.ro', 'x = 2*Rotu', 'y = Rotu^2');
+    const next = fileOf(replaceMissing(pair, 'Rotu', 'Rout'));
     expect(next.equations?.map((e) => e.expr)).toEqual(['M1.ro', '2*Rout', 'Rout^2']);
     expect(next.checks?.[0].lhs).toBe('Rout');
     expect(lineReader(next).missing).toEqual([]);
-    expect(replaceMissing(file, 'x', 'y')).toEqual({ refused: 'x is defined already.' });
+    expect(replaceMissing(pair, 'x', 'y')).toEqual({ refused: 'x is defined already.' });
   });
 });
 
@@ -166,9 +170,9 @@ describe('the first mistake of a line', () => {
   });
 
   it('is none in a loop through a transistor, because the calculation can search there', () => {
-    const file = typed('Wx = 1e-6*M5.gm/M5.id');
-    const M5 = file.transistors!.findIndex((t) => t.name === 'M5');
-    const next = fileOf(typeValue(file, ['transistors', M5, 'W'], 'Wx'));
+    const pair = ldo('Wx = 1e-6*M5.gm/M5.id');
+    const M5 = pair.sheet.transistors!.findIndex((t) => t.name === 'M5');
+    const next = fileOf(typeValue(pair, ['transistors', M5, 'W'], 'Wx'));
     expect(next.transistors![M5]).toMatchObject({ W: 'Wx' });
     expect(mistake('Wx = 1e-6*M5.gm/M5.id', 'equation', next)).toBeUndefined();
   });
@@ -191,11 +195,11 @@ describe('the first mistake of a line', () => {
 });
 
 describe('the first mistake in a field', () => {
-  const inField = (path: EntryPath, text: string, file = ldoSheet()): unknown => {
-    const found = lineReader(fileOf(typeValue(file, path, text))).mistakeAt(path);
+  const inField = (path: EntryPath, text: string, pair = ldoPair()): unknown => {
+    const found = lineReader(fileOf(typeValue(pair, path, text))).mistakeAt(path);
     return found && [found.kind, found.word, ...found.fixes.map((f) => f.line)];
   };
-  const M9 = ldoSheet().transistors!.findIndex((t) => t.name === 'M9');
+  const M9 = ldoPair().sheet.transistors!.findIndex((t) => t.name === 'M9');
   const [L, gm_id, VIN] = [
     ['transistors', M9, 'L'],
     ['transistors', M9, 'gm_id'],
@@ -215,10 +219,10 @@ describe('the first mistake in a field', () => {
   });
 
   it('is that of the ratio, where the field of a width holds one', () => {
-    const file = typed('Rout = 1/M9.gds', 'k = M9.gm/M0.gm');
-    const at = file.transistors!.findIndex((t) => t.name === 'M5');
+    const pair = ldo('Rout = 1/M9.gds', 'k = M9.gm/M0.gm');
+    const at = pair.sheet.transistors!.findIndex((t) => t.name === 'M5');
     const inRatio = (text: string): unknown => {
-      const found = lineReader(fileOf(typeFactor(file, at, text))).mistakeAt([
+      const found = lineReader(fileOf(typeFactor(pair, at, text))).mistakeAt([
         'transistors',
         at,
         'W',
@@ -232,29 +236,31 @@ describe('the first mistake in a field', () => {
   });
 
   it('offers no field its own name', () => {
-    const file = { ...ldoSheet(), params: [], imposed: {} };
-    expect(inField(VIN, 'VIN', file)).toEqual(['unknown-name', 'VIN']);
+    const { sheet } = ldoPair();
+    const pair = split({ ...sheet, imposed: { VIN: null } });
+    expect(inField(VIN, 'VIN', pair)).toEqual(['unknown-name', 'VIN']);
   });
 
   it('is none for a number, a name that a line gives, and an expression that can be read', () => {
     for (const text of ['12', '6*sqrt(4)', 'x', '1.2*M8.gm_id', 'M9.gm/2', 'find'])
-      expect(inField(gm_id, text, typed('x = 2*M1_gm'))).toBeUndefined();
+      expect(inField(gm_id, text, ldo('x = 2*M1_gm'))).toBeUndefined();
   });
 
   it('is that of an equation with the name of the field', () => {
-    const file = fileOf(typeValue(ldoSheet(), ['elements', 0, 'value'], '2*x'));
-    const next = fileOf(typeEquation(file, 'x = R1 + 1'));
+    const pair = made(typeValue(ldoPair(), ['elements', 0, 'value'], '2*x'));
+    const next = fileOf(typeEquation(pair, 'x = R1 + 1'));
     const { mistakeAt, mistakeIn } = lineReader(next);
-    expect(mistakeAt(['elements', 0, 'value'])?.word).toBe('R1 and x read each other');
-    expect(mistakeIn('x = R1 + 1', 'equation')?.word).toBe('');
+    // The first line of the loop has the words, and the others only the mark.
+    expect(mistakeIn('x = R1 + 1', 'equation')?.word).toBe('x and R1 read each other');
+    expect(mistakeAt(['elements', 0, 'value'])).toMatchObject({ kind: 'loop', word: '' });
   });
 
   it('is a value that the tool calculates, where a simplification holds V_DS at typed values', () => {
-    const file = {
+    const pair = split({
       ...example('five-transistor-ota'),
       simplifications: ['no-channel-length-modulation'],
-    };
-    const found = (text: string) => inField(['simplifications', 0, 'vds'], text, file);
+    });
+    const found = (text: string) => inField(['simplifications', 0, 'vds'], text, pair);
     expect(found('V(tail)/2')).toEqual(['not-typed', 'V(tail)']);
     expect(found('2*in.vgs')).toEqual(['not-typed', 'in.vgs']);
     expect(found('GBW')).toEqual(['not-typed', 'GBW']);
@@ -266,11 +272,12 @@ describe('the first mistake in a field', () => {
 });
 
 describe('units that do not fit', () => {
-  const file = typed('a = V(VOUT) + M1.id', 'k = M9.gm/M0.gm', 'Rout = 1/M9.gds', 'b = 2*a');
+  const pair = ldo('a = V(VOUT) + M1.id', 'k = M9.gm/M0.gm', 'Rout = 1/M9.gds', 'b = 2*a');
+  const file = filled(pair);
   const M9 = file.transistors!.findIndex((t) => t.name === 'M9');
   const inField = (path: EntryPath, text: string): string | undefined => {
-    const change = typeValue(file, path, text) as Exclude<Change, { refused: string }>;
-    return lineReader(change.file).unitClashAt(change.path ?? path);
+    const change = typeValue(pair, path, text) as Exclude<Change, { refused: string }>;
+    return lineReader(filled(change.pair)).unitClashAt(change.path ?? path);
   };
 
   it('are told at the line that has them, and not at one that reads it', () => {
@@ -288,7 +295,7 @@ describe('units that do not fit', () => {
     ['k >= dB(Rout/R1)', 'A ratio compared with dB'],
     ['foo >= 1 V', undefined],
   ])('are told in the requirement %s', (line, words) => {
-    const next = fileOf(typeRequirement(file, line));
+    const next = fileOf(typeRequirement(pair, line));
     const place = ['checks', next.checks!.length - 1];
     expect(lineReader(next).unitClashAt(place)).toBe(words);
   });
@@ -309,7 +316,7 @@ describe('units that do not fit', () => {
   it('are told in the ratio, where the field of a width holds one', () => {
     const at = file.transistors!.findIndex((t) => t.name === 'M5');
     const inRatio = (text: string): string | undefined =>
-      lineReader(fileOf(typeFactor(file, at, text))).unitClashAt(['transistors', at, 'W']);
+      lineReader(fileOf(typeFactor(pair, at, text))).unitClashAt(['transistors', at, 'W']);
     expect(inRatio('Rout')).toBe('This gives Ω, not a pure number');
     for (const text of ['4', 'find', 'k', '2*k']) expect(inRatio(text)).toBeUndefined();
   });
@@ -341,8 +348,8 @@ describe('a column that only the table of a transistor has', () => {
 });
 
 it('finds no mistake in the sheets of the library', () => {
-  const wrong = loadLibrary().flatMap(({ file: path, doc }) => {
-    const file = convertSheet(doc, { library: REFS, path }).file!;
+  const wrong = [...LIBRARY.keys()].flatMap((path) => {
+    const file = wholeFile(path);
     const reader = lineReader(file);
     const lines = [
       ...(file.equations ?? []).map((e) => reader.mistakeIn(`${e.name} = ${e.expr}`, 'equation')),
@@ -408,31 +415,31 @@ it('finds the capacitances of nodes that an expression reads itself', () => {
 });
 
 describe('a line in place of an equation', () => {
-  const file = typed('Rout = M1.ro || R1', 'A = M1.gm*Rout');
+  const pair = ldo('Rout = M1.ro || R1', 'A = M1.gm*Rout');
   const lines = (change: Change): string[] =>
     fileOf(change).equations!.map((e) => `${e.name} = ${e.expr}`);
 
   it('renames the equation everywhere where only its name is another one', () => {
-    expect(lines(typeEquation(file, 'R_o = M1.ro || R1', ['equations', 0]))).toEqual([
+    expect(lines(typeEquation(pair, 'R_o = M1.ro || R1', ['equations', 0]))).toEqual([
       'R_o = M1.ro || R1',
       'A = M1.gm*R_o',
     ]);
-    expect(typeEquation(file, 'A = M1.ro || R1', ['equations', 0])).toEqual({
+    expect(typeEquation(pair, 'A = M1.ro || R1', ['equations', 0])).toEqual({
       refused: 'A is defined already.',
     });
   });
 
   it('is another equation where its expression is another one too', () => {
-    const change = typeEquation(file, 'R_o = M2.ro || R1', ['equations', 0]);
+    const change = typeEquation(pair, 'R_o = M2.ro || R1', ['equations', 0]);
     expect(lines(change)).toEqual(['R_o = M2.ro || R1', 'A = M1.gm*Rout']);
     expect(shown(fileOf(change))).toEqual(['R_o=', 'A=', 'Rout']);
   });
 });
 
 it('makes an equation of a value that gets an expression', () => {
-  const change = typeEquation(ldoSheet(), 'n = 3');
-  const { file, path } = change as Exclude<Change, { refused: string }>;
-  const next = typeValue(file, path, 'M9.W/M0.W');
+  const change = typeEquation(ldoPair(), 'n = 3');
+  const { pair, path } = change as Exclude<Change, { refused: string }>;
+  const next = typeValue(pair, path, 'M9.W/M0.W');
   expect(next).toMatchObject({ path: ['equations', 0] });
   expect(fileOf(next).equations).toEqual([{ name: 'n', expr: 'M9.W/M0.W' }]);
 });

@@ -17,7 +17,7 @@ import {
   widthsNotCheckedText,
   widthsOf,
 } from './index';
-import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { linesOfFile, linesOnTables, m1Of, oneTransistor } from './file/file.fixtures';
 import type { FileSheet } from './file';
 import { olderForm } from './lines.fixtures';
 
@@ -49,20 +49,17 @@ const one = (W: number, vds = 0.6, states: Stated = {}): FileSheet =>
       ],
     },
   );
-/** A sheet with each of `parts` as a block, on the table of its name. */
-const parent = (parts: Record<string, [file: FileSheet, device?: string]>): FileSheet => ({
+/** A sheet with each of `parts` as a block. */
+const parent = (parts: Record<string, FileSheet>): FileSheet => ({
   formatVersion: 3,
   title: 'parent',
-  blocks: Object.entries(parts).map(([name, [, device]]) => ({
-    name,
-    ref: name,
-    ...(device ? { device } : {}),
-  })),
-  sheets: Object.entries(parts).map(([name, [sheet]]) => ({ name, sheet })),
+  blocks: Object.keys(parts).map((name) => ({ name, ref: name })),
+  sheets: Object.entries(parts).map(([name, sheet]) => ({ name, sheet })),
 });
 const tables: Record<string, DeviceTable> = { nch: nmos, pch: pmos };
-const run = (file: FileSheet, table = nmos) =>
-  runSheet(linesOfFile(file), table, (name) => tables[name]);
+/** The result on `table`, with the transistors at the addresses in `others` on the tables named there. */
+const run = (file: FileSheet, table = nmos, others: Record<string, string> = {}) =>
+  runSheet(linesOnTables(file, others), table, (name) => tables[name]);
 
 const POLARITIES: [string, DeviceTable, number][] = [
   ['NMOS', nmos, 0.6],
@@ -92,7 +89,7 @@ describe('the smallest width of a transistor', () => {
       expect(res.widthsNotChecked).toBeUndefined();
 
       // The same transistor in a block of another sheet.
-      const outer = run(parent({ m1: [one(W, vds), table.id.device] }), table);
+      const outer = run(parent({ m1: one(W, vds) }), table, { 'm1.M1': table.id.device });
       expect(widthsOf(outer)).toEqual([{ ...w, id: 'm1.M1.min-width', device: 'm1.M1' }]);
       expect(outer.verdict?.verdict).toBe(verdict);
     });
@@ -146,17 +143,19 @@ describe('the smallest width of a transistor', () => {
   it('lists the transistors with the smallest margin first', () => {
     const res = run(
       parent({
-        wide: [one(5000 * nm)],
-        p: [one(500 * nm, -0.6), 'pch'],
-        off: [one(500 * nm, 0.6, { gm_id: 90 })],
-        narrow: [one(310 * nm)],
+        wide: one(5000 * nm),
+        p: one(500 * nm, -0.6),
+        off: one(500 * nm, 0.6, { gm_id: 90 }),
+        narrow: one(310 * nm),
       }),
+      nmos,
+      { 'p.M1': 'pch' },
     );
     expect(widthsOf(res).map((d) => d.device)).toEqual(['narrow.M1', 'p.M1', 'wide.M1', 'off.M1']);
   });
 
   it('is called the smallest width, in metres, and says what is wrong with a failing one', () => {
-    const doc = parent({ m1: [one(310 * nm)] });
+    const doc = parent({ m1: one(310 * nm) });
     expect(checkLabelOf(linesOfFile(doc), 'm1.M1.min-width')).toBe('smallest width of m1.M1');
     expect(checkUnitOf(linesOfFile(doc), 'm1.M1.min-width')).toBe('m');
     const said = (d: FileSheet): string[] => {
@@ -203,8 +202,8 @@ describe('the smallest width of a transistor', () => {
 describe('a table that gives no smallest width', () => {
   const silent = named(demo, 'nch_x');
   const known: Record<string, DeviceTable> = { ...tables, nch_x: silent };
-  const on = (file: FileSheet, table = silent) =>
-    runSheet(linesOfFile(file), table, (name) => known[name]);
+  const on = (file: FileSheet, others: Record<string, string> = {}) =>
+    runSheet(linesOnTables(file, others), silent, (name) => known[name]);
 
   it('gives no check and no verdict of its own, and the result names it', () => {
     const res = on(one(110 * nm));
@@ -218,7 +217,9 @@ describe('a table that gives no smallest width', () => {
   });
 
   it('is named once, whatever number of transistors reads it', () => {
-    const two = on(parent({ a: [one(310 * nm)], b: [one(310 * nm)], c: [one(500 * nm), 'nch'] }));
+    const two = on(parent({ a: one(310 * nm), b: one(310 * nm), c: one(500 * nm) }), {
+      'c.M1': 'nch',
+    });
     expect(two.widthsNotChecked).toEqual({ tables: ['nch_x'], all: false });
     expect(widthsNotCheckedText(two.widthsNotChecked!)).toBe(
       'nch_x gives no smallest width, so its widths are not checked.',

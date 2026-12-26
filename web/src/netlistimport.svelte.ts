@@ -97,7 +97,7 @@ export interface OpenedCall {
 
 /** A new sheet, and what goes with it as long as it is open. */
 export interface NewSheet {
-  readonly file: sheetFile.FileSheet;
+  readonly pair: sheetFile.Pair;
   /** The name of the netlist, its lines that were not read, and the notes on the other lines. */
   readonly netlist: string;
   readonly unread: sheetFile.FromNetlist['unread'];
@@ -282,7 +282,7 @@ export class NetlistImport {
    *  meaning of its sizes, or a line that can hide a part. Otherwise the sheet opens at once. */
   readonly isOpen: boolean = $derived.by(
     () =>
-      !this.read?.file ||
+      !this.read?.pair ||
       !this.summary?.transistors ||
       this.source!.spice.candidates.length > 1 ||
       this.models.some((m) => !m.device) ||
@@ -311,7 +311,7 @@ export class NetlistImport {
   /** The new sheet. The tables that the designer picked are kept for a later netlist. */
   make(): NewSheet | undefined {
     const { source, read } = this;
-    if (!source || !read?.file) return undefined;
+    if (!source || !read?.pair) return undefined;
     const tables = { ...kept.tables };
     for (const { key } of this.models) {
       const pick = this.#picks[key];
@@ -321,7 +321,7 @@ export class NetlistImport {
     }
     keepTables(tables);
     return {
-      file: read.file,
+      pair: read.pair,
       netlist: source.name,
       unread: read.unread,
       notes: read.notes,

@@ -1,130 +1,77 @@
 {
+  "formatVersion": 3,
   "title": "Source follower",
-  "description": "A source follower (common-drain buffer): the drain sits at VDD, the source drives the load, and the output tracks the input one gate-source drop below it. The voltage gain $A_v = g_m/(g_m + g_{ds} + 1/R_L)$ is just under unity and the output resistance is about $1/g_m$, so this stage buffers a high-impedance node into a resistive load $R_L$ without voltage gain. The DC level shift is one $V_{GS}$: $V_{out} = V_{in} - V_{GS}$. $V_{GS}$ is not known before sizing, yet the drain-source voltage $V_{DD} - V_{out}$ the device is sized at depends on it, so vgs_est is solved: the engine searches its range for the value that equals the sized device's own $V_{GS}$, and its stored value is never read. The body is assumed tied to the source ($V_{SB} = 0$), so no body effect appears and $g_{mb}$ drops out of the gain. That is an assumption about the layout, not an algebraic convenience: it requires an isolated body — a deep-n-well NMOS, or the PMOS-in-its-own-well version of this stage. On a bulk-grounded device the source-body generator loads the source directly; measured on a sky130 tt realization at these defaults it is about 52 uS against a 240 uS $g_m$, which pulls the gain from 0.95 down to roughly 0.79 and misses the 0.85 target. In a shared well, this sheet does not describe the circuit. The gate is held at $V_{in}$, the input voltage the application presents, so no gate is a port; the bias current is drawn as an ideal source from the output to ground, and $R_L$ is a small-signal load only, not drawn, so it takes no DC current.",
-  "polarity": "n",
+  "description": "A source follower (common-drain buffer): the drain sits at VDD, the source drives the load, and the output tracks the input one gate-source drop below it. The voltage gain $A_v = g_m/(g_m + g_{ds} + 1/R_L)$ is just under unity and the output resistance is about $1/g_m$, so this stage buffers a high-impedance node into a resistive load $R_L$ without voltage gain. The DC level shift is one $V_{GS}$: $V_{out} = V_{in} - V_{GS}$. $V_{GS}$ is not known before sizing, yet the drain-source voltage $V_{DD} - V_{out}$ the device is sized at depends on it, so the tool finds the output voltage at which the two agree. The body is assumed tied to the source ($V_{SB} = 0$), so no body effect appears and $g_{mb}$ drops out of the gain. That is an assumption about the layout, not an algebraic convenience: it requires an isolated body — a deep-n-well NMOS, or the PMOS-in-its-own-well version of this stage. On a bulk-grounded device the source-body generator loads the source directly; simulated on sky130 at the typical corner with the numbers of the example, it is about 52 uS against a 240 uS $g_m$, which pulls the gain from 0.95 down to roughly 0.79 and misses the 0.85 target. In a shared well, this sheet does not describe the circuit. The gate is held at $V_{in}$, the input voltage the application presents, so no gate is a port; the bias current is drawn as an ideal source from the output to ground, and $R_L$ is a small-signal load only, not drawn, so it takes no DC current.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "V_in",
       "label": "input voltage",
-      "value": 1.2,
-      "min": 0.6,
-      "max": 1.7,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "input DC voltage; the output sits one vgs below it",
-      "class": "independent"
+      "note": "input DC voltage; the output sits one vgs below it"
     },
     {
       "name": "R_L",
       "label": "load resistor",
-      "value": 100e3,
+      "owner": "spec",
       "unit": "ohm",
-      "role": "spec",
       "note": "load resistance at the source, a small-signal load only: the gain and output-resistance equations and the loading check read it, but it is not drawn, so it takes none of the DC bias current. It may be large (a light load approaches Av -> gm/(gm+gds))"
     },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 0.85,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
       "note": "buffer gain target, below unity"
     },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 30e-9,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
       "note": "input-referred thermal density budget"
     },
-    {
-      "name": "I_bias",
-      "label": "bias current",
-      "value": 20e-6,
-      "min": 2e-6,
-      "max": 200e-6,
-      "unit": "A",
-      "role": "choice",
-      "note": "bias current the follower carries",
-      "class": "independent"
-    },
+    { "name": "I_bias", "label": "bias current", "owner": "choice", "unit": "A", "note": "bias current the follower carries" },
     {
       "name": "gm_id",
       "label": "gm/ID",
-      "value": 12,
-      "min": 6,
-      "max": 18,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "higher gm/ID raises gm (gain closer to 1, lower Rout) at the cost of headroom"
     },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "vgs_est",
-      "label": "follower V_GS",
-      "value": 0.57,
-      "min": 0.2,
-      "max": 1.8,
-      "unit": "V",
-      "role": "choice",
-      "solveFor": "vgs",
-      "note": "the follower's gate-source drop, which places its drain-source bias at VDD - V_in + vgs_est. Solved, not retuned: the engine searches for the value that equals the sized device's own vgs, so the stored value is never read, and a table with a different threshold lands somewhere else (near 0.77 V on a sky130 tt nfet at these defaults). It is searched between 0.2 V, below the threshold region, and the 1.8 V supply"
-    }
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" }
   ],
-  "givens": {
-    "L": "L",
-    "id": "I_bias",
-    "gm_id": "gm_id",
-    "vds": "VDD - V_in + vgs_est",
-    "region": "saturation"
-  },
+  "imposed": { "vdd": "VDD", "in": "V_in" },
+  "transistors": [
+    { "name": "in", "label": "Follower device", "type": "n", "d": "vdd", "g": "in", "s": "out", "b": "out", "L": "L", "gm_id": "gm_id" }
+  ],
+  "elements": [{ "name": "ibias", "kind": "I", "between": ["out", "gnd"], "value": "I_bias" }],
   "equations": [
     {
       "name": "V_out",
-      "expr": "V_in - vgs",
+      "expr": "V_in - in.vgs",
       "unit": "V",
       "note": "the DC level shift: the output is one gate-source drop below the input"
     },
     {
       "name": "Av",
-      "expr": "gm/(gm + gds + 1/R_L)",
+      "expr": "in.gm/(in.gm + in.gds + 1/R_L)",
       "unit": "V/V",
       "note": "follower gain, below unity; gmb is absent because the body is tied to the source. On a bulk-grounded device it belongs in the denominator alongside gds, and costs roughly a sixth of the gain"
     },
-    {
-      "name": "Rout",
-      "expr": "1/(gm + gds + 1/R_L)",
-      "unit": "ohm",
-      "note": "output resistance, about 1/gm for a light load"
-    },
+    { "name": "Rout", "expr": "1/(in.gm + in.gds + 1/R_L)", "unit": "ohm", "note": "output resistance, about 1/gm for a light load" },
     {
       "name": "vn_in",
-      "expr": "vnth_m",
+      "expr": "in.vnth_m",
       "unit": "V/sqrt(Hz)",
       "note": "input-referred channel thermal density; the near-unity gain passes it through with little change"
     },
     {
       "name": "cgg_in",
-      "expr": "cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance the input terminal presents — this stage's gate capacitance. The table carries the TOTAL gate capacitance with no gate-drain split, so nothing here can weight the two terminals by how much each one swings. The drain sits at the supply, so there is no Miller multiplication to miss here; what there is instead is bootstrapping — the source follows the gate to within a few percent, taking most of $C_{GS}$ out of the driver's way, so this estimate OVERSTATES what the driver sees. No check reads it"
     },
@@ -136,24 +83,7 @@
     }
   ],
   "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -173,9 +103,5 @@
       "note": "the stage is actually buffering only while the load it drives is well above its own output resistance. Ten to one is the convention for that regime, not physics: at exactly ten to one the loaded gain still sits within about ten percent of what an unloaded follower would give, and below it the load, not the device, sets the gain"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "nodes": { "d": "vdd", "g": "in", "s": "out", "b": "out" },
-  "levels": { "vdd": "VDD", "in": "V_in" },
-  "elements": [{ "name": "ibias", "kind": "I", "between": ["out", "gnd"], "value": "I_bias" }]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

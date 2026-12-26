@@ -1,382 +1,153 @@
 {
+  "formatVersion": 3,
   "title": "Wide-swing cascode mirror",
-  "description": "The low-voltage cascode mirror. It keeps the matched-$V_{DS}$ accuracy of a cascode mirror but recovers the output swing a standard cascode wastes. The trick is the cascode gate bias: instead of the two-diode stack (which parks the mirror node a full $V_{GS}$ above ground), a single diode-connected NMOS at a low inversion level, carrying its own programmed current, sets a bias $V_{bias}$ that places the reference node about one saturation voltage and a small margin above ground. The output then only has to clear two stacked saturation voltages and that margin, with no threshold overhead, so the output can swing far lower than a standard cascode's $V_{GS} + V_{dsat}$ floor. Five devices are drawn. In the reference branch the reference mirror device carries the input current with its drain on the reference node, and the reference cascode stands on that node with its gate on $V_{bias}$ and its drain on the gate the two mirror devices share, where the input current enters. The bias diode is drawn, and $V_{bias}$ is its gate-source voltage. The reference node is solved under it by a design constraint: it sits where the reference cascode's gate-source voltage hangs it under $V_{bias}$, so wherever the design is held it moves with the devices, as silicon's does. The bias diode's inversion level is the choice that places it, and the node-margin check compares how far above the reference device's saturation voltage the node lands with node_margin, the margin that you want there. The output branch is drawn as the cascode current mirror draws it: the output mirror device is K times the reference device's width on the reference device's gate, with its current read off the table at its own drain voltage; the output cascode is K times the reference cascode's width on $V_{bias}$, in series with it and carrying that current; and the node between them is solved, by a one-unknown search on its position k_x, so that the gate-source voltage the cascode needs for that current hangs the node under $V_{bias}$. That node equals the reference node only where the output sits level with the reference cascode's drain; elsewhere it settles a few millivolts away, and the systematic-error equation reports what that costs. The sheet's own device is the output cascode; the other four are blocks. No gate is a port: the two cascode gates sit on the bias diode's node and the two mirror gates on the reference cascode's drain. Random matching is the Pelgrom spread of the bottom mirror pair; the cascodes only pass the current and so do not set the ratio.",
-  "polarity": "n",
+  "description": "The low-voltage cascode mirror. It keeps the matched-$V_{DS}$ accuracy of a cascode mirror but recovers the output swing a standard cascode wastes. The trick is the cascode gate bias: instead of the two-diode stack (which parks the mirror node a full $V_{GS}$ above ground), a single diode-connected NMOS at a low inversion level, carrying its own programmed current, sets a bias $V_{bias}$ that places the reference node about one saturation voltage and a small margin above ground. The output then only has to clear two stacked saturation voltages and that margin, with no threshold overhead, so the output can swing far lower than a standard cascode's $V_{GS} + V_{dsat}$ floor. Five devices are drawn. In the reference branch the reference mirror device carries the input current with its drain on the reference node, and the reference cascode stands on that node with its gate on $V_{bias}$ and its drain on the gate the two mirror devices share, where the input current enters. The bias diode is drawn, and $V_{bias}$ is its gate-source voltage. The reference node sits where the reference cascode's gate-source voltage hangs it under $V_{bias}$, so wherever the design is held it moves with the devices, as silicon's does. The bias diode's inversion level is the choice that places it, and the node-margin check compares how far above the reference device's saturation voltage the node lands with node_margin, the margin that you want there. The output branch is drawn as the cascode current mirror draws it: the output mirror device is K times the reference device's width on the reference device's gate, with its current read off the table at its own drain voltage; the output cascode is K times the reference cascode's width on $V_{bias}$, in series with it and carrying that current. The node between them lies below $V_{bias}$ by the gate-source voltage that the cascode needs for that current. That node equals the reference node only where the output sits level with the reference cascode's drain; elsewhere it settles a few millivolts away, and the systematic-error equation reports what that costs. No gate is a port: the two cascode gates sit on the bias diode's node and the two mirror gates on the reference cascode's drain. Random matching is the Pelgrom spread of the bottom mirror pair; the cascodes only pass the current and so do not set the ratio.",
   "params": [
-    {
-      "name": "I_in",
-      "label": "input current",
-      "value": 20e-6,
-      "unit": "A",
-      "role": "spec",
-      "note": "reference current",
-      "class": "independent"
-    },
-    {
-      "name": "K",
-      "label": "mirror ratio",
-      "value": 4,
-      "min": 1,
-      "max": 16,
-      "unit": "1",
-      "role": "choice",
-      "note": "mirror ratio W_out/W_ref (a unit-device multiple)"
-    },
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "note": "supply",
-      "class": "independent"
-    },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.6,
-      "min": 0.05,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "DC voltage of the node the mirror serves, which is the output cascode's drain; the wide-swing floor lets this go low, and the output cascode's saturation region holds it above the node under the cascode plus the cascode's saturation voltage",
-      "class": "independent"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 1.4e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "mirror-device length"
-    },
-    {
-      "name": "L_c",
-      "label": "L of c",
-      "value": 1e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "cascode-device length"
-    },
+    { "name": "I_in", "label": "input current", "owner": "spec", "unit": "A", "note": "reference current" },
+    { "name": "K", "label": "mirror ratio", "owner": "choice", "unit": "1", "note": "mirror ratio W_out/W_ref (a unit-device multiple)" },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V", "note": "supply" },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "mirror-device length" },
+    { "name": "L_c", "label": "L of c", "owner": "choice", "unit": "m", "note": "cascode-device length" },
     {
       "name": "gm_id_m",
       "label": "gm/ID of m",
-      "value": 10,
-      "min": 4,
-      "max": 14,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "mirror inversion: lower gm/ID (higher V*) tightens matching but raises the saturation voltage the node sits at; the default keeps the compliance floor under the V_out default even on a high-V* device"
+      "note": "mirror inversion: lower gm/ID (higher V*) tightens matching but raises the saturation voltage the node sits at"
     },
     {
       "name": "gm_id_c",
       "label": "gm/ID of c",
-      "value": 10,
-      "min": 4,
-      "max": 14,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "cascode inversion, set on the reference cascode. The output cascode takes K times that device's width and the output mirror device's current, so its own inversion level is read off the table"
-    },
-    {
-      "name": "vds_lo",
-      "label": "reference node",
-      "value": 0.3,
-      "min": 0,
-      "max": 0.6,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": { "lhs": "vds_lo + ref_casc__vgs", "rhs": "cb__vgs" },
-      "note": "the reference node: the reference mirror device's drain and the reference cascode's source. Solved, not set: the reference cascode's gate is the bias diode's, so this is the node that hangs the cascode's own gate-source voltage under it; gm_id_cb is the choice that moves it. The stored value is never read. It is searched between ground and 0.6 V: the node sits below the gate the mirror devices share, one reference gate-source voltage above ground, which the wiring cannot place before the design is sized, and above 0.6 V the reference cascode would have no drain-source voltage left on either table"
     },
     {
       "name": "gm_id_cb",
       "label": "gm/ID of cb",
-      "value": 3.7,
-      "min": 2.5,
-      "max": 12,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "inversion level of the cascode bias diode. Its gate-source voltage is V_bias, so a lower gm/ID raises the cascode gates and the reference node under them: the default leaves at least node_margin between the node and the reference device's knee"
+      "note": "inversion level of the cascode bias diode. Its gate-source voltage is V_bias, so a lower gm/ID raises the cascode gates and the reference node under them. Choose it so that at least node_margin is left between the node and the reference device's knee"
     },
     {
       "name": "L_cb",
       "label": "L of cb",
-      "value": 2e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "length of the cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cb",
       "label": "current of cb",
-      "value": 8e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width",
-      "class": "independent"
-    },
-    {
-      "name": "k_x",
-      "label": "output node ratio",
-      "value": 0.3,
-      "min": 0,
-      "max": 0.8,
-      "unit": "1",
-      "role": "choice",
-      "solveFor": "k_casc",
-      "note": "where the node between the two output devices — the output mirror device's drain and the output cascode's source — sits, as a fraction of the cascode gate bias V_bias. Solved, not set: the current the output mirror device delivers at that node is the current the output cascode carries, and the gate-source voltage the cascode needs for that current hangs the node under V_bias. The engine searches for the node at which the two agree; the stored value is never read. It is stated as a fraction of V_bias so that its range means the same thing whatever the table: the node lies above ground, 0, and below the cascode gate by at least the cascode's threshold, so the range stops at 0.8 rather than at the gate itself, 1 — which also keeps the middle of the range, where the search first looks, inside the stretch where the output cascode has a drain-source voltage when the drawn bias sits high, at a slow, hot condition. Where the output sits level with the reference cascode's drain the node is the reference node vds_lo; it settles a little below or above that where the output sits lower or higher. The V_x equation gives the node in volts"
+      "note": "the current the cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width"
     },
     {
       "name": "node_margin",
       "label": "node margin",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "how far above the mirror devices' saturation knee the wide-swing bias is designed to park the node — the customary 50-100 mV that keeps the mirror out of triode across corners. The node-margin check compares the node the drawn bias produces against it",
-      "class": "independent"
+      "note": "how far above the mirror devices' saturation knee the wide-swing bias is designed to park the node — the customary 50-100 mV that keeps the mirror out of triode across corners. The node-margin check compares the node the drawn bias produces against it"
     },
     {
       "name": "avt",
       "label": "Pelgrom A_VT",
-      "value": 5e-9,
+      "owner": "spec",
       "unit": "V*m",
-      "role": "spec",
       "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
       "label": "Pelgrom A_β",
-      "value": 1e-8,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
       "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "err_target",
       "label": "current error",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the largest error of the output current: the random error at the typed number of sigmas, plus the systematic error. The cascodes keep the systematic part small, so the gate area of the mirror devices decides"
     },
     {
       "name": "n_sigma",
       "label": "mismatch sigmas",
-      "value": 3,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
+  "imposed": { "out": null, "vdd": "VDD" },
   "blocks": [
     {
       "name": "cb",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_cb", "L_ref": "L_cb", "gm_id_ref": "gm_id_cb" },
-      "ports": { "vdd": "vdd", "vb": "vbias" }
-    },
+      "ports": { "vdd": "vdd", "vb": "vbias" },
+      "params": { "VDD": "VDD", "I_ref": "I_cb", "ref.L": "L_cb", "ref.gm_id": "gm_id_cb" }
+    }
+  ],
+  "transistors": [
     {
       "name": "ref",
-      "doc": {
-        "title": "Reference mirror device (bottom)",
-        "description": "The bottom reference device at the input current — the one device on this sheet whose current is typed. Its drain is the reference node and its gate is the reference cascode's drain, where the input current enters. Its saturation voltage sets where the reference node should sit, so it has to stay saturated there. It publishes its width and its gate voltage, which is all the output mirror device needs to copy it.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "I_ref",
-            "label": "reference current",
-            "value": 20e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          { "name": "L_r", "label": "L of r", "value": 1e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "gm_id_r",
-            "label": "gm/ID of r",
-            "value": 10,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_r",
-            "label": "V_DS of r",
-            "value": 0.3,
-            "unit": "V",
-            "role": "spec",
-            "note": "the reference node"
-          }
-        ],
-        "givens": {
-          "L": "L_r",
-          "id": "I_ref",
-          "gm_id": "gm_id_r",
-          "vds": "vds_r",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_r",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["W", "vgs", "vdsat", "id", "gm_id"]
-      },
-      "params": {
-        "I_ref": "I_in",
-        "L_r": "L",
-        "gm_id_r": "gm_id_m",
-        "vds_r": "vds_lo"
-      },
-      "nodes": { "d": "nref", "g": "ngate", "s": "gnd", "b": "gnd" }
+      "label": "Reference mirror device (bottom)",
+      "type": "n",
+      "d": "nref",
+      "g": "ngate",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id_m",
+      "note": "The bottom reference device at the input current — the one device on this sheet whose current is typed. Its drain is the reference node and its gate is the reference cascode's drain, where the input current enters. Its saturation voltage sets where the reference node should sit, so it has to stay saturated there. It publishes its width and its gate voltage, which is all the output mirror device needs to copy it."
     },
     {
       "name": "ref_casc",
-      "doc": {
-        "title": "Reference cascode",
-        "description": "The cascode in the reference branch, carrying the reference current, read from the reference device rather than typed. Its gate is the cascode bias, its source the reference node, and its drain the gate the two mirror devices share, so its drain-source voltage is the reference device's gate-source voltage less the reference node. Its source stands on the reference node rather than the bulk, so its body bias is declared as that node. Its gate-source voltage above the reference node is the cascode bias the wide-swing generator has to produce; the output cascode takes K times its width.",
-        "polarity": "n",
-        "params": [
-          { "name": "I_c", "label": "current of c", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_cc", "label": "L of cc", "value": 1e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "gm_id_cc",
-            "label": "gm/ID of cc",
-            "value": 10,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_cc",
-            "label": "V_DS of cc",
-            "value": 0.3,
-            "unit": "V",
-            "role": "spec",
-            "note": "from the reference node up to the gate the two mirror devices share"
-          },
-          {
-            "name": "vsb_cc",
-            "label": "V_SB of cc",
-            "value": 0.3,
-            "unit": "V",
-            "role": "spec",
-            "note": "the source stands on the reference node, not the bulk"
-          }
-        ],
-        "givens": {
-          "L": "L_cc",
-          "id": "I_c",
-          "gm_id": "gm_id_cc",
-          "vds": "vds_cc",
-          "vsb": "vsb_cc",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_cc",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["vgs", "vdsat", "W"]
-      },
-      "params": {
-        "I_c": "ref__id",
-        "L_cc": "L_c",
-        "gm_id_cc": "gm_id_c",
-        "vds_cc": "ref__vgs - vds_lo",
-        "vsb_cc": "vds_lo"
-      },
-      "nodes": { "d": "ngate", "g": "vbias", "s": "nref", "b": "gnd" }
+      "label": "Reference cascode",
+      "type": "n",
+      "d": "ngate",
+      "g": "vbias",
+      "s": "nref",
+      "b": "gnd",
+      "L": "L_c",
+      "gm_id": "gm_id_c",
+      "note": "The cascode in the reference branch, carrying the reference current, read from the reference device rather than typed. Its gate is the cascode bias, its source the reference node, and its drain the gate the two mirror devices share, so its drain-source voltage is the reference device's gate-source voltage less the reference node. Its source stands on the reference node rather than the bulk, so its body bias is that node's voltage. Its gate-source voltage above the reference node is the cascode bias the wide-swing generator has to produce; the output cascode takes K times its width."
     },
     {
       "name": "out",
-      "doc": {
-        "title": "Output mirror device (bottom)",
-        "description": "The output-branch mirror device: K times the reference device's width on the reference device's gate, with its source at ground like the reference's. Its current is read off the table rather than typed — the reference sits at the reference node and this device at the node under the output cascode, so it delivers K times the reference current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. That current is the output current: the cascode above is in series and carries it. Its own output resistance is what degenerates the cascode.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "W_o",
-            "label": "W of o",
-            "value": 8e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "K times the reference device's width"
-          },
-          {
-            "name": "vgs_o",
-            "label": "V_GS of o",
-            "value": 0.6,
-            "unit": "V",
-            "role": "spec",
-            "note": "the reference device's gate voltage — the gate node the two share"
-          },
-          { "name": "L_o", "label": "L of o", "value": 1e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "vds_o",
-            "label": "V_DS of o",
-            "value": 0.3,
-            "unit": "V",
-            "role": "spec",
-            "note": "the node under the output cascode"
-          }
-        ],
-        "givens": {
-          "L": "L_o",
-          "W": "W_o",
-          "vgs": "vgs_o",
-          "vds": "vds_o",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["W", "id", "gm_id", "ro"]
-      },
-      "params": {
-        "W_o": "K*ref__W",
-        "vgs_o": "ref__vgs",
-        "L_o": "L",
-        "vds_o": "k_x*cb__vgs"
-      },
-      "nodes": { "d": "x", "g": "ngate", "s": "gnd", "b": "gnd" }
+      "label": "Output mirror device (bottom)",
+      "type": "n",
+      "d": "x",
+      "g": "ngate",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "W": "K*ref.W",
+      "note": "The output-branch mirror device: K times the reference device's width on the reference device's gate, with its source at ground like the reference's. Its current is read off the table rather than typed — the reference sits at the reference node and this device at the node under the output cascode, so it delivers K times the reference current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. That current is the output current: the cascode above is in series and carries it. Its own output resistance is what degenerates the cascode.\nW: K times the reference device's width"
+    },
+    {
+      "name": "out_casc",
+      "label": "Output cascode",
+      "type": "n",
+      "d": "out",
+      "g": "vbias",
+      "s": "x",
+      "b": "gnd",
+      "L": "L_c",
+      "W": "K*ref_casc.W"
     }
   ],
-  "givens": {
-    "L": "L_c",
-    "W": "K*ref_casc__W",
-    "id": "out__id",
-    "vds": "V_out - k_x*cb__vgs",
-    "vsb": "k_x*cb__vgs",
-    "region": "saturation"
-  },
+  "elements": [{ "name": "iref", "kind": "I", "between": ["vdd", "ngate"], "value": "I_in" }],
   "equations": [
     {
       "name": "node_headroom",
-      "expr": "vds_lo - ref__vdsat",
+      "expr": "V(nref) - ref.vdsat",
       "unit": "V",
       "note": "how far above the reference device's saturation knee the drawn bias parks the reference node"
     },
     {
       "name": "V_bias",
-      "expr": "cb__vgs",
+      "expr": "cb.ref.vgs",
       "unit": "V",
       "note": "the cascode gate bias both cascodes share: the bias diode's gate-source voltage, the voltage of the node its gate and drain sit on. The reference node hangs one reference-cascode gate-source voltage under it"
     },
@@ -384,17 +155,17 @@
       "name": "V_x",
       "expr": "k_x*V_bias",
       "unit": "V",
-      "note": "the node between the two output devices, in volts: the solved fraction of the cascode gate bias. It is the output mirror device's drain voltage and the output cascode's body bias, and what is left of the output voltage above it is the cascode's drain-source voltage. With the fraction solved it is the cascode gate bias less the output cascode's gate-source voltage"
+      "note": "the node between the two output devices, in volts. It is the output mirror device's drain voltage and the output cascode's body bias, and what is left of the output voltage above it is the cascode's drain-source voltage. It is the cascode gate bias less the output cascode's gate-source voltage"
     },
     {
       "name": "k_casc",
-      "expr": "(V_bias - vgs)/V_bias",
+      "expr": "(V_bias - out_casc.vgs)/V_bias",
       "unit": "1",
-      "note": "where the output cascode's gate puts its source, as a fraction of the cascode gate bias: that bias, less the gate-source voltage the cascode needs to carry the output mirror device's current at the body bias and drain voltage the node gives it. k_x is solved to this"
+      "note": "where the output cascode's gate puts its source, as a fraction of the cascode gate bias: that bias, less the gate-source voltage the cascode needs to carry the output mirror device's current at the body bias and drain voltage the node gives it."
     },
     {
       "name": "I_out",
-      "expr": "id",
+      "expr": "out_casc.id",
       "unit": "A",
       "note": "the current delivered at the output: the output cascode's, which is the current the output mirror device below it delivers — the two are in series"
     },
@@ -403,18 +174,18 @@
       "name": "sys_err",
       "expr": "(I_out - I_target)/I_target",
       "unit": "1",
-      "note": "lambda mismatch between the two mirror devices: the reference device sits at the reference node and the output mirror device at the solved node under the output cascode. The two agree where the output is level with the reference cascode's drain. Elsewhere the cascode takes up nearly all of the difference between the two voltages, the node moves by the millivolts that are left, and the error is those millivolts through the mirror device's gds"
+      "note": "lambda mismatch between the two mirror devices: the reference device sits at the reference node and the output mirror device at the node under the output cascode. The two agree where the output is level with the reference cascode's drain. Elsewhere the cascode takes up nearly all of the difference between the two voltages, the node moves by the millivolts that are left, and the error is those millivolts through the mirror device's gds"
     },
     {
       "name": "V_out_min",
-      "expr": "V_x + vdsat",
+      "expr": "V_x + out_casc.vdsat",
       "unit": "V",
       "note": "the output compliance floor: the node under the output cascode plus the cascode's own saturation voltage — two stacked saturation voltages and the node margin, with no threshold overhead (contrast vgs + vdsat for a standard cascode). The output cascode's saturation region holds the output above it"
     },
-    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)", "unit": "1" },
+    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref.W, L, ref.gm_id)", "unit": "1" },
     {
       "name": "irel_out",
-      "expr": "pelgrom_irel(avt, abeta, out__W, L, out__gm_id)",
+      "expr": "pelgrom_irel(avt, abeta, out.W, L, out.gm_id)",
       "unit": "1",
       "note": "current spread of the output mirror device, at the inversion level it lands on through the gate it shares with the reference"
     },
@@ -432,43 +203,29 @@
     },
     {
       "name": "Rout",
-      "expr": "(1/gds)*(1 + (gm + gmb)*out__ro) + out__ro",
+      "expr": "(1/out_casc.gds)*(1 + (out_casc.gm + out_casc.gmb)*out.ro) + out.ro",
       "unit": "ohm",
-      "note": "output resistance of the output branch, with the output cascode read at the current it carries and with its source on the solved node. The mirror device's own r_o sits in the cascode's source, so local series feedback multiplies the cascode's r_o by (1 + (g_m + g_mb)*r_o) and that degenerating resistance adds back in series; both source-referred generators feed back through it, so gmb belongs inside the factor — the same form the source-degenerated mirror uses with a resistor in that role. This is the number a stage loading the mirror sees. At the defaults on the sky130 tables the simulated output resistance is 0.6 % above this figure"
+      "note": "output resistance of the output branch, with the output cascode read at the current it carries and with its source on the node between the two output devices. The mirror device's own r_o sits in the cascode's source, so local series feedback multiplies the cascode's r_o by (1 + (g_m + g_mb)*r_o) and that degenerating resistance adds back in series; both source-referred generators feed back through it, so gmb belongs inside the factor — the same form the source-degenerated mirror uses with a resistor in that role. This is the number a stage loading the mirror sees. On sky130, with the numbers of the example, the simulated output resistance is 0.6 % above this figure"
+    },
+    {
+      "name": "k_x",
+      "label": "output node ratio",
+      "expr": "k_casc",
+      "unit": "1",
+      "note": "where the node between the two output devices — the output mirror device's drain and the output cascode's source — sits, as a fraction of the cascode gate bias V_bias. The output cascode carries the current that the output mirror device delivers at that node. The gate-source voltage that this current needs sets the node below V_bias. It is stated as a fraction of V_bias, so that it means the same on every table: 0 is ground and 1 is the cascode gate. Where the output sits level with the reference cascode's drain the node is the reference node vds_lo; it settles a little below or above that where the output sits lower or higher. The V_x equation gives the node in volts"
     }
   ],
   "checks": [
     {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_c",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "the cascode inversion level against the ceiling of the data the output cascode is read from. The output cascode is given a width and a current, so its own voltage is an outcome; the reference device and the reference cascode, which are sized for an inversion level, carry the same check on their own data"
-    },
-    {
       "id": "node-margin",
       "label": "node margin",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "node_headroom",
       "op": ">=",
       "rhs": "node_margin",
       "note": "the margin the bias is designed to leave above the reference device's knee. The reference device's own saturation check asks only for the knee itself. A node that is a few millivolts short of node_margin is a retune of the bias diode, not a broken mirror"
     },
-    {
-      "id": "current-error",
-      "label": "current error",
-      "kind": "spec",
-      "lhs": "err_max",
-      "op": "<=",
-      "rhs": "err_target"
-    }
+    { "id": "current-error", "label": "current error", "kind": "critical", "lhs": "err_max", "op": "<=", "rhs": "err_target" }
   ],
-  "provides": ["Rout"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "vbias", "s": "x", "b": "gnd" },
-  "levels": { "out": "V_out", "vdd": "VDD" },
-  "elements": [{ "name": "iref", "kind": "I", "between": ["vdd", "ngate"], "value": "I_in" }]
+  "provides": ["Rout"]
 }

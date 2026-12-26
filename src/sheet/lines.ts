@@ -218,6 +218,10 @@ export interface LeftOut {
   readonly isValue?: true;
 }
 
+/** The entry of `levels` for a node whose voltage is left empty, where no part is on that node and no
+ *  expression reads it. */
+export const EMPTY_VOLTAGE = 'null';
+
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
   /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
@@ -230,6 +234,9 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
+  /** The nodes with a voltage of their own that an expression of the file reads, such as `V(ref)*2`. The
+   *  lines have that voltage in place of its name. */
+  readonly voltagesRead?: readonly string[];
   /** The components that stand outside the circuit, by their names. */
   readonly testbench?: readonly string[];
   /** For the top sheet of a file, what the lines leave out of the whole file: each mistake in it, and then

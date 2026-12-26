@@ -4,19 +4,20 @@
 import { describe, expect, it } from 'vitest';
 import { countStatements } from '../count';
 import { lineText, placeLine } from '../describe';
-import { libraryEntries } from '../library.fixtures';
+import { LIBRARY, wholeFile } from '../library.fixtures';
 import type { StatementPlace } from '../relations';
 import { addressOf, type SheetBlockReport, type SheetResult } from '../types';
-import { apart, converted, ota, sizesOf, wired } from './circuits.fixtures';
+import { apart, ota, sizesOf, wired } from './circuits.fixtures';
 import { limitOf } from './address';
 import { versionOf } from './compare';
 import type { FileDesign, FileProject, FileSheet, FileTransistor } from './form';
+import { filled } from './pair';
 import { readProject, readSheet } from './read';
 import { runs } from './sized.fixtures';
 import { split } from './split';
 import { writeDesign, writeProject, writeSheet } from './write';
 
-const LIBRARY = libraryEntries().map(({ path, doc }) => ({ path, file: converted(path, doc) }));
+const WHOLE = [...LIBRARY.keys()].map((path) => ({ path, file: wholeFile(path) }));
 
 /** The lines of a sheet with its design, which hold no mistake. */
 const lines = (sheet: FileSheet, design?: FileDesign) => {
@@ -45,7 +46,7 @@ function numbersOf(res: SheetResult): Map<string, unknown> {
 }
 
 describe('a library sheet, taken apart', () => {
-  it.each(LIBRARY)('$path gives the same numbers, also at another condition', ({ file }) => {
+  it.each(WHOLE)('$path gives the same numbers, also at another condition', ({ file }) => {
     const { sheet, design } = split(file);
     const [whole, parts] = [runs(lines(file)), runs(lines(sheet, design))];
     whole.forEach((one, i) => {
@@ -61,7 +62,7 @@ describe('a library sheet, taken apart', () => {
   });
 
   it('leaves no number in the sheet, and is a new version for no number', () => {
-    for (const { path, file } of LIBRARY) {
+    for (const { path, file } of WHOLE) {
       const { sheet, design } = split(file);
       expect(split(sheet), path).toEqual({
         sheet,
@@ -73,14 +74,20 @@ describe('a library sheet, taken apart', () => {
     }
   });
 
+  it('has each number of its design in the field that shows it', () => {
+    for (const { path, file } of WHOLE) {
+      const pair = split(file);
+      expect(split(filled(pair)).design.values, path).toEqual(pair.design.values);
+    }
+  });
+
   it('opens empty, with each number left to set, and is the same after it is saved', () => {
     // Where one of several statements has to be typed, the count can name another one than the example has.
     const others: Record<string, string> = {
       'otas/inverter-based-ota': 'p.gm_id',
       'stages/cmos-inverter-amp': 'p.gm_id',
-      'stages/cascode-cs-amp': 'V(vbp)',
     };
-    for (const { path, file } of LIBRARY) {
+    for (const { path, file } of WHOLE) {
       const { sheet, design } = split(file);
       const empty = { formatVersion: 3, title: 'mine', sheet: file.title } as FileDesign;
       const { left } = countStatements(lines(sheet, empty));
@@ -100,7 +107,7 @@ describe('a library sheet, taken apart', () => {
   });
 
   it('is the same text after it is written, read and written again', () => {
-    for (const { path, file } of LIBRARY) {
+    for (const { path, file } of WHOLE) {
       const { sheet, design } = split(file);
       const text = writeDesign(design, sheet);
       expect(writeDesign(parsed(text) as FileDesign, sheet), path).toBe(text);

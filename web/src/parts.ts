@@ -1,6 +1,6 @@
 // The transistors and the blocks of a sheet, found by name. A path has the names from the top sheet down
 // to one of them, such as `['bias', 'ref']`, and the path of the sheet itself is empty. The app finds and
-// changes each one through the functions here, so no other file knows where a sheet file holds them.
+// changes each one through the functions here, so no other file knows where a design names their tables.
 
 import {
   PATH_SEP,
@@ -11,11 +11,9 @@ import {
   type SheetResult,
 } from '@gmid/mostab-core';
 
-type FileSheet = sheetFile.FileSheet;
-/** A sheet as the bench keeps it: a stored sheet, or a sheet file. */
-export type KeptSheet = SheetDoc | FileSheet;
-const isFile = (sheet: KeptSheet): sheet is FileSheet =>
-  sheet.formatVersion === sheetFile.FILE_VERSION;
+/** A sheet as the bench keeps it: a sheet in an earlier format, or one with its design. */
+export type KeptSheet = SheetDoc | sheetFile.Pair;
+const isPair = (sheet: KeptSheet): sheet is sheetFile.Pair => 'design' in sheet;
 
 /** The names from the top sheet down to a transistor or a block. */
 export type PartPath = readonly string[];
@@ -75,66 +73,9 @@ export interface PartOnDevice {
   readonly device: string;
 }
 
-/** A place where a sheet file can name the device of a transistor or of a block. */
-interface DevicePlace extends Omit<PartOnDevice, 'device'> {
-  readonly at: sheetFile.EntryPath;
-  /** The device that it names there. */
-  readonly device?: string;
-  /** The device that it has without it: the one that the sheets of its blocks name. */
-  readonly without?: string;
-}
-
 /** The device that an entry names. */
 const deviceOf = (part: object): string | undefined =>
   'device' in part && typeof part.device === 'string' && part.device ? part.device : undefined;
-
-/** Every such place of a sheet file, also inside its blocks. The entry of a block names each device in it,
- *  also in the blocks further in, so its sheet stays the version that the designer took. */
-const devicePlaces = (file: FileSheet): DevicePlace[] => [
-  ...sheetFile.listOf(file, 'transistors').map((t, i): DevicePlace => ({
-    path: [String(t.name)],
-    kind: 'transistor',
-    at: ['transistors', i, 'device'],
-    device: deviceOf(t),
-  })),
-  ...sheetFile.listOf(file, 'blocks').flatMap((block, i): DevicePlace[] => {
-    const path = [String(block.name)];
-    return [
-      { path, kind: 'block', at: ['blocks', i, 'device'], device: deviceOf(block) },
-      ...placesIn(file, block, [], () => undefined).map((place) => {
-        const way = place.path.join(PATH_SEP);
-        const at = ['blocks', i, 'devices', way];
-        return { ...place, path: [...path, ...place.path], at, device: block.devices?.[way] };
-      }),
-    ];
-  }),
-];
-
-/** The places in a block of `sheet`, which is at `within` in a block of the file. `around` gives the device
- *  that the blocks between the two name for a place. */
-function placesIn(
-  sheet: FileSheet,
-  block: Partial<sheetFile.FileBlock>,
-  within: PartPath,
-  around: (way: string) => string | undefined,
-): Omit<DevicePlace, 'at' | 'device'>[] {
-  const copies = sheetFile.listOf(sheet, 'sheets');
-  const own = copies.find(({ name }) => name !== undefined && name === block.ref)?.sheet;
-  if (!own) return [];
-  const place = (kind: PartOnDevice['kind'], part: { readonly name?: string }) => {
-    const path = [...within, String(part.name)];
-    return { path, kind, without: around(path.join(PATH_SEP)) ?? deviceOf(part) };
-  };
-  return [
-    ...sheetFile.listOf(own, 'transistors').map((t) => place('transistor', t)),
-    ...sheetFile.listOf(own, 'blocks').flatMap((b) => {
-      const here = place('block', b);
-      const inside = `${here.path.join(PATH_SEP)}${PATH_SEP}`;
-      const ofEntry = (way: string) => around(way) ?? b.devices?.[way.slice(inside.length)];
-      return [here, ...placesIn(own, b, here.path, ofEntry)];
-    }),
-  ];
-}
 
 /** The sheet with the transistor or the block at a path on another device, in the same place of its entry.
  *  Without a device, it follows the sheet around it. */
@@ -148,10 +89,9 @@ export function withDevice(
   path: PartPath,
   device: string | undefined,
 ): KeptSheet {
-  if (isFile(sheet)) {
-    const place = devicePlaces(sheet).find((p) => p.path.join() === path.join());
-    const named = device === place?.without ? undefined : device || undefined;
-    return place ? sheetFile.withEntry(sheet, place.at, named) : sheet;
+  if (isPair(sheet)) {
+    const change = sheetFile.setTable(sheet, [path.join(PATH_SEP)], device ?? '');
+    return 'pair' in change ? change.pair : sheet;
   }
   return withPart(sheet, path, (part) => {
     if (device) return { ...part, device };
@@ -160,15 +100,16 @@ export function withDevice(
   });
 }
 
-/** Every transistor and block that names a device of its own. The inside of a sheet from the library
- *  belongs to the library, so nothing in it is listed. A sheet file holds its own copy of each sheet, so
- *  the transistors in its blocks are listed too. */
+/** Every transistor and block that names a device of its own. A design names those of transistors, also in
+ *  its blocks. The inside of an earlier sheet from the library belongs to the library, so nothing in it is
+ *  listed. */
 export function devicesNamed(sheet: KeptSheet, within: PartPath = []): PartOnDevice[] {
-  if (isFile(sheet))
-    return devicePlaces(sheet).flatMap(({ path, kind, device, without }) => {
-      const named = device ?? without;
-      return named ? [{ path, kind, device: named }] : [];
-    });
+  if (isPair(sheet))
+    return Object.entries(sheet.design.tables ?? {}).map(([address, device]) => ({
+      path: address.split(PATH_SEP),
+      kind: 'transistor',
+      device,
+    }));
   return partsOf(sheet).flatMap((part) => {
     const path = [...within, part.name];
     const device = deviceOf(part);

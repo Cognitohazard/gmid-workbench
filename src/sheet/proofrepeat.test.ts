@@ -4,13 +4,13 @@
 
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
+import { cornerCheckDoc } from './coverage';
 import { evaluateLines } from './eval';
-import { readSheet, type FileSheet } from './file';
-import { converted, ota } from './file/circuits.fixtures';
-import { olderFollower } from './followers.fixtures';
-import { evaluateSheet, runSheet, withParams } from './index';
-import { libraryEntries, REFS, sheet, table } from './library.fixtures';
-import { heldDocument } from './lines.fixtures';
+import { readSheet } from './file';
+import { ota } from './file/circuits.fixtures';
+import { onSource } from './followers.fixtures';
+import { runSheet, withParams } from './index';
+import { sheet, table } from './library.fixtures';
 import type * as Margin from './proofmargin';
 import type { SheetResult } from './types';
 
@@ -46,24 +46,21 @@ const withResistor = (id: number): SheetResult => {
   return evaluateLines(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
 };
 
-/** A library sheet, converted to a sheet file, at a supply voltage. */
+/** A library sheet at a supply voltage. */
 const atSupply = (path: string, vdd: number): SheetResult => {
-  const { doc } = libraryEntries().find((e) => e.path === path)!;
-  const file = structuredClone(converted(path, doc)) as FileSheet;
-  file.params!.find((p) => p.name === 'VDD')!.value = vdd;
-  return evaluateLines(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
+  const doc = withParams(sheet(`${path}.json`), { VDD: vdd });
+  return evaluateLines(doc, table, undefined, { rangePoint: 'none' });
 };
 
 /** The five-transistor OTA with its input close to the supply, on the realistic device. */
 const nearSupply = (): SheetResult => {
   const doc = sheet('otas/five-transistor-ota.json');
-  const params = doc.params.map((p) => (p.name === 'CM_dc' ? { ...p, value: 1.75, max: 1.8 } : p));
-  return runSheet({ ...doc, params }, ekvTable(), undefined, REFS);
+  return runSheet(withParams(doc, { CM_dc: 1.75 }), ekvTable());
 };
 
 /** The folded cascode at 1.2 V, where one search is inside another. */
 const foldedCascode = (): SheetResult =>
-  runSheet(withParams(sheet('otas/folded-cascode-ota.json'), { VDD: 1.2 }), table, undefined, REFS);
+  runSheet(withParams(sheet('otas/folded-cascode-ota.json'), { VDD: 1.2 }), table);
 
 /** Each repeat gave the miss of its search. */
 const expectSame = (): void => {
@@ -89,9 +86,9 @@ it.each<[string, () => SheetResult]>([
 });
 
 it('is the same proof on the same table, for a circuit with fixed sizes', () => {
-  const base = evaluateSheet(olderFollower(0.6), table, undefined);
-  const { doc } = heldDocument(olderFollower(0.2), base);
-  const held = evaluateSheet(doc, table, undefined, { cornerCheck: true });
+  const base = evaluateLines(onSource(0.6), table, undefined);
+  const { doc } = cornerCheckDoc(onSource(0.2), base);
+  const held = evaluateLines(doc, table, undefined, { cornerCheck: true });
   expect(held.designPoint?.verdict).toBe('no-operating-point');
   expectSame();
 });

@@ -10,13 +10,11 @@ import { balanceChanges, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import { flatCircuit, type FlatCircuit } from './flat';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
-import { REFS, loadLibrary, sheet, table } from './library.fixtures';
+import { loadLibrary, sheet, table } from './library.fixtures';
 import { atomPoly, factorsOf, normalizeSrc, type Poly } from './linear';
-import { linesOf, type LinedSheet } from './lines';
+import type { LinedSheet } from './lines';
 import { atMostOnePoint, type OnePoint, type SizedCircuit } from './onepoint';
-import { resolveSheetRefs } from './resolve';
 import { treeOf } from './structure';
-import type { SheetDoc } from './types';
 
 const VDD = 1.8;
 const pTable = signedMirrorDemo(table);
@@ -42,8 +40,6 @@ const sized = (
 const reasonOf = (r: OnePoint) => (r.shown ? 'shown' : r.reason);
 
 const flatLines = (lines: LinedSheet): FlatCircuit => flatCircuit(treeOf(lines).levels.values());
-const flatSheet = (doc: SheetDoc): FlatCircuit =>
-  flatLines(linesOf(resolveSheetRefs(doc, REFS).doc));
 
 /** For each library circuit, the nodes that a source holds, and what is stated about the voltages of
  *  other nodes, as expressions that are zero. A stage on its own needs a source on its gate. */
@@ -96,7 +92,7 @@ const DRIVEN: Record<string, readonly [held: string, ...lines: string[]]> = {
 };
 
 const libraryCircuit = (path: string, held = DRIVEN[path][0]): SizedCircuit =>
-  sized(flatSheet(sheet(`${path}.json`)), held.split(' '), DRIVEN[path].slice(1));
+  sized(flatLines(sheet(`${path}.json`)), held.split(' '), DRIVEN[path].slice(1));
 
 /** A repeatable stream of numbers from 0 to 1. */
 function draws(seed: number): () => number {
@@ -184,13 +180,19 @@ describe('the library circuits', () => {
       ['stages/cs-amp-resistive-load', 'vdd', ['in', 'out']],
       ['stages/source-degenerated-cs-amp', 'out', ['in', 'src']],
       ['multistage/class-ab-output-monticelli', 'vdd', ['gn', 'gp']],
-      // Something outside takes the current of these two, so the voltage there must be stated.
-      ['mirrors-bias/nmos-mirror-output', 'vb', ['out']],
-      ['mirrors-bias/pmos-bias-diode', 'vdd', ['vb']],
     ] as const) {
       const r = atMostOnePoint(libraryCircuit(path, held));
       expect(reasonOf(r)).toEqual({ kind: 'open', nodes: expect.arrayContaining([...nodes]) });
     }
+  });
+
+  it('name the port whose current comes from outside, where the sheet does not hold its voltage', () => {
+    const open = sheet('mirrors-bias/nmos-mirror-output.json', (f) => ({
+      ...f,
+      imposed: { vb: 'vgs_ref' },
+    }));
+    const r = atMostOnePoint(sized(flatLines(open), ['vb']));
+    expect(reasonOf(r)).toEqual({ kind: 'open', nodes: ['out'] });
   });
 });
 

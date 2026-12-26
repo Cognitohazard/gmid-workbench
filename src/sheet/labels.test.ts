@@ -9,8 +9,7 @@ import {
   paramLabelOf,
 } from './labels';
 import { validateSheet } from './validate';
-import { loadLibrary } from './library.fixtures';
-import { EXAMPLES } from './examples';
+import { libraryEntries } from './library.fixtures';
 import type { FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
@@ -73,6 +72,29 @@ describe('labels and units of a sheet', () => {
     const parent = holding('amp', file);
     expect(checkSideText(parent, 'amp.gain-spec', 15)).toBe('23.52\u00a0dB');
     expect(checkSideText(parent, 'gain-spec', 15)).toBe('15');
+  });
+
+  it('takes the unit of a requirement from the names that its left side reads', () => {
+    const sized = oneTransistor(
+      { L: 1e-6, id: 1e-5, gm_id: 10, vds: 'V_out' },
+      {
+        params: [{ name: 'V_out', owner: 'spec', value: 0.9, unit: 'V' }],
+        checks: [
+          { id: 'room', kind: 'critical', lhs: 'min(V_out - M1.vdsat, 1)', op: '>=', rhs: 0.1 },
+          { id: 'ratio', kind: 'critical', lhs: 'M1.gm/M1.gds', op: '>=', rhs: 20 },
+          {
+            ...{ id: 'swing', kind: 'critical', op: '>=', rhs: 0.1, displayUnit: 'mV' },
+            lhs: 'V_out/2',
+          },
+        ],
+      },
+    );
+    const lines = linesOfFile(sized);
+    expect(checkSideText(lines, 'room', 0.1)).toBe('100\u00a0mV');
+    expect(checkSideText(lines, 'swing', 0.1)).toBe('100\u00a0mV');
+    expect(checkSideText(lines, 'ratio', 20)).toBe('20');
+    expect(checkSideText(holding('amp', sized), 'amp.room', 0.0651)).toBe('65.1\u00a0mV');
+    expect(validateSheet(lines).filter((w) => w.rule === 'sheet-display-unit')).toEqual([]);
   });
 
   it('warns of a display unit its quantity does not convert to', () => {
@@ -159,38 +181,26 @@ describe('labels and units of a sheet', () => {
     });
   });
 
-  /** Every shipped sheet — the library's files and the built-in examples — and each sheet a
-   *  block of one holds inline, with where it is. */
-  const shipped = (): { doc: SheetDoc; where: string }[] => {
-    const out: { doc: SheetDoc; where: string }[] = [];
-    const walk = (doc: SheetDoc, where: string): void => {
-      out.push({ doc, where });
-      for (const b of doc.blocks ?? []) if (b.doc) walk(b.doc, `${where} › ${b.name}`);
-    };
-    for (const { file, doc } of loadLibrary()) walk(doc, file);
-    for (const doc of EXAMPLES) walk(doc, `example ${doc.title}`);
-    return out;
-  };
-
-  it('gives every field and check of every shipped sheet a label, nested blocks included', () => {
-    const missing = shipped().flatMap(({ doc, where }) => [
-      ...doc.params.filter((p) => !p.label).map((p) => `${where}: param ${p.name}`),
-      ...doc.checks.filter((c) => !c.label).map((c) => `${where}: check ${c.id}`),
+  it('gives every field and check of every shipped sheet a label', () => {
+    const missing = libraryEntries().flatMap(({ path, doc }) => [
+      ...(doc.params ?? []).filter((p) => !p.label).map((p) => `${path}: param ${p.name}`),
+      ...(doc.checks ?? []).filter((c) => !c.label).map((c) => `${path}: check ${c.id}`),
     ]);
     expect(missing).toEqual([]);
   });
 
   it('shows a spec noise density and a spec voltage gain of a shipped sheet in its display unit', () => {
-    const wrong = shipped().flatMap(({ doc, where }) =>
-      doc.params
-        .filter(
-          (p) =>
-            p.role === 'spec' &&
-            ((p.unit === 'V/sqrt(Hz)' && p.displayUnit !== 'nV/sqrt(Hz)') ||
-              (p.unit === 'V/V' && p.displayUnit !== 'dB')),
-        )
-        .map((p) => `${where}: ${p.name}`),
+    const specs = libraryEntries().flatMap(({ path, doc }) =>
+      (doc.params ?? []).filter((p) => p.owner === 'spec').map((p) => ({ path, ...p })),
     );
+    expect(specs.length).toBeGreaterThan(100);
+    const wrong = specs
+      .filter(
+        (p) =>
+          (p.unit === 'V/sqrt(Hz)' && p.displayUnit !== 'nV/sqrt(Hz)') ||
+          (p.unit === 'V/V' && p.displayUnit !== 'dB'),
+      )
+      .map((p) => `${p.path}: ${p.name}`);
     expect(wrong).toEqual([]);
   });
 });

@@ -10,7 +10,7 @@ import { Calculation, type Pass } from '../calculate';
 import { openCircuit, withSearches } from '../circuit';
 import { cornerCheckDoc } from '../coverage';
 import { evaluateLines } from '../eval';
-import { libraryEntries, table } from '../library.fixtures';
+import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import { noValueText } from '../items';
 import type { LinedSheet } from '../lines';
 import { rootParts, type Part } from '../stretches';
@@ -18,10 +18,12 @@ import { outsideSpans } from '../stretches.fixtures';
 import { solvedValuesIn, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
 import { rename, typeEquation } from './change';
-import { apart, converted, wired } from './circuits.fixtures';
+import { apart, wired } from './circuits.fixtures';
 import { nodesOf } from './entries';
 import type { FileSheet, FileSized } from './form';
+import { filled, type Pair } from './pair';
 import { readSheet } from './read';
+import { split } from './split';
 import { numbersOf } from '../../grid';
 
 const charged = withShares(TO_GATE);
@@ -77,10 +79,10 @@ const onDiagonal = (terms: readonly Term[], node: string): number =>
   }, 0);
 
 describe('the capacitance of each node of the library', () => {
-  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
+  it.each([...LIBRARY.keys()])(
     'is the entry of the node in the small-signal circuit: %s',
-    (path, doc) => {
-      const lines = readSheet(readingAll(converted(path, doc))).lines!;
+    (path) => {
+      const lines = readSheet(readingAll(wholeFile(path))).lines!;
       const designed = evaluateLines(lines, allCharged, undefined, alone);
       const sized = cornerCheckDoc(lines, designed).doc;
       const atCorner = evaluateLines(sized, slow, undefined, { ...alone, cornerCheck: true });
@@ -103,8 +105,8 @@ describe('the capacitance of each node of the library', () => {
 describe('the capacitance of a node over a stretch of a searched voltage', () => {
   it('lies inside the range that a proof reads, for each search of the library', () => {
     let count = 0;
-    for (const { path, doc } of libraryEntries()) {
-      const lines = readSheet(readingAll(converted(path, doc))).lines!;
+    for (const path of LIBRARY.keys()) {
+      const lines = readSheet(readingAll(wholeFile(path))).lines!;
       const res = evaluateLines(lines, allCharged, undefined, alone);
       const asked = { doc: lines, table: allCharged, resolveDevice: undefined };
       const circuit = openCircuit(asked);
@@ -510,14 +512,15 @@ describe('the name of a node in a file', () => {
       params: [...mirror().params!, { name: 'C', owner: 'choice', value: 2, unit: '' }],
       equations: [equation('c', 'C*C( mir ) + 0*V(mir)/C')],
     });
-    const { file: renamed } = rename(file, 'node', 'mir', 'gate') as { file: FileSheet };
+    const { pair } = rename(split(file), 'node', 'mir', 'gate') as { pair: Pair };
+    const renamed = filled(pair);
     expect(renamed.equations![0].expr).toBe('C*C( gate ) + 0*V(gate)/C');
     expect(apart(quantity(run(renamed), 'c'), quantity(run(file), 'c'))).toBeLessThan(1e-14);
     expect(quantity(run(file), 'c')).toBe(2 * quantity(run(mirror()), 'C(mir)'));
   });
 
   it('is no name that a line can define', () => {
-    expect(typeEquation(mirror(), 'C(mir) = 1e-14')).toEqual({
+    expect(typeEquation(split(mirror()), 'C(mir) = 1e-14')).toEqual({
       refused: 'The tool adds up the capacitance of a node.',
     });
   });

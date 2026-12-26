@@ -1,63 +1,60 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { axisSpan, onSpan, typedAxisReads } from './axisreads';
-import { readSheet } from './file';
-import { sheet, REFS } from './library.fixtures';
-import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import { sheet } from './library.fixtures';
+import { linesOfFile, linesOnTables, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
-import { resolveSheetRefs } from './resolve';
 
 describe('typedAxisReads', () => {
-  it('follows a typed length through block entries and a resolved reference', () => {
-    const doc = resolveSheetRefs(sheet('otas/five-transistor-ota.json'), REFS).doc;
+  it('follows a typed length into each transistor, also in a block', () => {
+    const doc = sheet('otas/five-transistor-ota.json');
     const reads = typedAxisReads(doc)
       .map((r) => `${r.param}@${r.path.join('.')}:${r.axis}`)
       .sort();
-    // bias (a library reference) and tail read L_tail; in and inr read L_in; ldr and ld read
-    // L_ld. Every other given is an expression or a solved node voltage, which the engine reads.
+    // The bias block and tail read L_tail, in and inr read L_in, and ldr and ld read L_ld. The node
+    // voltages follow from the circuit.
     expect(reads).toEqual([
       'L_in@in:l',
       'L_in@inr:l',
       'L_ld@ld:l',
       'L_ld@ldr:l',
-      'L_tail@bias:l',
+      'L_tail@bias.ref:l',
       'L_tail@tail:l',
     ]);
   });
 
   it('names the device that each transistor is on', () => {
-    const line = (name: string, device?: string) => ({
-      ...{ name, type: 'n' as const, d: 'd', g: 'd', s: 'gnd', b: 'gnd', L: 'L', gm_id: 12 },
-      ...(device ? { device } : {}),
-    });
-    const inner = { formatVersion: 3 as const, title: 'two', ports: ['d'] };
-    const { lines } = readSheet({
-      ...inner,
-      params: [{ name: 'L', owner: 'choice', value: 5e-7, unit: 'm' }],
-      transistors: [line('M1', 'nch'), line('M2')],
-      blocks: [{ name: 'X1', ref: 'two', device: 'lvt', ports: { d: 'd' }, params: { L: 'L' } }],
-      sheets: [
-        {
-          name: 'two',
-          sheet: {
-            ...inner,
-            params: [{ name: 'L', owner: 'choice', value: 1e-6, unit: 'm' }],
-            transistors: [line('M1', 'hvt'), line('M2')],
+    const pair = {
+      ...{ formatVersion: 3 as const, title: 'two', ports: ['d'] },
+      transistors: ['M1', 'M2'].map((name) => ({
+        ...{ name, type: 'n' as const, d: 'd', g: 'd', s: 'gnd', b: 'gnd', L: 'L', gm_id: 12 },
+      })),
+    };
+    const lines = linesOnTables(
+      {
+        ...pair,
+        params: [{ name: 'L', owner: 'choice', value: 5e-7, unit: 'm' }],
+        blocks: [{ name: 'X1', ref: 'two', ports: { d: 'd' }, params: { L: 'L' } }],
+        sheets: [
+          {
+            name: 'two',
+            sheet: { ...pair, params: [{ name: 'L', owner: 'choice', value: 1e-6, unit: 'm' }] },
           },
-        },
-      ],
-    });
+        ],
+      },
+      { M1: 'nch', 'X1.M1': 'hvt', 'X1.M2': 'lvt' },
+    );
     const deviceOf = (doc: LinedSheet) =>
       typedAxisReads(doc).map((r) => [r.path.join('.'), r.param, r.device]);
     const inBlock = [
       ['X1.M1', 'L', 'hvt'],
       ['X1.M2', 'L', 'lvt'],
     ];
-    expect(deviceOf(lines!)).toEqual([...inBlock, ['M1', 'L', 'nch'], ['M2', 'L', undefined]]);
+    expect(deviceOf(lines)).toEqual([...inBlock, ['M1', 'L', 'nch'], ['M2', 'L', undefined]]);
     // One whose channel type leaves its device open reads no table.
-    const [M1, ...others] = lines!.transistors;
+    const [M1, ...others] = lines.transistors;
     const channel = { polarity: 'n' as const, candidates: [] };
-    expect(deviceOf({ ...lines!, transistors: [{ ...M1, channel }, ...others] })).toEqual([
+    expect(deviceOf({ ...lines, transistors: [{ ...M1, channel }, ...others] })).toEqual([
       ...inBlock,
       ['M2', 'L', undefined],
     ]);

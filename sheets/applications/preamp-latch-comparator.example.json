@@ -1,0 +1,21 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "applications/preamp-latch-comparator",
+  "values": {
+    "VDD": 1.8,
+    "CM_dc": 0.8,
+    "I_pre": { "value": 6e-5, "range": { "min": 5e-6, "max": 5e-4 } },
+    "gm_id_pre": { "value": 19.5, "range": { "min": 6, "max": 20 } },
+    "L_pre": { "value": 7e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "R_L": { "value": 22000, "range": { "min": 1000, "max": 2e5 } },
+    "C_p_est": 5e-14,
+    "vos_latch_est": 0.03,
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "vos_target": 0.005,
+    "n_sigma": 3,
+    "A_pre_min": 5,
+    "tau_budget": 1e-9
+  }
+}

@@ -12,7 +12,7 @@ import { entryOfItem } from '../items';
 import { checkLabelOf, checkSideText, checkUnitOf } from '../labels';
 import { askedHeadrooms, sweepSheet, withParams } from '../index';
 import { runTrial as runSheet } from '../trial.fixtures';
-import { REFS, sheet, table } from '../library.fixtures';
+import { sheet, table } from '../library.fixtures';
 import { checkMarginText, millivoltText } from '../quantity';
 import { marginOf, type CheckResult, type SheetBlockReport, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
@@ -273,10 +273,10 @@ describe('a sweep', () => {
     const doc = Object.assign(sheet('otas/five-transistor-ota.json'), {
       headroom: { min: '50m', kind: 'spec' },
     });
-    const { checks, x } = sweepSheet(doc, 'CM_dc', table, 5, () => table, REFS);
+    const { checks, x } = sweepSheet(doc, 'CM_dc', table, 5, () => table);
     const least = checks.find((c) => c.id === 'least headroom')!;
     x.forEach((value, i) => {
-      const at = runSheet(withParams(doc, { CM_dc: value }), table, () => table, REFS);
+      const at = runSheet(withParams(doc, { CM_dc: value }), table, () => table);
       const { lhsValue } = checkIn(at);
       expect(least.marginPct[i]).toBeCloseTo(lhsValue / 0.05 - 1, 9);
     });
