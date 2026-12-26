@@ -14,6 +14,7 @@
 //
 // Pure and deterministic. Zero DOM imports.
 
+import { TEN, inUnits, placesOf, sixDigits } from '../decimal';
 import { sumOf } from '../hash';
 import { Held } from './held';
 
@@ -39,76 +40,6 @@ export type Column = Float64Array | Parts;
 /** In `units`, a point that is stored in full. */
 const FULL = -128;
 const MOST_UNITS = 127;
-
-// --- numbers of six digits ------------------------------------------------------------------------
-
-/** The largest power of ten that is an exact number. */
-const EXACT = 22;
-/** Each power of ten: the number nearest to it, and what is left. */
-const TEN = new Float64Array(300);
-const TEN_REST = new Float64Array(300);
-for (let k = 0; k < TEN.length; k++) {
-  const power = 10n ** BigInt(k);
-  TEN[k] = Number(power);
-  TEN_REST[k] = Number(power - BigInt(TEN[k]));
-}
-
-// The exponent of a number tells how many places its sixth digit is after the point, up to one: `PLACES`
-// for the smaller numbers with that exponent, and one place less from `NEXT` on.
-const PLACES = new Int16Array(2048);
-const NEXT = new Float64Array(2048);
-for (let e = 0; e < PLACES.length; e++) {
-  const digits = Math.floor((e - 1023) * Math.LOG10E * Math.LN2);
-  PLACES[e] = Math.min(5 - digits, TEN.length - 1);
-  NEXT[e] = Number(`1e${digits + 1}`);
-}
-const NUMBER = new Float64Array(1);
-/** The upper half of the number, where a computer stores the lower half first, as every browser's does. */
-const BITS = new Uint32Array(NUMBER.buffer);
-
-/** How many places after the point the sixth digit of `a` is, for a number above zero. */
-function placesOf(a: number): number {
-  NUMBER[0] = a;
-  const e = BITS[1] >>> 20;
-  return a >= NEXT[e] ? PLACES[e] - 1 : PLACES[e];
-}
-
-/** How many units of its sixth digit a number above zero has. */
-const inUnits = (a: number, places: number): number =>
-  Math.round(places <= 0 ? a / TEN[-places] : a * TEN[places]);
-
-/** The two halves of a number, so that their products are exact. */
-const SPLIT = 2 ** 27 + 1;
-
-/** The number of six digits nearest to `x`, moved away from zero by `units` of its sixth digit. */
-function sixDigits(x: number, units = 0): number {
-  const a = Math.abs(x);
-  if (!(a > 0 && a < Infinity)) return x;
-  const k = placesOf(a);
-  // The six digits as a whole number. One division by an exact power of ten rounds once, as the
-  // reading of the text does.
-  const n = inUnits(a, k) + units;
-  let v: number;
-  if (k <= 0) v = n * TEN[-k];
-  else {
-    const d = TEN[k];
-    v = n / d;
-    if (k > EXACT) {
-      // The power is rounded too. The remainder n - v * 10^k, calculated without rounding of the
-      // product, corrects the quotient.
-      const vs = SPLIT * v;
-      const v1 = vs - (vs - v);
-      const v2 = v - v1;
-      const ds = SPLIT * d;
-      const d1 = ds - (ds - d);
-      const d2 = d - d1;
-      const p = v * d;
-      const rest = v1 * d1 - p + v1 * d2 + v2 * d1 + v2 * d2;
-      v += (n - p - rest - v * TEN_REST[k]) / d;
-    }
-  }
-  return x < 0 ? -v : v;
-}
 
 // --- the spline -----------------------------------------------------------------------------------
 

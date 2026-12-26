@@ -21,67 +21,25 @@ import { makeGrid, strides } from '../grid';
 import { DEFAULT_DIMENSIONS, asDimensionValue, dimensionName } from '../condition';
 import { DEFAULT_TEMP_C } from '../constants';
 import { andList, formatQuantity } from '../units';
+import { linesOf, type Bytes, type Line } from './lines';
+
+export type { Bytes };
 
 // The canonical sweep-axis keys, in their conventional grid order
 // (first axis varies slowest in row-major storage).
 const AXIS_KEYS = ['l', 'vds', 'vsb', 'vgs'] as const;
 type AxisKey = (typeof AXIS_KEYS)[number];
 
-/** The bytes of a file. A `Uint8Array` is one, and so is a reader that fetches a part of a file from
- *  the disk when it is asked for it. */
-export interface Bytes {
-  readonly length: number;
-  subarray(from: number, to: number): Uint8Array;
-}
-
-/** How much of a file is read at a time, in bytes or characters. */
-const PIECE = 2 ** 20;
-
-/**
- * The lines of a file, one after another and without their line breaks. The text of the whole file is
- * never in memory, because a browser holds no text of more than about 512 MB.
- */
-function* linesOf(input: string | Bytes): Generator<string> {
-  const decoder = new TextDecoder();
-  /** The start of a line that goes on in the next piece. */
-  let rest = '';
-  let isAfterReturn = false;
-  for (let at = 0; at < input.length; at += PIECE) {
-    const to = Math.min(at + PIECE, input.length);
-    let text =
-      typeof input === 'string'
-        ? input.slice(at, to)
-        : decoder.decode(input.subarray(at, to), { stream: to < input.length });
-    // The decoder leaves out the byte order mark of a file, and a text can still start with it.
-    if (at === 0 && text.startsWith('\uFEFF')) text = text.slice(1);
-    // A line break of two characters can lie on both sides of the cut.
-    if (isAfterReturn && text.startsWith('\n')) text = text.slice(1);
-    isAfterReturn = text.endsWith('\r');
-    const lines = text.split(/\r\n|\r|\n/);
-    lines[0] = rest + lines[0];
-    rest = lines.pop()!;
-    yield* lines;
-  }
-  yield rest;
-}
-
-/** A line of a file that is neither empty nor a comment, and its number as a text editor counts it. */
-interface DataLine {
-  readonly text: string;
-  readonly line: number;
-}
-
-/** The header row of a file and the rows below it. Each comment goes to `onComment`. */
+/** The lines of a file that are neither empty nor a comment: the header row and the rows below it. Each comment goes
+ *  to `onComment`. */
 function* dataLines(
   input: string | Bytes,
   onComment: (text: string) => void = () => {},
-): Generator<DataLine> {
-  let line = 0;
-  for (const text of linesOf(input)) {
-    line++;
-    const trimmed = text.trim();
-    if (trimmed.startsWith('#')) onComment(trimmed);
-    else if (trimmed !== '') yield { text, line };
+): Generator<Line> {
+  for (const line of linesOf(input)) {
+    const trimmed = line.isRow ? undefined : line.text.trim();
+    if (trimmed?.startsWith('#')) onComment(trimmed);
+    else if (trimmed !== '') yield line;
   }
 }
 
@@ -112,15 +70,6 @@ class Numbers {
     this.#length = 0;
     return out;
   }
-}
-
-/**
- * `s` in memory of its own. A long piece that is cut from a string keeps that whole string in
- * memory. A table keeps metadata and column names from its file, and without a copy they would keep
- * the piece of the file that they were cut from.
- */
-function ownText(s: string): string {
-  return new TextDecoder().decode(new TextEncoder().encode(s));
 }
 
 /** Detect the delimiter from a header line: prefer the one with the most occurrences. */
@@ -469,13 +418,13 @@ interface HeaderRow extends HeaderColumns {
 }
 
 /** Reads the header row of a file, the first of its `lines`, or says why it names no table. */
-function readHeaderRow(lines: Iterator<DataLine>): HeaderRow | (Refused & Pick<HeaderRow, 'keys'>) {
+function readHeaderRow(lines: Iterator<Line>): HeaderRow | (Refused & Pick<HeaderRow, 'keys'>) {
   const first = lines.next();
   if (first.done) {
     const none = 'The file has no header row, which names its columns. Add it.';
     return { ...fail(err('empty', none)), keys: [] };
   }
-  const line = ownText(first.value.text);
+  const line = first.value.text;
   const { delimiter, cells, columns } = headerColumns(line);
   // Two columns with one key: nothing says which one counts.
   const keys = columns.map((c) => c.key);
@@ -501,12 +450,11 @@ function openFile(input: string | Bytes): {
   /** Each comment line that is read so far. One can stand among the rows too. */
   readonly comments: readonly string[];
   readonly header: ReturnType<typeof readHeaderRow>;
-  readonly rows: Generator<DataLine>;
+  readonly rows: Generator<Line>;
 } {
   const meta: ParsedMeta = {};
   const comments: string[] = [];
-  const rows = dataLines(input, (text) => {
-    const line = ownText(text);
+  const rows = dataLines(input, (line) => {
     comments.push(line);
     applyMetaLine(line, meta);
   });
@@ -724,6 +672,40 @@ export function parseMostabStart(input: string | Bytes, hints?: ImportHints): St
   return { ok: true, table: { id: identity.id, meta: identity.meta, grid, lines } };
 }
 
+/** Reads the cells of a row in every form that a number can have, or says which line or cell to correct. */
+function readCells(
+  { text, number }: Line,
+  { delimiter, cells: names }: HeaderColumns,
+  row: Float64Array,
+): Refused | undefined {
+  const cells = text.split(delimiter);
+  if (cells.length !== names.length)
+    return fail(
+      err(
+        'ragged-row',
+        `Line ${number} has ${cells.length} ${cells.length === 1 ? 'cell' : 'cells'}, and the ` +
+          `header has ${names.length} columns. Correct that line.`,
+        `line ${number}`,
+      ),
+    );
+  for (const [c, written] of cells.entries()) {
+    const cell = written.trim();
+    row[c] = Number(cell);
+    // Reject blanks (Number('') === 0) and non-numeric cells so CSV corruption
+    // becomes a rejected import, not silent 0/NaN operating points.
+    if (cell === '' || !Number.isFinite(row[c]))
+      return fail(
+        err(
+          'bad-cell',
+          `Line ${number} has ${cell === '' ? 'nothing' : `"${cell}"`} in the column ` +
+            `${names[c].trim()}. Write a number there.`,
+          `line ${number}`,
+        ),
+      );
+  }
+  return undefined;
+}
+
 /**
  * Parse a mostab-style CSV export into an ImportResult.
  *
@@ -745,36 +727,13 @@ export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): Impo
   const columns = headers.map(() => new Numbers());
   /** The line of the file that holds each data row. */
   const lineNumbers = new Numbers();
-  for (const { text, line } of lines) {
-    lineNumbers.push(line);
-    const cells = text.split(delimiter);
-    if (cells.length !== ncol) {
-      return fail(
-        err(
-          'ragged-row',
-          `Line ${line} has ${cells.length} ${cells.length === 1 ? 'cell' : 'cells'}, and the ` +
-            `header has ${ncol} columns. Correct that line.`,
-          `line ${line}`,
-        ),
-      );
-    }
-    for (let c = 0; c < ncol; c++) {
-      const cell = cells[c].trim();
-      const v = Number(cell);
-      // Reject blanks (Number('') === 0) and non-numeric cells so CSV corruption
-      // becomes a rejected import, not silent 0/NaN operating points.
-      if (cell === '' || !Number.isFinite(v)) {
-        return fail(
-          err(
-            'bad-cell',
-            `Line ${line} has ${cell === '' ? 'nothing' : `"${cell}"`} in the column ` +
-              `${rawHeaders[c].trim()}. Write a number there.`,
-            `line ${line}`,
-          ),
-        );
-      }
-      columns[c].push(headers[c].negate ? -v : v);
-    }
+  const row = new Float64Array(ncol);
+  const mark = delimiter.charCodeAt(0);
+  for (const line of lines) {
+    lineNumbers.push(line.number);
+    const refused = line.readNumbers(mark, row) ? undefined : readCells(line, header, row);
+    if (refused) return refused;
+    for (let c = 0; c < ncol; c++) columns[c].push(headers[c].negate ? -row[c] : row[c]);
   }
   const rows = lineNumbers.length;
   if (rows === 0) return noData();
