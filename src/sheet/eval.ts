@@ -70,7 +70,7 @@ import { fingerChoices, withFingers } from './fingers';
 import { flatCircuit } from './flat';
 import { lawIn } from './laws';
 import { withItems } from './report';
-import { chosenSolution, listedIn } from './chosen';
+import { chosenSolution, listedIn, withOpenMisses } from './chosen';
 import {
   readingSolved,
   structureGates,
@@ -762,7 +762,8 @@ function resultOfSolution(
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
-  const top = (r: SheetResult): SheetResult => {
+  const top = (of: SheetResult): SheetResult => {
+    const r = withOpenMisses(of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = blockLists(doc, r.items, r.blocks, asked);
@@ -776,8 +777,9 @@ function resultOfSolution(
       const { verdict: _v, designPoint: _p, ...rest } = listed;
       return { ...rest, ...runVerdict(doc, r.items ?? [], { held: true }) };
     }
-    if (!simplified) return listed;
-    return { ...listed, simplified, ...runVerdict(doc, r.items ?? [], { simplified: other }) };
+    if (!simplified && r === of) return listed;
+    const verdict = runVerdict(doc, r.items ?? [], { simplified: other });
+    return { ...listed, ...(simplified ? { simplified } : {}), ...verdict };
   };
   const idealBiases = opts.cornerCheck
     ? [

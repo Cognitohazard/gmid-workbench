@@ -3780,10 +3780,18 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
     ];
   }
   if (d.currentSource) {
-    const { range, nodes = [] } = d.currentSource;
+    const { range, nodes = [], name, current = 0, turns } = d.currentSource;
     const missing = quantityText(-d.margin, 'V', isBorderline(d) ? 2 : undefined);
     const error = quantityText(d.tableError?.error ?? 0, 'V', 2);
-    const miss = isBorderline(d) ? [missLine(missing, error)] : [];
+    const isTurned = isBorderline(d) && turns !== undefined;
+    const miss = isTurned
+      ? [
+          t`The current of ${nm(name, ref)} is ${quantityText(current, 'A', 3)}, and the error of the tables there is up to ${quantityText(turns, 'A', 3)}.`,
+          t`So the current can flow in either direction.`,
+        ]
+      : isBorderline(d)
+        ? [missLine(missing, error)]
+        : [];
     if (!range)
       return [
         ...sourceLines(d.currentSource, ref),
@@ -3811,10 +3819,10 @@ const sourceName = (name: string, ref?: ItemRef): Line =>
   t`The source ${nm(name, ref)}${ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``}`;
 
 /** That a current source would need less than 0 V across it, and what sets the voltages of its two nodes. */
-function sourceLines({ name, current, nodes = [] }: SourceRead, ref?: ItemRef): Line[] {
+function sourceLines({ name, current, turns, nodes = [] }: SourceRead, ref?: ItemRef): Line[] {
   return [
     t`${sourceName(name, ref)} would need less than 0 V across it.`,
-    ...(current === undefined
+    ...(current === undefined || turns !== undefined
       ? []
       : [t`Its current is ${quantityText(current, 'A')}, so it flows the other way.`]),
     ...needsLines(nodes, ref),

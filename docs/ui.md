@@ -966,7 +966,8 @@ A requirement does not choose a point in two cases, and this sentence is then le
 - `81 operating points, and the tool compares at most 32`
 
 If the tool could not try every voltage, and the point that it found misses a requirement, the line says `Undetermined
-at tt · another operating point is possible`. The reason opens from `why`.
+at tt · another operating point is possible`. The reason opens from `why`. It names the voltages that were not tried.
+The sheet still shows the numbers of the point that it found, with the missed requirement in red.
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
