@@ -1289,9 +1289,9 @@
   {/if}
 
   {#if cfg.render === 'sheet'}
-    {#if cfg.pair}
+    {#if cfg.designs}
       <SheetPanel
-        pair={cfg.pair}
+        designs={cfg.designs}
         {imported}
         id={cfg.id}
         {viewer}
@@ -1300,12 +1300,7 @@
         sweep2={cfg.sheetSweep2 ?? ''}
         {bench}
         {styleVersion}
-        onPair={(pair) => onChange({ pair })}
-        onSheet={({ pair, report }) => onChange({ pair, report })}
-        report={cfg.report}
-        onReport={(report) => onChange({ report })}
-        kept={cfg.kept}
-        onKept={(kept) => onChange({ kept: [...kept] })}
+        onDesigns={(designs) => onChange({ designs })}
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}

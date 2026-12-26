@@ -4,8 +4,14 @@
 import type { Panel } from './dashboard';
 import { readJSON, removeJSON, saveJSON, storedKey } from './storage';
 
-/** The slots of the layout in earlier versions, the newest first. One is read only while each later one
- *  is empty. */
+/** The slot of the layout when each sheet had one design, with the ones that the designer kept. Its sheets are
+ *  in the present format. */
+export const ONE_DESIGN_LAYOUT = storedKey(
+  'gmid.dash.v5',
+  'the dashboard layout with its sheets, as an earlier version stored it',
+);
+/** The slots of the layout before that, the newest first. One is read only while each later one is empty.
+ *  Their sheets are in an earlier format. */
 export const EARLIER_LAYOUTS = [
   storedKey('gmid.dash.v4', 'the dashboard layout with its sheets, in an earlier format'),
   storedKey(

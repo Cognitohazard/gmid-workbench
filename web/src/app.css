@@ -271,6 +271,9 @@ input[type='radio'] {
 .btn.quiet:hover {
   background: var(--accent-tint);
 }
+.btn.danger-btn {
+  color: var(--fail);
+}
 .btn[disabled],
 .btn:disabled,
 .btn[aria-disabled='true'] {
@@ -377,6 +380,31 @@ input[aria-invalid='true'] {
   .sbusy {
     animation: none;
   }
+}
+/* ---------- Group heads: sentence case, a hairline under, the qualifier faint */
+.sheet .gh {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-2);
+  align-items: baseline;
+  margin: var(--s-3) 0 var(--s-1);
+  padding-bottom: var(--s-0);
+  border-bottom: 1px solid var(--rule);
+  font: var(--t-head);
+  font-size: var(--head);
+  color: var(--muted);
+}
+.sheet .gh .x {
+  font-weight: 400;
+  color: var(--faint);
+}
+.sheet .gh .x[data-table-error-state] {
+  color: var(--muted);
+}
+.sheet .glabel {
+  font: var(--t-head);
+  font-size: var(--head);
+  color: var(--muted);
 }
 /* ---------- What a sheet says about a chart or a map: a caption, and a sentence on its own. */
 .scap {

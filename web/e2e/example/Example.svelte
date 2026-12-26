@@ -9,7 +9,12 @@
   import { finished, NUMBERS, RESULTS } from './ldo';
 
   let pair = $state.raw<sheetFile.Pair>(finished());
-  const host = fileHost({ pair: () => pair, store: (next) => (pair = next) });
+  const host = fileHost({
+    pair: () => pair,
+    id: () => '',
+    changed: () => 0,
+    store: (next) => (pair = next),
+  });
 
   // A number that a line has to give waits for that line, as in a calculated design.
   const valueFor = (name: string): ShownValue | undefined =>
