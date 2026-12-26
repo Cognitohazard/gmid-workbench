@@ -83,6 +83,9 @@ export interface FileRefusal {
   readonly errors: readonly ImportError[];
 }
 
+/** The path of the file of a table without its ending. The table file of nfet.mostab.csv is nfet.gmid. */
+export const baseName = (path: string): string => path.replace(/(\.mostab)?\.[^./\\]+$/i, '');
+
 const refused = (kind: string, message: string): FileRefusal => ({
   ok: false,
   errors: [{ kind, message }],

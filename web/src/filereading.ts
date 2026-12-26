@@ -36,10 +36,15 @@ export type Bytes = Uint8Array<ArrayBuffer>;
 /** The values of a table as one block: a file of the browser's store, or its bytes. */
 export type Values = Blob | Bytes;
 
-/** A table that was read: its values as one block, and everything else of it. */
-export interface ReadTable {
-  readonly values: Bytes;
+/** A table with its values where they are. */
+export interface HeldTable {
+  /** Says where each part of these values stands. */
   readonly table: TableHeader;
+  readonly values: Values;
+}
+/** A table that was read. */
+export interface ReadTable extends HeldTable {
+  readonly values: Bytes;
 }
 
 /** What the page gets of a table that a worker made. */

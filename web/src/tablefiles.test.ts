@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { importMostab, tableFileOf } from '@gmid/mostab-core';
 import { generateDemoDevice, toMostabCsv } from '../../src/demo/index';
 import type { FoundFile, Place } from './places';
-import { baseName, csvsOf, openFile, openFiles, TableFile } from './tablefiles';
+import { csvsOf, openFile, openFiles, TableFile } from './tablefiles';
 
 const TABLE = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.6 },
@@ -86,9 +86,5 @@ describe('the CSV files beside table files', () => {
     const own = await open(found('tt.gmid', gmidOf(tt), place('x')));
     const { alone, differ } = await csvsOf([found('tt.csv', [ss], place('y'))], [own]);
     expect([paths(alone), paths(differ)]).toEqual([['tt.csv'], []]);
-  });
-
-  it('cuts both endings of a CSV off its name', () => {
-    expect(['a/tt.mostab.csv', 'tt.gmid', 'x.1.CSV'].map(baseName)).toEqual(['a/tt', 'tt', 'x.1']);
   });
 });

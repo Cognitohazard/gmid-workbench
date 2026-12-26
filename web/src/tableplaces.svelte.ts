@@ -6,7 +6,12 @@
 // no calculated number.
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { damagedFile, hasCurrentFacts, type ConditionDimension } from '@gmid/mostab-core';
+import {
+  damagedFile,
+  hasCurrentFacts,
+  type ConditionDimension,
+  type TableHeader,
+} from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
 import { putFileEntry, putPlace, type FilePlace, type LoadedTable } from './devstore';
 import { askToRead, filesAt, isSamePlace, mayRead, type FoundFile, type Place } from './places';
@@ -43,6 +48,8 @@ interface Bench {
   readonly replace: (uid: string, next: LoadedTable) => void;
   /** The browser did not store the place of the table `uid`. */
   readonly notStored: (uid: string) => void;
+  /** Has the browser store the values of a table again. */
+  readonly keep: (d: LoadedTable) => void;
   /** Adds the tables of files that the bench does not hold. */
   readonly add: (found: readonly TableFile[]) => void;
   /** Some files are open now that were not. */
@@ -227,11 +234,11 @@ export class TablePlaces {
   /** Reads the values of the table `d` from `file` from now on. */
   #take(d: LoadedTable, file: TableFile, place: Place): void {
     const uid = tableUid(d.table);
-    const next: InFile = { ...d, from: fromOf(file, place) };
+    const next: InFile = { ...d, table: withPartsOf(file, d), from: fromOf(file, place) };
     this.#note(file, place);
     if (d.from) this.#others.delete(spotOf(d.from));
     if (!d.from || spotOf(d.from) !== spotOf(next.from)) this.#replace(uid, next);
-    if (hasCurrentFacts(d.table)) holdValues(uid, file.values);
+    if (hasCurrentFacts(d.table)) holdValues(uid, file.values, next.table.parts);
     else void this.#correct(next, file.values);
   }
 
@@ -280,7 +287,8 @@ export class TablePlaces {
       // The browser gives this file only as long as it stays as it was.
       const file = this.#given.get(spotOf(d.from));
       const opened = file && (await openFile(file).catch(() => undefined));
-      if (opened?.ok && opened.key === d.from.key) holdValues(uid, opened.values);
+      if (opened?.ok && opened.key === d.from.key)
+        holdValues(uid, opened.values, opened.table.parts);
       else this.#close(d, 'closed');
     }
     return !unread.has(uid);
@@ -343,16 +351,27 @@ export class TablePlaces {
     const same = this.#tables().filter((d) => keyIn(d) === file.key);
     const open = same.map((d) => tableUid(d.table)).filter((uid) => !unread.has(uid));
     for (const d of same) {
+      const isUnread = unread.has(tableUid(d.table));
       if (d.from) {
-        if (unread.has(tableUid(d.table))) this.#take(d, file, place);
-      } else if (place.handle) {
-        // The browser deletes its copy of the table, so every number of the file is compared before.
-        const read = await checkValues(d.table, file.values).catch(() => 'unread');
-        if (read === 'unread') return 'damaged';
-        this.#take(d, file, place);
+        if (isUnread) this.#take(d, file, place);
+      } else if (place.handle || isUnread) {
+        // The file takes the place of what the browser stored, so every number of it is compared before.
+        if (!(await isSound(file, d))) return 'damaged';
+        if (place.handle) this.#take(d, file, place);
+        else this.#restore(d, file);
       }
     }
     return same.length ? open : undefined;
+  }
+
+  /** The browser lost the values of the table `d`, and stores them again from `file`, because it can't open the
+   *  file at the next start. */
+  #restore(d: LoadedTable, file: TableFile): void {
+    const uid = tableUid(d.table);
+    const next = { ...d, table: withPartsOf(file, d) };
+    holdValues(uid, file.values);
+    this.bench.replace(uid, next);
+    this.bench.keep(next);
   }
 
   /** The app wrote the table `uid` into `file`, and the bench reads it from there from now on. The browser
@@ -361,7 +380,7 @@ export class TablePlaces {
     const { place } = file.found;
     const d = this.#tables().find((t) => tableUid(t.table) === uid);
     if (!d) return;
-    if ((await checkValues(d.table, file.values).catch(() => 'unread')) === 'unread')
+    if (!(await isSound(file, d)))
       throw new Error(`The file ${file.found.path} does not hold the table.`);
     this.#take({ ...d, stored: isKept, noRoom: undefined }, file, place);
   }
@@ -447,6 +466,20 @@ const fromOf = ({ found, key }: TableFile, place: Place): FilePlace => ({
   path: found.path,
   key,
 });
+
+/** The table `d` with the values in `file`. Another version of the app can have written the same numbers in other
+ *  parts. */
+const withPartsOf = ({ table: { parts } }: TableFile, { table }: LoadedTable): TableHeader => ({
+  ...table,
+  parts,
+});
+
+/** Whether every part of `file` has the bytes that were written, for the table `d`. */
+const isSound = (file: TableFile, d: LoadedTable): Promise<boolean> =>
+  checkValues(withPartsOf(file, d), file.values).then(
+    (checked) => checked !== 'unread',
+    () => false,
+  );
 
 /** What tells the table in the file of `d` from every other one. */
 const keyIn = (d: LoadedTable): string => d.from?.key ?? keyOf(d.table);

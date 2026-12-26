@@ -1,25 +1,22 @@
 // Writes tables to files: as table files into a folder of the designer, or as downloads where the browser can't
 // write into a folder. A CSV is always a download, which never replaces a file.
 
-import { csvOf, tableFileHead, type AnyTable } from '@gmid/mostab-core';
+import { baseName, csvOf, tableFileHead } from '@gmid/mostab-core';
 import type { TableEntry } from './devstore';
 import { download } from './export';
 import { fileIn, writeFile, type FoundFile, type Place } from './places';
-import type { Values } from './filereading';
-import { baseName, openFile, TableFile } from './tablefiles';
-import { plainHeader, readValues, storedValues } from './tablevalues.svelte';
+import type { HeldTable } from './filereading';
+import { openFile, TableFile } from './tablefiles';
+import { readValues, heldTable } from './tablevalues.svelte';
 
-/** A table that is written: its header, its values, and the path of its file without the ending. */
-export interface Output {
-  readonly table: AnyTable;
-  readonly values: Values;
+/** A table that is written, with the path of its file without the ending. */
+export interface Output extends HeldTable {
   readonly name: string;
 }
 
 /** What is written of a table on the bench. Its values stay where they are. */
 export const outputOf = async (d: TableEntry): Promise<Output> => ({
-  table: d.table,
-  values: await storedValues(d.table),
+  ...(await heldTable(d.table)),
   name: nameOf(d),
 });
 
@@ -34,8 +31,7 @@ function nameOf({ fileName, table }: TableEntry): string {
   return [device, ...parts].join('__').replace(/[^\w.+-]+/g, '_');
 }
 
-const tableFile = ({ table, values }: Output): Blob =>
-  new Blob([tableFileHead(plainHeader(table)), values]);
+const tableFile = ({ table, values }: Output): Blob => new Blob([tableFileHead(table), values]);
 
 /** Writes a table file into a folder, and gives the new file. It replaces a file that holds another table only
  *  where `isOver` allows it. */

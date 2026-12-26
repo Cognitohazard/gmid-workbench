@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { importMostab, tableFileOf } from '../../src/index';
+import {
+  headerOf,
+  importMostab,
+  numbersOf,
+  tableFileHead,
+  tableFileOf,
+  type DeviceTable,
+} from '../../src/index';
+import { sumOf } from '../../src/hash';
 import {
   generateDemoDevice,
   scaleQuantities,
@@ -38,13 +46,39 @@ const csvAt = (corner: string, gds = 1): string =>
     id: { device: 'nmos_demo', condition: { corner, temp: 27 } },
     meta: { ...BASE.meta, temp: 27, pdk: 'demo', polarity: { device: 'n', signedInput: false } },
   });
-/** The table file of a CSV. */
-function gmidOf(csv: string): Buffer {
+function tableOf(csv: string): DeviceTable {
   const read = importMostab(new TextEncoder().encode(csv));
   if (!read.ok) throw new Error(read.errors[0].message);
-  return Buffer.concat(tableFileOf(read.dataset.tables[0]));
+  return read.dataset.tables[0];
 }
+/** The table file of a CSV. */
+const gmidOf = (csv: string): Buffer => Buffer.concat(tableFileOf(tableOf(csv)));
 const gmidAt = (corner: string, gds?: number): Buffer => gmidOf(csvAt(corner, gds));
+
+/** The file of the same table from another version of the app, which stores every number in full. */
+function otherGmidOf(csv: string): Buffer {
+  const table = tableOf(csv);
+  const { axes, quantities } = table.grid;
+  const size = axes.at(-1)!.values.length;
+  const lengths = axes[0].values.length;
+  const parts = [...quantities.values()].flatMap((column) =>
+    Array.from({ length: lengths }, (_, k) => {
+      const count = axes.slice(1).reduce((n, a) => n * a.values.length, 1);
+      const full = numbersOf(column, k * count, (k + 1) * count);
+      const sums = Uint32Array.from({ length: count / size }, (_, i) =>
+        sumOf(full.subarray(i * size, (i + 1) * size)),
+      );
+      const pieces = [Uint32Array.of(3, count), full, sums, new Uint8Array((sums.length % 2) * 4)];
+      return Buffer.concat(pieces.map((a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength)));
+    }),
+  );
+  const starts = [0];
+  for (const p of parts) starts.push(starts.at(-1)! + p.length);
+  // A Buffer can start at any byte, and a checksum needs whole numbers of 32 bits.
+  const sums = Uint32Array.from(parts, (p) => sumOf(new Uint8Array(p)));
+  const header = { ...headerOf(table), parts: { starts: Float64Array.from(starts), sums } };
+  return Buffer.concat([tableFileHead(header), ...parts]);
+}
 
 type Files = Record<string, Buffer | null>;
 /** Writes files into a folder that the app can choose. Null deletes a file. */
@@ -485,6 +519,106 @@ test('a chosen file whose table is open shows this table, and a damaged one is n
   await expect(page.locator('.qa.error')).toContainText(
     /cut\.gmid is not imported\. The file is not complete, .+ of .+B\. Copy it again\./,
   );
+});
+
+test('folder: a file that another version of the app wrote with the same numbers holds the same table', async ({
+  page,
+}) => {
+  const errors = await openApp(page);
+  const [tt, ss] = [csvAt('tt'), csvAt('ss', 1.1)];
+  expect(otherGmidOf(tt).length).toBeGreaterThan(gmidOf(tt).length);
+  await write(page, 'my-tables', { 'tt.gmid': gmidOf(tt), 'ss.gmid': gmidOf(ss) });
+  await loadFolder(page, 'my-tables');
+  await confirmImport(page);
+  await selectCondition(page, 'ss');
+  const before = await gainOf(page);
+  await selectCondition(page, 'tt');
+
+  // The app reads the files while they change, and at the next start.
+  await write(page, 'my-tables', { 'tt.gmid': otherGmidOf(tt), 'ss.gmid': otherGmidOf(ss) });
+  await selectCondition(page, 'ss');
+  expect(await gainOf(page)).toBe(before);
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'ss');
+  expect(await gainOf(page)).toBe(before);
+  await expect(lines(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('folder: the browser gives its copy of a table up for a file that another version of the app wrote', async ({
+  page,
+}) => {
+  await openApp(page);
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles({ name: 'tt.csv', mimeType: '', buffer: Buffer.from(csvAt('tt')) });
+  await confirmImport(page);
+  await expect.poll(() => counts(page)).toEqual({ tables: 1, entries: 1, places: 0 });
+  const before = await gainOf(page);
+  await write(page, 'my-tables', { 'tt.gmid': otherGmidOf(csvAt('tt')) });
+  await loadFolder(page, 'my-tables');
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 1, places: 1 });
+  await expect(page.locator('.qa.error')).toHaveCount(0);
+  await page.reload();
+  expect(await gainOf(page)).toBe(before);
+});
+
+test('a browser without folders takes the file of a table again whose values it lost', async ({
+  page,
+}) => {
+  await withoutFolders(page);
+  await page.goto('/');
+  const input = page.locator('.load input[type=file]');
+  const file = { name: 'tt.gmid', mimeType: '', buffer: gmidAt('tt') };
+  await input.setInputFiles(file);
+  await confirmImport(page);
+  await expect.poll(() => counts(page)).toEqual({ tables: 1, entries: 1, places: 0 });
+  const before = await gainOf(page);
+
+  // The store gives other bytes back.
+  await page.evaluate(async () => {
+    const done = <T>(r: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    const db = await done(indexedDB.open('gmid'));
+    const tables = db.transaction(['tables'], 'readwrite').objectStore('tables');
+    const [key] = await done(tables.getAllKeys());
+    await done(tables.put({ v: 2, values: new Blob([new Uint8Array(1000)]) }, key));
+    db.close();
+  });
+  await page.reload();
+  await showView(page, 'viewer');
+  const note = page.locator('[data-store-unread]');
+  await expect(note).toContainText('Load the file again');
+
+  await input.setInputFiles(file);
+  await expect(note).toHaveCount(0);
+  await expect(page.locator('[data-import-confirm]')).toHaveCount(0);
+  await page.reload();
+  expect(await gainOf(page)).toBe(before);
+  await expect(note).toHaveCount(0);
+});
+
+test('a browser without folders names a damaged file before it keeps a copy', async ({ page }) => {
+  await withoutFolders(page);
+  await page.goto('/');
+  const input = page.locator('.load input[type=file]');
+  const [good, bad] = [gmidAt('tt'), gmidAt('tt')];
+  bad[bad.length - 5_000] ^= 1;
+  await input.setInputFiles({ name: 'tt.gmid', mimeType: '', buffer: bad });
+  await confirmImport(page);
+  await expect(page.locator('[data-import-line]')).toContainText(
+    'tt.gmid · The file is damaged. Copy it again, or load the CSV.',
+  );
+  expect(await counts(page)).toEqual({ tables: 0, entries: 0, places: 0 });
+
+  await input.setInputFiles({ name: 'tt.gmid', mimeType: '', buffer: good });
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(1);
+  await expect.poll(() => counts(page)).toEqual({ tables: 1, entries: 1, places: 0 });
 });
 
 test('a CSV that differs from its table file is read again, and replaces the table file', async ({

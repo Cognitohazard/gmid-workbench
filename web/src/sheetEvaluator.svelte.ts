@@ -40,7 +40,7 @@ import {
   closeValues,
   files,
   plainHeader,
-  storedValues,
+  heldTable,
   unread,
 } from './tablevalues.svelte';
 import type { ReadTable, Values } from './filereading';
@@ -213,8 +213,10 @@ export const checkValues = (t: AnyTable, values: Values): Promise<Checked['check
   );
 
 /** The same for a table on the bench. `t` can have another identity than the table `at` whose values it has. */
-export const checkTable = async (t: AnyTable, at: AnyTable = t): Promise<Checked['checked']> =>
-  checkValues(t, await storedValues(at));
+export async function checkTable(t: AnyTable, at: AnyTable = t): Promise<Checked['checked']> {
+  const { table, values } = await heldTable(at);
+  return checkValues({ ...plainHeader(t), parts: table.parts }, values);
+}
 
 /** The present form of a table that an earlier build stored, made off the page's thread. */
 export const renewTable = (renew: DeviceTable): Promise<ReadTable> =>
@@ -563,9 +565,9 @@ export class SheetEvaluator {
     let giving = given.get(uid);
     if (!giving) {
       const give = async (): Promise<void> => {
-        const values = await storedValues(t);
+        const { table, values } = await heldTable(t);
         const readable = port.readsFiles.then((can) => (can ? values : blockBytes(t)));
-        port.postMessage({ table: [uid, plainHeader(t), await readable] } satisfies ToWorker);
+        port.postMessage({ table: [uid, table, await readable] } satisfies ToWorker);
       };
       giving = give();
       giving.catch(() => given.delete(uid));

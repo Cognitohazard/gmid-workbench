@@ -9,7 +9,7 @@ import { hasCurrentFacts, headerOf, tableIn, valuesHash } from '../lookup';
 import { hasCurrentFindings, validate } from '../qa';
 import type { DeviceTable, ImportHints } from '../types';
 import { UNIT_SPACE } from '../units';
-import { csvOf, openTableFile, tableFileHead, tableFileStart } from '.';
+import { baseName, csvOf, openTableFile, tableFileHead, tableFileStart } from '.';
 
 const demo = generateDemoDevice({
   lengths: [0.18e-6, 0.5e-6, 1e-6],
@@ -140,6 +140,10 @@ describe('the file of a table', () => {
     expect(text).toMatch(/^gm\/ID Workbench table 1 \d+ [0-9a-f]{8} *\n$/);
     const start = tableFileStart(file);
     expect(start.ok && start.size % 8).toBe(0);
+  });
+
+  it('has the name of the CSV without its endings', () => {
+    expect(['a/tt.mostab.csv', 'tt.gmid', 'x.1.CSV'].map(baseName)).toEqual(['a/tt', 'tt', 'x.1']);
   });
 
   it('takes a name, a corner and a temperature that the file does not say from the hints', () => {

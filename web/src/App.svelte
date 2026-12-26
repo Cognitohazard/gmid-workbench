@@ -36,6 +36,7 @@
     resolveSheetRefs,
     sheetFile,
     tableAt,
+    baseName,
     type ConditionKey,
     type CharacterizedDevice,
     type ConditionDimension,
@@ -78,12 +79,12 @@
     rowOfFile,
     TableImport,
     type Joining,
-    type NewTable,
     type SaveTo,
     type Selection,
   } from './tableimport.svelte';
+  import type { HeldTable } from './filereading';
+  import type { TableFile } from './tablefiles';
   import { TablePlaces, type PlaceState } from './tableplaces.svelte';
-  import { baseName, type TableFile } from './tablefiles';
   import { saveOffer, type SaveOffer } from './saveoffer';
   import { linesOf, type LineAct } from './tableline';
   import {
@@ -174,6 +175,7 @@
     moveTable,
     putEntry,
     putTable,
+    BROWSER_LIMIT,
     savesPending,
     type FilePlace,
     type LoadedTable,
@@ -190,7 +192,7 @@
     plainHeader,
     renameValues,
     shownTables,
-    storedValues,
+    heldTable,
     unread,
   } from './tablevalues.svelte';
   import { checkTable, renewTable } from './sheetEvaluator.svelte';
@@ -827,7 +829,7 @@
     const write = async (): Promise<boolean> => {
       if (d.from) return stored ? places.store(d) : deleteTable(uid);
       // The values are in memory until the store holds them, and again before it loses them.
-      const values = stored ? await storedValues(table) : await blockBytes(table);
+      const values = stored ? (await heldTable(table)).values : await blockBytes(table);
       if (!latest()) return false;
       holdValues(uid, values);
       return stored ? putTable(uid, values, entryIn(d)) : deleteTable(uid);
@@ -860,9 +862,6 @@
     delete d.noRoom;
     void retain(d, true);
   }
-  /** The most that the browser keeps of all tables together [bytes]. All 99 tables of the open processes in one
-   *  finger width take 0.6 GB, and a set that doesn't fit is one of which a second copy takes too much room. */
-  const BROWSER_LIMIT = 1e9;
   /** What the browser keeps of the tables, without the one with this uid. */
   const browserBytes = (uid?: string): number =>
     tables
@@ -1194,6 +1193,7 @@
       d.stored = false;
       notStored(d.table);
     },
+    keep: (d) => void retain(d, true),
     add: addFiles,
     opened: () => void checkAgain(),
   });
@@ -1328,7 +1328,7 @@
   }
   /** Writes the table that a CSV file gave, and gives its table file where it is in a folder. */
   async function writeCsvTable(
-    read: NewTable,
+    read: HeldTable,
     csv: FoundFile,
     { folder }: SaveTo,
   ): Promise<TableFile | undefined> {
@@ -1372,7 +1372,7 @@
 
   /** Adds a table that was read to the bench. */
   function addTable(
-    { values, table }: NewTable,
+    { values, table }: HeldTable,
     { stored: isKept, isShown, fileName, opened, isSaved, dimensions: readWith }: Joining,
   ): void {
     const uid = tableUid(table);

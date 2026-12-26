@@ -15,6 +15,7 @@ import {
 import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  baseName,
   csvOf,
   importMostab,
   openTableFile,
@@ -110,10 +111,6 @@ const opening = <T>(path: string, use: (table: DeviceTable) => T): T =>
     );
   });
 
-/** The name of the file beside `path` with another ending. */
-const beside = (path: string, ending: string): string =>
-  path.replace(/(\.mostab)?\.[^./\\]+$/i, '') + ending;
-
 /** Makes the table file of a CSV. */
 function pack(path: string): string {
   const table = reading(path, (file) => {
@@ -121,7 +118,7 @@ function pack(path: string): string {
     if (!result.ok) throw refused(result.errors);
     return result.dataset.tables[0];
   });
-  const target = beside(path, '.gmid');
+  const target = `${baseName(path)}.gmid`;
   write(target, tableFileOf(table), (made) =>
     opening(made, (back) => {
       // A copy of the grid doesn't have the hash of the import, so this one comes from the values in the file.
@@ -134,7 +131,7 @@ function pack(path: string): string {
 
 /** Makes the CSV of a table file. */
 function unpack(path: string): string {
-  const target = beside(path, '.csv');
+  const target = `${baseName(path)}.csv`;
   if (existsSync(target)) throw new Error(`${target} is there already.`);
   opening(path, (table) => {
     const encoder = new TextEncoder();

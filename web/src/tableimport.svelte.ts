@@ -11,6 +11,8 @@ import {
   hasCurrentFacts,
   hasCurrentFindings,
   importStart,
+  inMemory,
+  isIntact,
   pdkOf,
   type ConditionDimension,
   type StartResult,
@@ -19,7 +21,8 @@ import {
   type TableStart,
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
-import { MOVED, type FileOrder, type Values } from './filereading';
+import { BROWSER_LIMIT } from './devstore';
+import { MOVED, type FileOrder, type HeldTable } from './filereading';
 import {
   notImported,
   polarityLabel,
@@ -90,12 +93,6 @@ export const rowOfFile = (
     from: { ...opened.found, dimensions, opened },
   });
 
-/** A table that joins the bench: its values as one block, and everything else of it. */
-export interface NewTable {
-  readonly values: Values;
-  readonly table: TableHeader;
-}
-
 /** Where the tables of CSV files are written: into a folder, or as downloads where there is none. */
 export interface SaveTo {
   readonly folder?: Place;
@@ -140,7 +137,7 @@ class Reading {
   ) {
     const stopped = new Promise<undefined>((resolve) => (this.stop = () => resolve(undefined)));
     this.end = from.opened
-      ? tableIn(from.opened, from.table)
+      ? tableIn(from.opened, from)
       : readOne(from, dimensions, stopped, (share) => {
           this.share = share;
           onShare();
@@ -165,7 +162,7 @@ export interface Joining {
 /** What a file gave: its table, or why it gave none. `isTooLarge` says that a browser that reads a file
  *  part by part could read it. */
 type FileEnd =
-  { readonly read: NewTable } | { readonly refused: string; readonly isTooLarge?: true };
+  { readonly read: HeldTable } | { readonly refused: string; readonly isTooLarge?: true };
 
 /** A file that gave no table, and why. */
 export interface UnreadFile {
@@ -256,9 +253,9 @@ export class TableImport {
       /** The condition dimensions of the bench. */
       dimensions: () => readonly ConditionDimension[];
       /** Adds a table to the bench. */
-      add: (read: NewTable, how: Joining) => void;
+      add: (read: HeldTable, how: Joining) => void;
       /** Writes the table of a CSV file, and gives the table file where it is in a folder. */
-      save: (read: NewTable, csv: FoundFile, to: SaveTo) => Promise<TableFile | undefined>;
+      save: (read: HeldTable, csv: FoundFile, to: SaveTo) => Promise<TableFile | undefined>;
       /** Hears about a file whose table did not join the bench. */
       note: (n: ImportNote) => void;
     },
@@ -398,7 +395,7 @@ export class TableImport {
   }
 
   async #join(
-    read: NewTable,
+    read: HeldTable,
     from: WaitingFile,
     dimensions: readonly ConditionDimension[],
   ): Promise<void> {
@@ -439,7 +436,7 @@ export class TableImport {
 
   /** Writes a table where the designer wants it. A table that is not written joins the bench as it was read. */
   async #save(
-    read: NewTable,
+    read: HeldTable,
     from: WaitingFile,
   ): Promise<{ readonly file?: TableFile } | undefined> {
     const { save } = from.batch;
@@ -467,15 +464,30 @@ export class TableImport {
 
 /** The table of a table file, with the identity that the import screen gave it. What an earlier build of the app
  *  found in the values is found again, and so is what depends on the temperature where that one changed. */
-async function tableIn(opened: TableFile, { id, meta }: TableStart): Promise<FileEnd> {
+async function tableIn(
+  opened: TableFile,
+  { table: { id, meta }, place, stored }: WaitingFile,
+): Promise<FileEnd> {
   const { values } = opened;
   const table = { ...opened.table, id, meta };
-  if (hasCurrentFacts(table) && hasCurrentFindings(table)) return { read: { values, table } };
-  const checked = await checkValues(table, values).catch((e: unknown) => (e as Error).message);
+  const isCurrent = hasCurrentFacts(table) && hasCurrentFindings(table);
+  // The browser keeps a copy of a file that it can't open again, so a damaged file is named before.
+  const isCopied = stored && !place.handle && values.size <= BROWSER_LIMIT;
+  const checked = !isCurrent
+    ? await checkValues(table, values).catch((e: unknown) => (e as Error).message)
+    : isCopied && (await isDamaged(table, values))
+      ? 'unread'
+      : table;
   if (typeof checked === 'object') return { read: { values, table: checked } };
   return {
     refused: checked === 'unread' ? damagedFile().errors[0].message : checked,
   };
+}
+
+/** Whether a file has other values than those that were written. A file that can't be read is not known to. */
+async function isDamaged({ parts }: TableHeader, values: Blob): Promise<boolean> {
+  const bytes = await values.arrayBuffer().catch(() => undefined);
+  return !!bytes && !isIntact({ ...parts!, ...inMemory(new Uint8Array(bytes)) });
 }
 
 /** Reads one file in a worker of its own, which gives its memory back at the end. Undefined where `stopped`

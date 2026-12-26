@@ -7,10 +7,11 @@
 // stores one byte: how far the spline misses the number, in units of its sixth digit. The import checks that
 // every number comes back, and a point that does not is stored in full too.
 //
-// The spline is part of the stored data, because a table file lives longer than one version of this code. A
-// change of what `Row.draw` or `sixDigits` gives needs a new version of the file (tablefile/index.ts). Each
-// read of a row also compares it with a checksum, so a table that is read in another way than it was stored
-// gives an error and no wrong number.
+// The spline is part of the stored data, because a stored table lives longer than one version of this code. A
+// change of what `Row.draw` or `sixDigits` gives needs a new number for the form of a part (FORM in block.ts),
+// because the browser stores a block without the version of a file. The version of the file rises too
+// (tablefile/index.ts), so that an older app refuses the file. Each read of a row also compares it with a
+// checksum, so a table that is read in another way than it was stored gives an error and no wrong number.
 //
 // Pure and deterministic. Zero DOM imports.
 

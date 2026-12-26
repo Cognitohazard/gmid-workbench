@@ -3,6 +3,7 @@
 // No Svelte: every function takes what it needs.
 
 import {
+  baseName,
   CSV_END,
   csvMarkOf,
   openTableFile,
@@ -108,8 +109,6 @@ export async function markOf(file: File): Promise<CsvMark> {
 const isSameCsv = (a: CsvMark | undefined, b: CsvMark | undefined): boolean =>
   !!a && !!b && a.size === b.size && a.ends === b.ends;
 
-/** The path of the file of a table without its ending. The command for device tables names its files so too. */
-export const baseName = (path: string): string => path.replace(/(\.mostab)?\.[^./]+$/i, '');
 /** Whether the table file of a CSV has the path `gmid`, by the name that the command gives it. */
 const isBeside = (csv: string, gmid: string): boolean =>
   `${baseName(csv)}.gmid`.toLowerCase() === gmid.toLowerCase();

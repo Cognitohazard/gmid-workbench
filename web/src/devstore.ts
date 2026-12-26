@@ -30,6 +30,10 @@ const STORES = [TABLES, ENTRIES, PLACES] as const;
 /** The index of ENTRIES by the place that an entry names. */
 const BY_PLACE = 'place';
 
+/** The most that the browser keeps of all tables together [bytes]. All 99 tables of the open processes in one
+ *  finger width take 0.6 GB, and a set that doesn't fit is one of which a second copy takes too much room. */
+export const BROWSER_LIMIT = 1e9;
+
 /** Where the file of a table is. */
 export interface FilePlace {
   /** The id of its folder, or of the file itself (Place). */
