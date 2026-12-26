@@ -57,6 +57,7 @@ import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
   asStated,
+  typedPoints,
   withPointsRead,
   withSearches,
   withTableSelectors,
@@ -70,7 +71,7 @@ import { fingerChoices, withFingers } from './fingers';
 import { flatCircuit } from './flat';
 import { lawIn } from './laws';
 import { withItems } from './report';
-import { chosenSolution, listedIn, withOpenMisses } from './chosen';
+import { chosenSolution, itemPath, listedIn, withOpenMisses } from './chosen';
 import {
   readingSolved,
   structureGates,
@@ -86,6 +87,7 @@ import { atRangeEnd, keptWarnings } from './sized';
 import { typedReadWarnings } from './typedreads';
 import {
   hasDesign,
+  isFoundOutside,
   isImposed,
   type Cause,
   type SizedVerdict,
@@ -645,29 +647,65 @@ export function evaluateLines(
   // read before the evaluation sees the typed value (withTableSelectors). A block bound above reads
   // the sign of the table it is bound to.
   const own = withTableSelectors(polar.doc, { table }, resolveDevice);
-  // The wiring of a sheet from a file says what is searched for (withSearches).
-  const stated = withPointsRead(own, Object.keys(opts.imposed ?? {}));
-  const doc = withSearches({ doc: stated, table, resolveDevice });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and
   // wiring walk of the evaluation reads that one value.
-  const asked: EvaluateOptions = {
-    ...opts,
-    assumed: opts.assumed ?? typedVoltages(doc).assumed,
-    settings: settingsFrom(opts.settings ?? DEFAULT_SETTINGS),
-  };
+  const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
+  const { doc, asked, centre } = inTypedRanges(own, opts, (stated): Centre => {
+    // The wiring of a sheet from a file says what is searched for (withSearches).
+    const doc = withSearches({ doc: stated, table, resolveDevice });
+    const asked = { ...opts, assumed: opts.assumed ?? typedVoltages(doc).assumed, settings };
+    const centre = opts.centre ?? evaluateNode(doc, table, resolveDevice, asked, stated);
+    return { doc, asked, centre };
+  });
   // rangePoints reads only well-formed lists: evaluate never throws, and a malformed doc
   // (operatingRange or operatingAxes as a string or object — validation's problem) degrades to a
   // plain evaluation, not a TypeError.
-  const atCentre = (): SheetResult => evaluateNode(doc, table, resolveDevice, asked, stated);
   const res = rangePoints(doc).length
-    ? evaluateWithRange(asked.centre ?? atCentre(), doc, own, table, resolveDevice, asked)
-    : atCentre();
+    ? evaluateWithRange(centre, doc, own, table, resolveDevice, asked)
+    : centre;
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
   if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
   return { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) };
+}
+
+/** A sheet calculated at its own operating point, without the ends of its range. */
+interface Centre {
+  readonly doc: LinedSheet;
+  readonly asked: EvaluateOptions;
+  readonly centre: SheetResult;
+}
+
+/**
+ * A sheet calculated in the way that keeps the operating points of its transistors in their typed ranges. A
+ * transistor whose width and current are known gives its gm/ID, so this is read first. Only where one of these
+ * is outside its typed range, all of them are searched for in their ranges. Where a search finds nothing, the
+ * values that were read stand. A run beside a known design reads what that design did not search for.
+ */
+function inTypedRanges(
+  sheet: LinedSheet,
+  { imposed, perturb, near }: EvaluateOptions,
+  calculate: (stated: LinedSheet) => Centre,
+): Centre {
+  const given = Object.keys(imposed ?? {});
+  const read = withPointsRead(sheet, given);
+  const typed = typedPoints(read);
+  if (!typed.length) return calculate(read);
+  const searched = (names: readonly string[]): Centre =>
+    calculate(withPointsRead(sheet, [...given, ...names]));
+  const beside = near ?? (perturb && imposed);
+  if (beside) return searched(typed.filter((name) => Object.hasOwn(beside, name)));
+  const first = calculate(read);
+  const missed = ({ centre }: Centre): Item[] =>
+    (centre.items ?? []).filter((i) => i.status !== 'ok' && typed.includes(itemPath(i)));
+  const haveNumbers = (items: readonly Item[]): boolean =>
+    items.every((i) => i.status === 'failed' && isFoundOutside(i.cause));
+  const outside = missed(first);
+  if (!outside.length) return first;
+  const second = searched(typed);
+  return haveNumbers(missed(second)) || !haveNumbers(outside) ? second : first;
 }
 
 /** How a caller asks evaluateSheet about a document. */

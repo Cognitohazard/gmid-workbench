@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../demo';
+import { ekvTable } from '../../demo/ekv.fixtures';
 import { lineText, runSheet, verdictReason } from '..';
 import type { SheetResult } from '../types';
 import { evaluatePartly, holdDesign } from '../held';
@@ -186,6 +187,24 @@ describe('the typed range of a quantity of a transistor', () => {
     expect(reason(res)[0]).toMatch(text);
   });
 
+  it('of a length ends where the table ends', () => {
+    const ending = (range: object): SheetResult =>
+      run(amplifier('L1', 'm', range, { required: { 'M1.gds': gds } }));
+    const { M1__gds: gds } = run(
+      amplifier(
+        'L1',
+        'm',
+        {},
+        { params: [{ name: 'L1', owner: 'choice', value: 2e-6, unit: 'm' }] },
+      ),
+    ).values;
+    for (const range of [{}, { max: 4e-6 }, { min: 1e-6, max: 4e-6 }]) {
+      const res = ending(range);
+      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.values.L1).toBe(2e-6);
+    }
+  });
+
   it('of a width needs both ends, because no table and no circuit gives them', () => {
     const wide = (range: object): SheetResult =>
       run(
@@ -203,6 +222,79 @@ describe('the typed range of a quantity of a transistor', () => {
     expect(small.verdict?.verdict).toBe('undetermined');
     expect(small.values.W1).toBeUndefined();
     expect(reason(small)[0]).toMatch(/at any W1 that it tried, from 1\snm to 2\snm\.$/);
+  });
+});
+
+describe('the typed range of a gm/ID that the width and the current of its transistor give', () => {
+  const file = (range: object, over: object = {}): FileSheet => ({
+    formatVersion: 3,
+    title: 'transistor with a load resistor',
+    params: [{ name: 'g', owner: 'choice', value: 'find', unit: '1/V', range }],
+    imposed: { vdd: 1.8, in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), W: 4e-6, L: 5e-7, gm_id: 'g' }],
+    elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 5e4 }],
+    equations: [{ name: 'Av', expr: 'M1.gm/(M1.gds + 1/RL)' }],
+    required: { Av: 8 },
+    ...over,
+  });
+  const free = run(file({}));
+  const { g } = free.values;
+
+  it.each([[{ max: 25 }], [{ min: 15 }], [{ min: 15, max: 25 }]])(
+    'takes no search where %j holds it',
+    (range) => {
+      const res = run(file(range));
+      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.values).toEqual(free.values);
+      expect(Object.keys(res.solved ?? {})).toEqual(['V(out)']);
+    },
+  );
+
+  it.each([[{ max: 12 }], [{ min: 25 }], [{ min: 12, max: 15 }]])(
+    'shows the value outside %j',
+    (range) => {
+      const res = run(file(range));
+      expect(res.verdict?.verdict).toBe('undetermined');
+      expect(res.values.g / g).toBeCloseTo(1, 2);
+      expect(reason(res)[0]).toMatch(/^Av = 8 needs g = 20\s\/V, but its range (starts|ends) at/);
+    },
+  );
+});
+
+describe('a gain that a stage has at two gm/IDs', () => {
+  // The gain rises with the gate voltage, and falls again where the transistor gets near its triode region. V(out)
+  // and the gm/ID depend on each other.
+  const stage = (range: object): SheetResult =>
+    runSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'transistor with a load resistor',
+        params: [{ name: 'g', owner: 'choice', value: 'find', unit: '1/V', range }],
+        imposed: { vdd: 1.8, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), W: 1.9e-6, L: 5e-7, gm_id: 'g' }],
+        elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 4.5e4 }],
+        equations: [{ name: 'Av', expr: 'M1.gm/(M1.gds + 1/RL)' }],
+        required: { Av: 6.3 },
+      }),
+      ekvTable(),
+    );
+
+  it.each([
+    [{ max: 12 }, 8.9],
+    [{ min: 6, max: 12 }, 8.9],
+    [{ min: 12 }, 15.6],
+    [{ min: 13, max: 19 }, 15.6],
+  ])('takes the one inside %j', (range, found) => {
+    const res = stage(range);
+    expect(Math.abs(res.values.g - found)).toBeLessThan(0.2);
+    expect(res.values.Av).toBeCloseTo(6.3, 4);
+  });
+
+  it('shows one of them outside a range that holds neither', () => {
+    const res = stage({ min: 11.5, max: 12.5 });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(Math.abs(res.values.g - 15.6)).toBeLessThan(0.2);
+    expect(reason(res)[0]).toMatch(/, but its range ends at 12\.5\s\/V\.$/);
   });
 });
 

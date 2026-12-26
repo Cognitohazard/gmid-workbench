@@ -49,6 +49,7 @@ import {
   joinProvide,
   sameStructure,
   sheetScalars,
+  splitProvide,
   structureOrigin,
   type SelectorSource,
   type SimplificationName,
@@ -518,29 +519,29 @@ export function openCircuit(asked: Asked): Circuit {
 }
 
 /**
- * A sheet from a file where each operating point that the tool finds without a range is what the circuit
- * gives. A file states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
+ * A sheet from a file where each operating point that the tool finds is what the circuit gives. A file
+ * states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
  * gm/ID, and `g` is the gm/ID that the transistor has. A second line that states `g` follows the first one.
  * A line that states its gm gives its current in the same way, where that needs no search.
  * A value that a requirement reads follows from that requirement, so it stays as it is. So does one of
- * `imposed`, the values that the run sets, by their paths.
+ * `kept`, by their paths: a value that the run sets, or one that is searched for in its typed range.
  */
-export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = []): LinedSheet {
+export function withPointsRead(doc: LinedSheet, kept: readonly string[] = []): LinedSheet {
   if (!doc.fromFile) return doc;
   let made = POINTS_READ.get(doc);
   if (!made) POINTS_READ.set(doc, (made = new Map()));
-  const key = imposed.join();
+  const key = kept.join();
   const known = made.get(key);
   if (known) return known;
   const within = (block: string): string[] =>
-    imposed.flatMap((path) => {
+    kept.flatMap((path) => {
       const start = `${block}${PATH_SEP}`;
       return path.startsWith(start) ? [path.slice(start.length)] : [];
     });
   const below = mapMembers(doc, (b) =>
     isLine(b) || !b.doc || b.params ? b : { ...b, doc: withPointsRead(b.doc, within(b.name)) },
   );
-  const set = new Set(imposed);
+  const stays = new Set(kept);
   const sides = Object.entries(doc.required ?? {}).flat();
   // A requirement on a gm reads the gm/ID of the transistor too (openOf in structure.ts).
   const points = doc.transistors.flatMap((line) =>
@@ -554,14 +555,11 @@ export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = [])
     q === 'id'
       ? !!states.gm && !treeOf(doc).graph.searched.flat().includes(name)
       : q !== 'L' && widthInvariant(q);
-  for (const { name, open, range } of doc.params) {
-    if (open !== 'find' || required.has(name) || set.has(name)) continue;
+  for (const { name, open } of doc.params) {
+    if (open !== 'find' || required.has(name) || stays.has(name)) continue;
     for (const line of doc.transistors) {
       const quantity = Object.keys(line.states).find(
-        (q) =>
-          line.states[q]?.written.trim() === name &&
-          (q === 'id' || !hasEnd({ range })) &&
-          gives(line, q, name),
+        (q) => line.states[q]?.written.trim() === name && gives(line, q, name),
       );
       if (quantity && !from.has(name)) from.set(name, { line: line.name, quantity });
     }
@@ -588,10 +586,20 @@ export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = [])
   if (out !== doc) {
     STATED.set(out, asStated(doc));
     const origin = structureOrigin(doc);
-    if (origin !== doc) sameStructure(out, withPointsRead(origin, imposed));
+    if (origin !== doc) sameStructure(out, withPointsRead(origin, kept));
   }
   return out;
 }
+
+/** The operating points of a sheet that withPointsRead reads from their transistors although a range is typed
+ *  for them, by their paths. A current is read in any case. */
+export const typedPoints = (doc: LinedSheet, path = ''): string[] => [
+  ...doc.params.flatMap((p) => {
+    const quantity = p.open || !p.expr || !hasEnd(p) ? undefined : splitProvide(p.expr)?.[1];
+    return quantity === undefined || quantity === 'id' ? [] : [`${path}${p.name}`];
+  }),
+  ...doc.blocks.flatMap((b) => (b.doc ? typedPoints(b.doc, `${path}${b.name}${PATH_SEP}`) : [])),
+];
 
 const POINTS_READ = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 const STATED = new WeakMap<LinedSheet, LinedSheet>();

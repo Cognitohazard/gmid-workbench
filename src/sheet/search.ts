@@ -327,7 +327,11 @@ export function unknownOf(
   const what = `${fromHold ? 'hold' : 'solved'} param "${p.name}"`;
   // One that states no range and has none to read never reaches here (constraintIssue refuses it).
   const range = searchRangeOf(p, what, read);
-  const [lo, hi] = range.author ?? range.range;
+  const [first, last] = range.range;
+  const [from, to] = range.author ?? range.range;
+  // A table holds nothing beyond its ends.
+  const [lo, hi] =
+    range.from === 'table' ? [Math.max(from, first), Math.min(to, last)] : [from, to];
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
   const permits = read && 'range' in read && read.from === 'wiring' ? read.range : undefined;
@@ -1077,7 +1081,9 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  * at once; nothing a second stage does can give it back. Where the value is known on almost the same sheet
  * (SolveOptions.near), a stretch around it comes before both stages.
  */
-function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
+function searchStaged(ctx: SolveContext, given: Unknown, how: How): Found {
+  const [least, most] = given.range.range;
+  const u = ctx.isBeyondTyped && hasMore(given) ? { ...given, lo: least, hi: most } : given;
   ctx.parts.delete(u.id);
   const part = ctx.run.options.parts?.get(u.id);
   if (part) return search(ctx, { ...u, lo: part[0], hi: part[1] }, how);
@@ -1087,14 +1093,7 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
     const first = searchAround(ctx, u, near, how);
     if (first?.ok || (first && outOfBudget(first.failure))) return first;
   }
-  if (u.range.from !== 'wiring') {
-    const first = searchTyped(ctx, u, how);
-    const [lo, hi] = u.range.range;
-    // The range that is typed has one end, and the table has more values beyond it.
-    const isPart = u.range.from === 'table' && (lo < u.lo || hi > u.hi);
-    if (first.ok || !isPart || outOfBudget(first.failure)) return first;
-    return searchTyped(ctx, { ...u, lo, hi }, how);
-  }
+  if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
   if (u.range.author) {
     const first = search(ctx, u, how);
     const [wlo, whi] = u.range.range;
@@ -1102,6 +1101,10 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   }
   return searchPhysical(ctx, u, u.range.range, how);
 }
+
+/** Whether the table holds values of a param beyond the range that is typed for it. */
+const hasMore = ({ range: { range, from }, lo, hi }: Unknown): boolean =>
+  from === 'table' && (range[0] < lo || range[1] > hi);
 
 /** The search of the stretch around a value `x` of almost the same sheet. Nothing where its two ends show
  *  no root. Another search follows then, so nobody reads the reason, which takes several reports of the
@@ -1343,6 +1346,9 @@ interface SolveContext extends Standing {
   readonly others: Map<string, readonly OtherValue[]>;
   /** Whether this is one trial of another search (runInside). */
   readonly isTrial?: true;
+  /** Whether the typed ranges held no solution of the step that is searched, so that its params are searched
+   *  for in all values of their tables (runSteps). */
+  isBeyondTyped?: boolean;
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
    *  that relation is taken from where it is read again (tolOf). */
   readonly slope: Record<string, number>;
@@ -2812,6 +2818,9 @@ function withholdReaders(ctx: SolveContext, among: Iterable<string>, blocks = fa
  * of one is one search; a step of two is a search inside a search (nestedPair); a larger one is
  * settled by a fixed number of sweeps (settle).
  *
+ * All params of a step are searched for in their typed ranges first. Where these hold no solution of the
+ * step, each param of a table is searched for in all values of its table.
+ *
  * A step that fails is not found, each of its params its own cause, and the search goes on. A later
  * one is then searched only where its relations read nothing that was not found, because what reads
  * such a value has nothing to steer by; otherwise it is not found either, as following from what it
@@ -2840,8 +2849,9 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
       }
     }
     const members = names.map((id) => ctx.unknowns.get(id) as Unknown);
-    let outcome: Outcome;
-    if (members.length === 1) {
+    const search = (): Outcome => {
+      if (members.length === 2) return nestedPair(ctx, members, inside);
+      if (members.length > 2) return settle(ctx, members, inside);
       const [u] = members;
       const found = searchStaged(ctx, u, { also: [], inside });
       if (found.ok) {
@@ -2849,9 +2859,23 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
         ctx.brackets.set(u.id, found.bracket);
         if (found.others) ctx.others.set(u.id, found.others);
       }
-      outcome = found;
-    } else if (members.length === 2) outcome = nestedPair(ctx, members, inside);
-    else outcome = settle(ctx, members, inside);
+      return found;
+    };
+    const start = { at: { ...ctx.at }, seeded: [...ctx.seeded] };
+    let outcome = search();
+    const all = [...names, ...(inside ? namesIn(inside.steps) : [])];
+    // A search inside another one that left its typed range at one trial would hide a solution inside all of
+    // these ranges, so no trial leaves one.
+    const canLeave = !ctx.isTrial && all.some((id) => hasMore(ctx.unknowns.get(id) as Unknown));
+    if (!outcome.ok && canLeave && !outOfBudget(outcome.failure)) {
+      Object.assign(ctx.at, start.at);
+      for (const id of start.seeded) ctx.seeded.add(id);
+      ctx.isBeyondTyped = true;
+      ctx.again.clear();
+      outcome = search();
+      ctx.isBeyondTyped = false;
+      ctx.again.clear();
+    }
     if (!outcome.ok) {
       const { failure, cause, pass, on, u } = outcome;
       const { path } = u;
