@@ -6,15 +6,20 @@
 //   reads   how often a table is read at a point, along a line or over a slice
 //   limits  how often the least and the most current of a transistor is read over a range of its voltages
 //
-// A test fails where a count is more than 1.25 times or less than half of the recorded one. Where a change makes
-// more work on purpose, or saves much, write the new counts here.
+// A test fails where a count is above its limit in MOST or less than half of the recorded one. A change of the
+// last digit of an input moves the reads by up to 5 % and the limits by up to 19 %, so those two can also move
+// where a change only rounds in another way. Where a change makes more work on purpose, or saves much, write
+// the new counts here.
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type * as Read from '../read';
 import { Calculation } from './calculate';
 import type * as CurrentSpan from './currentspan';
 import { runSheet } from './index';
-import { sheet, table } from './library.fixtures';
+import { sheet, table, withNumbers } from './library.fixtures';
+
+/** How many times its recorded value a count can be. */
+const MOST = { passes: 1.2, reads: 1.2, limits: 1.5 };
 
 const count = vi.hoisted(() => ({ reads: 0, limits: 0 }));
 
@@ -55,16 +60,20 @@ describe('the work of one calculation', () => {
   const passes = vi.spyOn(Calculation.prototype, 'run');
   afterAll(() => passes.mockRestore());
 
-  it.each([
+  it.each<[string, Record<string, number>, typeof count & { passes: number }]>([
     // One search, with an operating range whose two ends are calculated at fixed sizes.
-    ['otas/five-transistor-ota', { passes: 264, reads: 2770, limits: 10704 }],
+    ['otas/five-transistor-ota', {}, { passes: 264, reads: 2770, limits: 10704 }],
     // More node voltages that depend on one another.
-    ['otas/folded-cascode-ota', { passes: 255, reads: 4944, limits: 21675 }],
-    ['otas/current-mirror-ota', { passes: 124, reads: 1522, limits: 27061 }],
+    ['otas/folded-cascode-ota', {}, { passes: 255, reads: 4944, limits: 21675 }],
+    ['otas/current-mirror-ota', {}, { passes: 124, reads: 1522, limits: 27061 }],
     // No operating range, so nothing is calculated at fixed sizes.
-    ['multistage/fd-telescopic-ota', { passes: 25, reads: 310, limits: 0 }],
-  ])('stays near its recorded counts: %s', (path, recorded) => {
-    const doc = sheet(`${path}.json`);
+    ['multistage/fd-telescopic-ota', {}, { passes: 25, reads: 310, limits: 0 }],
+    // Little voltage is left for the tail, so the search leaves out many parts of its ranges.
+    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 171, reads: 4161, limits: 8746 }],
+    // No operating point, so the engine proves that there is none.
+    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 92, reads: 2505, limits: 0 }],
+  ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {
+    const doc = withNumbers(sheet(`${path}.json`), typed);
     passes.mockClear();
     Object.assign(count, { reads: 0, limits: 0 });
     // A table keeps what was read from it, so each sheet gets one that nothing has read yet.
@@ -72,8 +81,8 @@ describe('the work of one calculation', () => {
 
     const now = { passes: passes.mock.calls.length, ...count };
     const near = Object.entries(recorded).map(([name, n]) => {
-      const is = now[name as keyof typeof now];
-      return [name, is >= n / 2 && is <= 1.25 * n ? n : is];
+      const [is, most] = [now, MOST].map((of) => of[name as keyof typeof MOST]);
+      return [name, is >= n / 2 && is <= most * n ? n : is];
     });
     expect(Object.fromEntries(near)).toEqual(recorded);
   });
