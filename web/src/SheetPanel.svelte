@@ -802,8 +802,10 @@
         i.path.every((x, k) => x === ref.path[k]),
     );
   /** Only the first of lines that read the same. */
-  const distinct = (lines: readonly Line[]): Line[] =>
-    lines.filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k);
+  const distinct = <T,>(of: readonly T[], lineOf: (x: T) => Line): T[] => {
+    const texts = of.map((x) => lineText(lineOf(x)));
+    return of.filter((_, k) => texts.indexOf(texts[k]) === k);
+  };
   const OP_SYM: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
   /** The limit of the check of the smallest width, as its relation names it. */
   const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
@@ -820,9 +822,13 @@
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
-  /** The lines of a reason that are a finding's detail rather than its opening sentence: the
-   *  verdict's lead never reaches into them, so they sit behind its "why" (splitLead). */
-  const DETAIL = new WeakSet<Line>();
+  interface ReasonLine {
+    readonly line: Line;
+    /** Whether the line is a finding's detail rather than its opening sentence. The verdict's lead never
+     *  reaches into those, so they sit behind its "why" (leadCount). */
+    readonly isDetail?: true;
+  }
+  const detailOf = (line: Line): ReasonLine => ({ line, isDetail: true });
   /** Whether a reason gives every line of a failed item. An item inside a block is told in full in
    *  the card of that block, except a block that waits on an input from this sheet. */
   const toldInFull = (f: ItemRef & { cause: Cause; end?: string }): boolean =>
@@ -832,16 +838,16 @@
     items: readonly Item[] | undefined,
     ends: readonly RangeEndReport[] = [],
     said: (f: ItemRef) => boolean = () => false,
-  ): readonly Line[] => {
+  ): readonly ReasonLine[] => {
     if (!v) return [];
     // The panel names the verdict itself, in its lead word, so the core's lines come without it.
-    const lines: Line[] = [...verdictText(v, [], { lead: false })];
+    const lines: ReasonLine[] = verdictText(v, [], { lead: false }).map((line) => ({ line }));
     /** For a requirement that the sheet does not state, where it comes from and what changes it. */
     const origins: Line[] = [];
     /** Whether a line already names this item. */
     const names = (f: ItemRef) =>
-      lines.some((l) =>
-        l.some((seg) => seg.ref && itemKey(seg.ref) === itemKey(f) && seg.ref.name === f.name),
+      lines.some(({ line }) =>
+        line.some((seg) => seg.ref && itemKey(seg.ref) === itemKey(f) && seg.ref.name === f.name),
       );
     for (const f of v.failed) {
       // A device with no table to size on is said, with the blocks on it and its fix, in the
@@ -857,7 +863,7 @@
       }
       // An item the list does not hold still has its clause: the core's own sentence for it.
       if (!item) {
-        lines.push(...verdictText({ ...v, imposed: [], failed: [f] }));
+        lines.push(...verdictText({ ...v, imposed: [], failed: [f] }).map((line) => ({ line })));
         continue;
       }
       // A requirement of this sheet that fails leads in one line, in its words and its display
@@ -871,9 +877,9 @@
         !item.cause.data.currentSource &&
         item.kind === 'requirement'
       ) {
-        lines.push(
-          failsBrief(item.cause.data, item, (x) => checkSideText(shownSheet, item.name, x)),
-        );
+        lines.push({
+          line: failsBrief(item.cause.data, item, (x) => checkSideText(shownSheet, item.name, x)),
+        });
         if (isDefaultRegion(item.cause)) origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
@@ -882,17 +888,15 @@
       // the verdict line where that line names it, else by the first line of its own text, whose
       // name links to the card.
       if (f.path.length && !parentSaysWhy(f)) {
-        if (!names(f) && text.length) lines.push(text[0]);
+        if (!names(f) && text.length) lines.push({ line: text[0] });
         if (item.status === 'failed' && isDefaultRegion(item.cause))
           origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
-      lines.push(...text);
       // A finding's first line says what happened; the lines after it are its detail.
-      for (const l of text.slice(1)) DETAIL.add(l);
+      lines.push(...text.map((line, k) => (k ? detailOf(line) : { line })));
     }
-    for (const l of origins) DETAIL.add(l);
-    return distinct([...lines, ...origins]);
+    return distinct([...lines, ...origins.map(detailOf)], ({ line }) => line);
   };
 
   // ── What the panel says of the open length. The engine only knows that a length has no value; why it has
@@ -937,13 +941,14 @@
       ? `${capital(wanted.length)} was not found, because the search stopped. The design is at ${wanted.earlier}.`
       : undefined,
   );
-  const reasonLines = $derived.by((): readonly Line[] => {
+  const reasonLines = $derived.by((): readonly ReasonLine[] => {
     if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined') {
-      const why = claimLines(unfound, findWords);
-      for (const l of why) DETAIL.add(l);
       const simulate = simulateClause(unfound);
       const lead = simulate ? `${unfoundText} · ${lineText(simulate)}` : `${unfoundText}.`;
-      return [[{ kind: 'text', text: lead }], ...why];
+      return [
+        { line: [{ kind: 'text', text: lead }] },
+        ...claimLines(unfound, findWords).map(detailOf),
+      ];
     }
     const { items, rangeEnds } = homeRun?.result ?? {};
     return reasonOf(
@@ -957,19 +962,19 @@
   const partialRun = $derived(
     refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
   );
-  /** The verdict sentence's opening: as many of the reason's first lines as read as one
+  /** The verdict sentence's opening: how many of the reason's first lines read as one
    *  sentence (about two lines of text), stopping before a finding's detail; the rest follow
    *  under it in the row size. */
   const LEAD_CHARS = 200;
-  const splitLead = (lines: readonly Line[]): [readonly Line[], readonly Line[]] => {
+  const leadCount = (lines: readonly ReasonLine[]): number => {
     let n = 0;
     let i = 0;
     for (; i < lines.length; i++) {
-      const len = lineText(lines[i]).length;
-      if (i > 0 && (n + len > LEAD_CHARS || DETAIL.has(lines[i]))) break;
+      const len = lineText(lines[i].line).length;
+      if (i > 0 && (n + len > LEAD_CHARS || lines[i].isDetail)) break;
       n += len;
     }
-    return [lines.slice(0, i), lines.slice(i)];
+    return i;
   };
   /** A range end's sentence inside its own chip, which already names the end in its readable form
    *  ("CM_dc = 1 V"): the end's bare name ("CM_dc=lo") is left out, and the space it held with it. */
@@ -990,6 +995,7 @@
         const item = itemAt(result?.items, ref);
         return item ? findingLines(describeItem(item)) : [];
       }),
+      (l) => l,
     ),
   );
   /** The key a row on screen is found by, for a name in an item text that names it. */
@@ -1677,7 +1683,15 @@
     const marked = (lines: readonly Line[], at: ErrorPoint | undefined, place: string) =>
       lines.map((l, k) => markLine(l, at, `verdict:${place}.${k}`));
     const home = homeRun && { key: homeRun.key };
-    if (byValues || isStopped) return { lead: [], rest: marked(reasonLines, home, '1') };
+    if (byValues || isStopped)
+      return {
+        lead: [],
+        rest: marked(
+          reasonLines.map(({ line }) => line),
+          home,
+          '1',
+        ),
+      };
     if (noPointAt && sheetVerdict === 'non-compliant') return { lead: [], rest: noPointAt.lines };
     if (nearProof) return { lead: [], rest: nearProof.lines };
     const [first, ...others] = openPoints;
@@ -1702,9 +1716,13 @@
     const isNamed = toCorrect.length > 0 || !!noPoint || noValueFor.length > 0;
     // The line itself says what to simulate.
     const told = nearHint && `${capital(nearHint.text)}.`;
-    const reasons = reasonLines.filter((l) => lineText(l) !== told);
-    const [lead, rest] = isNamed ? [[], reasons] : splitLead(reasons);
-    return { lead: marked(lead, home, '0'), rest: marked(rest, home, '1') };
+    const reasons = reasonLines.filter(({ line }) => lineText(line) !== told);
+    const n = isNamed ? 0 : leadCount(reasons);
+    const lines = reasons.map(({ line }) => line);
+    return {
+      lead: marked(lines.slice(0, n), home, '0'),
+      rest: marked(lines.slice(n), home, '1'),
+    };
   });
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
@@ -1906,7 +1924,7 @@
     // As segments for the dialog's quote, which marks the names in them. A reason that the panel
     // gives at a field is quoted from there.
     const reasonLines = [
-      ...reasonOf(untoldAtField(own), result?.items),
+      ...reasonOf(untoldAtField(own), result?.items).map(({ line }) => line),
       ...(own ? simplifiedHint(own) : []),
     ];
     const atFields = cfg.params.flatMap((p) => {
@@ -2098,7 +2116,7 @@
     if (!e.verdict)
       return incompleteText(e.items ?? [], { end: e.name, design: result }).flatMap(findingLines);
     if (e.verdict.verdict === 'compliant') return [];
-    return reasonOf(e.verdict, e.items);
+    return reasonOf(e.verdict, e.items).map(({ line }) => line);
   };
   /** The notes of the axes that each corner sits on. */
   const rangeEndNote = $derived.by(() => {
@@ -2667,7 +2685,7 @@
     {@const dline =
       !dpt || waiting || unfound || passes(dpt)
         ? undefined
-        : (reasonLines[0] ?? (pointSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
+        : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
     {@const dmiss = missAt(refRun, dpt)}
     <!-- An advisory target never decides a corner's verdict, but one that is missed there is
      said beside it, with the mark of a miss, so "compliant" never hides it. -->
