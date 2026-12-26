@@ -56,7 +56,7 @@ import { missedRegion } from './checks';
 import { componentId } from './currents';
 import { LAST } from './cut';
 import { flatCircuit, wireAt, type FlatElement } from './flat';
-import { freeNodesWithSources, vgsBy, type SourceNodes } from './sources';
+import { freeNodesWithSources, vgsBy } from './sources';
 import { nodeId } from './voltages';
 import {
   Report,
@@ -681,33 +681,47 @@ function missOnShifted(
   return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : 'unproved';
 }
 
-/** What the error of the tables says of the voltage from the second of two nodes to the first, `volts` in
- *  `pass` and below zero. Undefined where a value that is searched for is behind it and can have a second
- *  root, because another design can then have another voltage. */
+/**
+ * What the error of the tables says of the voltage from the lowest of the nodes `low` to the highest of the
+ * nodes `high`, which is below zero in `pass`. Undefined where a value that is searched for is behind it and
+ * can have a second root, because another design can then have another voltage. Undefined too where the
+ * voltage can be zero within the tolerance of these searches.
+ */
 function marginBetween(
   ctx: SolveContext,
   pass: Pass,
-  nodes: SourceNodes,
-  volts: number,
+  high: readonly string[],
+  low: readonly string[],
 ): ProofMargin | undefined {
   const { run } = ctx;
   const { circuit } = run;
-  const ids = nodes.flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
+  const ids = [...high, ...low].flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
   const searched = searchedBehind(circuit.graph, ids);
   if (searched.some((name) => !rootOf(ctx, name))) return undefined;
+  const between = ({ of, values }: Pass): number => {
+    const voltageOf = (w: string): number =>
+      w === GROUND ? 0 : (values[of.order.cell.get(nodeId(w)) as number] ?? NaN);
+    return Math.max(...high.map(voltageOf)) - Math.min(...low.map(voltageOf));
+  };
+  const volts = between(pass);
+  const moves = searched.map((name) => {
+    const tol = tolAt(ctx.unknowns.get(name)!, ctx.at[name], run.settings.solveTolRel);
+    const beside = [tol, -tol].map((by) => evaluate(ctx, { ...ctx.at, [name]: ctx.at[name] + by }));
+    return Math.max(...beside.map((to) => Math.abs(between(to) - volts)));
+  });
+  // Where a value beside the found one gives no number, this shows nothing either.
+  if (!(moves.reduce((sum, by) => sum + by, 0) < -volts)) return undefined;
   return withinTableError(
     volts,
     devicesBehind(circuit, ids, pass, pass),
     (shift) => {
-      const moved = onShiftedTable(circuit, shift);
-      const gates = onlyBehind(moved, run.gates, ids);
-      const { ctx: on, steps } = openSolve({ ...run, circuit: moved, gates, repeats: run });
+      const shifted = onShiftedTable(circuit, shift);
+      const gates = onlyBehind(shifted, run.gates, ids);
+      const { ctx: on, steps } = openSolve({ ...run, circuit: shifted, gates, repeats: run });
       const again = searched.length ? runSteps(on, findFromSizes(on, steps)) : evaluate(on);
       if (searched.some((name) => !rootOf(on, name))) return 'unproved';
-      const voltageOf = (w: string): number =>
-        w === GROUND ? 0 : (again.values[again.of.order.cell.get(nodeId(w)) as number] ?? NaN);
-      const moves = voltageOf(nodes[0]) - voltageOf(nodes[1]);
-      return Number.isFinite(moves) ? moves : undefined;
+      const moved = between(again);
+      return Number.isFinite(moved) ? moved : undefined;
     },
     (of) => withOwnLength(circuit.tree, of),
   );

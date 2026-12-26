@@ -89,20 +89,23 @@ export function freeNodesWithSources(
   );
 }
 
-/** A node with its voltage. */
-interface NodeAt {
-  readonly wire: string;
+/** One end of the range that the circuit leaves a node. */
+interface NodeLimit {
   readonly volts: number;
+  /** The nodes that keep it there together. One of them has this voltage, and it is the furthest one out. */
+  readonly by: readonly string[];
 }
 
 /** A node whose voltage lies `above` or `below` the range that the circuit leaves it. */
-export interface BeyondNode extends NodeAt {
+export interface BeyondNode {
+  readonly wire: string;
+  readonly volts: number;
   readonly side: 'above' | 'below';
-  /** The node that it lies beyond. */
-  readonly limit: NodeAt;
+  /** The end that it lies beyond. */
+  readonly limit: NodeLimit;
   /** The two ends of the range. An end that nothing gives is absent. */
-  readonly least?: NodeAt;
-  readonly most?: NodeAt;
+  readonly least?: NodeLimit;
+  readonly most?: NodeLimit;
 }
 
 /**
@@ -125,24 +128,38 @@ export function nodesBeyond(
     if (high - low < -VOLTAGE_ROUNDING) ends?.forEach((w) => skipped.add(w));
   }
   const freeFrom = freeNodesWithSources(flat, currentOf, voltageOf);
-  /** Whether the circuit keeps a node below, or above, the nodes that are at `limit` or beyond it. */
-  const isKept = (wire: string, side: 'above' | 'below', limit: number): boolean =>
-    !freeFrom(wire, side, (w) => {
+  /** The nodes at `limit` or beyond it that keep a node below it, or above it. Undefined where the circuit does
+   *  not keep the node there. */
+  const keptBy = (
+    wire: string,
+    side: 'above' | 'below',
+    limit: number,
+  ): readonly string[] | undefined => {
+    const by = new Set<string>();
+    const free = freeFrom(wire, side, (w) => {
       const volts = w === wire ? undefined : known.get(w);
-      return volts === undefined ? undefined : side === 'above' ? volts <= limit : volts >= limit;
+      if (volts === undefined) return undefined;
+      const isBeyond = side === 'above' ? volts <= limit : volts >= limit;
+      if (isBeyond) by.add(w);
+      return isBeyond;
     });
-  const nodes = [...known].map(([wire, volts]): NodeAt => ({ wire, volts }));
+    return free ? undefined : [...by];
+  };
+  const nodes = [...known].map(([wire, volts]) => ({ wire, volts }));
   nodes.sort((a, b) => a.volts - b.volts);
-  /** The nearest node that the circuit keeps a node below, or above. */
-  const limitOf = (wire: string, side: 'above' | 'below'): NodeAt | undefined =>
-    (side === 'above' ? nodes : [...nodes].reverse()).find(
-      (x) => x.wire !== wire && isKept(wire, side, x.volts),
-    );
+  /** The nearest voltage of another node that the circuit keeps a node below, or above. */
+  const limitOf = (wire: string, side: 'above' | 'below'): NodeLimit | undefined => {
+    for (const { wire: other, volts } of side === 'above' ? nodes : [...nodes].reverse()) {
+      const by = other === wire ? undefined : keptBy(wire, side, volts);
+      if (by) return { volts, by };
+    }
+    return undefined;
+  };
   const beyond = nodes.flatMap(({ wire, volts }): BeyondNode[] => {
     if (skipped.has(wire)) return [];
-    const side = isKept(wire, 'above', volts - VOLTAGE_ROUNDING)
+    const side = keptBy(wire, 'above', volts - VOLTAGE_ROUNDING)
       ? 'above'
-      : isKept(wire, 'below', volts + VOLTAGE_ROUNDING)
+      : keptBy(wire, 'below', volts + VOLTAGE_ROUNDING)
         ? 'below'
         : undefined;
     if (!side) return [];
