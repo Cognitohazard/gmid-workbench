@@ -894,7 +894,7 @@ describe('a circuit without an operating point', () => {
   });
 
   it('names a transistor that is outside its table at the only operating point', () => {
-    // A resistor divider holds node a, and almost no current passes the resistor of the gates.
+    // A resistor divider holds node a, and no current passes the resistor of the gates.
     const short = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
     const file: Partial<FileSheet> = {
       imposed: { vdd: 1.8 },
@@ -912,7 +912,7 @@ describe('a circuit without an operating point', () => {
     const { verdict, failed, texts, values } = run(file, {}, short);
     expect(verdict).toBe('undetermined');
     expect(values['V(a)']).toBeUndefined();
-    expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(g)', 'V(x)']);
+    expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(x)']);
     expect(texts[0]).toBe(
       'Where every transistor is inside its table, KCL has no solution. ' +
         'The source-body voltage of transistor M0 may have to be above 0.9 V, where its table ends.',
@@ -935,6 +935,8 @@ describe('a circuit without an operating point', () => {
         ['b', 'gnd', 1e8],
         ['g0', 'c', 4e6],
         ['g1', 'a', 1.55e7],
+        ['g0', 'gnd', 1e15],
+        ['g1', 'gnd', 1e15],
       ),
     };
     const messagesOf = (of: Partial<FileSheet>) => {
@@ -942,11 +944,9 @@ describe('a circuit without an operating point', () => {
       expect(verdict!.verdict).toBe('undetermined');
       return warnings.map(({ message }) => message);
     };
-    // With M1 off, the gate of M1 is above its source.
-    expect(messagesOf(file)[0]).toMatch(
-      /^The tool found 2 operating points, .* V_GS of M1 is above 0\sV, outside its table\./,
-    );
-    // Beside a gate voltage that a required gm gives, the sheet searches fewer voltages. The two points are the
+    // M1 is off at the third one.
+    expect(messagesOf(file)[0]).toContain('The tool found 3 operating points');
+    // Beside a gate voltage that a required gm gives, the sheet searches fewer voltages. Two of the points are the
     // same at all of them.
     const beside: Partial<FileSheet> = {
       ...file,
@@ -1033,7 +1033,9 @@ describe('a circuit without an operating point', () => {
       };
       const { verdict, values } = evaluateSheet(linesOf(file), n, byName);
       expect(verdict!.verdict).toBe('compliant');
-      expect(values['V(c)']).toBeCloseTo((1.53285 * 1.56) / (0.66 + 1.56), 6);
+      // R3 and R5 divide V(a), because no current passes the resistors of the gates.
+      expect(values['V(c)']).toBeCloseTo((1.53285 * 1.56) / (0.66 + 1.56), 9);
+      expect(values['V(g)']).toBe(values['V(c)']);
     });
   });
 

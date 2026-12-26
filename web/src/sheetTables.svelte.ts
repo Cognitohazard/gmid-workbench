@@ -20,7 +20,7 @@ import type { Calculation } from './calculationHost.svelte';
 import { closedIn } from './designresults';
 import { bindingModelName, describeBinding, shownAt, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
-import { isTypedStill, type Known } from './filerows';
+import { heldNodes, isTypedStill, type Known } from './filerows';
 import { exportTable, type ExportTable } from './netlistrows';
 import { andWords } from './words';
 
@@ -182,6 +182,7 @@ export function sheetTables(o: {
       return table && namesOnTable(table);
     },
     outside: toCorrect,
+    held: homeRun?.result && heldNodes(homeRun.result),
     lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
   });
   /** Those of this sheet's own params, whose fields carry the message. */

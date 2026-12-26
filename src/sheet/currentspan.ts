@@ -25,6 +25,8 @@ import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
+import type { TransistorLine } from './lines';
+import { isOffAt, mostPastEnd, offFrom } from './off';
 import { diodeFolded } from './transistor';
 
 /** A voltage this close to the end of a table counts as inside it [V]. */
@@ -383,7 +385,8 @@ class CurrentTable {
   }
 
   /** The limits over the part of a range that the table holds. The smallest current is above the largest one
-   *  where it holds none of the range. */
+   *  where it holds none of the range. Where the transistor `isOff`, a lower V_GS and a higher V_SB than the table
+   *  holds count as its ends. */
   within(
     d0: number,
     d1: number,
@@ -391,12 +394,15 @@ class CurrentTable {
     b1: number,
     g0: number,
     g1: number,
+    isOff: boolean,
     out: Limits,
   ): void {
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
-    const isOutside = (axis: Volts, lo: number, hi: number): boolean =>
-      isAbove(axis, lo) || isBelow(axis, hi);
-    if (isOutside(D, d0, d1) || isOutside(B, b0, b1) || isOutside(G, g0, g1)) {
+    const isPast = [
+      ...[isAbove(D, d0), isBelow(D, d1), isBelow(B, b1), isAbove(G, g0)],
+      ...(isOff ? [] : [isAbove(B, b0), isBelow(G, g1)]),
+    ];
+    if (isPast.includes(true)) {
       [out.low, out.high] = [Infinity, -Infinity];
       return;
     }
@@ -559,6 +565,8 @@ export interface SizedTransistor {
   readonly gateOnSource: boolean;
   readonly bodyOnSource: boolean;
   readonly bodyOnDrain: boolean;
+  /** For a switch, the region that it states and what a calculation takes it for. */
+  readonly switch?: Pick<TransistorLine, 'region' | 'switchIs'>;
 }
 
 /** The limits of the current of a transistor while each of its four nodes lies in a range. The current is
@@ -578,19 +586,25 @@ export const lackingAxis = ({
 
 /** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
  *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward, because no table
- *  holds that. */
+ *  holds that. The V_GS of a switch that is off can be outside, because its current is known there too (off.ts). */
 export function farthestOutside(
-  { polarity, table }: Pick<SizedTransistor, 'polarity' | 'table'>,
+  of: Pick<SizedTransistor, 'polarity' | 'table' | 'W' | 'L' | 'switch'>,
   at: Readonly<Record<'d' | 'g' | 's' | 'b', number>>,
 ): Pick<OutsideTable, 'quantity' | 'asked' | 'held'> | undefined {
+  const { polarity, table } = of;
   const signs = signsOf(polarity, axesOf(table));
   if (typeof signs === 'string' || (at.d - at.s) * (polarity === 'p' ? -1 : 1) < 0)
     return undefined;
-  const volts = { vgs: at.g - at.s, vds: at.d - at.s, vsb: at.b - at.s };
+  const volts = {
+    vgs: signs.m * (at.g - at.s),
+    vds: signs.m * (at.d - at.s),
+    vsb: signs.k * (at.b - at.s),
+  };
+  const isOff = of.switch && isOffAt({ ...of.switch, ...of, vsb: volts.vsb }, volts.vgs);
   const reads = (['vgs', 'vds', 'vsb'] as const).flatMap((quantity) => {
     const { values = [] } = table.grid.axes.find((a) => a.name === quantity) ?? {};
-    if (values.length < 2) return [];
-    const asked = (quantity === 'vsb' ? signs.k : signs.m) * volts[quantity];
+    if (values.length < 2 || (isOff && quantity === 'vgs')) return [];
+    const asked = volts[quantity];
     const held: [number, number] = [Math.min(...values), Math.max(...values)];
     return [{ by: Math.max(held[0] - asked, asked - held[1]), read: { quantity, asked, held } }];
   });
@@ -669,15 +683,48 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     return -from.low(sl - dh, sh - dl, b0, b1, g0, g1, withError);
   };
   const [d1, g1, s1, b1] = [0, 1, 2, 3].map((): Range => ({ low: 0, high: 0 }));
+  /** A switch at the lowest and at the highest body voltage of its table. */
+  const bodies = table.grid.axes.find((a) => a.name === 'vsb')?.values ?? [0];
+  const switches = [bodies[0], bodies[bodies.length - 1]].flatMap((vsb) =>
+    of.switch ? [{ ...of.switch, ...of, vsb }] : [],
+  );
+  /** The highest V_GS below which a switch can be off, at any of the body voltages of it. */
+  const offBelow = Math.max(
+    ...switches.flatMap((at) => {
+      const from = offFrom(at);
+      return from === undefined ? [] : [from * asked.signs.m];
+    }),
+  );
+  const pastEnd = of.switch?.switchIs === 'leaks' ? switches.map(mostPastEnd) : [];
+  const partsAt = (vgs: number): number[] => pastEnd.map((part) => part(vgs * asked.signs.m));
+  /** The limits of the current from `d` to `s` while the table holds the voltages. Below its table, a switch that is
+   *  off counts with its current at the end of it, or with the largest one that it can have, as in the calculation of
+   *  its size (offCurrent). Its current can flow either way, and `isTurned` says that `d` and `s` have changed
+   *  places. */
+  const within = (d: Range, g: Range, s: Range, b: Range, isTurned: boolean, out: Limits): void => {
+    const [onSource, body] = isTurned
+      ? [of.isDiode, of.bodyOnDrain]
+      : [of.gateOnSource, of.bodyOnSource];
+    const [sb0, sb1] = body ? [0, 0] : [s.low - b.high, s.high - b.low];
+    const [gs0, gs1] = onSource ? [0, 0] : [g.low - s.high, g.high - s.low];
+    const isOff = gs0 < offBelow;
+    if (isTurned && !isOff && of.switch?.switchIs !== 'unknown')
+      [out.low, out.high] = [Infinity, -Infinity];
+    else forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, isOff, out);
+    if (!isOff || !pastEnd.length || out.low > out.high) return;
+    out.low *= Math.min(...partsAt(gs0));
+    out.high *= Math.max(...partsAt(gs1));
+  };
+  const back: Range = { low: 0, high: 0 };
   return (d, g, s, b, out) => {
     if (polarity === 'p')
       [d, g, s, b] = [turned(d, d1), turned(g, g1), turned(s, s1), turned(b, b1)];
     if (limitsBy === 'in-table') {
-      const [sb0, sb1] = of.bodyOnSource ? [0, 0] : [s.low - b.high, s.high - b.low];
-      const [gs0, gs1] = of.gateOnSource ? [0, 0] : [g.low - s.high, g.high - s.low];
-      forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, out);
-      out.low *= scale;
-      out.high *= scale;
+      within(d, g, s, b, false, out);
+      within(s, g, d, b, true, back);
+      const { low, high } = out;
+      out.low = scale * Math.min(low, -back.high);
+      out.high = scale * Math.max(high, -back.low);
       return;
     }
     out.high = scale * most(d, g, s, b, false);

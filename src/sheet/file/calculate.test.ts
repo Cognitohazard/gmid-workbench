@@ -1871,7 +1871,7 @@ describe('a sheet with a statement too few or too many', () => {
   it('tells of a value that waits on a node with currents that all flow one way', () => {
     const both = ['M6', 'M7'].map((name) => ({
       ...wired(name, 'n', 'z vb gnd gnd'),
-      ...{ L: 1e-6, W: 1e-6 },
+      ...{ L: 1e-6, id: 1e-6 },
     }));
     const file = waiting({ transistors: [...ota().transistors!, ...both] });
     const res = calculated({ ...file, equations: [{ name: 'x', expr: '2*V(z)' }] });

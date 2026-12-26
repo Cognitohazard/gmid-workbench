@@ -31,6 +31,8 @@ export const STRUCTURE = '';
  *    the value of that name;
  *  - `file`: something that a sheet file states and that its lines leave out (LinedSheet.leftOut), or a
  *    statement of it with an expression that is not read (Undefined.wrong);
+ *  - `no-current`: a statement about a transistor that only a current gives, such as its gm, where the circuit
+ *    gives it none (Undefined.needsCurrent);
  *  - `left`: statements that a sheet file still needs (countStatements);
  *  - `many`: statements of a sheet file of which one is too many (countStatements);
  *  - `one-way`: a node of a sheet file whose currents all arrive, or all leave (NodeRule `stuck`);
@@ -42,6 +44,7 @@ export type StructureWhy =
   | 'unresolved'
   | 'duplicate'
   | 'file'
+  | 'no-current'
   | 'left'
   | 'many'
   | 'one-way'
@@ -69,6 +72,9 @@ export interface StructureFinding {
   /** For a sheet file, the places of the statements in it: those that are missing, or those of which one
    *  has to go, with the one to clear first at the start. */
   readonly statements?: readonly StatementPlace[];
+  /** For the voltage of a node behind switches that are off (TransistorLine.off): these switches, each by its path,
+   *  with its on-resistance where its table gives one. */
+  readonly off?: readonly { readonly device: string; readonly ohms?: number }[];
   /** For values to pick: whether each is a length of the sheet itself. The tool finds one of these. */
   readonly areLengths?: true;
   /** For what the lines of a sheet file leave out: the message that says so. */
@@ -93,10 +99,11 @@ export interface StructureProblem extends StructureFinding {
 
 /** What a value waits for in a sheet file: a part whose entry has a mistake (`mistake`), a statement that is
  *  missing (`left`), one that is too many (`many`), one that reads a name which nothing defines
- *  (`unresolved`), a value to find that nothing picks (`pick`), the voltage of a node whose currents all
+ *  (`unresolved`), one that needs a current which its transistor does not have (`no-current`), a value to find that nothing picks (`pick`), the voltage of a node whose currents all
  *  flow one way (`one-way`), or a node that only one terminal names (`one-terminal`). */
 export interface Blocker {
-  readonly why: 'mistake' | 'left' | 'many' | 'unresolved' | 'pick' | 'one-way' | 'one-terminal';
+  readonly why:
+    'mistake' | 'left' | 'many' | 'unresolved' | 'no-current' | 'pick' | 'one-way' | 'one-terminal';
   /** The place of the statement, or the entry of the part (PartEntry). */
   readonly at: StatementPlace;
   /** The names that nothing defines. */

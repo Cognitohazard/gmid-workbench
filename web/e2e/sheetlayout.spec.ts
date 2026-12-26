@@ -24,7 +24,7 @@ test('sheet layout: the verdict stays above four tabs, each label says what its 
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.setViewportSize({ width: 1280, height: 800 });
   const sp = await ota(page);
-  const tabs = sp.locator('[role="tablist"] [role="tab"]');
+  const tabs = sp.locator('[data-sheet-tab]');
   await expect(tabs).toHaveText([/^Design$/, /^Sweep$/, /^Sensitivity$/, /^Details · \d+ notes?$/]);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
 

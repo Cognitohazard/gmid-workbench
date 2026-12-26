@@ -39,7 +39,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   // Each verdict that differs from the one before it, in order. Between two of them, the badge can say that the
   // next one is on its way, and on a slow machine it says so before the same verdict too.
   await badge(sheet).evaluate((el) => {
-    const head = el.closest('.shead')!;
+    const head = el.closest('.sides')!;
     const seen: string[] = [];
     let last = el.getAttribute('data-verdict');
     Object.assign(window, { seen });

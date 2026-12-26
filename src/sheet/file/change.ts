@@ -19,6 +19,7 @@ import { formatDisplay } from '../../units';
 import { countStatements, type StatementPlace } from '../count';
 import { GROUND, idSepProblem, isObject, PATH_SEP } from '../types';
 import { addressAt, fieldPath, limitOf, numberOf, wordsOf } from './address';
+import { choicesOf } from './choices';
 import {
   appended,
   at,
@@ -605,6 +606,34 @@ function withEnd(pair: Pair, { field: path, key, end }: RangeEnd, text: string):
   const isGiven = key === 'operatingRange' && text !== '' && param.owner !== 'spec';
   const own = { ...(isGiven ? { ...given, owner: 'spec' } : param), ...number?.units };
   return inSheet(withParam(next, paramAt!, own), [...paramAt!, key, end], expression);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The choices that may change
+// ---------------------------------------------------------------------------------------------
+
+const NO_NUMBER: Refused = {
+  refused: 'The tool finds this value, so there is no number to hold.',
+};
+const NOT_SET: Refused = { refused: 'This choice has no number yet, so there is none to hold.' };
+const LAST_ONE: Refused = {
+  refused: 'At least one choice has to change. With none, This design has the answer.',
+};
+
+/** Holds the number of the choice at `address`, or lets it change in a question about the topology. The last
+ *  choice that can change stays free. */
+export function hold(pair: Pair, address: string, isHeld: boolean): Change {
+  const { lines } = readSheet(pair.sheet, pair.design);
+  const choices = lines ? choicesOf(pair, lines) : [];
+  const choice = choices.find((c) => c.address === address);
+  if (!choice) return GONE;
+  if (isHeld) {
+    if (choice.value === FIND) return NO_NUMBER;
+    if (choice.value === undefined) return NOT_SET;
+    if (choices.every((c) => c === choice || c.isHeld)) return LAST_ONE;
+  }
+  const held = { ...heldAt(pair.design, address), held: isHeld || undefined };
+  return changed(pair, inDesign(pair, address, held), choice.path);
 }
 
 // ---------------------------------------------------------------------------------------------

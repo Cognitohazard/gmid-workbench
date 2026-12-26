@@ -21,7 +21,7 @@ export {
   type Match,
   type PlacedTransistor,
 } from './matched';
-export { GROUND, currentInto, idleResistors, isSupply } from './parts';
+export { GROUND, currentInto, idleParts, isSupply } from './parts';
 export type { Bipolar, Box, Circuit, Component, Part, Side, Terminal, Transistor } from './parts';
 export { SHAPES, transformOf, type Shape } from './shapes';
 export { svgOf } from './svg';

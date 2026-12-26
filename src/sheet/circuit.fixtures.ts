@@ -35,6 +35,7 @@ export function flatOf(
         at: { path: `${name}__` } as FlatDevice['at'],
         on: { d: from, g: to, s: last, b: body },
         inst: '',
+        idle: from === last,
       });
     else if (kind === 'X') unsupported.push(notSupported(name, part.split(' ').slice(1)));
     else
@@ -55,5 +56,7 @@ export function flatOf(
     toFind: [],
     elements,
     unsupported,
+    feeds: new Set(ports),
+    unheld: new Set(),
   };
 }

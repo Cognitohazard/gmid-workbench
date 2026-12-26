@@ -1034,6 +1034,24 @@ describe('what is stored', () => {
     expect(inputs({ ...doc, params: noted })).toBe(was);
   });
 
+  it('is out of date after a change of a target, and not of a choice that the answer has its own number for', () => {
+    const over = (range: object, limit = gainAt(612 * nm), value = 5e-7): LinedSheet =>
+      amp(limit, [], { prefer: undefined, value, range });
+    const hasOwn = new Set(['L_x']);
+    const answer = (d: LinedSheet): string =>
+      foundFor(d, device, [TT], () => undefined, undefined, { hasOwn });
+    const wide = { min: 1.8e-7, max: 1e-6 };
+    const was = answer(over(wide));
+    expect(answer(over(wide, undefined, 7e-7))).toBe(was);
+    expect(answer(over({ ...wide, max: 2e-6 }))).toBe(was);
+    expect(answer(over(wide, gainAt(613 * nm)))).not.toBe(was);
+    // For a number that stays, it is the other way round.
+    const held = (d: LinedSheet): string =>
+      foundFor(d, device, [TT], () => undefined, undefined, { hasOwn: new Set() });
+    expect(held(over(wide, undefined, 7e-7))).not.toBe(held(over(wide)));
+    expect(held(over({ ...wide, max: 2e-6 }))).toBe(held(over(wide)));
+  });
+
   it('evaluates the design at the found length, and withholds what reads one that was not found', () => {
     const run = (d: LinedSheet) => runConditions(d, device, [TT], () => undefined)[0];
     const found = run(withFindResult(doc, find(doc)));

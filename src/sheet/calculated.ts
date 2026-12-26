@@ -176,8 +176,10 @@ function lawOf(pass: Pass, id: string): CircuitLaw | undefined {
     const giver = tree.nodes?.givers.get(name);
     if (!giver) return undefined;
     if (!giver.by) return { law: 'equal-halves' };
-    const { kind: by } = giver.by;
-    return by === STATEMENT_KINDS.placement || by === STATEMENT_KINDS.element ? KVL : undefined;
+    const { kind: by, expr } = giver.by;
+    // A source has its value here. A part without one only carries no current (voltagesJoined).
+    if (by === STATEMENT_KINDS.element) return expr ? KVL : NO_CURRENT;
+    return by === STATEMENT_KINDS.placement ? KVL : undefined;
   }
   const law = tree.lawOf(id);
   if (!law || law.kind === 'line') return undefined;
@@ -221,12 +223,15 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   }
   const own = (kind: { kind: 'size' } | ({ kind: 'law' } & CircuitLaw), src: string): How => ({
     ...kind,
-    ...written(src, new Map(src.match(NAME)!.map((n) => [n, partOf(pass, `d:${path}${n}`)]))),
+    ...written(
+      src,
+      new Map((src.match(NAME) ?? []).map((n) => [n, partOf(pass, `d:${path}${n}`)])),
+    ),
   });
   if (name === FINGERS) return own({ kind: 'size' }, `W/${FINGER}`);
   if (name === 'vds' && line.diode === true) return own({ kind: 'law', ...KVL }, 'vgs');
-  // The drain and the source of a capacitor are one node, so nothing gives its current.
-  if (line.capacitor && name === 'id') return undefined;
+  if (pass.sized.get(path)?.report.id === 0 && ZERO_AT_REST.has(name))
+    return own({ kind: 'law', ...NO_CURRENT }, '0');
   const src = sizingEquations([...states.keys()]).get(name);
   if (src !== undefined) return own({ kind: 'size' }, src);
   // What the line leaves out is no read of the table.
@@ -234,7 +239,10 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
 }
 
 const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
+/** What is zero in a transistor that carries no current, whatever its table has there. */
+const ZERO_AT_REST: ReadonlySet<string> = new Set(['id', 'id_w', 'gm', 'gmb']);
 const KVL: CircuitLaw = { law: 'KVL' };
+const NO_CURRENT: CircuitLaw = { law: 'no-current' };
 
 /** The read of the table that gave a quantity. */
 function readOf(

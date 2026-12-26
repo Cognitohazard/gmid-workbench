@@ -76,7 +76,12 @@ import {
   type Sized,
 } from './chosen';
 import { statementsMissed } from './stated';
-import { structureGates, type StructureGates, type StructureFinding } from './gate';
+import {
+  structureGates,
+  type StructureFinding,
+  type StructureGate,
+  type StructureGates,
+} from './gate';
 import { duplicateNames } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
@@ -133,7 +138,7 @@ import {
   type Run,
   type SolveOptions,
   calculationOf,
-  largestIn,
+  agreesAt,
   relationSides,
   tolAt,
 } from './solvecontext';
@@ -141,6 +146,7 @@ import type { StartIn } from './severalpoints';
 import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
 import { circuitOfSheet, flatCircuit } from './flat';
+import { withSwitches, type Calculated } from './switches';
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
@@ -446,7 +452,28 @@ function gatesOf(
     });
     byImposed.set(key, gates);
   }
-  return gates;
+  return withResistances(gates, levels);
+}
+
+/** The gate with the on-resistance of each switch that is off. One gate serves all values of a sheet, so it holds
+ *  none itself. */
+function withResistances(gates: StructureGates, levels: Circuit['levels']): StructureGates {
+  if (![...gates.levels.values()].some(({ problems }) => problems.some((f) => f.off))) return gates;
+  const measured = (f: StructureFinding): StructureFinding => {
+    const off = f.off?.map(({ device }) => ({
+      device,
+      ...levels.get(device + PATH_SEP)?.line?.off,
+    }));
+    return off ? { ...f, off } : f;
+  };
+  const measuredIn = (gate: StructureGate): StructureGate => ({
+    ...gate,
+    problems: gate.problems.map(measured),
+  });
+  return {
+    ...gates,
+    levels: new Map([...gates.levels].map(([path, gate]) => [path, measuredIn(gate)])),
+  };
 }
 
 /**
@@ -518,13 +545,22 @@ export function evaluateSheet(
   // The settings are read once here, held to their limits, and every node, solve, range end and
   // wiring walk of the evaluation reads that one value.
   const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
-  const { doc, asked, centre } = inTypedRanges(polar.doc, opts, (stated): Centre => {
-    // The wiring of a sheet from a file says what is searched for (withSearches).
-    const doc = withSearches({ doc: stated, table, resolveDevice });
-    const asked = { ...opts, settings };
-    const centre = opts.centre ?? evaluateNode(doc, table, resolveDevice, asked, stated);
-    return { doc, asked, centre };
-  });
+  const asked = { ...opts, settings };
+  // A given result has its warnings already, and a run that holds values is only read for its numbers.
+  const isWhole = !(opts.centre ?? opts.imposed ?? opts.perturb ?? opts.near ?? opts.parts);
+  const circuitOf = (doc: LinedSheet): Circuit => openCircuit({ doc, table, resolveDevice });
+  const { doc, centre } = inTypedRanges(polar.doc, opts, (read) =>
+    withSwitches(
+      read,
+      (stated) => {
+        // The wiring of a sheet from a file says what is searched for (withSearches).
+        const doc = withSearches({ doc: stated, table, resolveDevice });
+        const centre = opts.centre ?? evaluateNode(doc, table, resolveDevice, asked, stated);
+        return { doc, centre };
+      },
+      isWhole ? circuitOf : undefined,
+    ),
+  );
   const res = rangePoints(doc).length
     ? evaluateWithRange(centre, doc, polar.doc, table, resolveDevice, asked)
     : centre;
@@ -532,13 +568,6 @@ export function evaluateSheet(
   // A sized design keeps its widths at each condition it is checked at.
   if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
   return { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) };
-}
-
-/** A sheet calculated at its own operating point, without the ends of its range. */
-interface Centre {
-  readonly doc: LinedSheet;
-  readonly asked: EvaluateOptions;
-  readonly centre: SheetResult;
 }
 
 /**
@@ -551,13 +580,13 @@ interface Centre {
 function inTypedRanges(
   sheet: LinedSheet,
   { imposed, perturb, near }: EvaluateOptions,
-  calculate: (stated: LinedSheet) => Centre,
-): Centre {
+  calculate: (stated: LinedSheet) => Calculated,
+): Calculated {
   const given = Object.keys(imposed ?? {});
   const read = withPointsRead(sheet, given);
   const typed = typedPoints(read);
   if (!typed.length) return calculate(read);
-  const searched = (names: readonly string[]): Centre =>
+  const searched = (names: readonly string[]): Calculated =>
     calculate(withPointsRead(sheet, [...given, ...names]));
   const beside = near ?? (perturb && imposed);
   if (beside) return searched(typed.filter((name) => Object.hasOwn(beside, name)));
@@ -925,11 +954,10 @@ function unmetIn(
     const at = order.sides.get(id);
     const { lhs, rhs } = relationSides(pass, { id });
     if (!at || lhs === undefined || rhs === undefined) return [];
-    const largest = largestIn(pass, { id });
     const path = id.split(PATH_SEP);
     const name = path.pop() as string;
     const law = lawIn(circuit, id.slice(0, -name.length), name);
-    return !law || Math.abs(lhs - rhs) <= tolRel * largest ? [] : [{ path, law }];
+    return !law || agreesAt(pass, { id }, tolRel) ? [] : [{ path, law }];
   });
 }
 
@@ -1367,16 +1395,15 @@ function runRangeEnd(
         },
       },
     );
-  const doc = withSearches({
-    doc: atRangeEnd(held.doc, over),
-    table,
-    resolveDevice,
-  });
-  const res = evaluateNode(doc, table, resolveDevice, {
-    cornerCheck: true,
-    settings,
-    ...(imposed ? { imposed } : {}),
-  });
+  const { centre: res } = withSwitches(
+    atRangeEnd(held.doc, over),
+    (stated) => {
+      const doc = withSearches({ doc: stated, table, resolveDevice });
+      const asked = { cornerCheck: true, settings, ...(imposed ? { imposed } : {}) };
+      return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
+    },
+    imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
+  );
   const err = whyUnmeasured(res);
   const outside = outsideIn(res);
   // The run's warnings ride the report VERBATIM (never merged into the parent's), so the base

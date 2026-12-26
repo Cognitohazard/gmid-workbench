@@ -19,6 +19,7 @@ import {
   statedAt,
   statesWiring,
   transistorsOf,
+  voltagesJoined,
   wireAt,
   type FlatCircuit,
   type FlatDevice,
@@ -29,6 +30,7 @@ import { add, atomPoly, normalizeSrc, type Poly } from './linear';
 import {
   inNameOrder,
   isLine,
+  needsCurrent,
   passedTo,
   type LineEntry,
   type LinedSheet,
@@ -84,8 +86,9 @@ export interface Relation {
 }
 
 /** What gives the voltage of a node: the balance of its currents, something outside the sheet, which
- *  feeds it or drives the gates on it, or a part that is not supported. */
-export type NodeKind = 'balanced' | 'fed' | 'gates' | 'part';
+ *  feeds it or drives the gates on it, another node that parts without a current join it to, or a part
+ *  that is not supported. */
+export type NodeKind = 'balanced' | 'fed' | 'gates' | 'idle' | 'part';
 
 /** A node of the circuit, with the sheet that names it and its name there. */
 export interface CircuitNode {
@@ -137,6 +140,12 @@ const voltage = (wire: string): Poly => (wire === GROUND ? new Map() : atomPoly(
 const ends = (a: string, b: string): string[] =>
   a === b ? [] : [a, b].filter((w) => w !== GROUND).map((w) => nodeId(w));
 
+/** The law of a part without a current, which has one voltage at both of its ends. */
+const sameVoltage = (id: string, a: string, b: string): Relation => {
+  const form = add(voltage(a), voltage(b), -1);
+  return { id, reads: ends(a, b), form };
+};
+
 /** A statement that is not read. */
 export interface Undefined {
   readonly at: StatementPlace;
@@ -144,6 +153,8 @@ export interface Undefined {
   readonly names: readonly string[];
   /** The first expression of it that has a syntax error or that the engine refuses, with the reason. */
   readonly wrong?: WrongExpression;
+  /** It states something that only a current gives, and the circuit gives the transistor none. */
+  readonly needsCurrent?: true;
 }
 
 export interface WrongExpression extends ExpressionProblem {
@@ -224,6 +235,10 @@ export class Relations {
   readonly regulated: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
+  /** The transistors that carry no current because of how the circuit is connected. */
+  private readonly idle = new Set<Level>();
+  /** The nodes at the two ends of each part without a current, as the unknowns of their voltages. */
+  private readonly sameVoltages: (readonly string[])[] = [];
   readonly tree: SheetNames;
   /** Whether a part of the sheet or of its blocks is left out for a mistake. */
   private readonly hasMistake: boolean;
@@ -469,6 +484,11 @@ export class Relations {
       this.isPoint(String(expr), path);
     }
     for (const e of flat.elements) this.component(e);
+    for (const { part, between } of voltagesJoined(flat)) {
+      const law = sameVoltage('element' in part ? componentId(part) : `z:${part.name}`, ...between);
+      this.laws.push(law);
+      this.sameVoltages.push(law.reads);
+    }
     this.couplings(flat);
 
     const names = new Map(
@@ -504,6 +524,10 @@ export class Relations {
             !currents.some((c) => 'device' in c && c.device.on.d === w))));
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
+      if (rule === 'idle') {
+        enter(w, rule);
+        continue;
+      }
       const isFed = rule === 'part' ? isGiven(w, currents) : rule !== 'balanced';
       const kind = isFed || loose.has(w) ? 'fed' : rule === 'part' ? 'part' : 'balanced';
       enter(w, kind);
@@ -531,6 +555,7 @@ export class Relations {
     for (const device of flat.devices) {
       const { on } = device;
       this.placed.set(device.at, on);
+      if (device.idle) this.idle.add(device.at);
       for (const w of nodesOn(on))
         if (w !== GROUND && !this.nodes.has(w))
           enter(w, onPart.has(w) && !loose.has(w) ? 'part' : 'gates');
@@ -603,15 +628,17 @@ export class Relations {
       const first = this.firstOf(w);
       if (first === undefined) continue;
       this.ofCopies.add(w);
-      if (kind === 'balanced' || kind === 'part') continue;
-      const form = add(voltage(w), voltage(first), -1);
-      this.laws.push({ id: `f:${w}`, reads: [nodeId(w), nodeId(first)], form });
+      if (kind === 'balanced' || kind === 'idle' || kind === 'part') continue;
+      this.laws.push(sameVoltage(`f:${w}`, w, first));
     }
     for (const { sheet, written, wire } of flatCircuit(levels).toFind)
       if (this.nodes.has(wire))
         this.toFind.set(wire, { sheet: sheet.at.path, list: 'imposed', name: written });
+    /** Some unknowns, with each node that parts without a current join to one of them. */
+    const withJoined = (ids: Iterable<string>): Set<string> =>
+      reach(ids, (id) => this.sameVoltages.flatMap((both) => (both.includes(id) ? both : [])));
     /** The nodes that a statement gives as they are. */
-    const stated = new Set([
+    const stated = withJoined([
       ...this.known.flatMap(({ reads }) => reads),
       ...this.statements.flatMap(({ at, reads, said = [] }) =>
         at?.list === 'imposed'
@@ -624,16 +651,17 @@ export class Relations {
       ),
     ]);
     const read = new Set(this.laws.flatMap((law) => law.reads));
-    const named = new Set([...this.statements, ...this.known].flatMap((r) => r.reads));
+    const byName = new Set([...this.statements, ...this.known].flatMap((r) => r.reads));
     // The law of a V_GS that equals an earlier one names that one, so the last law goes first.
     for (const { id, reads } of [...this.laws].reverse())
-      if (id.startsWith('w:') && named.has(reads[0])) for (const end of reads) named.add(end);
+      if (id.startsWith('w:') && byName.has(reads[0])) for (const end of reads) byName.add(end);
+    const named = withJoined(byName);
     // The gm/ID of a diode-connected transistor gives the voltage of a bias port, but none gives a supply.
-    const gated = new Set([...this.placed.values()].map((on) => on.g));
+    const gated = withJoined([...this.placed.values()].map((on) => nodeId(on.g)));
     for (const [w, { kind, sheet, name }] of this.nodes) {
       const id = nodeId(w);
-      if (kind === 'balanced' || !read.has(id) || this.toFind.has(w) || this.ofCopies.has(w))
-        continue;
+      if (kind === 'balanced' || kind === 'idle') continue;
+      if (!read.has(id) || this.toFind.has(w) || this.ofCopies.has(w)) continue;
       // The voltage of a port that a feedback loop drives follows from the node that the loop holds.
       if (this.driven.has(w)) continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
@@ -643,7 +671,7 @@ export class Relations {
         this.oneWay.set(`s:${w}`, stuck.about);
         this.absent.set(`s:${w}`, at);
         this.missing.push({ id: `s:${w}`, reads: [id, ...stuck.currents] });
-      } else if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
+      } else if (kind === 'fed' && !named.has(id) && !gated.has(id)) {
         if (stuck && stuck.about.devices!.length > 1) this.oneWay.set(`s:${w}`, stuck.about);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.set(`s:${w}`, at);
@@ -696,8 +724,7 @@ export class Relations {
         ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
         : undefined;
     const across = add(voltage(from), voltage(to), -1);
-    if (idle) this.laws.push({ id, reads: ends(from, to), form: across });
-    else if (element.kind === 'R') {
+    if (element.kind === 'R' && !idle) {
       this.laws.push({
         id,
         reads: [id, ...ends(from, to), ...reads],
@@ -733,21 +760,22 @@ export class Relations {
     }
   }
 
-  /** The table of a transistor, which gives its current at its size and its voltages. */
-  private current({ path }: Level, line: TransistorLine, of: string): void {
+  /** The table of a transistor, which gives its current at its size and its voltages. The circuit alone
+   *  gives the current of one that carries none. */
+  private current(lv: Level): void {
+    const of = `d:${lv.path}`;
     const id = `${of}id`;
-    const point = [`d:${path}W`, `d:${path}L`, ...VOLTAGES.map((q) => `${of}${q}`)];
-    this.laws.push({
-      id: `t:${id}`,
-      reads: [id, ...(line.capacitor ? [] : point)],
-      gives: [id, `d:${path}W`],
-    });
+    const point = ['W', 'L', ...VOLTAGES].map((q) => `${of}${q}`);
+    const reads = [id, ...(this.idle.has(lv) ? [] : point)];
+    this.laws.push({ id: `t:${id}`, reads, gives: [id, `${of}W`] });
   }
 
   /** What the line of a transistor states, and what stands in for its nodes where it has none. */
   private transistor(lv: Level, line: TransistorLine, isCircuit: boolean): void {
     for (const q of [...COORDINATES, 'gm_id']) this.quantity(lv, q);
-    this.current(lv, line, `d:${lv.path}`);
+    this.current(lv);
+    // Without a current, only what the table gives at V_DS = 0 needs the width.
+    if (this.idle.has(lv)) this.quantity(lv, 'gds');
     for (const [key, said] of Object.entries(line.states)) {
       if (!said) continue;
       const at: StatementPlace = {
@@ -757,8 +785,14 @@ export class Relations {
         key: said.key ?? key,
       };
       const { expr, at: from = lv.path } = said;
-      const is = this.is(this.quantity(lv, key), expr, from, false);
       const id = `g:${lv.path}${key}`;
+      if (this.idle.has(lv) && needsCurrent(key)) {
+        // It stands in the place of the width, which is still to state.
+        this.statements.push({ id, reads: [`d:${lv.path}W`], at });
+        this.unread.set(id, { at, names: [], needsCurrent: true });
+        continue;
+      }
+      const is = this.is(this.quantity(lv, key), expr, from, false);
       // The designer states the size at the first placement, so a second one has nothing to clear.
       if (line.placed === undefined) this.statements.push({ id, ...is, at });
       else this.laws.push({ id, ...is });
@@ -775,7 +809,8 @@ export class Relations {
 
   /** The table gives each other quantity at the size and the voltages. A gm/ID gives a V_GS or a length,
    *  and no voltage of the drain or the body, because it hardly changes with these. */
-  private table({ path, line }: Level, all: ReadonlySet<string>): void {
+  private table(lv: Level, all: ReadonlySet<string>): void {
+    const { path } = lv;
     const [L, vgs, ...others] = ['L', ...VOLTAGES].map((q) => `d:${path}${q}`);
     for (const q of all) {
       if (COORDINATES.includes(q)) continue;
@@ -785,7 +820,7 @@ export class Relations {
         this.laws.push({ id: `t:${id}`, reads: gives, gives });
         continue;
       }
-      if (q === 'gm' && !line?.capacitor) {
+      if (q === 'gm' && !this.idle.has(lv)) {
         // It is the current times gm/ID, so two of the three give the third one.
         const gives = [id, `d:${path}gm_id`, `d:${path}id`];
         this.laws.push({ id: `t:${id}`, reads: gives, gives });

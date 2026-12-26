@@ -402,7 +402,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).not.toContainText('gain-spec');
   // The badge gives the verdict at the worst condition, and the count says how many comply.
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners');
   // The row of a requirement reads its worst condition, and names it.
   const gain = requirement(sp, 'gain');
   await expect(outcome(gain)).toHaveAccessibleName('not met');
@@ -464,7 +464,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners');
   await expect(sp.locator('.sstamp')).toContainText('ss · −40 °C, with the hardware sized at tt');
   // A feasible range covers every checked condition, so a design held at another one has its ranges.
   await expect(sp.locator('[data-find-ranges]')).not.toHaveAttribute('aria-disabled', 'true');
@@ -542,7 +542,7 @@ test('sheet panel: a corner with no operating point makes the sheet non-complian
   const sp = await openFile(page, FOLLOWER);
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
   // The highest end that nobody states is the value itself, so it complies too.
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 2 of 3 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 2 of 3 corners');
   await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
     /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV\s*$/,
   );
