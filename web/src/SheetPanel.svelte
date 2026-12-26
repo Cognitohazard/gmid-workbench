@@ -9,10 +9,8 @@
     aggregateConditionRuns,
     sameCondition,
     conditionKeyId,
-    conditionLabelIn,
     conditionPartText,
     CONDITION_SEP,
-    conditionTextIn,
     sweepable as isSweepable,
     engineSolved,
     hasDesign,
@@ -32,7 +30,6 @@
     simulateHint,
     sourceOfMiss,
     stopOf,
-    withFound,
     PREFERRED,
     type FindWords,
     gateArea,
@@ -40,13 +37,10 @@
     treeCheckResults,
     rangeEndNames,
     rangePoints,
-    selectionRun,
-    selectedRange,
     namingRangeEnds,
     pointCheck,
     pointReason,
     conditionVerdict,
-    withTableErrors,
     headroomOfRuns,
     missedChecks,
     namedResults,
@@ -142,7 +136,7 @@
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
-  import { tick, untrack, type ComponentProps } from 'svelte';
+  import { tick, type ComponentProps } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     bindingModelName,
@@ -185,6 +179,7 @@
     type ShownVerdict,
   } from './verdict';
   import ChoiceTable from './ChoiceTable.svelte';
+  import { calculationHost } from './calculationHost.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import DecisionsView from './DecisionsView.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
@@ -214,11 +209,8 @@
   import type { LoadedSheet, SheetReport } from './opensheet';
   import { exampleOf, sheetMenu } from './sheetlib.svelte';
   import { copyText, saveJson } from './export';
-  import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
-  import { rangeQueue } from './rangeQueue.svelte';
-  import type { JobKind, JobResults } from './sheetjobs';
+  import type { Answered } from './sheetEvaluator.svelte';
   import {
-    errorHost,
     type CheckMarks,
     type ErrorMark as Mark,
     type ErrorPoint,
@@ -242,7 +234,6 @@
   import { ignoredIn, placesToCover } from './simplifications';
   import type { OpenSheet } from './Compare.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
-  import { lengthSearch } from './lengthSearch.svelte';
   import { outsideText } from './correct';
 
   let {
@@ -324,15 +315,21 @@
 
   const menu = $derived(sheetMenu());
 
-  // Every evaluation — the verdict, the sweeps, the sensitivities — runs in this panel's
-  // evaluation worker, never on the page's thread: a large sheet takes seconds per run. Each
-  // answer is stored in a $state.raw below (results are plain data, so they are not wrapped in
-  // reactive proxies), and the last answer stays on screen beside the busy indicator until the
-  // next one arrives.
-  const evaluator = new SheetEvaluator();
-  $effect(() => () => evaluator.dispose());
-  // The solver settings every job here runs under (the header's solver page). They are part of
-  // each job, so a changed setting is a new job and everything on the panel is evaluated again.
+  const calculation = calculationHost({
+    bench: () => bench,
+    files: host,
+    pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
+  });
+  const { evaluator, background, ask, failed, answered, search, errors, outsideRanges } =
+    calculation;
+  const { shownParam, condLabel, condText } = calculation;
+  const { waiting, stoppedLines, sheetSlot, shownSheet, rrCut } = $derived(calculation);
+  const { conditions, nominalKey, asked, keys, baseKey, multi, single, holding } =
+    $derived(calculation);
+  const { runs, firstRun, several, homeRun, refRun, refKey, result, shownPoint } =
+    $derived(calculation);
+  const { lastAnswer: runsAnswer, answeredRun, decidedRun, undecided } = $derived(calculation);
+
   const solver = $derived(solverSettings());
   /** The settings that differ from their defaults — the header marks the panel while any does. */
   const solverChanged = $derived(changedSolverSettings());
@@ -345,106 +342,6 @@
       ),
     ].join('\n'),
   );
-  /** The jobs that this panel asks for itself. The other jobs are asked for, and their failures said,
-   *  by the table errors (errorHost). */
-  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
-  /** What each kind of job gives, as the subject of a sentence. */
-  const JOB_WORDS: Record<PanelJob, string> = {
-    run: 'The evaluation of this sheet',
-    sweep: 'The sweep',
-    map: 'The map',
-    place: 'The design at a place on the map',
-    sens: 'The calculation of the changes for 1\u00a0%',
-    searched: 'The preparation of the range of each choice',
-    feasible: 'The search for the values that a choice can have',
-    worksover: 'The search for how far a value from outside the circuit can go',
-    props: 'The readout of the device properties',
-    find: 'The search for a length',
-  };
-  /** The jobs that stopped before they gave an answer, each as the sentences of its line in the
-   *  error banner. An entry stays until a job of its kind answers, or is no longer asked for. */
-  let jobErrors = $state.raw<Partial<Record<PanelJob, string>>>({});
-  const failed = (kind: PanelJob, e: string): void => {
-    jobErrors = {
-      ...untrack(() => jobErrors),
-      [kind]: `${JOB_WORDS[kind]} stopped on an error in the app: “${e}”. Change a value or reload the page to run it again.`,
-    };
-  };
-  const stoppedLines = $derived(Object.values(jobErrors));
-  const answered = (kind: PanelJob): void =>
-    untrack(() => {
-      if (!(kind in jobErrors)) return;
-      const { [kind]: _over, ...rest } = jobErrors;
-      jobErrors = rest;
-    });
-
-  // ── The length that the sheet leaves open to the search. A search reads the sheet as it is written, and
-  // every other evaluation on this panel reads it with the length that belongs to it now (search.doc).
-  /** The sheet as the search reads it. A length that the designer has just left to the tool has no number
-   *  in a sheet file, so it keeps the one from before that change until the search has ended. */
-  const askedSheet = $derived.by((): LinedSheet => {
-    const before = host.before?.design;
-    const open = openLength(cfg);
-    if (!before || !open || open.found) return cfg;
-    const was = sheetFile.heldAt(before, addressOf(open.name)).value;
-    if (typeof was !== 'number') return cfg;
-    return { ...cfg, params: cfg.params.map((p) => (p === open ? { ...p, value: was } : p)) };
-  });
-  const search = lengthSearch({
-    evaluator,
-    sheet: () => askedSheet,
-    question: () => {
-      if (!primary) return undefined;
-      const run = selectionRun(primary, askedSheet, selection);
-      return run.keys.length
-        ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary }
-        : undefined;
-    },
-    store: ({ length, for: inputs }) => {
-      const values = length?.value === undefined ? {} : { [length.name]: length.value };
-      host.keepFound({ for: inputs, values });
-    },
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
-  });
-  /** The numbers on screen are not the design's: a length is being found, or the design at the length
-   *  just found is being calculated. They are then grey, with no mark of pass or fail and no verdict. */
-  const waiting = $derived(
-    search.state === 'finding' || (search.state === 'found' && evaluator.busy('run')),
-  );
-
-  /** Used by every evaluation below: request `job` and pass its answer to `answer`, with the
-   *  request it answers — what each site reads to tell whether the answer still belongs on screen.
-   *  `about` is what the request is about beyond its job (see SheetEvaluator.request). When there is
-   *  no job (nothing to evaluate), withdraw the request and clear the answer. */
-  function ask<K extends PanelJob, A = undefined>(
-    kind: K,
-    job: JobOf<K> | undefined,
-    answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
-    about?: A,
-  ): void {
-    if (!job || !primary) {
-      evaluator.cancel(kind);
-      answered(kind);
-      answer(null);
-      return;
-    }
-    evaluator.request(
-      job,
-      { bench, primary, about },
-      (result, from) => {
-        answered(kind);
-        answer({ result, answered: from });
-      },
-      (e) => failed(kind, e),
-    );
-  }
-
-  /** Which sheet this panel holds: a new number each time a sheet is picked into it, while an edit
-   *  keeps it. A verdict belongs on screen only while it answers this sheet, so picking another
-   *  sheet does not show the previous one's verdict while the new one is evaluated — however the
-   *  two are titled. */
-  let sheetSlot = $state(0);
 
   /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
    *  informational range-end notes), so the concatenation is built once. */
@@ -591,33 +488,7 @@
       : [],
   );
 
-  /** The sheet as every text on the panel reads it. Each length that is left to the tool is at the value
-   *  that the panel shows for it. */
-  const shownSheet = $derived(withFound(search.doc));
-  /** The sheet that every question is asked of: with the lengths that belong to it now, and with its
-   *  whole operating range. */
-  const sheet = $derived(search.doc);
-  /** A param as every evaluation reads it: a length given to the search is at the value the panel
-   *  shows for it, and at no number where none was found. */
-  const shownParam = (name: string): SheetVar | undefined =>
-    shownSheet.params.find((p) => p.name === name);
-  /** The resolved tree with its operating range cut to the bench's corner selection, the sheet
-   *  the sweep and the map read. */
-  const rrCut = $derived(selectedRange(shownSheet, bench.corners));
-
-  // ── Conditions. Corners do not add a third question to this panel: it still answers whether
-  // the design is FEASIBLE where it is sized and whether that one design COMPLIES everywhere it
-  // is promised to work — each answer stamped with the condition it belongs to. Every run fixes ONE
-  // (corner, temperature) key and projects the primary and every named child to it, because a
-  // verdict assembled from a tt input pair and an ss tail describes a chip that does not exist.
   const primary = $derived(bench.primary);
-  /** A condition as the panel names it: the primary device's table there says which of its
-   *  corner and temperature its file declared, and a filled-in one is marked. condLabel is the key
-   *  attributes and stored selections compare (`ss@-40`); condText is what a reader reads. */
-  const condLabel = (key: ConditionKey): string => conditionLabelIn(primary, key);
-  const condText = (key: ConditionKey): string => conditionTextIn(primary, key);
-  /** Every condition the primary device holds, in load order. */
-  const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
   /** The id of the corner reason line: one per panel, so two panels never share it. */
   const panelUid = $props.id();
   const cornerWhyId = `corner-why-${panelUid}`;
@@ -628,29 +499,9 @@
       ? `${primary.device} has one condition, ${condText(conditions[0])}`
       : undefined,
   );
-  const nominalKey = $derived(primary?.nominal);
   /** The bench's corner selection: which conditions, operating axes and named range ends every
    *  panel asks about, and where the design is sized. Bench state, never written into the sheet. */
   const selection = $derived(bench.corners);
-  /** The corner run the selection asks for (core selectionRun): the sheet with its range cut to
-   *  the selection, the conditions named, and the base the design is sized at. A named condition
-   *  that is no longer loaded stays in the list: it is answered as its own not-evaluated row,
-   *  where pruning it would silently narrow the question. */
-  const asked = $derived(primary ? selectionRun<LinedSheet>(primary, sheet, selection) : undefined);
-  const keys = $derived<readonly ConditionKey[]>(asked?.keys ?? []);
-  /** Where the design is sized. */
-  const baseKey = $derived(asked?.base);
-  /** The sheet as every evaluation reads it: its operating range cut to the selection. */
-  const cut = $derived(asked?.doc ?? sheet);
-  /** Several conditions asked about: one design, sized at the base, held at the rest. */
-  const multi = $derived(keys.length > 1);
-  /** The one condition asked about, when there is one. */
-  const single = $derived(keys.length === 1 ? keys[0] : undefined);
-  /** One condition asked about, with the design sized at another and held there — the same
-   *  two-condition question several conditions are, with one of them asked. */
-  const holding = $derived(
-    single !== undefined && baseKey !== undefined && !sameCondition(single, baseKey),
-  );
   /** What this panel ran before the bench held one selection, as the conditions it asked about
    *  and the one it sized at — undefined where that run was nothing, or cannot be told — and what
    *  it runs now. A stored bench whose runs change says so beside the selection (cornersChange). */
@@ -715,79 +566,7 @@
     if (keys.length) return null;
     return primary ? 'undesignated' : 'no-device';
   });
-  // ONE run per condition, through the core's single transition: it preflights the devices,
-  // refuses before the engine ever sees a missing or ambiguous table, and only calls a run
-  // evaluated when it stands. The sheet is resolved and validated once for the set.
-  //
-  // One DESIGN across a set. A single condition is its own question: the design is sized there,
-  // whichever condition it is, and every one-condition tool below works on it. Several
-  // conditions are asked about one design — sized at the nominal condition and held at every
-  // other, same widths, lengths, currents and gate biases, operating point re-settled — and the
-  // nominal condition's run comes back first even when it was not asked for: the design is
-  // sized there, so its home is always on the page, and feasibility is its verdict.
-  //
-  // The answer is kept with the request it answers, and shown while that request was about the
-  // sheet in this panel now: the same sheet slot, and the same title — a slot is minted where a
-  // sheet is picked here, and the title still catches a sheet replaced from outside the panel. So
-  // picking another sheet does not show the previous one's verdict while the new one is
-  // evaluated, while an edit keeps the last verdict on screen until the next arrives.
-  /** Everything the run reads. It is a new object when any of it changes, so an answer that was asked
-   *  about this object is about the inputs as they are now. */
-  const asking = $derived({
-    slot: sheetSlot,
-    doc: cut,
-    keys,
-    base: baseKey,
-    settings: solver,
-    primary,
-    tables: bench.revision,
-  });
-  let runsAnswer = $state.raw<{
-    runs: ConditionRun[];
-    answered: Answered<'run', typeof asking>;
-  } | null>(null);
-  $effect(() => {
-    const base = baseKey;
-    ask(
-      'run',
-      keys.length
-        ? { kind: 'run', doc: cut, keys: [...keys], ...(base ? { base } : {}), settings: solver }
-        : undefined,
-      (r) => {
-        runsAnswer = r && { runs: r.result, answered: r.answered };
-      },
-      asking,
-    );
-  });
-  const calculatedRuns = $derived(
-    primary &&
-      runsAnswer &&
-      runsAnswer.answered.about.slot === sheetSlot &&
-      runsAnswer.answered.job.doc.title === cfg.title
-      ? runsAnswer.runs
-      : [],
-  );
-  /** The same with each requirement that fails compared with its table error, as far as the errors are known.
-   *  Until then the verdict of a point says that it can change (Compared.notCompared). */
-  const runs = $derived(
-    withTableErrors(
-      rrCut,
-      calculatedRuns,
-      ({ key }) =>
-        (_, end) =>
-          errors.forVerdict(calculatedRuns, { key, ...(end ? { rangeEnd: end } : {}) }),
-    ),
-  );
-  /** Whether the last answer is of the sheet when values were left to set, and all of them are set now. */
-  const wasOpen = $derived(
-    !!rows &&
-      !openEntries(rows) &&
-      runs.some((r) =>
-        r.result?.verdict?.failed.some(({ cause }) => cause.kind === 'not-determined'),
-      ),
-  );
-  /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
-  const firstRun = $derived((runs.length === 0 || wasOpen) && evaluator.busy('run'));
+
   /** What the worker is doing beside the verdict. A new verdict needs no line of its own, because the
    *  badge says that it is being calculated. */
   const busyText = $derived.by(() => {
@@ -802,53 +581,14 @@
   /** The operating points that the line under the title speaks of, and whether their list is open. */
   const points = $derived(pointsShown(waiting ? [] : runs));
   let isPointsOpen = $state(false);
-  /** Whether that run is about several conditions: several are asked about, or one is and the design
-   *  is sized at another. */
-  const several = $derived(runs.length > 1);
-  /** The run where the design is sized, else the first. */
-  const homeRun = $derived(runs.find((r) => r.design === 'sized') ?? runs[0]);
 
-  // The run whose numbers the detail below belongs to: the one that SIZED the design — the
-  // run feasibility is read from, evaluated or not, so its diagnostics are the ones on screen
-  // when it did not complete. Only a set with nowhere to size (several conditions, none
-  // nominal) has no such run, and then the first row stands in. In multi-condition mode the
-  // detail is explicitly stamped with it, so no number on screen is unattributed. Holding the
-  // nominal design at one condition asks about THAT condition, so its corner check is the detail.
-  const refRun = $derived.by((): ConditionRun | undefined =>
-    holding && single ? runs.find((r) => sameCondition(r.key, single)) : homeRun,
-  );
-  const refKey = $derived(refRun?.key);
-
-  // ── What is calculated after the result is on the screen, in a second worker, and only for a result
-  // of the inputs as they are now.
-  const background = new SheetEvaluator('job');
-  $effect(() => () => background.dispose());
-  const answeredRun = $derived(
-    primary && calculatedRuns.length && runsAnswer?.answered.about === asking
-      ? { bench, primary, job: runsAnswer.answered.job, runs: calculatedRuns }
-      : undefined,
-  );
   // The values that a conversion moved are known once the converted sheet has a design.
   $effect(() => {
     if (report && !report.moved && answeredRun && result && !result.structure)
       onReport({ ...report, moved: sheetFile.movedValues(file, report, result) });
   });
   const conversion = $derived(report && !report.isClosed ? conversionLine(report) : undefined);
-  const after = {
-    evaluator: background,
-    question: () => answeredRun,
-    first: () => refKey,
-    paused: () => waiting,
-  };
 
-  // The table errors: how far each number can be off because of the spacing of the table points. An old
-  // mark never stands beside a new number.
-  const errors = errorHost({
-    ...after,
-    pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
-  });
-  /** The point whose numbers the detail shows. */
-  const shownPoint = $derived<ErrorPoint | undefined>(refKey && { key: refKey });
   /** A check as its marks name and write it. */
   const checkAs = (id: string): Marked => {
     const c = cfg.checks.find((q) => q.id === id);
@@ -917,8 +657,7 @@
    *  heading says when it is only not known yet. */
   const errorState = $derived.by(() => {
     const none = { all: '', here: '' } as const;
-    const stale =
-      runs.length > 0 && runsAnswer?.answered.about !== asking && (sizedDesign || isComparing);
+    const stale = runs.length > 0 && !answeredRun && (sizedDesign || isComparing);
     if (stale) return { all: 'calculating', here: 'calculating' } as const;
     if (errors.state === 'none' || !shownPoint) return none;
     const why =
@@ -1070,9 +809,6 @@
           ),
         } as V)
       : v;
-  /** The reference run's numbers. Absent when a condition was refused before the engine ran —
-   *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
-  const result = $derived<SheetResult | undefined>(refRun?.result);
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
   /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
@@ -2253,13 +1989,6 @@
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
-  /** A point with an undetermined verdict gives no design to step around: a change taken there would
-   *  describe values the engine did not determine. The same holds where a search has no result and the table
-   *  error alone allows one. */
-  const undecided = $derived.by(() => {
-    const v = waiting ? undefined : refRun?.points[0].verdict;
-    return v?.verdict === 'undetermined' || (v?.verdict === 'borderline' && stopOf(v) !== null);
-  });
   /** The check that the line under the title names first, and where it is read: what the design misses,
    *  or its tightest requirement. */
   const firstCheck = $derived.by((): { id: string; at: ErrorPoint } | undefined => {
@@ -2287,28 +2016,18 @@
       return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
     });
   });
-  /** The answered run of a design whose verdict is decided, so that a requirement can end a range. */
-  const decidedRun = () => (result && !waiting && !undecided ? answeredRun : undefined);
-  /** How far each value from outside the circuit can go. */
-  const outsideRanges = rangeQueue({
-    kind: 'worksover',
-    background,
-    question: decidedRun,
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
-  });
   const choices = choiceHost({
     evaluator,
     background,
-    question: decidedRun,
+    question: () => decidedRun,
     check: () => (firstCheck ? changeColumns[0].id : undefined),
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
     needsRows: () =>
       tab === 'design' && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
     needsSearched: () => tab === 'sweep' || viewer?.isShown(id) === true,
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
+    failed,
+    answered,
   });
   /** The rows of the choices. In a sheet that validation refuses, two can have one name, and they share
    *  a row. */
@@ -2513,12 +2232,12 @@
   });
   const map = mapHost({
     question: () => (result && !waiting && !unmapped ? answeredRun : undefined),
-    inputs: () => asking,
+    inputs: () => calculation.inputs,
     axes: () => (twoD ? [active, active2] : undefined),
     sheet: () => cfg,
     write: typeValues,
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
+    failed,
+    answered,
   });
   /** What colours the map: the gate area, or a named result of the sheet. */
   let mapColour = $state('');
@@ -2869,7 +2588,7 @@
       open.onNew(picked);
       return;
     }
-    sheetSlot += 1;
+    calculation.changeSheet();
     opened.clear();
     onSheet(picked);
   }
