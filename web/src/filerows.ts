@@ -465,7 +465,7 @@ export function fileRows(
     !!places?.has(idOf(path)) ||
     missing.some((p) => idAt(file, p) === idOf(path));
 
-  const groups = sheetFile.tiedGroups(pair.sheet).map(({ members, kind }): TransistorGroup => ({
+  const groups = sheetFile.tiedGroups(file).map(({ members, kind }): TransistorGroup => ({
     kind,
     rows: members.map((i) =>
       transistorRow({ pair, file }, fields, missing, i, { quantities, places }),

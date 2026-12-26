@@ -2,7 +2,7 @@
 // supplies and the ports. Nothing marks a part by hand.
 
 import { describe, expect, it } from 'vitest';
-import { circuitToDraw, sidesOf, type CircuitToDraw } from './circuit';
+import { circuitToDraw, railsIn, sidesOf, type CircuitToDraw } from './circuit';
 import { circuitOf } from './circuits.fixtures';
 
 const runs = (all: readonly { readonly name: string }[][]): string[] =>
@@ -57,6 +57,18 @@ describe('the columns of a circuit', () => {
       [],
     ],
     ['a load capacitor', { ...stage, CL: 'C gnd out' }, ['CL', 'M2 M1'], []],
+    [
+      'a switch between the two sides of a latch',
+      {
+        M1: 'n q qb gnd gnd',
+        M2: 'n qb q gnd gnd',
+        M3: 'p q qb vdd vdd',
+        M4: 'p qb q vdd vdd',
+        M5: 'n q rst qb gnd',
+      },
+      ['M3 M1', 'M4 M2'],
+      ['M5'],
+    ],
     ['a capacitor between two nodes', { ...stage, CC: 'C in out' }, ['M2 M1'], ['CC']],
     [
       'a resistor between two outputs',
@@ -268,6 +280,29 @@ describe('the nodes that something outside connects to', () => {
     expect([...c.supplies]).toEqual(['vdd']);
     expect([...c.grounds]).toEqual(['gnd']);
     expect([...c.ports.keys()]).toEqual(['in', 'out', 'pull']);
+  });
+
+  it('are a supply over two loads, also with a switch between the outputs', () => {
+    const latch = {
+      M1: 'n x y t gnd',
+      M2: 'n y x t gnd',
+      MT: 'n t clk gnd gnd',
+      R1: 'R vdd x',
+      R2: 'R vdd y',
+      M6: 'n x rst y gnd',
+    };
+    const c = draw(latch, ['vdd', 'clk', 'rst', 'x', 'y']);
+    expect([...c.supplies]).toEqual(['vdd']);
+    expect(c.bridges.map((run) => run.map((p) => p.name))).toEqual([['M6']]);
+  });
+
+  it('are a supply with only loads or only bodies on them, for the search for two halves too', () => {
+    const stages = circuitOf(
+      { M1: 'n x a gnd gnd', M2: 'p y x s well', R1: 'R vcc x', R2: 'R s vcc', R3: 'R y gnd' },
+      ['vcc', 'a', 'y', 'well'],
+    );
+    const nodes = ['vcc', 'gnd', 'well', 'x', 'y', 's', 'a'];
+    expect(nodes.filter(railsIn(stages))).toEqual(['vcc', 'gnd', 'well']);
   });
 
   it('are supplies, inputs and outputs by what is connected to them', () => {

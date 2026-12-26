@@ -16,7 +16,7 @@ import {
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf, nodeVoltageName } from '../expr';
-import { isSupply, matchesOf } from '@gmid/circuit-drawing';
+import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
 import { andList, fewNames } from '../units';
 import {
   OWN_DEVICE,
@@ -135,7 +135,7 @@ import {
 import type { StartIn } from './severalpoints';
 import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
-import { flatCircuit } from './flat';
+import { circuitOfSheet, flatCircuit } from './flat';
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
@@ -265,21 +265,31 @@ function unequalFingerWarnings(
 ): QAWarning[] {
   const sheet = boundTo(doc, table, resolveDevice).doc;
   const on = devicesOf(sheet, { table }, resolveDevice);
-  const placed = flatCircuit(treeOf(sheet).levels.values()).devices.flatMap((d) => {
-    const read = on.get(d.name)?.table;
-    const polarity = d.line.polarity ?? read?.meta.polarity?.device ?? 'n';
-    const finger = fingerOn(d.line, read);
-    return read && finger !== undefined
-      ? [{ name: d.name, device: read.id.device, finger, polarity, nodes: d.on }]
-      : [];
-  });
-  const matches = matchesOf(
-    placed,
-    (node) => isSupply(node, placed),
-    (a, b) => (placed[a].device === placed[b].device ? 1 : undefined),
+  const flat = flatCircuit(treeOf(sheet).levels.values());
+  const placed = new Map(
+    flat.devices.map((d) => {
+      const read = on.get(d.name)?.table;
+      const polarity = d.line.polarity ?? read?.meta.polarity?.device ?? 'n';
+      const own = {
+        name: d.name,
+        device: read?.id.device,
+        finger: fingerOn(d.line, read),
+        polarity,
+      };
+      return [d.name, own] as const;
+    }),
+  );
+  const { ports, ...circuit } = circuitOfSheet(flat);
+  const parts = circuit.parts.map((p): Part =>
+    'g' in p ? { ...p, kind: placed.get(p.name)?.polarity ?? p.kind } : p,
+  );
+  const deviceOf = (i: number): string | undefined => placed.get(parts[i].name)?.device;
+  const matches = matchesOf(parts, railsIn({ parts, ports }), (a, b) =>
+    deviceOf(a) === deviceOf(b) ? 1 : undefined,
   );
   const said = matches.flatMap(({ a, b }): [string, QAWarning][] => {
-    const [x, y] = [placed[a], placed[b]];
+    const [x, y] = [a, b].map((i) => placed.get(parts[i].name));
+    if (x?.finger === undefined || y?.finger === undefined) return [];
     if (isSameFinger(x.finger, y.finger)) return [];
     const message =
       `${x.name} and ${y.name} are drawn to match, and their finger widths are ` +

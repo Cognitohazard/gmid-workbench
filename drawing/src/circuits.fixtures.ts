@@ -91,6 +91,34 @@ export const CIRCUITS: Record<string, TestCircuit> = {
       RL2: 'R vdd ifn',
     },
   },
+  'a latch with a reset switch': {
+    ports: ['vdd', 'clk', 'rst', 'q', 'qb', 'vss'],
+    parts: {
+      M1: 'n q qb t vss',
+      M2: 'n qb q t vss',
+      M3: 'p q qb vdd vdd',
+      M4: 'p qb q vdd vdd',
+      M5: 'n t clk vss vss',
+      M6: 'n q rst qb vss',
+    },
+  },
+  'an equalizer with a switched resistor and a switched capacitor': {
+    ports: ['vdd', 'inp', 'inn', 'outp', 'outn', 'vb', 'c1', 'c2'],
+    parts: {
+      M1: 'n outn inp s1 gnd',
+      M2: 'n outp inn s2 gnd',
+      R1: 'R vdd outn',
+      R2: 'R vdd outp',
+      M5: 'n s1 vb gnd gnd',
+      M6: 'n s2 vb gnd gnd',
+      R3: 'R s1 r1',
+      M7: 'n r1 c1 r2 gnd',
+      R4: 'R r2 s2',
+      C3: 'C s1 k1',
+      M8: 'n k1 c2 k2 gnd',
+      C4: 'C k2 s2',
+    },
+  },
   'a fully differential folded cascode with common-mode feedback': {
     ports: ['vdd', 'vinp', 'vinn', 'outp', 'outn', 'vcm', 'ib'],
     parts: {
@@ -335,6 +363,94 @@ export const CIRCUITS: Record<string, TestCircuit> = {
       MREG_NR: 'n OUTP OUTN gnd gnd',
       MRST_L: 'n OUTN x gnd gnd',
       MRST_R: 'n OUTP y gnd gnd',
+    },
+  },
+  // The latch shares its drains and its tail with the input pair, and each cascode carries the current of its
+  // input.
+  'a cascoded pair with a latch on its tail': {
+    ports: ['vdd', 'x', 'y', 'a', 'b', 'vb', 'vc', 'rst'],
+    parts: {
+      M1: 'n p a t gnd',
+      M2: 'n q b t gnd',
+      M3: 'n x vc p gnd',
+      M4: 'n y vc q gnd',
+      M5: 'n x y t gnd',
+      M6: 'n y x t gnd',
+      M7: 'p x y vdd vdd',
+      M8: 'p y x vdd vdd',
+      MT: 'n t vb gnd gnd',
+      R1: 'R vdd x',
+      R2: 'R vdd y',
+      S1: 'n x rst y gnd',
+    },
+  },
+  // A transmission gate between the outputs lies in two rows, and the name of one gate stands between them.
+  'a cascoded pair with a transmission gate': {
+    ports: ['vdd', 'a', 'b', 'x', 'y', 'vb', 'vc', 'c1', 'c2', 'e2', 'cm'],
+    parts: {
+      M1: 'n p a t gnd',
+      M2: 'n q b t gnd',
+      M3: 'n x vc p gnd',
+      M4: 'n y vc q gnd',
+      MT: 'n t vb gnd gnd',
+      M5: 'p x y vdd vdd',
+      M6: 'p y y vdd vdd',
+      R1: 'R p cm',
+      R2: 'R cm q',
+      R3: 'R x i',
+      S1: 'n i c1 j gnd',
+      R4: 'R j y',
+      S2: 'n p c2 q gnd',
+      S3: 'p p e2 q vdd',
+    },
+  },
+  // The name of ground stands under the gate of the switch, over the resistor below it.
+  'an equalizer with a PMOS switch that is on': {
+    ports: ['vdd', 'x', 'y', 'a', 'b', 'vb'],
+    parts: {
+      M1: 'n x a s1 gnd',
+      M2: 'n y b s2 gnd',
+      M5: 'n s1 vb gnd gnd',
+      M6: 'n s2 vb gnd gnd',
+      R1: 'R vdd x',
+      R2: 'R vdd y',
+      R3: 'R s1 p',
+      S1: 'p p gnd q vdd',
+      R4: 'R q s2',
+      R5: 'R s1 s2',
+    },
+  },
+  // Each branch between the halves lies down in a row of its own, and p1 needs a line to the edge.
+  'an equalizer with three switched resistors': {
+    ports: ['vdd', 'x', 'y', 'a', 'b', 'vb', 'e1', 'e2', 'e3', 'p1'],
+    parts: {
+      M1: 'n x a s1 gnd',
+      M2: 'n y b s2 gnd',
+      M5: 'n s1 vb gnd gnd',
+      M6: 'n s2 vb gnd gnd',
+      R1: 'R vdd x',
+      R2: 'R vdd y',
+      ...Object.fromEntries(
+        [1, 2, 3].flatMap((i) => [
+          [`RA${i}`, `R s1 p${i}`],
+          [`S${i}`, `n p${i} e${i} q${i} gnd`],
+          [`RB${i}`, `R q${i} s2`],
+        ]),
+      ),
+    },
+  },
+  'an amplifier with four switches between its outputs': {
+    ports: ['vdd', 'x', 'y', 'a', 'b', 'vb', 'e1', 'e2', 'e3', 'e4'],
+    parts: {
+      M1: 'n x a t gnd',
+      M2: 'n y b t gnd',
+      MT: 'n t vb gnd gnd',
+      R1: 'R vdd x',
+      R2: 'R vdd y',
+      S1: 'n x e1 y gnd',
+      S2: 'n x e2 y gnd',
+      S3: 'n x e3 y gnd',
+      S4: 'n x e4 y gnd',
     },
   },
   // The resistor stands beside the column of the two transistors, and its name before theirs.
