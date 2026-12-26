@@ -88,10 +88,16 @@ M0 ib ib 0 0 nch
 MP out g vdd vdd pch
 R1 out 0 1k`;
     const drawn = (style: Style): string => schematicOf(mirrored, { style }).svg!;
-    const both = drawn({ symmetry: true, gateLines: true });
-    expect(schematicOf(mirrored).svg).toBe(both);
-    expect(drawn({ symmetry: false })).not.toBe(both);
-    expect(drawn({ gateLines: false })).not.toBe(both);
+    const all = drawn({ symmetry: true, gateLines: true, lineJumps: false });
+    expect(schematicOf(mirrored).svg).toBe(all);
+    expect(drawn({ symmetry: false })).not.toBe(all);
+    expect(drawn({ gateLines: false })).not.toBe(all);
+    // The lines keep their places, and only the arcs come.
+    const jump = /H([\d.]+)a0\.5 0\.5 0 0 1 1 0/g;
+    expect(all).not.toMatch(jump);
+    const withJumps = drawn({ lineJumps: true });
+    expect(withJumps).toMatch(jump);
+    expect(withJumps.replace(jump, '')).toBe(all);
   });
 
   it('has the size of each part where the caller asks for it', () => {
@@ -155,5 +161,21 @@ XI0 IN OUT<0> / stage
       expect(svg).toContain(`<g data-part="XI0.${name}">`);
     expect(report.circuit).toBe('top');
     expect([report.notes, report.unread, report.faults]).toEqual([[], [], []]);
+  });
+
+  it('says that a type is for no model where its name is that of a circuit', () => {
+    const { problem } = schematicOf(`${OTA}\nX1 a b c d e f ota`, { types: { ota: 'n' } });
+    expect(problem).toBe('The circuit has no transistor of the model ota.');
+  });
+
+  it('shows eight equal bipolar transistors as one, and names each of them', () => {
+    const large = Array.from({ length: 8 }, (_, i) => `XQ${i + 2} 0 0 b 0 pnp_05v5`).join('\n');
+    const { svg, report } = schematicOf(`t\nXQ1 0 0 a 0 pnp_05v5\nR1 a b 1k\n${large}`);
+    expect(svg!.match(/<g data-part=/g)).toHaveLength(3);
+    const drawn = svg!.split('<g data-part="XQ2">')[1];
+    expect(drawn).toMatch(/^<title>XQ2, XQ3, XQ4, XQ5, XQ6, XQ7, XQ8, XQ9<\/title>/);
+    expect(drawn.split('</g><g')[0]).toContain('>×8</text>');
+    expect(report.notes).toHaveLength(2);
+    expect(report.faults).toEqual([]);
   });
 });

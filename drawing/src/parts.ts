@@ -14,6 +14,8 @@ interface Named {
   readonly value?: string;
   /** The most letters of a value that a screen writes there instead. The drawing keeps this room free. */
   readonly room?: number;
+  /** The names of the equal parts in parallel that its symbol stands for too. */
+  readonly parallel?: readonly string[];
 }
 
 /** A MOS transistor on its four nodes. It is n-channel, p-channel, or `mos` where nothing tells which. */

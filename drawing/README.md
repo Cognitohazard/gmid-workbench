@@ -31,6 +31,7 @@ const picture = svgOf(drawing);
 - The reference node has the name `gnd`.
 - Any part but a box can have a `label`, such as `load current`. It stands in place of the name. A label of some words stands on two lines.
 - A part can also have a `value`, such as `5/0.5` or `100k`, which stands under its name.
+- One symbol can stand for equal parts in parallel. Give the names of the others as `parallel`, and their number as part of the `value`, such as `×8`. A browser shows all the names while the pointer is on the part.
 - To write values into the drawing later, give the most letters that they have: `room` for the value under the name of a part, and `rooms` for the value after the name of a port, such as `rooms: { out: 7 }`. The drawing keeps this room free.
 
 Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
@@ -57,10 +58,11 @@ All places are whole steps of the grid, and `y` grows downwards.
 
 `svgOf` gives the drawing as SVG text. It takes the colour of the text around it, so it fits a light or a dark page. For a file of its own, `svgOf(drawing, { page: true })` draws dark lines on a white page. The places have room for the letters of each name as wide as Arial has them. The picture fixes a text to that width in any font, except a value and a name with a value beside it. Each part is a group with the name of the part in `data-part`. The lines of a node are a group with its name in `data-line`, and each place of its name is one with `data-node`. The group of a part or of a name also has a rectangle with `data-area` that shows nothing, so that you can point at it or fill it. Where a part or a port has room for a value, its group has an empty text with `data-value`, for you to fill. To draw the symbols yourself, use `SHAPES`, which has each of them as SVG path data, and `transformOf`, which brings one to its place.
 
-Two habits of designers differ, so each of them has a switch in the third argument, `drawCircuit(circuit, {}, { symmetry: false, gateLines: false })`. Both are on unless you turn them off:
+Some habits of designers differ, so each of them has a switch in the third argument, for example `drawCircuit(circuit, {}, { gateLines: false })`. The first two are on unless you turn them off, and the last one is off unless you turn it on:
 
 - `symmetry` puts the matched transistors of an amplifier on both sides of the axis of its input pair, even where a line gets longer. Without it, they stand where the lines are short.
 - `gateLines` joins the gates of one node in a row by one straight line, which runs through the transistors between them. Without it, a line goes around each transistor. A transistor whose body is tied to its source shows that connection in the same place, so no line runs through it. A gate on a supply or a ground keeps its own line, so a transistor connected as a diode still shows its loop.
+- `lineJumps` draws a small arc where a line crosses another one that it does not join. Without it, the two lines cross straight, and only a dot marks a connection.
 
 You can keep parts and ports at places of your own. Give them as the second argument, and the other parts keep their usual places:
 

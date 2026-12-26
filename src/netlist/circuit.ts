@@ -4,6 +4,7 @@
 
 import { onSpan } from '../sheet/axisreads';
 import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
+import { bipolarCall } from './otherpart';
 import { definitionOf, modelOf } from './parts';
 import { isTransistor } from './read';
 import { calledFrame, frameOf, lookUp, reading, type Frame } from './values';
@@ -35,7 +36,8 @@ export function unitByTable(L?: number, lengths?: readonly [number, number]): nu
 
 /** The parameters of a transistor whose meaning is the same in every process, the areas and distances
  *  that no size depends on included. */
-const COMMON = /^(l|w|nf|ng|m|mult|ad|as|pd|ps|nrd|nrs|sa|sb|sd|sca|scb|scc|ic|temp|dtemp|off)$/;
+export const COMMON =
+  /^(l|w|nf|ng|m|mult|ad|as|pd|ps|nrd|nrs|sa|sb|sd|sca|scb|scc|ic|temp|dtemp|off)$/;
 
 const ONE: CircuitValue = { text: '1', value: 1 };
 
@@ -170,6 +172,9 @@ export function spiceCircuit(
    *  model. Each cause gives one note at the first line that has it. */
   let copied: { st: Statement; parts: string[] } | undefined;
   const impossible = new Map<string, { st: Statement; parts: Set<string>; example: string }>();
+  /** The bipolar transistors with a terminal that the file does not name, by model and number of nodes. `reads`
+   *  has what each node is read as, and `why` the reason. */
+  const assumed = new Map<string, { st: Statement; parts: string[]; reads: string; why: string }>();
   /** The parameters, and the ports under a global name, that a note is already written for. */
   const strange = new Set<string>();
   const hidden = new Set<string>();
@@ -312,7 +317,18 @@ export function spiceCircuit(
     for (const p of def.parts) {
       const full = path + p.name;
       const at = { line: p.line, text: p.text };
-      const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
+      const defined = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
+      // A process writes a bipolar transistor as a call. The file can have its ports without its content.
+      const isEmpty =
+        !defined ||
+        (!(defined.parts.length || defined.unread.length) &&
+          defined.ports.length === p.nodes.length);
+      const kind = isEmpty && p.model !== undefined ? facts(p.model)?.kind : undefined;
+      const bipolar =
+        /[XN]/.test(p.letter) && kind === undefined && isEmpty
+          ? bipolarCall(p.model!, p.nodes, defined?.ports)
+          : undefined;
+      const called = bipolar ? undefined : defined;
       const copies = copiesOf(p, called, above, frame, full);
 
       if (called) {
@@ -364,8 +380,21 @@ export function spiceCircuit(
         continue;
       }
 
-      const nodes = p.nodes.map(nodeOf);
-      const kind = p.model === undefined ? undefined : facts(p.model)?.kind;
+      const nodes = (bipolar ?? p).nodes.map(nodeOf);
+      if (bipolar) {
+        if (bipolar.assumed) {
+          const key = `${p.model!.toLowerCase()} ${nodes.length}`;
+          const why = defined
+            ? `the ports of ${defined.name} do not name them`
+            : `the file does not define ${p.model}`;
+          const reads = listed(bipolar.assumed, 4);
+          const found = assumed.get(key) ?? { st: p, parts: [], reads, why };
+          assumed.set(key, found);
+          found.parts.push(full);
+        }
+        out.others.push({ name: full, kind: 'Q', nodes, model: p.model, copies, ...at });
+        continue;
+      }
       if (isTransistor(p, def, kind)) {
         out.transistors.push(transistor(p, def, frame, full, nodes, copies));
         continue;
@@ -448,6 +477,12 @@ export function spiceCircuit(
   }
   for (const { st, parts, example } of impossible.values())
     note(st, `${example} is no size of this process. Check the units of ${listed([...parts], 6)}.`);
+  for (const { st, parts, reads, why } of assumed.values())
+    wiringNote(
+      st,
+      `The nodes of ${listed(parts, 2)} are read as ${reads}, because ${why}. ` +
+        'For another order, name the ports c, b, e and s in a .subckt line.',
+    );
   if (reader) {
     const fix =
       missing.size > 1 ? 'Paste the lines that set them.' : 'Paste the line that sets it.';

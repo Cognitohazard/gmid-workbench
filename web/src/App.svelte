@@ -2707,32 +2707,35 @@
 {/if}
 {#if screen?.mode === 'new'}
   {@const s = screen}
-  <ImportScreen
-    mode="new"
-    rows={s.rows}
-    {dimensions}
-    bench={benchTables}
-    failed={s.failed}
-    stored={s.stored}
-    onconfirm={async (dims, rows, identities) => {
-      // Read before the screen closes: `s` follows `screen`.
-      const batch = s;
-      const before = dimensions;
-      dimensions = dims;
-      screen = null;
-      const added = commitImport(batch, identities);
-      if (JSON.stringify(before) !== JSON.stringify(dims)) {
-        const errs = await reconditionLoaded(before, dims, added);
-        importErrors = [...importErrors, ...errs];
-      }
-      return rows.map(() => undefined);
-    }}
-    oncancel={() => {
-      // What the selection could not import is said even when the batch is not.
-      importErrors = s.errors;
-      screen = null;
-    }}
-  />
+  <!-- The screen edits a copy of its rows, so files that are chosen while it is open need a new one. -->
+  {#key s}
+    <ImportScreen
+      mode="new"
+      rows={s.rows}
+      {dimensions}
+      bench={benchTables}
+      failed={s.failed}
+      stored={s.stored}
+      onconfirm={async (dims, rows, identities) => {
+        // Read before the screen closes: `s` follows `screen`.
+        const batch = s;
+        const before = dimensions;
+        dimensions = dims;
+        screen = null;
+        const added = commitImport(batch, identities);
+        if (JSON.stringify(before) !== JSON.stringify(dims)) {
+          const errs = await reconditionLoaded(before, dims, added);
+          importErrors = [...importErrors, ...errs];
+        }
+        return rows.map(() => undefined);
+      }}
+      oncancel={() => {
+        // What the selection could not import is said even when the batch is not.
+        importErrors = s.errors;
+        screen = null;
+      }}
+    />
+  {/key}
 {:else if screen?.mode === 'stored'}
   <ImportScreen
     mode="stored"

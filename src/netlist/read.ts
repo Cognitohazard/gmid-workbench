@@ -3,6 +3,7 @@
 // xschem marks the top circuit. It knows no process and opens no other file.
 
 import { spiceModelFacts } from '../sheet/spiceprocess';
+import { bipolarInName } from './otherpart';
 import { definitionOf, modelOf, partOf } from './parts';
 import { openedAt, statements, wordsOf, type Word } from './text';
 import type { Definition, PartLine, SpiceCircuitSummary, SpiceFile, Statement } from './types';
@@ -48,13 +49,14 @@ function looksLikePart(st: Statement, root: Definition): boolean {
 }
 
 /** Whether a part is one transistor: an `M`, or a call on four nodes of a subcircuit that the file does
- *  not define, where a process names it as a transistor or it has a length and a width. `kind` is what
- *  is known of its model. */
+ *  not define, where a process names it as a transistor or it has a length and a width. The name of a
+ *  bipolar transistor rules it out. `kind` is what is known of its model. */
 export function isTransistor(p: PartLine, def: Definition, kind: string | undefined): boolean {
   if (p.letter === 'M') return true;
   if (!/[XN]/.test(p.letter) || p.nodes.length !== 4) return false;
   if (p.letter === 'X' && definitionOf(p.model!, def)) return false;
-  return kind === 'mos' || (kind === undefined && p.given.has('l') && p.given.has('w'));
+  if (kind !== undefined) return kind === 'mos';
+  return p.given.has('l') && p.given.has('w') && !bipolarInName(p.model!);
 }
 
 /** Whether a part is one transistor, by what the process cards say of its model. */

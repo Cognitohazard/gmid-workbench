@@ -887,6 +887,8 @@ One component draws every schematic of the app (`Schematic.svelte`), so the canv
   of such a transistor stands above the line and its number below. No dot stands at a gate that the line
   passes. A gate on a supply or a ground keeps a line of its own, so that a transistor connected as a
   diode shows its loop.
+- **Two lines that do not join cross straight,** without an arc over the crossing. A dot marks each
+  connection, so a crossing without a dot is none.
 
 ### The voltages of a sheet with a circuit
 
@@ -2207,10 +2209,12 @@ focus is on the row of a model, its transistors light up in the drawing and its 
 - **The drawing** (`CircuitDrawing.svelte`) comes from the connections alone. A transistor whose type is
   open has no arrow and is blue. The answer gives it its arrow, and every other part stays in its place.
   Where current passes the transistor the other way than it was drawn, the circuit is drawn new.
-- **A box** stands for a part that the file does not define. In a circuit of more than 30 transistors,
-  each call of a circuit of the file is a box too, because the letters would get too small. A click on
-  such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
-  blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
+- **A box** stands for a part that the file does not define. A name with `npn` or `pnp` gives a bipolar
+  transistor in place of the box, and a note says which order of the nodes it assumes. In a circuit of
+  more than 30 transistors, each call of a circuit of the file is a box too, because the letters would
+  get too small. A click on such a box shows its circuit in the same place, and a path such as `ldo › XA
+  ota` leads back. The box is blue while a transistor inside it has an open type, and it lights up with
+  the transistors inside it.
 - **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
   full blue. A box under the pointer has a pale fill, and a box with the focus has the ring of
   every field around it.
@@ -2329,7 +2333,8 @@ process corner and the temperature have defaults, and you can change them. A val
 filled in shows in grey until you type over it, so a guess never looks like a declaration. The
 screen has one column for each dimension of the condition. You can add a dimension, for example a
 supply voltage, and you can remove one. The screen opens on new files before they join the bench,
-and it opens again on the tables that the bench holds.
+and it opens again on the tables that the bench holds. If you choose other files while the screen
+is open, it starts again with their tables.
 
 The rows are grouped by the process that their file declares. Each row shows the file, the
 process, the device, the polarity and the value in each dimension. Where a device has tables of
