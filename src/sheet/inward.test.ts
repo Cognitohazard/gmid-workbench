@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
-import type { FileTransistor } from './file';
+import type { FileSheet, FileTransistor } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
 import { runTrial as runSheet } from './trial.fixtures';
@@ -47,6 +47,32 @@ const one = (expr: string): LinedSheet => valuesToFind(['x'], expr);
 
 const searchOf = (r: SheetResult): Item =>
   r.items!.find((i) => i.kind === 'search' && i.name === 'x')!;
+
+/** Two transistors with one width, each with its gate on the drain of the other. `W` is the width of M1. */
+const latch = (
+  { vdd, load, tail }: { vdd: number; load: number; tail?: number },
+  more: Partial<FileSheet>,
+  W?: number | string,
+): LinedSheet => {
+  const R = (name: string, a: string, b: string, value: number) => ({
+    ...{ name, kind: 'R' as const, value },
+    between: [a, b] as [string, string],
+  });
+  const source = tail ? 't' : 'gnd';
+  const half = { L: 5e-7, region: 'none' as const };
+  return linesOfFile({
+    ...{ formatVersion: 3, title: 'a latch', imposed: { vdd } },
+    transistors: [
+      { ...wired('M1', 'n', `a b ${source} gnd`), ...half, W },
+      { ...wired('M2', 'n', `b a ${source} gnd`), ...half, W: 'M1.W' },
+    ],
+    elements: [
+      ...[R('R1', 'vdd', 'a', load), R('R2', 'vdd', 'b', load)],
+      ...(tail ? [R('R3', 't', 'gnd', tail)] : []),
+    ],
+    ...more,
+  });
+};
 
 describe('an end of a search where the relation gives no number', () => {
   it.each([
@@ -154,6 +180,17 @@ describe('a solution of a search', () => {
     expect(r.values.x).toBeUndefined();
   });
 
+  it('is the one that the search first came to, where the range holds another one', () => {
+    // Both roots are closer to an edge than the tolerance of the search. The one at 9 is met first when both edges are
+    // placed more finely.
+    const r = runSheet(
+      one(`x <= 1 or x >= 9 ? ${NONE} : (x < 5 ? 1e5*(x - 1) - 0.001 : 1e6*(9 - x) - 2)`),
+      table,
+    );
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(1e5 * (r.values.x - 1)).toBeCloseTo(0.001, 6);
+  });
+
   it('holds a steep relation in a set of three values', () => {
     // Each value is known to 1e-6 after a few sweeps, and the relation of x still misses by 80 then.
     const r = runSheet(
@@ -211,27 +248,40 @@ describe('a solution of a search', () => {
   it.each([1.1, 1.17, 1.19])(
     'gives a latch two equal widths, with %s V between its two sides',
     (volts) => {
-      const load = (name: string, node: string) => ({
-        ...{ name, kind: 'R' as const, value: 5e4 },
-        between: ['vdd', node] as [string, string],
-      });
-      const half = { L: 5e-7, region: 'none' as const };
       const { verdict, values } = runSheet(
-        linesOfFile({
-          formatVersion: 3,
-          title: 'a latch',
-          imposed: { vdd: 1.2 },
-          transistors: [
-            { ...wired('M1', 'n', 'a b gnd gnd'), ...half },
-            { ...wired('M2', 'n', 'b a gnd gnd'), ...half, W: 'M1.W' },
-          ] as FileTransistor[],
-          elements: [load('R1', 'a'), load('R2', 'b')],
-          required: { 'V(a) - V(b)': volts },
-        }),
+        latch({ vdd: 1.2, load: 5e4 }, { required: { 'V(a) - V(b)': volts } }),
         ekvTable(),
       );
       expect(verdict!.verdict).toBe('compliant');
       expect(values['M2__W'] / values['M1__W']).toBeCloseTo(1, 5);
     },
   );
+
+  // Two voltages meet the current of M2 to the tolerance of the search. At the wrong one, M1 needs a W of several
+  // centimetres.
+  it.each([
+    { vdd: 1.2, load: 5e4, tail: 1e4, W: 2e-6 },
+    { vdd: 1.2, load: 2e4, tail: 5e3, W: 1e-5 },
+    { vdd: 1.8, load: 2e4, tail: 5e3, W: 5e-6 },
+    { vdd: 1.8, load: 2e4, tail: 2e3, W: 2e-6 },
+  ])('gives a latch the width again that its voltage comes from: %o', ({ W, ...latchOf }) => {
+    const high = [
+      { id: 'high', kind: 'critical' as const, lhs: 'V(b)', op: '>=' as const, rhs: 1.1 },
+    ];
+    const typed = runSheet(latch(latchOf, { checks: high }, W), ekvTable());
+    const found = runSheet(
+      latch(
+        latchOf,
+        {
+          checks: high,
+          params: [{ ...sought('w', 1e-7, 2e-4), unit: 'm' }],
+          required: { 'V(a)': Number(typed.values['V(a)'].toFixed(4)) },
+        },
+        'w',
+      ),
+      ekvTable(),
+    );
+    expect(found.verdict!.verdict).toBe('compliant');
+    expect(Math.abs(found.values.w / W - 1)).toBeLessThan(0.01);
+  });
 });

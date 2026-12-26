@@ -1335,7 +1335,8 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  *    bracket (a jump fails this: beside a step the relation barely moves, so the slope there
  *    leaves no room for the step's height); or an end of the range reads within its tolerance of
  *    zero by the slope there, and is the root. Where the relation does not hold there, the search
- *    runs again and takes an end only within FINEST of its root;
+ *    runs again and takes an end only within FINEST of its root. It looks between that end and the edge of
+ *    the range first, and covers the whole range only if it finds nothing there;
  *  - no solution found in the range: the relation does not change sign across what was searched
  *    and neither end is within its tolerance of zero (none, or an even number, of roots:
  *    `no-crossing`), jumps across the target (`step`), does not appear to depend on the param at
@@ -1358,8 +1359,16 @@ export function search(ctx: SolveContext, u: Unknown, how: How, s = searcher(ctx
   const found = searchWith(ctx, s, how);
   if (found.ok) {
     if (found.bracket || s.isMet(found.pass)) return found;
-    // The root can lie past the end of the range, or between a point that was stepped in to and the edge of what
-    // evaluates.
+    // The root that the end stands for can lie between a point that was stepped in to and the edge of what evaluates.
+    // The range can hold another root, so the search looks beside this end first.
+    const read = ctx.searchedEnds.get(u.id) as SearchedEnds;
+    const beside: Bracket = found.x === read.lo.x ? [u.lo, found.x] : [found.x, u.hi];
+    if (beside[0] < beside[1]) {
+      const near = searchWith(ctx, searcher(ctx, u, how, { edge: FINEST, range: beside }), how);
+      ctx.searchedEnds.set(u.id, read);
+      if (near.ok || outOfBudget(near.failure)) return near;
+    }
+    // Or it lies past the end of the range.
     return searchWith(ctx, searcher(ctx, u, how, { edge: FINEST }), how);
   }
   if (!s.stoppedShort() || outOfBudget(found.failure)) return found;
@@ -1558,6 +1567,8 @@ interface Searcher {
   /** How close a halving inward comes to the edge of what evaluates, and how close an end is to a root that it stands
    *  for, as a part of the tolerance. */
   edge: number;
+  /** The part of the range that is searched. */
+  range: Bracket;
   /** The circuit calculated with the unknown at `x`; undefined when the budget ran out. */
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
@@ -1610,10 +1621,12 @@ function searcher(
   {
     toEdge = false,
     edge = 1,
+    range = [u.lo, u.hi],
   }: {
     /** Take each halving inward to the edge, past any sign change. */
     readonly toEdge?: boolean;
     readonly edge?: number;
+    readonly range?: Bracket;
   } = {},
 ): Searcher {
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
@@ -1693,6 +1706,7 @@ function searcher(
     tol,
     isMet: (pass) => isMetAt(ctx, u, pass),
     edge,
+    range,
     probe,
     probes: () => probes,
     stoppedShort: () => stopped,
@@ -1778,10 +1792,10 @@ type Stretch = () => readonly [SearchEnd, SearchEnd];
  *  read the range the circuit allows, and finding no crossing in what is left proves nothing about
  *  it. */
 function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Stretch } | Found {
-  const { u } = s;
-  let lo = s.probe(u.lo);
+  const { u, range } = s;
+  let lo = s.probe(range[0]);
   if (!lo) return s.exhausted();
-  let hi = s.probe(u.hi);
+  let hi = s.probe(range[1]);
   if (!hi) return s.exhausted();
   let badLo: Probe | undefined;
   let badHi: Probe | undefined;
@@ -1799,7 +1813,7 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
     if (lo.g === undefined && hi.g === undefined) {
       const tried: Probe[] = [];
       for (const part of s.parts) {
-        mid = s.probe(u.lo * (1 - part) + u.hi * part);
+        mid = s.probe(range[0] * (1 - part) + range[1] * part);
         if (!mid) return s.exhausted();
         if (mid.g !== undefined) break;
         tried.push(mid);
