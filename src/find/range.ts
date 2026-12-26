@@ -3,8 +3,23 @@
 
 import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
-import { choiceKnobs, nameIn, type LinedSheet, type RunOptions, type SheetVar } from '../sheet';
-import { middle, placeFor, searchedIn, type SearchedRange, type Steps } from './places';
+import {
+  choiceKnobs,
+  nameIn,
+  type LinedSheet,
+  type NextLength,
+  type RunOptions,
+  type SheetVar,
+} from '../sheet';
+import { findableLengths } from './inputs';
+import {
+  middle,
+  nextLengthOf,
+  placeFor,
+  searchedIn,
+  type SearchedRange,
+  type Steps,
+} from './places';
 import { Readings } from './readings';
 import type { Limit, NoValue } from './result';
 import { ChoiceSearch, type End, type Reach, type Way } from './step';
@@ -53,6 +68,26 @@ export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange 
       const place = placeFor(probe, p);
       if (!place) return [];
       return [[p.name, 'why' in place ? undefined : searchedIn(place)] as const];
+    }),
+  );
+}
+
+/** What follows the present value of each choice of `doc` that is the length of a transistor, by name: the next
+ *  length that the tables store at the condition `key`, for sheetSensitivities. Every table of the transistors
+ *  that have this length stores it, and a length that follows from it can lie between two stored ones. It
+ *  evaluates nothing. */
+export function nextLengths(
+  doc: LinedSheet,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+): Map<string, NextLength> {
+  const probe = pointProbe(doc, primaryDevice, [key], deviceOf);
+  const lengths = findableLengths(probe.doc);
+  return new Map(
+    choiceKnobs(probe.doc).flatMap((p) => {
+      const next = lengths.has(p.name) ? nextLengthOf(probe, p) : undefined;
+      return next === undefined ? [] : [[p.name, next] as const];
     }),
   );
 }

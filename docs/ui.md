@@ -1012,11 +1012,13 @@ left out where it reads the same as the first. A number is red where the transis
 point than it needs. A point where the headroom of a transistor is not known is named too, as in
 `not calculated at 0.95 V`. The verdict line under the title takes its headroom from the same function.
 
-**A click on a transistor shows what moves its headroom.** Each choice stands there as its own field,
-with the change under `if it rises 1 %`. The five choices with the largest changes come first, and `more` shows
-the others. A choice that moves nothing is left out. The changes are calculated after the click. After an edit, the
-old ones stay in grey until the new ones are there. They are hatched where nothing can be calculated. A number typed there is
-the same edit as in the row, with the same undo. A link to a field that is not there goes to `Rows`.
+**A click on a transistor shows what moves its headroom.** Each choice stands there as its own field, with the
+change under `if it rises 1 %`. The lengths follow under `if L rises to the next length`, and each one names
+that length, as in `at 1.4 µm +2.31 mV`. In both groups the largest change comes first. Three choices of each
+group show, and `more` shows the others. A choice that moves nothing is left out. The changes are calculated
+after the click. After an edit, the old ones stay in grey until the new ones are there. They are hatched where
+nothing can be calculated. A number typed there is the same edit as in the row, with the same undo. A link to
+a field that is not there goes to `Rows`.
 
 The picture takes the width that it has, up to 9.25 rem for each branch of the signal path. In `Voltages` the
 right column of the tab is wider than in the other two views, so a folded cascode OTA fits at 1280 px. Where not
@@ -1796,7 +1798,8 @@ equation has the line below its name, and its value stands under it. A message h
 The Sensitivity tab answers two questions about each [choice](terms.md#choice). How far can it move
 before a requirement fails, and which one? How much does each requirement move with it? One table
 answers both (`ChoiceTable.svelte`), with one row for each choice. A row has the value, the
-[feasible range](terms.md#feasible-range) and one column for each requirement.
+[feasible range](terms.md#feasible-range) and one column for each requirement. The heading `Feasible range`
+says below it that the other choices stay fixed, because each range moves one choice alone.
 
 **The range stands between the names of its two limits.** The name on the left sets the lowest value,
 and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) takes its marks from `BarTrack.svelte`, as every other bar of a range does:
@@ -1834,33 +1837,47 @@ line, and Escape closes them.
 - `not calculated` means that the verdict is undetermined, so no design stands to move. One sentence
   above the table gives the reason.
 
-**The ranges start with a click on `Find ranges`,** because one range takes seconds. The button is
+**The ranges start with a click on `Find how far each can go`,** because one range takes seconds. The button is
 `Stop` while they run. They arrive one after the other, and the tab label then says `running`. A
 click on one hatched bar finds only that range. An edit of any value clears all the ranges, because
 each one depends on all the other choices.
 
-**The columns on the right give the change of each requirement in percent, for 1 % more of the
-choice.** They fill when the tab opens. The value of a choice is a field, so you can act on a row
-where you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones
+**The columns on the right give the change of each requirement in percent.** Their heading is
+`If this value rises 1 %`. They fill when the tab opens. The value of a choice is a field, so you can act on a
+row where you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones
 are there. When a cell has no number, a `why` marker opens the reason in place (`Why.svelte`).
 
-**One requirement orders the rows,** the largest change first. At first it is the one that the line
+**The lengths have rows of their own below the others, under `If L rises to the next length in the table`.**
+A length 1 % above a stored one was never simulated, so a change there would come from the curve between the
+stored lengths. The change at the next stored length is one that you can select. The column `next L` names
+that length, and every table that reads the choice stores it. These changes are much larger than those for
+1 %, so they have one digit after the point and the others have two. The two groups share the columns, and a
+sheet that has choices of one kind only has one group.
+
+Where no length follows, the `next L` column gives the reason in words, and the changes stay empty without a
+`why` marker:
+
+- `longest in the table` means that a table has no longer length.
+- `end of your range` means that the next length lies beyond the range that you typed.
+- `longest shared length` means that the tables of the transistors that share it have no longer length in common.
+
+**One requirement orders the rows of each group,** the largest change first. At first it is the one that the line
 under the title names. That column is read at the end of the operating range where the requirement is
 worst, and every other column at the design point. When you point at the head of a column, it says
 where, for example `gain · the design point`. A click on a head orders the rows by that column. When
-the design fails and all the ranges are known, the choices that have a range come first, because each
-of them can repair the design alone. The choices whose limits cross follow.
+the design fails and all the ranges are known, the choices that have a range come first in their group,
+because each of them can repair the design alone. The choices whose limits cross follow.
 
-In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one
-change, the second has the bar, and the third has the range between its two limits. A list in the head
-selects the requirement of that change. A wider table that does not fit scrolls sideways in its
-own box, so the page never scrolls sideways.
+In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one change,
+the second has the bar, and the third has the range between its two limits. The next length stands before its
+change, as in `at 1.4 µm +17.2`. A list in the head selects the requirement of that change. A wider table that
+does not fit scrolls sideways in its own box, so the page never scrolls sideways.
 
 Two lists below the table are closed until you open them:
 
-- `All 12 results` gives the change of every result of the sheet for 1 % more of each choice
-  (`DecisionsView.svelte`). It evaluates the whole design again for each choice. It names each result
-  by its label, or by its symbol if it has no label.
+- `All 12 results` gives the change of every result of the sheet for 1 % more of each choice, and at the next
+  length for each length (`DecisionsView.svelte`). Its columns have the same two groups. It evaluates the
+  whole design again for each choice. It names each result by its label, or by its symbol if it has no label.
 - `Device properties` moves each small-signal property of each device by 1 % and holds the design
   (`PropertiesView.svelte`). It reads only the formulas. One group of rows holds the results, and the
   other holds the requirements and checks. If two rows read alike, each one names its role in words.

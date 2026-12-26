@@ -24,6 +24,12 @@ describe('signedRatio', () => {
   it('leaves a value that is not a number as it is', () => {
     expect(signedRatio(NaN)).toBe('NaN');
   });
+
+  it('has one decimal for the change at the next length', () => {
+    expect(signedRatio(17.24, 1)).toBe('+17.2');
+    expect(signedRatio(-0.051, 1)).toBe('\u22120.1');
+    expect(signedRatio(-0.049, 1)).toBe('0.0');
+  });
 });
 
 describe('resultText', () => {

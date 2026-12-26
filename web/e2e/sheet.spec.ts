@@ -1088,7 +1088,7 @@ test('design sheet: the results by choice and by device property open in lists, 
   await expect(decisions).toBeHidden();
   await sp.locator('[data-all-results] > summary').click();
   await expect(decisions.locator('thead th', { hasText: 'gm/ID' })).toBeVisible();
-  const filled = decisions.locator('td:not(.none)').first();
+  const filled = decisions.locator('tbody td:not(.none)').first();
   await expect(filled).toHaveText(/^(?:[+\u2212]\d+\.\d\d|0\.00)$/);
   await expect(filled).toHaveAttribute(
     'title',

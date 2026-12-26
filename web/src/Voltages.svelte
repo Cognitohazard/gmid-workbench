@@ -13,6 +13,7 @@
   import {
     WITHHELD_NAME,
     addressOf,
+    lengthText,
     millivoltText,
     sheetFile,
     type Drawing,
@@ -28,7 +29,7 @@
   import { CONTROL_HELP } from './help';
   import { escapeHtml, htmlPlain, qLabel } from './labels';
   import Help from './Help.svelte';
-  import { movesOf, moveText } from './voltagemoves';
+  import { firstOf, movesOf, moveText } from './voltagemoves';
   import {
     HATCH,
     placesOf,
@@ -149,10 +150,9 @@
     pickedBox !== undefined && saturationOf(pickedBox)?.region?.is === 'triode',
   );
   const moves = $derived(pickedBox && effects.rows && movesOf(effects.rows, nameOf(pickedBox)));
-  /** How many choices show at first. */
-  const FIRST = 5;
+  /** The transistor whose list is open in full. */
   let moreOf = $state<string>();
-  const shownMoves = $derived(moves?.slice(0, moreOf === picked ? undefined : FIRST) ?? []);
+  const shownMoves = $derived((moreOf === picked ? moves : moves && firstOf(moves)) ?? []);
 
   const has = (is: (b: VoltageBox) => boolean): boolean => !!picture?.boxes.some(is);
   const least = $derived(values.leastHeadroom);
@@ -308,16 +308,24 @@
       {isTriode ? 'What moves the triode margin of' : 'What moves the headroom of'}
       {nameOf(pickedBox)}
     </h4>
-    <div class="move head"><span>choice</span><span></span><span>if it rises 1&nbsp;%</span></div>
-    {#each shownMoves as { param, volts } (param)}
+    {#each shownMoves as { param, volts, next }, i (param)}
       {@const view = rows.fieldFor(param)}
+      {#if i === 0 || (next !== undefined && shownMoves[i - 1].next === undefined)}
+        <div class="move head">
+          <span>{i === 0 ? 'choice' : ''}</span><span class="rise"
+            >{next === undefined ? 'if it rises 1\u00a0%' : 'if L rises to the next length'}</span
+          >
+        </div>
+      {/if}
       <div class="move" data-move={addressOf(param)}>
         <span>{@html view?.labelHtml ?? qLabel(param)}</span>
         <span
           >{#if view}{@render field(view, { hasUnit: view.path.at(-1) !== GM_ID })}{/if}</span
         >
         <span class="effect"
-          >{#if effects.notReady}<span class="hatch"></span>{:else}{moveText(volts)}{/if}</span
+          >{#if effects.notReady}<span class="hatch"></span>{:else}{#if next !== undefined}<span
+                class="to">at {lengthText(next)}</span
+              >&nbsp;{/if}{moveText(volts)}{/if}</span
         >
         {#if view}{@render under(view)}{/if}
       </div>
@@ -586,7 +594,7 @@
   }
   .move {
     display: grid;
-    grid-template-columns: minmax(6rem, 1fr) minmax(8rem, auto) 6rem;
+    grid-template-columns: minmax(6rem, 1fr) minmax(7rem, auto) 8rem;
     column-gap: var(--s-2);
     align-items: center;
     min-height: 1.75rem;
@@ -600,12 +608,21 @@
     font: var(--t-note);
     color: var(--muted);
   }
-  .move > :nth-child(3) {
+  .move > :nth-child(3),
+  .rise {
     text-align: right;
+  }
+  .rise {
+    grid-column: 2 / -1;
+  }
+  .to {
+    font: var(--t-note);
+    color: var(--muted);
   }
   .effect {
     font: var(--t-value);
     font-size: calc(0.8125rem * var(--text-scale));
+    white-space: nowrap;
   }
   .outdated .effect {
     color: var(--faint);

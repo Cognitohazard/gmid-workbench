@@ -1,7 +1,8 @@
 <script lang="ts">
   // How each result of a sheet moves with each choice of the designer: one row per named result,
   // one column per choice, and in each cell the relative change of
-  // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
+  // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). The lengths stand after the other
+  // choices, with the change at the next length of the table (changePct). Every cell is a difference of
   // full evaluations of the design, sized and solved again. A cell with no number opens its reason
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
   // and columns are named as the sheet panel names them; a click shows the scripting names.
@@ -12,16 +13,20 @@
     type LinedSheet,
     type SheetSensitivity,
   } from '@gmid/mostab-core';
-  import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
+  import { changeIn, IF_RISES, inGroups, nextText, type Group } from './changes';
+  import { qLabel, rowLabels } from './labels';
   import Why from './Why.svelte';
 
   let {
     rows,
     doc,
+    isLength,
     outdated = false,
   }: {
     rows: readonly SheetSensitivity[];
     doc?: LinedSheet;
+    /** Whether a transistor has the choice of that name as its length. */
+    isLength: (name: string) => boolean;
     /** The rows are of the sheet before its last change, so they show in grey. */
     outdated?: boolean;
   } = $props();
@@ -46,20 +51,28 @@
   /** Each row's readable name, no two alike: a block's value reads as the quantity of that block. */
   const rowNames = $derived(rowLabels(results));
 
-  /** A pure number with its sign. */
-  const signed = signedRatio;
+  /** The columns, by what each choice rises by. */
+  const groups = $derived(inGroups(rows, (k) => isLength(k.param)));
+  const hasLengths = $derived(groups.some((g) => g.kind === 'length'));
 
   function resultCell(
     k: SheetSensitivity,
+    kind: Group<SheetSensitivity>['kind'],
     name: string,
   ): { text: string; why: string; zero?: boolean } {
     const r = k.results.find((x) => x.name === name);
-    if (r?.relPerPct !== undefined)
+    const change = changeIn(r, kind);
+    if (change) {
+      const by =
+        typeof k.next === 'number'
+          ? `where ${knobName(k.param)} rises to ${nextText(k.next)}`
+          : `for 1\u00a0% of ${knobName(k.param)}`;
       return {
-        text: signed(r.relPerPct),
-        why: `${resultName(name)} moves ${signed(r.relPerPct)}\u00a0% for 1\u00a0% of ${knobName(k.param)}.`,
-        zero: isRatioZero(r.relPerPct),
+        text: change.text,
+        why: `${resultName(name)} moves ${change.text}\u00a0% ${by}.`,
+        zero: change.size === 0,
       };
+    }
     return {
       text: '',
       why: r?.why ?? k.error ?? `${resultName(name)} has no value against ${knobName(k.param)}.`,
@@ -81,10 +94,21 @@
     </div>
     <div class="stable">
       <table>
+        <colgroup></colgroup>
+        {#each groups as { kind, of } (kind)}<colgroup class="group" span={of.length}
+          ></colgroup>{/each}
         <thead>
+          <tr class="groups">
+            <th></th>
+            {#each groups as { kind, of } (kind)}
+              <th colspan={of.length} scope="colgroup"
+                ><b>{IF_RISES[kind]}</b><br />each result changes by, in&nbsp;%</th
+              >
+            {/each}
+          </tr>
           <tr>
             <th></th>
-            {#each rows as k}
+            {#each groups.flatMap((g) => g.of) as k}
               {@const label = knobLabel(k.param)}
               <th data-knob={addressOf(k.param)}
                 >{#if showNames}<code>{knobName(k.param)}</code>{:else if label}<span class="words"
@@ -96,6 +120,12 @@
               >
             {/each}
           </tr>
+          {#if hasLengths}<tr class="next"
+              ><th class="label">next L</th>
+              {#each groups as { kind, of } (kind)}
+                {#each of as k}<td>{k.next === undefined ? '' : nextText(k.next)}</td>{/each}
+              {/each}
+            </tr>{/if}
         </thead>
         <tbody>
           {#each results as name}
@@ -105,18 +135,22 @@
                     >{@html rowNames.get(name)?.html ?? qLabel(name)}</span
                   >{/if}</th
               >
-              {#each rows as k}
-                {@const c = resultCell(k, name)}
-                {#if c.text}
-                  <td class:zero={c.zero} title={c.why}>{c.text}</td>
-                {:else}
-                  <td class="none" data-empty-cell
-                    ><Why
-                      text={c.why}
-                      about="is {resultName(name)} empty for {knobName(k.param)}"
-                    /></td
-                  >
-                {/if}
+              {#each groups as { kind, of } (kind)}
+                {#each of as k}
+                  {@const c = resultCell(k, kind, name)}
+                  {#if c.text}
+                    <td class:zero={c.zero} title={c.why}>{c.text}</td>
+                  {:else if typeof k.next === 'string'}
+                    <td class="none"></td>
+                  {:else}
+                    <td class="none" data-empty-cell
+                      ><Why
+                        text={c.why}
+                        about="is {resultName(name)} empty for {knobName(k.param)}"
+                      /></td
+                    >
+                  {/if}
+                {/each}
               {/each}
             </tr>
           {/each}
@@ -164,6 +198,27 @@
   }
   thead th {
     font-weight: 600;
+  }
+  .group + .group {
+    border-left: 1px solid var(--ink);
+  }
+  .groups th {
+    font: var(--t-note);
+    color: var(--muted);
+    text-align: left;
+    vertical-align: bottom;
+  }
+  .groups b {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .label {
+    font-family: var(--sans);
+    text-align: left;
+  }
+  .next > * {
+    font-weight: 400;
+    color: var(--muted);
   }
   td.none {
     background: var(--sunk);
