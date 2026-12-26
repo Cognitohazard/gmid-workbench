@@ -1,206 +1,34 @@
-// Questions about what depends on what in a sheet: which typed voltages its sizing rests on, what an
-// expression rests on, and what moves in a corner check. Each is answered from the one graph of the sheet and the one rule for what a name
-// stands for (structure.ts). Structural: no table is read. Pure; zero DOM.
+// Questions about what depends on what in a sheet: what a name stands for, which names an expression
+// rests on that stand for nothing, and which values read each other in a loop. Each is answered from
+// the one graph of the sheet and the one rule for what a name stands for (meaning.ts). Structural: no
+// table is read. Pure; zero DOM.
 
-import { cornerCheckShape } from './coverage';
-import { asLines, solvedRelation, type LinedSheet, type Member } from './lines';
-import {
-  COORDINATES,
-  partsOf,
-  reach,
-  readersIn,
-  relationsOf,
-  treeOf,
-  type Level,
-  type SheetTree,
-  type NameMeaning,
-} from './structure';
-import {
-  PARAM_CLASSES,
-  PATH_SEP,
-  blockPath,
-  engineSolved,
-  holds,
-  type ParamClass,
-  type SheetDoc,
-  type SheetVar,
-  isConstantName,
-} from './types';
-
-const isDevice = (id: string): boolean => partsOf(id).kind === 'device';
+import type { LinedSheet, Member } from './lines';
+import { COORDINATES, partsOf, type Level, type NameMeaning } from './meaning';
+import { reach, relationsOf } from './graph';
+import { treeOf, type SheetTree } from './structure';
+import { PATH_SEP, engineSolved, isConstantName } from './types';
 
 /** A block path (`a.b`, `''` at the top) as the prefix that the names of its level carry. */
 export const levelPrefix = (level: string): string => (level === '' ? '' : `${level}${PATH_SEP}`);
 
-/** The class a param is reported under: `solved` when a relation of its own gives it, `hold` when it
- *  carries a `hold` (stated at the nominal run, re-solved in a corner check), else its authored class,
- *  else `unclassified`. */
-export type RootClass = ParamClass | 'solved' | 'hold' | 'unclassified';
-
-export const classOf = (p: SheetVar): RootClass =>
-  solvedRelation(p)
-    ? 'solved'
-    : holds(p)
-      ? 'hold'
-      : PARAM_CLASSES.has(p.class ?? '')
-        ? (p.class as ParamClass)
-        : 'unclassified';
-
-/** Whether a name stands for a constant or for a value that the designer types, which no search and no
- *  hold changes. */
+/** Whether a name stands for a constant or for a value that the designer types, which no search changes. */
 export function isTyped({ kind, name, at }: NameMeaning): boolean {
   const p = kind === 'param' && at.params.find((q) => q.name === name);
-  return p ? !engineSolved(p) && !holds(p) : kind === 'value' && isConstantName(name);
+  return p ? !engineSolved(p) : kind === 'value' && isConstantName(name);
 }
 
-/** The params of a tree that no parent sets, in the order of the file, each with its unknown. */
-const ownParams = ({ levels, graph }: SheetTree): { id: string; p: SheetVar }[] =>
-  [...levels.values()]
-    .flatMap((lv) => lv.params.map((p) => ({ id: `p:${lv.path}${p.name}`, p })))
-    .filter(({ id }) => relationsOf(graph).get(id)?.kind !== 'override');
-
-/**
- * What an unknown of the tree follows from, directly. A solved param follows from what its relation
- * reads. A typed value of the top sheet also follows from what an end of the operating range puts in
- * its place. A quantity of a transistor that nothing on the sheet reads follows from its whole
- * sizing.
- */
-function followsFrom(
-  tree: SheetTree,
-  { operatingRange, operatingAxes }: Pick<SheetDoc, 'operatingRange' | 'operatingAxes'>,
-): (id: string) => readonly string[] {
-  const ends = new Map<string, string[]>();
-  const add = (param: string, by: unknown): void => {
-    const id = `p:${param}`;
-    ends.set(id, [...(ends.get(id) ?? []), ...tree.reads(by, '').ids]);
-  };
-  for (const e of operatingRange ?? []) for (const [k, v] of Object.entries(e.set ?? {})) add(k, v);
-  for (const a of Array.isArray(operatingAxes) ? operatingAxes : [])
-    for (const by of [a?.lo, a?.hi]) add(a?.param, by);
+/** The names that stand for nothing on the sheet and that the expression `expr` of its top rests on, directly
+ *  or through others. A quantity of a transistor that nothing on the sheet reads follows from its whole
+ *  sizing. */
+export function unresolvedIn(doc: LinedSheet, expr: string): string[] {
+  const tree = treeOf(doc);
   const by = relationsOf(tree.graph);
-  return (id) => [
-    ...(by.get(id)?.reads ??
-      (isDevice(id) ? COORDINATES.map((q) => `d:${partsOf(id).path}${q}`) : [])),
-    ...(ends.get(id) ?? []),
-  ];
-}
-
-/** The typed voltages that the sizing of a sheet rests on, by block path below the top sheet
- *  (`stage1.V_out`) and in the order of the file. */
-export interface TypedVoltages {
-  /** The params classed `assumed`: a typed guess at a value that the circuit determines. */
-  assumed: string[];
-  /** The voltages that carry no class, which validation refuses (`sheet-dc-inputs`), each with the
-   *  transistors whose givens read it. */
-  unclassified: { param: string; devices: string[] }[];
-}
-
-/**
- * The typed voltages that some transistor of the tree is sized from. A param that a parent sets
- * leads to what the parent's expression reads, and a solved param to what its relation reads. One
- * that a hold keeps is a node under a gate and no typed voltage. The ends of the operating range
- * count like the values they replace.
- */
-export function typedVoltages(doc: SheetDoc | LinedSheet): TypedVoltages {
-  const tree = treeOf(asLines(doc));
-  const isAssumed = (p: SheetVar): boolean => classOf(p) === 'assumed';
-  // An invalid class is reported on the param itself.
-  const lacksClass = (p: SheetVar): boolean =>
-    classOf(p) === 'unclassified' && p.class === undefined && p.unit?.trim() === 'V';
-  // Most sheets have none, and what each transistor follows from takes a while to read.
-  if (
-    ![...tree.levels.values()].some(({ params }) =>
-      params.some((p) => isAssumed(p) || lacksClass(p)),
-    )
-  )
-    return { assumed: [], unclassified: [] };
-  const from = followsFrom(tree, doc);
-  const devices = new Map<string, string[]>();
-  for (const lv of tree.levels.values()) {
-    if (!lv.line) continue;
-    const given = tree.graph.relations.filter((x) => x.kind === 'given' && x.level === lv.path);
-    const reads = given.flatMap((x) => x.reads.filter((id) => id !== x.determines));
-    for (const id of reach(reads, (v) => (isDevice(v) ? undefined : from(v))))
-      devices.set(id, [...(devices.get(id) ?? []), blockPath(lv.path)]);
-  }
-  const typed = ownParams(tree).filter(({ id }) => devices.has(id));
-  return {
-    assumed: typed.flatMap(({ id, p }) => (isAssumed(p) ? [id.slice(2)] : [])),
-    unclassified: typed.flatMap(({ id, p }) =>
-      lacksClass(p) ? [{ param: id.slice(2), devices: devices.get(id) as string[] }] : [],
-    ),
-  };
-}
-
-/** What one expression rests on, for deciding where it may be written. Every name is qualified by
- *  block path; transistors are named as warnings name them. */
-export interface ExprProvenance {
-  /** The params that no parent sets, by class. */
-  roots: Record<RootClass, string[]>;
-  /** Names that resolve to nothing on the sheet. */
-  unresolved: string[];
-  /** What lies on the way to them: a transistor whose quantity is read, an equation, the relation of
-   *  a solved param, an analysis. */
-  crossings: { device: string[]; equation: string[]; solved: string[]; analysis: string[] };
-  /** The names of each loop reached, in the order in which each one reads the next. */
-  cycles: { via: string[] }[];
-}
-
-/** What the expression `expr` of the level at block path `level` rests on, directly or through
- *  others. */
-export function exprProvenance(
-  doc: SheetDoc | LinedSheet,
-  level: string,
-  expr: string,
-): ExprProvenance {
-  const tree = treeOf(asLines(doc));
-  const by = relationsOf(tree.graph);
-  const { ids, unplaced } = tree.reads(expr, levelPrefix(level));
-  const reached = reach(ids, followsFrom(tree, doc));
-  const nothing = new Set([
-    ...unplaced,
-    ...[...reached].flatMap((id) => by.get(id)?.unplaced ?? []),
-  ]);
-  const roots: ExprProvenance['roots'] = {
-    independent: [],
-    assumed: [],
-    solved: [],
-    hold: [],
-    unclassified: [],
-  };
-  for (const { id, p } of ownParams(tree)) if (reached.has(id)) roots[classOf(p)].push(id.slice(2));
-  const isAnalysis = analysesOf(tree);
-  const readsItself = (id: string): boolean => {
-    const x = by.get(id);
-    return !!x?.determines && Object.values(x.binds ?? {}).includes(id);
-  };
-  return {
-    roots,
-    unresolved: [...nothing].filter((n) => !isAnalysis(n)),
-    crossings: {
-      device: [...new Set([...reached].filter(isDevice).map((id) => blockPath(partsOf(id).path)))],
-      equation: [...reached].flatMap((id) =>
-        partsOf(id).kind === 'equation' ? [id.slice(2)] : [],
-      ),
-      solved: roots.solved,
-      analysis: [...nothing].filter(isAnalysis),
-    },
-    cycles: [...tree.graph.cycles, ...[...reached].filter(readsItself).map((id) => [id])]
-      .filter((c) => reached.has(c[0]))
-      .map((c) => ({ via: loopOf(tree, c) })),
-  };
-}
-
-/** Whether a name is that of an analysis of the tree, which is no quantity of it. */
-export function analysesOf({ levels }: SheetTree): (name: string) => boolean {
-  const names = new Set(
-    [...levels.values()].flatMap(({ path, at }) =>
-      'analyses' in at && Array.isArray(at.analyses)
-        ? at.analyses.map((a) => `${path}${a?.name}`)
-        : [],
-    ),
-  );
-  return (name) => names.has(name);
+  const { ids, unplaced } = tree.reads(expr, '');
+  const sizing = (id: string): string[] =>
+    partsOf(id).kind === 'device' ? COORDINATES.map((q) => `d:${partsOf(id).path}${q}`) : [];
+  const reached = reach(ids, (id) => by.get(id)?.reads ?? sizing(id));
+  return [...new Set([...unplaced, ...[...reached].flatMap((id) => by.get(id)?.unplaced ?? [])])];
 }
 
 /** The unknowns of a loop, in the order in which each one reads the next, from its first one and back
@@ -221,21 +49,6 @@ export function loopOf({ graph }: SheetTree, cycle: readonly string[]): string[]
   while (via[0] !== start);
   return via.map((id) => id.slice(2));
 }
-
-/** The tree of a sheet as a corner check evaluates it, with each transistor at its size. */
-export const heldTreeOf = (sheet: LinedSheet): SheetTree => treeOf(cornerCheckShape(sheet));
-
-/** What moves when the typed values `moved` of the top sheet do: each unknown that follows from one of
- *  them. A quantity in `still` does not carry a move on. */
-export const movedWith = (
-  { graph }: SheetTree,
-  moved: readonly string[],
-  still: ReadonlySet<string> = new Set(),
-): ReadonlySet<string> =>
-  reach(
-    moved.map((name) => `p:${name}`),
-    (id) => (still.has(id) ? undefined : readersIn(graph).get(id)),
-  );
 
 /** The members from the top sheet down to a level. */
 export const chainOf = (lv: Level): Member[] =>

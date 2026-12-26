@@ -12,17 +12,14 @@ import {
 } from '@gmid/circuit-drawing';
 import { boxOf, otherPart } from '../netlist/otherpart';
 import {
-  blockWires,
-  formatOf,
   isLine,
   membersOf,
-  placementsOf,
   type LinedSheet,
   type PartEntry,
   type TransistorLine,
   type UnsupportedPart,
 } from './lines';
-import type { Level } from './structure';
+import type { Level } from './meaning';
 import {
   GROUND,
   IDENTIFIER,
@@ -31,7 +28,6 @@ import {
   TERMINALS,
   blockPath,
   childPath,
-  isObject,
   type DeviceNodes,
   type SheetElement,
 } from './types';
@@ -53,87 +49,57 @@ export const prefixAt = ({ path }: Pick<Level, 'path'>): string =>
 const instOf = (lv: Level): string => lv.path.slice(0, -PATH_SEP.length);
 
 /** The nodes of a sheet whose voltage comes from outside, also those where the tool finds it. */
-const outsideIn = ({ levels, toFind = [] }: LinedSheet): string[] => [
-  ...Object.keys(isObject(levels) ? levels : {}),
+const outsideIn = ({ levels = {}, toFind = [] }: LinedSheet): string[] => [
+  ...Object.keys(levels),
   ...toFind,
 ];
-
-/** Whether a sheet carries wiring keys of its own: its own device's wires, an imposed level, an
- *  element, or a transistor or block it wires (`nodes`) or connects through ports — read without
- *  regard to its format. */
-export function carriesWiring(doc: LinedSheet): boolean {
-  return (
-    placementsOf(doc.nodes) !== undefined ||
-    outsideIn(doc).length > 0 ||
-    (Array.isArray(doc.elements) && doc.elements.length > 0) ||
-    !!doc.unsupported?.length ||
-    membersOf(doc).some((b) => b.nodes !== undefined || (!isLine(b) && b.ports !== undefined))
-  );
-}
 
 /** Whether a sheet places a part of a circuit: a transistor, a component, a block or a part that is not
  *  supported. */
 export const hasParts = (doc: LinedSheet): boolean =>
   !!(membersOf(doc).length || doc.elements?.length || doc.unsupported?.length);
 
-/** Whether a sheet states wiring of its own (see carriesWiring) in the format that has it. */
-export const statesWiring = (doc: LinedSheet): boolean => formatOf(doc) === 2 && carriesWiring(doc);
+/** Whether a sheet states wiring: a node that it imposes, a component, a part that is not supported, a
+ *  transistor on nodes, or a block that it connects through ports. */
+export const statesWiring = (doc: LinedSheet): boolean =>
+  outsideIn(doc).length > 0 ||
+  !!doc.elements?.length ||
+  !!doc.unsupported?.length ||
+  membersOf(doc).some((m) => (isLine(m) ? m.nodes : m.ports) !== undefined);
 
 /**
  * Whether a child's wiring joins its parent's: wherever the child states wiring. The child's declared
  * ports are the parent's nodes that its block's port map names, and every other node of the child is
  * its own, spelt `block__node`. A parent that composes such a child states wiring itself and connects
- * it through ports, or validation refuses it (composedWiringProblems). A document in any format but
- * version 2 states no wiring and is never joined.
+ * it through ports, or validation refuses it (composedWiringProblems).
  */
 export const flattened = (child: LinedSheet | TransistorLine | undefined): boolean =>
   !!child && !isLine(child) && statesWiring(child);
 
-/** One sized transistor of a sheet tree, and the nodes it sits on as they are written. */
+/** One transistor of a sheet tree, and the nodes it sits on as they are written. */
 interface PlacedDevice {
-  /** `givens` for the top sheet's own transistor, else its block path. */
+  /** Its block path. */
   readonly name: string;
   readonly line: TransistorLine;
-  /** The level that sizes it: where the names of its statements resolve, and where its report is. */
+  /** The level of the transistor: where its report is. */
   readonly at: Level;
-  /** The placements: the sizing sheet's own `nodes`, else the composing block's. */
-  readonly placements?: readonly DeviceNodes[];
-  /** Whether a `nodes` entry is written for it, well formed or not: one that is not well formed is
-   *  that entry's own finding, not a transistor that names no nodes. */
-  readonly written: boolean;
-  /** The block path of the sheet that the placements are written in: the sizing sheet's own for its
-   *  own `nodes`, the composing sheet's for a block's. For one that names none, the sheet whose
-   *  circuit asks after it: its own where it is the top or joins its parent's, else its parent. */
+  /** Absent for one that names no nodes. */
+  readonly nodes?: DeviceNodes;
+  /** The block path of the sheet that the transistor stands in. */
   readonly placedIn: string;
 }
 
-/** Every sized transistor of a tree, in the order of the file. A document that declares
- *  `nodes: "none"` is not a circuit: nothing below it is listed, nor its own transistor unless the
- *  block that composes it places it. */
+/** Every transistor of a tree, in the order of the file. A sheet that declares `nodes: "none"` is not a
+ *  circuit, so nothing below it is listed. */
 export function placedDevices(levels: Iterable<Level>): PlacedDevice[] {
-  const wiringOf = ({ at }: Level): unknown =>
-    isLine(at) || formatOf(at) !== 2 ? undefined : at.nodes;
-  const within = (lv: Level | undefined): boolean =>
-    !!lv && (wiringOf(lv) === 'none' || within(lv.parent));
+  const isApart = (lv: Level | undefined): boolean =>
+    !!lv && ((!isLine(lv.at) && lv.at.nodes === 'none') || isApart(lv.parent));
   return [...levels].flatMap((lv): PlacedDevice[] => {
-    const { at, line, member, parent } = lv;
-    if (!line || within(parent)) return [];
-    const nodes = wiringOf(lv);
-    const blockRaw = parent && member && blockWires(parent.at as LinedSheet, member);
-    const byBlock = blockRaw !== undefined ? placementsOf(blockRaw) : undefined;
-    if (nodes === 'none' && !byBlock) return [];
-    const placements = placementsOf(nodes) ?? byBlock;
-    const inOwn = placementsOf(nodes) !== undefined || (!byBlock && (!parent || flattened(at)));
-    return [
-      {
-        name: blockPath(lv.path),
-        line,
-        at: lv,
-        written: nodes !== undefined || blockRaw !== undefined,
-        ...(placements ? { placements } : {}),
-        placedIn: instOf(inOwn || !parent ? lv : parent),
-      },
-    ];
+    const { line, parent } = lv;
+    if (!line || !parent || isApart(parent)) return [];
+    const { nodes } = line;
+    const placedIn = instOf(parent);
+    return [{ name: blockPath(lv.path), line, at: lv, ...(nodes && { nodes }), placedIn }];
   });
 }
 
@@ -180,27 +146,20 @@ export interface FlatSheet {
 }
 
 /** The ports of a sheet, as the flat circuit names them. */
-export const portsOf = ({ doc, rename }: FlatSheet): string[] =>
-  (Array.isArray(doc.ports) ? (doc.ports as unknown[]) : []).flatMap((w) =>
-    typeof w === 'string' ? [rename(w)] : [],
-  );
+export const portsOf = ({ doc, rename }: FlatSheet): string[] => (doc.ports ?? []).map(rename);
 
 /** One transistor of the flat circuit. */
 export interface FlatDevice {
-  /** `givens` for the top sheet's own transistor; else the block path, dots between blocks. */
+  /** The block path, dots between blocks. */
   readonly name: string;
   readonly line: TransistorLine;
   /** The level that sizes it: where the names of its statements resolve. */
   readonly at: Level;
-  /** Its placements, on the nodes of the flat circuit. */
-  readonly wires: readonly DeviceNodes[];
+  /** Its nodes, as the flat circuit names them. */
+  readonly on: DeviceNodes;
   /** The path of the sheet that declares its nodes. */
   readonly inst: string;
 }
-
-/** What a message names one placement of a transistor by: `in`, or `pair[1]` where it has several. */
-export const placedName = ({ name, wires }: FlatDevice, placement: number): string =>
-  wires.length > 1 ? `${name}[${placement}]` : name;
 
 /** A node whose voltage comes from outside. */
 export interface FlatNode {
@@ -212,7 +171,7 @@ export interface FlatNode {
 
 /** A voltage that a sheet imposes on a node (`levels`). */
 export interface FlatLevel extends FlatNode {
-  readonly expr: unknown;
+  readonly expr: string;
 }
 
 /** A component between two nodes of the flat circuit. */
@@ -276,8 +235,8 @@ export const blocksWithoutSheet = (levels: Iterable<Level>): { path: string; nod
         : [
             {
               path: `${lv.path}${name}${PATH_SEP}`,
-              nodes: Object.values(ports ?? {}).flatMap((w: unknown) =>
-                typeof w === 'string' && w !== GROUND ? [wireAt(lv, w)] : [],
+              nodes: Object.values(ports ?? {}).flatMap((w) =>
+                w !== null && w !== GROUND ? [wireAt(lv, w)] : [],
               ),
             },
           ],
@@ -290,14 +249,12 @@ const NODES = new WeakMap<LinedSheet, ReadonlySet<string>>();
 export function nodesIn(doc: LinedSheet): ReadonlySet<string> {
   let nodes = NODES.get(doc);
   if (!nodes) {
-    const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : x === undefined ? [] : [x]);
-    const placed = [doc.nodes, ...[...doc.transistors, ...doc.blocks].map((m) => m.nodes)];
-    const joins = [...placed.flatMap(list), ...doc.blocks.map((b) => b.ports)];
     const named = [
-      ...list(doc.ports),
+      ...(doc.ports ?? []),
       ...outsideIn(doc),
-      ...joins.flatMap((at) => (isObject(at) ? Object.values(at) : [])),
-      ...list(doc.elements).flatMap((e) => (isObject(e) ? list(e.between) : [])),
+      ...doc.transistors.flatMap((m) => Object.values(m.nodes ?? {})),
+      ...doc.blocks.flatMap((b) => Object.values(b.ports ?? {})),
+      ...(doc.elements ?? []).flatMap((e) => e.between),
       ...(doc.unsupported ?? []).flatMap(({ nodes }) => Object.values(nodes)),
     ];
     NODES.set(doc, (nodes = new Set(named.filter(wireOk))));
@@ -328,9 +285,8 @@ export function entryLeftOut(lv: Level, part: UnsupportedPart): PartEntry | unde
  *  joins it to in the sheet above, and every other node has the name of the block before its own. */
 export function wireAt({ at, member, parent, path }: Level, w: string): string {
   if (w === GROUND || !parent) return w;
-  const ports: unknown = isLine(at) ? undefined : at.ports;
-  const map: unknown = member && !isLine(member) ? member.ports : undefined;
-  const to = Array.isArray(ports) && ports.includes(w) && isObject(map) ? map[w] : undefined;
+  const map = member && !isLine(member) && !isLine(at) && at.ports?.includes(w) && member.ports;
+  const to = map ? map[w] : undefined;
   return typeof to === 'string' ? wireAt(parent, to) : `${prefixAt({ path })}${w}`;
 }
 
@@ -354,9 +310,7 @@ function read(all: readonly Level[]): FlatCircuit {
     for (const kid of at.kids.values()) {
       const { at: child, member } = kid;
       if (isLine(child) || !flattened(child) || !member || isLine(member)) continue;
-      const ports = new Set<string>(Array.isArray(child.ports) ? child.ports : []);
-      const map: Record<string, unknown> = isObject(member.ports) ? member.ports : {};
-      const open = [...ports].filter((w) => typeof map[w] !== 'string');
+      const open = [...new Set(child.ports)].filter((w) => typeof member.ports?.[w] !== 'string');
       enroll(
         kid,
         open.map((w) => wireAt(kid, w)),
@@ -369,29 +323,22 @@ function read(all: readonly Level[]): FlatCircuit {
   const devices: FlatDevice[] = [];
   const unwired: string[] = [];
   const halfWired: string[] = [];
-  for (const { name, line, at, placements, placedIn } of placedDevices(all)) {
+  for (const { name, line, at, nodes, placedIn } of placedDevices(all)) {
     // Placed in a sheet this circuit does not read: one that states no wiring under a parent that
     // does, which composedWiringProblems or wiringRefusal refuses.
     const sheet = byInst.get(placedIn);
     if (!sheet) continue;
-    if (!placements) {
+    if (!nodes) {
       unwired.push(name);
       continue;
     }
     // One that does not name its four nodes is its own finding.
-    if (!placements.every((n) => TERMINALS.every((t) => typeof n[t] === 'string'))) {
+    if (!TERMINALS.every((t) => typeof nodes[t] === 'string')) {
       halfWired.push(name);
       continue;
     }
-    const { rename } = sheet;
-    const wires = placements.map((n) => ({
-      ...n,
-      d: rename(n.d),
-      g: rename(n.g),
-      s: rename(n.s),
-      b: rename(n.b),
-    }));
-    devices.push({ name, line, at, wires, inst: placedIn });
+    const [d, g, s, b] = TERMINALS.map((t) => sheet.rename(nodes[t]));
+    devices.push({ name, line, at, on: { d, g, s, b }, inst: placedIn });
   }
 
   const levels: FlatLevel[] = [];
@@ -400,18 +347,15 @@ function read(all: readonly Level[]): FlatCircuit {
   const unsupported: FlatUnknown[] = [];
   for (const sheet of sheets) {
     const { at, doc, rename } = sheet;
-    const held: unknown = doc.levels;
-    for (const [w, expr] of Object.entries(isObject(held) ? held : {}))
+    for (const [w, expr] of Object.entries(doc.levels ?? {}))
       if (w !== GROUND && wireOk(w)) levels.push({ sheet, written: w, wire: rename(w), expr });
     for (const w of doc.toFind ?? [])
       if (wireOk(w) && rename(w) === `${prefixAt(at)}${w}`)
         toFind.push({ sheet, written: w, wire: rename(w) });
     const idle = resistorsWithoutDcCurrent(doc);
-    for (const e of Array.isArray(doc.elements) ? doc.elements : []) {
-      if (!isObject(e) || !Array.isArray(e.between) || e.between.length !== 2) continue;
-      const [a, b] = e.between as unknown[];
+    for (const element of doc.elements ?? []) {
+      const [a, b] = element.between;
       if (!wireOk(a) || !wireOk(b)) continue;
-      const element = e as unknown as SheetElement;
       elements.push({
         sheet,
         element,
@@ -440,11 +384,9 @@ function read(all: readonly Level[]): FlatCircuit {
   return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
 }
 
-/** The transistors of a circuit whose type is known, each placement of one apart. */
+/** The transistors of a circuit whose type is known. */
 export const transistorsOf = ({ devices }: FlatCircuit): PlacedTransistor[] =>
-  devices.flatMap(({ line: { polarity }, wires }) =>
-    polarity ? wires.map((nodes) => ({ polarity, nodes })) : [],
-  );
+  devices.flatMap(({ line: { polarity }, on }) => (polarity ? [{ polarity, nodes: on }] : []));
 
 /** Whether a level is a second placement of another member of its sheet. A line in the second copy of a
  *  block names the sheet of the first copy, and stands there as in that one. */
@@ -475,19 +417,15 @@ export function firstPlacementsFirst(flat: FlatCircuit): FlatCircuit {
  */
 export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const out = new Set<string>();
-  const elements = (Array.isArray(doc.elements) ? doc.elements : []).filter(
-    (e): e is SheetElement => isObject(e) && Array.isArray(e.between) && e.between.length === 2,
-  );
+  const { elements = [] } = doc;
   if (!elements.some((e) => e.kind === 'R')) return out;
   const parts = doc.unsupported ?? [];
   const isCapacitor = ({ leftOut }: UnsupportedPart): boolean => leftOut === 'capacitor';
-  const ports: unknown[] = Array.isArray(doc.ports) ? doc.ports : [];
-  const outside = new Set<unknown>([GROUND, ...ports, ...outsideIn(doc)]);
-  // A block is connected by its nodes, or by the map of its ports where it wires itself.
-  const joined = [...doc.transistors, ...doc.blocks].map((b) => b.nodes);
-  for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
-    for (const at of Array.isArray(joins) ? joins : [joins])
-      if (isObject(at)) for (const w of Object.values(at)) outside.add(w);
+  const outside = new Set<unknown>([
+    ...[GROUND, ...(doc.ports ?? []), ...outsideIn(doc)],
+    ...doc.transistors.flatMap((m) => Object.values(m.nodes ?? {})),
+    ...doc.blocks.flatMap((b) => Object.values(b.ports ?? {})),
+  ]);
   for (const part of parts)
     if (!isCapacitor(part)) for (const { node } of nodesOfPart(doc, part)) outside.add(node);
   // One entry for each node, because such a capacitor can name one node, or none.
@@ -500,13 +438,6 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   return out;
 }
 
-/** The nodes that the gates of the transistor `device` (`givens`, or a block path) sit on, or undefined
- *  where the flat circuit does not have it. */
-export function gateNodesOf(levels: Iterable<Level>, device: string): string[] | undefined {
-  const dev = flatCircuit(levels).devices.find((d) => d.name === device);
-  return dev && [...new Set(dev.wires.map((n) => n.g))];
-}
-
 /** A flat circuit as the plain list that a drawing is made from. */
 export interface CircuitOfSheet extends Circuit {
   /** The transistors that name too few nodes, and the other parts that name none. They are not in the
@@ -517,8 +448,8 @@ export interface CircuitOfSheet extends Circuit {
 /** The parts of a sheet that are not in the flat circuit: those that are not supported, and the blocks whose
  *  own sheet is not there, each as a box with its ports. */
 function othersOf({ at, doc, inst, rename }: FlatSheet): Part[] {
-  const terminalsIn = (nodes: unknown): Terminal[] =>
-    Object.entries(isObject(nodes) ? nodes : {}).flatMap(([name, node]) =>
+  const terminalsIn = (nodes: Readonly<Record<string, string | null>> = {}): Terminal[] =>
+    Object.entries(nodes).flatMap(([name, node]) =>
       wireOk(node) ? [{ name, node: rename(node) }] : [],
     );
   return [
@@ -534,10 +465,8 @@ function othersOf({ at, doc, inst, rename }: FlatSheet): Part[] {
 export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
   const { sheets, devices, elements, levels, toFind, unwired, halfWired } = flat;
   const parts: Part[] = [];
-  for (const device of devices)
-    device.wires.forEach(({ d, g, s, b }, i) =>
-      parts.push({ name: placedName(device, i), kind: device.line.polarity ?? 'mos', d, g, s, b }),
-    );
+  for (const { name, line, on } of devices)
+    parts.push({ name, kind: line.polarity ?? 'mos', ...on });
   for (const { sheet, element, from, to } of elements)
     parts.push({
       name: childPath(sheet.inst, element.name),

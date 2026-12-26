@@ -52,11 +52,11 @@ function atDesign(circuit: Circuit, result: SheetResult, sheet: LinedSheet): str
 }
 
 function rowsOf(doc: LinedSheet): Record<string, string> {
-  const primary = devices[doc.polarity === 'p' ? 'p' : 'n'];
-  const runs = runConditions(doc, primary, [TYPICAL, SLOW], deviceOf, undefined, TYPICAL);
+  const primary = devices.n;
+  const runs = runConditions(doc, primary, [TYPICAL, SLOW], deviceOf, TYPICAL);
   const rows: Record<string, string> = {};
   for (const key of [TYPICAL, SLOW]) {
-    const { run, sized, design } = heldAt(doc, primary, key, deviceOf, undefined, TYPICAL, {
+    const { run, sized, design } = heldAt(doc, primary, key, deviceOf, TYPICAL, {
       runs,
     });
     if (!design) return { design: 'no design' };

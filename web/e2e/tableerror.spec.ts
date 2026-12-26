@@ -80,7 +80,7 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
         at: 3.5e-7,
         points: [2.5e-7, 5e-7],
       })[0],
-      gaps: [['in'], ['in', 'tail'], ['givens', 'in']].map((devices) =>
+      gaps: [['in'], ['in', 'tail']].map((devices) =>
         m.gapText({ why: 'first-step', axis: 'vsb', table: 'nmos', devices, step: 0.3 }),
       ),
     };
@@ -106,7 +106,6 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
     gaps: [
       'The table error leaves out V_SB of transistor in, because its V_SB is below the first table step of 300\u00a0mV.',
       'The table error leaves out V_SB of transistors in and tail, because their V_SB is below the first table step of 300\u00a0mV.',
-      'The table error leaves out V_SB of this sheet’s device and transistor in, because their V_SB is below the first table step of 300\u00a0mV.',
     ],
   });
 });
@@ -285,7 +284,7 @@ test('table error: a value of an operating point keeps its column when the marks
   // Hold back each job that estimates the errors, until the test lets it go.
   await page.addInitScript(() => {
     const held: (() => void)[] = [];
-    Object.assign(window, { letGo: () => held.splice(0).forEach((f) => f()) });
+    Object.assign(window, { letGo: () => held.splice(0).map((f) => f()).length });
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, m: { job?: { kind: string } }) {
       if (m.job?.kind === 'errors') held.push(() => post.call(this, m));
@@ -301,7 +300,10 @@ test('table error: a value of an operating point keeps its column when the marks
     point.locator('.sopv').evaluateAll((vs) => vs.map((v) => (v as HTMLElement).offsetLeft));
   const before = await columns();
   expect(before.length).toBeGreaterThan(10);
-  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  // The job goes to its worker once the worker can read the file of the table.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { letGo: () => number }).letGo()))
+    .toBeGreaterThan(0);
   await expect(point.locator('[data-table-error]').first()).toBeVisible();
   expect(await columns()).toEqual(before);
 });

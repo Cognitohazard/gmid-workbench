@@ -101,3 +101,33 @@ test('each condition has its own points', async ({ page }) => {
       '3 operating points',
     );
 });
+
+test('where another point is possible, the sheet keeps the numbers of the one that it found', async ({
+  page,
+}) => {
+  // The requirement on gm sets the voltage of node bias, so the tool cannot try every voltage of the pair.
+  const part = (name: string, d: string, g: string, s: string) => ({
+    ...half(name, d, g, 'none'),
+    ...{ s, W: 1e-5 },
+  });
+  const pair = {
+    formatVersion: 3,
+    title: 'Pair',
+    imposed: { vdd: 1.2, in: 0.8, bias: 'find' },
+    transistors: [
+      part('M1', 'out', 'in', 'tail'),
+      part('M2', 'vdd', 'in', 'tail'),
+      part('M3', 'tail', 'bias', 'gnd'),
+    ],
+    elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
+    required: { 'M3.gm': 2e-4 },
+    checks: [{ id: 'out', kind: 'critical', lhs: 'V(out)', op: '<=', rhs: '1' }],
+  };
+  const { line, panel, row } = await open(page, pair, [tableOf()]);
+  await expect(line).toContainText('Undetermined at tt · another operating point is possible');
+  await panel.locator('[data-why] > summary').first().click();
+  await expect(panel.locator('[data-why]').first()).toContainText(
+    'Not every value of V(tail) and V(out) was tried.',
+  );
+  await expect(row('node.out')).toContainText(/1\.1\d*\sV/);
+});

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  columnOf,
   betweenAlong,
   betweenPoints,
   interpolate,
@@ -26,6 +27,13 @@ function missOf(x: number[], y: number[], j: number): number {
   return curveAt(r, at(j - 2), at(j - 1), at(j), at(j + 1)) - y[j];
 }
 
+/** The miss of the stored point `j` where the point lies in the middle of the gap that it leaves. A read is exact at
+ *  both ends of the gap, and its error between them has the shape of a parabola. */
+function middleMissOf(x: number[], y: number[], j: number): number {
+  const t = (x[j] - x[j - 1]) / (x[j + 1] - x[j - 1]);
+  return missOf(x, y, j) / (4 * t * (1 - t));
+}
+
 /** The change of `f` at `at` under one shift, on the logarithm. */
 const moved = (g: Grid, axis: string, by: ShiftBy, at: number): number =>
   Math.log(
@@ -40,8 +48,14 @@ describe('a shifted read', () => {
 
   it('moves the middle of an interval by the miss of each end, scaled to the interval', () => {
     // Between 0.1 V and 0.3 V. Without 0.1 V the gap is 0.3 V wide, and without 0.3 V it is 0.5 V.
-    expect(moved(g, 'vsb', 'near', 0.2) / (missOf(x, ln, 1) * (0.2 / 0.3) ** 2)).toBeCloseTo(1, 9);
-    expect(moved(g, 'vsb', 'far', 0.2) / (missOf(x, ln, 2) * (0.2 / 0.5) ** 2)).toBeCloseTo(1, 9);
+    expect(moved(g, 'vsb', 'near', 0.2) / (middleMissOf(x, ln, 1) * (0.2 / 0.3) ** 2)).toBeCloseTo(
+      1,
+      9,
+    );
+    expect(moved(g, 'vsb', 'far', 0.2) / (middleMissOf(x, ln, 2) * (0.2 / 0.5) ** 2)).toBeCloseTo(
+      1,
+      9,
+    );
   });
 
   it('moves the rest of the interval by less, and its two ends by nothing', () => {
@@ -54,11 +68,26 @@ describe('a shifted read', () => {
   });
 
   it('scales by the first power of the step in the first and the last interval of an axis', () => {
-    expect(moved(g, 'vsb', 'far', 0.05) / (missOf(x, ln, 1) * (0.1 / 0.3))).toBeCloseTo(1, 9);
-    expect(moved(g, 'vsb', 'near', 0.75) / (missOf(x, ln, 3) * (0.3 / 0.6))).toBeCloseTo(1, 9);
+    expect(moved(g, 'vsb', 'far', 0.05) / (middleMissOf(x, ln, 1) * (0.1 / 0.3))).toBeCloseTo(1, 9);
+    expect(moved(g, 'vsb', 'near', 0.75) / (middleMissOf(x, ln, 3) * (0.3 / 0.6))).toBeCloseTo(
+      1,
+      9,
+    );
     // The first and the last point of the axis can't be left out.
     expect(moved(g, 'vsb', 'near', 0.05)).toBe(0);
     expect(moved(g, 'vsb', 'far', 0.75)).toBe(0);
+  });
+
+  it('covers the error of a wide step that a stored point close to its start leaves out', () => {
+    const vds = [0.25, 0.275, 0.3, 0.55, 0.8, 1.05];
+    const id = (v: number): number => (1 - Math.exp(-v / 0.12)) * (1 + 0.1 * v);
+    const at = line('vds', vds, id);
+    for (const v of [0.35, 0.425, 0.5]) {
+      const error = Math.log(interpolate(at, { vds: v }).f / id(v));
+      expect(Math.abs(error)).toBeGreaterThan(0.001);
+      const moves = (['near', 'far'] as const).map((by) => Math.abs(moved(at, 'vds', by, v)));
+      expect(Math.max(...moves)).toBeGreaterThan(Math.abs(error));
+    }
   });
 
   it('scales by the first power of the step along the length, and has the straight line too', () => {
@@ -96,7 +125,7 @@ describe('a shifted read', () => {
     const change =
       interpolate(shiftedGrid(s, { axis: 'vds', by: 'near' }), { vds: 0.2 }).f -
       interpolate(s, { vds: 0.2 }).f;
-    expect(change / (missOf(x, x.map(c), 1) * (0.2 / 0.3) ** 2)).toBeCloseTo(1, 9);
+    expect(change / (middleMissOf(x, x.map(c), 1) * (0.2 / 0.3) ** 2)).toBeCloseTo(1, 9);
   });
 
   it('gives gm and gds the miss of their ratio beside that of the current', () => {
@@ -114,7 +143,7 @@ describe('a shifted read', () => {
       interpolate(shiftedGrid(t, { axis: 'vsb', by: 'near' }), at),
     ];
     const want = (y: (v: number) => number): number =>
-      missOf(
+      middleMissOf(
         x,
         x.map((v) => Math.log(y(v))),
         1,
@@ -137,7 +166,7 @@ describe('a shifted read', () => {
       interpolate(s, { vds: 0.45, vsb }).f / interpolate(t, { vds: 0.45, vsb }).f;
     expect(Math.abs(factor(0.1) - 1)).toBeGreaterThan(1e-4);
     expect(factor(0.2)).toBeCloseTo(factor(0.1), 12);
-    expect(sliceGrid(s, { vds: 0.45 }).quantities.get('f')![1]).toBeCloseTo(
+    expect(columnOf(sliceGrid(s, { vds: 0.45 }), 'f')![1]).toBeCloseTo(
       interpolate(s, { vds: 0.45, vsb: 0.1 }).f,
       15,
     );

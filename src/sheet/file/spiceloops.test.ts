@@ -89,7 +89,7 @@ const transistor = (path: string, [d, g, s]: readonly string[]): NetlistDevice =
   sized: true,
   W: 1e-6,
   L: 1e-6,
-  placements: [{ d, g, s, b: 'gnd' } as DeviceNodes],
+  on: { d, g, s, b: 'gnd' } as DeviceNodes,
   point: {},
   quantities: { gm: 1e-3, gds: 1e-5 },
 });

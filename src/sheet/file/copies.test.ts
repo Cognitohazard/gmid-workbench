@@ -92,9 +92,9 @@ describe('a transistor that is placed twice', () => {
       {
         ...{ name: 'M2', at: 0, placed: 'M1', diode: true, ...same },
         nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
-        states: { L: { written: 'M1__L' }, W: { written: 'M1__W' } },
+        states: { L: { expr: 'M1__L' }, W: { expr: 'M1__W' } },
       },
-      { name: 'M1', at: 1, ...same, states: { gm_id: { written: '15' } } },
+      { name: 'M1', at: 1, ...same, states: { gm_id: { expr: '15' } } },
     ]);
     expect(Object.keys(transistors[0].states)).toEqual(['L', 'W']);
     expect(transistors[1]).not.toHaveProperty('placed');
@@ -115,7 +115,7 @@ describe('a block that is placed twice', () => {
     ]);
     expect(doc?.transistors[0]).toMatchObject({
       placed: 'M1',
-      states: { L: { written: 'M1__L', at: 'a.' }, W: { written: 'M1__W', at: 'a.' } },
+      states: { L: { expr: 'M1__L', at: 'a.' }, W: { expr: 'M1__W', at: 'a.' } },
     });
     // The equation is about the second one, with its own voltages.
     expect(doc?.equations).toEqual([{ name: 'A0', expr: 'M1__gm/M1__gds' }]);

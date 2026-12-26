@@ -5,7 +5,7 @@ From the repository root, after ``npx vite-node tools/verify/export_netlists.ts`
 
     python3 tools/verify/gen_decks.py [filter ...]
 
-Each deck is generated from the sheet's own wiring: one subcircuit instance per placement of every
+Each deck is generated from the sheet's own wiring: one subcircuit instance for every
 sized device, every element as the sheet draws it, and the wires the sheet holds or leaves to
 something outside driven by the conventions below. Nothing else is pinned. The decks land in
 ``tools/verify/generated/decks/``, one per sheet, beside a ``<deck>.json`` that records how each
@@ -144,9 +144,8 @@ def touches(net: dict) -> dict[str, list[tuple[str, str, str]]]:
     """Per wire: (device path or element name, terminal, polarity or element kind)."""
     out: dict[str, list[tuple[str, str, str]]] = {}
     for dev in net["devices"]:
-        for p in dev["placements"]:
-            for t in "dgsb":
-                out.setdefault(p[t], []).append((dev["path"], t, dev["polarity"]))
+        for t in "dgsb":
+            out.setdefault(dev["on"][t], []).append((dev["path"], t, dev["polarity"]))
     for el in net["elements"]:
         out.setdefault(el["between"][0], []).append((el["name"], "from", el["kind"]))
         out.setdefault(el["between"][1], []).append((el["name"], "to", el["kind"]))
@@ -175,19 +174,19 @@ def derive_levels(net: dict, known: dict[str, float]) -> dict[str, float]:
     for _ in range(len(net["devices"]) + 2):
         for dev in net["devices"]:
             vgs, vds = physical(dev, "vgs"), physical(dev, "vds")
-            for p in dev["placements"]:
-                rels = [(p["g"], p["s"], vgs)]
-                if p["d"] == p["g"]:
-                    rels.append((p["d"], p["s"], vgs))
-                elif vds is not None:
-                    rels.append((p["d"], p["s"], vds))
-                for a, b, dv in rels:
-                    if dv is None:
-                        continue
-                    if a in levels and b not in levels:
-                        levels[b] = levels[a] - dv
-                    elif b in levels and a not in levels:
-                        levels[a] = levels[b] + dv
+            on = dev["on"]
+            rels = [(on["g"], on["s"], vgs)]
+            if on["d"] == on["g"]:
+                rels.append((on["d"], on["s"], vgs))
+            elif vds is not None:
+                rels.append((on["d"], on["s"], vds))
+            for a, b, dv in rels:
+                if dv is None:
+                    continue
+                if a in levels and b not in levels:
+                    levels[b] = levels[a] - dv
+                elif b in levels and a not in levels:
+                    levels[a] = levels[b] + dv
     return levels
 
 
@@ -256,10 +255,9 @@ def plan(net: dict, variant: dict | None = None) -> dict:
         drive.pop(b["node"], None)
     # An input cannot move the output where a current hold keeps the far end of every device on it.
     far = {
-        p["s"] if p["d"] == "out" else p["d"]
-        for dev in net["devices"]
-        for p in dev["placements"]
-        if "out" in (p["d"], p["s"])
+        on["s"] if on["d"] == "out" else on["d"]
+        for on in (dev["on"] for dev in net["devices"])
+        if "out" in (on["d"], on["s"])
     }
     cut = bool(far) and all(w in drive and drive[w]["kind"] == "hold" for w in far)
     servo = None
@@ -306,9 +304,8 @@ def plan(net: dict, variant: dict | None = None) -> dict:
     }
 
 
-def inst(dev: dict, i: int) -> str:
-    base = "x" + (dev["path"].replace(".", "_") or "self")
-    return f"{base}_{i}" if len(dev["placements"]) > 1 else base
+def inst(dev: dict) -> str:
+    return "x" + dev["path"].replace(".", "_")
 
 
 def model_of(net: dict, dev: dict) -> str:
@@ -333,12 +330,11 @@ def deck(net: dict, pl: dict) -> str:
         "* devices: the characterization device (W = 1 um, nf = 1) times m = W / 1 um",
     ]
     for dev in net["devices"]:
-        for i, p in enumerate(dev["placements"]):
-            nodes = " ".join(node(p[t]) for t in "dgsb")
-            lines.append(
-                f"{inst(dev, i)} {nodes} {model_of(net, dev)} "
-                f"L={num(dev['L'] * 1e6)} W=1 nf=1 m={num(dev['W'] / W_CHAR)}"
-            )
+        nodes = " ".join(node(dev["on"][t]) for t in "dgsb")
+        lines.append(
+            f"{inst(dev)} {nodes} {model_of(net, dev)} "
+            f"L={num(dev['L'] * 1e6)} W=1 nf=1 m={num(dev['W'] / W_CHAR)}"
+        )
     loads = UNDRAWN.get(net["sheet"], [])
     if net["elements"]:
         lines += ["", "* elements as drawn"]
@@ -445,11 +441,9 @@ def deck(net: dict, pl: dict) -> str:
         if w != "gnd":
             let(f"v_{w}", f"v({node(w)})")
     for dev in net["devices"]:
-        mdl = model_of(net, dev)
-        for i in range(len(dev["placements"])):
-            nm = inst(dev, i)
-            for q in ("id", "gm", "gds", "gmbs"):
-                let(f"{q}_{nm}", f"@m.{nm}.m{mdl}[{q}]")
+        nm, mdl = inst(dev), model_of(net, dev)
+        for q in ("id", "gm", "gds", "gmbs"):
+            let(f"{q}_{nm}", f"@m.{nm}.m{mdl}[{q}]")
     for w, d in sorted(pl["drive"].items()):
         if d["kind"] == "hold":
             let(f"hold_{w}", f"1e-6*v(hint_{w})")
@@ -476,7 +470,7 @@ def deck(net: dict, pl: dict) -> str:
             "meas ac r_f180 when gph=ph180",
             "meas ac r_g180 find gmag when gph=ph180",
         ]
-        devs = [(inst(d, i), model_of(net, d)) for d in net["devices"] for i in range(len(d["placements"]))]
+        devs = [(inst(d), model_of(net, d)) for d in net["devices"]]
         flick = " + ".join(f"onoise.m.{nm}.m{mdl}.1overf^2" for nm, mdl in devs)
         lines += [
             f"noise {onoise} vid dec 10 1 1e6 1",

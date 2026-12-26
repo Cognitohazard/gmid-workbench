@@ -10,7 +10,7 @@ import {
   toMostabCsv,
   withColumns,
 } from '../../src/demo/index';
-import { importMostab, type DeviceTable } from '../../src/index';
+import { importMostab, numbersOf, type DeviceTable } from '../../src/index';
 import { foldedDemo } from '../../src/lookup/fold.fixtures';
 
 // The app boots empty, so the e2e suite loads the demo device from a file. We regenerate it here
@@ -245,7 +245,7 @@ function cornerCondition(
 /** `t` with its gds three times higher at the first vds point than the table says. */
 function leavingTriode(t: DeviceTable): DeviceTable {
   const d = t.grid.axes.findIndex((a) => a.name === 'vds');
-  const gds = t.grid.quantities.get('gds')!;
+  const gds = numbersOf(t.grid.quantities.get('gds')!);
   const stride = t.grid.shape.slice(d + 1).reduce((a, b) => a * b, 1);
   const out = Float64Array.from(gds, (v, i) =>
     Math.floor(i / stride) % t.grid.shape[d] === 0 ? 3 * v : v,

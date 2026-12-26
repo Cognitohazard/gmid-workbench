@@ -4,18 +4,11 @@
 
 import { namesOf } from '../expr';
 import { DERIVED_QUANTITIES } from '../namespace';
-import { asLines, isLine, type LinedSheet } from '../sheet/lines';
-import {
-  givenBy,
-  partsOf,
-  reach,
-  relationsOf,
-  treeOf,
-  type Level,
-  type SheetTree,
-  type StructureRelation,
-} from '../sheet/structure';
-import { PATH_SEP, type SheetDoc } from '../sheet/types';
+import { isLine, type LinedSheet } from '../sheet/lines';
+import { givenBy, reach, relationsOf, type StructureRelation } from '../sheet/graph';
+import { partsOf, type Level } from '../sheet/meaning';
+import { treeOf, type SheetTree } from '../sheet/structure';
+import { PATH_SEP } from '../sheet/types';
 import { blocksOfComponent, deviceOfName, type TerminalAt } from './compare';
 
 /** An expression of the sheet, by what it gives. */
@@ -124,8 +117,8 @@ function valuesOf(tree: SheetTree, element: string): ReadonlySet<string> {
  * The expressions of `doc` that read a part at a node, where `at` lists the terminals of the sheet
  * there. A sheet that reads none of them gives an empty list, which is an answer of its own.
  */
-export function equationsAt(doc: SheetDoc | LinedSheet, at: readonly TerminalAt[]): Readers {
-  const tree = treeOf(asLines(doc));
+export function equationsAt(doc: LinedSheet, at: readonly TerminalAt[]): Readers {
+  const tree = treeOf(doc);
   const entries = entriesOf(tree);
   const tests = at.map(({ part, terminal }): ((id: string) => boolean) => {
     if (terminal === 'end') {

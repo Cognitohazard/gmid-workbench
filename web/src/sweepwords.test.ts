@@ -67,7 +67,7 @@ const whyText = (s: Sentence): string[] =>
   whyLines(s).map((l) => lineText(l).replaceAll('\u00a0', ' '));
 /** 13 samples, 0.1 V apart. */
 const sweep = (doc: LinedSheet, key = tt, base = tt, range?: 'checked'): ConditionSweep =>
-  sweepAtCondition(doc, 'VD', device, key, () => undefined, undefined, {
+  sweepAtCondition(doc, 'VD', device, key, () => undefined, {
     base,
     points: 13,
     windows: true,
@@ -124,7 +124,7 @@ describe('the sentences under a sweep', () => {
   });
 
   it('say which points were asked where they are not every point that the sheet checks', () => {
-    const kept = [{ name: 'L of ld', value: 345e-9 }];
+    const kept = { name: 'L of ld', value: 345e-9 };
     const first = (s: ConditionSweep, n: Partial<SweepNames> = {}) =>
       sentenceText(windowSentences(s, s.windows!, [], { ...names, ...n })[0]).replaceAll(
         '\u00a0',
@@ -152,7 +152,7 @@ describe('the sentences under a sweep', () => {
   });
 
   it('start with the found lengths that every sample keeps', () => {
-    const kept = [{ name: 'L of ld', value: 345e-9 }];
+    const kept = { name: 'L of ld', value: 345e-9 };
     const text = (l: string) => l.replaceAll('\u00a0', ' ');
     const s = sweep(sheet());
     const first = (n: SweepNames, windows = s.windows!) =>
@@ -172,10 +172,6 @@ describe('the sentences under a sweep', () => {
     );
     expect(text(keptSentence(kept, false))).toBe(
       'L of ld stays at 345 nm here. This length is out of date.',
-    );
-    const two = [...kept, { name: 'L of in', value: 500e-9 }];
-    expect(text(keptSentence(two, true))).toBe(
-      'L of ld stays at 345 nm and L of in at 500 nm here, the lengths found for the design as set. After an edit, they are found again.',
     );
   });
 

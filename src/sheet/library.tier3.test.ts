@@ -634,7 +634,6 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     expect(V_B - res.values.casc_p__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
     // Nothing holds either gate: no hold is left on the sheet, the gate wires are not held, and
     // the knobs that move the nodes are the branches' inversion levels.
-    expect(res.holdValues).toBeUndefined();
     expect(Object.keys(doc.levels ?? {})).toEqual(['vdd', 'vinp']);
     expect(doc.required?.['V(out)']).toBe('V_out_dc');
     const raised = runSheet(withParams(doc, { gm_id_cbn: 15 }), table);
@@ -1021,7 +1020,6 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(relErr(V_FOLD, V_FOLD_CF)).toBeLessThan(1e-3);
     expect(V_C + res.values.ncasc__vgs).toBeCloseTo(res.values.cbn__ref__vgs, 6);
     expect(V_FOLD - res.values.pcasc__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
-    expect(res.holdValues).toBeUndefined();
     // The PMOS bias line is solved so that the NMOS mirror output's drain is the PMOS diode's gate:
     // one current through both, the level one diode drop below the supply.
     const vBp = levelOf(res, 'vbp');
@@ -1734,7 +1732,6 @@ describe('tier-3 goldens: current-mirror OTA', () => {
       device,
       [tt, { corner: 'ss', temp: -40 }],
       () => undefined,
-      undefined,
       tt,
     );
     expect([sized.design, held.design]).toEqual(['sized', 'checked']);
@@ -1989,8 +1986,6 @@ describe('tier-3 goldens: gain-boosted cascode OTA', () => {
     expect(relErr(res.values.cbp__V_b, 1.8 - vgsAtGmId(3.85, 1e-6))).toBeLessThan(1e-3);
     expect(doc.ports).toEqual(['vinp', 'vinn', 'vgn', 'vgp', 'bi']);
     // Each transistor of the pair and of the mirror is its own line at its own drain voltage, so
-    // no line stands for two transistors.
-    expect(res.nodes!.placements).toEqual([]);
     expect(relErr(1.8 - block(res, 'mirr').vgs, X)).toBeLessThan(1e-4);
     expect(relErr(block(res, 'mir').vgs, block(res, 'mirr').vgs)).toBeLessThan(1e-12);
     // The share is found where the current of the mirror's output side asks for the width of its diode side.
@@ -2185,7 +2180,6 @@ describe('tier-3 goldens: inverter-based OTA', () => {
       device,
       [tt, { corner: 'ff', temp: 125 }],
       () => undefined,
-      undefined,
       tt,
       { settings: { ...DEFAULT_SETTINGS, solveTolRel: 1e-9 } },
     );

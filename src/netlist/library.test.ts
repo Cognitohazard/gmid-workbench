@@ -42,7 +42,7 @@ describe('the library circuits, exported and read back', () => {
       expect([c.questions, c.notes]).toEqual([[], []]);
 
       const parts = net.devices.flatMap((d) =>
-        d.sized ? d.placements.map((p, i) => ({ d, p, name: spiceInstance(d, i) })) : [],
+        d.sized ? [{ d, p: d.on, name: spiceInstance(d) }] : [],
       );
       expect(c.transistors.map((t) => t.name)).toEqual(
         parts.map(({ name }) => `${sky ? 'X' : ''}${name}`),

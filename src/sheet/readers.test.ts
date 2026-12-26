@@ -11,13 +11,12 @@ import { givesValue, unreadValues } from './items';
 import { amplifier, linesOfFile } from './file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from './file';
 import type { LinedSheet } from './lines';
-import { cornerCheckDoc } from './coverage';
+import { sizedDesign } from './sized';
 import { OPEN_RULINGS, isComplete, marginReadable } from './states';
 import { sizedVerdictOf, verdictOf } from './verdict';
-import { olderForm } from './lines.fixtures';
 import { incompleteText, standardProblems } from './describe';
-import { stands, withoutRange, type CheckResult, type SheetDoc, type SheetResult } from './types';
-import { loadLibrary, notACircuit, table } from './library.fixtures';
+import { stands, withoutRange, type CheckResult, type SheetResult } from './types';
+import { loadLibrary, table } from './library.fixtures';
 import { withoutColumns } from '../demo';
 
 /** The gain of the stage, and its gain-bandwidth product with a load of 1 pF. */
@@ -203,63 +202,16 @@ group('an equation that reads a name no entry declares', () => {
   });
 });
 
-group('a design that rests on an assumed level', () => {
-  const assumed: SheetDoc = olderForm(
-    notACircuit({
-      title: 'a drain voltage that is a guess',
-      params: [
-        { name: 'V_out', value: 0.9, unit: 'V', class: 'assumed' },
-        { name: 'gm_id_in', value: 12, min: 6, max: 18 },
-      ],
-      givens: { L: '0.5e-6', id: '20e-6', gm_id: 'gm_id_in', vds: 'V_out' },
-      equations: [{ name: 'GBW', expr: 'gm/(2*pi*1e-12)', unit: 'Hz' }],
-      checks: [{ id: 'gbw-spec', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: '1' }],
-      operatingRange: [{ name: 'hi', set: { V_out: '1.1' } }],
-    }),
-  );
-
-  it('leaves the verdict undetermined', () => {
-    const res = runSheet(withoutRange(assumed), table);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.items?.find((i) => i.name === 'V_out')).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'assumed-level', names: ['V_out'] } },
-    });
-  });
-
-  it('is complete, and its sensitivities are computed', () => {
-    const res = evaluateSheet(withoutRange(assumed), table, undefined);
-    expect(stands(res)).toBe(true);
-    expect(isComplete(res)).toBe(true);
-    expect(
-      sheetSensitivities(assumed, table, undefined, { params: ['gm_id_in'] })[0].error,
-    ).toBeUndefined();
-    expect(devicePropertySensitivities(assumed, table, undefined).error).toBe(undefined);
-  });
-
-  it('passes nowhere in a sweep, as its verdict is undetermined', () => {
-    const s = sweepSheet(assumed, 'gm_id_in', table, 3, undefined, undefined, {
-      range: 'checked',
-      windows: true,
-    });
-    expect(s.verdicts).toEqual(['undetermined', 'undetermined', 'undetermined']);
-    expect(s.windows).toEqual([]);
-    // Its range ends are not calculated, so they chart a gap.
-    for (const c of s.checks.filter((x) => x.rangeEnd !== undefined))
-      expect(c.marginPct).toEqual([null, null, null]);
-  });
-});
-
 group('a sweep', () => {
   it('passes where the sample reads feasible', () => {
-    const s = sweepSheet(ghost, 'gm_id_in', table, 5, undefined, undefined, {
+    const s = sweepSheet(ghost, 'gm_id_in', table, 5, undefined, {
       range: 'checked',
       windows: true,
     });
     // An equation reads a name that nothing defines, so a requirement that fails decides no sample.
     expect(s.verdicts).toEqual(Array(5).fill('undetermined'));
     expect(s.windows).toEqual([]);
-    const plain = sweepSheet(stage(), 'gm_id_in', table, 5, undefined, undefined, {
+    const plain = sweepSheet(stage(), 'gm_id_in', table, 5, undefined, {
       range: 'checked',
       windows: true,
     });
@@ -302,7 +254,6 @@ group('a sweep', () => {
       doc,
       'k',
       3,
-      undefined,
       (d) => ({
         res: res(d.params[0].value),
         verdict: 'feasible',
@@ -321,47 +272,18 @@ group('a range end', () => {
     for (const e of res.rangeEnds ?? []) {
       expect(e.verdict?.verdict).toBe('undetermined');
     }
-    const s = sweepSheet(ghost, 'gm_id_in', table, 3, undefined, undefined, { range: 'checked' });
+    const s = sweepSheet(ghost, 'gm_id_in', table, 3, undefined, { range: 'checked' });
     // An undetermined end charts a gap, and a non-compliant one a negative margin: none charts the
     // room a compliant end would have.
     const ends = s.checks.filter((c) => c.rangeEnd !== undefined);
     expect(ends.flatMap((c) => c.marginPct).filter((m) => m !== null && m >= 0)).toEqual([]);
     expect(ends.flatMap((c) => c.marginPct).filter((m) => m === null).length).toBeGreaterThan(0);
     // Without the equation, the same ends chart a margin.
-    const plain = sweepSheet(stage(), 'gm_id_in', table, 3, undefined, undefined, {
+    const plain = sweepSheet(stage(), 'gm_id_in', table, 3, undefined, {
       range: 'checked',
     });
     for (const c of plain.checks.filter((x) => x.rangeEnd !== undefined))
       expect(c.marginPct.every((m) => typeof m === 'number')).toBe(true);
-  });
-
-  it('is not run and has no verdict where its own entry is refused, and names why', () => {
-    const doc = olderForm(
-      notACircuit({
-        title: 't',
-        params: [{ name: 'x', value: 1 }],
-        equations: [],
-        checks: [{ id: 'r', kind: 'spec', lhs: 'x', op: '>=', rhs: '0' }],
-        operatingRange: [
-          { name: 'lo', set: { x: '((' } },
-          { name: 'hi', set: { x: '2' } },
-        ],
-      }),
-    );
-    const res = runSheet(doc, table);
-    const [bad, other] = res.rangeEnds ?? [];
-    expect(bad.verdict).toBeUndefined();
-    expect(bad).toMatchObject({ set: {}, checks: [] });
-    expect(bad.items).toEqual([
-      expect.objectContaining({
-        kind: 'sheet',
-        status: 'failed',
-        cause: expect.objectContaining({ kind: 'not-read' }),
-      }),
-    ]);
-    expect(other.verdict?.verdict).toBeDefined();
-    // The sheet's own verdict is not feasible while the finding about the end stands.
-    expect(res.verdict?.verdict).not.toBe('feasible');
   });
 
   it('is not complete where it read no number, for the sensitivity view of a check at that end', () => {
@@ -395,7 +317,7 @@ group('a requirement that cannot be evaluated', () => {
   it('beside one that fails, reads non-compliant: the failing one is charted, it leaves a gap', () => {
     const res = runSheet(na, table);
     expect(res.verdict?.verdict).toBe('non-compliant');
-    const s = sweepSheet(na, 'gm_id_in', table, 3, undefined, undefined, { range: 'checked' });
+    const s = sweepSheet(na, 'gm_id_in', table, 3, undefined, { range: 'checked' });
     const curve = (id: string) => s.checks.find((c) => c.id === id)?.marginPct;
     expect(curve('reads-nothing')).toEqual([null, null, null]);
     expect(curve('gain-spec')?.every((m) => typeof m === 'number')).toBe(true);
@@ -433,7 +355,7 @@ group('a validation error on a requirement’s own entry only', () => {
       'The sheet does not evaluate at its own values. tolPct of requirement gain-spec is -1. It takes ' +
         'a number of 0 or more.',
     );
-    const s = sweepSheet(badTolerance, 'gm_id_in', table, 3, undefined, undefined, {
+    const s = sweepSheet(badTolerance, 'gm_id_in', table, 3, undefined, {
       range: 'checked',
       windows: true,
     });
@@ -444,11 +366,10 @@ group('a validation error on a requirement’s own entry only', () => {
 
 group('each sample of a sweep', () => {
   it('says whether its numbers are all there', () => {
-    const s = sweepSheet(ghost, 'gm_id_in', table, 3, undefined, undefined, { range: 'checked' });
+    const s = sweepSheet(ghost, 'gm_id_in', table, 3, undefined, { range: 'checked' });
     expect(s.complete).toEqual([false, false, false]);
     expect(
-      sweepSheet(stage(), 'gm_id_in', table, 3, undefined, undefined, { range: 'checked' })
-        .complete,
+      sweepSheet(stage(), 'gm_id_in', table, 3, undefined, { range: 'checked' }).complete,
     ).toEqual([true, true, true]);
   });
 
@@ -482,7 +403,6 @@ group('each sample of a sweep', () => {
       doc,
       'k',
       3,
-      undefined,
       () => ({
         res: { values: {}, checks: [], warnings: [], items: [] },
         verdict: verdicts[i++],
@@ -498,6 +418,7 @@ group('each sample of a sweep', () => {
   it('charts a range end from the requirements whose own margin may be read', () => {
     const end = {
       name: 'x=hi',
+      corner: [],
       set: {},
       checks: [check('holds', -0.5), check('stale', -0.9)],
       solved: {},
@@ -537,7 +458,6 @@ group('each sample of a sweep', () => {
       doc,
       'k',
       2,
-      undefined,
       () => ({
         res: {
           values: {},
@@ -560,7 +480,7 @@ group('the result of a corner check', () => {
   it('carries the verdict of its point that its own list gives', () => {
     const doc = withoutRange(stage());
     const base = evaluateSheet(doc, table, undefined);
-    const held = cornerCheckDoc(doc, base);
+    const held = sizedDesign(doc, base);
     const res = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
     expect(res.designPoint).toBeDefined();
     expect(res.designPoint).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
@@ -569,7 +489,7 @@ group('the result of a corner check', () => {
   it('gives each block the word of its point, where it is sized and where it is checked', () => {
     const doc = withoutRange(stage());
     const base = evaluateSheet(doc, table, undefined);
-    const res = evaluateSheet(cornerCheckDoc(doc, base).doc, table, undefined, {
+    const res = evaluateSheet(sizedDesign(doc, base).doc, table, undefined, {
       cornerCheck: true,
     });
     expect(res.blocks?.length).toBeGreaterThan(0);

@@ -15,7 +15,7 @@ export const notSupported = (name: string, nodes: readonly string[]): FlatUnknow
  *  current. An `X` and its nodes is a part that is not supported. Only the fields that the wiring needs
  *  are there. */
 export function flatOf(
-  parts: Record<string, string | readonly string[]>,
+  parts: Readonly<Record<string, string>>,
   ports: readonly string[] = [],
 ): FlatCircuit {
   const doc = { ports, blocks: [] as const } as unknown as FlatSheet['doc'];
@@ -24,20 +24,19 @@ export function flatOf(
   const elements: FlatElement[] = [];
   const unsupported: FlatUnknown[] = [];
   for (const [name, part] of Object.entries(parts)) {
-    const entries = (typeof part === 'string' ? [part] : part).map((e) => e.split(' '));
-    const [kind, from, to, last] = entries[0];
+    const [kind, from, to, last, body] = part.split(' ');
     if (kind === 'n' || kind === 'p')
       devices.push({
         name,
         line: {
           polarity: kind,
-          ...(from === entries[0][3] ? { capacitor: true } : {}),
+          ...(from === last ? { capacitor: true } : {}),
         } as FlatDevice['line'],
         at: { path: `${name}__` } as FlatDevice['at'],
-        wires: entries.map(([, d, g, s, b]) => ({ d, g, s, b })),
+        on: { d: from, g: to, s: last, b: body },
         inst: '',
       });
-    else if (kind === 'X') unsupported.push(notSupported(name, entries[0].slice(1)));
+    else if (kind === 'X') unsupported.push(notSupported(name, part.split(' ').slice(1)));
     else
       elements.push({
         sheet,

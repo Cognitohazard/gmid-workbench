@@ -6,7 +6,7 @@ import { freeNodes, type FreeFrom } from './balances';
 import { VOLTAGE_ROUNDING } from './checks';
 import { sizedAt, transistorsOf, type FlatCircuit, type FlatElement } from './flat';
 import { isLine } from './lines';
-import type { Level } from './structure';
+import type { Level } from './meaning';
 import { GROUND, type SetsGate } from './types';
 
 /** The two nodes of a current source: the one that it takes its current from, and the one that it brings it

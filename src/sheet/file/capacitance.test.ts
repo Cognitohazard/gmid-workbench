@@ -8,8 +8,8 @@ import { ALL_SHARES, TO_GATE, withShares } from '../../smallsignal/smallsignal.f
 import type { Term } from '../../smallsignal/terms';
 import { Calculation, type Pass } from '../calculate';
 import { openCircuit, withSearches } from '../circuit';
-import { cornerCheckDoc } from '../coverage';
-import { evaluateLines } from '../eval';
+import { sizedDesign } from '../sized';
+import { evaluateSheet } from '../eval';
 import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import { noValueText } from '../items';
 import type { LinedSheet } from '../lines';
@@ -24,6 +24,7 @@ import type { FileSheet, FileSized } from './form';
 import { filled, type Pair } from './pair';
 import { readSheet } from './read';
 import { split } from './split';
+import { numbersOf } from '../../grid';
 
 const charged = withShares(TO_GATE);
 const allCharged = withShares(ALL_SHARES);
@@ -35,7 +36,7 @@ const slow: DeviceTable = {
     quantities: new Map(
       [...charged.grid.quantities].map(([name, column]) => [
         name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => 0.8 * x) : column,
+        ['id', 'gm', 'gds', 'gmb'].includes(name) ? numbersOf(column).map((x) => 0.8 * x) : column,
       ]),
     ),
   },
@@ -82,9 +83,9 @@ describe('the capacitance of each node of the library', () => {
     'is the entry of the node in the small-signal circuit: %s',
     (path) => {
       const lines = readSheet(readingAll(wholeFile(path))).lines!;
-      const designed = evaluateLines(lines, allCharged, undefined, alone);
-      const sized = cornerCheckDoc(lines, designed).doc;
-      const atCorner = evaluateLines(sized, slow, undefined, { ...alone, cornerCheck: true });
+      const designed = evaluateSheet(lines, allCharged, undefined, alone);
+      const sized = sizedDesign(lines, designed).doc;
+      const atCorner = evaluateSheet(sized, slow, undefined, { ...alone, cornerCheck: true });
       const corner = passOf(sized, slow, atCorner);
       for (const pass of [passOf(lines, allCharged, designed), corner]) {
         const circuit = circuitOfSheet(pass);
@@ -106,7 +107,7 @@ describe('the capacitance of a node over a stretch of a searched voltage', () =>
     let count = 0;
     for (const path of LIBRARY.keys()) {
       const lines = readSheet(readingAll(wholeFile(path))).lines!;
-      const res = evaluateLines(lines, allCharged, undefined, alone);
+      const res = evaluateSheet(lines, allCharged, undefined, alone);
       const asked = { doc: lines, table: allCharged, resolveDevice: undefined };
       const circuit = openCircuit(asked);
       const pass = new Calculation(circuit).run(solvedValuesIn(res));
@@ -148,7 +149,7 @@ const stage = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet 
 const run = (file: FileSheet, on: DeviceTable = charged): SheetResult => {
   const { lines, findings } = readSheet(file);
   expect(findings).toEqual([]);
-  return evaluateLines(lines!, on);
+  return evaluateSheet(lines!, on);
 };
 const equation = (name: string, expr: string, unit = 'F') => ({ name, expr, unit });
 /** What the result says about the calculation of one node. */
@@ -192,7 +193,7 @@ describe('a stage sized for a bandwidth', () => {
         required: { 'V(out)': 0.9, GBW: 1e13 },
       });
       const { lines } = readSheet(file);
-      const pass = passOf(lines!, charged, evaluateLines(lines!, charged));
+      const pass = passOf(lines!, charged, evaluateSheet(lines!, charged));
       return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8]);
     };
     const is = partsFor('C(out)');
@@ -434,7 +435,7 @@ describe('a node without a number', () => {
       const { elements = [] } = mirror();
       const part = { name: 'C1', kind: 'C', between: ['mir', 'gnd'], value: 1e-15, ...C1 };
       const file = reading(`C(${node})`, { elements: [...elements, part] } as Partial<FileSheet>);
-      return evaluateLines(readSheet(file).lines!, charged);
+      return evaluateSheet(readSheet(file).lines!, charged);
     };
     const res = at('mir', { value: '' });
     expect(itemIn(res, 'c')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });

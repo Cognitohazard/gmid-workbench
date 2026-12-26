@@ -6,11 +6,11 @@ import { generateDemoDevice } from '../demo';
 import { runSheet } from './index';
 import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
 import { sheet, table, withNumbers } from './library.fixtures';
-import { olderForm } from './lines.fixtures';
 import { noNumberIn } from './nonumber';
 import type { DeviceTable } from '../types';
 import type { FileSheet } from './file';
-import type { SheetDoc, SheetResult, SheetVar } from './types';
+import type { SheetResult } from './types';
+import { type Column } from '../grid';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
@@ -123,7 +123,7 @@ describe('an equation and a check that read one quantity of a transistor with no
     );
     return ['twice', 'enough'].map((n) => r.items?.find((i) => i.name === n));
   };
-  const withQuantities = (change: (q: Map<string, Float64Array>) => void): DeviceTable => {
+  const withQuantities = (change: (q: Map<string, Column>) => void): DeviceTable => {
     const quantities = new Map(dev.grid.quantities);
     change(quantities);
     return { ...dev, grid: { ...dev.grid, quantities } };
@@ -202,51 +202,6 @@ describe('a name of the sheet that the engine also gives a number', () => {
       expect(r.verdict?.verdict).toBe('undetermined');
     }
   });
-
-  // Only a sheet with a transistor of its own reads the quantities of the transistor without a dot.
-  it.each(names.filter((n) => n !== 'q'))(
-    'is the %s that the sizing gives, for what a sheet with a transistor of its own reads after it',
-    (n) => {
-      const solving = (given: Partial<SheetVar>) =>
-        runSheet(
-          olderForm({
-            title: 'no number',
-            polarity: 'n',
-            formatVersion: 2,
-            nodes: 'none',
-            givens: { L: '0.5e-6', id: '1e-5', gm_id: '12', vds: '0.6' },
-            params: [
-              { name: n, value: 1, ...given },
-              {
-                name: 'z',
-                value: 0,
-                min: -1e3,
-                max: 1e3,
-                designConstraint: { lhs: `z + ${n}`, rhs: '2' },
-              },
-            ],
-            equations: [{ name: 'twice', expr: `2*${n}` }],
-            checks: [{ id: 'small', kind: 'spec', lhs: n, op: '<=', rhs: '1e6' }],
-          } satisfies SheetDoc),
-          dev,
-        );
-      // The relation of a solved param of that name reads the transistor's number too. So nothing
-      // determines the param, and what reads the name has the transistor's number all the same.
-      const typed = solving({});
-      const r = solving({ min: 0, max: 1, designConstraint: { lhs: `${n} + 1`, rhs: '5' } });
-      expect(typed.verdict?.verdict).toBe('feasible');
-      expect([r.values[n], r.values.z, r.values.twice]).toEqual([
-        typed.values[n],
-        typed.values.z,
-        typed.values.twice,
-      ]);
-      expect(r.items?.find((i) => i.kind === 'search' && i.name === n)).toMatchObject({
-        status: 'failed',
-        cause: { kind: 'not-determined', data: { why: 'under', names: [n] } },
-      });
-      expect(r.verdict?.verdict).toBe('undetermined');
-    },
-  );
 });
 
 describe('a check with an operator the engine does not know', () => {

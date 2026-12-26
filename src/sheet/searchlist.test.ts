@@ -4,18 +4,17 @@
 import { describe, expect, it } from 'vitest';
 import { Calculation, valueOf, type Pass } from './calculate';
 import { openCircuit, withSearches } from './circuit';
-import { evaluateLines } from './eval';
+import { evaluateSheet } from './eval';
 import { filled, nodesOf, readSheet, rename, split, type FileSheet, type Pair } from './file';
-import { olderForm } from './lines.fixtures';
 import { LIBRARY, table, wholeFile } from './library.fixtures';
-import { runSheet } from './index';
-import { searchOrder, searchPlan, solvedReadBy, treeOf } from './structure';
-import { solvedValuesIn, type SheetDoc, type SheetResult } from './types';
+import { searchPlan, solvedReadBy } from './graph';
+import { treeOf } from './structure';
+import { solvedValuesIn, type SheetResult } from './types';
 
 const library = [...LIBRARY.keys()].map((path) => ({ path, file: wholeFile(path) }));
 const fileOf = (path: string): FileSheet => library.find((e) => e.path === path)!.file;
 const calculated = (file: FileSheet): SheetResult =>
-  evaluateLines(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
+  evaluateSheet(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
 const listOf = (file: FileSheet) => treeOf(readSheet(file).lines!).graph.searched;
 
 /** A sheet with the width that its design has typed in some transistors, in place of their gm/ID. */
@@ -105,37 +104,4 @@ describe('the list of what is searched together', () => {
     }
     expect(moved).toBeGreaterThan(80);
   });
-
-  // In a sheet of the older form each value is searched with its own statement, so a statement that another value moves waits for it.
-  it.each([
-    ['each reads only the other', ['Y^2', '4'], ['X^3', '8'], [['X', 'Y']]],
-    ['one reads only the other', ['Y^2', '4'], ['X*Y', '8'], [['X', 'Y']]],
-    ['one reads neither', ['A', '1'], ['X*Y', '8'], [['X'], ['Y']]],
-  ] as const)(
-    'gives no number where a statement does not read its own value: %s',
-    (_, x, y, groups) => {
-      const found = (
-        name: string,
-        [lhs, rhs]: readonly [string, string],
-      ): SheetDoc['params'][number] => ({
-        name,
-        role: 'choice',
-        value: 1,
-        min: 0.1,
-        max: 10,
-        designConstraint: { lhs, rhs },
-      });
-      const doc = olderForm({
-        formatVersion: 2,
-        title: 'two values',
-        params: [{ name: 'A', role: 'spec', value: 1 }, found('X', x), found('Y', y)],
-        equations: [{ name: 'e', expr: 'X * Y' }],
-        checks: [],
-      });
-      expect(searchOrder(doc)).toEqual(groups);
-      const res = runSheet(doc, table);
-      expect(res.verdict?.verdict).toBe('undetermined');
-      expect(res.values.e).toBeUndefined();
-    },
-  );
 });

@@ -24,9 +24,9 @@ import { beyondHeld, lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { fingerWidthOf } from '../finger';
-import { fingerOn, inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
+import { fingerOn, type TransistorLine } from './lines';
 import { msg } from './scalar';
-import { widthInvariant } from './structure';
+import { widthInvariant } from './meaning';
 import { BIAS_AXES, OWN_DEVICE, joinProvide, sheetScalars, type SizingReport } from './types';
 
 /** How far a diode-connected device's drain voltage may sit from its gate voltage, relative to
@@ -582,7 +582,6 @@ function placeRead(
   { L, bias }: { readonly L: number; readonly bias: Biased['bias'] },
   stated: Stated,
 ): Record<string, number> {
-  if (!inNamesOfSheet(line)) return {};
   // A transistor connected as a diode has its drain voltage from the folded table.
   const vds = line.diode === true ? undefined : stated('vds');
   const vsb = stated('vsb') ?? bias.vsb;
@@ -591,7 +590,7 @@ function placeRead(
 
 /** The number of fingers of a transistor as a quantity of it, where a sheet reads it. */
 const fingersOf = (line: TransistorLine, table: DeviceTable, W: number): Record<string, number> => {
-  const Wf = isQuantity(line, FINGERS) ? fingerOn(line, table) : undefined;
+  const Wf = fingerOn(line, table);
   return Wf === undefined ? {} : { [FINGERS]: fingersIn(W, Wf) };
 };
 
@@ -623,7 +622,8 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   if (!table || !W || W < 0 || !W0 || W0 < 0 || vgs === undefined) return undefined;
   const at = placed(line, table, input);
   if ('error' in at || at.outside.length || bindProblem(boundBy(input))) return undefined;
-  const keys = [...BASE_KEYS].filter((k) => at.table.grid.quantities.has(k));
+  const { axes, quantities: columns } = at.table.grid;
+  const keys = [...BASE_KEYS].filter((k) => columns.has(k) || axes.some((a) => a.name === k));
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
   for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
@@ -684,7 +684,7 @@ function placed(
     ...pastLength,
     ...pastTable(table, 'vgs', input.states.has('vgs') ? input.stated('vgs') : undefined),
     // At a length that the table doesn't hold, it has no range of gm/ID either.
-    ...(inNamesOfSheet(line) && !pastLength.length ? pastInversion(table, L, input) : []),
+    ...(!pastLength.length ? pastInversion(table, L, input) : []),
   ];
   const at = biased(line, table, input, lacking, outside);
   return 'error' in at ? at : { ...at, L };
@@ -736,7 +736,7 @@ export function operatingPoint(
   // stand.
   const W = input.table?.meta.W ?? 1e-6;
   // In a sheet file, the statement that sets the size of a transistor can still be missing.
-  const isSizeOpen = inNamesOfSheet(line) && boundBy(input).length < 2;
+  const isSizeOpen = boundBy(input).length < 2;
   const read = readOn(
     line,
     input,
@@ -825,7 +825,7 @@ export function tableNames(
     ...namesGiven(table),
     ...selector,
     ...(folded ? ['vds'] : []),
-    ...(inNamesOfSheet(line) ? ['L', 'vds', 'vsb'] : []),
+    ...['L', 'vds', 'vsb'],
     ...Object.keys(fingersOf(line, table, NaN)),
   ]);
   const columns = new Map<string, string | undefined>();
@@ -850,7 +850,7 @@ export function tableNames(
     if (why === undefined) columns.set(name, name);
     else if (!used.has(to)) {
       columns.set(name, to);
-      const read = inNamesOfSheet(line) ? joinProvide(line.name, to) : to;
+      const read = joinProvide(line.name, to);
       note(
         column,
         `the table's "${column}" column is read as "${read}": ${why}, which keeps its meaning`,

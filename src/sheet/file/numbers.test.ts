@@ -6,7 +6,7 @@ import { gateArea } from '../../find';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { sizedNetlist, spiceText } from '../spice';
 import type { SheetBlockReport, SheetResult } from '../types';
 import { linesOnTables } from './file.fixtures';
@@ -39,7 +39,7 @@ const linesOf = (data: object) => {
 /** The numbers of a sheet, where a design can name the table of some transistors. */
 const calculated = (data: object, tables?: Record<string, string>): SheetResult => {
   const lines = tables ? linesOnTables(fileOf(data), tables) : linesOf(data);
-  return evaluateLines(lines, undefined, (name) => TABLES[name]);
+  return evaluateSheet(lines, undefined, (name) => TABLES[name]);
 };
 const verdictOf = (r: SheetResult): string[] => verdictText(r.verdict!).map(lineText);
 
@@ -244,7 +244,7 @@ describe('a second placement', () => {
         equations: [{ name: 'I_vdd', expr: 'a.M1.id + b.M1.id' }],
         sheets: [sheet('stage', stage)],
       });
-      const r = evaluateLines(lines, undefined, (name) => TABLES[name]);
+      const r = evaluateSheet(lines, undefined, (name) => TABLES[name]);
       return { r, area: gateArea(lines, r), netlist: spiceText(sizedNetlist(lines, r)) };
     });
     const { verdict, checks, rangeEnds = [], values } = placed.r;
@@ -545,7 +545,7 @@ describe('a part that is not supported', () => {
     const deviceOf = Object.assign(() => tables, { byPolarity: () => ['nch'] });
     const runs = (elements: object[]) => {
       const keys = ['tt', 'ss'].map(at);
-      return runConditions(ranged(elements), tables, keys, deviceOf, undefined, at('tt'));
+      return runConditions(ranged(elements), tables, keys, deviceOf, at('tt'));
     };
     const clamp = { ...Q1, nodes: { c: 'vdd', b: 'in', e: 'gnd' } };
     const [part, without] = [runs([clamp]), runs([])].map((of) =>
@@ -607,7 +607,7 @@ describe('a part whose entry has a mistake', () => {
     return { lines: lines!, message: findings[0].message };
   };
   const broken = (data: object): SheetResult =>
-    evaluateLines(read(data).lines, undefined, (name) => TABLES[name]);
+    evaluateSheet(read(data).lines, undefined, (name) => TABLES[name]);
   /** What the stage `path` and the node of its drain say, where the entry of `part` has the mistake. */
   const withheld = (path: string, node: string, part: string): Record<string, string> => {
     const why = `is not calculated, because the entry of component ${part} has a mistake.`;

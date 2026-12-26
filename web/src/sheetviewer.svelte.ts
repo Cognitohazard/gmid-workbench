@@ -54,7 +54,7 @@ export interface ViewerEntry extends Viewed {
 }
 
 const rowsOf = ({ host }: ViewedSheet): TransistorRow[] =>
-  host.rows?.groups.flatMap((g) => g.rows) ?? [];
+  host.rows.groups.flatMap((g) => g.rows) ?? [];
 
 const sizingOf = ({ result }: ViewedSheet, name: string): SizingReport | undefined =>
   result?.blocks?.find((b) => b.name === name)?.sizing;
@@ -146,7 +146,7 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
 
   const valueOf = (quantity: string): ViewedValue => {
     const { host } = now!.sheet;
-    return viewedValue(host.counted!, host.rows!, row!, quantity);
+    return viewedValue(host.counted, host.rows, row!, quantity);
   };
   /** The number that the sheet calculated for a quantity of the transistor. */
   const numberOf = (quantity: string, name = row?.name): number | undefined =>
@@ -168,7 +168,7 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
     }
     if (!at || typeof at.length === 'string') return undefined;
     const { host } = now.sheet;
-    return viewedValue(host.counted!, host.rows!, at, LENGTH_AXIS).number;
+    return viewedValue(host.counted, host.rows, at, LENGTH_AXIS).number;
   });
   const statedGmId = $derived(now && valueOf(GM_ID).number);
   const isOfNow = $derived(!!now?.sheet.isCurrent && tried === undefined);

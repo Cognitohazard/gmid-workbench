@@ -22,7 +22,7 @@
 // One design across the conditions. A set of conditions is one question about ONE design: it is
 // sized once, at the base condition, and every other condition is asked about that same
 // hardware — the widths and lengths the base run produced, its currents, and the gate biases it
-// needed — with only the operating point re-settled (see cornerCheckDoc). A run that re-sized the
+// needed — with only the operating point re-settled (see sizedDesign). A run that re-sized the
 // design at each condition would describe one chip per corner; only one of them is built.
 //
 // Two questions, never one. FEASIBILITY is asked once, where the design is sized: can this
@@ -100,12 +100,9 @@ import type {
   Region,
   BindingNamer,
   DeviceResolver,
-  NamedBinding,
   NodesReport,
   RunOptions,
   SheetBlockReport,
-  SheetDoc,
-  SheetRefIndex,
   RangeEndReport,
   SheetResult,
   SheetSweep,
@@ -121,12 +118,10 @@ import {
   SWEEP_POINTS,
   bindingCheck,
   clampMargin,
-  typedVoltages,
   headroomOver,
   limitingCheck,
   marginOf,
   tightestRequirement,
-  namedBindings,
   outsideIn,
   rangeEndFinished,
   sweepOf,
@@ -144,6 +139,7 @@ import { asksEveryPoint, withValidation } from '../sheet/items';
 import { treeOf } from '../sheet/structure';
 import { withoutWidths } from '../sheet/widths';
 import {
+  withFound,
   PATH_SEP,
   blockPath,
   isHardCheck,
@@ -168,15 +164,20 @@ import {
 import { sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
-import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
+import { sizedDesign, withNominalRange, type SizedHardware } from '../sheet/sized';
 import { holdDesign, type HeldDesign } from '../sheet/held';
-import { openedSheet } from '../sheet/resolve';
 import { unwalkedReport } from '../sheet/wiring';
-import { evaluateLines, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
+import { evaluateSheet, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import { devicesOf, fingerProblem, tablesAsked } from '../sheet/devices';
+import {
+  devicesOf,
+  fingerProblem,
+  namedBindings,
+  tablesAsked,
+  type NamedBinding,
+} from '../sheet/devices';
 import { fingerChoices, fingerOf, withFingers } from '../sheet/fingers';
-import { asLines, type LinedSheet } from '../sheet/lines';
+import { type LinedSheet } from '../sheet/lines';
 
 // --- condition identity --------------------------------------------------------
 
@@ -282,14 +283,14 @@ export type DevicePolarity = 'n' | 'p' | 'unknown';
 /** The table's process namespace as supplied, or `''` when it declares none. Falls back to the
  *  legacy `extra` entry so a table stored before `# pdk:` was promoted groups with a freshly
  *  imported copy of the same file instead of forming a second, blank-namespace device. */
-export function pdkOf(t: AnyTable): string {
+export function pdkOf(t: Pick<AnyTable, 'meta'>): string {
   const declared = t.meta.pdk ?? extraScalar(t, 'pdk');
   return declared === undefined ? '' : String(declared).trim();
 }
 
 /** The grouping tuple: process namespace, device name, declared polarity — all normalized, so
  *  case and surrounding space never split one device into two. */
-function deviceKeyOf(t: AnyTable): [string, string, DevicePolarity] {
+function deviceKeyOf(t: Pick<AnyTable, 'id' | 'meta'>): [string, string, DevicePolarity] {
   return [
     pdkOf(t).toLowerCase(),
     t.id.device.trim().toLowerCase(),
@@ -422,6 +423,18 @@ export function groupDevices(
   tables: readonly AnyTable[],
   opts?: GroupDevicesOptions,
 ): CharacterizedDevice[] {
+  const members = new Map<string, AnyTable[]>();
+  for (const [i, uid] of groupedUids(tables).entries()) {
+    const list = members.get(uid);
+    if (list) list.push(tables[i]);
+    else members.set(uid, [tables[i]]);
+  }
+  return [...members].map(([uid, conditions]) => buildDevice(uid, conditions, opts));
+}
+
+/** The `CharacterizedDevice.deviceUid` that each of some tables has when they are grouped together
+ *  (groupDevices). It reads only who a table is, so a table whose file is not read yet can be among them. */
+export function groupedUids(tables: readonly Pick<AnyTable, 'id' | 'meta'>[]): string[] {
   const raw = tables.map(deviceKeyOf);
 
   // Declared namespaces per device name; a blank one joins the sole candidate.
@@ -448,25 +461,12 @@ export function groupDevices(
     set.add(k[2]);
     polsByGroup.set(group, set);
   }
-  const effKey = (k: readonly [string, string, DevicePolarity]): string => {
+  return raw.map((k) => {
     const pdk = effPdk(k);
     const pols = polsByGroup.get(JSON.stringify([pdk, k[1]]));
     const pol = k[2] !== 'unknown' ? k[2] : pols?.size === 1 ? [...pols][0] : 'unknown';
     return JSON.stringify([pdk, k[1], pol]);
-  };
-
-  const order: string[] = [];
-  const members = new Map<string, AnyTable[]>();
-  for (let i = 0; i < tables.length; i++) {
-    const uid = effKey(raw[i]);
-    const list = members.get(uid);
-    if (list) list.push(tables[i]);
-    else {
-      members.set(uid, [tables[i]]);
-      order.push(uid);
-    }
-  }
-  return order.map((uid) => buildDevice(uid, members.get(uid) ?? [], opts));
+  });
 }
 
 function buildDevice(
@@ -660,12 +660,10 @@ export function axisSignature(t: AnyTable): string {
 
 // --- the run transition ------------------------------------------------------
 
-/** Who names the device of an issue: the blocks, or the transistors of a sheet file, by their paths. The
- *  device of the sheet itself has none. */
+/** Who names the device of an issue: the transistors, by their paths. The device of the sheet itself has
+ *  none. */
 interface AskedBy {
-  readonly block?: string;
-  readonly blocks?: readonly string[];
-  readonly isTransistor?: true;
+  readonly transistors?: readonly string[];
 }
 
 /** Why a condition could not be evaluated. Kinds, not prose, so a UI can group and act on
@@ -676,11 +674,8 @@ interface AskedBy {
  *  conditions cannot serve one sheet interchangeably, so no condition of it projects until the
  *  imports agree — the same fact device QA reports as an error.
  *
- *  Two are about holding one design across conditions. `no-design` says there is nothing to
- *  hold: the base condition was not evaluated, or several conditions were asked about and none
- *  is the base. `assumed-level` says the design rests on a voltage its sheet types although its
- *  own parts determine it (class `assumed`): held fixed at another condition, a typed guess
- *  proves nothing about the hardware, so the question is declined rather than answered. */
+ *  `no-design` says that there is no design to hold across conditions: the base condition was not
+ *  evaluated, or several conditions were asked about and none is the base. */
 export type ConditionIssueKind =
   | 'absent-condition'
   | 'ambiguous-condition'
@@ -689,15 +684,13 @@ export type ConditionIssueKind =
   | 'invalid-sheet-or-ref'
   | 'runtime-evaluation'
   | 'no-design'
-  | 'assumed-level'
   | 'unrecorded-hold';
 
 /**
  * Why a condition was not evaluated, as data. Its text is conditionIssueText's (./describe.ts).
- *  - `absent-condition`: a device the run needs is not there. `missing: 'device'` — a block names a
- *    device that is not loaded (`block` is the block's path); `missing: 'condition'` — the device
- *    has no table at this condition (`block`, where a block asked for it). Where blocks ask,
- *    `blocks` is every block that names the same binding, `block` first; the issue is said once.
+ *  - `absent-condition`: a device the run needs is not there. `missing: 'device'` — a transistor names a
+ *    device that is not loaded; `missing: 'condition'` — the device has no table at this condition.
+ *    `transistors` is every transistor that names the device, by its path; the issue is said once.
  *  - `ambiguous-condition`: two or more tables of `device` claim this condition.
  *  - `incompatible-table`: the tables of `device` do not sweep the same axes, so none projects.
  *  - `finger-width`: the tables of `device` are for the finger widths `loaded` [m], and none is for
@@ -711,7 +704,6 @@ export type ConditionIssueKind =
  *    about and none is the one the design is sized at; `'no-design-at-base'` — the run at `base`,
  *    where the design is sized, gives no design (hasDesign); `on` is each item it rests on, the
  *    pointers a range end not calculated carries (notCalculated).
- *  - `assumed-level`: the design rests on the levels `names`, classed assumed.
  *  - `unrecorded-hold`: the design run recorded no gate voltage to hold the levels `names` at.
  */
 export type ConditionIssue =
@@ -744,7 +736,6 @@ export type ConditionIssue =
       readonly base: ConditionKey;
       readonly on: readonly ItemRef[];
     }
-  | { readonly kind: 'assumed-level'; readonly names: readonly ItemRef[] }
   | { readonly kind: 'unrecorded-hold'; readonly names: readonly ItemRef[] };
 
 /** An item's reference, without its status. */
@@ -770,8 +761,7 @@ function valueRef(qualified: string): ItemRef {
 export interface CompliancePoint {
   /** The range end's name. Absent at the centre. */
   readonly rangeEnd?: string;
-  /** At a corner of the operating axes, the end of each axis and its value there, in axis order
-   *  (RangeEndReport.corner). */
+  /** At a range end, the end of each axis and its value there, in axis order (RangeEndReport.corner). */
   readonly corner?: CornerKey;
   /** The devices this point read beyond their tables (see OutsideTable): the same records the
    *  run's result carries. Absent where every device was read on its table. */
@@ -810,11 +800,10 @@ export type ConditionRun =
       readonly result?: SheetResult;
       /** The item list the issues point into: on a condition declined because the sheet does not
        *  validate, the list validation's findings make (withFindings); on one declined after the
-       *  design point ran (it has no design, or it rests on an assumed level), the design point's
-       *  list. */
+       *  design point ran, because it has no design, the design point's list. */
       readonly items?: readonly Item[];
-      /** On a condition declined because the design cannot be held there (`assumed-level`,
-       *  `unrecorded-hold`): the DC wiring report saying the check did not run (see
+      /** On a condition declined because the design cannot be held there
+       *  (`unrecorded-hold`): the DC wiring report saying the check did not run (see
        *  unwalkedReport), as a range end declined for the same reason carries it. */
       readonly nodes?: NodesReport;
     };
@@ -912,13 +901,12 @@ export interface ConditionPreflight {
  * reports them before any device is asked.
  */
 export function preflightCondition(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
 ): ConditionPreflight {
-  const sheet = openedSheet(doc, refs).doc;
+  const sheet = withFound(doc);
   return preflightTables(withFingers(sheet), primaryDevice, key, deviceOf);
 }
 
@@ -926,13 +914,13 @@ export function preflightCondition(
  *  those of the finger widths that the sheet states. A sweep of the choice `sweep` that is a finger width
  *  reads those of every loaded one. */
 export function tablesRead(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
-  { refs, sweep }: { readonly refs?: SheetRefIndex; readonly sweep?: string } = {},
+  { sweep }: { readonly sweep?: string } = {},
 ): AnyTable[] {
-  const sheet = openedSheet(doc, refs).doc;
+  const sheet = withFound(doc);
   const isOfAll = sweep !== undefined && fingerChoices(sheet).has(sweep);
   const read = tablesAsked(boundForRun(sheet, primaryDevice, deviceOf)).flatMap((asked) => {
     const device = asked.device === undefined ? primaryDevice : deviceOf(asked.device);
@@ -950,41 +938,36 @@ function preflightTables(
   deviceOf: DeviceLookup,
 ): ConditionPreflight {
   const issues: ConditionIssue[] = [];
-  // Each device is asked once for each finger width, and its issue names every block that asks.
+  // Each device is asked once for each finger width, and its issue names every transistor that asks.
   const asked = tablesAsked(sheet);
   const [own] = asked;
-  const namedBy = (blocks: readonly string[]): AskedBy => ({
-    block: blocks[0],
-    blocks,
-    ...(sheet.fromFile ? { isTransistor: true } : {}),
-  });
   let isOwnTold = false;
   let primary: AnyTable | undefined;
-  for (const { device: binding, finger, blocks, isRead } of asked) {
+  for (const { device: binding, finger, transistors, isRead } of asked) {
     const device = binding === undefined ? primaryDevice : deviceOf(binding);
     if (!device) {
       issues.push({
         kind: 'absent-condition',
         device: binding ?? '',
         missing: 'device',
-        ...namedBy(blocks),
+        transistors,
       });
       continue;
     }
-    // What a block that is bound to the sheet's own device lacks is one problem with what the sheet
+    // What a transistor that is bound to the sheet's own device lacks is one problem with what the sheet
     // lacks.
     if (isOwnTold && device.deviceUid === primaryDevice.deviceUid && Object.is(finger, own.finger))
       continue;
     const issue = canProjectAt(device, key, finger);
-    if (!issue && !blocks.length) primary = tableAt(device, key, finger);
+    if (!issue && !transistors.length) primary = tableAt(device, key, finger);
     // An open finger width is no problem where every transistor has its own.
     if (!issue || (issue.kind === 'finger-width' && !isRead)) continue;
     issues.push({
       ...issue,
       ...(issue.kind === 'finger-width' && finger === undefined ? { hasNoKey: true } : {}),
-      ...(blocks.length ? namedBy(blocks) : {}),
+      ...(transistors.length ? { transistors } : {}),
     });
-    isOwnTold ||= !blocks.length;
+    isOwnTold ||= !transistors.length;
   }
   return { primary, issues };
 }
@@ -1003,9 +986,6 @@ interface PreparedRun {
   /** The item list validation's findings make (withFindings), where there are blockers. */
   readonly items?: readonly Item[];
   readonly bindings: readonly NamedBinding[];
-  /** The assumed DC inputs of the resolved tree — a fact about the document, so it is the same
-   *  for every condition and attached to each result as `runSheet` attaches it. */
-  readonly assumptions: readonly string[];
 }
 
 /** The channel type a device's tables declare (the first that declares one). */
@@ -1016,33 +996,26 @@ const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
  *  evaluation applies): its blocks bound or withheld by declared channel type, so a run
  *  preflights the devices it will size on. */
 export function boundForRun(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   deviceOf: DeviceLookup,
 ): LinedSheet {
   const byPolarity = deviceOf.byPolarity;
   const first = primaryDevice.conditions[0];
-  const sheet = withFingers(asLines(doc));
+  const sheet = withFingers(doc);
   if (!byPolarity || !first) return sheet;
   const process = pdkOf(first);
   return bindDeclaredPolarity(sheet, channelOf(primaryDevice), {
     byPolarity: (p) => byPolarity(p, process),
-    polarityOf: (b) => {
-      const d = deviceOf(b);
-      return d && channelOf(d);
-    },
   }).doc;
 }
 
-function prepareRun(doc: SheetDoc | LinedSheet, refs?: SheetRefIndex): PreparedRun {
-  const resolved = openedSheet(doc, refs);
-  const sheet = resolved.doc;
+function prepareRun(doc: LinedSheet): PreparedRun {
+  const sheet = withFound(doc);
   const warnings = validateSheet(sheet);
   // A name declared twice stops no run: the evaluation withholds what reads the name, and its
   // result carries the same finding.
-  const errors = [...resolved.warnings, ...warnings].filter(
-    (w) => w.severity === 'error' && w.rule !== 'sheet-structure',
-  );
+  const errors = warnings.filter((w) => w.severity === 'error' && w.rule !== 'sheet-structure');
   // Each finding on the item it is about, with the cause the sheet gives it: the same function the
   // sheet's own run uses for validation's findings, from the findings alone.
   const blockers = errors.map((w): ConditionIssue => ({
@@ -1056,9 +1029,7 @@ function prepareRun(doc: SheetDoc | LinedSheet, refs?: SheetRefIndex): PreparedR
     ...(errors.length
       ? { items: withFindings([], errors, sheet, 'validation', { uncovered: true }) }
       : {}),
-    assumptions: typedVoltages(sheet).assumed,
-    // The tree is already resolved, so this walk adds no warnings of its own.
-    bindings: blockers.length && !sheet.fromFile ? [] : namedBindings(sheet).bindings,
+    bindings: namedBindings(sheet),
   };
 }
 
@@ -1080,14 +1051,13 @@ function prepareRun(doc: SheetDoc | LinedSheet, refs?: SheetRefIndex): PreparedR
  * evaluates at one condition without the resolver being consulted for them.
  */
 export function runCondition(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
   opts: RunOptions = {},
 ): ConditionRun {
-  const [run] = runConditions(doc, primaryDevice, [key], deviceOf, refs, undefined, opts);
+  const [run] = runConditions(doc, primaryDevice, [key], deviceOf, undefined, opts);
   return run;
 }
 
@@ -1096,7 +1066,7 @@ export function runCondition(
  * no base is given, at the single condition asked about — by the same transition `runCondition`
  * makes. Every other condition is then asked about THAT hardware: its givens rewritten to the
  * widths, lengths and currents the base run produced and its imposed nodes fixed by the gate
- * biases it needed (cornerCheckDoc), evaluated on that condition's tables with the operating point
+ * biases it needed (sizedDesign), evaluated on that condition's tables with the operating point
  * free to re-settle. So the run at the base reads `design: 'sized'` and every other `'checked'`.
  *
  * The base condition is part of every answer — the design's own verdict is there — so its run is
@@ -1104,25 +1074,20 @@ export function runCondition(
  *
  * Refusals, each answered per condition and never folded into a verdict:
  *  - several conditions and no base: nothing says where the design is sized (`no-design`);
- *  - the base was not evaluated: there is no hardware to hold (`no-design`);
- *  - the design rests on an assumed voltage: holding a typed guess across conditions would
- *    report on a design nobody can build (`assumed-level`). The check is the sheet's own list
- *    of assumed inputs, which is every one that reaches a device's sizing — wider than the ones
- *    that reach a bias, so a guess that only scales a width declines the question too.
+ *  - the base was not evaluated: there is no hardware to hold (`no-design`).
  * Everything that does not depend on the condition (resolving, validating, collecting bindings)
  * is done once for the set.
  */
 export function runConditions(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
   base?: ConditionKey,
   opts: RunOptions = {},
 ): ConditionRun[] {
   const { settings } = opts;
-  const prepared = prepareRun(doc, refs);
+  const prepared = prepareRun(doc);
   const runs = runSet(
     prepared,
     primaryDevice,
@@ -1143,7 +1108,7 @@ export function runConditions(
  *  (comparedWithTable), and the verdict that each point then has. `doc` is the sheet with its references
  *  resolved. The same list where nothing waits for an error. */
 export function withTableErrors(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   runs: ConditionRun[],
   errorsOf: (run: ConditionRun) => ErrorsOfPoint,
 ): ConditionRun[] {
@@ -1151,7 +1116,7 @@ export function withTableErrors(
     points.some((p) => p.verdict?.notCompared) ||
     [result, ...(result?.rangeEnds ?? [])].some((at) => at?.leavesPoint === 'not-compared');
   if (!runs.some(isOpen)) return runs;
-  const sheet = openedSheet(doc).doc;
+  const sheet = withFound(doc);
   return runs.map((run) => {
     if (!run.result) return run;
     const isHeld = run.design === 'checked';
@@ -1237,8 +1202,7 @@ function runSet(
 }
 
 /** The design that the run at `at` sized, held for the other conditions, and for other numbers of the
- *  value `moves`; or what stops it being held anywhere else: it was not sized, or it rests on an assumed
- *  level. */
+ *  value `moves`; or what stops it being held anywhere else: it was not sized. */
 function heldFrom(
   prepared: PreparedRun,
   sized: ConditionRun,
@@ -1256,19 +1220,14 @@ function heldFrom(
       },
       items,
     };
-  if (prepared.assumptions.length)
-    return {
-      issue: { kind: 'assumed-level', names: prepared.assumptions.map(valueRef) },
-      items,
-    };
-  return withNominalRange(cornerCheckDoc(prepared.doc, sized.result, moves), sized.result);
+  return withNominalRange(sizedDesign(prepared.doc, sized.result, moves), sized.result);
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
 export interface ProbedPoint {
-  /** Whether the point answers for its design: the engine calculated it, its run raised no error,
-   *  and the design rests on no assumed voltage. A value that only advisory requirements read raises
-   *  none, so the point still answers without it, and its verdict may then be undetermined. */
+  /** Whether the point answers for its design: the engine calculated it, its run raised no error, and no
+   *  requirement misses that another operating point can meet. A value that only advisory requirements read
+   *  raises none, so the point still answers without it, and its verdict may then be undetermined. */
   readonly answered: boolean;
   /** Whether it answers, and its verdict is not undetermined, for example because of a mistake in an
    *  equation that no requirement reads. */
@@ -1311,16 +1270,15 @@ const isSameNumber = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 
  * holds it. The operating range of that value gives no points, because the search moves the value itself.
  */
 export function pointProbe(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
   base?: ConditionKey,
   opts: Pick<RunOptions, 'settings'> = {},
   outside?: string,
 ): PointProbe {
-  const whole = prepareRun(doc, refs);
+  const whole = prepareRun(doc);
   const prepared =
     outside === undefined ? whole : { ...whole, doc: withoutRange(whole.doc, outside) };
   const sizedAt = base ?? keys[0];
@@ -1412,7 +1370,9 @@ export function pointProbe(
         rangeEnd === undefined
           ? made.result !== undefined && whyUnmeasured(made.result) === undefined
           : end !== undefined && rangeEndFinished(end);
-      const answered = measured && !prepared.assumptions.length;
+      // A miss that another operating point can meet says nothing about the design.
+      const isOpen = !!report?.items?.some((i) => i.status === 'failed' && i.openBy);
+      const answered = measured && !isOpen;
       const { verdict } = made.points.find((p) => p.rangeEnd === rangeEnd)?.verdict ?? {};
       return {
         answered,
@@ -1449,24 +1409,22 @@ export interface ConditionSweep extends SheetSweep {
  * with `base` the same condition, each sample sizes the design at `key` — the numbers sweepSheet
  * gives on `key`'s tables. With another `base`, each sample is the two-condition question
  * runConditions answers: the design sized at `base` with the knob at that value, then held at
- * `key` by the same hold (cornerCheckDoc), and the sample reads the corner check. So the curve is where
+ * `key` by the same hold (sizedDesign), and the sample reads the corner check. So the curve is where
  * the design built for each knob value keeps working at `key`, and it is twice the work of a plain
  * sweep, not one sweep per condition.
  *
- * A sample refused before anything ran — the base did not stand, a table is missing, the design
- * rests on an assumed level — carries no margins and no verdict; one that ran and did not complete
- * carries what it measured with `complete` false, as a plain sweep's does. Neither passes, and the
- * reason is the run's, as the condition breakdown reports it. Validation and binding collection run
- * once for the sweep, as sweepOf validates once. `at` names the parameter as in sweepSheet. Pure; never
- * throws.
+ * A sample refused before anything ran — the base did not stand, or a table is missing — carries no
+ * margins and no verdict; one that ran and did not complete carries what it measured with `complete`
+ * false, as a plain sweep's does. Neither passes, and the reason is the run's, as the condition
+ * breakdown reports it. Validation and binding collection run once for the sweep, as sweepOf validates
+ * once. `at` names the parameter as in sweepSheet. Pure; never throws.
  */
 export function sweepAtCondition(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   at: string,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
   opts: SweepOptions & { readonly base?: ConditionKey; readonly points?: number } = {},
 ): ConditionSweep {
   const base = opts.base ?? key;
@@ -1479,7 +1437,7 @@ export function sweepAtCondition(
   const v = swept.params.find((p) => p.name === param);
   // Prepared once, at the stand-in value sweepOf validates with; each sample swaps in its own
   // sheet, which differs from it only in the swept value.
-  const prepared = prepareRun(sweepable(v) ? withParams(swept, { [param]: v.min }) : swept, refs);
+  const prepared = prepareRun(sweepable(v) ? withParams(swept, { [param]: v.min }) : swept);
   const sample = (d: LinedSheet): SweepSample => {
     const runs = runSet(
       { ...prepared, doc: d },
@@ -1507,7 +1465,6 @@ export function sweepAtCondition(
     range === 'checked' ? swept : withoutRange(swept),
     param,
     fingers ?? opts.points ?? SWEEP_POINTS,
-    refs,
     sample,
     opts.windows ? sample : undefined,
     range,
@@ -1547,11 +1504,10 @@ function refused(
       ? prepared.items
       : pointed;
   const point = (end?: RangePoint): CompliancePoint => ({
-    ...(end === undefined ? {} : { rangeEnd: end.name }),
-    ...(end?.corner ? { corner: end.corner } : {}),
+    ...(end && { rangeEnd: end.name, corner: end.corner }),
   });
   const ends = rangePoints(prepared.doc);
-  const unheld = issues.some((i) => i.kind === 'assumed-level' || i.kind === 'unrecorded-hold');
+  const unheld = issues.some((i) => i.kind === 'unrecorded-hold');
   const nodes = unheld ? unwalkedReport(prepared.doc) : undefined;
   return {
     state: 'not-evaluated',
@@ -1581,8 +1537,7 @@ function runPrepared(
   const prepared = given;
   // A sheet from a file is calculated with an error of the check too, as runSheet does, so that a design that
   // is not finished has every number that the error does not touch. It gives no sizes to check elsewhere.
-  if (prepared.blockers.length && (held || !prepared.doc.fromFile))
-    return refused(prepared, key, design, prepared.blockers);
+  if (prepared.blockers.length && held) return refused(prepared, key, design, prepared.blockers);
   // The devices preflighted are the ones the engine will size on: with the blocks it binds by
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? prepared.doc;
@@ -1597,7 +1552,7 @@ function runPrepared(
   const unbound = issues.filter(unresolvable);
   const sizedWithout = !held && unbound.length > 0 && unbound.length === issues.length;
   if (issues.length && !sizedWithout) return refused(prepared, key, design, issues);
-  // A hold the base run recorded no value for has nothing to be held at (see cornerCheckDoc).
+  // A hold the base run recorded no value for has nothing to be held at (see sizedDesign).
   if (held?.unrecorded.length)
     return refused(prepared, key, design, [
       { kind: 'unrecorded-hold', names: held.unrecorded.map(valueRef) },
@@ -1610,7 +1565,7 @@ function runPrepared(
   // Where the sheet's own device gives no table, the engine is told why (DeviceResolver.ownDevice).
   const own =
     primary === undefined
-      ? issues.find((i) => unresolvable(i) && 'device' in i && i.block === undefined)
+      ? issues.find((i) => unresolvable(i) && 'device' in i && !i.transistors)
       : undefined;
   const projected = projectingResolver(deviceOf, key, primaryDevice);
   // The sheet's device named as a block bound to it would name it (the lookup's namer, through
@@ -1632,9 +1587,8 @@ function runPrepared(
           },
         })
       : projected;
-  const evaluated = evaluateLines(toRun, primary, resolve, {
+  const evaluated = evaluateSheet(toRun, primary, resolve, {
     cornerCheck: held !== undefined,
-    assumed: prepared.assumptions,
     settings,
     ...(operatingPoint ? { operatingPoint: true } : {}),
     ...end,
@@ -1642,12 +1596,9 @@ function runPrepared(
   // As runSheet does: what the tables of the transistors give is said once for this run, with the
   // tables this condition binds.
   const bound = tableWarnings(toRun, primary, resolve);
-  const result: SheetResult = {
-    ...(prepared.blockers.length
-      ? withCheck(toRun, evaluated, prepared.warnings, bound, held !== undefined)
-      : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? [])),
-    assumptions: [...prepared.assumptions],
-  };
+  const result: SheetResult = prepared.blockers.length
+    ? withCheck(toRun, evaluated, prepared.warnings, bound, held !== undefined)
+    : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? []);
   // Whether every number of the run is there (isComplete): what a condition that was not evaluated
   // means, apart from what the design is.
   const completed = isComplete(result);
@@ -1661,7 +1612,7 @@ function runPrepared(
     centre,
     ...(result.rangeEnds ?? []).map((e): CompliancePoint => ({
       rangeEnd: e.name,
-      ...(e.corner ? { corner: e.corner } : {}),
+      corner: e.corner,
       ...(e.outside ? { outside: e.outside } : {}),
       ...(e.verdict ? { verdict: e.verdict } : {}),
     })),
@@ -1715,13 +1666,13 @@ export function canProjectAt(
   return undefined;
 }
 
-/** A preflight issue the engine can size around (runPrepared): a block's device with no single
+/** A preflight issue the engine can size around (runPrepared): a transistor's device with no single
  *  table at the condition (not loaded, none at it, more than one claiming it, or tables that
  *  disagree), or the sheet's own device where more than one table claims the condition or its
  *  tables disagree. A finger width without a table is one too. A sheet asked at a condition its own
  *  device has no table at is refused. */
 const unresolvable = (i: ConditionIssue): boolean =>
-  'device' in i && (i.block !== undefined || i.kind !== 'absent-condition');
+  'device' in i && (i.transistors !== undefined || i.kind !== 'absent-condition');
 
 /** Why a device gives no table here, from its preflight issue. */
 const unresolvedOf = (issue: ConditionIssue): UnresolvedDevice => {

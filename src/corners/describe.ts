@@ -12,7 +12,7 @@
 //
 // Pure; zero DOM.
 
-import type { BindingNamer, SheetDoc } from '../sheet';
+import type { BindingNamer } from '../sheet';
 import {
   andLines,
   describe,
@@ -68,6 +68,7 @@ import {
 } from './index';
 import { CONDITION_SEP, temperatureText, valueIn } from '../condition';
 import { UNIT_SPACE } from '../units';
+import type { LinedSheet } from '../sheet/lines';
 
 /** Sentences, and the notes of the conditions they name (conditionNote), kept apart so a reader
  *  can show each note once. */
@@ -300,7 +301,7 @@ const failedClauses = (failed: Verdict<string>['failed']): Line =>
   andLines(distinct(failed.map((f) => withheldClause(pointerTo(f)))));
 
 /** What a range end sets, in words: "sets CM_dc to 1 V", with the unit the sheet gives the param. */
-function setsText(set: Readonly<Record<string, number>>, doc?: Pick<SheetDoc, 'params'>): Line {
+function setsText(set: Readonly<Record<string, number>>, doc?: Pick<LinedSheet, 'params'>): Line {
   const unit = (n: string): string | undefined => doc?.params.find((p) => p.name === n)?.unit;
   const parts = Object.entries(set).map(([n, v]) => {
     return t`${nm(n)} to ${quantityText(v, unit(n))}`;
@@ -343,7 +344,7 @@ export interface PointPlace {
   /** The device whose conditions name the place (conditionWords). */
   readonly device?: CharacterizedDevice;
   /** The sheet, for the units of what a range end sets. */
-  readonly doc?: Pick<SheetDoc, 'params'>;
+  readonly doc?: Pick<LinedSheet, 'params'>;
   /** How a device binding a block names is written (conditionIssueText); as stored without one. */
   readonly nameBinding?: BindingNamer;
   /** The run that sized the design, for why a checked point waits on it (noDesignClause); without it,
@@ -625,21 +626,20 @@ export function conditionIssueText(
   nameBinding?: BindingNamer,
 ): Said {
   const where = conditionWords(device, key);
-  // An issue about a device a block NAMES carries the binding the sheet stores; the caller says
+  // An issue about a device a transistor NAMES carries the binding the sheet stores; the caller says
   // how a reader meets it. Every other device field is the device's own name already.
   const bound = (binding: string): string => (nameBinding ? nameBinding(binding) : binding);
   const said = (lines: Line[]): Said => ({ lines, notes: notesOf(device, [key]) });
-  const askedBy = 'isTransistor' in issue && issue.isTransistor ? 'Transistor' : 'Block';
   // A device problem in the words the verdict gives it too (deviceProblemText), then what it did,
-  // and the blocks that are sized on the device where the sheet's own device is another.
+  // and the transistors that are sized on the device where the sheet's own device is another.
   const sizedOn = (name: string): Line[] => {
-    const blocks = 'blocks' in issue ? (issue.blocks ?? []) : [];
-    if (!blocks.length) return [];
-    const names = andLines(blocks.map((b) => [nm(b)]));
+    const all = 'transistors' in issue ? (issue.transistors ?? []) : [];
+    if (!all.length) return [];
+    const names = andLines(all.map((at) => [nm(at)]));
     return [
-      blocks.length > 1
-        ? t`${askedBy}s ${names} are sized on ${nm(name)}.`
-        : t`${askedBy} ${names} is sized on ${nm(name)}.`,
+      all.length > 1
+        ? t`Transistors ${names} are sized on ${nm(name)}.`
+        : t`Transistor ${names} is sized on ${nm(name)}.`,
     ];
   };
   const problemSaid = (
@@ -654,7 +654,7 @@ export function conditionIssueText(
     case 'absent-condition':
       return issue.missing === 'device'
         ? said([
-            t`${askedBy} ${nm(issue.block ?? '')} names the device ${nm(bound(issue.device))}, and no table of ${nm(bound(issue.device))} is loaded.`,
+            t`Transistor ${nm(issue.transistors?.[0] ?? '')} names the device ${nm(bound(issue.device))}, and no table of ${nm(bound(issue.device))} is loaded.`,
             t`So the engine did not run this condition.`,
             t`Load a table of ${nm(bound(issue.device))} at ${where}.`,
           ])
@@ -672,9 +672,9 @@ export function conditionIssueText(
         t`so the engine runs none of its conditions`,
       );
     case 'finger-width': {
-      const { blocks = [], loaded, finger, hasNoKey } = issue;
-      const who = blocks.length ? andLines(blocks.map((b) => [nm(b)])) : t`The sheet`;
-      const has = t`${who} ${blocks.length > 1 ? 'have' : 'has'}`;
+      const { transistors = [], loaded, finger, hasNoKey } = issue;
+      const who = transistors.length ? andLines(transistors.map((at) => [nm(at)])) : t`The sheet`;
+      const has = t`${who} ${transistors.length > 1 ? 'have' : 'has'}`;
       const of = { ...fingerProblem(finger, loaded, !hasNoKey), has };
       const [what, fix] = fingerProblemText(nm(issue.device), of, !hasNoKey);
       return said([t`${what}.`, t`So the engine did not run this condition.`, fix]);
@@ -692,14 +692,6 @@ export function conditionIssueText(
             t`No condition is chosen for sizing the design, so the engine did not run ${where}.`,
             t`Choose the condition at which the engine sizes the design.`,
           ]);
-    case 'assumed-level': {
-      const many = issue.names.length > 1;
-      const names = andLines(issue.names.map(requirementName));
-      return said([
-        t`The engine does not check the sized design at ${where}, because ${names} ${many ? 'are' : 'is'} marked assumed.`,
-        t`Write the ${many ? 'relations' : 'relation'} that ${many ? 'set' : 'sets'} ${names}, or mark ${many ? 'them' : 'it'} independent where nothing on the sheet sets ${many ? 'them' : 'it'}.`,
-      ]);
-    }
     case 'unrecorded-hold': {
       const names = andLines(issue.names.map(requirementName));
       return said([

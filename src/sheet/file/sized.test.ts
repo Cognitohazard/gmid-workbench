@@ -268,7 +268,7 @@ describe('a load that moves over its range', () => {
 
   it('says which transistor without nodes keeps a current that nothing in the sheet states', () => {
     const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 12, vds: 0.5, vsb: 0 };
-    const assumed = (keys: object): string[] => {
+    const assumed = (keys: object): readonly string[] => {
       const f = {
         formatVersion: 3,
         title: 'one',

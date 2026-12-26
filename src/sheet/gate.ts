@@ -1,5 +1,5 @@
-// The structure gate: before a sheet is evaluated, its structural analysis (structure.ts) must
-// show that its statements determine one design. Every unknown is determined by exactly one
+// The structure gate: before a sheet is evaluated, the graph of its circuit (graph.ts) must show that
+// its statements determine one design. Every unknown is determined by exactly one
 // relation or found by one search, no relation is left over, nothing defines itself, and every
 // name resolves. What a problem touches, and everything that reads it, is withheld from the
 // evaluation; the rest is evaluated as usual. Pure and table-free: it reads one report.
@@ -9,15 +9,14 @@ import type { NetlistAbout } from '../types';
 import type { StatementPlace } from './relations';
 import {
   givenBy,
-  partsOf,
   reach,
   readersIn,
   relationsOf,
   restsOn,
   type CircuitGraph,
-  type NoMeanings,
   type StructureRelation,
-} from './structure';
+} from './graph';
+import { partsOf, type NoMeanings } from './meaning';
 import { OWN_DEVICE, PATH_SEP, parses } from './types';
 
 /** The cause a name the structure gate withholds carries (SheetResult.withheld): the sheet's own
@@ -28,8 +27,6 @@ export const STRUCTURE = '';
  *  - `under`: a solved param nothing determines: no relation is left to pin it;
  *  - `cycle`: values that define each other, which no forward evaluation computes;
  *  - `unresolved`: a name that nothing on the sheet, its device's table or the constants define;
- *  - `wiring`: a loop of the wiring whose statements are all fixed before any search, so that two
- *    of them set one wire (repeatedStatements in wiring.ts);
  *  - `duplicate`: a name that more than one param or equation of the level has, so no one value is
  *    the value of that name;
  *  - `file`: something that a sheet file states and that its lines leave out (LinedSheet.leftOut), or a
@@ -43,7 +40,6 @@ export type StructureWhy =
   | 'under'
   | 'cycle'
   | 'unresolved'
-  | 'wiring'
   | 'duplicate'
   | 'file'
   | 'left'
@@ -55,13 +51,11 @@ export type StructureWhy =
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
   readonly why: StructureWhy;
-  /** The unknowns the problem is about: the params nothing determines,
-   *  the values on the loop, the name that does not resolve, or the wires a loop of the wiring
-   *  sets twice. */
+  /** The unknowns the problem is about: the params nothing determines, the values on the loop, or the
+   *  name that does not resolve. */
   readonly names: readonly string[];
   /** The statements involved, by the name they are about: a solved param's relation by the
-   *  param, an equation by its name, a device's given by the quantity it gives; for the wiring,
-   *  each statement around the loop as the wiring check labels it. */
+   *  param, an equation by its name, a device's given by the quantity it gives. */
   readonly relations: readonly string[];
   /** For a name that does not resolve at a level that sizes a device: a column of a table other
    *  than the one evaluated could define it. */
@@ -445,34 +439,4 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       .map((x) => x.about),
   );
   return { levels, withheld, blockers, loops, unread };
-}
-
-/**
- * The unknowns of a report that read a solved or assumed param, directly or through what determines
- * them: those params themselves, and every equation, device quantity and param a relation
- * determines from one of them. Every other unknown is fixed before any search, by typed values.
- */
-export function readingSolved(r: CircuitGraph): ReadonlySet<string> {
-  // A param classed assumed is a typed guess at a value the circuit determines, refused where a
-  // level reads it in its own words: it is counted with the solved ones, as never fixed.
-  const assumed = new Set(r.assumed.map((n) => `p:${n}`));
-  // The relation of a solved param states no second value where the param is calculated from it: it is
-  // what the design has to satisfy, as where the param is searched.
-  const out = new Set([
-    ...r.unknowns.filter((u) => u.solved || assumed.has(u.id)).map((u) => u.id),
-    ...r.relations.flatMap((x) => (x.kind === 'constraint' && x.determines ? [x.determines] : [])),
-  ]);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const x of r.relations)
-      if (
-        x.determines &&
-        !out.has(x.determines) &&
-        x.reads.some((v) => v !== x.determines && out.has(v))
-      ) {
-        out.add(x.determines);
-        grew = true;
-      }
-  }
-  return out;
 }

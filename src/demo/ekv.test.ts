@@ -7,9 +7,10 @@ import { importMostab } from '../import';
 import { strides } from '../grid';
 import { metaScalars, tableScope } from '../derive';
 import type { DeviceTable, Grid } from '../types';
+import { columnOf } from '../read';
 
 function col(grid: Grid, key: string): Float64Array {
-  const c = grid.quantities.get(key);
+  const c = columnOf(grid, key);
   if (!c) throw new Error(`missing column ${key}`);
   return c;
 }
@@ -330,7 +331,8 @@ describe('the full-range EKV device', () => {
       expect(back.grid.axes.map((a) => [a.name, plain(a.values)])).toEqual(
         t.grid.axes.map((a) => [a.name, plain(a.values)]),
       );
-      for (const [k, c] of t.grid.quantities) expect(plain(col(back.grid, k))).toEqual(plain(c));
+      for (const k of t.grid.quantities.keys())
+        expect(plain(col(back.grid, k))).toEqual(plain(col(t.grid, k)));
       expect(r.dataset.warnings).toEqual(validate(t));
       expect(back.meta.polarity?.device).toBe(t.meta.polarity?.device);
     }
@@ -344,8 +346,8 @@ describe('the full-range EKV device', () => {
     };
     const a = generateEkvDevice(opts);
     const b = generateEkvDevice(opts);
-    for (const [k, c] of a.grid.quantities) {
-      const d = col(b.grid, k);
+    for (const k of a.grid.quantities.keys()) {
+      const [c, d] = [col(a.grid, k), col(b.grid, k)];
       let differ = 0;
       for (let i = 0; i < c.length; i++) if (!Object.is(c[i], d[i])) differ++;
       expect(differ, k).toBe(0);
@@ -364,8 +366,8 @@ describe('the full-range EKV device at a second condition', () => {
   it('is the nominal table exactly when the condition is given at its defaults', () => {
     const a = make();
     const b = make({ vtShift: 0, ispecFactor: 1, tempC: 27, corner: 'tt' });
-    for (const [k, c] of a.grid.quantities) {
-      const d = col(b.grid, k);
+    for (const k of a.grid.quantities.keys()) {
+      const [c, d] = [col(a.grid, k), col(b.grid, k)];
       let differ = 0;
       for (let i = 0; i < c.length; i++) if (!Object.is(c[i], d[i])) differ++;
       expect(differ, k).toBe(0);

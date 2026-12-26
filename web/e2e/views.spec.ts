@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { confirmImport, loadDemo, deviceDetails, sizingFields, typeSizing } from './helpers';
+import {
+  confirmImport,
+  loadDemo,
+  deviceDetails,
+  sizingFields,
+  typeSizing,
+  withoutFolders,
+} from './helpers';
 
 // The chrome above the content: the QA summary, the app's view tabs, and Load as a button.
 
@@ -279,7 +286,8 @@ test('the views are 32 px tabs, and the picker takes the full width', async ({ p
   await expect(sizingFields(page).locator('[data-bind="gm_id"] input')).toHaveValue('15');
 });
 
-test('Load is a button in the tab order that opens the file chooser', async ({ page }) => {
+test('Load is a button in the tab order whose menu opens the file chooser', async ({ page }) => {
+  await withoutFolders(page);
   // Start waiting for the chooser before the page loads. Playwright turns on file-chooser
   // interception only when the first listener is added, and does not wait for the browser to
   // confirm it; a listener added just before the key press can lose that race on a busy page,
@@ -287,19 +295,21 @@ test('Load is a button in the tab order that opens the file chooser', async ({ p
   const chooser = page.waitForEvent('filechooser');
   await page.goto('/');
   const load = page.locator('[data-load]');
-  await expect(load).toHaveText('Load tables');
+  await expect(load).toHaveAccessibleName('Load tables');
   // Reached by the keyboard from the top of the page.
   await page.locator('body').press('Tab');
   for (let i = 0; i < 10 && !(await load.evaluate((el) => el === document.activeElement)); i++)
     await page.keyboard.press('Tab');
   await expect(load).toBeFocused();
   await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Files' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await (await chooser).setFiles('e2e/fixtures/demo-coarse.mostab.csv');
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('.load input[type=file]')).toHaveAttribute(
     'aria-label',
-    /mostab \.csv tables/,
+    /device tables/,
   );
 });
 

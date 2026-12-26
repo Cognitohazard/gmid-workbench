@@ -22,7 +22,7 @@ import { createEngine } from '../expr';
 import { BODY_FACTOR, generateDemoDevice, scaleQuantities } from '../demo';
 import type { DeviceTable } from '../types';
 import { runSheet, validateSheet, withParams } from './index';
-import { placementsOf, wiringRefusal } from './nodes';
+import { wiringRefusal } from './nodes';
 import type { LinedSheet } from './lines';
 import { openSheet, type FileSheet } from './file';
 import { docExpressions } from './sites';
@@ -306,7 +306,6 @@ describe('sheet library: vetting lints', () => {
     ];
     for (const [file, gates, more] of cases) {
       const res = runSheet(sheet(file), table);
-      expect([file, res.holdValues]).toEqual([file, undefined]);
       const end = res.rangeEnds?.find((e) => e.name === 'CM_dc=lo');
       expect(Object.keys(end?.solved ?? {}).sort()).toEqual(
         [...Object.keys(gates), ...more, 'V(tail)', 'out_share'].sort(),
@@ -354,11 +353,7 @@ describe('sheet library: vetting lints', () => {
     for (const [file, [node, device]] of Object.entries(FOUND)) {
       const doc = LIBRARY.find((s) => s.file === file)!.doc;
       const t = doc.transistors.find((x) => x.name === device)!;
-      expect([file, doc.toFind, placementsOf(t.nodes)?.map((n) => n.g)]).toEqual([
-        file,
-        [node],
-        [node],
-      ]);
+      expect([file, doc.toFind, t.nodes?.g]).toEqual([file, [node], node]);
       const res = runSheet(doc, withBody);
       const { bias, vgs } = block(res, device);
       const drop = bias!.vsb! + Math.abs(vgs);
@@ -388,7 +383,6 @@ describe('sheet library: vetting lints', () => {
         device,
         [tt, { corner: 'ss', temp: -40 }],
         () => undefined,
-        undefined,
         tt,
       );
       expect([file, sized.state, held.state]).toEqual([file, 'evaluated', 'evaluated']);
@@ -406,21 +400,6 @@ describe('sheet library: vetting lints', () => {
       expect([file, block(h, 'n').id < block(s, 'n').id]).toEqual([file, true]);
       expect([file, h.values.I_bias]).toEqual([file, s.values.I_bias]);
     }
-  });
-
-  it('no sheet types a voltage that its own parts determine', () => {
-    // `assumed` marks a value a sheet has yet to derive from its own devices; the library has
-    // none. A voltage the sheet cannot determine — a supply, an input level, an output held by a
-    // feedback loop outside the sheet, the bias of a device whose surroundings are not on the
-    // sheet — is `independent`; one its own parts determine is computed, solved, or held under
-    // the gate that sets it. The walk includes the sheet of each block.
-    const assumed: string[] = [];
-    for (const { file, doc } of LIBRARY) {
-      walkDocs(doc, file, (d, path) => {
-        for (const p of d.params) if (p.class === 'assumed') assumed.push(`${path}: ${p.name}`);
-      });
-    }
-    expect(assumed).toEqual([]);
   });
 
   it('every example target says what it is an example of', () => {
@@ -692,10 +671,10 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
 
   it('every OTA bias and every NMOS mirror reference is a reference to the one child', () => {
     const found: Record<string, [string, string, string][]> = {};
-    for (const { file, doc } of LIBRARY)
-      for (const b of doc.blocks ?? [])
+    for (const [path, { blocks = [] }] of SHEETS)
+      for (const b of blocks)
         if (b.ref === CHILD)
-          (found[file] ??= []).push([b.name, b.ports?.vdd ?? '', b.ports?.vb ?? '']);
+          (found[`${path}.json`] ??= []).push([b.name, b.ports?.vdd ?? '', b.ports?.vb ?? '']);
     const expected: Record<string, [string, string, string][]> = {};
     for (const [file, use] of [...Object.entries(USERS), ...Object.entries(CASCODE_BIAS)])
       (expected[file] ??= []).push(use);
@@ -715,9 +694,8 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
       // A reference, not a copy: the parent's current, length and inversion
       // passed in, both ports wired. The source of the programmed current lives in the child, so
       // the parent draws no current source of its own.
-      expect([file, b.ref, Object.keys(b.params ?? {}).sort()]).toEqual([
+      expect([file, Object.keys(b.params ?? {}).sort()]).toEqual([
         file,
-        CHILD,
         ['I_ref', 'VDD', nameAt('ref.L'), nameAt('ref.gm_id')],
       ]);
       if (file in USERS)
@@ -929,9 +907,8 @@ describe('sheet library: the cascode bias lines are drawn', () => {
         ]);
         // Each node under the gate is found with it: a transistor on that gate has its source there.
         const under = doc.transistors
-          .flatMap((t) => placementsOf(t.nodes) ?? [])
-          .filter((n) => n.g === wire)
-          .map((n) => `V(${n.s})`);
+          .filter((t) => t.nodes?.g === wire)
+          .map((t) => `V(${t.nodes!.s})`);
         for (const node of nodes)
           expect([file, node, node === `V(${wire})` || under.includes(node)]).toEqual([
             file,
@@ -960,7 +937,6 @@ describe('sheet library: the cascode bias lines are drawn', () => {
         device,
         [tt, { corner: 'ss', temp: -40 }],
         () => undefined,
-        undefined,
         tt,
       );
       expect([file, sized.state, held.state]).toEqual([file, 'evaluated', 'evaluated']);
@@ -1542,7 +1518,6 @@ describe('exemplar goldens: 5T OTA', () => {
       device,
       [tt, { corner: 'ss', temp: -40 }],
       () => undefined,
-      undefined,
       tt,
     );
     expect([sized.design, held.design]).toEqual(['sized', 'checked']);
@@ -1632,8 +1607,7 @@ describe('sheet library: the netlist', () => {
   });
 
   it('every circuit closes on the demo device, at its defaults and at every end of its range', () => {
-    // Clean means every loop closes within NODE_TOL, every wire's currents balance, no wire
-    // floats, and a device placed twice sits at one operating point.
+    // Clean means that the currents balance at every wire, and that no wire floats.
     const states: string[] = [];
     const raised: string[] = [];
     for (const { file, res } of EVALUATED) {

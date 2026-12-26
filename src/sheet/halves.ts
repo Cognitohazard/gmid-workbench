@@ -80,17 +80,15 @@ function exchangeOf(parts: readonly Part[], x: Part, y: Part): Map<string, strin
   return to;
 }
 
-/** The exchanges of two halves of a circuit, each found from two placements of one transistor. No two of
+/** The exchanges of two halves of a circuit, each found from two transistors of one size. No two of
  *  them move the same node. */
 function exchangesOf({ devices, elements }: FlatCircuit): Exchange[] {
-  const placed: Part[] = devices.flatMap(({ at, wires }) =>
-    wires.map((on) => ({
-      is: `M ${sizedAt(at).path}`,
-      ends: endsOf(on),
-      turns: false,
-      id: `d:${at.path}id`,
-    })),
-  );
+  const placed = devices.map(({ at, on }): Part => ({
+    is: `M ${sizedAt(at).path}`,
+    ends: endsOf(on),
+    turns: false,
+    id: `d:${at.path}id`,
+  }));
   const parts = [
     ...placed,
     ...elements.map((e): Part => {

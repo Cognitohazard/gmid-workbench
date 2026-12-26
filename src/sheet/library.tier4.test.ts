@@ -209,7 +209,6 @@ const sizedAndChecked = (doc: LinedSheet): [SheetResult, SheetResult] => {
     device,
     [tt, { corner: 'ss', temp: -40 }],
     () => undefined,
-    undefined,
     tt,
   );
   expect([sized.design, held.design]).toEqual(['sized', 'checked']);
@@ -1229,7 +1228,6 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     expect(V_B - res.values.cascp__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
     // Nothing holds either gate; the loads' gate is the common-mode loop's, which the sheet does
     // not draw, so it alone stays a port.
-    expect(res.holdValues).toBeUndefined();
     expect(doc.ports).toEqual(['vbp']);
     for (const node of ['vcn', 'vcp']) expect([node, node in doc.levels!]).toEqual([node, false]);
     expect(

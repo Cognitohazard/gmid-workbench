@@ -9,16 +9,16 @@ import { evaluateSheet, runSheet, validateSheet } from './index';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
-import { olderForm } from './lines.fixtures';
 import { signedMirrorDemo } from '../demo';
-import { cornerCheckDoc } from './coverage';
+import { sizedDesign } from './sized';
 import { ldo } from './ldo.fixtures';
 import { loadedAt, loadLibrary, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
-import { analyzeStructure, searchOrder } from './structure';
+import { circuitGraph, searchOrder } from './structure';
 import type { Item } from './states';
 import type { DeviceTable } from '../types';
 import { PATH_SEP } from './types';
+import { columnOf } from '../read';
 
 /** How the engine found each of the sheet's own solved params that it found: by one search of its
  *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
@@ -49,7 +49,7 @@ const expected = (sets: string[][], names: readonly string[]): Record<string, Fo
 
 /** The analysis's sets cut to the sheet's own params that the engine searches. */
 const ownSets = (doc: LinedSheet): string[][] =>
-  analyzeStructure(doc)
+  circuitGraph(doc)
     .sets.map((s) => s.params.map((p) => p.slice(2)).filter((p) => !p.includes(PATH_SEP)))
     .filter((s) => s.length > 0);
 
@@ -168,7 +168,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       expect(found, file).toEqual(expected(design, design.flat()));
       // Each range end evaluates the design at its sizes. The voltages then follow from the sizes, all at
       // once, so none is found by a search inside a search.
-      const fixed = cornerCheckDoc(doc, res).doc;
+      const fixed = sizedDesign(doc, res).doc;
       const fixedSets = ownSets(fixed);
       expect(searchOrder(fixed), file).toEqual(fixedSets);
       for (const e of res.rangeEnds ?? []) {
@@ -182,7 +182,7 @@ describe('the full circuit searches in the structural analysis order', () => {
   it('finds a param before a relation that reads a column of the table that the param sets', () => {
     // The relation of z reads `rate`, a column that the table passes through. It is a quantity of the
     // transistor of the sheet, whose length is x, so x is found first although z is declared first.
-    const l = table.grid.quantities.get('l') as Float64Array;
+    const l = columnOf(table.grid, 'l')!;
     const passed: DeviceTable = {
       ...table,
       grid: {
@@ -211,42 +211,6 @@ describe('the full circuit searches in the structural analysis order', () => {
     const without = evaluateSheet(doc, table);
     expect(without.withheld?.z).toBeDefined();
     expect(without.values.x).toBeCloseTo(0.5, 6);
-  });
-
-  it('orders a param the analysis places in no set by what it reads', () => {
-    // Y's relation does not read Y, so Y and X, which both pin X, lie outside the well-determined
-    // part. A reads X, so X is searched before A, not after it: A lands at 3. Y is not searched:
-    // validation refuses its relation, and the engine refuses Y in the same words.
-    const doc = olderForm({
-      title: 'leftover',
-      polarity: 'n',
-      params: [
-        { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + X', rhs: '5' } },
-        { name: 'Y', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X', rhs: '2' } },
-        { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: '2*X', rhs: '4' } },
-      ],
-      equations: [],
-      checks: [],
-    });
-    expect(searchOrder(doc)).toEqual([['X'], ['A'], ['Y']]);
-    const res = evaluateSheet(doc);
-    expect(res.values.A).toBeCloseTo(3, 5);
-    expect(res.values.X).toBeCloseTo(2, 5);
-    expect(res.values.Y).toBeUndefined();
-    expect(res.verdict?.verdict).toBe('undetermined');
-    // Y is refused before any search, in validation's words, on its own item.
-    expect(
-      res.verdict?.failed.map((f) => [
-        f.kind,
-        f.cause.kind === 'not-determined' ? f.cause.data.names : [],
-      ]),
-    ).toEqual([['search', ['Y']]]);
-    expect(res.structure).toBeUndefined();
-    expect(
-      validateSheet(doc).some(
-        (w) => w.severity === 'error' && /^Nothing determines Y/.test(w.message),
-      ),
-    ).toBe(true);
   });
 
   it('reads a sheet name that is also a constant’s as the sheet’s, and warns of it', () => {

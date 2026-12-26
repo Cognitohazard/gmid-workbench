@@ -6,29 +6,19 @@
 
 import { namespaceUnit } from '../namespace';
 import {
-  asLines,
-  belowOf,
-  inNamesOfSheet,
+  valuesSet,
   isLine,
   headroomLabel,
   leastHeadroomsOf,
   membersOf,
-  ownLine,
-  placeOf,
   type LinedSheet,
-  type LinedVar,
-  type TransistorLine,
   EMPTY_VOLTAGE,
   FINGER,
 } from './lines';
 import {
   ELEMENT_UNITS,
-  constrained,
-  holds,
   isObject,
-  torn,
   type SheetCheck,
-  type SheetDoc,
   type SheetEquation,
   type SheetVar,
 } from './types';
@@ -42,7 +32,7 @@ export type SiteUnit =
   | { readonly kind: 'needed'; readonly unit?: string }
   /** The two expressions are compared with each other, in `unit` where the entry states one. */
   | { readonly kind: 'sides'; readonly unit?: string }
-  /** Nothing outside the expression: `hold`, and an override of a param nobody can read yet. */
+  /** Nothing outside the expression. */
   | { readonly kind: 'none' };
 
 /** One place of a sheet that holds an expression, or the two sides of one relation. */
@@ -65,14 +55,12 @@ export interface ExpressionSite {
 
 /**
  * Every place of a sheet that holds an expression which is written in the names of that sheet: what it
- * states about its own transistor and about each transistor of a file that has no small sheets, each
- * least headroom, the params that an expression gives, the constrained and solved ones, the equations,
- * both sides of every check and of what the design must reach, what it sets for each member, each
- * setting of a range end, the two ends of each axis, each imposed level, and each element value and
- * analysis frequency that is an expression. What is inside a member is a place of that member.
+ * states about each of its transistors, each least headroom, the params that an expression gives, the
+ * solved ones, the equations, both sides of every check and of what the design must reach, what it sets
+ * for each block, the two ends of each axis, each imposed level, and each element value that is an
+ * expression. What is inside a block is a place of that block.
  */
-export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
-  const sheet = asLines(from);
+export function expressionSites(sheet: LinedSheet): ExpressionSite[] {
   const out: ExpressionSite[] = [];
   // A persisted document may carry the wrong shape, which validation names.
   const entries = <T>(list: readonly T[] | undefined) =>
@@ -85,21 +73,6 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
     const p = entries(params).find((q) => q.name === name);
     return p ? needed(p.unit) : { kind: 'none' };
   };
-  const beforeSizing = true;
-  /** What a line states, each quantity named by `what`. */
-  const stated = (line: TransistorLine, location: string, what: (k: string) => string): void => {
-    for (const [k, s] of Object.entries(line.states))
-      if (typeof s?.written === 'string')
-        out.push({
-          exprs: [s.written],
-          location,
-          what: what(k),
-          unit: needed(namespaceUnit(k)),
-          beforeSizing,
-        });
-  };
-  const own = ownLine(sheet);
-  if (own) stated(own, 'givens', (k) => k);
   for (const requirement of leastHeadroomsOf(sheet)) {
     const { id, min, of } = requirement;
     const what = headroomLabel(of ? [of.name] : []);
@@ -107,13 +80,10 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
   }
   if (typeof sheet.Wf === 'string')
     add('givens', 'finger width', needed(namespaceUnit(FINGER)), sheet.Wf);
-  for (const p of entries<LinedVar>(sheet.params)) {
+  for (const p of entries<SheetVar>(sheet.params)) {
     if (p.expr !== undefined) add(p.name, `value of ${p.name}`, needed(p.unit), p.expr);
-    const relation = `relation of ${p.name}`;
-    if (constrained(p))
-      add(p.name, relation, { kind: 'sides' }, p.designConstraint.lhs, p.designConstraint.rhs);
-    if (torn(p)) add(p.name, relation, needed(p.unit), p.solveFor);
-    if (holds(p)) add(p.name, `hold of ${p.name}`, { kind: 'none' }, p.hold);
+    if (p.relation)
+      add(p.name, `relation of ${p.name}`, { kind: 'sides' }, p.relation.lhs, p.relation.rhs);
   }
   for (const equation of entries(sheet.equations)) {
     const { name, unit, expr } = equation;
@@ -128,23 +98,25 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
   for (const [left, right] of Object.entries(sheet.required ?? {}))
     add(left, `required ${left}`, { kind: 'sides' }, left, right);
   const members = membersOf(sheet);
+  const beforeSizing = true;
   for (const m of members) {
-    const at = belowOf(m);
-    for (const [k, v] of Object.entries(m.params ?? {})) {
-      const [what, unit] = [`${k} of ${m.name}`, ofParam(at && placeOf(at).params, k)];
+    const params = isLine(m) ? undefined : m.doc?.params;
+    for (const [k, v] of Object.entries(valuesSet(m))) {
+      const [what, unit] = [`${k} of ${m.name}`, ofParam(params, k)];
       out.push({ exprs: [v], location: m.name, what, unit, beforeSizing });
     }
-    if (!isLine(m) || !inNamesOfSheet(m)) continue;
+    if (!isLine(m)) continue;
     const location = `${m.name}.givens`;
-    stated(m, location, (k) => `${k} of ${m.name}`);
+    for (const [k, s] of Object.entries(m.states))
+      if (typeof s?.expr === 'string') {
+        const [what, unit] = [`${k} of ${m.name}`, needed(namespaceUnit(k))];
+        out.push({ exprs: [s.expr], location, what, unit, beforeSizing });
+      }
     if (typeof m.Wf === 'string') {
       const [what, unit] = [`${FINGER} of ${m.name}`, needed(namespaceUnit(FINGER))];
       out.push({ exprs: [m.Wf], location, what, unit, beforeSizing });
     }
   }
-  for (const e of entries(sheet.operatingRange))
-    for (const [k, v] of Object.entries(e.set ?? {}))
-      add(e.name, `${k} at ${e.name}`, ofParam(sheet.params, k), v);
   for (const a of entries(sheet.operatingAxes))
     add(a.param, `range of ${a.param}`, ofParam(sheet.params, a.param), a.lo, a.hi);
   /** A place that no item of the result is about. */
@@ -158,12 +130,11 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
       if (v !== EMPTY_VOLTAGE) addUnsaid(k, `node ${k}`, 'V', v);
   for (const e of entries(sheet.elements))
     addUnsaid(e.name, `component ${e.name}`, ELEMENT_UNITS[e.kind], e.value);
-  for (const a of entries(sheet.analyses)) addUnsaid(a.name, `frequency of ${a.name}`, 'Hz', a.at);
   for (const s of [sheet, ...members].flatMap((d) => entries(d.simplifications)))
     addUnsaid('simplifications', 'vds of the simplification', 'V', s.vds);
   return out;
 }
 
 /** Every expression that a sheet writes, in one list (see expressionSites). */
-export const docExpressions = (sheet: SheetDoc | LinedSheet): string[] =>
+export const docExpressions = (sheet: LinedSheet): string[] =>
   expressionSites(sheet).flatMap((s) => s.exprs);

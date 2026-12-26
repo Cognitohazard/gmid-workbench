@@ -67,7 +67,7 @@
   } from './dashboard';
   import type { SheetViewer } from './sheetviewer.svelte';
   import type { Sizing } from './sizing.svelte';
-  import { UNREAD, unread } from './tablevalues.svelte';
+  import { WHY_UNREAD, unread } from './tablevalues.svelte';
 
   let menu = $state<HTMLDetailsElement>();
   interface OverlayChoice {
@@ -307,7 +307,8 @@
     if (cfg.render === 'sheet')
       return { ov: null as OverlayCurvesXY | null, err: null as string | null };
     // While the values are read, the chart before stays. Where they cannot be read, it goes.
-    if (!primary) return { ov: null, err: unread.has(tableUid(device)) ? UNREAD : null };
+    const why = unread.get(tableUid(device));
+    if (!primary) return { ov: null, err: why ? WHY_UNREAD[why] : null };
     try {
       const tables = mode === 'discrete' ? tablesAll : [primary];
       const ov = overlayCurvesXY(

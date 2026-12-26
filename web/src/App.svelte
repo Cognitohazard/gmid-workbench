@@ -12,19 +12,18 @@
     quantityAvailability,
     unavailableText,
     DERIVED_FORMS,
-    importMostab,
     metaScalars,
     tableFallbacks,
     noiseSource,
     readsGamma,
-    withGateCapacitance,
+    hasCurrentFacts,
+    hasCurrentFindings,
     unreadHeader,
     formatQuantity,
     temperatureText,
-    validate,
-    validateFile,
     validateDevices,
     validateDeviceConditions,
+    validateFile,
     conditionLabel,
     conditionText,
     pdkOf,
@@ -33,15 +32,15 @@
     paramLabelOf,
     sheetFile,
     tableAt,
-    valuesOf,
+    baseName,
     type ConditionKey,
     type CharacterizedDevice,
     type ConditionDimension,
     type QAWarning,
     type Severity,
     type AnyTable,
+    type TableHeader,
     type DeviceLookup,
-    type DeviceTable,
     type GridHeader,
     type LinedSheet,
     type CornerSelection,
@@ -66,13 +65,40 @@
   import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
   import Picker from './Picker.svelte';
+  import ImportLine from './ImportLine.svelte';
+  import LoadMenu from './LoadMenu.svelte';
+  import TableLine from './TableLine.svelte';
   import ImportScreen from './ImportScreen.svelte';
   import {
+    readSelection,
+    rowOfFile,
+    TableImport,
+    type Joining,
+    type SaveTo,
+    type Selection,
+  } from './tableimport.svelte';
+  import type { HeldTable } from './filereading';
+  import type { TableFile } from './tablefiles';
+  import { TablePlaces, type PlaceState } from './tableplaces.svelte';
+  import { saveOffer, type SaveOffer } from './saveoffer';
+  import { linesOf, type LineAct } from './tableline';
+  import {
+    askToWrite,
+    canRemember,
+    chooseTarget,
+    droppedFiles,
+    type FoundFile,
+    type Place,
+  } from './places';
+  import {
     applyRows,
+    isAssumed,
     partsBoundTo,
     followCornerKeys,
     notImported,
+    plural,
     rowOf,
+    withDimensions,
     sentence,
     type Identity,
     type ImportNote,
@@ -95,8 +121,9 @@
     type SettingsSection,
     type PicksRow,
     type SheetRow,
-    type TableRow,
   } from './SettingsPanel.svelte';
+  import { tableGroups, type TableItem } from './tablelist';
+  import { downloadCsv, downloadTable, outputOf, saveInto } from './tablesave';
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
   import { addToMyLibrary, clearMyLibrary, mySheets, shelf } from './sheetlib.svelte';
   import { EARLIER_FILES, EARLIER_LAYOUTS } from './earliersheets';
@@ -117,6 +144,8 @@
     tableNames,
     type TableName,
     tableConditionText,
+    formerUid,
+    tableName,
     tableUid,
     defaultBias,
     TEMPLATES,
@@ -130,29 +159,37 @@
   import {
     clearTables,
     deleteTable,
-    entryOf,
-    loadEntries,
+    loadStored,
     loadTable,
     moveTable,
     putEntry,
     putTable,
+    BROWSER_LIMIT,
     savesPending,
-    saneTable,
-    withRecordedFill,
+    type FilePlace,
+    type LoadedTable,
     type TableEntry,
   } from './devstore';
+  import { earlierTable, saneTable, type EarlierRecord } from './earliertables';
   import {
+    WHY_UNREAD,
+    blockBytes,
     clearValues,
+    closeValues,
     dropValues,
-    keepValues,
-    readValues,
+    holdValues,
+    plainHeader,
+    renameValues,
     shownTables,
+    heldTable,
     unread,
   } from './tablevalues.svelte';
-  import { checkTable } from './sheetEvaluator.svelte';
+  import { checkTable, renewTable } from './sheetEvaluator.svelte';
   import {
     benchDevices,
     provenanceOf,
+    closedTables,
+    devicePdk,
     readable,
     deviceEntries,
     deviceOptions,
@@ -203,7 +240,7 @@
     type StoredPicks,
     UNDECLARED,
   } from './processswitch';
-  import { devicesNamed, withDevice, type KeptSheet, type PartPath } from './parts';
+  import { devicesNamed, withDevice, type PartPath } from './parts';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
   // importing a mostab file; the app boots EMPTY (no built-in data) and shows a load prompt
@@ -219,16 +256,12 @@
   // Stored data is the visible registry of what is retained — each table says which of the two it
   // is, with its size and import date — with each table's keep box, its Delete and "Remove
   // every table" as the deletion controls; the gear carries a dot while anything is stored.
-  // QA warnings live WITH their table so the displayed QA always matches the active device and
-  // can never go stale when the active device changes or a device is removed.
+  // The findings of the data checks follow from what each table says of itself (validateFile), so they always
+  // match the active device.
   //
   // The bench holds a table without its values (TableEntry). What needs the values reads them when it
   // needs them (tablevalues.svelte.ts).
-  type Loaded = TableEntry & {
-    /** A copy is kept in this browser; false = session only, never written to browser storage. */
-    stored: boolean;
-  };
-  let tables = $state<Loaded[]>([]);
+  let tables = $state<LoadedTable[]>([]);
   let activeIdx = $state(0);
   let overlayIdx = $state<number[]>([]);
   const active = $derived(tables[activeIdx]);
@@ -262,7 +295,9 @@
     () => (view === 'viewer' ? viewerTables : []),
     () => viewerTables,
   );
-  const warnings = $derived(active?.warnings ?? []);
+  /** What the data checks say of each table. */
+  const findings = $derived(tables.map((d) => validateFile(d.table, d.fileName)));
+  const warnings = $derived(findings[activeIdx] ?? []);
 
   // The registry sidecar: load order + active index + each device's nominal designation, so a
   // reload restores the bench exactly (IndexedDB getAll returns key order, which is not load
@@ -284,7 +319,12 @@
       const kept = tables.filter((d) => d.stored);
       saveJSON(REG_KEY, {
         v: REGISTRY_VERSION,
-        order: kept.map((d) => tableUid(d.table)),
+        // A table that is not restored yet, or that could not be, stays in the list, because the next start
+        // deletes every record that is not in it.
+        order: [
+          ...kept.map((d) => tableUid(d.table)),
+          ...(isRestored ? storeSkipped.map((s) => s.key) : (bootReg?.order ?? [])),
+        ],
         active: Math.max(0, kept.indexOf(tables[activeIdx])),
         nominalByFamily,
         dimensions,
@@ -387,22 +427,29 @@
     // What a composed child's device menu offers: one entry per DEVICE, because a child is bound
     // to a logical device and projected to whichever condition the run fixed.
     options: deviceOptions(devices),
-    revision: [primaryDevice?.deviceUid, deviceRevision(devices), ...unread].join('|'),
+    revision: [primaryDevice?.deviceUid, deviceRevision(devices), ...unread.keys()].join('|'),
     designate,
     // One corner selection for every sheet on the bench, stored with the layout.
     corners: dashboard?.corners ?? DEFAULT_CORNERS,
     setCorners: (c: CornerSelection) => {
       if (dashboard) dashboard.corners = c;
     },
-    openLoad: () => fileInput?.click(),
+    isClosed: closedTables(devices, unread),
+    openLoad: () => loadMenu?.open(),
   });
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
   // select/overlay/remove still address the flat list.
   const indexOfUid = $derived(new Map(tables.map((d, i) => [tableUid(d.table), i])));
-  void loadEntries().then(async (held) => {
+  /** How many stored tables are made again at this start, and how many of them are done. */
+  let renewing = $state.raw({ done: 0, of: 0 });
+  /** How many tables are read whole at one time. */
+  const AT_ONCE = 4;
+  /** Every stored table is on the bench. */
+  let isRestored = $state(false);
+  void loadStored().then(async (held) => {
     const skipped: StoreSkip[] = [];
     /** A record that cannot come back is kept as stored and said, never dropped unseen. */
-    const skip = (key: string, raw: unknown, why: string, importedAt?: number): void => {
+    const skip = (key: string, raw: unknown, why: string, importedAt?: number): undefined => {
       const device = (raw as { id?: { device?: unknown } } | undefined)?.id?.device;
       skipped.push({
         key,
@@ -411,35 +458,60 @@
         importedAt,
       });
     };
-    const stored: { key: string; entry: TableEntry; made?: boolean }[] = [];
-    for (const { key, entry } of held ?? []) {
-      if (entry) {
-        stored.push({ key, entry });
-        continue;
-      }
-      // A table that an earlier build stored has no entry yet. It is made here from the values, for one
-      // table after another, because each one is read whole.
-      let raw: Awaited<ReturnType<typeof loadTable>>;
+    /** The entry of a table without a sound one of this form. An earlier build stored such a table in another
+     *  form, and it is stored again here. */
+    const renewed = async (key: string): Promise<TableEntry | undefined> => {
+      const record = await loadTable(key).catch(() => undefined);
+      const { table, importedAt }: EarlierRecord =
+        record && 'earlier' in record ? earlierTable(record.earlier) : { table: undefined };
+      // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
+      // line under the header and in Stored data.
+      if (!saneTable(table)) return skip(key, table, 'not a readable table', importedAt);
       try {
-        raw = await loadTable(key);
-        // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
-        // line under the header and in Stored data.
-        if (!saneTable(raw?.table)) {
-          skip(key, raw?.table, 'not a readable table', raw?.importedAt);
-          continue;
-        }
-        // A table stored before the importer recorded what it filled in, or what its gate
-        // capacitance columns hold, says what it can.
-        const dt = withGateCapacitance(withRecordedFill(raw!.table));
-        stored.push({
+        const { table: now, values } = await renewTable(table);
+        const made: TableEntry = { table: now, bytes: values.byteLength, importedAt };
+        if (await putTable(tableUid(made.table), values, made, key)) return made;
+        skip(
           key,
-          entry: entryOf(dt, validate(dt), CHECKS_BUILD, raw!.importedAt),
-          made: true,
-        });
+          table,
+          'this browser has no room to store it again in a smaller form',
+          importedAt,
+        );
       } catch {
-        skip(key, raw?.table, 'it no longer validates', raw?.importedAt);
+        skip(key, table, 'it no longer validates', importedAt);
       }
-    }
+    };
+    /** An entry whose answers about the values an earlier build gave, with those of this build. */
+    const corrected = async (key: string, entry: TableEntry): Promise<TableEntry | undefined> => {
+      const checked = await checkTable(entry.table).catch(() => 'unread' as const);
+      if (checked === 'unread') return skip(key, entry.table, WHY_UNREAD.lost, entry.importedAt);
+      const made = { ...entry, table: checked };
+      const uid = tableUid(made.table);
+      void (uid === key ? putEntry(uid, made) : moveTable(key, uid, made));
+      return made;
+    };
+    const found = held?.tables ?? [];
+    // The answers about a table in a file of the designer are found again once the file is open (TablePlaces).
+    const late = found.filter(
+      ({ entry }) => !entry || (!entry.from && !hasCurrentFacts(entry.table)),
+    );
+    renewing = { done: 0, of: late.length };
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
+    const made = new Map<string, TableEntry | undefined>();
+    // Each of these tables is read whole, so only as many at a time as the computer has room for.
+    const next = late.values();
+    const oneAfterAnother = async (): Promise<void> => {
+      for (const { key, entry } of next) {
+        made.set(key, await (entry ? corrected(key, entry) : renewed(key)));
+        renewing = { ...renewing, done: made.size };
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, oneAfterAnother));
+    renewing = { done: 0, of: 0 };
+    const stored = found.flatMap(({ key, entry: held }) => {
+      const entry = made.has(key) ? made.get(key) : held;
+      return entry ? [{ key, entry }] : [];
+    });
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
     // Each stored table by its uid, and by the key it was stored under where the current algorithm
     // computes another uid: an earlier build stored a designation by either (nominalsOf).
@@ -449,40 +521,46 @@
     // treated as unlisted leftovers; restored tables append behind them, ordered by
     // the STORED key's registry slot (a recomputed uid may not match what the
     // registry recorded; without a registry every rank ties and order is kept).
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
     const have = new Set(tables.map((d) => tableUid(d.table)));
-    const restored: { item: Loaded; rank: number }[] = [];
+    const restored: { item: LoadedTable; rank: number }[] = [];
     // Every key the store holds, and the uid of each readable record under it: a registry entry
     // matched by neither is a table whose save did not finish.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
-    const found = new Set([...have, ...(held ?? []).map((h) => h.key)]);
-    for (const { key, entry, made } of stored) {
+    const known = new Set([...have, ...found.map((h) => h.key)]);
+    for (const { key, entry } of stored) {
       const uid = tableUid(entry.table);
-      found.add(uid);
-      byUid.set(uid, entry.table).set(key, entry.table);
+      // The key of the record, or the one that it had before it was stored again. A page that closed before
+      // the registry took the new one leaves the earlier one there.
+      const names = [key, uid, formerUid(entry.table) ?? uid];
+      for (const name of names) {
+        known.add(name);
+        byUid.set(name, entry.table);
+      }
       if (have.has(uid)) {
         // A fresh import superseded this record; drop a stale-keyed copy. A copy under the current
         // key is the import's to keep or delete (session only), which it has already asked for.
         if (key !== uid) void deleteTable(key);
         continue;
       }
+      have.add(uid);
       // The registry recorded the key the table was STORED under; match and delete
       // by that key, never only by the recomputed uid — when the uid algorithm
       // changes, matching on the recomputation would silently drop the whole bench
       // and deleting by it would strand every record under its old key.
-      if (ownReg && !pos.has(key) && !pos.has(uid)) {
+      const rank = names.map((name) => pos.get(name)).find((at) => at !== undefined);
+      if (ownReg && rank === undefined) {
         void deleteTable(key);
+        if (key !== uid) void deleteTable(uid);
         continue;
       }
-      if (key !== uid) {
-        // Self-migration: the uid algorithm changed since this was stored — re-key
-        // the record; the registry effect below then records the new uids. Only a stored
-        // record is ever re-keyed: a session-only table has no record to come back from.
-        void moveTable(key, uid, entry);
-      } else if (made) void putEntry(uid, entry);
-      restored.push({
-        item: { ...entry, stored: true },
-        rank: pos.get(key) ?? pos.get(uid) ?? Number.MAX_SAFE_INTEGER,
-      });
+      // Self-migration: the uid algorithm changed since this was stored — re-key the record; the registry
+      // effect above then records the new uids. Only a stored record is ever re-keyed: a session-only
+      // table has no record to come back from.
+      const item = { ...entry, stored: true };
+      if (key !== uid && !made.has(key))
+        void (entry.from ? places.store(item, key) : moveTable(key, uid, entry));
+      restored.push({ item, rank: rank ?? Number.MAX_SAFE_INTEGER });
     }
     storeSkipped = skipped;
     // A table the registry lists as stored but the store does not hold: its save had not finished
@@ -490,39 +568,54 @@
     // not be read at all, so nothing is said then.
     if (held && bootReg) {
       storeUnsaved = bootReg.order
-        .filter((u) => !found.has(u))
+        .filter((u) => !known.has(u))
         .map((uid) => ({ uid, name: bootReg.names?.[uid] ?? uid }));
     }
     // In the same breath as the tables themselves: the save effect fires as soon as `tables`
     // changes below, and it writes only designated conditions.
     nominalByFamily = { ...nominalsOf(bootReg?.nominalTables ?? {}, byUid), ...nominalByFamily };
-    if (!restored.length) return;
     restored.sort((a, b) => a.rank - b.rank);
+    const { tables: now, more } = await places.start(
+      held?.places ?? new Map(),
+      restored.map((r) => r.item),
+    );
+    isRestored = true;
+    if (!restored.length) return;
     const wasEmpty = tables.length === 0;
-    tables = [...tables, ...restored.map((r) => r.item)];
+    // Files can have been chosen while the app looked for the folders.
+    const loaded = new Set(tables.map((d) => tableUid(d.table)));
+    tables = [...tables, ...now.filter((d) => !loaded.has(tableUid(d.table)))];
     if (wasEmpty) select(Math.min(Math.max(bootReg?.active ?? 0, 0), restored.length - 1));
     void checkAgain();
+    void more.then(addFiles);
   });
-  /** Check each table again whose findings an earlier build of the app made: off the page's thread, and
-   *  one table after another, because each one is read whole. Until then its findings stay. */
+  /** Check each table again whose findings come from other checks than those of this build: off the page's
+   *  thread, and one table after another, because each one is read whole. Until then its findings stay. */
   async function checkAgain(): Promise<void> {
-    for (const { table } of tables.filter((d) => d.checkedBy !== CHECKS_BUILD)) {
+    for (const { table } of tables.filter((d) => !hasCurrentFindings(d.table))) {
       const uid = tableUid(table);
       const checked = await checkTable(table).catch(() => undefined);
       const i = tables.findIndex((d) => tableUid(d.table) === uid);
       if (!checked || i < 0) continue;
-      tables[i] = { ...tables[i], ...checked, checkedBy: CHECKS_BUILD };
+      // This build does not read the stored values as the earlier one wrote them, so none of them is used.
+      if (checked === 'unread') {
+        closeValues(uid, tables[i].from ? 'damaged' : 'lost');
+        continue;
+      }
+      tables[i] = { ...tables[i], table: checked };
       if (tables[i].stored) void putEntry(uid, entryIn(tables[i]));
     }
   }
   /** The entry of a loaded table as the browser can store it: a reactive proxy cannot be cloned. */
-  function entryIn(d: Loaded): TableEntry {
-    const { stored: _stored, ...entry } = $state.snapshot(d) as Loaded;
+  function entryIn(d: LoadedTable): TableEntry {
+    const { stored: _stored, ...entry } = $state.snapshot(d) as LoadedTable;
     return entry;
   }
   /** The loaded tables whose values this browser could not read, by name. */
-  const unreadTables = $derived(
-    tables.filter((d) => unread.has(tableUid(d.table))).map((d) => deviceKey(d.table, benchTables)),
+  const lostTables = $derived(
+    tables
+      .filter((d) => unread.get(tableUid(d.table)) === 'lost')
+      .map((d) => deviceKey(d.table, benchTables)),
   );
   /** What an import did not do, a line for each file or table it is about. */
   let importErrors = $state<ImportNote[]>([]);
@@ -534,10 +627,11 @@
   let storeSkipped = $state<StoreSkip[]>([]);
   /** Tables the last session recorded as stored whose save had not finished when it closed. */
   let storeUnsaved = $state<{ uid: string; name: string }[]>([]);
-  // A save still running is lost if the page closes now, so the browser asks first.
+  // A save still running is lost if the page closes now, and so are the files not read yet and the tables that
+  // this browser has no room for. The browser asks first.
   $effect(() => {
     const ask = (e: BeforeUnloadEvent): void => {
-      if (!savesPending()) return;
+      if (!savesPending() && !reading.isReading && !tables.some((d) => d.noRoom)) return;
       e.preventDefault();
       // Older browsers show the prompt only when this is set.
       e.returnValue = '';
@@ -696,26 +790,28 @@
   const lastRetention = new Map<string, number>();
   /**
    * Make the browser's copy of one table match its retention: store it (with its import date), or
-   * delete any stored copy. `hadCopy` says a stored copy is known to exist, so a delete that fails
-   * is worth saying; a session-only import of a table that was not stored deletes only to be sure,
-   * and a failure there says nothing about a copy.
+   * delete any stored copy. Of a table in a file of the designer, the browser stores only the place.
+   * `hadCopy` says a stored copy is known to exist, so a delete that fails is worth saying; a
+   * session-only import of a table that was not stored deletes only to be sure, and a failure there
+   * says nothing about a copy.
    */
-  function retain(d: Loaded, hadCopy: boolean): Promise<boolean> {
+  function retain(d: LoadedTable, hadCopy: boolean): Promise<boolean> {
     const { table, stored } = d;
     const uid = tableUid(table);
     const seq = ++retentionSeq;
     lastRetention.set(uid, seq);
     const latest = (): boolean => lastRetention.get(uid) === seq;
     const write = async (): Promise<boolean> => {
+      if (d.from) return stored ? places.store(d) : deleteTable(uid);
       // The values are in memory until the store holds them, and again before it loses them.
-      const { table: full } = await readValues(table);
+      const values = stored ? (await heldTable(table)).values : await blockBytes(table);
       if (!latest()) return false;
-      keepValues(uid, full);
-      return stored ? putTable(uid, full, entryIn(d)) : deleteTable(uid);
+      holdValues(uid, values);
+      return stored ? putTable(uid, values, entryIn(d)) : deleteTable(uid);
     };
     const op = write().catch(() => false);
     return op.then((ok) => {
-      if (latest() && (stored ? ok : !ok && hadCopy)) dropValues(uid);
+      if (latest() && !d.from && (stored ? ok : !ok && hadCopy)) dropValues(uid);
       // A record under this key that could not be restored has just been replaced or deleted.
       if (ok) storeSkipped = storeSkipped.filter((s) => s.key !== uid);
       // A table loaded again and stored is no longer missing.
@@ -738,35 +834,50 @@
     const d = tables[i];
     if (!d || d.stored === stored) return;
     d.stored = stored;
+    delete d.noRoom;
     void retain(d, true);
   }
+  /** What the browser keeps of the tables, without the one with this uid. */
+  const browserBytes = (uid?: string): number =>
+    tables
+      .filter((d) => d.stored && !d.from && tableUid(d.table) !== uid)
+      .reduce((n, d) => n + d.bytes, 0);
   /** Every loaded table, and every stored record that could not be restored, as Stored data
    *  lists them. */
-  const settingsTables = $derived<TableRow[]>([
-    ...tables.map((d) => ({
-      key: tableUid(d.table),
-      name: deviceKey(d.table, benchTables),
-      condition: conditionLabel(d.table),
-      bytes: d.stored ? d.bytes : undefined,
-      importedAt: d.importedAt,
-      stored: d.stored,
-    })),
-    ...storeSkipped.map((s) => ({
-      key: s.key,
-      name: s.name,
-      importedAt: s.importedAt,
-      stored: true,
-      note: 'not restored',
-    })),
-  ]);
+  const settingsTables = $derived.by(() => {
+    const loaded = new Map(tables.map((d) => [tableUid(d.table), d]));
+    const itemOf = (table: AnyTable): TableItem[] => {
+      const d = loaded.get(tableUid(table));
+      if (!d) return [];
+      const { fileName, bytes, importedAt, stored, from } = d;
+      const [key, condition] = [tableUid(table), tableConditionText(table)];
+      return [{ key, fileName, condition, bytes, importedAt, stored, place: from?.place }];
+    };
+    const items = entries.map(({ uid, name, device, tables }) => {
+      // Two processes can have a device of the same name.
+      const isOne = entries.filter((e) => e.name === name).length === 1;
+      return {
+        uid,
+        name: isOne ? name : `${name} · ${devicePdk(device)}`,
+        tables: tables.flatMap(itemOf),
+      };
+    });
+    return tableGroups(
+      items,
+      places.states.flatMap(({ folder }) => folder ?? []),
+    );
+  });
   /** What the browser holds, for the dot on the gear and its tooltip. */
-  const storedRows = $derived(settingsTables.filter((t) => t.stored));
-  const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
+  const storedHere = $derived(tables.filter((d) => d.stored && !d.from));
+  const storedPlaces = $derived(tables.filter((d) => d.stored && d.from));
+  const storedCount = $derived(storedHere.length + storeSkipped.length);
   /** The gear's name: what its dot means, read by a screen reader and shown on hover. */
   const gearName = $derived(
-    storedRows.length
-      ? `Settings · ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} stored in this browser`
-      : 'Settings',
+    storedCount
+      ? `Settings · ${plural(storedCount, 'table', 'tables')} stored in this browser`
+      : storedPlaces.length
+        ? `Settings · ${plural(storedPlaces.length, 'table', 'tables')} in your own files`
+        : 'Settings',
   );
 
   // The bias: a value for every axis that the table sweeps. The fields of the Viewer show and write it,
@@ -1016,195 +1127,276 @@
     }
   }
 
-  // Monotonic token so a slow earlier file read can't clobber a newer load
-  // (last-selected wins, not last-resolved).
-  let importSeq = 0;
+  /** The files whose tables are read now. */
+  const reading = new TableImport({
+    dimensions: () => $state.snapshot(dimensions) as ConditionDimension[],
+    add: addTable,
+    save: writeCsvTable,
+    note: (n) => (importErrors = [...importErrors, n]),
+  });
 
-  /** One file, read and parsed but not yet committed to anything. */
-  type Staged =
-    | { kind: 'sheet'; name: string; text: string }
-    | {
-        kind: 'tables';
-        name: string;
-        tables: readonly DeviceTable[];
-        /** The QA the import raised on the file's table, shown on the import screen. */
-        warnings: readonly QAWarning[];
-      }
-    | { kind: 'failed'; name: string; error: string };
-
-  /** Read and parse one file. */
-  async function stage(file: File): Promise<Staged> {
-    const { name } = file;
-    try {
-      if (/\.json$/i.test(name)) return { kind: 'sheet', name, text: await file.text() };
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = importMostab(bytes, { filename: name, dimensions });
-      if (!result.ok)
-        return { kind: 'failed', name, error: result.errors.map((e) => e.message).join(' ') };
-      const { tables, warnings } = result.dataset;
-      return { kind: 'tables', name, tables, warnings };
-    } catch (e) {
-      return { kind: 'failed', name, error: (e as Error).message };
-    }
-  }
+  /** The folders and files of the designer that tables are read from. */
+  const places = new TablePlaces({
+    tables: () => tables,
+    dimensions: () => $state.snapshot(dimensions) as ConditionDimension[],
+    replace: (uid, next) => {
+      const i = tables.findIndex((d) => tableUid(d.table) === uid);
+      if (i >= 0) tables[i] = next;
+    },
+    notStored: (uid) => {
+      const d = tables.find((t) => tableUid(t.table) === uid);
+      if (!d) return;
+      d.stored = false;
+      notStored(d.table);
+    },
+    keep: (d) => void retain(d, true),
+    add: addFiles,
+    opened: () => void checkAgain(),
+  });
 
   /**
    * Import a selection (file picker or drop): a .json is a sheet, which opens and goes into My library;
-   * anything else is a mostab CSV device table — a multi-corner export is several files, since one file
-   * carries one table.
+   * anything else is a device table, in a table file of the app or in a mostab CSV. A multi-corner export is
+   * several files, since one file carries one table.
    *
-   * One selection is ONE transaction. Every file is read and parsed first, mutating nothing;
-   * the supersede token is checked after each file, before a single commit; and a superseded
-   * batch is discarded whole. That is what keeps "last selected wins" meaning what it says —
-   * committing file by file would let a stale batch leave half a bench behind, with a load
-   * order that depends on which read finished first.
+   * The start of every file is read first, and the import screen opens on all of them, where the
+   * designer sees each table's device and condition and can change them. The tables of a second selection
+   * join the end of a screen that is still open. The files of a confirmed screen are read in the
+   * background (`reading`), and each table joins the bench when it is read. A table file whose table is
+   * on the bench opens without the screen.
    *
    * Every device table in the selection is kept across reloads or used for this session only, as
    * the keep control said when the files were chosen.
    */
-  async function loadFiles(files: FileList | null | undefined): Promise<void> {
-    const batch = files ? [...files] : [];
-    if (!batch.length) return;
-    const stored = keepNext;
-    const importedAt = Date.now();
-    const seq = ++importSeq;
-    // One file after another, so that memory holds the bytes and the text of one file at a time.
-    // The selection order is the load order, which is part of the grouping contract.
-    const staged: Staged[] = [];
-    for (const file of batch) {
-      staged.push(await stage(file));
-      if (seq !== importSeq) return; // superseded: the whole batch is discarded, nothing committed
-    }
-
-    // Sheets open at once; device tables wait on the import screen, where the
-    // designer sees each one's device and condition and can change them before anything joins
-    // the bench.
+  function loadFiles(chosen: Promise<FoundFile[]>): void {
+    const isKept = keepNext;
+    selections = selections.catch(() => {}).then(async () => openSelection(await chosen, isKept));
+  }
+  /** The selections, one after another, so that a slow one keeps its place before the next. */
+  let selections = Promise.resolve();
+  async function openSelection(files: readonly FoundFile[], isKept: boolean): Promise<void> {
+    if (!files.length) return;
+    const before = $state.snapshot(dimensions) as ConditionDimension[];
+    const { tables: found, refused, others, open } = await places.take(files);
+    const { rows: read, sheets, failed: unread } = await readSelection(others, before);
+    const rows = [...found.map((f) => rowOfFile(f, before)), ...read];
+    const failed = [
+      ...refused.map(({ found, errors }) => ({
+        name: found.file.name,
+        error: errors.map((e) => e.message).join(' '),
+      })),
+      ...unread,
+    ];
     const errors: ImportNote[] = [];
-    const failed: { name: string; error: string }[] = [];
-    const rows: ImportRow[] = [];
-    const sheets: LoadedSheet[] = [];
-    for (const s of staged) {
-      if (s.kind === 'failed') {
-        failed.push({ name: s.name, error: s.error });
-        errors.push(notImported(s.name, s.error));
-      } else if (s.kind === 'sheet') {
-        const sheet = opened(s.text, shelf());
-        if ('refused' in sheet) errors.push(notImported(s.name, sheet.refused));
-        else {
-          if (sheet.unused)
-            errors.push({
-              name: s.name,
-              what: 'is imported, but not all of its design is used',
-              why: sheet.unused.join(' '),
-            });
-          sheets.push(addToMyLibrary(s.name, sheet));
-        }
-      } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions, s.warnings));
+    const loaded: LoadedSheet[] = [];
+    for (const { name, text } of sheets) {
+      const sheet = opened(text, shelf());
+      if ('refused' in sheet) {
+        errors.push(notImported(name, sheet.refused));
+        continue;
+      }
+      if (sheet.unused)
+        errors.push({
+          name,
+          what: 'is imported, but not all of its design is used',
+          why: sheet.unused.join(' '),
+        });
+      loaded.push(addToMyLibrary(name, sheet));
     }
-    openSheets(sheets);
-    if (!rows.length) {
-      importErrors = errors;
-      return;
-    }
-    screen = { mode: 'new', rows, failed, errors, stored, importedAt };
+    openSheets(loaded);
+    if (rows.length || screen?.mode === 'new')
+      return showRows(rows, before, isKept, failed, errors);
+    // Every table is on the bench, so the first one shows.
+    if (open.length === files.length)
+      select(tables.findIndex((d) => tableUid(d.table) === open[0]));
+    importErrors = [...notImportedFiles(failed), ...errors];
+  }
+  /** Shows the import screen with these rows, made with the dimensions `before`, or adds them to the open one. */
+  function showRows(
+    rows: ImportRow[],
+    before: readonly ConditionDimension[],
+    isKept: boolean,
+    failed: Selection['failed'] = [],
+    errors: ImportNote[] = [],
+  ): void {
+    if (screen?.mode === 'new') {
+      importScreen?.join(rows, before);
+      screen = {
+        ...screen,
+        failed: [...screen.failed, ...failed],
+        errors: [...screen.errors, ...errors],
+        stored: screen.stored && isKept,
+      };
+    } else
+      screen = {
+        mode: 'new',
+        rows: withDimensions(rows, before, dimensions),
+        failed,
+        errors,
+        stored: isKept,
+      };
+  }
+  /** Adds the tables of new files in a place of the bench, which are kept as its other tables are. The screen
+   *  opens only for a file that does not say who its table is. */
+  function addFiles(files: readonly TableFile[]): void {
+    const before = $state.snapshot(dimensions) as ConditionDimension[];
+    const at = new Set(files.map((f) => f.found.place.id));
+    const isKept = tables.some((d) => d.stored && d.from && at.has(d.from.place));
+    const names = ['device', ...before.map((d) => dimensionName(d.name))];
+    const rows = files.map((f) => rowOfFile(f, before));
+    const isClear = (r: ImportRow): boolean => !names.some((n) => isAssumed(r, n));
+    const clear = rows.filter(isClear);
+    const { identities } = applyRows(clear, before, []);
+    reading.add(clear, identities as Identity[], isKept);
+    const others = rows.filter((r) => !isClear(r));
+    if (others.length) showRows(others, before, isKept);
   }
 
-  /** The import screen, open on a batch of new files or on the loaded tables; null when closed.
+  /** The lines about the files of the designer, each with the files that it is about. */
+  const fileLines = $derived(
+    places.states.flatMap((state) => {
+      const names = (of: readonly LoadedTable[]): string[] =>
+        of.map((d) => deviceKey(d.table, benchTables));
+      const now = {
+        folder: state.folder?.name,
+        isGone: state.isGone,
+        count: state.tables.length,
+        closed: names(state.closed),
+        missing: names(state.missing),
+        damaged: names(state.damaged),
+        replaced: state.replaced,
+        csvs: state.csvs,
+      };
+      return linesOf(now, canRemember()).map((line) => ({ line, state }));
+    }),
+  );
+  function actOn(kind: LineAct, state: PlaceState): void {
+    if (kind === 'open') void places.open();
+    else if (kind === 'folder') loadMenu?.folder();
+    else if (kind === 'files') loadMenu?.files();
+    else if (kind === 'use') addFiles(places.others(state));
+    else if (kind === 'read' && state.folder) void readCsvs(state.folder);
+  }
+  /** Opens the import screen on the CSV files in a folder that differ from their table files. */
+  async function readCsvs(folder: Place): Promise<void> {
+    const before = $state.snapshot(dimensions) as ConditionDimension[];
+    const { rows, failed } = await readSelection(places.csvs(folder), before);
+    showRows(rows, before, keepNext, failed);
+  }
+  /** Asks where the tables of CSV files go. Undefined where the designer closes the window of the browser or
+   *  allows no writing. Call it in the event of a click. */
+  async function targetOf({ folder }: SaveOffer): Promise<SaveTo | undefined> {
+    if (!canRemember()) return {};
+    const target = folder ? (await askToWrite(folder)) && folder : await chooseTarget();
+    return target ? { folder: await places.folderOf(target) } : undefined;
+  }
+  /** Writes the table that a CSV file gave, and gives its table file where it is in a folder. */
+  async function writeCsvTable(
+    read: HeldTable,
+    csv: FoundFile,
+    { folder }: SaveTo,
+  ): Promise<TableFile | undefined> {
+    if (!folder) {
+      downloadTable({ ...read, name: baseName(csv.path) });
+      return undefined;
+    }
+    const isBeside = folder.id === csv.place.id;
+    const name = baseName(isBeside ? csv.path : csv.file.name);
+    const file = await saveInto({ ...read, name }, folder, isBeside && places.differs(csv));
+    if (isBeside) places.wrote(csv);
+    return file;
+  }
+  /** Whether the bench has tables, and the file of none of them is open. */
+  const isNoneOpen = $derived(
+    tables.length > 0 && tables.every((d) => unread.get(tableUid(d.table)) === 'closed'),
+  );
+  const notImportedFiles = (failed: Selection['failed']): ImportNote[] =>
+    failed.map((f) => notImported(f.name, f.error));
+
+  /** The import screen, open on the tables of new files or on the loaded ones; null when closed.
    *  Raw state: its rows hold whole tables, which are never edited in place. */
   type Screen =
     | {
         mode: 'new';
         rows: ImportRow[];
-        failed: { name: string; error: string }[];
-        /** What the selection could not import, said once the batch is committed. */
+        /** The files that give no table. */
+        failed: Selection['failed'];
+        /** The sheets that were refused, said once the screen is closed. */
         errors: ImportNote[];
         stored: boolean;
-        importedAt: number;
       }
-    | { mode: 'stored'; rows: ImportRow[] };
+    | { mode: 'stored'; rows: (ImportRow & { table: AnyTable })[] };
   let screen = $state.raw<Screen | null>(null);
+  let importScreen = $state<ReturnType<typeof ImportScreen>>();
 
-  /** Commit a confirmed batch, in selection order and in one pass. Returns the uids of its tables. */
-  function commitImport(
-    s: Extract<Screen, { mode: 'new' }>,
-    identities: readonly Identity[],
-  ): ReadonlySet<string> {
-    const { stored, importedAt } = s;
-    const errors = [...s.errors];
-    const incoming: Loaded[] = [];
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive dedup scratch, discarded below
-    const seen = new Map<string, { file: string; table: DeviceTable }>();
-    s.rows.forEach((row, i) => {
-      const t: DeviceTable = { ...valuesOf(row.table), ...identities[i] };
-      // The same table twice in one selection is one table: the first occurrence stands,
-      // so the batch's order (and what "the first import" means below) is deterministic.
-      // Two files can hold one table and differ in what they declare (one states the `tt` the
-      // other leaves to the default): the first still stands, and the line says which was set
-      // aside, since the two are not the same file.
-      const uid = tableUid(t);
-      const first = seen.get(uid);
-      if (first) {
-        if (JSON.stringify(first.table.meta.filled) !== JSON.stringify(t.meta.filled))
-          errors.push(
-            notImported(
-              row.name,
-              `It holds the same table as ${first.file}, which declares ${first.table.meta.filled?.length ? 'less' : 'more'} of its device and condition.`,
-            ),
-          );
-        return;
-      }
-      seen.set(uid, { file: row.name, table: t });
-      keepValues(uid, t);
-      incoming.push({
-        ...entryOf(t, validateFile(t, row.name), CHECKS_BUILD, importedAt),
-        stored,
-      });
-    });
+  /** A click or a key says that the designer works on the active table (TableImport.settle). */
+  function settle(e: Event): void {
+    if (!(e.target as Element | null)?.closest?.('[data-import-line]')) reading.settle();
+  }
+
+  /** Adds a table that was read to the bench. */
+  function addTable(
+    { values, table }: HeldTable,
+    { stored: isKept, isShown, fileName, opened, isSaved, dimensions: readWith }: Joining,
+  ): void {
+    const uid = tableUid(table);
+    holdValues(uid, values);
+    const bytes = values instanceof Blob ? values.size : values.byteLength;
+    const fits = browserBytes(uid) + bytes <= BROWSER_LIMIT;
+    // A browser that can't find the file again keeps the table itself, as long as it fits.
+    const from =
+      opened && (opened.found.place.handle || !isKept || !fits) ? places.add(opened) : undefined;
+    const stored = isKept && (fits || !!from);
+    const added: LoadedTable = {
+      table,
+      bytes,
+      fileName,
+      importedAt: Date.now(),
+      stored,
+      ...(isKept && !stored && !isSaved ? { noRoom: true } : {}),
+      ...(from ? { from } : {}),
+    };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
-    // refreshes it without moving its chip); the rest append in selection order. The re-import
-    // takes the retention chosen for this import, like every other table in it.
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive merge scratch, discarded below
-    const fresh = new Map(incoming.map((d) => [tableUid(d.table), d]));
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive merge scratch, discarded below
-    const replacedStored = new Set<string>();
-    const next = tables.map((d) => {
-      const uid = tableUid(d.table);
-      const r = fresh.get(uid);
-      if (r) {
-        fresh.delete(uid);
-        if (d.stored) replacedStored.add(uid);
-      }
-      return r ?? d;
-    });
-    next.push(...fresh.values());
-    tables = next;
-    // Select by the first surviving imported UID, never by object identity: a batch whose
-    // first file also appears later collapses to one entry, and an identity search would
-    // then find nothing and select a slot that does not exist.
-    const firstUid = incoming.length ? tableUid(incoming[0].table) : undefined;
-    const first = next.findIndex((d) => tableUid(d.table) === firstUid);
-    if (first >= 0) select(first);
-    // AFTER select(), which clears the error line: a batch that loaded three files and lost
-    // one must still say which one, and say it by name.
-    importErrors = errors;
+    // refreshes it without moving its chip). It takes the retention chosen for this import, like every
+    // other table in it.
+    const place = placeOf(table);
+    const hadCopy = !!tables[place]?.stored;
+    // The table that the file held before, on which a sheet can still stand.
+    const last = from && tables.find((d) => isSameFile(d.from, from) && d !== tables[place]);
+    if (last && place < 0) {
+      const old = tableUid(last.table);
+      conditionNotes = replaceTables(new Map([[old, added]]));
+      forgetTable(old);
+    } else if (place < 0) tables.push(added);
+    else tables[place] = added;
+    if (isShown || tables.length === 1) {
+      // select() clears the lines about the import, and this import can already have some.
+      const errors = importErrors;
+      select(placeOf(table));
+      importErrors = errors;
+    }
     // A session-only import is never written; it deletes any stored copy of the same table (an
     // earlier import kept it), so nothing of it is left in the browser after this.
-    for (const d of incoming) void retain(d, replacedStored.has(tableUid(d.table)));
-    return new Set(seen.keys());
+    void retain(added, hadCopy);
+    // The dimensions of the bench changed while the file was read.
+    if (JSON.stringify(readWith) !== JSON.stringify(dimensions))
+      void reconditionLoaded(readWith, dimensions, (d) => tableUid(d.table) === uid);
   }
 
   /** Reopen the import screen on the tables already loaded. */
   function openConditions(): void {
     screen = {
       mode: 'stored',
-      rows: tables.map((d) =>
-        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, d.warnings),
+      rows: tables.map((d, i) =>
+        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, { warnings: findings[i] }),
       ),
     };
   }
 
   const placeOf = (t: AnyTable): number =>
     tables.findIndex((d) => tableUid(d.table) === tableUid(t));
+  const isSameFile = (a: FilePlace | undefined, b: FilePlace): boolean =>
+    a?.place === b.place && a.path === b.path;
 
   /**
    * Put the values of a table under its new identity, where they are now: in the store or in memory.
@@ -1217,8 +1409,12 @@
       if (stored) void putEntry(uid, to);
       return stored;
     }
+    if (to.from) {
+      renameValues(old, uid);
+      return stored && (await places.store({ ...to, stored }, old));
+    }
     if (!stored || !(await moveTable(old, uid, to))) {
-      keepValues(uid, (await readValues(from)).table);
+      holdValues(uid, await blockBytes(from));
       if (stored) notStored(to.table);
       stored = false;
     }
@@ -1250,21 +1446,24 @@
    * Refused, row by row, when the new identity is one another table on the bench already has.
    */
   async function applyConditions(
-    rows: readonly ImportRow[],
+    rows: readonly { name: string; table: AnyTable }[],
     identities: readonly Identity[],
   ): Promise<(string | undefined)[]> {
     const refused: (string | undefined)[] = rows.map(() => undefined);
-    const plan: { row: number; from: AnyTable; to: AnyTable; entry: TableEntry }[] = [];
-    // A table under another identity is another table, so its findings and its uid come from its values:
-    // one table after another, and nothing changes before all of them are known.
-    for (const [i, { name, table: from }] of rows.entries()) {
+    const plan: { row: number; from: AnyTable; to: TableHeader }[] = [];
+    // The findings in the values depend on the temperature: such a table is read again, one after another, and
+    // nothing changes before all of them are known.
+    for (const [i, { table: from }] of rows.entries()) {
       const same = ({ id, meta }: Identity): string => JSON.stringify([id, meta]);
       if (same(identities[i]) === same(from)) continue;
-      const importedAt = tables[placeOf(from)]?.importedAt;
       try {
-        const to = { ...(await readValues(from)).table, ...identities[i] };
-        const entry = entryOf(to, validateFile(to, name), CHECKS_BUILD, importedAt);
-        plan.push({ row: i, from, to: entry.table, entry });
+        let to: TableHeader = { ...plainHeader(from), ...identities[i] };
+        if (!hasCurrentFindings(to)) {
+          const checked = await checkTable(to, from);
+          if (checked === 'unread') throw new Error(`${WHY_UNREAD.lost} ${tableName(from)}`);
+          to = checked;
+        }
+        plan.push({ row: i, from, to });
       } catch (e) {
         refused[i] = (e as Error).message;
       }
@@ -1281,11 +1480,24 @@
     if (refused.some((e) => e)) return refused;
 
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
-    const moves = new Map<string, Loaded>();
-    for (const { from, entry } of plan) {
-      const { stored } = tables[placeOf(from)] ?? { stored: false };
-      moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, stored) });
+    const moves = new Map<string, LoadedTable>();
+    for (const { from, to } of plan) {
+      const d = tables[placeOf(from)];
+      if (!d) continue;
+      const entry = { ...entryIn(d), table: to };
+      moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, d.stored) });
     }
+    conditionNotes = replaceTables(moves);
+    return refused;
+  }
+
+  /** Puts each table of `moves` in the place of the one with the uid before it. What named the old table names the
+   *  new one then. Gives what could not follow, with why. */
+  function replaceTables(moves: ReadonlyMap<string, LoadedTable>): string[] {
+    const plan = tables.flatMap(({ table: from }) => {
+      const to = moves.get(tableUid(from))?.table;
+      return to ? [{ from, to }] : [];
+    });
     // The device each moved table belonged to, read before the bench regroups.
     const lookupBefore = deviceOf;
     const deviceBefore = plan.map((p) => lookupBefore(tableUid(p.from)));
@@ -1353,8 +1565,7 @@
       for (const p of plan) notes.push(...boundParts(where, lines, p));
       for (const m of moved) notes.push(...boundDevice(where, lines, m, lookupBefore));
     }
-    conditionNotes = notes;
-    return refused;
+    return notes;
   }
 
   /** A sheet's parts bound to a table whose identity a change replaced, as unresolved notes. */
@@ -1390,19 +1601,20 @@
   /**
    * An import that changed the bench's dimension list gives the tables already loaded the same
    * list: a dimension taken out leaves their conditions too, and one added is checked against
-   * them, so the screen reopened on the bench shows every value a condition holds.
+   * them, so the screen reopened on the bench shows every value a condition holds. A table that keeps its
+   * condition is named in a line. `isAsked` picks the tables.
    */
   async function reconditionLoaded(
     before: readonly ConditionDimension[],
     after: readonly ConditionDimension[],
-    skip: ReadonlySet<string>,
-  ): Promise<ImportNote[]> {
+    isAsked: (d: LoadedTable) => boolean,
+  ): Promise<void> {
     const live = after.map((d) => dimensionName(d.name));
     const removed = before.map((d) => dimensionName(d.name)).filter((n) => !live.includes(n));
     const rows = tables
-      .filter((d) => !skip.has(tableUid(d.table)))
+      .filter(isAsked)
       .map((d) => rowOf(deviceKey(d.table, benchTables), d.table, after));
-    if (!rows.length) return [];
+    if (!rows.length) return;
     const applied = applyRows(rows, after, removed);
     const kept = (name: string, why: string): ImportNote => ({
       name,
@@ -1410,12 +1622,11 @@
       why: sentence(why),
     });
     const errs = applied.rows.flatMap((r) => (r.error ? [kept(r.name, r.error)] : []));
-    if (errs.length) return errs;
-    const refused = await applyConditions(
-      applied.rows,
-      $state.snapshot(applied.identities) as Identity[],
-    );
-    return refused.flatMap((e, i) => (e ? [kept(rows[i].name, e)] : []));
+    const refused = errs.length
+      ? []
+      : await applyConditions(rows, $state.snapshot(applied.identities) as Identity[]);
+    errs.push(...refused.flatMap((e, i) => (e ? [kept(rows[i].name, e)] : [])));
+    if (errs.length) importErrors = [...importErrors, ...errs];
   }
 
   // Make device `i` active (overlays cleared). The user's authored panels and tabs are preserved
@@ -1488,6 +1699,9 @@
   // Forget everything: every loaded device, its overlays, and the locally stored copies.
   // The dashboard layout (localStorage) survives — it holds no characterization data.
   function clearAll(): void {
+    reading.stop();
+    reading.close();
+    places.clear();
     clearValues();
     void clearTables();
     saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily: {} });
@@ -1545,9 +1759,39 @@
       kept: (p.kept ?? []).map(({ at, pair }) => ({ at, bytes: bytesOf(pair) })),
     })),
   );
-  function setStoredByKey(key: string, stored: boolean): void {
-    const i = tables.findIndex((d) => tableUid(d.table) === key);
-    if (i >= 0) setStored(i, stored);
+  function setStoredByKey(keys: readonly string[], stored: boolean): void {
+    for (const [i, d] of tables.entries())
+      if (keys.includes(tableUid(d.table))) setStored(i, stored);
+  }
+  /** Writes these tables to files, and gives why one was not saved. A table that is in a folder then is read from
+   *  there, and the browser's copy goes. */
+  async function saveTables(
+    keys: readonly string[],
+    as: 'gmid' | 'csv',
+  ): Promise<string | undefined> {
+    const saved = tables.filter((d) => keys.includes(tableUid(d.table)));
+    try {
+      if (as === 'csv') for (const d of saved) await downloadCsv(d);
+      else if (!canRemember())
+        for (const d of saved) {
+          downloadTable(await outputOf(d));
+          delete d.noRoom;
+        }
+      else {
+        const target = await chooseTarget();
+        if (target) await saveAll(saved, await places.folderOf(target));
+      }
+    } catch (e) {
+      return `Not saved. ${(e as Error).message}`;
+    }
+  }
+  async function saveAll(saved: readonly LoadedTable[], folder: Place): Promise<void> {
+    for (const d of saved)
+      await places.saved(
+        tableUid(d.table),
+        await saveInto(await outputOf(d), folder),
+        d.stored || keepNext,
+      );
   }
   /**
    * Delete one stored table: its stored copy, and the table on the bench. The active table hands
@@ -1663,7 +1907,7 @@
   function onDrop(e: DragEvent): void {
     e.preventDefault();
     dragging = false;
-    void loadFiles(e.dataTransfer?.files);
+    if (e.dataTransfer) loadFiles(droppedFiles(e.dataTransfer));
   }
 
   // ── The app's views, one tab each: the viewer (a transistor beside the charts of its table), the design
@@ -1774,7 +2018,9 @@
    *  open list. */
   const qaOthers = $derived(
     tables.flatMap((t, i) =>
-      i !== activeIdx && t.warnings.length ? [{ i, t, name: fullName(qaNames[i]) }] : [],
+      i !== activeIdx && findings[i].length
+        ? [{ i, t, warnings: findings[i], name: fullName(qaNames[i]) }]
+        : [],
     ),
   );
   /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
@@ -1796,7 +2042,7 @@
       // What tells it from the table read now: its finger width, its condition, and its place on the
       // bench where the two claim the same one.
       const own = [qaNames[o.i]?.finger, qaNames[o.i]?.condition].filter(Boolean).join(' · ');
-      return `${own}: ${qaCountText(o.t.warnings)}`;
+      return `${own}: ${qaCountText(o.warnings)}`;
     }
     return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;
   });
@@ -1806,10 +2052,10 @@
    *  as bad or worse. */
   const qaOthersWorse = $derived.by(() => {
     const rank: Record<Severity, number> = { info: 0, warning: 1, error: 2 };
-    const theirs = worstSeverity(qaOthers.flatMap((o) => o.t.warnings));
+    const theirs = worstSeverity(qaOthers.flatMap((o) => o.warnings));
     if (!theirs || theirs === 'info' || (qaWorst && rank[qaWorst] >= rank[theirs])) return '';
     const n = qaOthers.reduce(
-      (k, o) => k + qaLines(o.t.warnings).filter((l) => l.severity === theirs).length,
+      (k, o) => k + qaLines(o.warnings).filter((l) => l.severity === theirs).length,
       0,
     );
     return `${n} ${theirs}${n === 1 ? '' : 's'}`;
@@ -1833,7 +2079,7 @@
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
   let qaOpen = $state(false);
-  let fileInput = $state<HTMLInputElement>();
+  let loadMenu = $state<LoadMenu>();
   let dashMenu = $state<HTMLDetailsElement>();
   let devDetails = $state<HTMLDetailsElement>();
   /** Read another entry, at the condition the bench reads now when it holds one, else at the nominal of
@@ -1898,8 +2144,8 @@
     })),
   );
   /** Every sheet on the bench. */
-  const sheetPanels = (): { id: string; doc: KeptSheet }[] =>
-    (dashboard?.sheets ?? []).flatMap(({ id, pair }) => (pair ? [{ id, doc: pair }] : []));
+  const sheetPanels = (): { id: string; pair: sheetFile.Pair }[] =>
+    (dashboard?.sheets ?? []).flatMap(({ id, pair }) => (pair ? [{ id, pair }] : []));
   let switchPlan = $state.raw<Plan | null>(null);
   /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
    *  first, cancelling it leaves the switch as it is. */
@@ -1941,7 +2187,7 @@
   }
   function planTo(to: Process, prefer?: Record<string, string>): Plan | undefined {
     if (!primaryDevice || !activeProcess) return undefined;
-    const slots = sheetPanels().flatMap((p) => slotsOf(p.id, p.doc));
+    const slots = sheetPanels().flatMap(({ id, pair }) => slotsOf(id, pair));
     const remembered = prefer ?? picks[pairKey(activeProcess.key, to.key)] ?? {};
     return planSwitch(
       devices,
@@ -2116,11 +2362,11 @@
 
   /** Moves each part that is still on its device `before` to `after`. */
   function moveParts(writes: SwitchRecord['writes']): void {
-    const moved = <S extends KeptSheet>(sheet: S, mine: SwitchRecord['writes']): S =>
+    const moved = (pair: sheetFile.Pair, mine: SwitchRecord['writes']): sheetFile.Pair =>
       mine.reduce((now, { path, before, after }) => {
         const part = devicesNamed(now).find((x) => x.path.join() === path.join());
         return part?.device === before ? withDevice(now, path, after) : now;
-      }, sheet);
+      }, pair);
     for (const p of dashboard?.sheets ?? []) {
       const mine = writes.filter((w) => w.panelId === p.id);
       if (p.pair && mine.length) p.pair = moved($state.snapshot(p.pair) as sheetFile.Pair, mine);
@@ -2283,7 +2529,7 @@
     const from = rec && deviceOf(rec.activeBefore);
     if (!rec || !from) return;
     const slots = sheetPanels()
-      .flatMap((p) => slotsOf(p.id, p.doc))
+      .flatMap(({ id, pair }) => slotsOf(id, pair))
       .map((s) => {
         const w = rec.writes.find(
           (x) =>
@@ -2313,6 +2559,9 @@
      outside them, as a menu does. -->
 <svelte:document oncopy={copyAsTyped} />
 <svelte:window
+  onfocus={() => void places.lookAgain()}
+  onclickcapture={settle}
+  onkeydowncapture={settle}
   onkeydown={(e) => {
     if (e.key !== 'Escape') return;
     // Escape hands focus back to the control that opened the menu.
@@ -2343,7 +2592,10 @@
   sheets={settingsSheets}
   sheetsHeld={!!layoutLost?.held}
   onSetStored={setStoredByKey}
-  onDeleteTable={deleteStoredTable}
+  onDeleteTables={(keys) => keys.forEach(deleteStoredTable)}
+  onSaveTables={saveTables}
+  browserLimit={BROWSER_LIMIT}
+  lostTables={storeSkipped}
   onDeleteSheet={deleteSheetPanel}
   onDeleteKept={deleteKept}
   onDeleteEverything={deleteEverything}
@@ -2455,38 +2707,24 @@
   {/if}
   <span class="grow"></span>
   <span class="loadgroup">
-    <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
-         files — which is imported as ONE transaction (see loadFiles). -->
-    <!-- A real button in the tab order; the file input it opens is labelled and hidden. -->
-    <span class="load">
-      <button
-        type="button"
-        class="btn"
-        onclick={() => fileInput?.click()}
-        title="load mostab .csv characterization tables (several at once — one per corner), or a sheet file (.json)"
-        aria-label="Load tables"
-        data-load>Load <span class="wide">tables</span></button
-      >
-      <input
-        bind:this={fileInput}
-        type="file"
-        multiple
-        accept=".csv,.txt,text/csv,.json,application/json"
-        aria-label="mostab .csv tables or a sheet file (.json)"
-        tabindex="-1"
-        onchange={(e) => loadFiles((e.currentTarget as HTMLInputElement).files)}
-      />
+    <!-- One file carries one table, so a device's corners arrive as a folder or as a selection of
+         files (see loadFiles). -->
+    <span class="load" aria-busy={reading.isReading}>
+      <LoadMenu bind:this={loadMenu} onFiles={loadFiles} data-load />
     </span>
   </span>
   <button
     class="btn gear"
     aria-label={gearName}
-    title={storedRows.length
-      ? `${gearName} (${formatQuantity(storedBytes, 'B')}): opens at Stored data`
+    title={storedCount || storedPlaces.length
+      ? `${gearName}${storedCount ? ` (${formatQuantity(browserBytes(), 'B')})` : ''}: opens at Stored data`
       : 'Settings: stored data, solver, appearance and export'}
-    onclick={() => openSettings(storedRows.length ? 'stored' : undefined)}
+    onclick={() => openSettings(storedCount || storedPlaces.length ? 'stored' : undefined)}
     data-open-settings
-    >⚙{#if storedRows.length}<span class="storedot" data-stored-dot aria-hidden="true"
+    >⚙{#if storedCount || storedPlaces.length}<span
+        class="storedot"
+        data-stored-dot
+        aria-hidden="true"
       ></span>{/if}</button
   >
 </header>
@@ -2590,11 +2828,11 @@
     <button class="btn" onclick={() => (storeUnsaved = [])}>dismiss</button>
   </div>
 {/if}
-{#if unreadTables.length}
+{#if lostTables.length}
   <!-- A loaded table whose values are gone from the store, for example because another tab deleted them.
        It stays on the bench, and every calculation that needs it says that it has no table. -->
   <div class="qa warning" data-store-unread>
-    this browser could not read the stored values of {andList(unreadTables)}. Load the {unreadTables.length ===
+    this browser could not read the stored values of {andList(lostTables)}. Load the {lostTables.length ===
     1
       ? 'file'
       : 'files'} again.
@@ -2634,43 +2872,47 @@
 {/if}
 {#if screen?.mode === 'new'}
   {@const s = screen}
-  <!-- The screen edits a copy of its rows, so files that are chosen while it is open need a new one. -->
-  {#key s}
-    <ImportScreen
-      mode="new"
-      rows={s.rows}
-      {dimensions}
-      bench={benchTables}
-      failed={s.failed}
-      stored={s.stored}
-      onconfirm={async (dims, rows, identities) => {
-        // Read before the screen closes: `s` follows `screen`.
-        const batch = s;
-        const before = dimensions;
-        dimensions = dims;
-        screen = null;
-        const added = commitImport(batch, identities);
-        if (JSON.stringify(before) !== JSON.stringify(dims)) {
-          const errs = await reconditionLoaded(before, dims, added);
-          importErrors = [...importErrors, ...errs];
-        }
-        return rows.map(() => undefined);
-      }}
-      oncancel={() => {
-        // What the selection could not import is said even when the batch is not.
-        importErrors = s.errors;
-        screen = null;
-      }}
-    />
-  {/key}
+  <ImportScreen
+    bind:this={importScreen}
+    mode="new"
+    rows={s.rows}
+    {dimensions}
+    bench={[...benchTables, ...reading.waiting]}
+    failed={s.failed}
+    stored={s.stored}
+    offerOf={(rows) =>
+      saveOffer(rows, {
+        limit: BROWSER_LIMIT,
+        room: s.stored ? BROWSER_LIMIT - browserBytes() : Infinity,
+        differs: (csv) => places.differs(csv),
+      })}
+    onconfirm={async (dims, rows, identities, offer) => {
+      const save = offer && (await targetOf(offer));
+      if (offer && !save) return [];
+      const before = dimensions;
+      dimensions = dims;
+      importErrors = s.errors;
+      reading.add(rows, identities, s.stored, s.failed, save);
+      screen = null;
+      if (JSON.stringify(before) !== JSON.stringify(dims))
+        await reconditionLoaded(before, dims, () => true);
+      return rows.map(() => undefined);
+    }}
+    oncancel={() => {
+      // What the selection could not import is said even when the batch is not.
+      importErrors = [...notImportedFiles(s.failed), ...s.errors];
+      screen = null;
+    }}
+  />
 {:else if screen?.mode === 'stored'}
+  {@const s = screen}
   <ImportScreen
     mode="stored"
-    rows={screen.rows}
+    rows={s.rows}
     {dimensions}
     bench={benchTables}
-    onconfirm={async (dims, rows, identities) => {
-      const refused = await applyConditions(rows, identities);
+    onconfirm={async (dims, _, identities) => {
+      const refused = await applyConditions(s.rows, identities);
       if (!refused.some((e) => e)) {
         dimensions = dims;
         screen = null;
@@ -2680,6 +2922,14 @@
     oncancel={() => (screen = null)}
   />
 {/if}
+<ImportLine {reading} />
+{#each fileLines as { line, state }, i (i)}
+  <TableLine
+    {line}
+    onAct={(kind) => actOn(kind, state)}
+    onClose={() => state.folder && places.closeCsvs(state.folder)}
+  />
+{/each}
 {#if importErrors.length}
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, one line for each. -->
@@ -2737,7 +2987,7 @@
       {#if qaOthers.length}
         <button
           type="button"
-          class="qamore {worstSeverity(qaOthers.flatMap((o) => o.t.warnings))}"
+          class="qamore {worstSeverity(qaOthers.flatMap((o) => o.warnings))}"
           aria-expanded={qaOpen}
           aria-controls="qa-list"
           onclick={() => (qaOpen = !qaOpen)}
@@ -2766,9 +3016,9 @@
           >Other tables:
           {#each qaOthers as o (o.i)}<button
               type="button"
-              class="qaother {worstSeverity(o.t.warnings)}"
+              class="qaother {worstSeverity(o.warnings)}"
               onclick={() => select(o.i)}
-              data-qa-other>{o.name}: {qaCountText(o.t.warnings)}</button
+              data-qa-other>{o.name}: {qaCountText(o.warnings)}</button
             >{/each}</span
         >
       {/if}
@@ -3014,7 +3264,7 @@
   class="main"
   class:dragging
   role="region"
-  aria-label="drop a mostab CSV or a sheet file here to load"
+  aria-label="drop tables, a folder with tables or a sheet file here to load"
   ondragover={(e) => {
     e.preventDefault();
     dragging = true;
@@ -3052,7 +3302,17 @@
       aria-labelledby="view-viewer"
       hidden={view !== 'viewer'}
     >
-      {#if viewerTable}<Viewer
+      {#if isNoneOpen}
+        <div class="empty-state" data-empty="not-open">
+          <h3>No tables open</h3>
+          <div class="acts">
+            {#each fileLines as { line: { act }, state }, i (i)}{#if act && state.closed.length}<button
+                  class="btn primary"
+                  onclick={() => actOn(act.kind, state)}>{act.label}</button
+                >{/if}{/each}
+          </div>
+        </div>
+      {:else if viewerTable}<Viewer
           device={viewerTable}
           overlays={viewerOverlays}
           {viewed}
@@ -3075,7 +3335,7 @@
           <h3>{row.name} has no table</h3>
           <p>Its curves come from a table. Load one, or pick a loaded one in the sheet.</p>
           <div class="acts">
-            <button class="btn primary" onclick={() => fileInput?.click()}>Load tables</button>
+            <LoadMenu onFiles={loadFiles} isMain />
             <button class="btn" onclick={() => viewed.sheet.goTo(idOf(row.path), true)}
               >Pick a table in the sheet</button
             >
@@ -3155,24 +3415,30 @@
     <!-- The empty bench says what is missing and offers the one action that fills it. -->
     <div class="welcome">
       <div class="empty-state" data-empty="no-tables">
-        <h2>No tables loaded</h2>
-        <p>
-          Drop mostab <code>.csv</code> files here, or load them from disk. Nothing leaves this machine.
-        </p>
-        <div class="acts">
-          <button class="btn primary" onclick={() => fileInput?.click()} data-empty-load
-            >Load tables</button
-          >
-        </div>
-        <p class="hint">
-          The app ships with no built-in data. Load your team's characterization tables, or generate
-          open-PDK ones (sky130, gf180mcu) with the repository's generator script.
-        </p>
+        {#if renewing.of}
+          <h2>Your tables are stored again in a smaller form</h2>
+          <p role="status" data-store-renewing>
+            {renewing.done} of {plural(renewing.of, 'table is', 'tables are')} done. This happens once.
+          </p>
+        {:else}
+          <h2>No tables loaded</h2>
+          <p>
+            Drop <code>.gmid</code> or mostab <code>.csv</code> files here, or a folder with them. Nothing
+            leaves this machine.
+          </p>
+          <div class="acts">
+            <LoadMenu onFiles={loadFiles} isMain data-empty-load />
+          </div>
+          <p class="hint">
+            The app ships with no built-in data. Load your team's characterization tables, or
+            generate open-PDK ones (sky130, gf180mcu) with the repository's generator script.
+          </p>
+        {/if}
       </div>
     </div>
   {/if}
   {#if dragging}<div class="drophint">
-      drop a mostab .csv or a sheet .json — tables {keepNext
+      drop tables, a folder with tables or a sheet .json — tables {keepNext
         ? 'are kept after reload'
         : 'are for this session only'}
     </div>{/if}
@@ -3530,9 +3796,6 @@
     padding: 0.15rem 0.5rem;
     /* the header keeps its own control size until it is redrawn on the shared button */
     height: auto;
-  }
-  .load input {
-    display: none;
   }
   /* The keep box sits right after the load button it qualifies, closer than the header's gap. */
   .loadgroup {
@@ -3967,6 +4230,9 @@
     text-align: center;
     color: var(--muted);
     padding: 2rem;
+  }
+  .viewerpane > .empty-state {
+    margin: 0.75rem;
   }
   .welcome .empty-state {
     max-width: 36rem;

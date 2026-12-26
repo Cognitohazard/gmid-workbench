@@ -1,5 +1,5 @@
 // Which transistors of a sheet take their sizes from another one, and why they do: the outputs of a
-// current mirror, the two sides of a matched pair, or only the same size.
+// current mirror, the two sides of a matched pair, or only a tie of the widths.
 //
 // A tie is what the file states: a width such as `4*M0.W`, a length that another transistor states, or a
 // second placement. Pure; zero DOM.
@@ -112,9 +112,14 @@ export function withLengthsTied(file: FileSheet, index: number): FileSheet {
   return next;
 }
 
-/** Why some transistors have one size. */
+/** Why some transistors stand together. Those with `tied widths` have widths in a ratio. */
 export type TiedKind =
-  'current mirror' | 'cascodes' | 'matched pair' | 'current mirrors, matched' | 'same size';
+  | 'current mirror'
+  | 'cascodes'
+  | 'matched pair'
+  | 'current mirrors, matched'
+  | 'same size'
+  | 'tied widths';
 
 /** Transistors that stand together, by their index in the list: one that states the sizes, and then each
  *  that takes its width from it. A transistor alone has no `kind`. */
@@ -123,8 +128,8 @@ export interface TiedGroup {
   readonly kind?: TiedKind;
 }
 
-/** The transistors of a sheet in groups with one size, in the order of the list. `file` has its numbers in the
- *  fields. */
+/** The transistors of a sheet in groups with tied widths, in the order of the list. `file` has its numbers in
+ *  the fields. */
 export function tiedGroups(file: FileSheet): TiedGroup[] {
   const all = transistorsOf(file);
   const ties = all.map((_, i) => widthTie(file, i));
@@ -147,7 +152,9 @@ export function tiedGroups(file: FileSheet): TiedGroup[] {
     // Two transistors that take the width from each other have no first one.
     const first = group.find((i) => !ties[i]) ?? group[0];
     const members = [first, ...group.filter((i) => i !== first)];
-    return members.length > 1 ? { members, kind: kindOf(matches, members, sources) } : { members };
+    return members.length > 1
+      ? { members, kind: kindOf(matches, members, sources, ties) }
+      : { members };
   });
 }
 
@@ -188,11 +195,12 @@ function matchesIn(
   return matches.map((m) => ({ ...m, a: placed[m.a].i, b: placed[m.b].i }));
 }
 
-/** Why the transistors of one group have one size. `sources` has the source node of each transistor. */
+/** Why the transistors of one group stand together. `sources` has the source node of each transistor. */
 function kindOf(
   matches: readonly Match[],
   members: readonly number[],
   sources: readonly unknown[],
+  ties: readonly (WidthTie | undefined)[],
 ): TiedKind {
   const own = matches.filter(({ a, b }) => members.includes(a) && members.includes(b));
   const mirrors = own.filter(({ kind }) => kind === 'mirror');
@@ -204,7 +212,8 @@ function kindOf(
   if (mirrors.some(({ a, b }) => sources[a] === sources[b]))
     return isOne ? 'current mirror' : 'current mirrors, matched';
   if (isOne) return 'cascodes';
-  return own.length ? 'matched pair' : 'same size';
+  if (own.length) return 'matched pair';
+  return members.some((i) => ties[i]?.times !== undefined) ? 'tied widths' : 'same size';
 }
 
 /** The names of the transistors that can still take their widths from a netlist: each one that no other

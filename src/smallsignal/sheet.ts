@@ -3,12 +3,9 @@
 // at every point that is calculated: the design point, a range end or a corner. Pure; zero DOM.
 
 import { scalarScope } from '../expr';
-import { currentsAt, type NodeCurrent } from '../sheet/balances';
 import { valuesAt, type Pass } from '../sheet/calculate';
-import { componentId } from '../sheet/currents';
-import { flatCircuit, placedDevices, placedName, type FlatCircuit } from '../sheet/flat';
+import { flatCircuit, placedDevices, type FlatCircuit } from '../sheet/flat';
 import { valueIn } from '../sheet/forms';
-import { inNamesOfSheet, type LinedSheet } from '../sheet/lines';
 import { GROUND, childPath } from '../sheet/types';
 import { withTies, type SmallSignalCircuit } from './solve';
 import { capacitancesOf, componentTerms, transistorTerms, type Optional, type Term } from './terms';
@@ -65,9 +62,7 @@ export function circuitOfSheet(pass: Pass): SheetCircuit | NoCircuit {
     if ('missing' in caps) uncharged.push({ part: device.name, quantity: caps.missing });
     else if (caps.assumed.length) assumed.set(device.name, caps.assumed);
     const between = 'missing' in caps ? undefined : caps.between;
-    device.wires.forEach((on, i) =>
-      terms.push(...transistorTerms(placedName(device, i), on, quantities, between)),
-    );
+    terms.push(...transistorTerms(device.name, device.on, quantities, between));
   }
   for (const { sheet, element, from, to } of flat.elements) {
     const { name, kind } = element;
@@ -79,40 +74,22 @@ export function circuitOfSheet(pass: Pass): SheetCircuit | NoCircuit {
   if (open) return { kind: 'no-value', part: open.part, quantity: open.quantity };
   const ties = flat.elements.filter(({ element }) => element.kind === 'V');
   const between = ties.map(({ from, to }) => [from, to] as const);
-  return { terms, uncharged, assumed, ...withTies(between, heldIn(pass, flat)) };
+  return { terms, uncharged, assumed, ...withTies(between, heldIn(flat)) };
 }
 
 /**
  * The nodes that something outside holds: ground, each imposed node, and each node with nothing on it but
  * gates and bodies, which carry no direct current, so an ideal bias sets its voltage.
- *
- * A sheet of format version 2 imposes the voltage of an output too, where the circuit has to reach it.
- * There the direct currents both arrive and leave, or the sheet names the feedback that holds the node.
- * No source is on such a node.
  */
-function heldIn(pass: Pass, flat: FlatCircuit): Set<string> {
-  const { circuit, order } = pass.of;
-  const { levels, top } = circuit.tree;
-  const isVersion2 = ![...levels.values()].some(({ line }) => line && inNamesOfSheet(line));
-  const { feedback } = top.at as LinedSheet;
-  const currents = currentsAt(flat);
-  /** Which way a direct current flows: 1 into the node, -1 out of it, and 0 where it is not known. */
-  const wayOf = (c: NodeCurrent): number =>
-    'device' in c
-      ? c.into
-      : c.into * Math.sign(pass.values[order.cell.get(componentId(c.element)) as number] ?? 0);
-  const isReached = (node: string): boolean => {
-    const ways = (currents.get(node) ?? []).map(wayOf);
-    return (ways.includes(1) && ways.includes(-1)) || Object.hasOwn(feedback ?? {}, node);
-  };
-  const wires = flat.devices.flatMap((device) => device.wires);
+function heldIn(flat: FlatCircuit): Set<string> {
+  const wires = flat.devices.map(({ on }) => on);
   const joined = new Set([
     ...wires.flatMap(({ d, s }) => [d, s]),
     ...flat.elements.flatMap(({ from, to }) => [from, to]),
   ]);
   return new Set([
     GROUND,
-    ...flat.levels.map(({ wire }) => wire).filter((node) => !isVersion2 || !isReached(node)),
+    ...flat.levels.map(({ wire }) => wire),
     ...flat.sheets.flatMap(({ doc, rename }) => (doc.toFind ?? []).map(rename)),
     ...wires.flatMap(({ g, b }) => [g, b]).filter((node) => !joined.has(node)),
   ]);

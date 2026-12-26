@@ -33,7 +33,7 @@ import {
 /** The most other parts of a range that are calculated. A sheet that has more keeps its first solution. */
 const MOST_OTHERS = 8;
 
-/** What does not hold in a design, and which of its items have no number, each by its place in the sheet. */
+/** What does not hold in a design, and which of its items have no number, each by its key. */
 interface Standing {
   readonly misses: readonly Miss[];
   readonly open: ReadonlySet<string>;
@@ -67,29 +67,37 @@ function failedMiss({ kind, path, name }: ItemRef, data: FailsData): Miss {
   return { kind: 'requirement', at: { kind, path, name }, data };
 }
 
-function standingOf(items: readonly Item[]): Standing {
-  const found: { readonly place: string; readonly miss: Miss }[] = [];
+/** The path of what an item is about. */
+export const itemPath = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
+const keyOf = (i: ItemRef): string => `${i.kind} ${itemPath(i)}`;
+
+/** How a design stands. `missed` has the keys of the items that miss. */
+function standingOf(items: readonly Item[]): Standing & { readonly missed: ReadonlySet<string> } {
+  const found: { readonly place: string; readonly key: string; readonly miss: Miss }[] = [];
   const open = new Set<string>();
   for (const i of items) {
     if (i.status === 'ok' || decidesNothing(i)) continue;
-    const { kind, path, name } = i;
-    const inst = path.join(PATH_SEP);
-    const place = childPath(inst, name);
+    const place = itemPath(i);
+    const key = keyOf(i);
     const cause = i.status === 'failed' ? i.cause : undefined;
-    if (cause?.kind === 'fails') found.push({ place, miss: failedMiss(i, cause.data) });
+    if (cause?.kind === 'fails') found.push({ place, key, miss: failedMiss(i, cause.data) });
     else if (cause?.kind === 'outside-range' && cause.data.value !== undefined) {
       const { value, unit, end, limit } = cause.data;
       const inUnit = unit === undefined ? {} : { unit };
       const miss: Miss = { kind: 'range', param: place, value, ...inUnit, end, limit };
-      found.push({ place, miss });
-    } else open.add(`${kind} ${place}`);
+      found.push({ place, key, miss });
+    } else open.add(key);
   }
   // Of two misses of one kind, the first by name, so the order of the entries in the sheet changes no text.
   const before = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   found.sort(
     (a, b) => ORDER.indexOf(a.miss.kind) - ORDER.indexOf(b.miss.kind) || before(a.place, b.place),
   );
-  return { misses: found.map(({ miss }) => miss), open };
+  return {
+    misses: found.map(({ miss }) => miss),
+    missed: new Set(found.map(({ key }) => key)),
+    open,
+  };
 }
 
 /** What is asked of a sheet with several solutions. */
@@ -107,10 +115,29 @@ interface Choice {
 export function chosenSolution(choice: Choice, isHeld = false): SheetResult {
   const { first, resultOf } = choice;
   if (first.points) return atPoint(choice, first.points);
-  const res = isHeld ? resultOf(first) : atValue(choice);
-  // One that was not found can still pass.
-  const isOpen = !!first.withoutUntried && standingOf(res.items ?? []).misses.length > 0;
-  return isOpen ? resultOf(first.withoutUntried!()) : res;
+  const { res, untried } = isHeld
+    ? { res: resultOf(first), untried: first.untried }
+    : atValue(choice);
+  const missed = untried && missedIn(res);
+  if (!missed?.size) return res;
+  // What misses without the voltages that were not all tried misses at every operating point. Another one can meet
+  // the rest.
+  const everywhere = missedIn(resultOf(untried!.without()));
+  const open = new Set([...missed].filter((key) => !everywhere.has(key)));
+  return open.size ? resultOf(untried!.asOneOf(open)) : res;
+}
+
+const missedIn = (res: SheetResult): ReadonlySet<string> => standingOf(res.items ?? []).missed;
+
+/** A result with each item marked that another operating point can meet (Status.openBy). */
+export function withOpenMisses(res: SheetResult, { openMisses }: Solution): SheetResult {
+  if (!openMisses) return res;
+  const items = res.items?.map((i) =>
+    i.status === 'failed' && openMisses.items.has(keyOf(i))
+      ? { ...i, openBy: openMisses.cause }
+      : i,
+  );
+  return { ...res, ...(items ? { items } : {}) };
 }
 
 /** The operating points of a run that takes one of them by the voltages that it is given. */
@@ -240,18 +267,23 @@ function suppliedIn({ nodes }: SheetResult): number | undefined {
  * range, and else the first of all. One at which something more has no number is not taken. One search is
  * changed at a time. Its other values stand with the one that is taken (SolveRange.others).
  */
-function atValue({ first, resultOf, solve }: Choice): SheetResult {
+function atValue({
+  first,
+  resultOf,
+  solve,
+}: Choice): Pick<Solution, 'untried'> & { res: SheetResult } {
   const res = resultOf(first);
+  const { untried } = first;
   const own: Tried = { solution: first, ...standingOf(res.items ?? []) };
-  if (!own.misses.length) return res;
+  if (!own.misses.length) return { res, untried };
   const parts = first.otherParts();
-  if (!parts.length || parts.length > MOST_OTHERS) return res;
+  if (!parts.length || parts.length > MOST_OTHERS) return { res, untried };
   const others = parts.flatMap(([param, part]): Tried[] => {
     const solution = solve(new Map([[param, part]]));
     const at = standingOf(resultOf(solution).items ?? []);
     return [...at.open].every((i) => own.open.has(i)) ? [{ solution, ...at, param }] : [];
   });
-  if (!others.length) return res;
+  if (!others.length) return { res, untried };
   const isDesign = (t: Tried): boolean => t.misses.every((m) => m.kind === 'requirement');
   const all = [own, ...others];
   const one = all.find((t) => !t.misses.length) ?? all.find(isDesign) ?? own;
@@ -265,5 +297,5 @@ function atValue({ first, resultOf, solve }: Choice): SheetResult {
   const params = one.param === undefined ? new Set(others.map((t) => t.param!)) : [one.param];
   let { solution } = one;
   for (const param of params) solution = solution.withOthers(param, besides(param));
-  return resultOf(solution);
+  return { res: resultOf(solution), untried: solution.untried };
 }

@@ -8,6 +8,7 @@ import { readSheet } from './read';
 import { table, wholeFile } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import type { SheetResult } from '../types';
+import { numbersOf } from '../../grid';
 
 const condition = (corner: string, share: number): DeviceTable => ({
   ...table,
@@ -17,7 +18,9 @@ const condition = (corner: string, share: number): DeviceTable => ({
     quantities: new Map(
       [...table.grid.quantities].map(([name, column]) => [
         name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => share * x) : column,
+        ['id', 'gm', 'gds', 'gmb'].includes(name)
+          ? numbersOf(column).map((x) => share * x)
+          : column,
       ]),
     ),
   },
@@ -28,7 +31,7 @@ export const [device] = groupDevices([condition('tt', 1), condition('ss', 0.8)])
 /** The design point, and the same design at the slow condition. */
 export function runs(sheet: LinedSheet): readonly [SheetResult, SheetResult] {
   const [tt, ss] = device.keys;
-  const all = runTrials(sheet, device, [tt, ss], () => device, undefined, tt);
+  const all = runTrials(sheet, device, [tt, ss], () => device, tt);
   const at = (key: typeof tt): SheetResult => all.find((r) => r.key === key)!.result!;
   return [at(tt), at(ss)];
 }

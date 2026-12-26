@@ -37,14 +37,9 @@ import {
 } from './relations';
 import type { FlatUnknown } from './flat';
 import { oneTerminalNodes } from './nodes';
-import {
-  decomposeGraph,
-  partsOf,
-  reach,
-  type Level,
-  type LineStructureOptions,
-  type SheetTree,
-} from './structure';
+import { decomposeGraph, reach } from './graph';
+import { partsOf, type Level, type SheetNames, type TableNames } from './meaning';
+import { SheetTree } from './structure';
 import { PATH_SEP, isMadeName } from './types';
 import { nodeId } from './voltages';
 
@@ -117,7 +112,7 @@ export interface CountOptions {
   /** The statement that the designer changed last. It is the first one to clear. */
   readonly last?: StatementPlace;
   /** The names that the table of each transistor has, by the path of the transistor. */
-  readonly columns?: LineStructureOptions['columns'];
+  readonly columns?: TableNames['columns'];
 }
 
 /** Counts the statements of a sheet with those of its blocks. */
@@ -128,7 +123,7 @@ export const countStatements = (sheet: LinedSheet, options?: CountOptions): Stat
 function countOf(
   sheet: LinedSheet,
   { order = keepFirst, last, columns }: CountOptions = {},
-): { count: StatementCount; tree: SheetTree; blockers: () => OpenBlocker[] } {
+): { count: StatementCount; tree: SheetNames; blockers: () => OpenBlocker[] } {
   const all = new Relations(sheet, columns);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
@@ -194,9 +189,10 @@ function countOf(
   // The calculation searches for some of the values to find. A sheet that is not complete has no list of them
   // yet, so the statements that are there tell which ones need a search.
   const isComplete = !(toSet.length || conflicts.length || unread.length || all.unsupported.length);
+  const whole = new SheetTree(sheet, { columns });
   const isSearched = (id: string): boolean => {
     if (isComplete)
-      return all.tree.graph.searched.flat().includes(partsOf(id).path + partsOf(id).name);
+      return whole.graph.searched.flat().includes(partsOf(id).path + partsOf(id).name);
     if (without.has(settledBy(id))) return false;
     const loop = reach([id], (u) => settledBy(u)?.reads);
     return !followsIn(loop, id, relations, all.points);

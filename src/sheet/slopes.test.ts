@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { lookup } from '../lookup';
 import { runCaveats } from '../picker';
 import { fixTable } from '../series';
@@ -24,7 +24,7 @@ function wide(table: DeviceTable): DeviceTable {
     ...table,
     grid: makeGrid(
       axes.map((a) => (a.name === 'vgs' ? { ...a, values: thin(a.values) } : a)),
-      new Map([...quantities].map(([key, col]) => [key, thin(col)])),
+      new Map([...quantities].map(([key, col]) => [key, thin(numbersOf(col))])),
     ),
   };
 }

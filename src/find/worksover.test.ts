@@ -9,6 +9,7 @@ import { readSheet, type FileSheet } from '../sheet/file';
 import { table } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
 import { worksOver, type WorksOver } from './worksover';
+import { numbersOf } from '../grid';
 
 const condition = (corner: string, share: number): DeviceTable => ({
   ...table,
@@ -18,7 +19,9 @@ const condition = (corner: string, share: number): DeviceTable => ({
     quantities: new Map(
       [...table.grid.quantities].map(([name, column]) => [
         name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => share * x) : column,
+        ['id', 'gm', 'gds', 'gmb'].includes(name)
+          ? numbersOf(column).map((x) => share * x)
+          : column,
       ]),
     ),
   },
@@ -70,7 +73,7 @@ const keysOf = (...keys: (typeof tt)[]) => keys;
 const search = (name: string, f: FileSheet, keys = keysOf(tt)): WorksOver =>
   worksOver(name, readSheet(f).lines!, device, keys, () => device, undefined, tt);
 const verdictOf = (f: FileSheet, keys: readonly (typeof tt)[]): (string | undefined)[] =>
-  runConditions(readSheet(f).lines!, device, keys, () => device, undefined, tt).flatMap((run) =>
+  runConditions(readSheet(f).lines!, device, keys, () => device, tt).flatMap((run) =>
     run.points.map((p) => p.verdict?.verdict),
   );
 
@@ -187,7 +190,7 @@ describe('the two ends of a value from outside', () => {
 it('keeps every size of the design while the supply, the input or the load moves', () => {
   const { lines } = readSheet(stage());
   const sizes = (name: string, value: number): (number | undefined)[] => {
-    const probe = pointProbe(lines!, device, [tt], () => device, undefined, tt, {}, name);
+    const probe = pointProbe(lines!, device, [tt], () => device, tt, {}, name);
     const { result } = probe.at({ [name]: value }, probe.points[0]).run;
     const { W, L } = sizesOf(result!).get('M1')!;
     return [W, L];

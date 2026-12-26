@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../../types';
 import { lineText, standardProblems, verdictReason } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { runSheet } from '../index';
 import { table } from '../library.fixtures';
 import { ota, settings } from './circuits.fixtures';
@@ -12,7 +12,7 @@ import { readSheet } from './read';
 
 /** Each message of the result of a file, once, or else the reason of its verdict. */
 function said(file: object, t: DeviceTable = table): string[] {
-  const { verdict, items, warnings } = evaluateLines(readSheet(file).lines!, t, undefined, {
+  const { verdict, items, warnings } = evaluateSheet(readSheet(file).lines!, t, undefined, {
     settings,
   });
   const why = verdictReason(verdict!, items).map(lineText).join(' ');
@@ -253,7 +253,7 @@ describe('a requirement in a block', () => {
         { name: 'leg', sheet: leg(0.6) },
       ],
     };
-    const [m, a] = evaluateLines(readSheet(file).lines!, table, undefined, { settings }).blocks!;
+    const [m, a] = evaluateSheet(readSheet(file).lines!, table, undefined, { settings }).blocks!;
     const reasonOf = ({ checks }: Pick<typeof m, 'checks'>) => checks.map((c) => c.detail);
     expect(reasonOf(a)).toEqual(['Not calculated, because transistor m.M1 is outside its table.']);
     const own = 'Not calculated, because transistor M1 is outside its table.';

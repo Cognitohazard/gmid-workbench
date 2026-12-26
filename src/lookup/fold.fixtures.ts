@@ -6,6 +6,7 @@
 
 import { type DemoOptions, generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import type { DeviceTable } from '../types';
+import { columnOf } from '../read';
 
 /** gm times this, over vgs: 1 away from 0.3 V, and `1 - depth` there. */
 const dent = (vgs: number, depth: number): number =>
@@ -14,9 +15,8 @@ const dent = (vgs: number, depth: number): number =>
 /** The demo device, folded at every length and bias. */
 export function foldedDemo(depth = 0.3, opts: DemoOptions = {}): DeviceTable {
   const t = generateDemoDevice(opts);
-  const { quantities: q } = t.grid;
-  const vgs = q.get('vgs')!;
-  return withColumns(t, { gm: q.get('gm')!.map((g, i) => g * dent(vgs[i], depth)) });
+  const vgs = columnOf(t.grid, 'vgs')!;
+  return withColumns(t, { gm: columnOf(t.grid, 'gm')!.map((g, i) => g * dent(vgs[i], depth)) });
 }
 
 /** The same device as a signed PMOS table: vgs runs down from 0. */
@@ -26,7 +26,6 @@ export const foldedPmos = (): DeviceTable => signedMirrorDemo(foldedDemo());
  *  leakage makes it. */
 export function leakyDemo(): DeviceTable {
   const t = generateDemoDevice({ W: 10e-6 });
-  const { quantities: q } = t.grid;
-  const id = q.get('id')!;
+  const id = columnOf(t.grid, 'id')!;
   return withColumns(t, { id: id.map((i) => i + 1e-9) });
 }

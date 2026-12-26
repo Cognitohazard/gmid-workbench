@@ -12,6 +12,7 @@ import { nodeVoltageName } from '../expr';
 import { fingerChoices } from './fingers';
 import type { DeviceTable, OutsideTable } from '../types';
 import {
+  withFound,
   choiceKnobs,
   outsideIn,
   RANGE_END_SEP,
@@ -28,7 +29,6 @@ import {
 } from './types';
 import type {
   CheckResult,
-  SheetDoc,
   SheetResult,
   SheetSensitivity,
   SheetSensitivityCheck,
@@ -36,16 +36,15 @@ import type {
   SheetVar,
 } from './types';
 import type { DeviceResolver } from './circuit';
-import { evaluateLines } from './eval';
+import { evaluateSheet } from './eval';
 import type { Settings } from './settings';
 import { validateSheet } from './validate';
 import { nodesIn } from './flat';
-import { asLines, isLine, membersOf, namesProvided, type LinedSheet } from './lines';
+import { isLine, namesProvided, type LinedSheet } from './lines';
 import { expressionSites } from './sites';
 import { treeOf } from './structure';
 import { unitOfRelation } from './units';
 import { nodeId } from './voltages';
-import { openedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
 import { incompleteReason, outsideMessage, quantityText } from './describe';
@@ -61,8 +60,7 @@ import { incompleteReason, outsideMessage, quantityText } from './describe';
 export const SENSITIVITY_REL_STEP = 1e-2;
 
 /**
- * `refs` materializes by-reference children exactly as runSheet does, so the perturbed runs see
- * the same tree the badge does. `params` names the knobs to probe (default: every 'choice'
+ * `params` names the knobs to probe (default: every 'choice'
  * param — the author's implementation knobs, which is what "what should I turn" means).
  * `absStep` supplies a step for a knob sitting at 0 with no bounded range: the engine refuses to
  * invent one, because the invented scale would set the answer. The reason such a knob gives names
@@ -77,7 +75,6 @@ export const SENSITIVITY_REL_STEP = 1e-2;
  * unmeasured NaN that was in fact never asked for.
  */
 export interface SensitivityOptions {
-  refs?: SheetRefIndex;
   params?: readonly string[];
   absStep?: number;
   check?: string;
@@ -151,7 +148,7 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
  * readout, never part of a reactive evaluation.
  *
  * Refs are materialized and the doc validated ONCE — the tree is constant across the probes,
- * only a value moves — and the probes then go through `evaluateLines`, the same evaluation the
+ * only a value moves — and the probes then go through `evaluateSheet`, the same evaluation the
  * verdict uses. Differences are taken on RAW margins (see CheckResult.rawMargin): the snapped
  * margin reads exactly 0 for a check parked on its own boundary, which would report zero slope
  * for a check that is in fact moving. Relative margins are deliberately NOT differentiated —
@@ -165,13 +162,13 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
  * a caller can hand this the id it already has.
  */
 export function sheetSensitivities(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: SensitivityOptions = {},
 ): SheetSensitivity[] {
-  const r = openedSheet(doc, opts.refs);
-  const picked = select(r.doc, opts.params);
+  const sheet = withFound(doc);
+  const picked = select(sheet, opts.params);
   /** An entry with no numbers and the reason there are none — the ONE shape every unprobeable
    *  knob takes, whether the sheet, the knob, or one probe is what could not be done. */
   const none = (param: string, value: number, error: string): SheetSensitivity => ({
@@ -186,12 +183,8 @@ export function sheetSensitivities(
   const dead = (why: string): SheetSensitivity[] =>
     picked.map((s) => none(s.name, s.param?.value ?? NaN, s.error ?? why));
 
-  if (
-    r.warnings.some((w) => w.severity === 'error') ||
-    validateSheet(r.doc).some((w) => w.severity === 'error')
-  ) {
+  if (validateSheet(sheet).some((w) => w.severity === 'error'))
     return dead('The sheet does not validate, so there is no design to probe.');
-  }
 
   // Only a check that lives ON a point of the operating range is worth asking a point for, and then
   // only that point (found by its key among rangePoints): each probe is two evaluations, the design
@@ -199,10 +192,10 @@ export function sheetSensitivities(
   const end = opts.check?.includes(RANGE_END_SEP)
     ? opts.check.slice(0, opts.check.indexOf(RANGE_END_SEP))
     : undefined;
-  const onPoint = end !== undefined && rangePoints(r.doc).some((pt) => pt.name === end);
-  const probeDoc = onPoint ? r.doc : withoutRange(r.doc);
+  const onPoint = end !== undefined && rangePoints(sheet).some((pt) => pt.name === end);
+  const probeDoc = onPoint ? sheet : withoutRange(sheet);
   const at = (over: Record<string, number>, near?: Readonly<Record<string, number>>): SheetResult =>
-    evaluateLines(withParams(probeDoc, over), table, resolveDevice, {
+    evaluateSheet(withParams(probeDoc, over), table, resolveDevice, {
       settings: opts.settings,
       ...(near ? { near } : {}),
       ...(onPoint ? { rangePoint: end } : {}),
@@ -236,7 +229,7 @@ export function sheetSensitivities(
     );
   }
   const baseChecks = treeCheckResults(base);
-  const named = namedResults(r.doc, base);
+  const named = namedResults(sheet);
 
   return picked.map((s) => {
     const p = s.param;
@@ -430,20 +423,10 @@ function resultsOfParts(doc: LinedSheet): string[] {
 }
 
 /** The named results of a sheet, in the order it writes them: its equations, the values that the tool
- *  finds, then the results of its parts. In a sheet file those are resultsOfParts. In a sheet of the
- *  earlier form they are each composed block's provided values as the parent reads them (`amp__gain`), as
- *  far as `base` has them. */
-export function namedResults(
-  from: SheetDoc | LinedSheet,
-  base: Pick<SheetResult, 'values'>,
-): NamedResult[] {
-  const doc = asLines(from);
+ *  finds, then the results of its parts (resultsOfParts). */
+export function namedResults(doc: LinedSheet): NamedResult[] {
   const own = [...(doc.equations ?? []), ...doc.params.filter(engineSolved)];
-  const ofParts = doc.fromFile
-    ? resultsOfParts(doc)
-    : membersOf(doc).flatMap((m) =>
-        Object.keys(base.values).filter((key) => key.startsWith(joinProvide(m.name, ''))),
-      );
+  const ofParts = resultsOfParts(doc);
   const names = new Set([...own.map((x) => x.name), ...ofParts]);
   const stated = new Map(own.map((x) => [x.name, x.unit]));
   return [...names].map((name) => {

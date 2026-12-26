@@ -58,9 +58,9 @@ export function evalScalar(
   where: string,
 ): number | undefined {
   // A bare number is its own value: it compiles to itself and has no free names, so the whole
-  // path below is a no-op for it. Worth short-circuiting because the fixed-hardware transformation
-  // MINTS such sources (see coverage.ts numExpr), one per solved geometry per sample, and each
-  // one is a permanent entry in the compile memo that can never be hit again. Anything the
+  // path below is a no-op for it. Worth short-circuiting because a design with fixed sizes states
+  // each size as such a number (sized.ts), and each one would be a permanent entry in the compile
+  // memo that can never be hit again. Anything the
   // pattern does not cover — a non-decimal spelling, a value that overflows to infinity — falls
   // through to the parser, which stays the authority on what the grammar accepts.
   if (NUMERIC_LITERAL.test(src)) {

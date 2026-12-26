@@ -12,7 +12,6 @@ import {
   type Comparison,
   type NetlistDevice,
   type LinedSheet,
-  type SheetDoc,
   type SpiceCircuit,
   type SizedNetlist,
   type SpiceFile,
@@ -22,7 +21,7 @@ import {
 /** The sheet as the comparison reads it. */
 export interface SheetSide {
   readonly title: string;
-  readonly doc: SheetDoc | LinedSheet;
+  readonly doc: LinedSheet;
   readonly net: SizedNetlist;
   /** The table that a device is sized on, by the name of its device. */
   readonly table: (d: NetlistDevice) => string | undefined;
@@ -42,7 +41,7 @@ const paired = (pairs: readonly Pair[], from: string, to: string, once: boolean)
 const connectionsOf = ({ title, net }: SheetSide): string =>
   JSON.stringify([
     title,
-    net.devices.map((d) => [d.path, d.polarity, d.placements.map((p) => [p.d, p.g, p.s, p.b])]),
+    net.devices.map((d) => [d.path, d.polarity, d.on]),
     net.elements.map((e) => [e.name, e.kind, e.between]),
     net.levels.map((l) => l.wire),
     net.ports.map((p) => p.wire),

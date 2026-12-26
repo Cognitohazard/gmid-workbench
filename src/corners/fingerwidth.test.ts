@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { conditionKeyOf, sameCondition } from '../condition';
-import { headerOf } from '../content';
+import { headerOf } from '../lookup';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { sizeDevice } from '../device';
 import { validateDeviceConditions } from '../qa';
@@ -85,7 +85,7 @@ function linesOf(file: FileSheet) {
 /** A run of a sheet file on some loaded tables. */
 function run(file: FileSheet, tables: readonly AnyTable[], keys = [TT]): ConditionRun[] {
   const { own, deviceOf } = bench(tables);
-  return runConditions(linesOf(file), own, keys, deviceOf, undefined, TT);
+  return runConditions(linesOf(file), own, keys, deviceOf, TT);
 }
 
 /** The transistors of the OTA with more keys for some of them. */
@@ -283,8 +283,8 @@ describe('which table a transistor reads', () => {
 
   it('asks for the tables that the transistors read, each once', () => {
     expect(tablesAsked(withFingers(readSheet(twoWidths).lines!))).toEqual([
-      { finger: 1e-6, blocks: [], isRead: true },
-      { finger: 4e-6, blocks: ['M1', 'M2'], isRead: true },
+      { finger: 1e-6, transistors: [], isRead: true },
+      { finger: 4e-6, transistors: ['M1', 'M2'], isRead: true },
     ]);
   });
 });
@@ -456,7 +456,7 @@ describe('what a run says of the fingers', () => {
   it('names three narrow transistors at most', () => {
     const doc = librarySheet('otas/five-transistor-ota.json');
     const { own, deviceOf } = bench([...tablesOf('n', 40), ...tablesOf('p', 40)]);
-    const [r] = runConditions(doc, own, [TT], deviceOf, undefined, TT);
+    const [r] = runConditions(doc, own, [TT], deviceOf, TT);
     const narrow = r
       .result!.warnings.map((w) => plain(w.message))
       .filter((m) => /narrower/.test(m));

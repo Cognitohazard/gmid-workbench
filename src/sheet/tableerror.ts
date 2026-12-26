@@ -7,6 +7,7 @@
 // large for some of them. Pure; zero DOM.
 
 import { isAlwaysNegative } from '../smallsignal/leaves';
+import type { Shift } from '../read';
 import type { DeviceTable } from '../types';
 import { sidesOf } from './checks';
 import { answered, conductancesOf, evaluatePartly, type HeldDesign, type Tables } from './held';
@@ -22,7 +23,6 @@ import {
   type AxisRuns,
   type DeviceSpan,
   type ErrorSource,
-  type MostShift,
   type ReadBetween,
   type TableError,
   type TableErrorGap,
@@ -103,7 +103,7 @@ export const checkKey = ({ path, name }: ItemRef): string => childPath(path.join
 
 /** What a requirement that fails says of it, and undefined for every other item. */
 export const failsOf = (i: Item): FailsData | undefined =>
-  i.kind === 'requirement' && i.status === 'failed' && i.cause.kind === 'fails'
+  i.kind === 'requirement' && i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'
     ? i.cause.data
     : undefined;
 
@@ -185,11 +185,14 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
   if (!isJudged && !(design.complete && answered(stored))) return NO_ANSWER;
   const { axes, reads, gaps } = shiftsOf(spansOf(design, stored), false);
   const judged = axes.map(({ table, axis, marks, verdict, devices }): AxisRuns<PointNumbers> => ({
+    table,
     axis,
     devices,
     runs: [...(isJudged ? verdict : marks)].map((by) => ({
       by,
-      numbers: numbersIn(solve((_, t) => (t === table ? shifted(t, { axis, by }) : t))),
+      numbers: numbersIn(
+        solve((device, t) => (devices.includes(device) ? shifted(t, { axis, by }) : t)),
+      ),
     })),
   }));
   const marked = judged.map((a, i) => ({
@@ -246,7 +249,7 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
   const leaves = point.leavesPoint && isLeft(design, point);
   const source =
     first && [first, ...others].every(isOpen)
-      ? sourceOfMargin(design, point, checkKey(first), errors)
+      ? sourceOfMargin(design, checkKey(first), errors)
       : undefined;
   return {
     ...errors,
@@ -310,7 +313,7 @@ export function changeWith(
   design: HeldDesign,
   point: PointRun,
   of: TableErrorOf,
-  shift: MostShift,
+  shift: Shift,
 ): (devices: readonly string[]) => number {
   const { stored, solve } = solvedAt(design, point);
   const read = (res: SheetResult): number => {
@@ -325,22 +328,16 @@ export function changeWith(
   return (devices) => read(solve((device, table) => moved(devices, device, table))) - from;
 }
 
-/** Where most of the error of a requirement comes from: undefined where its error is 0. The design is calculated
- *  again only where transistors of several lengths are read between two stored ones. */
+/** Where most of the error of a requirement comes from: undefined where its error is 0. */
 function sourceOfMargin(
   design: HeldDesign,
-  point: PointRun,
   check: string,
   errors: PointTableErrors,
 ): ErrorSource | undefined {
-  const of = { check, side: 'margin' } as const;
-  const { most } = errorOf(errors, of);
+  const { most } = errorOf(errors, { check, side: 'margin' });
   if (!most) return undefined;
-  let change: ReturnType<typeof changeWith> | undefined;
-  const alone = (devices: readonly string[]): number =>
-    (change ??= changeWith(design, point, of, most))(devices);
   const ownLength = (devices: readonly string[]): string =>
     withOwnLength(treeOf(design.written), devices);
-  const source = sourceOf(most, errors.reads, () => alone(most.devices), alone, ownLength);
+  const source = sourceOf(most, errors.reads, ownLength);
   return { ...source, simulate: source.simulate ?? 'design' };
 }

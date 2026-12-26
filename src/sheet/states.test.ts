@@ -52,8 +52,8 @@ import { runVerdict } from './items';
 import type { AxisGap, LevelRefusal } from '../types';
 import type { NoNumber } from './nonumber';
 import { linesOfFile, sought } from './file/file.fixtures';
-import { olderForm } from './lines.fixtures';
-import type { SheetDoc, SolveRange } from './types';
+
+import type { SolveRange } from './types';
 import type { NetlistAbout, OutsideTable } from '../types';
 
 const outside: OutsideTable = { device: 'in', quantity: 'l', asked: 5e-6, held: [180e-9, 2e-6] };
@@ -71,11 +71,10 @@ const authorRange = (param: string, lo: number, hi: number): SolveRange => ({
 const search = (over: Partial<SearchData> = {}): SearchData => ({
   path: [],
   unknown: 'x',
-  fromHold: false,
   relation: {
     lhs: 'y',
     rhs: 'goal',
-    field: 'designConstraint',
+    law: { kind: 'line', left: 'y', right: 'goal', path: '' },
     reads: { lhs: ['y'], rhs: ['goal'] },
     rhsFixed: true,
   },
@@ -133,7 +132,7 @@ const notEvaluated: Cause = {
 group('the closed list of causes', () => {
   it('names the kinds of item every cause may occur on, and nothing else', () => {
     expect(Object.keys(OCCURS_ON).sort()).toEqual([...CAUSES].sort());
-    expect(CAUSES).toHaveLength(15);
+    expect(CAUSES).toHaveLength(14);
     for (const c of CAUSES) expect(OCCURS_ON[c].length).toBeGreaterThan(0);
     expect(causeFits('search', proved)).toBe(true);
     expect(causeFits('value', proved)).toBe(false);
@@ -294,7 +293,7 @@ group('the verdict, by four rules in order', () => {
     // A sheet that was not read cannot reach rule 3.
     const unread = failed('sheet', '', {
       kind: 'not-read',
-      data: { why: 'format', where: '', message: 'unknown format' },
+      data: { where: '', message: 'unknown format' },
     });
     expect(verdictOf([unread]).verdict).toBe('undetermined');
   });
@@ -440,9 +439,6 @@ group('whether a failed search is proved, decided in one place', () => {
 });
 
 group('the text module builds today’s messages from the data', () => {
-  const doc = (params: SheetDoc['params']): SheetDoc =>
-    olderForm({ title: 't', polarity: 'n', params, equations: [], checks: [] });
-
   it('a search with no crossing in the author’s range', () => {
     const res = evaluateSheet(
       linesOfFile({
@@ -484,22 +480,13 @@ group('the text module builds today’s messages from the data', () => {
   });
 
   it('a relation that does not move with its param', () => {
-    // It reads x, so the sheet determines x structurally, but x moves nothing: the search reads
-    // the same value everywhere. (One that does not read x at all is the structure gate's.)
-    const res = evaluateSheet(
-      doc([
-        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q + 0*x', rhs: '2' } },
-        { name: 'q', value: 1 },
-      ]),
-      dev,
-    );
     const c = noSolutionCause(
       {
         ...search({
           relation: {
+            law: { kind: 'line', left: 'q + 0*x', right: '2', path: '' },
             lhs: 'q + 0*x',
             rhs: '2',
-            field: 'designConstraint',
             reads: { lhs: ['q', 'x'], rhs: [] },
           },
           range: authorRange('x', 0, 1),
@@ -510,44 +497,9 @@ group('the text module builds today’s messages from the data', () => {
       },
       false,
     );
-    expect(causeMessage(c)).toBe(res.solve?.kind === 'no-solution' ? res.solve.message : '');
-  });
-
-  it('a member of a set that found nothing where the others stood', () => {
-    // A set of three is settled by sweeps. a - 6 = b finds nothing with b at the middle of its
-    // range, is searched again once b and c have landed at 6, and finds nothing there either.
-    const res = evaluateSheet(
-      doc([
-        { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a - 6', rhs: 'b' } },
-        { name: 'b', value: 0, min: 0, max: 10, designConstraint: { lhs: 'b - 1', rhs: 'c' } },
-        { name: 'c', value: 0, min: 0, max: 10, designConstraint: { lhs: 'c - 1', rhs: 'a' } },
-      ]),
-      dev,
+    expect(causeMessage(c)).toBe(
+      'The tool found no x that meets q + 0*x = 2. x does not change it. At x = 0, q + 0*x is 1.',
     );
-    const member = (unknown: string, lhs: string, rhs: string) =>
-      search({
-        unknown,
-        relation: { lhs, rhs, field: 'designConstraint', reads: { lhs: [unknown], rhs: [rhs] } },
-      });
-    const a = {
-      ...member('a', 'a - 6', 'b'),
-      given: [
-        { name: 'b', value: 6 },
-        { name: 'c', value: 6 },
-      ],
-    };
-    const c: Cause = {
-      kind: 'did-not-settle',
-      data: {
-        members: [member('a', 'a - 6', 'b'), member('b', 'b - 1', 'c'), member('c', 'c - 1', 'a')],
-        simplifications: [],
-        why: {
-          kind: 'member',
-          failure: noSolutionCause({ ...a, ...read([0, -6, 6], [10, 4, 6]) }, true),
-        },
-      },
-    };
-    expect(causeMessage(c)).toBe(res.solve?.kind === 'not-settled' ? res.solve.message : '');
   });
 
   it('a relation that evaluates nowhere in its range', () => {
@@ -573,7 +525,6 @@ group('the text module builds today’s messages from the data', () => {
               law: { kind: 'line', left: 'sqrt(-1-x)', right: '2', path: '' },
               lhs: 'sqrt(-1-x)',
               rhs: '2',
-              field: 'designConstraint',
               reads: { lhs: ['x'], rhs: [] },
             },
             range: authorRange('x', 0, 1),
@@ -624,7 +575,7 @@ group('the texts a reader sees, by the message standard', () => {
       relation: {
         lhs: 'CM_in',
         rhs: 'CM_dc',
-        field: 'designConstraint',
+        law: { kind: 'line', left: 'CM_in', right: 'CM_dc', path: '' },
         reads: { lhs: ['CM_in'], rhs: ['CM_dc'] },
         unit: 'V',
         rhsFixed: true,
@@ -647,10 +598,12 @@ group('the texts a reader sees, by the message standard', () => {
         },
       }).lines.slice(0, 2);
     expect(settle(1)).toEqual([
-      'V_tail and out_share read each other, and the engine could not settle them.',
-      'The engine searched each of them once, and they still moved.',
+      'V_tail and out_share depend on one another, and the tool could not settle them.',
+      'After one pass they still move. V_tail moved by 10\u00a0mV in the last one.',
     ]);
-    expect(settle(2)[1]).toBe('The engine searched them in turn 2 times, and they still moved.');
+    expect(settle(2)[1]).toBe(
+      'After 2 passes they still move. V_tail moved by 10\u00a0mV in the last one.',
+    );
   });
 
   it('a search over the circuit range with no solution found, and no proof', () => {
@@ -658,13 +611,10 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(c)).toMatchObject({
       name: 'no solution found (not proved)',
       lines: [
-        'No value of V_tail makes CM_in equal to CM_dc.',
-        'The engine searched from 0\u00a0V to 0.9\u00a0V, the whole range node tail can take.',
-        'CM_in is 0.562\u00a0V at the low end and 1.64\u00a0V at the high end.',
-        'CM_dc is 1.75\u00a0V.',
-        'This is not a proof.',
-        'The engine did not show that CM_in minus CM_dc only rises or only falls.',
-        'The engine kept out_share at 0.518 during this search.',
+        'The tool found no V_tail that meets CM_in = CM_dc.',
+        'It is closest at V_tail = 0.9\u00a0V, where CM_in is 1.64, and CM_dc is 1.75.',
+        'It searched from 0\u00a0V to 0.9\u00a0V, all that node tail can take.',
+        'The tool kept out_share at 0.518 during this search.',
       ],
     });
   });
@@ -689,37 +639,14 @@ group('the texts a reader sees, by the message standard', () => {
     });
   });
 
-  it('claims no more of a right side that is equal at the two ends than those two points', () => {
-    const t = tail({ given: [] });
-    const c = noSolutionCause(
-      {
-        ...t,
-        relation: { ...t.relation, rhsFixed: undefined },
-        ...read([0, 0.562, 1.75], [0.9, 1.64, 1.75]),
-      },
-      true,
-    );
-    const lines = textOf(c).lines;
-    expect(lines).toContain('CM_dc is 1.75\u00a0V at both ends.');
-    expect(lines).toContain(
-      'The engine did not show that CM_in minus CM_dc only rises or only falls.',
-    );
-  });
-
   it('names the block an unknown belongs to in front of it', () => {
     const c = noSolutionCause(
       { ...tail({ path: ['bias'], given: [] }), ...read([0, 0.562, 1.75], [0.9, 1.64, 1.75]) },
       true,
     );
-    expect(textOf(c).lines[0]).toBe('No value of V_tail in block bias makes CM_in equal to CM_dc.');
-  });
-
-  it('two sides that read the same at an end by how far apart they are there', () => {
-    const c = noSolutionCause({ ...tail(), ...read([0, 1.7500479, 1.75], [0.9, 2.1, 1.75]) }, true);
-    const { lines } = textOf(c);
-    expect(lines).toContain('At the low end, CM_in is 48\u00a0µV above CM_dc.');
-    expect(lines).toContain('At the high end, CM_in is 2.1\u00a0V.');
-    expect(lines).toContain('CM_dc is 1.75\u00a0V.');
+    expect(textOf(c).lines[0]).toBe(
+      'The tool found no V_tail in block bias that meets CM_in = CM_dc.',
+    );
   });
 
   it('a search with no solution in the range the sheet states, with the action', () => {
@@ -738,11 +665,11 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(c)).toMatchObject({
       name: 'no solution in the stated range',
       lines: [
-        'No value of V_tail from 0.1\u00a0V to 0.5\u00a0V makes CM_in equal to CM_dc.',
-        'This range is the search range on the sheet, and the engine did not search outside it.',
-        'CM_in is 0.6\u00a0V at the low end and 1.2\u00a0V at the high end.',
-        'CM_dc is 1.75\u00a0V.',
-        'Widen the search range of V_tail.',
+        'The tool found no V_tail that meets CM_in = CM_dc.',
+        'At V_tail = 0.5\u00a0V, CM_in is 1.2, and CM_dc is 1.75.',
+        'At V_tail = 0.1\u00a0V, CM_in is 0.6, and CM_dc is 1.75.',
+        'It searched from 0.1\u00a0V to 0.5\u00a0V, the range of V_tail in the sheet.',
+        'Widen the range of V_tail.',
       ],
     });
   });
@@ -796,7 +723,7 @@ group('the texts a reader sees, by the message standard', () => {
         ),
       ],
       [noSolutionCause({ ...t, ...ends, ended: { kind: 'flat' } }, true)],
-      [noSolutionCause({ ...t, ...ends, ended: { kind: 'hold-flat', moves: 0, own: 0 } }, true)],
+      [noSolutionCause({ ...t, ...ends, ended: { kind: 'flat' } }, true)],
       [
         noSolutionCause(
           {
@@ -837,15 +764,7 @@ group('the texts a reader sees, by the message standard', () => {
       [notEvaluated],
       [notEvaluated, ref('value', 'gain')],
       ...(
-        [
-          'no-sweep',
-          'no-bias',
-          'no-column',
-          'illegal-pair',
-          'not-finite',
-          'not-defined',
-          'syntax',
-        ] as const
+        ['no-sweep', 'no-bias', 'no-column', 'not-finite', 'not-defined', 'syntax'] as const
       ).flatMap((why): [Cause, ItemRef?][] => {
         const c: Cause = { kind: 'cannot-evaluate', data: { why, name: 'vgs', reason: '' } };
         return [
@@ -861,20 +780,9 @@ group('the texts a reader sees, by the message standard', () => {
       }),
       [{ kind: 'outside-table', data: outside }],
       [{ kind: 'outside-table', data: { ...outside, device: 'givens', quantity: 'vds' } }],
-      ...(['format', 'reference', 'field'] as const).flatMap((why): [Cause][] => [
-        [{ kind: 'not-read', data: { why, where: 'amp', message: '' } }],
-        [{ kind: 'not-read', data: { why, where: '', message: '' } }],
-      ]),
-      ...(
-        [
-          'decision-missing',
-          'range-missing',
-          'decision-twice',
-          'assumed-level',
-          'range-outside',
-          'netlist',
-        ] as const
-      ).flatMap((why): [Cause][] => [
+      [{ kind: 'not-read', data: { where: 'amp', message: '' } }],
+      [{ kind: 'not-read', data: { where: '', message: '' } }],
+      ...(['range-missing', 'netlist'] as const).flatMap((why): [Cause][] => [
         [{ kind: 'not-determined', data: { why, names: ['V_a', 'V_b'], message: '' } }],
         [{ kind: 'not-determined', data: { why, names: [], message: '' } }],
       ]),
@@ -887,7 +795,10 @@ group('the texts a reader sees, by the message standard', () => {
             tolRel: 1e-6,
             off: [{ name: 'V_tail', tolerance: 1e-6 }],
           },
-          { kind: 'unevaluable', at: { where: 'nowhere', points: [] } },
+          {
+            kind: 'unevaluable',
+            at: { where: 'nowhere', points: [{ x: 0, reason: '', failed: [] }] },
+          },
           {
             kind: 'unevaluable',
             at: { where: 'one-point', end: ends.ends[0], stepped: [] },
@@ -899,7 +810,7 @@ group('the texts a reader sees, by the message standard', () => {
               ends: ends.ends,
               between: [0.3, 0.4],
               reason: '',
-              points: [],
+              points: [{ x: 0.3, reason: '', failed: [] }],
             },
           },
         ] as DidNotSettleData['why'][]
@@ -915,18 +826,6 @@ group('the texts a reader sees, by the message standard', () => {
       ]),
       [{ kind: 'limit', data: { members: [t], limit: 'evaluations', count: 2000 } }],
       [{ kind: 'limit', data: { members: [t], limit: 'probes', count: 200 } }],
-      [{ kind: 'statement-false', data: { path: [], param: 'V_x', statement: 'I_a - I_b' } }],
-      [
-        {
-          kind: 'statement-false',
-          data: {
-            path: ['bias'],
-            param: 'V_x',
-            statement: 'I_a - I_b',
-            balance: { reads: 3e-6, tolerance: 1e-9 },
-          },
-        },
-      ],
     ];
     const texts: Line[] = [];
     for (const [c, r] of causes) {
@@ -965,14 +864,13 @@ group('the texts a reader sees, by the message standard', () => {
         kind: 'imposed',
         value: 0.6,
         unit: 'V',
-        relation: { lhs: 'V_out', rhs: 'V_ref', field: 'designConstraint' },
       },
     };
     expect(describe(held)).toMatchObject({
       name: 'imposed',
       lines: [
         'V_out has the imposed value 0.6\u00a0V.',
-        'The engine did not check the constraint of V_out at this value.',
+        'The tool did not check what the sheet requires of V_out at this value.',
       ],
     });
     const v = verdictOf([held]);
@@ -1063,11 +961,11 @@ group('the texts of a finding with no item of its own', () => {
   it('names the problem of the netlist check and the nodes and devices it is about', () => {
     const cases: [NetlistAbout, string[]][] = [
       [
-        { problem: 'short', wires: ['vdd'], devices: ['givens'] },
-        ['The device of this sheet has its drain and its source on node vdd, which shorts it.'],
+        { problem: 'short', wires: ['vdd'], devices: ['M1'] },
+        ['Transistor M1 has its drain and its source on node vdd, which shorts it.'],
       ],
       [
-        { problem: 'wire-name', wires: ['a.b'], devices: ['givens'] },
+        { problem: 'wire-name', wires: ['a.b'], devices: ['M1'] },
         [
           'The node name a.b is not valid.',
           'A node name is an identifier of letters, digits and underscores.',
@@ -1085,73 +983,14 @@ group('the texts of a finding with no item of its own', () => {
         ['The sheet imposes a voltage on node zz, but no terminal, component or port names it.'],
       ],
       [
-        { problem: 'unwired', devices: ['givens', 'tail'] },
-        ['The sheet names no nodes for the device of this sheet and transistor tail.'],
+        { problem: 'unwired', devices: ['M1', 'tail'] },
+        ['The sheet names no nodes for transistor M1 and transistor tail.'],
       ],
       [
-        { problem: 'diode-flag', devices: ['load'] },
-        ['The nodes of transistor load and its diode flag disagree.'],
-      ],
-      [
-        { problem: 'diode-flag', devices: ['ldr'], diodeFlag: false },
-        ['The nodes of transistor ldr put its gate on its drain, but its diode flag is off.'],
-      ],
-      [
-        { problem: 'diode-flag', devices: ['ldr'], diodeFlag: true },
-        ['The diode flag of transistor ldr is on, but its nodes do not put its gate on its drain.'],
-      ],
-      [
-        { problem: 'placement', devices: ['load'] },
-        ['The wiring of transistor load is not well formed.'],
-      ],
-      [
-        { problem: 'placement', devices: ['load'], placement: { fault: 'shape' } },
+        { problem: 'no-terminal', devices: ['load'], terminal: 'g' },
         [
-          'The wiring of transistor load is not well formed.',
-          "A transistor's wiring is one placement of drain, gate, source and body nodes, or a list of placements.",
-        ],
-      ],
-      [
-        { problem: 'placement', devices: ['givens'], placement: { fault: 'shape', none: true } },
-        [
-          'The wiring of the device of this sheet is not well formed.',
-          "A transistor's wiring is one placement of drain, gate, source and body nodes, a list of placements, or none.",
-        ],
-      ],
-      [
-        {
-          problem: 'placement',
-          devices: ['load'],
-          placement: { fault: 'unknown-key', key: 'bulk' },
-        },
-        [
-          'The wiring of transistor load names bulk, which a placement does not have.',
-          'A placement names only the drain, gate, source and body nodes.',
-        ],
-      ],
-      [
-        {
-          problem: 'placement',
-          devices: ['load'],
-          placement: { fault: 'no-wire', terminal: 'g', index: 1 },
-        },
-        [
-          'Placement 2 of transistor load names no node for the gate.',
+          'The wiring of transistor load names no node for the gate.',
           'Each terminal needs a node.',
-        ],
-      ],
-      [
-        { problem: 'placement', devices: ['load'], placement: { fault: 'intent', value: 'on' } },
-        [
-          'The wiring of transistor load sets its intent to on.',
-          'The only intent that a placement can set is off, for a device meant to be off.',
-        ],
-      ],
-      [
-        { problem: 'placement', devices: ['load'], placement: { fault: 'mixed-diode' } },
-        [
-          'Some placements of transistor load put the gate on the drain node and some do not.',
-          'Put the diode-connected placements and the others in separate blocks.',
         ],
       ],
       [
@@ -1160,60 +999,19 @@ group('the texts of a finding with no item of its own', () => {
           wires: ['out'],
           level: 'V_out_dc',
           refused: [
-            { reason: 'class', name: 'V_out_dc', cls: 'assumed' },
-            { reason: 'class', name: 'V_tail', cls: 'solved' },
-            { reason: 'class', name: 'V_s', cls: 'hold', device: 'casc' },
-            { reason: 'class', name: 'k', cls: 'unclassified' },
-            { reason: 'unresolved', name: 'nope' },
             { reason: 'cycle', via: ['qa', 'qb'] },
             { reason: 'cycle', via: ['qa', 'qb', 'qc'] },
             { reason: 'device', device: 'in' },
             { reason: 'equation', name: 'gain' },
-            { reason: 'analysis', name: 'ac' },
           ],
         },
         [
           'The sheet cannot impose V_out_dc on node out.',
-          'V_out_dc is marked assumed, and an imposed node voltage cannot read an assumed value.',
-          'The node voltage reads V_tail, which the engine solves, so it is derived.',
-          'The node voltage reads V_s, which the engine calculates again in a corner check, so it is derived.',
-          'Hold the gate node of transistor casc at the expression of its hold.',
-          'k has no mark, and an imposed node voltage reads only values marked independent.',
-          'nope names nothing on the sheet.',
           'qa and qb read each other, so the node voltage never gives a number.',
           'qa, qb and qc read each other in a loop, so the node voltage never gives a number.',
           'The node voltage reads a quantity of transistor in, and a node voltage derived from a device is never imposed.',
           'The node voltage reads equation gain, and a node voltage cannot read an equation.',
-          'The node voltage reads analysis ac, and a node voltage cannot read an analysis.',
-          'Write the node voltage as a number, or from values marked independent.',
-        ],
-      ],
-      [
-        // A param a hold re-solves at a gate, alone: holding the gate wire is the whole of what to do.
-        {
-          problem: 'level-refused',
-          wires: ['out'],
-          level: 'V_s',
-          refused: [{ reason: 'class', name: 'V_s', cls: 'hold', device: 'casc' }],
-        },
-        [
-          'The sheet cannot impose V_s on node out.',
-          'The node voltage reads V_s, which the engine calculates again in a corner check, so it is derived.',
-          'Hold the gate node of transistor casc at the expression of its hold.',
-        ],
-      ],
-      [
-        // A hold that balances currents keeps no gate: the reason, then what to write.
-        {
-          problem: 'level-refused',
-          wires: ['out'],
-          level: 'I_bias',
-          refused: [{ reason: 'class', name: 'I_bias', cls: 'hold' }],
-        },
-        [
-          'The sheet cannot impose I_bias on node out.',
-          'The node voltage reads I_bias, which the engine calculates again in a corner check, so it is derived.',
-          'Write the node voltage as a number, or from values marked independent.',
+          'Write the node voltage as a number, or from values that you type.',
         ],
       ],
     ];
@@ -1223,26 +1021,6 @@ group('the texts of a finding with no item of its own', () => {
       expect(lines(i)).toEqual(want);
       for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
     }
-    // A selector alone opens with what is wrong, not the sheet's general sentence.
-    const selector = net({ problem: 'selector', devices: ['givens'], param: 's' });
-    expect(describe(selector).lines).toEqual([
-      'The axis-sign selector s cannot be read from the table of the device of this sheet.',
-      'Its gate voltages run both ways.',
-    ]);
-    const conflict = net({
-      problem: 'selector',
-      devices: ['a', 'b'],
-      param: 's',
-      tables: [
-        { device: 'a', table: 'nmos_demo', sign: 1 },
-        { device: 'b', table: 'pmos_demo', sign: -1 },
-      ],
-    });
-    expect(describe(conflict).lines).toEqual([
-      's has no one value; transistor a is on nmos_demo at +1 and transistor b is on pmos_demo at −1.',
-    ]);
-    for (const i of [selector, conflict])
-      for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
   });
 
   it('says which range end gives no number, and which value it holds that was not recorded', () => {
@@ -1296,24 +1074,6 @@ group('the texts of the data an item now carries', () => {
     expect(describe(i).lines).toEqual(want);
     for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
   };
-
-  it('names the statements of a value that more than one statement sets', () => {
-    check(
-      failed('sheet', '', {
-        kind: 'not-determined',
-        data: {
-          why: 'decision-twice',
-          names: ['V_out'],
-          message: '',
-          statements: [{ name: 'V_out', fields: ['designConstraint', 'hold'] }],
-        },
-      }),
-      [
-        'The statements of the sheet do not determine one design.',
-        'V_out has a constraint and a hold, and only one may set it.',
-      ],
-    );
-  });
 
   it('gives where the parser stops in an expression with a syntax error', () => {
     const syntax = (at?: number): Item =>
@@ -1441,35 +1201,6 @@ group('the texts of the data an item now carries', () => {
     says(op('part', 'exp(a)'), 'In y, exp(a) gives no number.', 'Change y.');
   });
 
-  it('gives the device before a hold that has no number because the device is not sized', () => {
-    const device: ItemRef = { kind: 'device', path: [], name: 'givens' };
-    const items: Item[] = [
-      failed('search', 'V_x', {
-        kind: 'cannot-evaluate',
-        data: {
-          why: 'not-finite',
-          name: 'V_x',
-          reason: '',
-          hold: { path: [], param: 'V_x', statement: 'V_x + vgs' },
-          by: device,
-        },
-      }),
-      failed('device', 'givens', {
-        kind: 'cannot-evaluate',
-        data: { why: 'no-sweep', name: 'vsb', reason: '', gaps: [{ axis: 'vsb', asked: 0.3 }] },
-      }),
-    ];
-    const v = verdictOf(items);
-    expect(v.verdict === 'undetermined' && v.failed.map((f) => f.kind)).toEqual([
-      'device',
-      'search',
-    ]);
-    // The hold follows from the device, so the verdict names the device alone.
-    expect(verdictText(v).map(lineText)).toEqual([
-      'The verdict is undetermined, because the device of this sheet cannot be sized.',
-    ]);
-  });
-
   it('leaves a block with no value from this sheet to its own text', () => {
     const block: Item = {
       ...failed('sheet', '', {
@@ -1520,7 +1251,6 @@ group('the texts of the data an item now carries', () => {
     const compares = failed('requirement', 'gain', {
       kind: 'not-read',
       data: {
-        why: 'field',
         where: 'gain',
         message: '',
         entry: 'check',
@@ -1665,13 +1395,12 @@ group('a text for every item the types allow', () => {
     const rel = {
       lhs: '',
       rhs: '',
-      field: 'designConstraint' as const,
+      law: { kind: 'line' as const, left: '', right: '', path: '' },
       reads: { lhs: [], rhs: [] },
     };
     const sd: SearchData = {
       path: [],
       unknown: '',
-      fromHold: false,
       relation: rel,
       range: { param: '', range: [Number.NaN, Number.NaN], from: 'author', note: '' },
       searched: [Number.NaN, Number.NaN],
@@ -1682,20 +1411,12 @@ group('a text for every item the types allow', () => {
     const odd = (op: string) =>
       ({ lhs: '', op, rhs: '' }) as unknown as { lhs: string; op: '>='; rhs: string };
     const causes: Cause[] = [
-      { kind: 'not-read', data: { why: 'format', where: '', message: '' } },
-      { kind: 'not-read', data: { why: 'reference', where: '', message: '' } },
-      { kind: 'not-read', data: { why: 'field', where: '', message: '', entry: 'param' } },
-      ...(
-        [
-          'decision-missing',
-          'decision-twice',
-          'assumed-level',
-          'range-outside',
-          'netlist',
-          'loop',
-          'operating-range',
-        ] as const
-      ).map((why): Cause => ({ kind: 'not-determined', data: { why, names: [], message: '' } })),
+      { kind: 'not-read', data: { where: '', message: '' } },
+      { kind: 'not-read', data: { where: '', message: '', entry: 'param' } },
+      ...(['netlist', 'loop', 'operating-range'] as const).map((why): Cause => ({
+        kind: 'not-determined',
+        data: { why, names: [], message: '' },
+      })),
       {
         kind: 'not-determined',
         data: {
@@ -1709,24 +1430,19 @@ group('a text for every item the types allow', () => {
         kind: 'outside-table',
         data: { device: '', quantity: '', asked: Number.NaN, held: [0, 0] },
       },
-      ...(
-        [
-          'no-sweep',
-          'no-bias',
-          'no-column',
-          'illegal-pair',
-          'not-finite',
-          'not-defined',
-          'syntax',
-        ] as const
-      ).map((why): Cause => ({ kind: 'cannot-evaluate', data: { why, name: '', reason: '' } })),
+      ...(['no-sweep', 'no-bias', 'no-column', 'not-finite', 'not-defined', 'syntax'] as const).map(
+        (why): Cause => ({ kind: 'cannot-evaluate', data: { why, name: '', reason: '' } }),
+      ),
       {
         kind: 'cannot-evaluate',
         data: {
           why: 'not-finite',
           name: '',
           reason: '',
-          unevaluable: { member: sd, at: { where: 'nowhere', points: [] } },
+          unevaluable: {
+            member: sd,
+            at: { where: 'nowhere', points: [{ x: Number.NaN, reason: '', failed: [] }] },
+          },
         },
       },
       { kind: 'no-solution', data: { ...sd, ...read } },
@@ -1750,7 +1466,6 @@ group('a text for every item the types allow', () => {
       },
       { kind: 'limit', data: { members: [], limit: 'evaluations', count: 0 } },
       { kind: 'limit', data: { members: [], limit: 'probes', count: 0 } },
-      { kind: 'statement-false', data: { path: [], param: '', statement: '' } },
       {
         kind: 'fails',
         data: { text: odd('>>'), lhs: 1, rhs: 0, margin: 0, marginPct: 0, hard: true },
@@ -1826,7 +1541,6 @@ group('the texts the audit of the item data asked for', () => {
         attributes: {
           kind: 'imposed',
           value: 1,
-          relation: { lhs: 'a', rhs: 'b', field: 'designConstraint' },
         },
       },
       {
@@ -1837,7 +1551,6 @@ group('the texts the audit of the item data asked for', () => {
         attributes: {
           kind: 'imposed',
           value: 1,
-          relation: { lhs: 'c', rhs: 'b', field: 'designConstraint' },
         },
       },
     ]);
@@ -1855,13 +1568,10 @@ group('the texts the audit of the item data asked for', () => {
       describe(
         failed('sheet', '', {
           kind: 'not-read',
-          data: { why: 'field', where, message: '', entry: e },
+          data: { where, message: '', entry: e },
         }),
       ).lines;
     expect(entry('param', 'I_tail')).toEqual(['The entry of I_tail is not well formed.']);
-    expect(entry('selector', 'ld_sign')).toEqual([
-      'The axis-sign selector ld_sign is not well formed.',
-    ]);
     expect(entry('check', 'gain')).toEqual(['The entry of check gain is not well formed.']);
     expect(entry('tolerance', 'eq')).toEqual([
       'The tolerance of check eq is not a number of zero or more.',
@@ -1871,7 +1581,9 @@ group('the texts the audit of the item data asked for', () => {
     ]);
     expect(entry('block', 'bias')).toEqual(['The entry of block bias is not well formed.']);
     expect(entry('expression', 'CM_in')).toEqual(['The expression of CM_in is not well formed.']);
-    expect(entry('range-end', 'cm-lo')).toEqual(['Range end cm-lo is not well formed.']);
+    expect(entry('range-end', 'operatingAxes')).toEqual([
+      'The operating range is not well formed.',
+    ]);
   });
 
   it('gives an end stepped in by more than a thousandth of the range its own line, and none to a smaller step', () => {
@@ -1895,9 +1607,8 @@ group('the texts the audit of the item data asked for', () => {
     };
     const lines = describe(failed('search', 'x', { kind: 'no-crossing', data: d })).lines;
     // A step of 2 mV in a range of 0.9 V is more than a thousandth of it: its own line, with the
-    // digits that tell it from the range end, and no line of the stretch searched to repeat it.
+    // digits that tell it from the range end.
     expect(lines.some((l) => l.startsWith('Above 0.898\u00a0V,'))).toBe(true);
-    expect(lines.some((l) => l.startsWith('The engine searched it'))).toBe(false);
     // A step of less than a thousandth of the range reads as the range end, with no line.
     const tiny: NoCrossingData = {
       ...d,
@@ -1908,9 +1619,7 @@ group('the texts the audit of the item data asked for', () => {
     };
     const t2 = describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).lines;
     expect(t2.some((l) => /^(Above|Below)/.test(l))).toBe(false);
-    expect(t2).toContain(
-      'The engine searched the full physical range of x, from 0\u00a0V to 0.9\u00a0V.',
-    );
+    expect(t2).toContain('It searched from 0\u00a0V to 0.9\u00a0V, the range of x in the sheet.');
     for (const l of describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).segments)
       expect(standardProblems(l)).toEqual([]);
   });
@@ -1933,10 +1642,9 @@ group('the texts that name the value a field holds', () => {
     entry: NonNullable<NotReadData['entry']>,
     where: string,
     f: NonNullable<NotReadData['field']>,
-    why: 'field' | 'reference' = 'field',
   ): readonly string[] =>
     describe(
-      failed('sheet', '', { kind: 'not-read', data: { why, where, message: '', entry, field: f } }),
+      failed('sheet', '', { kind: 'not-read', data: { where, message: '', entry, field: f } }),
     ).lines;
   it('says what the value is and what it must be', () => {
     const cases: [readonly string[], string][] = [
@@ -1945,16 +1653,8 @@ group('the texts that name the value a field holds', () => {
         'The engine cannot read I_tail, because its value abc is not a number.',
       ],
       [
-        field('selector', 'ld_sign', { name: 'value', value: 5, problem: 'sign' }),
-        'ld_sign is 5, and a sign convention must be +1 or −1.',
-      ],
-      [
         field('tolerance', 'eq', { name: 'tolPct', value: 'x', problem: 'not-a-number' }),
         'The engine cannot read the tolerance of check eq, because its value x is not a number.',
-      ],
-      [
-        field('range-end', 'cm-lo', { name: 'set', key: 'NOPE', problem: 'unknown-name' }),
-        'Range end cm-lo sets NOPE, which is not an input of this sheet.',
       ],
       [
         field('block', 'tail', { name: 'params', key: 'nope', problem: 'unknown-name' }),
@@ -1975,7 +1675,6 @@ group('the texts that name the value a field holds', () => {
       failed('value', 'CL', {
         kind: 'not-read',
         data: {
-          why: 'field',
           where: 'CL',
           message: '',
           entry: 'param',
@@ -1985,27 +1684,6 @@ group('the texts that name the value a field holds', () => {
     ).segments[0];
     expect(seg.find((x) => x.text === 'text')?.kind).toBe('value');
     for (const [lines] of cases) expect(lines.flatMap((l) => standardProblems(l))).toEqual([]);
-    expect(
-      field('block', 'bias', { name: 'ref', value: 'nope/nope', problem: 'no-sheet' }, 'reference'),
-    ).toContain(
-      'Block bias refers to the sheet nope/nope, and the library holds no sheet of that name.',
-    );
-  });
-
-  it('names a node whose voltage the sheet cannot impose', () => {
-    const net = (n: NetlistAbout): readonly string[] =>
-      describe(
-        failed('sheet', '', {
-          kind: 'not-determined',
-          data: { why: 'netlist', names: [], message: '', netlist: [n] },
-        }),
-      ).lines.slice(1);
-    expect(net({ problem: 'level-refused', wires: ['vinp'], level: 'CM_dc + V_tail' })).toEqual([
-      'The sheet imposes CM_dc + V_tail on node vinp, but a node voltage can read only numbers, specs and choices.',
-    ]);
-    expect(net({ problem: 'level-gate', wires: ['x'], devices: ['ld'], level: 'vg' })).toEqual([
-      'The sheet cannot impose vg on node x, because that value is an ideal bias for the gate of transistor ld only.',
-    ]);
   });
 });
 
@@ -2025,15 +1703,16 @@ group('findings of the netlist check that say the same thing', () => {
         names: ['tail'],
         message: '',
         netlist: [
-          { problem: 'placement', devices: ['tail'] },
-          { problem: 'placement', devices: ['tail'] },
-          { problem: 'placement', devices: ['tail'] },
+          { problem: 'no-terminal', devices: ['tail'], terminal: 'g' },
+          { problem: 'no-terminal', devices: ['tail'], terminal: 'g' },
+          { problem: 'no-terminal', devices: ['tail'], terminal: 'g' },
         ],
       },
     });
     expect(describe(i).lines).toEqual([
       'The statements of the sheet do not determine one design.',
-      'The wiring of transistor tail is not well formed.',
+      'The wiring of transistor tail names no node for the gate.',
+      'Each terminal needs a node.',
     ]);
   });
 });
@@ -2082,24 +1761,12 @@ group('a range end that is not calculated', () => {
     const head =
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.';
     const cases: [LevelRefusal[], string][] = [
-      [
-        [{ reason: 'class', name: 'V_out_dc', cls: 'assumed' }],
-        'because V_out_dc is marked assumed',
-      ],
-      [[{ reason: 'class', name: 'V_tail', cls: 'solved' }], 'because the engine solves V_tail'],
-      [
-        [{ reason: 'class', name: 'V_s', cls: 'hold', device: 'casc' }],
-        'because the engine calculates V_s again',
-      ],
-      [[{ reason: 'class', name: 'k', cls: 'unclassified' }], 'because k has no mark'],
-      [[{ reason: 'unresolved', name: 'nope' }], 'because nope names nothing on the sheet'],
       [[{ reason: 'cycle', via: ['qa', 'qb'] }], 'because qa and qb read each other'],
       [[{ reason: 'device', device: 'in' }], 'because it reads a quantity of transistor in'],
       [[{ reason: 'equation', name: 'gain' }], 'because it reads equation gain'],
-      [[{ reason: 'analysis', name: 'ac' }], 'because it reads analysis ac'],
       [
         [
-          { reason: 'unresolved', name: 'nope' },
+          { reason: 'cycle', via: ['qa', 'qb'] },
           { reason: 'equation', name: 'gain' },
           { reason: 'device', device: 'in' },
         ],
@@ -2114,7 +1781,7 @@ group('a range end that is not calculated', () => {
         [head, `At the design point, the sheet cannot impose L on node out, ${why}.`],
       );
   });
-  // A placement fault of part in, on the sheet that wires it.
+  // A gate of part in that is on no node, on the sheet that has it.
   const wiring: Item = {
     kind: 'sheet',
     path: [],
@@ -2128,9 +1795,9 @@ group('a range end that is not calculated', () => {
         message: '',
         netlist: [
           {
-            problem: 'placement',
+            problem: 'no-terminal',
             devices: ['in'],
-            placement: { fault: 'unknown-key', key: 'x' },
+            terminal: 'g',
           },
         ],
       },
@@ -2144,7 +1811,7 @@ group('a range end that is not calculated', () => {
       [wiring],
       [
         'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-        'At the design point, the wiring of transistor in names x, which a placement does not have.',
+        'At the design point, the wiring of transistor in names no node for the gate.',
       ],
     );
   });
@@ -2163,24 +1830,6 @@ group('a range end that is not calculated', () => {
     ]);
   });
 
-  it('says the design point rests on an assumed voltage', () => {
-    const assumed = failed('value', 'V_out_dc', {
-      kind: 'not-determined',
-      data: { why: 'assumed-level', names: ['V_out_dc'], message: '' },
-    });
-    check(
-      end([
-        { kind: 'value', path: [], name: 'V_out_dc', frame: 'design', cause: 'not-determined' },
-      ]),
-      'cm-hi',
-      [assumed],
-      [
-        'Range end cm-hi is not calculated, because the design point rests on an assumed voltage.',
-        'At the design point, V_out_dc is an assumed voltage.',
-      ],
-    );
-  });
-
   it('names what the engine did for a search that found no solution', () => {
     const noCrossing = failed('search', 'V_tail', {
       kind: 'no-crossing',
@@ -2197,7 +1846,7 @@ group('a range end that is not calculated', () => {
       [noCrossing],
       [
         'Range end cm-lo is not calculated, because the design point is undetermined.',
-        'At the design point, the engine found no solution for V_tail.',
+        'At the design point, no value was found for V_tail.',
       ],
     );
   });

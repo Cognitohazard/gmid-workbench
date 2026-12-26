@@ -30,7 +30,7 @@ import { FINGER_TOL } from '../finger';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { unwiredDevices } from '../sheet/nodes';
 import type { LinedSheet } from '../sheet/lines';
-import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
+import { GROUND, PROVIDE_SEP } from '../sheet/types';
 import { amount, known, over, parallel, same, sum, times, type Amount } from './amount';
 import { connectedParts, onOneNode } from './connected';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
@@ -292,8 +292,7 @@ interface Side {
 }
 
 /** Transistors of one type, model and length on the same nodes are one transistor of their whole
- *  width, whichever end is drawn as the drain. A length that is not known joins only the placements of
- *  one device, which share it. */
+ *  width, whichever end is drawn as the drain. A length that is not known joins nothing. */
 function joinDevices(devices: readonly Device[], device: (d: Device) => string): Device[] {
   const key = (d: Device): string =>
     JSON.stringify([
@@ -345,19 +344,17 @@ function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']
     const m = copies.get(d);
     return m === undefined ? [] : [{ count: known(m), width: known(d.W! / m) }];
   };
-  const placed = net.devices.flatMap((d): Device[] =>
-    d.placements.map((p, i) => ({
-      names: [d.placements.length > 1 ? `${d.path} (${i + 1})` : d.path],
-      polarity: d.polarity,
-      nodes: { d: p.d, g: p.g, s: p.s, b: p.b },
-      model: table(d),
-      W: known(d.W),
-      L: known(d.L),
-      fingers: drawn(d),
-      ...(d.Wf === undefined ? {} : { Wf: d.Wf }),
-      lines: [],
-    })),
-  );
+  const placed = net.devices.map((d): Device => ({
+    names: [d.path],
+    polarity: d.polarity,
+    nodes: d.on,
+    model: table(d),
+    W: known(d.W),
+    L: known(d.L),
+    fingers: drawn(d),
+    ...(d.Wf === undefined ? {} : { Wf: d.Wf }),
+    lines: [],
+  }));
   const devices = placed.filter(({ nodes: { d, g, s } }) => !onOneNode([d, g, s]));
   const component = (e: NetlistElement): Component => ({
     names: [e.name],
@@ -1076,7 +1073,7 @@ function exchanged(ports: readonly PortPair[], misnamed: readonly string[][]): P
  * the ratios of the sizes that are missing are not compared.
  */
 export function compareNetlist(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   net: SizedNetlist,
   circuit: SpiceCircuit,
   options: CompareOptions = {},

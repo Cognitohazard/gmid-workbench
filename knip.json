@@ -2,7 +2,13 @@
   "ignoreExportsUsedInFile": true,
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "src/**/*.test.ts", "cli/draw.ts", "cli/**/*.test.ts"],
+      "entry": [
+        "scripts/*.mjs",
+        "src/**/*.test.ts",
+        "cli/draw.ts",
+        "cli/table.ts",
+        "cli/**/*.test.ts"
+      ],
       "project": ["src/**/*.ts", "cli/**/*.ts"]
     },
     "drawing": {

@@ -1,5 +1,8 @@
 // The shared spine: canonical types every module builds against. Zero DOM imports.
 
+import type { BlockList } from './grid/block';
+import type { Column } from './grid/column';
+
 /** A scalar or a flat numeric column (one value per grid sample). */
 export type Value = number | Float64Array;
 
@@ -12,12 +15,51 @@ export interface Axis {
 /**
  * Dense N-D grid on typed arrays. Quantities are stored flat in row-major order
  * over `axes` (first axis varies slowest, last axis fastest). Every column length
- * equals the product of axis lengths (= prod(shape)).
+ * equals the product of axis lengths (= prod(shape)). An axis has no column here:
+ * `columnOf` gives any of the grid's columns by name, and makes that of an axis.
  */
 export interface Grid {
   readonly axes: readonly Axis[];
   readonly shape: readonly number[]; // axes.map(a => a.values.length)
-  readonly quantities: ReadonlyMap<string, Float64Array>; // canonical key -> flat column
+  readonly quantities: ReadonlyMap<string, Column>; // canonical key -> flat column
+}
+
+/**
+ * What a calculation has to know of all the values of a grid, one entry for each of its lengths. The import
+ * finds it (factsOf), so that a calculation reads only the lengths that it uses. A grid of which it isn't
+ * known is read whole where one of these answers is needed.
+ */
+export interface GridFacts {
+  /** The number of the rules that found them (hasCurrentFacts). */
+  readonly version: number;
+  /** The quantities that are drawn through their own columns (storedReads). */
+  readonly storedReads: readonly (readonly StoredRead[])[];
+  /** Whether each gds at vds = 0 fits the current at the next vds (stepFromZero). */
+  readonly gdsFits: readonly boolean[];
+  /** Whether each curve still falls as fast as in weak inversion at its weak end (endsInWeakInversion). */
+  readonly endsWeak: readonly boolean[];
+  /** The lowest and the highest gm/ID and V* over every stored voltage (heldByLength). No finite value gives
+   *  [Infinity, -Infinity]. */
+  readonly held: Readonly<Record<'gm_id' | 'vstar', readonly (readonly [number, number])[]>>;
+  /** Whether the first point of the vgs sweep carries more current than the last (strongFirst). */
+  readonly strongFirst: boolean;
+  /** A hash of the axes and of every value (valuesHash). */
+  readonly valuesHash: string;
+  /** What the app gave as the hash of the imported table before it had `valuesHash` (formerHash). A design that
+   *  was saved then names its table by it. */
+  readonly formerHash?: string;
+  /** What the data checks found in the values (findingsIn). */
+  readonly findings?: ValueFindings;
+}
+
+/** What the data checks found in the values of a table. */
+export interface ValueFindings {
+  /** The number of the rules that found them (hasCurrentFindings). */
+  readonly version: number;
+  /** The temperature that the file declared, or the designer [°C]. Two checks read it. Absent where they
+   *  took the default. */
+  readonly temp?: number;
+  readonly list: readonly QAWarning[];
 }
 
 /** Polarity record kept after canonicalizing PMOS sign conventions. */
@@ -134,6 +176,24 @@ export interface GridHeader extends Pick<Grid, 'axes' | 'shape'> {
   };
 }
 
+/** The names of the columns of a table, and of those that are axes, with their values where they are
+ *  known. A GridHeader is one. */
+export interface GridColumns {
+  readonly axes: readonly { readonly name: string; readonly values?: Float64Array }[];
+  readonly quantities: GridHeader['quantities'];
+}
+
+/** What the start of a file says of its table: who it is, and which columns it has. Nothing here comes
+ *  from a value, because none is read yet. Each table is one. */
+export interface TableStart {
+  readonly id: TableId;
+  readonly meta: TableMeta;
+  readonly grid: GridColumns;
+  /** Its comment lines and then its header row, as they are written. Absent for a table that comes from no
+   *  file. */
+  readonly lines?: readonly string[];
+}
+
 /** What a table says of itself, whether or not its values are in memory. */
 interface TableIdentity {
   readonly id: TableId;
@@ -142,6 +202,18 @@ interface TableIdentity {
   /** The pass-through columns the grid stores, carried through verbatim: `passthroughKeys(grid)`,
    *  the namespace's one reading of which columns those are. Absent when there are none. */
   readonly passthrough?: ReadonlySet<string>;
+  /** What stood above the numbers in its file (TableStart). */
+  readonly lines?: readonly string[];
+  /** Which CSV file it was read from (csvMarkOf). */
+  readonly csv?: CsvMark;
+}
+
+/** What tells one CSV file from another without reading it whole. */
+export interface CsvMark {
+  /** Its size [bytes]. */
+  readonly size: number;
+  /** A checksum of its first and its last bytes. */
+  readonly ends: number;
 }
 
 /** One characterized device table: a grid plus identity and metadata. */
@@ -153,15 +225,9 @@ export interface DeviceTable extends TableIdentity {
 
 /** A table without its values (headerOf). */
 export interface TableHeader extends TableIdentity {
-  readonly facts: ValueFacts;
-}
-
-/** What the values of a table give to the functions that read no value themselves. */
-export interface ValueFacts {
-  /** `tableContentHash` of the table. */
-  readonly contentHash: string;
-  /** `storedReads` of its grid. */
-  readonly storedReads: readonly StoredRead[];
+  readonly facts: GridFacts;
+  /** Where its values stand in their block (tableIn). Absent for a table whose values are in none. */
+  readonly parts?: BlockList;
 }
 
 /** A table with or without its values. A function that reads no value takes this type, so the
@@ -197,24 +263,12 @@ export interface QAWarning {
 
 /**
  * What one error finding is about, by its kind:
- *  - `decision`: the sheet's statements leave values without one decision (`missing`), or a solved
- *    param with a relation that does not move with it (`unmoved`), a solved or held param without a
- *    range to search in (`range`), or a param with two (`twice`); the names it is about. `sizes`
- *    where the value is a typed voltage that carries no class: the devices whose sizing reads it.
  *  - `netlist`: a problem of the netlist check, and the wires and devices it names.
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
  *    writes it (absent where the field is missing), and for a field that maps names (a block's
  *    params, a range end's set) the key.
  */
-export type FindingAbout =
-  | {
-      readonly kind: 'decision';
-      readonly decision: 'missing' | 'unmoved' | 'range' | 'twice';
-      readonly names: readonly string[];
-      readonly sizes?: readonly string[];
-    }
-  | ({ readonly kind: 'netlist' } & NetlistAbout)
-  | EntryAbout;
+export type FindingAbout = ({ readonly kind: 'netlist' } & NetlistAbout) | EntryAbout;
 
 /** One field of an entry that is not well formed (FindingAbout `entry`): the field, the value as
  *  the sheet writes it, the key for a field that maps names, and what is wrong with it. */
@@ -227,49 +281,25 @@ export interface EntryAbout {
   /** For an expression that the engine refuses (problem `syntax`): why, as SyntaxProblem.problem. The
    *  field of an expression outside an entry is what it gives, in words (ExpressionSite.what). */
   readonly refused?: string;
-  /** For a field that marks a param the engine solves (problem `solved`): the relation that solves
-   *  it, a design constraint or a solve-for. */
-  readonly relation?: 'designConstraint' | 'solveFor';
 }
 
-/** What is wrong with one field: not a number; a name that is not the entry it must name; a value
- *  the engine solves, so the field cannot set it; an expression that does not parse; a sign that is
- *  not +1 or -1; a convention not known; a reference to no sheet; an operator not known; a
- *  simplification the engine does not evaluate yet; an expression that reads a value that is not
- *  typed; a simplification that would read a device declared in triode at its own gate voltage; a
- *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
- *  is not true or false; a region that is not saturation, triode or none; a region on a device that
- *  is diode-connected; a name that belongs to a check the engine adds; a name that two entries
- *  have; a key that no sheet format reads; a key that only a later format than the sheet's reads; a
- *  preferred end that is neither end; a value given to the search that is not a choice, or not a
- *  device's length; a range that holds no value; an order of searches that does not name each value
- *  given to the search once. */
+/** What is wrong with one field: a name that two entries have; not a number; a name that is not the
+ *  entry it must name; an expression that does not parse; an operator not known; an expression that
+ *  reads a value that is not typed; a simplification that would read a device declared in triode at
+ *  its own gate voltage; a region on a device that is diode-connected; a name that belongs to a check
+ *  the engine adds; a range that holds no value; a sheet that is not there. */
 export type EntryProblem =
   | 'duplicate'
   | 'not-a-number'
   | 'unknown-name'
-  | 'solved'
   | 'syntax'
-  | 'sign'
-  | 'convention'
-  | 'no-sheet'
   | 'operator'
-  | 'not-evaluated'
   | 'not-typed'
   | 'triode'
-  | 'pair'
-  | 'no-drain'
-  | 'flag'
-  | 'region'
   | 'diode'
   | 'reserved'
-  | 'earlier-key'
-  | 'later-key'
-  | 'preferred-end'
-  | 'not-a-choice'
-  | 'not-a-length'
   | 'empty-range'
-  | 'find-order';
+  | 'no-sheet';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
 export type NetlistProblem =
@@ -278,11 +308,8 @@ export type NetlistProblem =
   | 'one-terminal'
   | 'level-unnamed'
   | 'unwired'
-  | 'diode-flag'
-  | 'placement'
-  | 'selector'
+  | 'no-terminal'
   | 'level-refused'
-  | 'level-gate'
   | 'one-way'
   | 'unbalanced'
   | 'not-finite'
@@ -293,17 +320,6 @@ export interface NetlistAbout {
   readonly problem: NetlistProblem;
   readonly wires?: readonly string[];
   readonly devices?: readonly string[];
-  /** For a selector the table contradicts: the param. */
-  readonly param?: string;
-  /** For a selector whose devices are sized on tables whose vgs axes run opposite ways: each such
-   *  device, its table, and that table's direction. */
-  readonly tables?: readonly {
-    readonly device: string;
-    readonly table: string;
-    readonly sign: 1 | -1;
-  }[];
-  /** For a diode flag the wires contradict: the flag as the givens state it. */
-  readonly diodeFlag?: boolean;
   /** For a level the sheet gives a wire that cannot hold it: the level, as written. */
   readonly level?: string;
   /** For a component whose value gives no finite number: the value, as written. */
@@ -314,48 +330,21 @@ export interface NetlistAbout {
    *  the finding says. */
   readonly where?: string;
   readonly said?: string;
-  /** For a placement that is not well formed: which fault it is (PlacementFault). */
-  readonly placement?: PlacementFault;
+  /** For a transistor with a terminal on no node (`no-terminal`): the terminal. */
+  readonly terminal?: 'd' | 'g' | 's' | 'b';
   /** For a level the sheet gives a wire that cannot hold it: why, one entry for each reason. */
   readonly refused?: readonly LevelRefusal[];
 }
 
-/** Why a level cannot hold a wire (NetlistAbout `refused`), one entry for each name the level's
- *  expression itself reads and may not: a param marked other than independent (assumed, solved by
- *  the engine, re-solved in a corner check, or with no mark), with, for one a hold re-solves,
- *  the device whose gate the hold keeps; a name that names nothing on the sheet; a quantity of a
- *  device; the voltage or the capacitance of a node; an equation; an analysis. A name that only stands
- *  for another (a block param its parent overrides, a scalar a child provides) is followed to what it
- *  stands for; a loop of such names is `cycle`. */
+/** Why a level cannot hold a wire (NetlistAbout `refused`), one entry for each name that the level reads
+ *  and may not: a quantity of a device, the voltage or the capacitance of a node, or an equation. A name
+ *  that only stands for another (a block param its parent overrides, a scalar a child provides) is
+ *  followed to what it stands for; a loop of such names is `cycle`. */
 export type LevelRefusal =
-  | {
-      readonly reason: 'class';
-      readonly name: string;
-      readonly cls: 'assumed' | 'solved' | 'hold' | 'unclassified';
-      /** For a param a hold re-solves: the device whose gate the hold keeps, as findings name it. */
-      readonly device?: string;
-    }
-  | { readonly reason: 'unresolved'; readonly name: string }
   | { readonly reason: 'cycle'; readonly via: readonly string[] }
   | { readonly reason: 'device'; readonly device: string }
   | { readonly reason: 'node' | 'capacitance'; readonly node: string }
-  | { readonly reason: 'equation'; readonly name: string }
-  | { readonly reason: 'analysis'; readonly name: string };
-
-/** What is wrong with a device's placements (NetlistAbout `placement`): not one placement or a
- *  list of them; a key a placement does not have; a terminal on no wire; an intent other than
- *  "off"; some placements diode-connected and some not. `index` is the placement's position where
- *  the device has more than one. */
-export type PlacementFault =
-  | {
-      readonly fault: 'shape';
-      /** Where the sheet's own device may also be written as having no wires ("none"). */
-      readonly none?: true;
-    }
-  | { readonly fault: 'unknown-key'; readonly key: string; readonly index?: number }
-  | { readonly fault: 'no-wire'; readonly terminal: 'd' | 'g' | 's' | 'b'; readonly index?: number }
-  | { readonly fault: 'intent'; readonly value: unknown; readonly index?: number }
-  | { readonly fault: 'mixed-diode' };
+  | { readonly reason: 'equation'; readonly name: string };
 
 export interface ImportError {
   readonly kind: string;

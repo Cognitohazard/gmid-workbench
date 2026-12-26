@@ -124,7 +124,7 @@ describe('a requirement that fails', () => {
 
   it('is not compared in a trial, which says so', () => {
     const at = (part: number) =>
-      runSheet(device([atMost(id - part * error)]), coarse, undefined, undefined, { trial: true });
+      runSheet(device([atMost(id - part * error)]), coarse, undefined, { trial: true });
     expect(at(0.5).verdict).toMatchObject({ verdict: 'non-compliant', notCompared: true });
     expect(at(-0.5).verdict).toEqual(run(device([atMost(id + 0.5 * error)])).verdict);
     expect(run(device([atMost(id - 2 * error)])).verdict).not.toHaveProperty('notCompared');
@@ -214,7 +214,7 @@ describe('several points of one design', () => {
     const sheet = device([atMost(limit)], {}, most);
     const own = run(sheet);
     const verdicts = ['compliant', 'compliant', 'borderline'];
-    const [tt, ss] = runConditions(sheet, devices, [TT, SS], none, undefined, TT);
+    const [tt, ss] = runConditions(sheet, devices, [TT, SS], none, TT);
     expect(tt.result!.verdict).toEqual(own.verdict);
     expect(tt.points.map((p) => p.verdict?.verdict)).toEqual(verdicts);
     expect(ss.points.map((p) => p.verdict?.verdict)).toEqual(verdicts);
@@ -238,9 +238,9 @@ describe('a result whose errors come later', () => {
   const { id, error } = currentOf(coarse);
   /** The runs of a trial, compared with the errors that a second calculation gives for each point. */
   const inTwoSteps = (sheet: ReturnType<typeof device>): [ConditionRun[], ConditionRun[]] => {
-    const first = runConditions(sheet, devices, [TT], none, undefined, TT, { trial: true });
+    const first = runConditions(sheet, devices, [TT], none, TT, { trial: true });
     const options = { runs: first };
-    const errors = tableErrors(sheet, devices, TT, none, undefined, TT, options);
+    const errors = tableErrors(sheet, devices, TT, none, TT, options);
     const errorsOf = (rangeEnd?: string) => errors.find((e) => e.rangeEnd === rangeEnd);
     return [first, withTableErrors(sheet, first, () => (_, end) => errorsOf(end))];
   };
@@ -269,7 +269,7 @@ describe('a result whose errors come later', () => {
         verdict: 'non-compliant',
         notCompared: true,
       });
-      expect(second).toEqual(runConditions(sheet, devices, [TT], none, undefined, TT));
+      expect(second).toEqual(runConditions(sheet, devices, [TT], none, TT));
       expect(second[0].result!.verdict).not.toHaveProperty('notCompared');
     }
   });
@@ -303,7 +303,7 @@ describe('a result whose errors come later', () => {
     const exact = currentOf(fine.table).id;
     expect(exact).toBeGreaterThan(id);
     const sheet = device([atMost(exact * 1.001, { op: '>=' })]);
-    const runs = runConditions(sheet, both, [TT, SS], none, undefined, TT);
+    const runs = runConditions(sheet, both, [TT, SS], none, TT);
     expect(runs.map((r) => r.points[0].verdict?.verdict)).toEqual(['borderline', 'non-compliant']);
     expect(worstPointByCheck(runs).get('I_max')?.key).toEqual(SS);
     expect(missedChecks(runs).map((m) => m.at.key)).toEqual([SS]);

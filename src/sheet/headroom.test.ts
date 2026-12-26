@@ -5,21 +5,14 @@
 
 import { describe, expect, it } from 'vitest';
 import { block, linesWithLibrary, regionOf, sheet, table } from './library.fixtures';
-import {
-  headroomOf,
-  operatingPointOf,
-  withParams,
-  type SheetBlockReport,
-  type SheetDoc,
-} from './index';
+import { headroomOf, withParams, type SheetBlockReport } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
-import { wholeOlder } from './file/older.fixtures';
 import { headroomOver } from './headroom';
 import type { LinedSheet } from './lines';
 
-const run = (doc: SheetDoc | LinedSheet): ReturnType<typeof runSheet> =>
-  runSheet(doc, table, undefined, undefined, { operatingPoint: true });
+const run = (doc: LinedSheet): ReturnType<typeof runSheet> =>
+  runSheet(doc, table, undefined, { operatingPoint: true });
 
 type Sized = Pick<SheetBlockReport, 'sizing' | 'point'>;
 
@@ -118,17 +111,6 @@ describe('the headroom of each transistor', () => {
     const res = run(linesOfFile(oneTransistor({ L: 0.5e-6, id: 1e-5, gm_id: 10, diode: true })));
     expect(m1Of(res).sizing?.ok).toBe(true);
     expect(headroomOf(res)).toEqual([]);
-  });
-
-  it('names the older sheet’s own transistor by an empty path', () => {
-    const res = run(wholeOlder('stages/source-follower'));
-    const [own, ...rest] = headroomOf(res);
-    expect(rest).toEqual([]);
-    expect([own.id, own.device]).toEqual(['region', '']);
-    expect(own.here!.headroom).toBeCloseTo(
-      expected({ sizing: res.sizing, point: operatingPointOf(res.values, res.sizing!) }),
-      12,
-    );
   });
 
   it('names a transistor in a nested block by the path of the block', () => {

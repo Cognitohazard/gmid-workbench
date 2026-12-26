@@ -103,7 +103,7 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 - A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. `stopLines` gives the text for a sample without a design.
 - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement holds.
 - `aggregateConditionRuns` has `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`.
-- A sized netlist has `verdict` in place of `feasible`.
+- A sized netlist has `verdict` in place of `feasible`. Each of its transistors has one set of nodes in `on`, in place of the list `placements`.
 
 **A value that was not found has no number.** A script reads `undefined` for it and for everything that depends on it. A requirement that reads it is `na`. The items of the result say what each one waits for.
 
@@ -129,6 +129,7 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 | Earlier name | Current name |
 |---|---|
-| `exprRoots` | `exprProvenance` |
 | `identifiersOf`, `expressionReads` | `namesOf` |
+| `findLengths`, `searchLengths`, `openLengths` | `findLength`, `searchLength`, `openLength`. The result of `findLength` has one `length` in place of the list `lengths`. |
+| `analyzeStructure` | `circuitGraph` |
 | the function `solvedReads` | the field `solvedReads` of `devicePropertySensitivities` |

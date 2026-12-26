@@ -124,7 +124,7 @@ test('finger widths: a sheet that states none is calculated once one is left', a
   const sp = page.locator('.grid .panel').last();
   const verdict = sp.locator('[data-verdict-sentence]');
   await expect(verdict).toContainText(
-    /^\s*Undetermined at tt: Transistor ref\.ref has no finger width, and nmos_demo has tables for 1\u00a0µm and 4\u00a0µm\./,
+    /^\s*Undetermined at tt: Transistor ref of ref has no finger width, and nmos_demo has tables for 1\u00a0µm and 4\u00a0µm\./,
   );
   // The app has no field for a finger width, so the message asks for none.
   await expect(verdict).toContainText('Remove the tables of the other widths.');

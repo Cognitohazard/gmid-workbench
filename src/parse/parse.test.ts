@@ -2,8 +2,9 @@ import { conditionOf } from '../condition';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
-import { mostabHeaderKeys, parseMostabCsv } from './index';
+import { parseMostabCsv, parseMostabStart, type Bytes } from './index';
 import type { Dataset } from '../types';
+import { columnOf } from '../read';
 
 // 2 lengths x 3 vgs = 6 rows. Columns: L, VGS, ID, GM, GDS, CGG, plus an unknown
 // passthrough column "foo". Row-major over (l slowest, vgs fastest).
@@ -47,12 +48,12 @@ describe('parseMostabCsv', () => {
     expect([...t.grid.axes[1].values]).toEqual([0.3, 0.5, 0.7]);
 
     // a quantity value: id at (l=60e-9 idx1, vgs=0.5 idx1) -> flat 1*3+1 = 4 -> 5.0e-6
-    const id = t.grid.quantities.get('id')!;
+    const id = columnOf(t.grid, 'id')!;
     expect(id).toBeInstanceOf(Float64Array);
     expect(id).toHaveLength(6);
     expect(id[4]).toBeCloseTo(5.0e-6, 18);
     // gm at flat 0 (l idx0, vgs idx0)
-    expect(t.grid.quantities.get('gm')![0]).toBeCloseTo(1.0e-5, 18);
+    expect(columnOf(t.grid, 'gm')![0]).toBeCloseTo(1.0e-5, 18);
     // gds and cgg present
     expect(t.grid.quantities.has('gds')).toBe(true);
     expect(t.grid.quantities.has('cgg')).toBe(true);
@@ -67,7 +68,7 @@ describe('parseMostabCsv', () => {
     expect(t.passthrough).toBeDefined();
     expect(t.passthrough!.has('foo')).toBe(true);
     expect(t.grid.quantities.has('foo')).toBe(true);
-    expect(t.grid.quantities.get('foo')![5]).toBe(16);
+    expect(columnOf(t.grid, 'foo')![5]).toBe(16);
 
     // axis columns are NOT passthrough; canonical id is not passthrough
     expect(t.passthrough!.has('l')).toBe(false);
@@ -219,7 +220,7 @@ L,VGS,ID,GM
 `;
     const ds = expectOk(parseMostabCsv(csv));
     expect(ds.tables[0].grid.shape).toEqual([1, 2]);
-    expect(ds.tables[0].grid.quantities.get('id')![1]).toBeCloseTo(2e-6, 18);
+    expect(columnOf(ds.tables[0].grid, 'id')![1]).toBeCloseTo(2e-6, 18);
   });
 
   it('auto-detects a tab delimiter', () => {
@@ -250,9 +251,8 @@ L,VGS,ID,GM
     const ds = expectOk(parseMostabCsv(csv));
     const q = ds.tables[0].grid.quantities;
     expect([...q.keys()].every((k) => typeof k === 'string')).toBe(true);
-    expect(Array.from(q.get('constructor') ?? [])).toEqual([1, 2]);
-    expect(Array.from(q.get('tostring') ?? [])).toEqual([3, 4]);
-    expect(mostabHeaderKeys(csv)).toEqual(['l', 'vgs', 'id', 'gm', 'constructor', 'tostring']);
+    expect([...columnOf(ds.tables[0].grid, 'constructor')!]).toEqual([1, 2]);
+    expect([...columnOf(ds.tables[0].grid, 'tostring')!]).toEqual([3, 4]);
   });
 
   it('sorts axis values ascending regardless of row order', () => {
@@ -267,9 +267,9 @@ L,VGS,ID,GM
     expect([...t.grid.axes[0].values]).toEqual([3e-8, 6e-8]);
     expect([...t.grid.axes[1].values]).toEqual([0.3, 0.5]);
     // id at (l=3e-8 idx0, vgs=0.5 idx1) -> flat 1 -> 1
-    expect(t.grid.quantities.get('id')![1]).toBe(1);
+    expect(columnOf(t.grid, 'id')![1]).toBe(1);
     // id at (l=6e-8 idx1, vgs=0.3 idx0) -> flat 2 -> 8
-    expect(t.grid.quantities.get('id')![2]).toBe(8);
+    expect(columnOf(t.grid, 'id')![2]).toBe(8);
   });
 
   it('decodes Uint8Array input as UTF-8', () => {
@@ -440,27 +440,95 @@ L,VGS,ID,GM
   });
 });
 
-describe('mostabHeaderKeys', () => {
+describe('parseMostabStart', () => {
   const enc = new TextEncoder();
+  /** The columns that the start of a file names, the axes first. */
+  const columnsIn = (input: string | Bytes): string[] => {
+    const start = parseMostabStart(input);
+    if (!start.ok) return [...start.keys];
+    const { axes, quantities } = start.table.grid;
+    return [...axes.map((a) => a.name), ...quantities.keys()];
+  };
 
-  it('reads the header of a large binary input from the bounded prefix', () => {
-    const body = '# device: nch\nL,VGS,ID,GM\n' + '1e-8,0.3,1e-6,1e-5\n'.repeat(40_000);
-    const bytes = enc.encode(body);
-    expect(bytes.length).toBeGreaterThan(256 * 1024);
-    expect(mostabHeaderKeys(bytes)).toEqual(['l', 'vgs', 'id', 'gm']);
+  it('reads a large file only up to its first data line', () => {
+    const bytes = enc.encode('L,VGS,ID,GM\n' + '1e-8,0.3,1e-6,1e-5\n'.repeat(200_000));
+    const asked: number[] = [];
+    const file: Bytes = {
+      length: bytes.length,
+      subarray: (from, to) => (asked.push(to), bytes.subarray(from, to)),
+    };
+    expect(columnsIn(file)).toEqual(['l', 'vgs', 'id', 'gm']);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toBeLessThan(bytes.length / 3);
   });
 
-  it('falls back to a full decode when the prefix is all metadata', () => {
-    const body = '# note: x\n'.repeat(30_000) + 'L,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
-    const bytes = enc.encode(body);
-    expect(bytes.length).toBeGreaterThan(256 * 1024);
-    expect(mostabHeaderKeys(bytes)).toEqual(['l', 'vgs', 'id', 'gm']);
+  it('finds a header behind a long block of metadata', () => {
+    const body = '# note: x\n'.repeat(300_000) + 'L,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
+    expect(columnsIn(enc.encode(body))).toEqual(['l', 'vgs', 'id', 'gm']);
   });
 
   it('handles CR-only line endings and empty input', () => {
-    expect(mostabHeaderKeys('# meta: 1\rVGS,ID,GM\r1,2,3\r')).toEqual(['vgs', 'id', 'gm']);
-    expect(mostabHeaderKeys('')).toEqual([]);
-    expect(mostabHeaderKeys('# only comments\n')).toEqual([]);
+    expect(columnsIn('# meta: 1\rVGS,ID,GM\r1,2,3\r')).toEqual(['vgs', 'id', 'gm']);
+    expect(columnsIn('')).toEqual([]);
+    expect(columnsIn('# only comments\n')).toEqual([]);
+  });
+
+  it('gives a table the identity and the metadata that the whole file gives it', () => {
+    const body =
+      '# device: nch\n# pdk: demo\n# corner: ss\n# temp: 125\nL,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
+    const start = parseMostabStart(body);
+    const [whole] = expectOk(parseMostabCsv(body)).tables;
+    expect(start.ok && [start.table.id, start.table.meta]).toEqual([whole.id, whole.meta]);
+  });
+
+  it('says when the input ends before the first data line', () => {
+    const cut = parseMostabStart('# device: nch\nL,VGS,ID,GM\n');
+    expect(cut).toMatchObject({ ok: false, isCut: true, keys: ['l', 'vgs', 'id', 'gm'] });
+    const refused = parseMostabStart('L,VGS,ID,ID\n1,2,3,4\n');
+    expect(refused).toMatchObject({ ok: false, isCut: false });
+  });
+});
+
+describe('a file that is longer than what is read at a time', () => {
+  const enc = new TextEncoder();
+  const PIECE = 2 ** 20;
+  const lines = ['# source: 0.13 µm “x”', 'VGS,ID,GM', '0,1e-6,2e-5', '', '0.1,3e-6,4e-5'];
+
+  /** The lines after one long comment, which ends `before` bytes ahead of the first cut. */
+  const file = (lineBreak: string, before: number, more: readonly string[]): string =>
+    [`# ${'x'.repeat(PIECE - before - 2)}`, ...more].join(lineBreak);
+
+  it.each([
+    ['LF', '\n'],
+    ['CR LF', '\r\n'],
+    ['CR', '\r'],
+  ])('gives the same table and the same line numbers for a cut at each place, with %s', (_, nl) => {
+    const tail = enc.encode(['', ...lines, ''].join(nl)).length;
+    for (let before = 0; before <= tail; before++) {
+      const text = file(nl, before, lines);
+      for (const input of [text, enc.encode(text)]) {
+        const { grid, meta } = expectOk(parseMostabCsv(input)).tables[0];
+        expect(meta.extra, `${before} before the cut`).toEqual({ source: '0.13 µm “x”' });
+        expect([...grid.axes[0].values]).toEqual([0, 0.1]);
+        expect([...columnOf(grid, 'gm')!]).toEqual([2e-5, 4e-5]);
+      }
+      const bad = parseMostabCsv(enc.encode(file(nl, before, [...lines, '0.2,x,1'])));
+      expect(bad.ok || bad.errors[0].location, `${before} before the cut`).toBe('line 7');
+    }
+  });
+
+  it('never asks for more than a small part of the file', () => {
+    const bytes = enc.encode(file('\n', 0, lines) + '\n'.repeat(2 * PIECE));
+    let most = 0;
+    const input: Bytes = {
+      length: bytes.length,
+      subarray(from, to) {
+        most = Math.max(most, to - from);
+        return bytes.slice(from, to);
+      },
+    };
+    expect(expectOk(parseMostabCsv(input)).tables[0].grid.shape).toEqual([2]);
+    expect(most).toBe(PIECE);
   });
 });
 

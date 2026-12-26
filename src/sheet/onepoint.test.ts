@@ -369,8 +369,8 @@ describe('the tables', () => {
   it('are read where the circuit can reach, and the answer keeps these voltages', () => {
     const r = mirror(made(good), { a: [0, 1.2], b: [0.4, 0.4], s: [0, 0.3] });
     expect(r.shown && r.checks).toMatchObject([
-      { placed: 'ref', L: 1e-6, moving: { vgs: [0, 1.2], vds: [0, 1.2] } },
-      { placed: 'out', L: 1e-6, moving: { vds: [expect.closeTo(0.1), 0.4], vsb: [0, 0.3] } },
+      { device: 'ref', L: 1e-6, moving: { vgs: [0, 1.2], vds: [0, 1.2] } },
+      { device: 'out', L: 1e-6, moving: { vds: [expect.closeTo(0.1), 0.4], vsb: [0, 0.3] } },
     ]);
   });
 
@@ -387,8 +387,8 @@ describe('the tables', () => {
     const r = atMostOnePoint(sized(MIRROR, ['vdd', 'b'], [], free));
     const whole = { vgs: [0, 1.8], vds: [0, 1.8] };
     expect(r.shown && r.checks).toMatchObject([
-      { placed: 'ref', device: 'ref', moving: whole },
-      { placed: 'out', device: 'out', moving: { ...whole, vsb: [0, expect.closeTo(0.8)] } },
+      { device: 'ref', moving: whole },
+      { device: 'out', moving: { ...whole, vsb: [0, expect.closeTo(0.8)] } },
     ]);
   });
 

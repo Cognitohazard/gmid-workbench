@@ -878,9 +878,7 @@ describe('any text', () => {
       const result = sheetFromNetlist(spiceText(net), { facts });
       const file = sheetOf(result);
       expect([name, result.questions, result.unread]).toEqual([name, [], []]);
-      expect(file.transistors).toHaveLength(
-        net.devices.reduce((n, d) => n + (d.sized ? d.placements.length : 0), 0),
-      );
+      expect(file.transistors).toHaveLength(net.devices.filter((d) => d.sized).length);
       const widthOf = (t: string): number => result.stated[t].W!;
       for (const t of sized(file)) {
         const [, times = '1', of] = /^(?:([\d.e-]+)\*)?(\w+)\.W$/.exec(String(t.W ?? '')) ?? [];

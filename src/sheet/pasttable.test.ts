@@ -8,13 +8,14 @@ import { signedMirrorDemo, withColumns } from '../demo';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
 import { describe as wordsOf, findingLines, lineText, standardProblems } from './describe';
-import { evaluateLines } from './eval';
+import { evaluateSheet } from './eval';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { wholeFile } from './library.fixtures';
 import type { Item } from './states';
 import { cutTable } from './stretches.fixtures';
+import { columnOf } from '../read';
 import type { SheetResult } from './types';
 
 const table = ekvTable();
@@ -27,7 +28,7 @@ const run = (
   n: DeviceTable = table,
   p: DeviceTable = signedMirrorDemo(n),
 ): SheetResult =>
-  evaluateLines(
+  evaluateSheet(
     sheet,
     n,
     Object.assign((name: string) => ({ n, p })[name], {
@@ -135,7 +136,7 @@ describe('a V_GS below the table during a search', () => {
 
   it('proves nothing within twice the last current, or where a leakage current can be in it', () => {
     expect(run(followers(LOW, 1.5 * least)).verdict?.verdict).toBe('undetermined');
-    const id = table.grid.quantities.get('id')!;
+    const id = columnOf(table.grid, 'id')!;
     const leak = (3 * least * (table.meta.W as number)) / W;
     expect(run(followers(LOW, 20 * least)).verdict?.verdict).toBe('infeasible');
     const leaking = withColumns(table, { id: id.map((i) => (i ? i + leak : 0)) });

@@ -81,14 +81,6 @@ export interface Settings {
    * data whatever its size; this decides only which ones are raised.
    */
   readonly kclTolRel: number;
-  /**
-   * How far apart two statements of one voltage may be before they disagree [V]: 10 mV, absolute
-   * and in the voltage domain. It is the resolution bias plans are written to, and an order of
-   * magnitude below the disagreements a wiring check exists to catch — two gates sized hundreds of
-   * millivolts apart on one wire. One tolerance, read by the loop residuals and by the rule that
-   * decides whether several placements share one operating point.
-   */
-  readonly closureTol: number;
   /** A check passing by a smaller relative margin than this reads as a near miss (amber): 5 % of
    *  its bound. */
   readonly nearMiss: number;
@@ -102,7 +94,6 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   solveEvaluations: 10000,
   inwardSteps: 50,
   kclTolRel: 1e-3,
-  closureTol: 0.01,
   nearMiss: 0.05,
 });
 
@@ -113,7 +104,6 @@ export const SETTING_KEYS: readonly (keyof Settings)[] = Object.freeze([
   'solveEvaluations',
   'inwardSteps',
   'kclTolRel',
-  'closureTol',
   'nearMiss',
 ]);
 
@@ -131,7 +121,6 @@ export const SETTINGS_LIMITS: Readonly<
   solveEvaluations: { min: 100, max: 1_000_000, integer: true },
   inwardSteps: { min: 0, max: 100, integer: true },
   kclTolRel: { min: 0, max: 1, integer: false },
-  closureTol: { min: 0, max: 1, integer: false },
   nearMiss: { min: 0, max: 1, integer: false },
 });
 

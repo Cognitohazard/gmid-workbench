@@ -11,12 +11,11 @@ import { loadLibrary, table } from './library.fixtures';
 import { structureGates } from './gate';
 import type { FileParam, FileSheet } from './file';
 import { amplifier, linesOfFile, oneTransistor, sought } from './file/file.fixtures';
-import { wholeOlder } from './file/older.fixtures';
 import type { LinedSheet } from './lines';
-import { analyzeStructure, treeOf } from './structure';
-import { heldDocument, heldShape, olderForm } from './lines.fixtures';
+import { treeOf } from './structure';
 import type { Item } from './states';
-import type { SheetDoc, SheetResult } from './types';
+import type { SheetResult } from './types';
+import { columnOf } from '../read';
 
 const item = (res: SheetResult, name: string): Item | undefined =>
   res.items?.find((i) => i.name === name && !i.path.length);
@@ -55,10 +54,6 @@ const unknown: FileSheet = {
   required: { V: 'nope' },
   equations: [{ name: 'vv', expr: 'V*2' }],
 };
-
-/** The older form of `algebra`. */
-const olderAlgebra = (equations: SheetDoc['equations'], params: SheetDoc['params']): SheetDoc =>
-  olderForm({ title: 'algebra', polarity: 'n', params, equations, checks: [] });
 
 describe('the structure gate', () => {
   it('withholds an equation that reads a name nothing defines, and what reads it, and evaluates the rest', () => {
@@ -111,7 +106,7 @@ describe('the structure gate', () => {
   });
 
   it('reads a pass-through column as a quantity of the device, where the table carries it', () => {
-    const id = table.grid.quantities.get('id') as Float64Array;
+    const id = columnOf(table.grid, 'id')!;
     const carrying: DeviceTable = {
       ...table,
       grid: {
@@ -142,7 +137,7 @@ describe('the structure gate', () => {
   it('reads a column with the name of a constant or of a param as a quantity of the transistor', () => {
     const { grid } = table;
     const filled = (value: number): Float64Array =>
-      new Float64Array(grid.quantities.get('id')!.length).fill(value);
+      new Float64Array(columnOf(grid, 'id')!.length).fill(value);
     const carrying: DeviceTable = {
       ...table,
       grid: {
@@ -315,171 +310,6 @@ describe('the structure gate', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
-  it('keeps its finding on the equations it is about beside a failure of something else', () => {
-    // The sheet's own item fails for a half-written constraint on Z; the loop p, q is still the
-    // loop's, and fixing Z would not fix it.
-    const res = evaluateSheet(
-      olderAlgebra(
-        [
-          { name: 'p', expr: 'q + 1' },
-          { name: 'q', expr: 'p*2' },
-        ],
-        [
-          { name: 'a', value: 1 },
-          { name: 'Z', value: 0, min: 0, max: 1, designConstraint: { lhs: 'Z' } as never },
-        ],
-      ),
-    );
-    expect(sheetItem(res)?.status).toBe('failed');
-    for (const n of ['p', 'q'])
-      expect(item(res, n)).toMatchObject({
-        status: 'failed',
-        cause: { kind: 'not-determined', data: { why: 'cycle' } },
-      });
-  });
-
-  it('withholds a solved param whose relation does not move with it, before any search', () => {
-    // With gm/ID fixed, the gate-source voltage does not depend on the current: the relation of I
-    // reads the device, which validation's whole-device reading takes to read I, but no quantity
-    // it reads moves with I. Nothing determines I.
-    const doc = olderForm({
-      title: 'current',
-      polarity: 'n',
-      formatVersion: 2,
-      nodes: 'none',
-      params: [
-        {
-          name: 'I',
-          value: 1e-5,
-          min: 1e-6,
-          max: 1e-4,
-          designConstraint: { lhs: 'vgs', rhs: '0.5' },
-        },
-      ],
-      givens: { L: '1e-6', gm_id: '12', id: 'I', vds: '0.9' },
-      equations: [],
-      checks: [],
-    } as SheetDoc);
-    const res = runSheet(doc, table);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    // The finding is on the item of I, and no search of I ran.
-    expect(item(res, 'I')).toMatchObject({
-      kind: 'search',
-      status: 'failed',
-      cause: {
-        kind: 'not-determined',
-        data: {
-          why: 'under',
-          structure: [
-            {
-              why: 'under',
-              names: ['I'],
-              relations: ['I'],
-              fix: 'Give I a relation that moves with it, or type its value.',
-            },
-          ],
-        },
-      },
-    });
-    expect(sheetItem(res)?.status).toBe('ok');
-    expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
-      'Nothing determines I, since no relation moves with it. Give I a relation that moves with ' +
-        'it, or type its value.',
-    ]);
-  });
-
-  it('leaves to validation a relation that does not read its param, and reports it once', () => {
-    const doc = olderAlgebra(
-      [],
-      [
-        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
-        { name: 'q', value: 1 },
-      ],
-    );
-    const res = runSheet(doc);
-    expect(res.structure).toBeUndefined();
-    // Every error is about x, and there is exactly one: validation's refusal, which the solve
-    // repeats word for word and the result keeps once.
-    const errors = res.warnings.filter((w) => w.severity === 'error');
-    expect(errors.map((w) => w.message)).toEqual([
-      'Nothing determines x, since no relation moves with it. Give x a relation that moves with ' +
-        'it, or type its value.',
-    ]);
-    // x was not searched: no search reads the same value everywhere and reports that.
-    expect(
-      res.items?.some(
-        (i) =>
-          i.status === 'failed' &&
-          ['no-solution', 'no-crossing', 'none-in-range'].includes(i.cause.kind),
-      ),
-    ).toBe(false);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    // One failed item, x's own, in the verdict too.
-    expect(res.verdict?.failed.map((f) => [f.kind, f.name, f.cause.kind])).toEqual([
-      ['search', 'x', 'not-determined'],
-    ]);
-    // The engine refuses it in the same words, on the same item, when evaluated without validation.
-    const bare = evaluateSheet(doc);
-    expect(bare.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual(
-      errors.map((w) => w.message),
-    );
-    expect(bare.items?.map((i) => [i.kind, i.name, i.status])).toEqual(
-      res.items?.map((i) => [i.kind, i.name, i.status]),
-    );
-    // Two such params: each refused once, on its own item.
-    const two: SheetDoc = {
-      ...doc,
-      params: [
-        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
-        { name: 'y', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '3' } },
-        { name: 'q', value: 1 },
-      ],
-    };
-    for (const r of [runSheet(two), evaluateSheet(two)]) {
-      expect(
-        r.warnings.filter((w) => w.severity === 'error').map((w) => w.message.slice(0, 20)),
-      ).toEqual(['Nothing determines x', 'Nothing determines y']);
-      expect(r.verdict?.failed.map((f) => [f.kind, f.name])).toEqual([
-        ['search', 'x'],
-        ['search', 'y'],
-      ]);
-    }
-  });
-
-  it('leaves such a param out of the simplified circuit, whose outcome stands without it', () => {
-    // The telescopic OTA solved on its simplified circuit, with and without a solved param whose
-    // relation reads only VDD. The simplified circuit neither searches it nor reports it, so the
-    // full circuit keeps its starting values, and the param is refused once, by the full circuit.
-    const ota = wholeOlder('otas/telescopic-cascode-ota');
-    const simplified = { ...ota, simplifications: ['no-channel-length-modulation'] } as SheetDoc;
-    const withZz: SheetDoc = olderForm({
-      ...simplified,
-      params: [
-        ...simplified.params,
-        { name: 'zz', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'VDD', rhs: '2' } },
-      ],
-    });
-    const base = runSheet(simplified, table);
-    const res = runSheet(withZz, table);
-    expect(base.simplified?.outcome).toBe('found');
-    expect(res.simplified?.outcome).toBe('found');
-    expect(res.simplified?.values).toEqual(base.simplified?.values);
-    expect(res.simplified?.items.some((i) => i.name === 'zz')).toBe(false);
-    expect(res.simplified?.order).toEqual(base.simplified?.order);
-    // zz is refused once, on its own item, by the full circuit; the verdict is the base sheet's.
-    expect(
-      res.items
-        ?.filter((i) => i.name === 'zz')
-        .map((i) => [i.kind, i.status, i.status === 'failed' && i.cause.kind]),
-    ).toEqual([['search', 'failed', 'not-determined']]);
-    expect(res.verdict?.verdict).toBe(base.verdict?.verdict);
-    expect(
-      res.warnings.filter(
-        (w) => w.severity === 'error' && w.message.startsWith('Nothing determines zz'),
-      ),
-    ).toHaveLength(1);
-  });
-
   it('takes an imposed param as a value: what reads it is evaluated', () => {
     const doc = (equations: Equations): LinedSheet =>
       linesOfFile({ ...unknown, required: { V: 0.5 }, equations });
@@ -500,46 +330,6 @@ describe('the structure gate', () => {
     );
     expect(through.values.y).toBe(8);
     expect(through.withheld).toBeUndefined();
-  });
-
-  it('finds at a range end a problem only the sized design has', () => {
-    // gm/ID is solved against the gate-source voltage. At the design point the voltage reads the
-    // gm/ID the device is placed by; held, the device keeps its width and current, its voltage no
-    // longer reads gm/ID, and nothing determines G there. Validation reads the sheet as written,
-    // where G is determined, so the gate reports it at the end.
-    const doc = olderForm({
-      title: 'held only',
-      polarity: 'n',
-      formatVersion: 2,
-      nodes: 'none',
-      params: [
-        { name: 'b', value: 0.9, min: 0.8, max: 1, class: 'independent' },
-        { name: 'G', value: 12, min: 5, max: 20, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
-      ],
-      givens: { L: '1e-6', gm_id: 'G', id: '1e-6', vds: 'b' },
-      equations: [{ name: 'gg', expr: 'G*2' }],
-      checks: [],
-      operatingRange: [{ name: 'hi', set: { b: '1' } }],
-    } as unknown as SheetDoc);
-    const res = runSheet(doc, table);
-    expect(res.designPoint?.verdict).toBe('compliant');
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.structure).toBeUndefined();
-    const [end] = res.rangeEnds ?? [];
-    expect(end.verdict?.verdict).toBe('undetermined');
-    expect(end.items?.find((i) => i.kind === 'search' && i.name === 'G')).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'under', structure: [{ names: ['G'] }] } },
-    });
-    expect(end.items?.find((i) => i.name === 'gg')?.status).toBe('withheld');
-    // The shape that validation reads before a run has the same problem as the held design.
-    const held = analyzeStructure(heldDocument(doc, res).doc);
-    const shape = analyzeStructure(heldShape(doc));
-    expect({ over: held.over, under: held.under }).toEqual({
-      over: shape.over,
-      under: shape.under,
-    });
-    expect(held.under).toEqual(['p:G']);
   });
 
   it('withholds what reads an unknown that something outside the graph leaves without a value', () => {

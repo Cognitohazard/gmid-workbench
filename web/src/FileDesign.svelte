@@ -28,6 +28,7 @@
     MARKS,
     markOf,
     nodeName,
+    passedHtml,
     setByOptions,
     type BlockRow,
     type FieldOffer,
@@ -111,6 +112,11 @@
   type Path = sheetFile.EntryPath;
   type ErrorMarkOf = ComponentProps<typeof ErrorMark>['mark'];
 
+  /** The number of characters in the longest name of a transistor. */
+  const longestName = $derived(
+    Math.max(0, ...rows.groups.flatMap((g) => g.rows.map(({ name }) => name.length))),
+  );
+
   /** Whether a field shows the unit of its value. A gm/ID reads as a plain number. */
   const hasUnit = ({ unit }: FieldView): boolean => unit !== '1/V' && unit !== 'S/A';
 
@@ -121,7 +127,7 @@
   /** The id on the page of the message at a field. */
   const messageIdOf = (field: string): string => `${uid}-${field}`;
 
-  const { file, pair } = $derived(host.counted!);
+  const { file, pair } = $derived(host.counted);
   const nodes = $derived(
     [...sheetFile.nodesOf(file)]
       .map(nodeName)
@@ -742,6 +748,7 @@
   class="design"
   class:wide={isInVoltages}
   class:waiting={isWaiting}
+  style:--longest-name={longestName}
   data-file-design
   bind:this={design}
 >
@@ -800,7 +807,7 @@
     {#if after}<div class="after">{@render after()}</div>{/if}
     <div class="simplified">
       <SimplifiedCircuit
-        counted={host.counted!}
+        counted={host.counted}
         rows={rows.simplified}
         {values}
         {...simplified}
@@ -837,7 +844,7 @@
           bind:show={host.canvas.show}
           openRow={host.canvas.row}
           drawings={host.canvas.drawings}
-          counted={host.counted!}
+          counted={host.counted}
           {rows}
           {values}
           onOpen={openRow}
@@ -847,7 +854,7 @@
     {#if isInVoltages}
       <section aria-label="Voltages" data-voltages>
         <Voltages
-          counted={host.counted!}
+          counted={host.counted}
           {rows}
           {values}
           drawings={host.canvas.drawings}
@@ -1052,7 +1059,7 @@
             <span class="params">
               {#each row.fields as view (view.id)}
                 <span class="param"
-                  >{@html qLabel(String(view.path[3]))}
+                  >{@html passedHtml(String(view.path[3]))}
                   {@render field(view, { hasUnit: hasUnit(view) })}</span
                 >
                 {@render under(view)}
@@ -1291,7 +1298,9 @@
     font: var(--t-note);
   }
   .trow {
-    grid-template-columns: 4.25rem 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
+    /* As wide as the longest name and the button beside it, so that a name stays on one line. */
+    --name-width: clamp(4.25rem, var(--longest-name) * 1ch + 2rem, 6.5rem);
+    grid-template-columns: var(--name-width) 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
   }
   .orow {
     --field-width: 3.75rem;
@@ -1347,6 +1356,7 @@
   }
   /* A wrap never parts a name from its field. */
   .param {
+    margin-right: var(--s-3);
     white-space: nowrap;
   }
   .param .note {
@@ -1386,6 +1396,10 @@
     display: inline-flex;
     align-items: center;
     gap: var(--s-1);
+  }
+  /* A line can break after a slash, as in nV/√Hz. */
+  .unit {
+    white-space: nowrap;
   }
   .by {
     gap: var(--s-2);
@@ -1432,7 +1446,7 @@
     }
     .trow {
       --field-width: 4.25rem;
-      grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 1.4fr);
+      grid-template-columns: var(--name-width) minmax(0, 1fr) minmax(0, 1.4fr);
     }
     .trow .underfield {
       grid-column: 2 / -1;

@@ -6,7 +6,6 @@
   import {
     addressOf,
     MARGIN_PCT_CAP,
-    cloneDoc,
     aggregateConditionRuns,
     sameCondition,
     conditionKeyId,
@@ -15,32 +14,25 @@
     CONDITION_SEP,
     conditionTextIn,
     sweepable as isSweepable,
-    torn,
-    constrained as isConstrained,
     engineSolved,
     hasDesign,
     choiceKnobs,
     limitName,
     limitPlace,
     type Limit,
-    findableLengths,
     finds,
     lengthText,
     claimLines,
     hintLine,
     noLengthClause,
+    openLength,
     nodeVoltageName,
-    ordinal,
     setByText,
     simulateClause,
     simulateHint,
     sourceOfMiss,
     stopOf,
-    withFindPlace,
-    withFindResult,
     withFound,
-    withParams,
-    withPreferred,
     PREFERRED,
     type FindWords,
     gateArea,
@@ -48,8 +40,6 @@
     treeCheckResults,
     rangeEndNames,
     rangePoints,
-    axisOrder,
-    axisEligible,
     selectionRun,
     selectedRange,
     namingRangeEnds,
@@ -57,24 +47,18 @@
     pointReason,
     conditionVerdict,
     withTableErrors,
-    blockOver,
-    worstPointByCheck,
     headroomOfRuns,
     missedChecks,
     namedResults,
     namesOnTable,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
-    resolveSheetRefs,
     formatEng,
     formatSI,
     isPureNumberUnit,
-    plainNumber,
     formatQuantity,
-    inputVoltage,
     UNIT_SPACE,
     displayConversion,
-    operatingPointOf,
     BASE_QUANTITIES,
     DERIVED_QUANTITIES,
     fallbackSentences,
@@ -82,30 +66,21 @@
     runCaveats,
     devicesIn,
     deviceName,
-    joinProvide,
-    BIAS_AXES,
     SWEEP_POINTS,
     type LinedSheet,
-    type SheetDoc,
-    type SheetRefIndex,
-    type SheetGivens,
     type SheetVar,
-    type SelectorSource,
-    selectorText,
+    type SweepEnds,
     type SheetCheck,
     type SweepWindow,
-    type BlockOver,
     type SheetBlockReport,
     type SolveRange,
     type RangeEndReport,
     type QAWarning,
-    type SizingReport,
-    type CheckMargin,
     type CheckResult,
     type SheetResult,
     type ConditionKey,
     type CornerSelection,
-    type SheetAxis,
+    type ConditionIssue,
     type ConditionRun,
     type ConditionSweep,
     type MissedCheck,
@@ -142,7 +117,6 @@
     widthsNotCheckedText,
     widthsOf,
     DEVICE_NAMES,
-    holdWaitsOn,
     simplifiedHint,
     parentSaysWhy,
     checkLabelOf,
@@ -153,7 +127,6 @@
     checkSideText,
     formatDisplay,
     paramLabel,
-    shownUnit,
     spellUnit,
     hasNumber,
     lineText,
@@ -163,10 +136,6 @@
     type NetlistDevice,
     type SizedNetlist,
     incompleteText,
-    SIMPLIFICATION_NAMES,
-    firstSimplification,
-    type SimplificationName,
-    type SheetSimplification,
     lengthsBetween,
     typedOutside,
     sheetFile,
@@ -178,9 +147,7 @@
   import {
     bindingModelName,
     describeBinding,
-    bindingWords,
     deviceOfModel,
-    listedBinding,
     devicePdk,
     modelFactsOf,
     shownAt,
@@ -199,23 +166,16 @@
   } from './chart';
   import { chartHost } from './chartHost.svelte';
   import {
-    axisUnit,
     escapeHtml,
-    declaredWords,
     markNames,
     qLabel,
     mathText,
-    mathPlain,
-    simplificationLabel,
-    simplificationPhrase,
     valueWithUnit,
     resultText,
     takesNoPrefix,
   } from './labels';
-  import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import {
-    checkMark,
     lookOf,
     NEAR_MISS,
     shownAs,
@@ -233,7 +193,6 @@
   import { mapHost } from './mapHost.svelte';
   import { comparedText } from './mapwords';
   import LimitName, { type LimitWords } from './LimitName.svelte';
-  import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import { exportTable, type ExportTable } from './netlistrows';
   import NetlistDialog from './NetlistDialog.svelte';
@@ -249,7 +208,7 @@
     type KeptLength,
     type Sentence,
   } from './sweepwords';
-  import { commitEng, fieldMark, fieldText, valueText } from './eng';
+  import { valueText } from './eng';
   import ConversionNote from './ConversionNote.svelte';
   import { conversionLine } from './conversion';
   import type { LoadedSheet, SheetReport } from './opensheet';
@@ -278,17 +237,12 @@
   import ErrorReason from './ErrorReason.svelte';
   import Why from './Why.svelte';
   import { disabledWhy } from './disabled';
-  import InputRangeBar from './InputRangeBar.svelte';
-  import { inputRangeHost } from './inputRangeHost.svelte';
   import InViewer from './InViewer.svelte';
   import type { SheetViewer } from './sheetviewer.svelte';
   import { ignoredIn, placesToCover } from './simplifications';
   import type { OpenSheet } from './Compare.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
-  import LengthBar from './LengthBar.svelte';
-  import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
-  import { partAt, partsIn, reportAt, withDevice, withPart, type PartPath } from './parts';
   import { outsideText } from './correct';
 
   let {
@@ -356,9 +310,6 @@
     viewer?: SheetViewer;
   } = $props();
 
-  // The panel holds a sheet file. What it did for a sheet in the earlier format is not reached any more.
-  const REFUSED: SheetDoc = { title: '', polarity: 'n', params: [], equations: [], checks: [] };
-  const onChange = (_: SheetDoc): void => {};
   const host = fileHost({
     pair: () => pair,
     store: (changed) => onPair(changed),
@@ -367,13 +318,11 @@
   });
   const rows = $derived(host.rows);
   /** The sheet with each number of the design in its field. */
-  const file = $derived(host.counted?.file ?? pair.sheet);
-  const storedDoc = $derived<SheetDoc>({ ...REFUSED, title: file.title });
-  /** The sheet as it is written: a stored sheet, or the lines of a sheet file. */
-  const cfg = $derived<SheetDoc | LinedSheet>(host.counted?.lines ?? storedDoc);
+  const file = $derived(host.counted.file);
+  /** The lines of the sheet, as it is written. */
+  const cfg = $derived(host.counted.lines);
 
   const menu = $derived(sheetMenu());
-  const refs: SheetRefIndex = new Map();
 
   // Every evaluation — the verdict, the sweeps, the sensitivities — runs in this panel's
   // evaluation worker, never on the page's thread: a large sheet takes seconds per run. Each
@@ -397,8 +346,8 @@
     ].join('\n'),
   );
   /** The jobs that this panel asks for itself. The other jobs are asked for, and their failures said,
-   *  by the table errors (errorHost) and by the input range (inputRangeHost). */
-  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice' | 'inputrange'>;
+   *  by the table errors (errorHost). */
+  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
   /** What each kind of job gives, as the subject of a sentence. */
   const JOB_WORDS: Record<PanelJob, string> = {
     run: 'The evaluation of this sheet',
@@ -411,7 +360,6 @@
     worksover: 'The search for how far a value from outside the circuit can go',
     props: 'The readout of the device properties',
     find: 'The search for a length',
-    findwhy: 'The calculation of the reasons for a length',
   };
   /** The jobs that stopped before they gave an answer, each as the sentences of its line in the
    *  error banner. An entry stays until a job of its kind answers, or is no longer asked for. */
@@ -434,38 +382,32 @@
    *  is back at its first value gives no change event. */
   let dragging = $state(false);
 
-  // ── The lengths the sheet gives to the search. A search reads the sheet as it is written, and every
-  // other evaluation on this panel reads it with the lengths that belong to it now (lengths.doc).
+  // ── The length that the sheet leaves open to the search. A search reads the sheet as it is written, and
+  // every other evaluation on this panel reads it with the length that belongs to it now (search.doc).
   /** The sheet as the search reads it. A length that the designer has just left to the tool has no number
    *  in a sheet file, so it keeps the one from before that change until the search has ended. */
-  const askedSheet = $derived.by((): SheetDoc | LinedSheet => {
+  const askedSheet = $derived.by((): LinedSheet => {
     const before = host.before?.design;
-    if (!host.counted || !before || !cfg.params.some((p) => finds(p) && !p.found)) return cfg;
-    const params = cfg.params.map((p) => {
-      const was = sheetFile.heldAt(before, addressOf(p.name)).value;
-      return finds(p) && typeof was === 'number' ? { ...p, value: was } : p;
-    });
-    return { ...cfg, params } as typeof cfg;
+    const open = openLength(cfg);
+    if (!before || !open || open.found) return cfg;
+    const was = sheetFile.heldAt(before, addressOf(open.name)).value;
+    if (typeof was !== 'number') return cfg;
+    return { ...cfg, params: cfg.params.map((p) => (p === open ? { ...p, value: was } : p)) };
   });
-  const lengths = lengthSearch({
+  const search = lengthSearch({
     evaluator,
     sheet: () => askedSheet,
     question: () => {
-      if (!primary || !host.counted) return undefined;
-      const run = selectionRun<SheetDoc | LinedSheet>(primary, askedSheet, selection);
+      if (!primary) return undefined;
+      const run = selectionRun(primary, askedSheet, selection);
       return run.keys.length
-        ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary, refs }
+        ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary }
         : undefined;
     },
     paused: () => dragging,
-    explains: () => !file,
-    store: (result) => {
-      if (file) {
-        const values = result.lengths.flatMap((l) =>
-          l.value === undefined ? [] : [[l.name, l.value]],
-        );
-        host.keepFound({ for: result.for, values: Object.fromEntries(values) });
-      } else onChange(withFindResult(storedDoc, result));
+    store: ({ length, for: inputs }) => {
+      const values = length?.value === undefined ? {} : { [length.name]: length.value };
+      host.keepFound({ for: inputs, values });
     },
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
@@ -473,7 +415,7 @@
   /** The numbers on screen are not the design's: a length is being found, or the design at the length
    *  just found is being calculated. They are then grey, with no mark of pass or fail and no verdict. */
   const waiting = $derived(
-    lengths.state === 'finding' || (lengths.state === 'found' && evaluator.busy('run')),
+    search.state === 'finding' || (search.state === 'found' && evaluator.busy('run')),
   );
 
   /** Used by every evaluation below: request `job` and pass its answer to `answer`, with the
@@ -486,7 +428,7 @@
     answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
     about?: A,
   ): void {
-    if (!job || !primary || !host.counted) {
+    if (!job || !primary) {
       evaluator.cancel(kind);
       answered(kind);
       answer(null);
@@ -494,7 +436,7 @@
     }
     evaluator.request(
       job,
-      { bench, primary, refs, about },
+      { bench, primary, about },
       (result, from) => {
         answered(kind);
         answer({ result, answered: from });
@@ -511,7 +453,7 @@
 
   /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
    *  informational range-end notes), so the concatenation is built once. */
-  const allWarn = $derived.by(() => [...rr.warnings, ...(result?.warnings ?? [])]);
+  const allWarn = $derived.by(() => result?.warnings ?? []);
   /** The findings that the verdict and its "why" tell in full (toldInFull, tellsFinding), which are
    *  those of the run where the design is sized. */
   const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
@@ -551,7 +493,7 @@
     (w.rule === 'sheet-solve' && provedByKnown) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
-    (!!file && w.about?.kind === 'entry' && w.about.field === 'vds') ||
+    (w.about?.kind === 'entry' && w.about.field === 'vds') ||
     (w.rule === 'sheet-param' && toCorrect.some((o) => !o.path.length && o.param === w.location)) ||
     toldFindings.has(w) ||
     isPrompted(w);
@@ -623,30 +565,24 @@
   const noteText = (w: QAWarning): string => namingRangeEnds(w.message, endNames);
   const isInRow = (w: QAWarning): boolean =>
     w.rule === OTHER_VALUE &&
-    !!host.counted &&
     (cfg.params.some((p) => p.name === w.location) ||
-      !!rows?.nodes.some((n) => nodeVoltageName(n.name) === w.location));
+      rows.nodes.some((n) => nodeVoltageName(n.name) === w.location));
   const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
 
-  // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
-  // the diagnostics below them, and they already name the remedy.
-  const warnLines = $derived.by((): string[] => [...signHints, ...shownWarnings]);
   // Units that do not agree, in the same list, and one note for what could not be checked. Each
   // name in them is typeset as its own row is.
   const unitWarnings = $derived(allWarn.filter((w) => w.rule === 'sheet-units'));
   const unitLines = $derived(unitWarnings.map((w) => w.message));
   // A line or a field of a sheet file shows its own, so the list has those of its blocks.
   const listedUnitLines = $derived(
-    rows
-      ? unitWarnings.filter((w) => w.location?.includes(PATH_SEP)).map((w) => w.message)
-      : unitLines,
+    unitWarnings.filter((w) => w.location?.includes(PATH_SEP)).map((w) => w.message),
   );
   const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
   // The tables that give no smallest width, so the widths on them are not checked.
   const widthsNote = $derived.by(() =>
     result?.widthsNotChecked ? widthsNotCheckedText(result.widthsNotChecked) : undefined,
   );
-  const namesIn = (d: SheetDoc | LinedSheet): string[] => [
+  const namesIn = (d: LinedSheet): string[] => [
     ...[...d.params, ...d.equations].map((x) => x.name),
     ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
   ];
@@ -654,61 +590,25 @@
     unitLines.length || unitsNote
       ? [
           ...DEVICE_NAMES,
-          ...namesIn(rr.doc),
+          ...namesIn(shownSheet),
           ...(result?.unitsNotChecked ?? []).flatMap((u) => u.without),
         ]
       : [],
   );
 
-  // Onboarding guard: a child bound to a signed-PMOS table while its companion
-  // `<child>_sign` param still reads +1 is the most common dead-on-arrival state for
-  // the mirror-load sheets — every dependent equation goes n/a at once. Name the root
-  // cause as a hint; never auto-flip (sign params are author math, not app state).
-  const signHints = $derived.by(() => {
-    const out: string[] = [];
-    for (const u of rr.doc.blocks ?? []) {
-      const d = u.device && bench.deviceOf(u.device);
-      const t = d && shownAt(d, refKey, undefined);
-      if (!t) continue;
-      // The parser's RECORDED polarity is authoritative and never overridden; the
-      // axis shape is only a fallback for tables that declared none — and then only
-      // when the WHOLE sweep is non-positive, since a valid NMOS may legitimately
-      // sweep from a negative subthreshold vgs up through positive values.
-      const vgs = t.grid.axes.find((a) => a.name === 'vgs');
-      const signedAxis = !!vgs && vgs.values[vgs.values.length - 1] <= 0;
-      if (!signedAxis || t.meta.polarity?.device === 'n') continue;
-      const sp = rr.doc.params.find((p) => p.name === `${u.name}_sign`);
-      // A declared axis-sign selector is set from its table by the engine (result.selectors): only
-      // an undeclared sign param is still the author's to flip.
-      if (sp && sp.value === 1 && !selectorOf(sp.name))
-        out.push(
-          `"${u.name}" is bound to a signed-PMOS table but ${sp.name} = 1 — set ${sp.name} = -1`,
-        );
-    }
-    return out;
-  });
-
-  // Materialize by-reference children ONCE per edit: eval, both sweeps, and the child
-  // cards all read the resolved tree, while every edit keeps targeting the raw cfg (so
-  // a ref stays a ref in the persisted doc — that is what makes it live). Each length given to the
-  // search is at the value the panel shows for it.
-  const resolved = $derived(
-    resolveSheetRefs(withFound('transistors' in lengths.doc ? storedDoc : lengths.doc), refs),
-  );
-  /** The sheet as every text on the panel reads it. A sheet file has no reference to resolve here. */
-  const rr = $derived<{ doc: SheetDoc | LinedSheet; warnings: QAWarning[] }>(
-    'transistors' in lengths.doc ? { doc: withFound(lengths.doc), warnings: [] } : resolved,
-  );
+  /** The sheet as every text on the panel reads it. Each length that is left to the tool is at the value
+   *  that the panel shows for it. */
+  const shownSheet = $derived(withFound(search.doc));
   /** The sheet that every question is asked of: with the lengths that belong to it now, and with its
    *  whole operating range. */
-  const sheet = $derived(lengths.doc);
+  const sheet = $derived(search.doc);
   /** A param as every evaluation reads it: a length given to the search is at the value the panel
    *  shows for it, and at no number where none was found. */
   const shownParam = (name: string): SheetVar | undefined =>
-    rr.doc.params.find((p) => p.name === name);
+    shownSheet.params.find((p) => p.name === name);
   /** The resolved tree with its operating range cut to the bench's corner selection, the sheet
    *  the sweep and the map read. */
-  const rrCut = $derived(selectedRange(rr.doc, bench.corners));
+  const rrCut = $derived(selectedRange(shownSheet, bench.corners));
 
   // ── Conditions. Corners do not add a third question to this panel: it still answers whether
   // the design is FEASIBLE where it is sized and whether that one design COMPLIES everywhere it
@@ -741,9 +641,7 @@
    *  the selection, the conditions named, and the base the design is sized at. A named condition
    *  that is no longer loaded stays in the list: it is answered as its own not-evaluated row,
    *  where pruning it would silently narrow the question. */
-  const asked = $derived(
-    primary ? selectionRun<SheetDoc | LinedSheet>(primary, sheet, selection) : undefined,
-  );
+  const asked = $derived(primary ? selectionRun<LinedSheet>(primary, sheet, selection) : undefined);
   const keys = $derived<readonly ConditionKey[]>(asked?.keys ?? []);
   /** Where the design is sized. */
   const baseKey = $derived(asked?.base);
@@ -847,7 +745,6 @@
     base: baseKey,
     settings: solver,
     primary,
-    refs,
     tables: bench.revision,
   });
   let runsAnswer = $state.raw<{
@@ -883,7 +780,7 @@
       calculatedRuns,
       ({ key }) =>
         (_, end) =>
-          errors.forVerdict({ key, ...(end ? { rangeEnd: end } : {}) }),
+          errors.forVerdict(calculatedRuns, { key, ...(end ? { rangeEnd: end } : {}) }),
     ),
   );
   /** Whether the last answer is of the sheet when values were left to set, and all of them are set now. */
@@ -896,11 +793,10 @@
   );
   /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
   const firstRun = $derived((runs.length === 0 || wasOpen) && evaluator.busy('run'));
-  /** What the worker is doing while the page shows its last answer. The first verdict needs no
-   *  line of its own: the badge says it is being evaluated. */
+  /** What the worker is doing beside the verdict. A new verdict needs no line of its own, because the
+   *  badge says that it is being calculated. */
   const busyText = $derived.by(() => {
-    if (waiting) return '';
-    if (evaluator.busy('run')) return runs.length ? 'updating…' : '';
+    if (waiting || evaluator.busy('run')) return '';
     if (evaluator.busy('sweep')) return 'sweeping…';
     if (evaluator.busy('props')) return 'reading device properties…';
     return evaluator.busy('sens') ? 'computing sensitivities…' : '';
@@ -934,7 +830,7 @@
   $effect(() => () => background.dispose());
   const answeredRun = $derived(
     primary && calculatedRuns.length && runsAnswer?.answered.about === asking
-      ? { bench, primary, refs, job: runsAnswer.answered.job, runs: calculatedRuns }
+      ? { bench, primary, job: runsAnswer.answered.job, runs: calculatedRuns }
       : undefined,
   );
   // The values that a conversion moved are known once the converted sheet has a design.
@@ -950,26 +846,6 @@
     paused: () => dragging || waiting,
   };
 
-  // The input range: the input voltages at which every transistor stays in saturation.
-  const inputV = $derived(inputVoltage(cfg, refs));
-  const inputRange = inputRangeHost({
-    ...after,
-    // A verdict that waits for its table errors comes first.
-    paused: () =>
-      after.paused() || runs.some((r) => r.points.some((p) => p.verdict?.notCompared === true)),
-    has: () => inputV !== undefined,
-    sheet: () => sheetSlot,
-    keys: () => runs.filter((r) => r.result).map((r) => r.key),
-    where: (key, set) =>
-      [condText(key), ...Object.entries(set).map(([name, v]) => paramAt(name, v))].join(', '),
-  });
-  /** A check that compares the input voltage with an end of its asked range takes no row while it
-   *  holds, because the bar of the input range shows the same. */
-  const shownByInputRange = (r: CheckResult): boolean =>
-    inputV?.checks.includes(r.id) === true &&
-    r.status !== 'fail' &&
-    !((worstByCheck?.get(r.id)?.marginPct ?? 0) < 0);
-
   // The table errors: how far each number can be off because of the spacing of the table points. An old
   // mark never stands beside a new number.
   const errors = errorHost({
@@ -982,9 +858,9 @@
   const checkAs = (id: string): Marked => {
     const c = cfg.checks.find((q) => q.id === id);
     return {
-      what: `the ${escapeHtml(checkLabelOf(rr.doc, id))}`,
-      unit: checkUnitOf(rr.doc, id),
-      display: c && checkDisplayUnit(rr.doc, c),
+      what: `the ${escapeHtml(checkLabelOf(shownSheet, id))}`,
+      unit: checkUnitOf(shownSheet, id),
+      display: c && checkDisplayUnit(shownSheet, c),
     };
   };
   /** A check of this sheet at one point of a run. */
@@ -995,7 +871,7 @@
   const limitedText = (id: string, v: number, at: ErrorPoint): string => {
     const lhs = cfg.checks.find((c) => c.id === id)?.lhs;
     const isLesser = lhs !== undefined && values.isLesser(lhs, at.key);
-    return (isLesser ? APPROX : '') + checkSideText(rr.doc, id, v);
+    return (isLesser ? APPROX : '') + checkSideText(shownSheet, id, v);
   };
   type MarkedLine = readonly (Segment & { readonly mark?: Mark; readonly about?: string })[];
   /** A line that quotes a check of this sheet at a point, with the marks of its value and of its
@@ -1005,11 +881,11 @@
     const check = point && k >= 0 ? checkAt(point, l[k].ref!.name) : undefined;
     if (!check) return l;
     const marks = errors.check(place, point, check, checkAs(check.id));
-    const label = checkLabelOf(rr.doc, check.id);
+    const label = checkLabelOf(shownSheet, check.id);
     const out: (Segment & { mark?: Mark; about?: string })[] = l.slice(0, k + 1);
     let rest = l.slice(k + 1);
     const [value, limit] = [check.lhsValue, check.rhsValue].map((v) =>
-      checkSideText(rr.doc, check.id, v),
+      checkSideText(shownSheet, check.id, v),
     );
     for (const [text, shown, mark, about] of [
       [value, limitedText(check.id, check.lhsValue, point!), marks.lhs, label],
@@ -1067,9 +943,6 @@
       here: errors.has(shownPoint) ? '' : 'calculating',
     } as const;
   });
-  /** The mark of a quantity of the sheet's own device, in the row that says how it is sized. */
-  const ownMark = (k: string, v: number): Mark | undefined =>
-    errors.value(`own:${k}`, shownPoint, k, v, { what: qLabel(k), unit: QUANTITY_UNIT.get(k) });
   const ERROR_UNKNOWN = `table error ${VERDICT_WORDS['not-calculated']}`;
   /** What the errors leave out, each said once. A note that is only about other points than the one
    *  on the screen names them. */
@@ -1086,20 +959,16 @@
     );
   });
   const evaluated = $derived(refRun?.state === 'evaluated');
-  /** Which blocks a missing device sizes, as the load prompt says it. */
-  const blocksWords = (blocks: readonly string[]): string =>
-    `${partWords(blocks)} ${blocks.length === 1 ? 'is' : 'are'} sized on it`;
-  /** The parts that take a table, by name: the transistors of a sheet file, and the blocks of an
-   *  earlier one. */
+  /** The transistors that take a table, by name. */
   const partWords = (names: readonly string[]): string =>
-    `${file ? 'transistor' : 'block'}${names.length === 1 ? '' : 's'} ${andWords(names)}`;
+    `transistor${names.length === 1 ? '' : 's'} ${andWords(names)}`;
   /** Each device a block of the sized design names that has no table where the design is sized,
    *  with the blocks sized on it. The engine sized the design around them, so its verdict is
    *  undetermined for that reason (its own words follow); the panel leads with what to load. */
   /** The blocks the core binds by their declared channel type (bindDeclaredPolarity), and the
    *  ones the loaded devices of the primary's process do not settle: the same call the run makes,
    *  so the panel names exactly the bindings the result was evaluated with. */
-  const boundBy = (doc: SheetDoc | LinedSheet) => {
+  const boundBy = (doc: LinedSheet) => {
     const first = primary?.conditions[0];
     const byType = bench.deviceOf.byPolarity;
     if (!primary || !first || !byType) return { doc, bound: [], open: [] };
@@ -1108,19 +977,16 @@
       f?.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
     return bindDeclaredPolarity(doc, channel(primary), {
       byPolarity: (p) => byType(p, process),
-      polarityOf: (b) => channel(bench.deviceOf(b)),
       nameOf: describeBinding,
     });
   };
-  const polar = $derived(boundBy(rr.doc));
+  const polar = $derived(boundBy(shownSheet));
   /** A block the run on screen bound by its type: named only where that run's result says so. */
   const boundAt = (path: string) =>
     result?.warnings.some((w) => w.rule === 'sheet-polarity-bound' && w.location === path)
       ? polar.bound.find((b) => b.path === path)
       : undefined;
   const openAt = (path: string) => polar.open.find((o) => o.path === path);
-  /** The process the bench looked the channel types up in; '' where the tables declare none. */
-  const channelScope = $derived(primary?.conditions[0] ? pdkOf(primary.conditions[0]) : '');
   /** The blocks the run bound by their type, one entry per device: the note names them together. */
   const boundGroups = $derived.by(() => {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
@@ -1133,16 +999,9 @@
     }
     return [...by.values()];
   });
-  const boundWords = (g: { blocks: readonly string[] }) =>
-    g.blocks.length > 1
-      ? { who: `blocks ${andWords(g.blocks)}`, verb: 'name', decl: 'declare', it: 'they are' }
-      : { who: `block ${g.blocks[0]}`, verb: 'names', decl: 'declares', it: 'it is' };
   /** The bound note as text, for the copied results and the SPICE header. */
   const boundNote = (g: (typeof boundGroups)[number]) => {
-    if (file)
-      return `${partWords(g.blocks)} ${g.blocks.length === 1 ? 'is' : 'are'} sized on ${g.name}, the one ${g.polarity}-channel device loaded`;
-    const w = boundWords(g);
-    return `${w.who} ${w.verb} no device and ${w.decl} polarity ${g.polarity}; ${w.it} sized on ${g.name}, the one ${g.polarity}-channel device loaded`;
+    return `${partWords(g.blocks)} ${g.blocks.length === 1 ? 'is' : 'are'} sized on ${g.name}, the one ${g.polarity}-channel device loaded`;
   };
   /** The types several loaded devices have, with the blocks that declare one and name no device:
    *  the sheet head offers each candidate as one click that binds all of those blocks to it. */
@@ -1158,13 +1017,21 @@
   });
   /** Bind each block at a path (block names joined by PATH_SEP) to one device, in one edit. */
   function bindBlocks(paths: readonly string[], binding: string): void {
-    if (file) return void host.make(sheetFile.setTable(pair, paths, binding));
-    let doc = storedDoc;
-    for (const p of paths) doc = withDevice(doc, p.split(PATH_SEP), binding);
-    onChange(doc);
+    host.make(sheetFile.setTable(pair, paths, binding));
   }
   /** What stands between two parts of the line under the title. */
   const SEP = ' · ';
+  /** The issues of a condition that has no result for want of a table that the bench holds, but whose file is
+   *  not open. */
+  const closedIn = (r: ConditionRun): readonly ConditionIssue[] =>
+    (r.state === 'not-evaluated' ? r.issues : []).filter(
+      (i) =>
+        i.kind === 'absent-condition' &&
+        i.missing === 'condition' &&
+        bench.isClosed(i.device, r.key),
+    );
+  /** Whether the design waits for such a table where it is sized. */
+  const isClosed = $derived(!!homeRun && closedIn(homeRun).length > 0);
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
     const sized = runs.find((r) => r.design === 'sized');
     // Only a run the engine sized around the missing devices: one refused for another reason too
@@ -1173,12 +1040,13 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
     const by = new Map<string, string[]>();
     for (const i of sized.issues) {
-      if (i.kind !== 'absent-condition' || i.block === undefined) continue;
+      if (i.kind !== 'absent-condition' || !i.transistors) continue;
+      if (closedIn(sized).includes(i)) continue;
       const name =
         i.missing === 'device'
           ? describeBinding(i.device)
           : `${i.device} at ${condText(sized.key)}`;
-      by.set(name, [...(by.get(name) ?? []), ...(i.blocks ?? [i.block])]);
+      by.set(name, [...(by.get(name) ?? []), ...i.transistors]);
     }
     return [...by].map(([name, blocks]) => ({ name, blocks }));
   });
@@ -1196,16 +1064,6 @@
       });
     },
   );
-  /** The missing devices in a few words, for the badge and the design point: "load pmos_demo · demo_c". */
-  const loadWords = $derived.by(() => {
-    const names = [...missingDevices, ...missingTypes].map((m) => m.name);
-    return names.length ? `load ${andWords(names)}` : '';
-  });
-  /** What the verdict word carries after it while the design is undetermined for want of a table:
-   *  ": load pmos_demo · demo_c". A decided verdict reads as it always does; the load prompt is
-   *  then the line under it. */
-  const loadContext = (v: string | undefined): string =>
-    !file && loadWords && v === 'undetermined' ? `: ${loadWords}` : '';
   /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
    *  said there once, so their own sentences are not repeated here. */
   const promptedVerdict = <V extends Verdict<AnyVerdict> | undefined>(v: V): V =>
@@ -1271,12 +1129,8 @@
   /** The typed values that the run found outside a table where the design is sized, for the designer
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(
-    (homeRun?.result ? typedOutside(rr.doc, homeRun.result) : []).filter(
-      (o) =>
-        o.path.length ||
-        (file
-          ? isTypedStill(file, o)
-          : cfg.params.some((p) => p.name === o.param && p.value === o.value)),
+    (homeRun?.result ? typedOutside(shownSheet, homeRun.result) : []).filter(
+      (o) => o.path.length || isTypedStill(file, o),
     ),
   );
   /** The table of a transistor of a sheet file at the condition on the screen. One that names no device
@@ -1294,8 +1148,8 @@
   };
   /** The lengths of a sheet file that a table doesn't store at the conditions that are checked. */
   const betweenLengths = $derived(
-    file && primary
-      ? lengthsBetween(rr.doc, primary, keys, bench.deviceOf, { result: homeRun?.result })
+    primary
+      ? lengthsBetween(shownSheet, primary, keys, bench.deviceOf, { result: homeRun?.result })
       : [],
   );
   /** What the tables and the calculation tell of a sheet file. */
@@ -1305,13 +1159,13 @@
         const table = tableOfTransistor(transistor);
         return table && namesOnTable(table);
       },
-      outside: file ? toCorrect : [],
-      lengths: file && primary && { lengths: betweenLengths, keys, conditionName: condText },
+      outside: toCorrect,
+      lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
     };
   });
   /** The numbers of a sheet file at their places in the Design tab. */
   const values = $derived(
-    host.counted && rows && result && refKey
+    result && refKey
       ? fileValues({
           counted: host.counted,
           rows,
@@ -1339,24 +1193,6 @@
   /** A verdict without the failed items whose reason a field gives. */
   const untoldAtField = <V extends AnyVerdict>(v: Verdict<V> | undefined): Verdict<V> | undefined =>
     v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) };
-  /** Whether the fields say all of why a check gives no number: every transistor that it waits on
-   *  reads a value typed there. `id` is the key of the check in the tree, `in.region` for a block. */
-  const checkSaidAtField = (id: string): boolean => {
-    const path = id.split(PATH_SEP);
-    const items = result?.items;
-    const item = itemAt(items, {
-      kind: 'requirement',
-      path: path.slice(0, -1),
-      name: path.at(-1)!,
-    });
-    return (
-      item?.status === 'withheld' &&
-      item.on.every((o) => {
-        const by = o.frame === undefined ? itemAt(items, o) : undefined;
-        return by?.status === 'failed' && saidAtField(by);
-      })
-    );
-  };
 
   // ── The verdict on screen, as the core gives it: one word over every point that is checked
   // (ConditionAggregate.verdict), in the badge, in the line under the title and in what is exported.
@@ -1365,6 +1201,34 @@
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
   const openItems = $derived(rows && openEntries(rows));
+  /** How long the last verdict stays as it is after a change. A result that arrives sooner replaces it
+   *  directly, so the badge doesn't flicker while a number is typed or dragged. */
+  const OLD_VERDICT_MS = 200;
+  /** Whether the verdict comes from the result, and that result is older than the values on the screen. */
+  const isOld = $derived(!firstRun && !waiting && !openItems && runs.length > 0 && !answeredRun);
+  let isLate = $state(false);
+  let badge = $state<HTMLElement>();
+  /** The width of the badge with the last verdict, which it keeps while it says that the next one is
+   *  calculated. */
+  let badgeWidth = $state.raw<number>();
+  $effect(() => {
+    if (!isOld) {
+      isLate = false;
+      badgeWidth = undefined;
+      return;
+    }
+    // Each answer is of newer values than the one before it, so the time starts again.
+    void runsAnswer;
+    const timer = setTimeout(() => {
+      badgeWidth ??= badge?.getBoundingClientRect().width;
+      isLate = true;
+    }, OLD_VERDICT_MS);
+    return () => clearTimeout(timer);
+  });
+  /** Whether the badge says that the verdict of the present values is being calculated. */
+  const isUpdating = $derived(isOld && isLate && evaluator.busy('run'));
+  /** Whether that calculation stopped on an error, so the present values have no verdict. */
+  const isUnanswered = $derived(isOld && !evaluator.busy('run'));
   /** What the run on the screen says of the circuit without drain effects, where a sheet file asks for it.
    *  A report stays while the next run is calculated, as the numbers do. */
   const simplifiedCircuit = $derived.by(() => {
@@ -1378,13 +1242,21 @@
     };
   });
   const sheetVerdict = $derived(
-    waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
+    waiting
+      ? undefined
+      : openItems || (isClosed && !agg.verdict)
+        ? 'undetermined'
+        : agg.verdict?.verdict,
   );
   /** Whether that verdict still waits for the table error of the requirements that decide it. */
   const isComparing = $derived(!waiting && !openItems && agg.verdict?.notCompared === true);
   /** The verdict in the badge and in the line under the title. */
   const badgeVerdict = $derived<ShownVerdict>(
-    isComparing ? 'calculating' : (sheetVerdict ?? 'not-calculated'),
+    isUnanswered
+      ? 'not-calculated'
+      : isComparing
+        ? 'calculating'
+        : (sheetVerdict ?? 'not-calculated'),
   );
   /** The verdict of the condition where the design is sized, with the items it rests on. */
   const shownVerdict = $derived(waiting ? undefined : homeRun?.result?.verdict);
@@ -1404,17 +1276,7 @@
   /** Only the first of lines that read the same. */
   const distinct = (lines: readonly Line[]): Line[] =>
     lines.filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k);
-  /** A check whose left side is a formula reads in its short form, its label against its limit
-   *  ("input headroom ≥ 100 mV"); the whole relation opens with its note. A check whose left side
-   *  is a name reads as written. */
-  const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const OP_SYM: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
-  const shortRelation = (r: CheckResult): { words: string; limit: string } | undefined => {
-    const c = cfg.checks.find((q) => q.id === r.id);
-    if (!c || IDENT.test(c.lhs.trim())) return undefined;
-    return { words: `${checkLabelOf(rr.doc, r.id)} ${OP_SYM[c.op] ?? c.op}`, limit: c.rhs.trim() };
-  };
-  const isNumber = (text: string): boolean => text !== '' && Number.isFinite(Number(text));
   /** The limit of the check of the smallest width, as its relation names it. */
   const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
   /** The words for a named segment where the panel has other ones, as HTML: a check of this sheet has its
@@ -1422,10 +1284,10 @@
   const labelOf = ({ kind, ref, text }: Line[number]): string | undefined => {
     if (kind === 'text') return undefined;
     if (ref?.kind === 'requirement' && !ref.path.length && text === ref.name) {
-      const label = checkLabelOf(rr.doc, ref.name);
+      const label = checkLabelOf(shownSheet, ref.name);
       return label === text ? undefined : escapeHtml(label);
     }
-    return rows?.wordsFor(text);
+    return rows.wordsFor(text);
   };
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
@@ -1457,8 +1319,6 @@
       // A device with no table to size on is said, with the blocks on it and its fix, in the
       // verdict's own line (verdictText); its items are not said again.
       if (unresolvedDevice(f)) continue;
-      // A hold with no number because of another failed item: that item's text is the reason.
-      if (holdWaitsOn(f, v.failed)) continue;
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       // The items are those of the full circuit, and a verdict on the simplified circuit has its own cause.
       const item = v.circuit ? failedItem(f) : itemAt(list, f);
@@ -1483,7 +1343,9 @@
         !item.cause.data.currentSource &&
         item.kind === 'requirement'
       ) {
-        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(rr.doc, item.name, x)));
+        lines.push(
+          failsBrief(item.cause.data, item, (x) => checkSideText(shownSheet, item.name, x)),
+        );
         if (isDefaultRegion(item.cause)) origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
@@ -1507,117 +1369,55 @@
   /** `s` as the first words of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-  // ── What the panel says of the lengths given to the search. The engine only knows that a length has
-  // no value; why it has none is the search's own answer.
+  // ── What the panel says of the open length. The engine only knows that a length has no value; why it has
+  // none is the search's own answer.
   /** What the words of a found length name their items from. */
   const findWords = $derived<FindWords>({
-    doc: rr.doc,
+    doc: shownSheet,
     keys: multi && baseKey ? runSet(keys, baseKey) : keys,
     device: primary,
   });
-  /** The first length that was not found, with why. The ones after it wait for it. */
-  const unfound = $derived(
-    waiting
-      ? undefined
-      : lengths.order.flatMap((n) => lengths.of(n) ?? []).find((l) => l.none !== undefined),
-  );
+  /** The search that found no length, with why. */
+  const unfound = $derived(waiting || !search.found?.none ? undefined : search.found);
   const unfoundText = $derived(unfound && lineText(noLengthClause(unfound, findWords)));
   /** What stands under the row of a value that was found: which length is worth a simulation beside it, or
    *  that other values meet the same target. Where no length was found, the line of the verdict says it. */
   const hintHtmlOf = (name: string): string | undefined => {
-    const found = lengths.state === 'found' ? lengths.of(name) : undefined;
+    const found = name === search.open ? search.found : undefined;
     const line = found?.value === undefined ? undefined : hintLine(found);
     const range = searchOf(name);
     const lines = line ? [line] : range ? otherValueLines(range, unitOf(name)) : [];
     const html = (l: Line): string => l.map((s) => labelOf(s) ?? escapeHtml(s.text)).join('');
     return lines.length ? lines.map(html).join(' ') : undefined;
   };
-  /** The lengths given to the search, in the order they are found. */
-  const givenLengths = $derived(
-    lengths.order.flatMap((n) => cfg.params.find((p) => p.name === n && finds(p)) ?? []),
-  );
-  /** The lengths on screen that are not the ones now looked for, as prose names them. */
-  const earlier = $derived.by((): string => {
-    const values = andWords(givenLengths.map((p) => lengthText(lengths.before(p.name) ?? NaN)));
-    if (givenLengths.length > 1) return `${values}, the lengths before your edit`;
-    return `${values}, ${givenLengths[0]?.found ? 'the length before your edit' : 'the length you typed'}`;
+  /** The open length as prose names it, "the shortest L of ld", and the one on the screen while it is not
+   *  known: "505 nm, the length before your edit". */
+  const wanted = $derived.by(() => {
+    const p = openLength(cfg);
+    return {
+      length: p ? `the ${PREFERRED[p.prefer]} ${paramLabel(p)}` : '',
+      earlier: `${lengthText(search.before ?? NaN)}, the length ${p?.found ? 'before your edit' : 'you typed'}`,
+    };
   });
-  /** The lengths given to the search, as prose names them: "the shortest L of ld". */
-  const wantedLengths = $derived(
-    andWords(givenLengths.map((p) => `the ${PREFERRED[p.prefer ?? 'min']} ${paramLabel(p)}`)),
-  );
   /** The sentence in the verdict's place while the numbers wait for a length. */
   const waitingText = $derived(
-    lengths.state === 'found'
-      ? `Calculating the design at ${wantedLengths}.`
-      : `${dragging ? 'Release the slider to find' : 'Finding'} ${wantedLengths}. The numbers below are at ${earlier}.`,
+    search.state === 'found'
+      ? `Calculating the design at ${wanted.length}.`
+      : `${dragging ? 'Release the slider to find' : 'Finding'} ${wanted.length}. The numbers below are at ${wanted.earlier}.`,
   );
   /** The sentence after the verdict where the designer stopped the search. */
   const outdatedText = $derived(
-    lengths.state === 'stopped'
-      ? `${capital(wantedLengths)} was not found, because the search stopped. The design is at ${earlier}.`
+    search.state === 'stopped'
+      ? `${capital(wanted.length)} was not found, because the search stopped. The design is at ${wanted.earlier}.`
       : undefined,
   );
-  /** The lengths that a requirement of this sheet sets, by the requirement. */
-  const setsLength = $derived.by((): ReadonlyMap<string, string> => {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
-    const by = new Map<string, string>();
-    if (waiting) return by;
-    for (const n of lengths.order) {
-      const id = lengths.of(n)?.by?.id;
-      if (id === undefined) continue;
-      const name = paramLabelOf(cfg, n);
-      by.set(id, by.has(id) ? `${by.get(id)} and ${name}` : name);
-    }
-    return by;
-  });
-  /** Why a check of this sheet is not calculated, where it waits only for lengths not found. */
-  const noLengthFor = (id: string): string | undefined => {
-    const item = itemAt(result?.items, { kind: 'requirement', path: [], name: id });
-    if (item?.status !== 'withheld' || !item.on.every((o) => o.frame === undefined && o.unfound))
-      return undefined;
-    // A length that waits for an earlier one is told by that one, which the search did not find.
-    const missing = (name: string): string => {
-      const none = lengths.of(name)?.none;
-      return none?.why === 'waits' ? missing(none.on) : name;
-    };
-    const names = [
-      ...new Set(item.on.flatMap((o) => ('name' in o ? [paramLabelOf(cfg, missing(o.name))] : []))),
-    ];
-    return `Not calculated, because no ${andWords(names)} was found.`;
-  };
-  /** Why a check gives no number, as its row says it; undefined where the fields say it all. */
-  const noNumberText = (r: CheckResult): string | undefined =>
-    r.status !== 'na' || !r.detail || checkSaidAtField(r.id)
-      ? undefined
-      : (noLengthFor(r.id) ?? r.detail);
-  /** Each length of the sheet that can be given to the search, with the devices that have it. */
-  const findable = $derived(findableLengths(rr.doc));
-  /** What is said of a length in the words under it while it has no answer that belongs to the
-   *  sheet; undefined where it has one. The ones found before it in a running search are done. */
-  const findingText = (name: string): string | undefined => {
-    if (lengths.state === 'none') return VERDICT_WORDS['not-calculated'];
-    if (lengths.state === 'stopped') return 'out of date';
-    if (lengths.state !== 'finding') return undefined;
-    const now = lengths.progress?.name ?? lengths.order[0];
-    const [mine, at] = [lengths.order.indexOf(name), lengths.order.indexOf(now)];
-    if (mine > at) return `waits for ${paramLabelOf(cfg, lengths.order[mine - 1])}`;
-    if (mine < at) return `found, and ${paramLabelOf(cfg, now)} is next`;
-    return dragging ? 'waits for the slider' : `finding · ${lengths.progress?.count ?? 0} tried`;
-  };
   const reasonLines = $derived.by((): readonly Line[] => {
     if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined') {
-      const { none } = unfound;
-      if (file) {
-        const why = claimLines(unfound, findWords);
-        for (const l of why) DETAIL.add(l);
-        const simulate = simulateClause(unfound);
-        const lead = simulate ? `${unfoundText} · ${lineText(simulate)}` : `${unfoundText}.`;
-        return [[{ kind: 'text', text: lead }], ...why];
-      }
-      // A sheet without a circuit has all of its reasons at the length itself.
-      const why = none.why === 'no-answer' ? (none.by.reason ?? []) : [];
-      return [[{ kind: 'text', text: `${unfoundText}.` }], ...why];
+      const why = claimLines(unfound, findWords);
+      for (const l of why) DETAIL.add(l);
+      const simulate = simulateClause(unfound);
+      const lead = simulate ? `${unfoundText} · ${lineText(simulate)}` : `${unfoundText}.`;
+      return [[{ kind: 'text', text: lead }], ...why];
     }
     const { items, rangeEnds } = homeRun?.result ?? {};
     return reasonOf(
@@ -1701,12 +1501,6 @@
   /** The key a row on screen is found by, for a name in an item text that names it. */
   const itemKey = (ref: ItemRef): string =>
     ref.path.length ? `block:${ref.path.join('/')}` : `${ref.kind}::${ref.name}`;
-  /** The path of every block card the panel draws, nested blocks included. */
-  const blockPaths = (
-    blocks: readonly SheetBlockReport[] | undefined,
-    at: string[] = [],
-  ): string[][] =>
-    (blocks ?? []).flatMap((b) => [[...at, b.name], ...blockPaths(b.blocks, [...at, b.name])]);
   /** The headroom of each transistor that must be in saturation, the least first, over every point
    *  measured. */
   const headrooms = $derived(refKey ? headroomOfRuns(runs, refKey) : []);
@@ -1718,9 +1512,6 @@
   const widths = $derived(result ? widthsOf(result) : []);
   /** What the row for the smallest width is found by. */
   const SMALLEST_WIDTH: ItemRef = { kind: 'requirement', path: [], name: MIN_WIDTH_CHECK_ID };
-  /** The row that stands for this check of every transistor, where the check has one. */
-  const sharedRow = (r: CheckResult): ItemRef | undefined =>
-    r.region === 'saturation' ? SATURATION : r.minWidth ? SMALLEST_WIDTH : undefined;
   /** The same, for a check by its tree key. */
   const sharedRowOf = (id: string): ItemRef | undefined =>
     headrooms.some((d) => d.id === id)
@@ -1732,38 +1523,17 @@
   const ofWidth = (id: string): boolean => sharedRowOf(id) === SMALLEST_WIDTH;
   /** What follows the name of a width that is too small, at a corner that has no other miss. */
   const SAME_WIDTH = ', the same at every corner';
-  /** The items a name in a text can link to: the rows this panel draws for them. */
-  const linkable = $derived(
-    new Set([
-      ...cfg.equations.map((e) => itemKey({ kind: 'value', path: [], name: e.name })),
-      ...cfg.params.map((p) =>
-        itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name }),
-      ),
-      ...(result?.checks ?? []).map((c) => itemKey({ kind: 'requirement', path: [], name: c.id })),
-      ...(headrooms.length ? [itemKey(SATURATION)] : []),
-      ...(widths.length ? [itemKey(SMALLEST_WIDTH)] : []),
-      ...blockPaths(result?.blocks).map((path) => itemKey({ kind: 'sheet', path, name: '' })),
-    ]),
-  );
-  /** The card of a transistor, by its block path. */
-  const cardOf = (device: string): ItemRef => ({
-    kind: 'sheet',
-    path: device.split('.'),
-    name: '',
-  });
   let root = $state<HTMLElement>();
   const inSheet = (attribute: string, value: string): HTMLElement | null | undefined =>
     root?.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(value)}"]`);
-  /** Brings a row into view, and marks it for a moment. The tab and the column that hold the row open
-   *  first. With `hasFocus`, the row's field takes the keyboard focus. */
+  /** Brings a row into view, and marks it for a moment. The tab that holds the row opens first.
+   *  With `hasFocus`, the row's field takes the keyboard focus. */
   async function showRow(row: HTMLElement | null | undefined, hasFocus = false): Promise<void> {
     if (!row) return;
     // The line under the title and the names of the limits stand in the Viewer too.
     viewer?.showSheet(id);
     const pane = row.closest<HTMLElement>('[data-pane]')?.dataset.pane as Tab | undefined;
     if (pane) tab = pane;
-    const column = row.closest<HTMLElement>('[data-column]')?.dataset.column;
-    if (column === 'design' || column === 'result') side = column;
     await tick();
     const fold = row.closest('details');
     if (fold && !fold.open) fold.open = true;
@@ -1774,21 +1544,16 @@
     row.classList.add('sflash');
     if (hasFocus) row.querySelector('input')?.focus({ preventScroll: true });
   }
-  /** Brings the row that an item text names into view. */
-  const goToItem = (ref: ItemRef): void => void showRow(inSheet('data-item', itemKey(ref)));
   /** The row of a sheet file for what an item text names. What is inside a block has the row of the
    *  block. */
   const rowOfItem = ({ kind, path, name }: ItemRef): string | undefined =>
     kind === 'requirement'
       ? values.rowOf([...path, name].join(PATH_SEP))
-      : rows?.rowOf(path[0] ?? name);
+      : rows.rowOf(path[0] ?? name);
   /** Opens the row or the card that a name in a text is about, where the panel has one. */
   const openItem = (ref: ItemRef): (() => void) | undefined => {
-    if (file) {
-      const row = rowOfItem(ref);
-      return row === undefined ? undefined : () => void goToField(row);
-    }
-    return linkable.has(itemKey(ref)) ? () => goToItem(ref) : undefined;
+    const row = rowOfItem(ref);
+    return row === undefined ? undefined : () => void goToField(row);
   };
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
    *  leads to its row. */
@@ -1828,8 +1593,8 @@
   /** Goes to the field of an end of the range of a choice. For a typed choice, the row that has it opens
    *  first. */
   function rangeEndOf(name: string, end: 'min' | 'max'): (() => void) | undefined {
-    const typed = rows?.typedRanges.find(({ param }) => param === name);
-    const view = typed?.[end] ?? rows?.fieldFor(name)?.range?.[end];
+    const typed = rows.typedRanges.find(({ param }) => param === name);
+    const view = typed?.[end] ?? rows.fieldFor(name)?.range?.[end];
     if (!view) return undefined;
     return () =>
       void (async () => {
@@ -1881,27 +1646,15 @@
     if (holding && single) return `${at}, checked at ${condText(single)}`;
     return !multi && nominalKey && !sameCondition(agg.base, nominalKey) ? at : '';
   });
-  /** The verdict in a few words, and the badge's: where it is undetermined for want of a device's
-   *  table, with what to load ("Undetermined: load …"). */
-  const verdictWords = $derived.by((): string => {
-    const load = loadContext(sheetVerdict);
-    return (load ? capital : String)(wordOf(badgeVerdict)) + load;
-  });
-  /** Whether a clean wiring check left out a comparison of placements, of this sheet or of a block
-   *  that runs its own check: placements at different voltages are a finding, so one of a clean
-   *  report that is not shown to share its point was not compared. */
-  const partlyChecked = (r: Pick<SheetBlockReport, 'nodes' | 'blocks'>): boolean =>
-    !!r.nodes?.placements.some((p) => !p.shared) || !!r.blocks?.some(partlyChecked);
+  /** The verdict in a few words, and the badge's. */
+  const verdictWords = $derived(wordOf(badgeVerdict));
   /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
    *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
   const wiring = $derived.by((): { text: string; cls: string } | null => {
     const n = result?.nodes;
     if (!n || n.state === 'not-applicable') return null;
     if (n.state === 'not-evaluated') return { text: 'wiring not checked', cls: 'skip' };
-    if (n.state === 'checked-clean')
-      return partlyChecked({ nodes: n, blocks: result?.blocks })
-        ? { text: 'wiring partly checked', cls: 'skip' }
-        : { text: 'wiring clean', cls: 'ok' };
+    if (n.state === 'checked-clean') return { text: 'wiring clean', cls: 'ok' };
     return {
       text: `${n.findings} wiring ${n.findings === 1 ? 'finding' : 'findings'}`,
       cls: 'warn',
@@ -1948,15 +1701,31 @@
     const here = refKey !== undefined && sameCondition(r.key, refKey);
     const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
     if (e) return rangeEndLines(e);
-    return pointReason({
-      run: r,
-      index: r.points.indexOf(pt),
+    const closed = closedIn(r);
+    if (r.state === 'not-evaluated' && closed.length) {
+      const text = `${capital(notOpen(closed))}, so this condition has no result.`;
+      const others = r.issues.filter((i) => !closed.includes(i));
+      const line: Line = [{ kind: 'text', text }];
+      return others.length ? [line, ...linesFor({ ...r, issues: others }, 0)] : [line];
+    }
+    return linesFor(r, r.points.indexOf(pt));
+  };
+  const notOpen = (closed: readonly ConditionIssue[]): string =>
+    closed.length === 1
+      ? `the table of ${devicesOf(closed)} is not open`
+      : `the tables of ${devicesOf(closed)} are not open`;
+  const devicesOf = (issues: readonly ConditionIssue[]): string =>
+    andWords([...new Set(issues.flatMap((i) => ('device' in i ? [i.device] : [])))]);
+  /** The core's text for a point of a run. */
+  const linesFor = (run: ConditionRun, index: number): readonly Line[] =>
+    pointReason({
+      run,
+      index,
       device: primary,
-      doc: rr.doc,
+      doc: shownSheet,
       nameBinding: describeBinding,
       base: sizedRun,
     }).lines;
-  };
   /** The corners with no answer, where they leave the verdict undetermined although the design has
    *  its answer where it is sized. The ones of a condition that share a reason are said once, and by
    *  the condition alone where every point of it does. */
@@ -1997,12 +1766,16 @@
   );
   /** The devices that have no table at a condition, in a few words that follow its name. */
   const absentTables = (r: ConditionRun): Line | undefined => {
-    const names = (r.state === 'not-evaluated' ? r.issues : []).flatMap((i) =>
-      i.kind === 'absent-condition' && i.missing === 'condition' ? [i.device] : [],
+    const absent = (r.state === 'not-evaluated' ? r.issues : []).filter(
+      (i) => i.kind === 'absent-condition' && i.missing === 'condition',
     );
-    return names.length
-      ? [{ kind: 'text', text: `no table of ${andWords([...new Set(names)])} there` }]
-      : undefined;
+    if (!absent.length) return undefined;
+    const closed = closedIn(r);
+    const text =
+      closed.length === absent.length
+        ? `${notOpen(closed)} there`
+        : `no table of ${devicesOf(absent.filter((i) => !closed.includes(i)))} there`;
+    return [{ kind: 'text', text }];
   };
   /** The first corner where the sized design has no operating point. The line names it where no
    *  requirement fails with a value. Where the circuit has to hold a voltage, `text` gives it. */
@@ -2088,7 +1861,7 @@
     if (several && sheetVerdict === 'feasible') return count((r) => r.points.every(passes));
     if (several && sheetVerdict === 'non-compliant') return count((r) => r.points.some(fails));
     if (several && sheetVerdict === 'borderline') return count((r) => r.points.some(isNear));
-    const at = agg.base ?? homeRun?.key ?? (file && (baseKey ?? keys[0]));
+    const at = agg.base ?? homeRun?.key ?? baseKey ?? keys[0];
     return at ? ` at ${inLine(condText(at))}` : '';
   });
   /** Where a check is tightest, as its column writes it: the condition, and the range end when it
@@ -2102,8 +1875,8 @@
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
     return at < 0
-      ? checkLabelOf(rr.doc, id)
-      : `${checkLabelOf(rr.doc, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
+      ? checkLabelOf(shownSheet, id)
+      : `${checkLabelOf(shownSheet, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
   /** The one reason that every point of a condition gives where the engine ran none of them. */
   const sharedReason = (r: ConditionRun): Line | undefined => {
@@ -2129,36 +1902,6 @@
       ),
     ].join('\n\n'),
   );
-  /** Where each check comes closest to failing, over every point measured — a column of the
-   *  check rows whenever there is more than one point to read. */
-
-  /** How many points a check's worst value is taken over: those whose margins were read, not those
-   *  that were not run or gave no answer. */
-  const measuredCorners = $derived(agg.marginPoints.read);
-  const worstByCheck = $derived(hasCorners ? worstPointByCheck(runs) : null);
-  /** The transistors whose headroom is not known at any point. */
-  const noHeadroom = $derived(headrooms.filter((d) => !d.worst));
-  /** A transistor of the list by its path, and the sheet's own in words. */
-  const transistor = (device: string): string => device || 'this sheet’s device';
-  /** The rows of one group of the checks. Every transistor that must be in saturation has one such
-   *  check, so one row stands for all of them, with the check of the one that has the least headroom.
-   *  The smallest width has such a row too, with the narrowest transistor. A check in a block has its
-   *  tree key as its id. */
-  const checkRows = (res: SheetResult, physical: boolean): CheckResult[] => {
-    const own = res.checks.filter(
-      (r) => (r.kind === 'physical') === physical && !shownByInputRange(r),
-    );
-    if (!physical) return own;
-    const all = treeCheckResults(res);
-    const shared = [headrooms[0], widths[0]].flatMap((d): CheckResult[] => {
-      const check = d && all.get(d.id);
-      return check ? [{ ...check, id: d.id }] : [];
-    });
-    return [...shared, ...own.filter((r) => !shared.some((s) => sharedRow(s) === sharedRow(r)))];
-  };
-  /** The name that a row is found by. */
-  const rowItem = (r: CheckResult): string =>
-    itemKey(sharedRow(r) ?? { kind: 'requirement', path: [], name: r.id });
 
   /** Whose hardware the row measured: the run that sized the design, or that design checked at
    *  another condition, named by where it was sized. */
@@ -2214,8 +1957,6 @@
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
   const runSummary = (r: ConditionRun): { text: string; within?: CheckMarks['within'] }[] => {
-    const load = r.design === 'sized' ? loadContext(r.result?.verdict?.verdict) : '';
-    if (load) return [{ text: `${capital(VERDICT_WORDS.undetermined)}${load}` }];
     if (unread(r)) {
       const why = noPointIn(r) ?? pointLines(r, r.points[0])[0];
       return why ? [{ text: lineText(why) }] : [];
@@ -2321,23 +2062,21 @@
         ? namedList.filter((k) => !sameCondition(k, key))
         : [...namedList, key],
     });
-  /** The operating axes and named range ends this sheet declares. The selection stores the ones
-   *  the designer left out, so an axis added later counts until it is left out in its turn. */
-  const sheetAxes = $derived((rr.doc.operatingAxes ?? []).map((a) => a.param));
+  /** The operating axes of this sheet. The selection has the ones that the designer left out, so an
+   *  axis added later counts until it is left out in its turn. */
+  const sheetAxes = $derived((shownSheet.operatingAxes ?? []).map((a) => a.param));
   /** The head of the corner table's range column: the operating axes it reads. */
   const cornerAxesWords = $derived(sheetAxes.map(addressOf).join(', '));
   const cornerAxesHead = $derived(cornerAxesWords ? `${cornerAxesWords} corners` : 'Range ends');
-  const sheetEnds = $derived((rr.doc.operatingRange ?? []).map((e) => e.name));
   const toggleOut = (list: readonly string[], name: string): string[] =>
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
-  /** This sheet's axes and named ends the selection leaves out, said beside the count. */
-  const leftOut = $derived([
-    ...sheetAxes
+  /** This sheet's axes that the selection leaves out, said beside the count. */
+  const leftOut = $derived(
+    sheetAxes
       .map(addressOf)
       .filter((a) => selection.excludeAxes.includes(a))
       .map((a) => `${a} stays at its design value`),
-    ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
-  ]);
+  );
   /** A param with its value at a point: `VDD = 1.62 V`. */
   const paramAt = (name: string, v: number): string =>
     `${addressOf(name)}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(v, cfg.params.find((q) => q.name === name)?.unit)}`;
@@ -2355,7 +2094,7 @@
    *  an end typed as a number or as a param the engine does not solve reads that value; any other
    *  end is quoted as typed. */
   const axisEndsText = (param: string): string => {
-    const a = (rr.doc.operatingAxes ?? []).find((x) => x.param === param);
+    const a = (shownSheet.operatingAxes ?? []).find((x) => x.param === param);
     if (!a) return addressOf(param);
     const unit = cfg.params.find((p) => p.name === param)?.unit;
     const at = (expr: string): string => {
@@ -2372,31 +2111,6 @@
     const mid = Number.isFinite(design) ? `, ${formatQuantity(design, unit)} (design)` : '';
     return `${addressOf(param)} at ${at(a.lo)}${mid} and ${at(a.hi)}`;
   };
-  // ── The operating range editor. It writes operatingAxes, each end kept as the text typed, and
-  // leaves the named ends as they are; the params it offers, the order and the count are the
-  // core's (axisEligible, axisOrder, rangePoints), so the editor cannot disagree with the engine.
-  const axisChoices = $derived(cfg.params.filter(axisEligible).map((p) => p.name));
-  const ownAxes = $derived<readonly SheetAxis[]>(cfg.operatingAxes ?? []);
-  const axisPlan = $derived(axisOrder(cfg));
-  const ownPoints = $derived(rangePoints(cfg).length);
-  function setAxes(axes: readonly SheetAxis[]): void {
-    const next: SheetDoc = { ...storedDoc, operatingAxes: [...axes] };
-    if (!axes.length) delete next.operatingAxes;
-    onChange(next);
-  }
-  /** Whether the range editor is open: open at first when the sheet declares axes, then the
-   *  designer's to open and close. */
-  let rangeOpen = $state(untrack(() => ownAxes.length > 0));
-  function addAxis(): void {
-    const free = axisChoices.find((n) => !ownAxes.some((a) => a.param === n));
-    if (!free) return;
-    const at = String(shownParam(free)?.value ?? 0);
-    setAxes([...ownAxes, { param: free, lo: at, hi: at }]);
-  }
-  const editAxis = (i: number, patch: Partial<SheetAxis>): void =>
-    setAxes(ownAxes.map((a, k) => (k === i ? { ...a, ...patch } : a)));
-  const dropAxis = (i: number): void => setAxes(ownAxes.filter((_, k) => k !== i));
-
   /** How many corners the selection asks about on this sheet (cornersOf, through the run). */
   const cornerCount = $derived(asked?.corners.length ?? 0);
   // The control appears once there is a choice to make, and stays visible whenever the selection
@@ -2404,7 +2118,6 @@
   const showCornerCtl = $derived(
     conditions.length > 1 ||
       sheetAxes.length > 0 ||
-      sheetEnds.length > 0 ||
       conditionMode !== 'base' ||
       selection.base !== undefined,
   );
@@ -2489,7 +2202,7 @@
   /** What the line says in words after the verdict and its place, and what opens from its "why". */
   /** Whether a table that is not there or a part without a law keeps numbers of a sheet file away. */
   const isStopped = $derived(
-    !!rows &&
+    isClosed ||
       missingDevices.length + missingTypes.length + unchosenTypes.length + rows.unsupported.length >
         0,
   );
@@ -2500,7 +2213,7 @@
   };
   /** The verdict that the line under the title gives the reason of, in a sheet file that nothing else stops. */
   const openVerdict = $derived(
-    !rows || sheetVerdict !== 'undetermined' || openItems || isStopped
+    sheetVerdict !== 'undetermined' || openItems || isStopped
       ? undefined
       : openPoints.length
         ? openPoints[0].verdict
@@ -2511,7 +2224,7 @@
   /** The values of a sheet file for which no search has a result, where only they keep the verdict
    *  undetermined. One that was found outside its range has a number, and the reason names both. */
   const noValueFor = $derived.by((): ComponentProps<typeof OpenItems>['items'] => {
-    if (!rows || noPoint) return [];
+    if (noPoint) return [];
     const failed = openVerdict?.failed ?? [];
     const isMissing = ({ kind, path, cause }: (typeof failed)[number]): boolean =>
       kind === 'search' && !path.length && cause.kind !== 'outside-range';
@@ -2582,7 +2295,7 @@
       sizedAt ? [lineText(limitPlace({ at: { key: sizedAt, rangeEnd } }, findWords))] : [];
     return [...new Set([...(key === undefined ? [] : [key]), ...own])].map((k, i) => {
       const first = i === 0 && id !== undefined;
-      const name = checkLabelOf(rr.doc, first ? id : k);
+      const name = checkLabelOf(shownSheet, first ? id : k);
       return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
     });
   });
@@ -2604,11 +2317,8 @@
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
     needsRows: () =>
-      file !== undefined &&
-      tab === 'design' &&
-      host.canvas.view === 'voltages' &&
-      host.canvas.transistor !== undefined,
-    needsSearched: () => file !== undefined && (tab === 'sweep' || viewer?.isShown(id) === true),
+      tab === 'design' && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
+    needsSearched: () => tab === 'sweep' || viewer?.isShown(id) === true,
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
   });
@@ -2619,11 +2329,8 @@
   ]);
   /** Opens the row or the card of a check in the Design tab, where it has one. */
   const openCheck = (id: string): (() => void) | undefined => {
-    if (file) {
-      const row = values.rowOf(id);
-      return row === undefined ? undefined : () => void goToField(row);
-    }
-    return openItem(checkRef(id));
+    const row = values.rowOf(id);
+    return row === undefined ? undefined : () => void goToField(row);
   };
   const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
@@ -2635,10 +2342,10 @@
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
       : check?.minWidth
         ? `W ≥ ${SMALLEST_WIDTH_WORDS}`
-        : (
-            (file && comparedText(l, mapWords)) ??
-            check?.text.replace(/[<>=]=/, (op) => OP_SYM[op])
-          )?.replace(/\s*\*\s*/g, '·');
+        : (comparedText(l, mapWords) ?? check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]))?.replace(
+            /\s*\*\s*/g,
+            '·',
+          );
     return {
       name: lineText(limitName(l, findWords)),
       title: [
@@ -2656,30 +2363,22 @@
   // ── Feasibility sweep: vary one slider parameter across its range and chart every check's
   // relative margin. Only finitely-bounded params can be swept (the sweep walks [min,max]).
   const sweepEnds = $derived(sheetFile.sweepEnds(pair.design));
-  /** The sheet that is swept. A value without a range has the ends that its file keeps for a sweep. A
-   *  choice without them has the range in which the Sensitivity tab looks for its feasible values. */
-  const sweptSheet = $derived.by(() => {
-    const params = rrCut.params.map((p) => {
-      if (isSweepable(p)) return p;
-      const searched = choices.searched?.get(p.name);
-      const ends =
-        sweepEnds.get(addressOf(p.name)) ?? (searched && { min: searched.lo, max: searched.hi });
-      return ends ? { ...p, ...ends } : p;
-    });
-    return { ...rrCut, params } as typeof rrCut;
-  });
-  const sweepable = $derived(
-    (file ? sweptSheet : cfg).params.filter((p): p is SheetVar => isSweepable(p)),
-  );
-  /** Whether a parameter's slider moves in equal ratios: a range all above zero that spans a
-   *  decade or more (a current, a length). */
-  const logSweep = (p: SheetVar): boolean =>
-    p.min !== undefined && p.max !== undefined && p.min > 0 && p.max / p.min >= 10;
-  /** The span a parameter's slider covers, as its fields write values. */
-  const sweepSpan = (p: SheetVar): string =>
-    `${valueText(p.min ?? NaN, p.unit, p.displayUnit)} to ${valueText(p.max ?? NaN, p.unit, p.displayUnit)}`;
+  /** The ends of a sweep of a value: its range, or those that its file keeps for a sweep. A choice without
+   *  them has the range in which the Sensitivity tab looks for its feasible values. */
+  const endsOf = (p: SheetVar): SweepEnds | undefined => {
+    if (isSweepable(p)) return { min: p.min, max: p.max };
+    const searched = choices.searched?.get(p.name);
+    const ends =
+      sweepEnds.get(addressOf(p.name)) ?? (searched && { min: searched.lo, max: searched.hi });
+    return ends && isSweepable({ ...p, ...ends }) ? ends : undefined;
+  };
+  const sweepable = $derived(rrCut.params.filter((p) => endsOf(p)));
   // The active sweep param, ignoring a stale selection that no longer names a sweepable var.
   const active = $derived(sweepable.find((p) => addressOf(p.name) === sweep)?.name ?? '');
+  const sweptEnds = $derived.by(() => {
+    const p = sweepable.find((x) => x.name === active);
+    return p && endsOf(p);
+  });
   // The chart is drawn at ONE condition: the one asked about, or — with several on the page —
   // the one picked beside the sweep control, the condition the design is sized at until another
   // is picked. Where the design is sized at that condition, each sample re-sizes it there with the
@@ -2705,13 +2404,8 @@
   /** The range points the selection counts on this sheet (rangePoints of the cut sheet). */
   const rangeCount = $derived(rangePoints(rrCut).length);
   /** The quantities the corner check moves, as the controls and notes name them: the selection's
-   *  operating axes, and its named range ends. */
-  const cornerParams = $derived([
-    ...new Set([
-      ...(rrCut.operatingAxes ?? []).map((a) => a.param),
-      ...(rrCut.operatingRange ?? []).flatMap((e) => Object.keys(e.set ?? {})),
-    ]),
-  ]);
+   *  operating axes. */
+  const cornerParams = $derived((rrCut.operatingAxes ?? []).map((a) => a.param));
   const cornerParamsText = $derived(
     cornerParams.length === 0
       ? 'The corner quantities'
@@ -2750,8 +2444,9 @@
       active && !twoD && sweepKey && sweepReady
         ? {
             kind: 'sweep',
-            doc: sweptSheet,
+            doc: rrCut,
             param: active,
+            ends: sweptEnds,
             at: sweepKey,
             ...(sweepBase ? { base: sweepBase } : {}),
             points: SWEEP_POINTS,
@@ -2800,7 +2495,7 @@
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
   /** The results that can colour the map, and that the sweep offers before it has an answer. */
-  const resultNames = $derived(namedResults(cfg, result ?? { values: {} }).map((r) => r.name));
+  const resultNames = $derived(namedResults(cfg).map((r) => r.name));
   // What the sweep draws: every check's margin (''), or one named result of the sheet, by name.
   let plotPick = $state('');
   const plotNames = $derived(swept?.values.map((c) => c.name) ?? resultNames);
@@ -2812,7 +2507,7 @@
   /** The unit a value of this sheet is calculated in, by its name. */
   const unitOf = (name: string): string | undefined =>
     (cfg.equations.find((q) => q.name === name) ?? cfg.params.find((q) => q.name === name))?.unit ??
-    rows?.reader.unitOf(name);
+    rows.reader.unitOf(name);
 
   // ── The map of two choices: a second (×) param maps where every requirement passes when the two move
   // together. It checks exactly what the verdict checks, and it is calculated when the designer asks.
@@ -2825,8 +2520,8 @@
    *  the map moves itself. */
   const unmapped = $derived.by(() => {
     if (!undecided) return false;
-    const missing = lengths.order.filter((n) => lengths.of(n)?.none);
-    return !missing.length || missing.some((n) => n !== active && n !== active2);
+    const missing = search.found?.none && search.open;
+    return !missing || (missing !== active && missing !== active2);
   });
   const map = mapHost({
     question: () => (result && !waiting && !unmapped ? answeredRun : undefined),
@@ -2850,8 +2545,8 @@
     return {
       x: shownParam(active)?.value ?? NaN,
       y: shownParam(active2)?.value ?? NaN,
-      ...(sized && answeredRun ? { area: gateArea(rr.doc, sized) } : {}),
-      ...(miss ? { misses: checkLabelOf(rr.doc, keyOf(miss.ref)) } : {}),
+      ...(sized && answeredRun ? { area: gateArea(shownSheet, sized) } : {}),
+      ...(miss ? { misses: checkLabelOf(shownSheet, keyOf(miss.ref)) } : {}),
     };
   });
 
@@ -3100,20 +2795,20 @@
     }
     return out;
   };
-  /** The found lengths that every sample of a sweep and every design of a map keeps, because the search does not run
-   *  again at each value, and what is said of them. They are read from the sheet that it was made
-   *  from. */
+  /** The found length that every sample of a sweep and every design of a map keeps, because the search does
+   *  not run again at each value, and what is said of it. It is read from the sheet that the sweep or the
+   *  map was made from. */
   const keptBy = (
-    job: { doc: Pick<SheetDoc, 'params'>; param: string; param2?: string } | undefined,
-  ): { lengths: KeptLength[]; note: string } => {
-    const held = lengths.order.flatMap((n) => {
-      const p = job?.doc.params.find((q) => q.name === n);
-      const value = (p && finds(p) ? p.found?.value : p?.value) ?? NaN;
-      if (n === job?.param || n === job?.param2 || !Number.isFinite(value)) return [];
-      return [{ name: paramLabelOf(cfg, n), value, current: value === shownParam(n)?.value }];
-    });
-    const current = lengths.state === 'found' && held.every((l) => l.current);
-    return { lengths: held, note: held.length ? keptSentence(held, current) : '' };
+    job: { doc: Pick<LinedSheet, 'params'>; param: string; param2?: string } | undefined,
+  ): { length?: KeptLength; note: string } => {
+    const { open } = search;
+    const p = job?.doc.params.find((q) => q.name === open);
+    const value = p && (finds(p) ? p.found?.value : p.value);
+    if (!open || open === job?.param || open === job?.param2 || !Number.isFinite(value))
+      return { note: '' };
+    const length = { name: paramLabelOf(cfg, open), value: value! };
+    const isCurrent = search.state === 'found' && length.value === shownParam(open)?.value;
+    return { length, note: keptSentence(length, isCurrent) };
   };
   const sweepKept = $derived(keptBy(sweptAnswer?.answered.job));
   const mapKept = $derived(
@@ -3126,7 +2821,7 @@
     check: checkIdText,
     hardware,
     sizedAt: swept ? condText(swept.base) : '',
-    kept: sweepKept.lengths,
+    kept: sweepKept.length,
     at: several && swept ? inLine(condText(swept.key)) : undefined,
   });
   const windowNote = $derived(
@@ -3167,54 +2862,18 @@
   // until the sheet is saved (exported) or another is picked. Taken from the first document the
   // panel shows, and again whenever a sheet is picked.
   let openedWith = $state<ReadonlyMap<string, number> | null>(null);
-  const valuesOf = (d: SheetDoc | LinedSheet): ReadonlyMap<string, number> =>
+  const valuesOf = (d: LinedSheet): ReadonlyMap<string, number> =>
     new Map(d.params.map((p) => [p.name, p.value]));
   $effect(() => {
     if (openedWith === null) openedWith = valuesOf(untrack(() => cfg));
   });
-  const changedParam = (p: SheetVar): boolean => {
-    if (finds(p)) return false;
-    const was = openedWith?.get(p.name);
-    return was !== undefined && was !== p.value;
-  };
-  /** A length in a field whose label carries the unit, with every digit it has. */
-  const lengthField = (l: number): string =>
-    lengthText(l)
-      .replace(/m$/, '')
-      .replace(/\u00a0/g, ' ');
-  /** Set the range of a length that the designer accepts, or take it away. */
-  function setRange(name: string, range: { min?: number; max?: number }): void {
-    const set = range.min !== undefined || range.max !== undefined;
-    onChange({
-      ...storedDoc,
-      params: storedDoc.params.map((p) => {
-        if (p.name !== name) return p;
-        const { range: _range, ...rest } = p;
-        return set ? { ...rest, range } : rest;
-      }),
-    });
-  }
   /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
   function typeValues(values: Readonly<Record<string, number>>): () => void {
-    if (file) return host.setValues(values);
-    const before = cfg.params.filter((p) => p.name in values);
-    const { findOrder } = storedDoc;
-    onChange(withParams(storedDoc, values));
-    return () =>
-      onChange({
-        ...storedDoc,
-        params: storedDoc.params.map((p) => before.find((q) => q.name === p.name) ?? p),
-        ...(findOrder ? { findOrder } : {}),
-      });
+    return host.setValues(values);
   }
   function setParam(name: string, value: number): void {
     if (!Number.isFinite(value)) return;
-    if (file) host.setValues({ [name]: value });
-    else
-      onChange({
-        ...storedDoc,
-        params: storedDoc.params.map((p) => (p.name === name ? { ...p, value } : p)),
-      });
+    host.setValues({ [name]: value });
   }
   function pickSheet(e: Event): void {
     const sel = e.currentTarget as HTMLSelectElement;
@@ -3238,80 +2897,6 @@
     opened.clear();
     openedWith = null;
     onSheet(picked);
-  }
-  /** The label of the device a block's box shows, as its option reads. */
-  const blockDeviceLabel = (binding: string | undefined, depth: number): string =>
-    !binding
-      ? depth === 1
-        ? `↳ ${primary?.device ?? 'active device'}`
-        : '↳ parent block’s device'
-      : (bench.options.find((o) => o.binding === binding)?.label ??
-        bindingWords(binding, bench.deviceOf));
-
-  // Point the composed block at `path` at a specific loaded device (a device binding), or '' to
-  // inherit its parent's. The binding lives in the block entry of the doc that holds the block, so
-  // any block whose entry is local can be rebound; one inside a by-reference sheet belongs to that
-  // library sheet and has no control (detach the reference to make it local).
-  const setBlockDevice = (path: PartPath, uid: string): void =>
-    onChange(withDevice(storedDoc, path, uid));
-
-  // ── Per-block operating point. A sheet sizes each device at its OWN vds/vsb; a
-  // shared dashboard slider can't speak for a stack whose devices sit at different drains.
-  // So each block owns its bias here: vds must be stated (no default), vsb defaults to 0.
-  // A block's live bias axes come from its OWN sized report — the axes it sliced (bias) plus any
-  // it must still state (needs). Reading them off the report, not the panel device, keeps the
-  // control correct when a composed child sizes against a different loaded table than its parent.
-  // BIAS_AXES (the core's namespace-derived canonical list) fixes the display order.
-  // An axis the table does not sweep stays listed too (unswept): a value typed there that the
-  // table cannot answer for must remain editable, not vanish with the refusal.
-  const biasAxesFor = (r: SizingReport | undefined): string[] =>
-    BIAS_AXES.filter(
-      (a) =>
-        (r?.bias != null && a in r.bias) ||
-        (r?.needs?.includes(a) ?? false) ||
-        (r?.unswept?.includes(a) ?? false),
-    );
-  // The authored declaration string for a bias axis (SheetGivens's vds/vsb are optional strings).
-  const biasField = (givens: SheetGivens | undefined, axis: string): string | undefined =>
-    (givens as unknown as Record<string, string | undefined> | undefined)?.[axis];
-  // Editable here only when absent or a plain number: an expression (a param reference) stays
-  // param-controlled, so writing a literal would silently sever the knob. Those show read-only.
-  const isLiteral = (s: string | undefined): boolean => s === undefined || Number.isFinite(+s);
-  // Write (or clear, on empty) a bias literal into the givens at `path`, and emit a fresh doc down
-  // the same immutable onChange path as setParam.
-  function setBias(path: PartPath, axis: string, value: number | null): void {
-    const edit = (doc: SheetDoc): SheetDoc => {
-      if (!doc.givens) return doc;
-      const givens = { ...doc.givens } as SheetGivens & Record<string, string | undefined>;
-      if (value == null || !Number.isFinite(value)) delete givens[axis];
-      else givens[axis] = String(value);
-      return { ...doc, givens };
-    };
-    // A docless (by-reference) block has nothing local to write into — the control is not
-    // rendered for those, so this is just the fail-safe.
-    onChange(
-      path.length
-        ? withPart(storedDoc, path, (u) => (u.doc ? { ...u, doc: edit(u.doc) } : u))
-        : edit(storedDoc),
-    );
-  }
-
-  // Copy-on-write escape hatch: swap the by-reference block at `path` for an embedded
-  // copy of the library sheet's AUTHORED doc — not the resolved subtree, so the
-  // detached block's own nested refs stay live and a nested pinned snapshot stays
-  // pinned, by construction. Local and editable from then on. cloneDoc: the index
-  // holds library objects that must never alias into the panel's cfg.
-  function detachRef(path: PartPath): void {
-    const ref = partAt(storedDoc, path)?.ref;
-    const hit = ref !== undefined ? refs.get(ref) : undefined;
-    if (!hit || !('doc' in hit)) return; // unresolved — the button is not rendered here
-    const inline = cloneDoc(hit.doc);
-    onChange(
-      withPart(storedDoc, path, (c) => {
-        const { ref: _drop, ...rest } = c;
-        return { ...rest, doc: inline };
-      }),
-    );
   }
 
   // ── Netlist export: the run on screen written as a netlist, or refused with the engine's reason.
@@ -3379,18 +2964,10 @@
         'A length is being found; the netlist is written once the design is calculated.',
       );
     if (outdatedText)
-      return refused(
-        `${outdatedText} ${
-          file
-            ? 'Find the length again, or type a number in its field.'
-            : givenLengths.length > 1
-              ? 'Find the lengths again, or choose “typed” to keep these.'
-              : 'Find the length again, or choose “typed” to keep this one.'
-        }`,
-      );
+      return refused(`${outdatedText} Find the length again, or type a number in its field.`);
     if (evaluator.busy('run'))
       return refused('The sheet is being evaluated; the netlist is written once it is done.');
-    if (!result) return refused('The sheet was not evaluated at this condition.');
+    if (!result || isUnanswered) return refused('The sheet was not evaluated at this condition.');
     const none = stopOf(own) && noPointLine(own!);
     if (none && own!.verdict === 'non-compliant') return refused(`${capital(lineText(none))}.`);
     if (own?.verdict === 'no-operating-point')
@@ -3483,7 +3060,7 @@
       ...runCaveats(result).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
-      ...[...warnLines, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
+      ...[...shownWarnings, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
       // The text has no row beside a note, so the note names its value.
       ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
@@ -3517,18 +3094,11 @@
 
   const fmt = (v: number | undefined): string =>
     v == null || !Number.isFinite(v) ? '—' : formatSI(v);
-  /** A provided device quantity, compact as fmt writes it, but a pure number plainly (a prefix
-   *  with no unit after it would read as a unit). */
-  const provideText = (k: string, v: number): string =>
-    QUANTITY_UNIT.get(k) === '' && Number.isFinite(v) ? plainNumber(v, 4) : fmt(v);
   /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
   const paramValueText = (name: string, v: number, trailing = false): string => {
     const p = cfg.params.find((q) => q.name === name);
     return valueText(v, unitOf(name), p?.displayUnit, trailing);
   };
-  /** The bias axes a device's givens asked beyond its table, which its bias fields mark. */
-  const beyondAxes = (report: SizingReport | undefined): Set<string> =>
-    new Set((report?.outside ?? []).map((r) => r.quantity));
 
   // ── What the engine computed beside the verdict: each device's operating point, the current
   // delivered at each imposed wire, the voltage of each wire, and where each solved value was searched.
@@ -3561,42 +3131,6 @@
       b.delivered === undefined ? [] : [{ wire: b.wire, current: b.delivered }],
     ),
   );
-  const PAIR_LABEL: Readonly<Record<string, string>> = {
-    gs: 'V<sub>GS</sub>',
-    ds: 'V<sub>DS</sub>',
-    bs: 'V<sub>BS</sub>',
-  };
-  /** One relation a wire's level was derived along, in a designer's words: a device's gate,
-   *  drain or body voltage above its source (`tail V_GS`), else the relation's own name. Safe
-   *  for {@html}: every part is escaped or fixed markup. */
-  const relationHtml = (label: string): string => {
-    const m = /^(.+?)(\[\d+\])?\.(gs|ds|bs)$/.exec(label);
-    return m ? `${qLabel(m[1])}${m[2] ?? ''} ${PAIR_LABEL[m[3]]}` : qLabel(label);
-  };
-  /** Every wire the run's wiring check gave a level, lowest first. */
-  const wireRows = $derived(
-    Object.entries(result?.nodes?.levels ?? {}).sort(([, a], [, b]) => a.level - b.level),
-  );
-  /** What a value without a typed range was searched over, by the quantity that the tables hold. */
-  const HELD_WORDS = {
-    l: 'the lengths the table holds',
-    gm_id: 'the gm/ID the table holds',
-    vds: 'the V_DS the tables hold',
-  } as const;
-  /** Where a solved param was searched, in a few words; the engine's own sentence is its title. */
-  const searchText = (r: SolveRange, unit: string | undefined): string => {
-    const q = (v: number): string => formatQuantity(v, unit);
-    const span = `searched ${q(r.range[0])} to ${q(r.range[1])}`;
-    const mine = r.author ? `your range ${q(r.author[0])} to ${q(r.author[1])} first` : '';
-    const where =
-      r.from === 'wiring' && r.wiring
-        ? `between ${r.wiring.below} and ${r.wiring.above}${mine ? `, ${mine}` : ''}`
-        : r.from === 'table'
-          ? HELD_WORDS[r.quantity ?? 'l']
-          : 'your range';
-    const out = r.outside !== undefined ? ' · found outside your range' : '';
-    return `${span}: ${where}${out}`;
-  };
   const searchOf = (name: string): SolveRange | undefined =>
     result?.ranges?.find((r) => r.param === name);
 
@@ -3631,19 +3165,16 @@
     if (e.verdict.verdict === 'compliant') return [];
     return reasonOf(e.verdict, e.items);
   };
-  /** Each point's authored note: a named end's own, or at a corner the notes of the axes it sits on. */
+  /** The notes of the axes that each corner sits on. */
   const rangeEndNote = $derived.by(() => {
-    const ends = new Map((cfg.operatingRange ?? []).map((e) => [e.name, e.note]));
     const axisNote = new Map((cfg.operatingAxes ?? []).map((a) => [a.param, a.note]));
     return new Map(
       rangePoints(cfg).map((pt) => [
         pt.name,
         pt.corner
-          ? pt.corner
-              .map((c) => axisNote.get(c.param))
-              .filter(Boolean)
-              .join(' · ') || undefined
-          : ends.get(pt.name),
+          .map((c) => axisNote.get(c.param))
+          .filter(Boolean)
+          .join(' · ') || undefined,
       ]),
     );
   });
@@ -3687,7 +3218,7 @@
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the sized design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(shownSheet, r.id);
   const CHIP: Record<CheckMark, string> = {
     pass: '✓',
     amber: '!',
@@ -3706,304 +3237,9 @@
     columnheader: 'columnheader',
     cell: 'cell',
   } as const;
-  /** The glyph class of a check's status (the shared .g looks). */
-  const STATUS_GLYPH: Record<CheckMark, string> = {
-    pass: 'ok',
-    amber: 'near',
-    borderline: 'near',
-    fail: 'fail',
-    na: 'no',
-  };
-  /** The two groups of the checks table, in the order they are read: what the designer asks for,
-   *  critical and advisory together in the order of the sheet, and what the physics bounds. The left
-   *  edge of a row says which group it belongs to. */
-  const CHECK_GROUPS: readonly { physical: boolean; label: string; cls: string }[] = [
-    { physical: false, label: 'Requirements', cls: 'req' },
-    { physical: true, label: 'Physical limits', cls: 'phy' },
-  ];
-  /** The requirements of this sheet that the designer marks as critical or advisory. A physical
-   *  limit always decides, and so does a check that the engine adds, which the sheet does not
-   *  hold. */
-  const markable = $derived(
-    new Set(cfg.checks.filter((c) => c.kind !== 'physical').map((c) => c.id)),
-  );
-  const markCritical = (id: string, critical: boolean): void =>
-    onChange({
-      ...storedDoc,
-      checks: storedDoc.checks.map((c) =>
-        c.id === id ? { ...c, kind: critical ? ('spec' as const) : ('advisory' as const) } : c,
-      ),
-    });
-
-  // Author check notes by id (a CheckResult carries no note — the physical-meaning note lives on
-  // the authored SheetCheck). Top-level result.checks are cfg.checks in order, then the checks the
-  // engine adds (engineChecks), whose ids an authored check may not take — so the id lookup is
-  // exact, and an engine check has no authored note.
-  const checkNote = $derived(new Map(cfg.checks.map((r) => [r.id, r.note])));
-  // A check that the sheet does not state is explained in its author's place.
-  const noteOf = (r: CheckResult): string | undefined =>
-    r.byDefault
-      ? defaultRegionText({
-          kind: 'requirement',
-          path: r.id.split(PATH_SEP).slice(0, -1),
-          name: REGION_CHECK_ID,
-        })
-          .map(lineText)
-          .join(' ')
-      : checkNote.get(r.id);
-  const checkWhy = $derived(new Map(cfg.checks.map((r) => [r.id, r.justification])));
-  // A check row's tooltip carries the check-SPECIFIC bits (its authored physical-meaning note and
-  // any eval detail); the generic kind/amber/na explanations live on their own elements via
-  // CONTROL_HELP. A check's authored prose for the row tooltip. `justification` is the author's
-  // stated reason for a relaxed or unusual constraint — the thing a reviewer most needs — so it is
-  // shown, not just stored. A title attribute is a plain-TEXT sink: math goes through mathPlain.
-  // A CHILD's check is looked up in `childChecks` — the checks of the doc it was authored in.
-  // Check ids are unique only WITHIN a sheet (ten shipped sheets carry a `feasible-inversion`),
-  // so reading a child chip out of the top-level maps shows the parent's note for an unrelated
-  // constraint. Absent ⇒ this sheet's own checks, which result.checks carry under the same ids.
-  function checkTitle(r: CheckResult, childChecks?: readonly SheetCheck[]): string {
-    const own = childChecks?.find((a) => a.id === r.id);
-    const parts: string[] = [];
-    const note = childChecks ? own?.note : noteOf(r);
-    if (note) parts.push(note);
-    const why = childChecks ? own?.justification : checkWhy.get(r.id);
-    if (why) parts.push(`why: ${why}`);
-    if (r.detail) parts.push(r.detail);
-    return mathPlain(parts.join(' — '));
-  }
-
-  // The operating point a sizing sliced at — declared, or filled from the namespace default —
-  // formatted "vds 0.9V, vsb 0V", so the bias behind a sized width is never invisible. A "?"
-  // marks a coordinate the engine assumed rather than the author stating it (see givensAssumed).
-  const biasStr = (b: Record<string, number> | undefined, assumed?: string[]): string =>
-    b
-      ? Object.entries(b)
-          .map(
-            ([k, v]) => `${k} ${formatQuantity(v, axisUnit(k))}${assumed?.includes(k) ? '?' : ''}`,
-          )
-          .join(', ')
-      : '';
-  const biasText = $derived(biasStr(result?.sizing?.bias, result?.sizing?.assumed));
-  const biasHelp = (assumed: string[] | undefined): string =>
-    CONTROL_HELP.givensBias + (assumed?.length ? `\n\n${CONTROL_HELP.givensAssumed}` : '');
-
-  /** A block's verdict over every point, from its own requirements, as its card shows it. */
-  const cardOver = (within: readonly string[]): BlockOver | undefined =>
-    waiting ? undefined : blockOver(runs, within);
-
-  /** Why a block's verdict is what it is, in the core's words, read in the block's own list at the
-   *  first point that decides it; for a block that was not calculated there, its own sheet item's
-   *  text. That point is named where it is not the one that the panel shows. */
-  const blockLines = (
-    over: BlockOver | undefined,
-    c: SheetBlockReport | undefined,
-    within: readonly string[],
-  ): readonly Line[] => {
-    if (waiting || over?.verdict === 'feasible') return [];
-    const at = over?.decidedBy[0];
-    const lines = reportLines(at ? over?.report : c, within);
-    if (!at || !lines.length || isShown(at)) return lines;
-    const where = several ? inLine(worstAt(at.key, at.rangeEnd)) : endName(at.rangeEnd ?? '');
-    return [[{ kind: 'text', text: `At ${where}, ` }, ...lowerLead(lines[0])], ...lines.slice(1)];
-  };
-  const reportLines = (
-    c: SheetBlockReport | undefined,
-    within: readonly string[],
-  ): readonly Line[] => {
-    // A block that was not calculated has no verdict.
-    const v = c?.verdict;
-    if (!v) {
-      const own = c?.items?.find((i) => i.kind === 'sheet' && !i.path.length);
-      return own && own.status !== 'ok' ? findingLines(describeItem(own, within)) : [];
-    }
-    const lines: Line[] = [...verdictText(v, within)];
-    for (const f of v.failed) {
-      const own = v.circuit ? failedItem(f) : itemAt(c?.items, f);
-      const item = holdWaitsOn(f, v.failed) ? undefined : own;
-      if (item) lines.push(...findingLines(describeItem(item, within)));
-    }
-    return distinct([...lines, ...simplifiedHint(v)]);
-  };
-
-  // A solved param whose search did not land has no value: its item says so, and the field shows
-  // none, with the item's own text as its title.
-  const notFound = (p: SheetVar): boolean => engineSolved(p) && noNumber(p.name);
-  // The read-only field's tooltip: which mechanism owns the number, or that there is none.
-  const solvedHelp = (p: SheetVar): string | undefined => {
-    if (notFound(p)) return itemTitle(valueItem(p.name)) ?? CONTROL_HELP.constraintNotMet;
-    // A param found in a pair by a search inside a search says so, in the core's words.
-    const item = valueItem(p.name);
-    const how =
-      item?.status === 'ok' && item.attributes?.kind === 'search' && item.attributes.nested
-        ? findingLines(describeItem(item)).map(lineText).join(' ')
-        : '';
-    const own = torn(p)
-      ? CONTROL_HELP.solvedParam
-      : isConstrained(p)
-        ? CONTROL_HELP.constrainedParam
-        : undefined;
-    return how ? (own ? `${own}\n\n${how}` : how) : own;
-  };
-
-  // A value that a search finds is typed by nobody, so it has a group of its own, whatever its role.
-  // The other params group by role when any of them carries one; otherwise they are one list.
-  const foundParams = $derived(cfg.params.filter(engineSolved));
-  const typedParams = $derived(cfg.params.filter((p) => !engineSolved(p)));
-  const hasRoles = $derived(cfg.params.some((p) => p.role));
-  /** A spec param named `*_target` is a target of the example specification the sheet opens
-   *  with: a plausible number for its class, not a requirement — grouped and labelled as such. */
-  const isTarget = (p: SheetVar): boolean => p.role === 'spec' && p.name.endsWith('_target');
-  /** The groups of the design column, in the order a designer works: what the circuit must reach,
-   *  where it works, what the designer chooses, and what follows from a search. */
-  const paramGroups = $derived(
-    [
-      ...(hasRoles
-        ? [
-            {
-              label: 'Targets',
-              note: 'example values: replace with your design’s',
-              help: CONTROL_HELP.exampleSpec,
-              params: typedParams.filter(isTarget),
-            },
-            {
-              label: 'Spec',
-              note: 'the circuit’s environment',
-              help: CONTROL_HELP.paramRole,
-              params: typedParams.filter((p) => p.role === 'spec' && !isTarget(p)),
-            },
-            {
-              label: 'Choices',
-              help: CONTROL_HELP.paramRole,
-              params: typedParams.filter((p) => p.role === 'choice'),
-            },
-          ]
-        : [{ label: 'Inputs', params: typedParams }]),
-      {
-        label: 'Found',
-        help: CONTROL_HELP.foundGroup,
-        params: foundParams,
-      },
-      ...(hasRoles ? [{ label: 'Other inputs', params: typedParams.filter((p) => !p.role) }] : []),
-    ].filter((g) => g.params.length),
-  );
-
-  // ── Simplification. A declaration changes only where the full circuit's searches start, and adds
-  // the simplified circuit's report; the design is still solved on the full circuit. The sheet's
-  // control offers the bare form; a block entry's offers the typed form too, since one typed drain
-  // voltage is right for one channel type only. How each device is then read is the engine's
-  // (SheetBlockReport.simplification), never worked out here.
-  type Form = 'none' | 'bare' | 'typed';
-  /** The form a declaration list as written takes, as the engine reads it (firstSimplification):
-   *  none, bare, or typed with its drain voltage as written. */
-  function formOf(list: unknown): { form: Form; vds: string } {
-    const s = firstSimplification(list);
-    if (!s) return { form: 'none', vds: '' };
-    return s.form === 'bare'
-      ? { form: 'bare', vds: '' }
-      : { form: 'typed', vds: typeof s.vds === 'string' ? s.vds : '' };
-  }
-  /** A declaration list of one simplification in a form; none for `none`. */
-  function listOf(form: Form, vds: string): SheetSimplification[] | undefined {
-    const name = SIMPLIFICATION_NAMES[0];
-    return form === 'bare' ? [name] : form === 'typed' ? [{ name, vds }] : undefined;
-  }
-  /** The document with the declaration list at a place set; an absent list where none. */
-  function withList(path: PartPath, list: SheetSimplification[] | undefined): SheetDoc {
-    const put = <T extends { simplifications?: SheetSimplification[] }>(o: T): T => {
-      const { simplifications: _drop, ...rest } = o;
-      return (list ? { ...rest, simplifications: list } : rest) as T;
-    };
-    return path.length ? withPart(storedDoc, path, put) : put(storedDoc);
-  }
-  function setSimplification(path: PartPath, form: Form, vds = ''): void {
-    onChange(withList(path, listOf(form, vds)));
-  }
-  /** The drain voltage a block's typed form starts at: the one its device was last sized at. */
-  const typedStart = (c: SheetBlockReport | undefined): string => {
-    const v = c?.sizing?.ok ? c.sizing.bias?.vds : undefined;
-    return v !== undefined && Number.isFinite(v) ? String(+v.toPrecision(3)) : '0';
-  };
-  /** How a block's device is read on the simplified circuit, from the engine's field. */
-  function readAs(
-    s: NonNullable<SheetBlockReport['simplification']>,
-    within: PartPath,
-  ): { cls: string; text: string } {
-    if (s.diode) return { cls: 'dio', text: 'diode-connected: the same on both circuits' };
-    const r = s.read;
-    if (!r) return { cls: 'full', text: 'not simplified: no declaration covers it' };
-    const typed = r.vds !== 'own-gate';
-    // A typed drain voltage that did not evaluate is said so, not shown as a number.
-    const label =
-      typed && !Number.isFinite(r.vds)
-        ? `${simplificationLabel('typed', true)}, whose drain voltage did not evaluate`
-        : simplificationLabel(r.vds, true);
-    if (r.at.join('.') === within.join('.'))
-      return { cls: 'own', text: `simplified · declared on this block, ${label}` };
-    const from = r.at.length ? `from block ${r.at.join('.')}` : 'from the sheet';
-    return { cls: 'sim', text: `simplified · ${from}${typed ? `, ${label}` : ''}` };
-  }
-
-  /** Each group of the sheet's own solved params that did not settle and that a simplification
-   *  the engine names would separate, while the sheet declares none: the members. The engine never
-   *  applies it; the button is the designer's declaration. Only the sheet's own: a declaration
-   *  moves where the top sheet's searches start, and a block's searches start where they always
-   *  do. */
-  const separable = $derived.by(() => {
-    if (formOf(cfg.simplifications).form !== 'none') return [];
-    const out: { key: string; members: string[] }[] = [];
-    for (const i of result?.items ?? []) {
-      if (i.kind !== 'search' || i.status !== 'failed' || i.cause.kind !== 'did-not-settle')
-        continue;
-      if (i.path.length) continue;
-      if (
-        !i.cause.data.simplifications.some((n) =>
-          SIMPLIFICATION_NAMES.includes(n as SimplificationName),
-        )
-      )
-        continue;
-      const members = i.cause.data.members.map((m) => m.unknown);
-      const key = [...members].sort().join(' ');
-      if (!out.some((g) => g.key === key)) out.push({ key, members });
-    }
-    return out;
-  });
-  /** A declaration made from the result's offer: the sheet before it and the sheet it made. Undo
-   *  is offered only while the sheet is still the one it made: any edit since, or another sheet
-   *  opened, retires it. */
-  let declaredHere = $state<{ before: SheetDoc; after: string } | null>(null);
-  const declaredUndo = $derived(
-    declaredHere && JSON.stringify(storedDoc) === declaredHere.after ? declaredHere : null,
-  );
-  /** Whether the sheet's own solved params still did not settle on the full circuit: after a
-   *  declaration, the outcome the offer did not promise. */
-  const stillUnsettled = $derived(
-    (result?.items ?? []).some(
-      (i) =>
-        i.kind === 'search' &&
-        !i.path.length &&
-        i.status === 'failed' &&
-        i.cause.kind === 'did-not-settle',
-    ),
-  );
-  /** Where the sheet's own axis-sign selector `name` takes its value from, in the result shown. */
-  const selectorOf = (name: string): SelectorSource | undefined =>
-    result?.selectors?.find((x) => x.name === name);
-  function declareFromOffer(): void {
-    const after = withList([], listOf('bare', ''));
-    declaredHere = { before: storedDoc, after: JSON.stringify(after) };
-    onChange(after);
-  }
-  function undoDeclared(): void {
-    if (declaredUndo) onChange(declaredUndo.before);
-    declaredHere = null;
-  }
-  const sheetForm = $derived(formOf(cfg.simplifications));
-  /** The typed form chosen on the sheet's control, its drain voltage not typed yet. */
-  let sheetTypedPending = $state(false);
-  const sheetTyped = $derived(sheetForm.form === 'typed' || sheetTypedPending);
 
   // ── The tabs. The verdict sentence stays above them, so the answer is on the screen in every
-  // tab. A narrow sheet shows one column of the Design tab at a time.
+  // tab.
   type Tab = 'design' | 'sweep' | 'sensitivity' | 'details';
   const TABS: readonly { id: Tab; label: string }[] = [
     { id: 'design', label: 'Design' },
@@ -4012,7 +3248,6 @@
     { id: 'details', label: 'Details' },
   ];
   let tab = $state<Tab>('design');
-  let side = $state<'design' | 'result'>('design');
   /** The heights of the sheet's scroll box and of the block that stays at its top, for the
    *  sticky result column. */
   let sheetHeight = $state(0);
@@ -4027,7 +3262,7 @@
       errorNotes.length +
       (unitsNote ? 1 : 0) +
       (widthsNote ? 1 : 0) +
-      (report && rows ? 1 : 0),
+      (report ? 1 : 0),
   );
   /** What each tab holds now, after its label: the swept values, whether a map or feasible ranges are
    *  being calculated, and the count of notes. */
@@ -4055,7 +3290,6 @@
       .closest('.sheet')
       ?.querySelector<HTMLElement>('[data-corner-conditions] button');
     tab = 'design';
-    side = 'result';
     await tick();
     at?.scrollIntoView({ block: 'center' });
     at?.focus();
@@ -4093,9 +3327,6 @@
     walk(result?.blocks, []);
     return out;
   });
-  const pointCount = $derived(
-    blockPoints.length + (result?.sizing?.ok && refRun?.design === 'sized' ? 1 : 0),
-  );
 </script>
 
 <svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
@@ -4118,304 +3349,42 @@
   />
 {/if}
 
-{#snippet paramRow(p: SheetVar)}
-  {@const key = `param:${p.name}`}
-  {@const out = outsideFields.get(p.name)}
-  <!-- An axis-sign selector a table sets shows the table's sign and takes no typing: the typed
-       value is never what the engine reads, so the field never shows it. -->
-  {@const sel = selectorOf(p.name)}
-  {@const fromTable = sel?.from === 'table'}
-  <!-- A length given to the search is at the value found for it, or at the one before the last edit
-       while the search runs. Like a solved value it is read, not typed. -->
-  {@const given = finds(p)}
-  {@const found = given ? lengths.of(p.name) : undefined}
-  {@const foundAt = given ? shownParam(p.name)?.value : undefined}
-  {@const finding = given ? findingText(p.name) : undefined}
-  {@const locked = engineSolved(p) || fromTable || given}
-  <!-- The field grows to its text, so a long unit (30 nV/sqrt(Hz)) is never cut. -->
-  {@const shown = given
-    ? foundAt !== undefined && Number.isFinite(foundAt)
-      ? lengthField(foundAt)
-      : found?.none?.why === 'waits'
-        ? '—'
-        : 'none'
-    : notFound(p) || sel?.from === 'conflict'
-      ? '—'
-      : out?.meant
-        ? // The digits as typed, "0.5" and not "500 mm", because only their prefix is wrong.
-          `${p.value}`
-        : fieldText(
-            fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
-            p.unit,
-            p.displayUnit,
-          )}
-  <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
-       writes it beside the label (the field keeps the spelling it is typed in). -->
-  {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
-  {@const mark = engineSolved(p)
-    ? errors.value(key, shownPoint, p.name, result?.values[p.name], {
-        what: p.label ? `the ${escapeHtml(p.label)}` : qLabel(p.name),
-        unit: p.unit,
-        display: p.displayUnit,
-      })
-    : undefined}
-  <div class="sfield">
-    <div
-      class="svar fld"
-      class:solved={engineSolved(p) || given}
-      class:stale={finding !== undefined}
-      class:none={shown === 'none'}
-      class:changed={changedParam(p)}
-      class:bad={!!out}
-      data-param={p.name}
-      data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
-    >
-      <!-- The parameter in the designer's words, with its unit; the name opens its note and the
-           scripting name expressions read. One without either names its field only. -->
-      {#if p.note || p.label}
-        <button
-          type="button"
-          class="vn"
-          aria-expanded={opened.has(key)}
-          data-note-toggle={p.name}
-          onclick={() => toggleOpen(key)}
-          >{#if p.label}{p.label}{:else}{@html qLabel(p.name)}{/if}{#if unitShown}<i class="u"
-              >{unitShown}</i
-            >{/if}</button
-        >
-      {:else}
-        <span class="vn"
-          >{@html qLabel(p.name)}{#if unitShown}<i class="u">{unitShown}</i>{/if}</span
-        >
-      {/if}
-      <!-- A solved param is found, not set: show where the search landed (the authored value is
-           never read) and refuse edits, rather than offering a knob the next evaluation ignores.
-           A solve that did not land has nothing to show, so it reads "—". -->
-      <ValueField
-        value={p.value}
-        unit={p.unit}
-        display={p.displayUnit}
-        text={shown}
-        onSet={(v) => setParam(p.name, v)}
-        class={{ solved: locked, fromtable: fromTable }}
-        aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
-        readonly={locked}
-        aria-readonly={locked ? 'true' : undefined}
-        aria-describedby={sel
-          ? `${panelUid}-sel-${p.name}`
-          : out
-            ? `${panelUid}-out-${p.name}`
-            : undefined}
-        aria-invalid={out ? 'true' : undefined}
-        tabindex={locked ? -1 : undefined}
-        title={sel ? selectorText(sel) : given ? CONTROL_HELP.foundLength : solvedHelp(p)}
-        style={given || findable.has(p.name) ? undefined : `min-width: ${shown.length + 2}ch`}
-      /><ErrorMark {mark} about={paramLabel(p)} />
-      {#if given || findable.has(p.name)}
-        <select
-          class="sel sprefer"
-          aria-label="who sets {paramLabel(p)}"
-          title={CONTROL_HELP.lengthChoice}
-          data-prefer={p.name}
-          value={p.prefer ?? ''}
-          onchange={(e) => {
-            const v = e.currentTarget.value;
-            onChange(withPreferred(storedDoc, p.name, v === 'min' || v === 'max' ? v : undefined));
-          }}
-        >
-          <option value="">typed</option>
-          <option value="min">{PREFERRED.min}</option>
-          <option value="max">{PREFERRED.max}</option>
-        </select>
-      {/if}
-      {#if finds(p)}
-        <LengthBar
-          name={paramLabel(p)}
-          prefer={p.prefer}
-          {found}
-          value={finding === undefined && Number.isFinite(foundAt) ? foundAt : undefined}
-          range={undefined}
-          words={findWords}
-        />
-      {:else if isSweepable(p)}
-        <!-- A range of a decade or more, all above zero, moves in equal ratios; any other range in
-             equal steps. -->
-        {@const log = logSweep(p)}
-        <input
-          class="sld"
-          type="range"
-          data-scale={log ? 'log' : 'lin'}
-          aria-label="{p.name}, swept {sweepSpan(p)}"
-          min={log ? Math.log10(p.min) : p.min}
-          max={log ? Math.log10(p.max) : p.max}
-          step={log ? (Math.log10(p.max) - Math.log10(p.min)) / 100 : (p.max - p.min) / 100}
-          value={log ? Math.log10(Math.max(p.value, p.min)) : p.value}
-          oninput={(e) => {
-            const x = +(e.currentTarget as HTMLInputElement).value;
-            dragging = true;
-            setParam(p.name, log ? 10 ** x : x);
-          }}
-          onchange={() => (dragging = false)}
-        />
-      {/if}
-    </div>
-    <ErrorReason {mark} />
-    {#if out}
-      <!-- The one place that says what is wrong with the value. The button is there only where one
-           correction is clear, and the value changes only on a click. -->
-      <div class="rng bad scorrect" data-outside={p.name}>
-        <span id="{panelUid}-out-{p.name}" role="alert">{@html outsideText(out, p)}</span>
-        {#if out.meant}
-          {@const { value, text } = out.meant}
-          <button
-            type="button"
-            class="btn"
-            data-use-meant={p.name}
-            onclick={(e) => {
-              // The button goes with the message, so the field takes the keyboard focus.
-              e.currentTarget.closest('.sfield')?.querySelector('input')?.focus();
-              setParam(p.name, value);
-            }}>use {text}</button
-          >
-        {/if}
-      </div>
-    {/if}
-    {#if engineSolved(p)}
-      {@const r = searchOf(p.name)}
-      {@const search = itemAt(result?.items, { kind: 'search', path: [], name: p.name })}
-      {#if search?.status === 'withheld'}
-        <!-- It waits for a value that was not found, so no search ran for it. -->
-        <span class="ssearch rng" data-search={p.name}>{VERDICT_WORDS['not-calculated']}</span>
-      {:else if r}
-        <span
-          class="ssearch rng"
-          class:outside={r.outside !== undefined}
-          title={r.note}
-          data-search={p.name}>{searchText(r, p.unit)}</span
-        >
-      {/if}
-    {/if}
-    {#if sel}
-      <!-- Where the selector's value comes from: the table its devices read, the typed value where
-           no table records a direction, or tables that disagree. -->
-      <span
-        class="rng ssel"
-        id="{panelUid}-sel-{p.name}"
-        data-selector={p.name}
-        data-selector-from={sel.from}>{selectorText(sel)}</span
-      >
-    {/if}
-    {#if given}
-      {@const place =
-        lengths.order.length > 1 ? `${ordinal(lengths.order.indexOf(p.name) + 1)} · ` : ''}
-      {@const was = lengths.before(p.name)}
-      {@const earlierHere =
-        found?.value !== undefined && was !== undefined && was !== found.value
-          ? ` · was${UNIT_SPACE}${lengthText(was)}`
-          : ''}
-      {@const text =
-        finding ?? `${found ? lineText(setByText(found, findWords)) : 'found'}${earlierHere}`}
-      <span class="rng sfound" class:busy={lengths.state === 'finding'} data-found={p.name}
-        >{place}{text}{@render searchButton(p.name, true)}</span
-      >
-    {:else if isSweepable(p) && !out}
-      {#if p.value < p.min || p.value > p.max}
-        <span class="rng out" data-sweep-outside={p.name}
-          >{paramLabel(p)} = {valueText(p.value, p.unit, p.displayUnit)} lies outside its sweep range
-          {sweepSpan(p)}</span
-        >
-      {:else}
-        <span class="rng ssweep" data-sweep-note={p.name}>sweep {sweepSpan(p)}</span>
-      {/if}
-    {/if}
-    {#if opened.has(key)}<div class="snote pnote" data-note={p.name}>
-        {#if p.note}<p>{@html mathText(p.note)}</p>{/if}
-        <p class="sname">scripting name <code>{p.name}</code></p>
-      </div>{/if}
-  </div>
-  {#if given && opened.has(`length:${p.name}`)}
-    <LengthWhy
-      param={p}
-      sharedBy={findable.get(p.name) ?? []}
-      {found}
-      value={found?.value}
-      busy={lengths.state === 'finding'
-        ? 'The reasons follow when the length is found.'
-        : lengths.state === 'stopped'
-          ? 'The search stopped before it found a length, so there are no reasons.'
-          : found
-            ? undefined
-            : 'The reasons are being calculated.'}
-      explained={lengths.explained}
-      order={lengths.order}
-      authored={cfg.params}
-      words={findWords}
-      onRange={(range) => setRange(p.name, range)}
-      onPlace={(at) => onChange(withFindPlace(storedDoc, p.name, at))}
-      onStart={setParam}
-    />
-  {/if}
-{/snippet}
-
 <!-- What can be done about a length that the search finds: one button whose word changes, so that it keeps
      the keyboard focus. -->
-{#snippet searchButton(name: string, hasReasons: boolean)}
-  {@const isSearched =
-    lengths.state === 'finding' &&
-    !dragging &&
-    name === (lengths.progress?.name ?? lengths.order[0])}
-  {@const act =
-    lengths.state === 'stopped'
-      ? ('again' as const)
-      : isSearched
-        ? ('stop' as const)
-        : hasReasons && findingText(name) === undefined
-          ? ('why' as const)
-          : undefined}
-  {#if act}&nbsp;· <button
+{#snippet searchButton()}
+  {@const isStopped = search.state === 'stopped'}
+  {#if isStopped || (search.state === 'finding' && !dragging)}&nbsp;· <button
       type="button"
       class="lact"
-      data-find-stop={act === 'stop' ? '' : undefined}
-      data-find-again={act === 'again' ? '' : undefined}
-      data-length-toggle={act === 'why' ? name : undefined}
-      aria-expanded={act === 'why' ? opened.has(`length:${name}`) : undefined}
-      onclick={() => {
-        if (act === 'stop') return lengths.stop();
-        if (act === 'again') return lengths.again();
-        toggleOpen(`length:${name}`);
-        if (!lengths.of(name)) lengths.explain();
-      }}
-      >{act === 'stop'
-        ? 'stop'
-        : act === 'again'
-          ? 'find again'
-          : `${opened.has(`length:${name}`) ? '▾' : '▸'} why`}</button
+      data-find-stop={isStopped ? undefined : ''}
+      data-find-again={isStopped ? '' : undefined}
+      onclick={() => (isStopped ? search.again() : search.stop())}
+      >{isStopped ? 'find again' : 'stop'}</button
     >{/if}
 {/snippet}
 
 <!-- What stands under a length that a sheet file leaves to the tool: how far the search is, or what sets
      the length. For one that was found before the file was opened, that is not known. -->
 {#snippet searchedNote(name: string)}
-  {@const found = lengths.of(name)}
+  {@const found = name === search.open ? search.found : undefined}
   {@const finding =
-    lengths.state === 'finding'
-      ? `${lengths.progress?.count ?? 0} tried`
-      : lengths.state === 'stopped'
-        ? findingText(name)
-        : lengths.order.includes(name) && !found
+    search.state === 'finding'
+      ? `${search.tried} tried`
+      : search.state === 'stopped'
+        ? 'out of date'
+        : name === search.open && !found
           ? 'found'
           : undefined}
   {#if finding ?? found}<span
       class="rng sfound"
-      class:busy={lengths.state === 'finding'}
+      class:busy={search.state === 'finding'}
       data-found={name}
       >{#if finding}{finding}{:else if found?.by}<LimitName
           words={limitWords(found.by)}
           side="low"
-        /> sets it{:else if found}{lineText(setByText(found, findWords))}{/if}{@render searchButton(
-        name,
-        false,
-      )}</span
+        /> sets it{:else if found}{lineText(
+          setByText(found, findWords),
+        )}{/if}{@render searchButton()}</span
     >{/if}
 {/snippet}
 
@@ -4431,20 +3400,6 @@
     data-clamp={key}
     onclick={() => toggleOpen(key)}><span class="ctext">{@html html}</span></button
   >
-{/snippet}
-
-<!-- A check's margin (a fraction) as a bar cut at ±100 %: the zero tick in ink, the margin as a filled span
-     to its left (fails) or right (passes). -->
-{#snippet marginBar(m: number, isNear: boolean)}
-  {#if Number.isFinite(m)}
-    {@const c = Math.max(-100, Math.min(100, m * 100))}
-    <span class="bar" aria-hidden="true"
-      ><i
-        class={m >= 0 ? 'b-ok' : isNear ? 'b-near' : 'b-fail'}
-        style="left:{c < 0 ? 50 + c / 2 : 50}%;width:{Math.abs(c) / 2}%"
-      ></i><i class="b-zero"></i></span
-    >
-  {/if}
 {/snippet}
 
 <!-- What a heading says while the errors of the numbers under it are not known: that they are being
@@ -4474,43 +3429,10 @@
   <!-- The verdict sentence comes first: the word of the badge and where it was asked, then the
    values that decide it, or why, in the core's words (verdictText, describe). -->
   <div class="sverdict" data-verdict-sentence>
-    {#if !firstRun && !file && (missingDevices.length || missingTypes.length || unchosenTypes.length)}
-      <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
-      <p class="slead sload" data-load-prompt>
-        {#each missingDevices as m (m.name)}<span class="sl"
-            ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
-          >{/each}{#each missingTypes as m (m.name)}<span class="sl" data-load-type
-            ><b class="vw und">Load {m.name}</b>: no {m.type} device{channelScope
-              ? ' of this process'
-              : ''} is loaded, and
-            {m.blocks.length === 1
-              ? `block ${m.blocks[0]} declares`
-              : `blocks ${andWords(m.blocks)} declare`} that type.</span
-          >{/each}{#each unchosenTypes as m (m.type)}<span class="sl" data-bind-type
-            ><b class="vw und">Bind {m.blocks.length === 1 ? 'it' : 'them'} to one of:</b
-            >{#each m.candidates as b, k (b)}{k ? ',' : ''}
-              <button
-                type="button"
-                class="spickb"
-                data-bind-candidate={b}
-                title="bind {andWords(m.blocks)} to {describeBinding(b)}"
-                onclick={() => bindBlocks(m.blocks, b)}>{describeBinding(b)}</button
-              >{/each}. More than one {m.type} device{channelScope ? ' of this process' : ''} is loaded,
-            and
-            {m.blocks.length === 1
-              ? `block ${m.blocks[0]} declares`
-              : `blocks ${andWords(m.blocks)} declare`} that type.</span
-          >{/each}
-        {#if missingDevices.length || missingTypes.length}<button
-            type="button"
-            class="btn"
-            onclick={bench.openLoad}
-            data-load-missing>Load tables</button
-          >{/if}
-      </p>
-    {/if}
     {#if firstRun}
       <p class="slead"><span class="sbusy">{NOT_YET}</span></p>
+    {:else if isUnanswered}
+      <p class="slead">{capital(wordOf(badgeVerdict))}.</p>
     {:else if waiting}
       <p class="slead swaiting" role="status" data-finding>{waitingText}</p>
     {:else}
@@ -4519,15 +3441,18 @@
       <!-- The verdict word and where it was asked lead once; the values, or the engine's reason,
            follow. -->
       {#snippet leadLine()}
-        <p class="slead">
+        <p class="slead" class:old={isUpdating}>
           {#snippet word()}<b class="vw {isComparing ? 'calc' : wordClass(v)}"
               >{capital(wordOf(badgeVerdict))}</b
             >{verdictPlace}{/snippet}
           {#if openItems}{@render word()}<OpenItems
               {...openItems}
               onGo={clickField}
-            />{#if example}<button type="button" class="btn" onclick={useExample} data-use-example
-                >Use the example's numbers</button
+            />{#if example}<button
+                type="button"
+                class="btn example"
+                onclick={useExample}
+                data-use-example>Use the example's numbers</button
               >{/if}{:else if noPoint}{@render word()}
             {#if points.several && !points.several.isShown}{@render pointsClause(
                 points.several,
@@ -4581,11 +3506,11 @@
         {#if shownVerdict?.circuit}
           <!-- What the core says of such a verdict (simplifiedHint), with a link to the setting. -->
           <p class="shint" data-simplified-hint>
-            Drain effects are {#if rows}<button
-                type="button"
-                class="lact"
-                onclick={() => showRow(simplifiedSection())}>ignored here</button
-              >{:else}ignored here{/if}. With them, the tool found no design and no proof.
+            Drain effects are <button
+              type="button"
+              class="lact"
+              onclick={() => showRow(simplifiedSection())}>ignored here</button
+            >. With them, the tool found no design and no proof.
           </p>
         {/if}
         <!-- Everything past the lead — the search steps, a run that did not complete — is one
@@ -4603,7 +3528,7 @@
                 {PARTIAL_VALUES}
               </p>
             {/if}
-            {#if file && reasons.length < rest.length}
+            {#if reasons.length < rest.length}
               <p data-separate>
                 {SEPARATED_TEXT}
                 <button type="button" class="lact" onclick={ignoreDrainEffects}
@@ -4640,137 +3565,6 @@
   {#if outdatedText}<span class="sl" data-out-of-date>{outdatedText}</span>{/if}
 {/snippet}
 
-<!-- Where a check is tightest over every point measured; a check not calculated gives its
-     reason instead. `within` is set where that margin is smaller than its table error. -->
-{#snippet worstText(
-  r: CheckResult,
-  w: (CheckMargin & { key: ConditionKey; rangeEnd?: string }) | undefined,
-  within: CheckMarks['within'],
-)}
-  {#if w}worst {within?.margin ?? checkMarginText(w)} at {worstAt(
-      w.key,
-      w.rangeEnd,
-    )}{@render withinNote(within, r.id)}{:else}{noNumberText(r)}{/if}
-{/snippet}
-
-<!-- The input range: a row of the checks table that is a result, so it has no part in the verdict. Its
-     second line is a bar, and over several conditions also the point where the margin is smallest. -->
-{#snippet inputRangeRows(cls: string)}
-  {@const { row, worst, failed, progress } = inputRange}
-  {@const grey = inputRange.outdated || waiting}
-  {@const calculating = !inputRange.outdated && progress.ready < progress.of}
-  {@const none = failed !== undefined || (row && !row.value)}
-  {@const why = failed === undefined ? (row?.why ?? []) : [`The calculation stopped: ${failed}.`]}
-  {@const mark = grey ? undefined : none ? 'na' : inputRange.mark}
-  <tr role={ROLE.row} class={cls} class:outdated={grey} data-input-range={mark ?? ''}>
-    <td role={ROLE.cell} class="name"
-      ><span class="g {mark ? STATUS_GLYPH[mark] : ''}">{mark ? CHIP[mark] : ''}</span><button
-        type="button"
-        class="rid rnote"
-        aria-expanded={opened.has('input-range')}
-        onclick={() => toggleOpen('input-range')}>input range</button
-      ></td
-    >
-    {#if none}
-      <td role={ROLE.cell} class="m rnum na" colspan="4"
-        >— {VERDICT_WORDS['not-calculated']}{@render inputRangeWhy(why)}</td
-      >
-    {:else if !row}
-      <td role={ROLE.cell} class="m rnum na swaiting" colspan="4">calculating</td>
-    {:else}
-      <td role={ROLE.cell} class="m rnum">{row.value}{row.asked ? ` / ${row.asked}` : ''}</td>
-      {#if row.margin === undefined && why.length}
-        <td role={ROLE.cell} class="m rmar na" colspan="3"
-          >{row.asked ? VERDICT_WORDS['not-calculated'] : ''}{@render inputRangeWhy(why)}</td
-        >
-      {:else}
-        <td role={ROLE.cell} class="m rmar" class:neg={row.fails}
-          >{row.margin}{@render inputRangeWhy(why)}</td
-        >
-        <td role={ROLE.cell} class="rbar" colspan="2"></td>
-      {/if}
-    {/if}
-  </tr>
-  {#if !none && (row?.bar || calculating || worst.length)}
-    <tr role={ROLE.row} class="rsubrow {cls}" class:outdated={grey} data-input-range-sub>
-      <td role={ROLE.cell} class="name rsub" colspan="5"
-        >{#if row?.bar}<InputRangeBar
-            bar={row.bar}
-            outdated={grey}
-            canOpen={(device) => openItem(cardOf(device)) !== undefined}
-            onopen={(device) => openItem(cardOf(device))?.()}
-          />{/if}{#if calculating && progress.of > 1}calculating {progress.ready} of {progress.of} conditions{/if}{#each worst as w, i (w.text)}{i
-            ? ' · '
-            : ''}<span class:neg={w.fails}>{w.text}</span>{/each}</td
-      >
-    </tr>
-  {/if}
-  {#if opened.has('input-range')}
-    <tr class="rnoterow" role={ROLE.row}>
-      <td role={ROLE.cell} colspan="5">
-        <p class="snote">
-          The input common-mode voltages at which every transistor {row?.within ??
-            'stays in saturation'}, with the sizes of this design.
-        </p>
-        {#each row?.limits ?? [] as l (l)}<p class="snote">{l}</p>{/each}
-      </td>
-    </tr>
-  {/if}
-{/snippet}
-{#snippet inputRangeWhy(why: readonly string[])}
-  {#if why.length}<Why text={why.join(' ')} about="is a number of the input range missing" />{/if}
-{/snippet}
-<!-- The headroom of every transistor that must be in saturation: at the point on the screen, and the
-     least over every corner measured, with that corner. -->
-{#snippet headroomList()}
-  <table class="hlist" data-headrooms>
-    <thead>
-      <tr
-        ><th>headroom</th><th class="hnum">here</th>{#if worstByCheck}<th class="hnum">worst</th><th
-            >at</th
-          >{/if}</tr
-      >
-    </thead>
-    <tbody>
-      {#each headrooms as d (d.id)}
-        <tr data-headroom={d.id}>
-          <th scope="row">{transistor(d.device)}</th>
-          <td class="m hnum" class:neg={(d.here?.headroom ?? 0) < 0}
-            >{d.here ? millivoltText(d.here.headroom) : '—'}</td
-          >
-          {#if worstByCheck}
-            <td class="m hnum" class:neg={(d.worst?.headroom ?? 0) < 0}
-              >{d.worst ? millivoltText(d.worst.headroom) : '—'}</td
-            >
-            <td class="hat">{d.worst ? headroomAt(d.worst.at) : VERDICT_WORDS['not-calculated']}</td
-            >
-          {/if}
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-{/snippet}
-
-<!-- The width of every transistor, against the smallest width of its table. -->
-{#snippet widthList()}
-  <table class="hlist" data-widths>
-    <thead>
-      <tr><th>width</th><th class="hnum">W</th><th class="hnum">smallest</th></tr>
-    </thead>
-    <tbody>
-      {#each widths as d (d.id)}
-        <tr data-width={d.id}>
-          <th scope="row">{transistor(d.device)}</th>
-          <td class="m hnum" class:neg={d.check.margin < 0}
-            >{checkSideText(rr.doc, d.id, d.check.lhsValue)}</td
-          >
-          <td class="m hnum">{checkSideText(rr.doc, d.id, d.check.rhsValue)}</td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-{/snippet}
-
 <!-- The line under the title where the verdict is decided: the verdict word and where it holds, then
      what the design misses, or, where it misses nothing, its tightest requirement and its least
      headroom. A value stays on one line with its name. -->
@@ -4784,12 +3578,12 @@
      has the word in place of the margin. -->
 {#snippet missValues(m: MissedCheck, marks: CheckMarks, at?: string)}
   {@const id = keyOf(m.ref)}
-  {@const label = checkLabelOf(rr.doc, id)}
+  {@const label = checkLabelOf(shownSheet, id)}
   {@render lineName(id, label)}
   {#if m.fails}{limitedText(id, m.fails.lhs, m.at)}<ErrorMark
       mark={marks.lhs}
       about={label}
-    />{` / ${checkSideText(rr.doc, id, m.fails.rhs)}`}<ErrorMark
+    />{` / ${checkSideText(shownSheet, id, m.fails.rhs)}`}<ErrorMark
       mark={marks.rhs}
       about="the limit of {label}"
     />{#if m.critical}{` ${marks.within?.margin ?? checkMarginText(m.fails)}`}{/if}{:else}{VERDICT_WORDS[
@@ -4804,7 +3598,7 @@
       path.length
         ? {
             nameHtml: escapeHtml(`${param} in ${path.join(PATH_SEP)}`),
-            to: file ? (rows?.rowOf(path[0]) ?? '') : itemKey({ kind: 'sheet', path, name: '' }),
+            to: rows.rowOf(path[0]) ?? '',
           }
         : {
             nameHtml: escapeHtml(paramLabelOf(cfg, param)),
@@ -4812,8 +3606,7 @@
           },
     )}
     kind="to correct"
-    onGo={(to) =>
-      file ? goToField(to) : showRow(inSheet('data-item', to), !to.startsWith('block:'))}
+    onGo={(to) => goToField(to)}
   />
 {/snippet}
 <!-- What a corner chip gives of its miss. The design's own point gives the values of a width that is
@@ -4822,7 +3615,7 @@
   {@const id = keyOf(m.ref)}
   {#if !own && ofWidth(id)}{@render lineName(
       id,
-      checkLabelOf(rr.doc, id),
+      checkLabelOf(shownSheet, id),
     )}{SAME_WIDTH}{:else}{@render missValues(m, marks)}{/if}
 {/snippet}
 <!-- The mark of a miss: ◐ where it is smaller than its table error. -->
@@ -4864,7 +3657,7 @@
       {@const at = lineAt(tightest)}
       {@const within = withinAt(tightest, tightest.id)}
       <span class="lv" data-tightest title={worstAt(tightest.key, tightest.rangeEnd)}
-        >tightest {@render lineName(tightest.id, checkLabelOf(rr.doc, tightest.id))}
+        >tightest {@render lineName(tightest.id, checkLabelOf(shownSheet, tightest.id))}
         {within?.margin ?? checkMarginText(tightest)}{@render lineError(
           within,
           tightest.id,
@@ -4876,7 +3669,7 @@
       {@const at = lineAt(point)}
       {@const within = withinAt(point, leastHeadroom.id)}
       <span class="lv" data-least-headroom title={worstAt(point.key, point.rangeEnd)}
-        >least headroom {@render lineName(leastHeadroom.id, transistor(leastHeadroom.device))}
+        >least headroom {@render lineName(leastHeadroom.id, leastHeadroom.device)}
         {within?.margin.replace('+', '') ?? millivoltText(headroom)}{@render lineError(
           within,
           leastHeadroom.id,
@@ -4920,20 +3713,6 @@
     >{/if}
 {/snippet}
 
-<!-- What a check compares: its label against its limit where its left side is a formula, else the
-     relation as the sheet writes it. The check of a region compares magnitudes, and reads as a
-     designer writes it: V_DS against V_DSAT. The check of the smallest width names its limit in
-     words. -->
-{#snippet relation(r: CheckResult)}
-  {@const short = shortRelation(r)}
-  {#if r.minWidth}W ≥ {SMALLEST_WIDTH_WORDS}{:else if !short}<Equation
-      expr={r.region ? r.text.replace('abs(vds)', 'vds') : r.text}
-    />{:else}{short.words}
-    {#if isNumber(short.limit)}{checkSideText(rr.doc, r.id, Number(short.limit))}{:else}<Equation
-        expr={short.limit}
-      />{/if}{/if}
-{/snippet}
-
 {#snippet line(l: MarkedLine)}
   {#each l as seg, k (k)}{@const label = labelOf(seg)}{@const open =
       seg.ref && openItem(seg.ref)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
@@ -4969,297 +3748,19 @@
   {@const rows = pointRows(pt).map(([k, v]) => ({
     k,
     v,
-    mark: errors.value(`point:${name}.${k}`, shownPoint, name ? `${name}.${k}` : k, pt[k], {
-      what: `${qLabel(k)} of ${name ? escapeHtml(name) : 'this sheet’s device'}`,
+    mark: errors.value(`point:${name}.${k}`, shownPoint, `${name}.${k}`, pt[k], {
+      what: `${qLabel(k)} of ${escapeHtml(name)}`,
       unit: QUANTITY_UNIT.get(k),
     }),
   }))}
   <details class="sop" data-op-point={name}>
-    <summary title={CONTROL_HELP.operatingPoint}>{name || 'this sheet’s device'}</summary>
+    <summary title={CONTROL_HELP.operatingPoint}>{name}</summary>
     <div class="sopgrid">
       {#each rows as { k, v, mark } (k)}<span class="sopq">{@html qLabel(k)}</span><span
           class="sopv">{v}<ErrorMark {mark} about={k} /></span
         ><ErrorReason {mark} />{/each}
     </div>
   </details>
-{/snippet}
-
-<!-- Per-block operating point: one editable field per live bias axis, writing into THIS block's
-     givens at `path`. A field the givens must state (vds, no default) but haven't reads "needs"; body
-     bias (vsb) pre-fills its default 0. A param-driven declaration shows read-only (edit the param). -->
-{#snippet biasCtl(
-  givens: SheetGivens | undefined,
-  report: SizingReport | undefined,
-  path: PartPath,
-)}
-  {@const axes = biasAxesFor(report)}
-  {#if givens && axes.length}
-    <div class="sbiasctl">
-      {#each axes as ax}
-        {@const decl = biasField(givens, ax)}
-        {@const need = report?.needs?.includes(ax) ?? false}
-        {@const beyond = beyondAxes(report).has(ax)}
-        {@const held = report?.bias?.[ax]}
-        {#if isLiteral(decl)}
-          <label
-            class="fld bx"
-            class:need={need || beyond}
-            title={need
-              ? CONTROL_HELP.givensNeeds
-              : beyond
-                ? CONTROL_HELP.givensBeyond
-                : CONTROL_HELP.givensBias}
-          >
-            <span class="k">{@html qLabel(ax)} <span class="u">V</span></span>
-            <input
-              class="num"
-              type="text"
-              inputmode="text"
-              spellcheck="false"
-              placeholder={need ? 'set' : ''}
-              use:fieldMark={decl ?? held}
-              value={decl !== undefined
-                ? fieldText(+decl, 'V')
-                : held !== undefined
-                  ? fieldText(held, 'V')
-                  : ''}
-              onchange={(e) =>
-                commitEng(
-                  e.currentTarget,
-                  report?.bias?.[ax],
-                  (v) => setBias(path, ax, v),
-                  true,
-                  'V',
-                )}
-            />
-          </label>
-        {:else}
-          <span class="bx ro" title={CONTROL_HELP.givensBias}
-            >{@html qLabel(ax)} = <Equation expr={decl ?? ''} /></span
-          >
-        {/if}
-      {/each}
-    </div>
-  {/if}
-{/snippet}
-
-<!-- One composed block as a self-contained card: its sizing, the operating point it's sized at,
-     the scalars it hands up, its failing constraints, and — recursively — its own children, so the
-     composition tree reads as nested modules. `inRef` marks a card living INSIDE a referenced sheet,
-     whose internals belong to the library sheet and are read-only here. -->
-{#snippet childCard(path: PartPath, inRef: boolean = false)}
-  {@const c = reportAt(result, path)}
-  <!-- From the RESOLVED tree: a by-reference child carries its materialized doc plus the ref as
-       provenance. -->
-  {@const block = partAt(resolved.doc, path)}
-  {@const name = path[path.length - 1]}
-  <!-- An authored ref+doc pair is a PINNED snapshot: the embedded copy wins (core rule),
-       so the block is local and editable — only its badge differs. A ref WITHOUT a local
-       doc is live: its internals belong to the library sheet and render read-only. -->
-  {@const authored = inRef ? undefined : partAt(storedDoc, path)}
-  {@const pinned = authored?.ref !== undefined && authored?.doc !== undefined}
-  {@const isRef = inRef || (block?.ref !== undefined && !pinned)}
-  <!-- The block's verdict is the core's (blockOver). A block with none was not
-       calculated, and says why in its own item's words. It still renders — its device control is
-       how a refusal is fixed. -->
-  {@const over = cardOver(path)}
-  {@const bv = shownAs(over)}
-  {@const look = lookOf(bv)}
-  {@const why = blockLines(over, c, path)}
-  {@const at = path.join(PATH_SEP)}
-  {@const bkey = `block:${at}`}
-  <!-- The width is held while the error is estimated, so only the current can carry a mark. -->
-  {@const blockMark = (k: string, v: number | undefined, place = k) =>
-    errors.value(`block:${at}.${place}`, shownPoint, `${at}.${k}`, v, {
-      what: `${qLabel(k)} of ${escapeHtml(at)}`,
-      unit: QUANTITY_UNIT.get(k),
-    })}
-  {@const idMark = blockMark('id', c?.sizing?.ok ? c.sizing.id : undefined, 'row')}
-  <div
-    class="suse"
-    data-verdict={bv}
-    data-block={at}
-    data-item={itemKey({ kind: 'sheet', path: [...path], name: '' })}
-  >
-    <!-- One row per block: its verdict, its name, the device it is bound to, its sizing, the
-         marks of where it comes from, and a column kept free for the sheet's edit controls. -->
-    <div class="suseh">
-      <button
-        type="button"
-        class="btoggle"
-        aria-expanded={opened.has(bkey)}
-        data-block-toggle={at}
-        onclick={() => toggleOpen(bkey)}
-        ><span class="g {wordClass(bv)}" title={wordOf(bv)}>{look.glyph}</span><span class="vh"
-          >{wordOf(bv)}</span
-        ><b class="bname">{name}</b></button
-      >
-      <span class="bdev">
-        <!-- Any block whose entry is local gets the control, at any depth: the binding is written
-             into the doc that holds it. A block inside a live reference has none (authored is
-             undefined there) — its entry belongs to the library sheet. -->
-        {#if authored && (bench.options.length > 0 || authored.device)}
-          {@const bound = authored.device && listedBinding(authored.device, bench.deviceOf)}
-          <span class="dsl" title={CONTROL_HELP.blockDevice}>device</span>
-          <select
-            class="dsel sel"
-            aria-label="device of block {name}"
-            title={`${blockDeviceLabel(bound, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
-            value={bound ?? ''}
-            onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
-          >
-            <option value=""
-              >{boundAt(at)
-                ? `↳ ${boundAt(at)!.name} · the one ${boundAt(at)!.polarity}-channel device`
-                : openAt(at)
-                  ? openAt(at)!.candidates.length
-                    ? `↳ choose a ${openAt(at)!.polarity}-channel device`
-                    : `↳ no ${openAt(at)!.polarity}-channel device loaded`
-                  : path.length === 1
-                    ? `↳ ${primary?.device ?? 'active device'}`
-                    : '↳ parent block’s device'}</option
-            >
-            {#if bound && !bench.options.some((o) => o.binding === bound)}
-              <option value={bound}>{bindingWords(bound, bench.deviceOf)}</option>
-            {/if}
-            {#each bench.options as o}<option value={o.binding}>{o.label}</option>{/each}
-          </select>
-          <!-- Several devices of the type the block declares: one click binds it to one. -->
-          {@const choice = openAt(at)}
-          {#if choice && choice.candidates.length > 1}
-            <span class="spick" data-polarity-choice
-              >{#each choice.candidates as b, k (b)}{k ? ' · ' : ''}<button
-                  type="button"
-                  class="spickb"
-                  title="bind block {at} to {describeBinding(b)}"
-                  onclick={() => setBlockDevice(path, b)}>{describeBinding(b)}</button
-                >{/each}</span
-            >
-          {/if}
-        {/if}
-      </span>
-      <span class="bval">
-        {#if c?.sizing?.ok}
-          <span class="susebind"
-            >W {formatQuantity(c.sizing.W, 'm')} · I<sub>D</sub>
-            {formatQuantity(c.sizing.id, 'A')}<ErrorMark mark={idMark} about="id of {at}" /></span
-          >
-        {:else if !c || c.sizing}
-          <span class="v-none">— {VERDICT_WORDS['not-calculated']}</span>
-        {/if}
-      </span>
-      <span class="bmarks">
-        {#if block?.ref}
-          {#if pinned}
-            <span
-              class="refb pinned"
-              title="pinned snapshot of {block.ref} — the embedded copy wins and no longer tracks the library sheet; internals are local and editable"
-              >⤷ {block.ref} · pinned</span
-            >
-          {:else}
-            <span class="refb" title={CONTROL_HELP.refBlock}>⤷ {block.ref}</span>
-            <!-- Only a MATERIALIZED ref can detach (an unresolved one has nothing to copy —
-                 rendering the button would be a dead control). -->
-            {#if !inRef && block.doc}
-              <button class="detach" title={CONTROL_HELP.detachRef} onclick={() => detachRef(path)}
-                >detach</button
-              >
-            {/if}
-          {/if}
-        {/if}
-      </span>
-      <span class="bfree" data-slot="block">
-        {#if c?.simplification}
-          {@const ra = readAs(c.simplification, path)}
-          <span class="mk {ra.cls}" data-read-as={ra.cls}>{ra.text}</span>
-        {/if}
-        <!-- The declaration on this block's entry: it covers the block and the blocks below it. -->
-        {#if authored}
-          {@const bf = formOf(authored.simplifications)}
-          <select
-            class="sel bsimpl"
-            aria-label="simplification declared on block {name}"
-            title={CONTROL_HELP.blockSimplification}
-            data-block-simplification={at}
-            value={bf.form}
-            onchange={(e) => {
-              const f = (e.currentTarget as HTMLSelectElement).value as Form;
-              setSimplification(path, f, f === 'typed' ? bf.vds || typedStart(c) : '');
-            }}
-          >
-            <option value="none"
-              >{path.length === 1 ? 'inherit from the sheet' : 'inherit from the parent'}</option
-            >
-            <option value="bare">{simplificationLabel('own-gate', true)}</option>
-            <option value="typed">{simplificationLabel('typed', true)}</option>
-          </select>
-          {#if bf.form === 'typed'}
-            <label class="fld bvds"
-              ><input
-                value={bf.vds}
-                size={Math.max(3, bf.vds.length)}
-                aria-label="drain voltage for block {name}"
-                onchange={(e) => {
-                  // An empty drain voltage is not a declaration: the field keeps the last one.
-                  const v = e.currentTarget.value.trim();
-                  if (v) setSimplification(path, 'typed', v);
-                  else e.currentTarget.value = bf.vds;
-                }}
-              /><span class="u">V</span></label
-            >
-          {/if}
-        {/if}
-      </span>
-    </div>
-    <ErrorReason mark={idMark} />
-    <!-- The rest of the block opens from its row: what the device is, why its verdict is what it
-         is, the bias it was sized at, its operating point and the values it hands up. -->
-    <div class="bdetail" hidden={!opened.has(bkey)}>
-      {#if c?.title ?? block?.doc?.title}<p class="btitle">{c?.title ?? block?.doc?.title}</p>{/if}
-      {#if block?.doc?.description}
-        <p class="snote sudesc">{@html mathText(block.doc.description)}</p>
-      {/if}
-      {#if why.length}
-        <div class="sblock" data-block-reason>
-          {#each why as l, k (k)}<p>{@render line(l)}</p>{/each}
-        </div>
-      {/if}
-      {#if c?.sizing?.ok && c.sizing.bias}
-        {@const mark = blockMark('vgs', c.sizing.vgs, 'bias')}
-        <p class="sbias" title={biasHelp(c.sizing.assumed)}>
-          V<sub>GS</sub>
-          {formatQuantity(c.sizing.vgs, 'V')}<ErrorMark {mark} about="vgs of {at}" /> · @ {biasStr(
-            c.sizing.bias,
-            c.sizing.assumed,
-          )}
-        </p>
-        <ErrorReason {mark} />
-      {/if}
-
-      <!-- A referenced block's givens belong to the library sheet — no in-place bias editor
-         (the applied operating point still shows in the sizing line; params remain the
-         customization channel, and detach makes the internals local). -->
-      {#if !isRef}{@render biasCtl(block?.doc?.givens, c?.sizing, path)}{/if}
-      {#if c && Object.keys(c.provides).length}
-        <div class="prov" title={CONTROL_HELP.provide}>
-          {#each Object.entries(c.provides) as [k, v]}<code
-              >{@html qLabel(joinProvide(c.name, k))}={provideText(k, v)}<ErrorMark
-                mark={blockMark(k, v)}
-                about="{k} of {at}"
-              /></code
-            >{/each}
-        </div>
-        {#each Object.entries(c.provides) as [k, v] (k)}<ErrorReason
-            mark={blockMark(k, v)}
-          />{/each}
-      {/if}
-    </div>
-    {#if c?.blocks?.length}
-      <div class="skids">
-        {#each c.blocks as part}{@render childCard([...path, part.name], isRef)}{/each}
-      </div>
-    {/if}
-  </div>
 {/snippet}
 
 {#snippet picker()}
@@ -5293,7 +3794,6 @@
     {@const dpt = refRun?.points[0]}
     {@const dv = cornerVerdict(dpt)}
     {@const dlook = lookOf(dv)}
-    {@const dload = loadContext(dpt?.verdict?.verdict)}
     {@const dline =
       !dpt || waiting || unfound || passes(dpt)
         ? undefined
@@ -5320,7 +3820,7 @@
       <span class="sedge" data-design-point data-verdict={dv}>
         <span class="vbadge {dlook.cls}"
           >{@render verdictGlyph(dv)}
-          {(dload ? capital : String)(wordOf(dv))}{dload}</span
+          {wordOf(dv)}</span
         >
         ·
         {@render advisoryFails(dpt?.verdict)}
@@ -5421,19 +3921,10 @@
 
 <!-- Of several conditions, the one that the numbers are of. -->
 {#snippet shownCondition()}
-  {#if file && (multi || holding) && result && refKey}
+  {#if (multi || holding) && result && refKey}
     <p class="scap sstamp">
       The rows above have the numbers at <b>{condText(refKey)}</b>{#if holding && agg.base}, with
         the hardware sized at <b>{condText(agg.base)}</b>{/if}.
-    </p>
-  {:else if multi && result && refKey}
-    <p class="scap sstamp">
-      detail below is <b>{condText(refKey)}</b> — one of {runs.length} conditions
-    </p>
-  {:else if holding && result && refKey && agg.base}
-    <p class="scap sstamp">
-      detail below is <b>{condText(refKey)}</b>, with the hardware sized at
-      <b>{condText(agg.base)}</b>
     </p>
   {/if}
 {/snippet}
@@ -5447,6 +3938,7 @@
       onclick={bench.openLoad}
       data-load-missing>{name}</button
     >{/snippet}
+  {#if isClosed}{SEP}tables not open{/if}
   {#each missingDevices as m (m.name)}{SEP}no table for {@render load(m.name, m.blocks)}{/each}
   {#each missingTypes as m (m.name)}{SEP}no {@render load(`${m.type} table`, m.blocks)}{/each}
   {#each unchosenTypes as m (m.type)}<span data-bind-type
@@ -5459,7 +3951,7 @@
           onclick={() => bindBlocks(m.blocks, b)}>{describeBinding(b)}</button
         >{/each}</span
     >{/each}
-  {#if rows?.unsupported.length}<OpenItems
+  {#if rows.unsupported.length}<OpenItems
       items={rows.unsupported}
       kind="not supported"
       onGo={clickField}
@@ -5469,7 +3961,7 @@
 <!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
 {#snippet keepAndCompare()}
   <KeepAndCompare
-    counted={host.counted!}
+    counted={host.counted}
     rows={rows!}
     runs={answeredRun?.runs ?? []}
     isCalculating={!answeredRun && evaluator.busy('run')}
@@ -5478,7 +3970,6 @@
     onKept={onKept!}
     sheets={open?.sheets ?? []}
     {bench}
-    {refs}
     onUse={(design) => host.make({ pair: design, path: [] })}
     onNetlist={wiring ? openNetlist : undefined}
   />
@@ -5487,7 +3978,7 @@
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result
      rests on. -->
 {#snippet belowEquations()}
-  <div class="belowequations">
+  <div class="belowequations" class:old={isUpdating || isUnanswered}>
     {@render conditionTable()}
     {@render shownCondition()}
     {#if result}{@render cornerChips(result)}{/if}
@@ -5597,34 +4088,20 @@
       <span class="wireb {wiring.cls}" title={CONTROL_HELP.wiringState} data-wiring
         >{wiring.text}</span
       >
-      <!-- A sheet file opens the comparison from the list of `Compare`, and only its result stands here. -->
-      {#if netlist.outcome || !file}
+      <!-- The list of `Compare` opens the comparison, and its result stands here. -->
+      {#if netlist.outcome}
         <button
-          class={netlist.outcome
-            ? `wireb nlres ${netlist.outcome.same ? 'ok' : 'skip'}`
-            : 'spickb nlact'}
+          class="wireb nlres {netlist.outcome.same ? 'ok' : 'skip'}"
           title={CONTROL_HELP.netlistCompare}
           onclick={(e) => openNetlist(e.currentTarget)}
-          data-netlist-compare={netlist.outcome ? (netlist.outcome.same ? 'same' : 'open') : 'none'}
-          >{netlist.outcome
-            ? `${netlist.outcome.same ? '✓ ' : ''}${netlist.outcome.text}`
-            : 'compare with a netlist'}</button
+          data-netlist-compare={netlist.outcome.same ? 'same' : 'open'}
+          >{netlist.outcome.same ? '✓ ' : ''}{netlist.outcome.text}</button
         >
       {/if}
     {/if}
     {#if refKey && !multi}
       <span class="scond" data-condition={condLabel(refKey)} title={CONTROL_HELP.cornerSelection}
         >at {condText(refKey)}</span
-      >
-    {/if}
-    <!-- What the verdict rests on: a doc-level fact carried on the result, so it costs nothing
-      here and reads the same whichever condition the reference run is. -->
-    {#if evaluated && result?.assumptions?.length}
-      <span class="sassume" title={CONTROL_HELP.assumptions}
-        >sized under {result.assumptions.length}
-        {result.assumptions.length === 1 ? 'assumption' : 'assumptions'}: {result.assumptions.join(
-          ', ',
-        )}</span
       >
     {/if}
     <!-- Which noise the noise rows are: the table's own, or the γ = 1.0 estimate, and any figure a
@@ -5638,35 +4115,15 @@
         >at w0, not scaled: {unscaled.join(', ')}</span
       >
     {/if}
-    <!-- What each held expression came to at this run: the gate bias a node under a gate needs,
-      or the zero a current balance reads. -->
-    {#if evaluated && result?.holdValues && Object.keys(result.holdValues).length}
-      <span class="sassume" data-hold-values title={CONTROL_HELP.holdValues}
-        >holds {Object.entries(result.holdValues)
-          .map(
-            ([name, v]) =>
-              `${cfg.params.find((p) => p.name === name)?.hold ?? name} at ${paramValueText(name, v)}`,
-          )
-          .join(' · ')}</span
-      >
-    {/if}
   </p>
-  {#if result}
-    {@const res = result}
-    {#if delivered.length}
-      <div class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-        current delivered at each imposed voltage: {delivered
-          .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
-          .join(' · ')}{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{@render notCovered(
-            'these currents',
-          )}{/if}
-      </div>
-    {/if}
-    <!-- The simplified circuit, solved beside the design and reported apart from it: a step
-            toward the design, not the design, so its own panel follows all of the design's detail. -->
-    {#if res.simplified && !rows}
-      <SimplifiedReport report={res.simplified} result={res} />
-    {/if}
+  {#if delivered.length}
+    <div class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
+      current delivered at each imposed voltage: {delivered
+        .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
+        .join(' · ')}{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{@render notCovered(
+          'these currents',
+        )}{/if}
+    </div>
   {/if}
 {/snippet}
 
@@ -5745,15 +4202,6 @@
           />{axisEndsText(param)}
         </label>
       {/each}
-      {#each sheetEnds as n (n)}
-        <label class="ckey" data-corner-end={n} title={CONTROL_HELP.cornerEnds}>
-          <input
-            type="checkbox"
-            checked={!selection.excludeEnds.includes(n)}
-            onchange={() => setSelection({ excludeEnds: toggleOut(selection.excludeEnds, n) })}
-          />{n}
-        </label>
-      {/each}
       <span class="scount" data-corner-count
         >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'}</span
       >
@@ -5781,19 +4229,17 @@
     <div class="shead">
       <div class="stitle">
         {@render picker()}
-        {#if file}
-          <input
-            class="filetitle"
-            type="text"
-            aria-label="Title of the sheet"
-            value={pair.sheet.title}
-            onchange={(e) => {
-              const title = e.currentTarget.value.trim();
-              if (title) host.make(sheetFile.setKey(pair, ['title'], title));
-              else e.currentTarget.value = pair.sheet.title;
-            }}
-          />
-        {:else}<strong>{cfg.title}</strong>{/if}
+        <input
+          class="filetitle"
+          type="text"
+          aria-label="Title of the sheet"
+          value={pair.sheet.title}
+          onchange={(e) => {
+            const title = e.currentTarget.value.trim();
+            if (title) host.make(sheetFile.setKey(pair, ['title'], title));
+            else e.currentTarget.value = pair.sheet.title;
+          }}
+        />
         <!-- The verdict of the sheet over every point that is checked, then the count of the points
          that comply, with the ones that could not be answered and the ones never run counted apart. -->
         {#if firstRun}
@@ -5802,24 +4248,29 @@
           <span class="sbusy" data-feasibility data-verdict="none"></span>
         {:else}
           {@const look = lookOf(badgeVerdict)}
-          <!-- A screen reader hears the verdict when it is final, because the region is busy until then. -->
+          <!-- A screen reader hears the verdict when it is final, because the region is busy until then: while
+               the table error can change it, and while it is of the inputs before the last change. -->
           <span
-            class="vbadge {look.cls}"
+            class="vbadge {isUpdating ? 'v-old' : look.cls}"
+            style:min-width={isUpdating ? `${badgeWidth}px` : undefined}
+            bind:this={badge}
             role="status"
-            aria-busy={badgeVerdict === 'calculating'}
+            aria-busy={badgeVerdict === 'calculating' || (!answeredRun && evaluator.busy('run'))}
             title={waiting
               ? undefined
               : sheetVerdict === 'infeasible'
                 ? VERDICT_TITLE.infeasible
                 : CONTROL_HELP.feasBadge}
             data-feasibility
-            data-verdict={badgeVerdict}>{@render verdictGlyph(badgeVerdict)} {verdictWords}</span
+            data-verdict={isUpdating ? 'updating' : badgeVerdict}
+            >{#if isUpdating}updating…{:else}{@render verdictGlyph(badgeVerdict)}
+              {verdictWords}{/if}</span
           >
           {#if badgeStamp}<span class="sheldat" title={CONTROL_HELP.cornerBase} data-badge-stamp
               >{badgeStamp}</span
             >{/if}
         {/if}
-        {#if hasCorners && !waiting}
+        {#if hasCorners && !waiting && !isUnanswered}
           <!-- A count, in a neutral outline: the rows below carry which corners fail. -->
           <span class="compb" title={complianceTitle} data-compliance>{complianceText}</span>
         {/if}
@@ -5852,8 +4303,10 @@
               <button
                 role="menuitem"
                 data-copy-results
-                title={!result || waiting ? NOT_YET : CONTROL_HELP.copyResults}
-                use:disabledWhy={!result || waiting ? { reason: NOT_YET, inline: true } : null}
+                title={!result || waiting || isOld ? NOT_YET : CONTROL_HELP.copyResults}
+                use:disabledWhy={!result || waiting || isOld
+                  ? { reason: NOT_YET, inline: true }
+                  : null}
                 onclick={(e) => {
                   closeMenu(e);
                   copyResults();
@@ -5895,7 +4348,7 @@
     </div>
 
     {@render verdictLine()}
-    {#if report && rows && conversion}
+    {#if report && conversion}
       <ConversionNote
         text={conversion}
         {file}
@@ -5928,7 +4381,7 @@
   <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
        words the run gives for it. A run that started and did not complete shows what it
        calculated before it stopped, said as such. -->
-  {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
+  {#if refRun && refRun.state === 'not-evaluated' && !refRun.result && closedIn(refRun).length < refRun.issues.length}
     <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
       {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
         <p class="sissue">{@render line(l)}</p>
@@ -5947,11 +4400,11 @@
   {/if}
   <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the
        other polarity, a wiring finding. Each line says what the verdict is read against. -->
-  {#if warnLines.length || listedUnitLines.length}
+  {#if shownWarnings.length || listedUnitLines.length}
     <div class="banner warn swarns" data-warnings>
       <span class="g near" aria-hidden="true">!</span>
       <div class="swarnlist">
-        {#each warnLines as w}<p class="pwarn" title={w}>{w}</p>{/each}
+        {#each shownWarnings as w}<p class="pwarn" title={w}>{w}</p>{/each}
         {#each listedUnitLines as w}<p class="pwarn" title={w} data-units>
             {@html markNames(w, unitNames, [])}
           </p>{/each}
@@ -6002,450 +4455,39 @@
     hidden={tab !== 'design'}
     data-pane="design"
   >
-    {#if rows}<FileDesign
-        {host}
-        {rows}
-        stated={imported?.stated}
-        devices={bench.options}
-        deviceOf={bench.deviceOf}
-        onGo={goToField}
-        onCurves={viewer && ((name) => viewer.open(id, name))}
-        {values}
-        simplified={simplifiedCircuit}
-        effects={{
-          rows: choices.rows,
-          outdated: choices.outdated,
-          notReady:
-            choices.ready || waiting || evaluator.busy('run')
-              ? undefined
-              : undecided
-                ? CONTROL_HELP.analysisUndetermined
-                : NOT_YET,
-        }}
-        {tableError}
-        reach={{
-          ranges: outsideRanges,
-          limitOf: limitWords,
-          notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
-        }}
-        before={cornerControl}
-        after={openItems ? undefined : belowEquations}
-        tools={onKept && keepAndCompare}
-        searched={searchedNote}
-        {hintHtmlOf}
-        isWaiting={waiting}
-      />{:else}
-      <div class="sside seg" role="group" aria-label="Show" data-side-switch>
-        <button
-          type="button"
-          data-side="design"
-          aria-pressed={side === 'design'}
-          onclick={() => (side = 'design')}>Design</button
-        >
-        <button
-          type="button"
-          data-side="result"
-          aria-pressed={side === 'result'}
-          onclick={() => (side = 'result')}>Result</button
-        >
-      </div>
-      <div class="scols" data-side={side}>
-        <div class="sdesign" data-column="design">
-          {#each paramGroups as g (g.label)}
-            <div class="sgroup" data-param-group={g.label}>
-              <div class="gh">
-                <span class="glabel" title={g.help}>{g.label}</span>{#if g.note}<span class="x"
-                    >· {g.note}</span
-                  >{/if}
-              </div>
-              <div class="svars">
-                {#each g.params as p}{@render paramRow(p)}{/each}
-              </div>
-            </div>
-          {/each}
-          <!-- The simplification follows the parameters in the design column, because it is a decision
-           about the circuit that the engine proves. The mark under it shows only while a
-           declaration is in force, and names where it comes from. -->
-          <div class="sslot" data-slot="simplification">
-            <div class="ssimpl">
-              <label class="simpl" title={CONTROL_HELP.simplification}>
-                <span class="lab">Simplification</span>
-                <select
-                  class="sel"
-                  aria-label="Simplification for the whole sheet"
-                  data-sheet-simplification
-                  value={sheetTyped ? 'typed' : sheetForm.form}
-                  onchange={(e) => {
-                    const f = (e.currentTarget as HTMLSelectElement).value as Form;
-                    // The typed form is declared once its drain voltage is typed: until then the field
-                    // waits, and nothing is written.
-                    sheetTypedPending = f === 'typed' && sheetForm.form !== 'typed';
-                    if (!sheetTypedPending) setSimplification([], f, sheetForm.vds);
-                  }}
-                >
-                  <option value="none">none declared</option>
-                  <option value="bare">{simplificationLabel('own-gate')}</option>
-                  <option value="typed">{simplificationLabel('typed')}</option>
-                </select>
-                {#if sheetTyped}
-                  <label class="fld bvds"
-                    ><input
-                      value={sheetForm.vds}
-                      size={Math.max(3, sheetForm.vds.length)}
-                      placeholder="V_DS"
-                      aria-label="drain voltage for the whole sheet"
-                      data-sheet-vds
-                      onchange={(e) => {
-                        // An empty drain voltage is not a declaration: the field keeps the last one.
-                        const v = e.currentTarget.value.trim();
-                        if (v) {
-                          sheetTypedPending = false;
-                          setSimplification([], 'typed', v);
-                        } else e.currentTarget.value = sheetForm.vds;
-                      }}
-                    /><span class="u">V</span></label
-                  >
-                {/if}
-              </label>
-              {#if result?.simplified?.declared.length}
-                <span class="mk sim" data-simplified-mark
-                  >simplified circuit · {declaredWords(result.simplified.declared)}</span
-                >
-                <span class="snote"
-                  >the design’s values still come from the full circuit; the simplified circuit is
-                  reported apart, below the checks</span
-                >
-              {/if}
-            </div>
-            <!-- A group that did not settle, with the simplification the engine names to separate it:
-             the button is the designer's declaration, and Undo takes it back. -->
-            {#each separable as g (g.key)}
-              <div class="sgroup" data-separate={g.key}>
-                <span
-                  >{g.members.join(' · ')} did not settle. With {simplificationPhrase('own-gate')},
-                  they no longer read each other.</span
-                >
-                <button type="button" class="btn primary" onclick={declareFromOffer}
-                  >Declare “{simplificationLabel('own-gate', true)}” on the sheet</button
-                >
-              </div>
-            {/each}
-            {#if declaredUndo}
-              <div class="banner info sdeclared" data-declared>
-                <p>
-                  <b>Declared on the sheet:</b>
-                  {simplificationLabel('own-gate', true)}. The full circuit’s searches now start
-                  from the simplified circuit’s values, and the simplified circuit is reported
-                  apart. The design is still solved on the full circuit.
-                  {#if stillUnsettled}
-                    <b data-still-unsettled
-                      >The full circuit still did not settle after the declaration.</b
-                    >
-                  {/if}
-                </p>
-                <span class="act"
-                  ><button type="button" class="btn" data-declared-undo onclick={undoDeclared}
-                    >Undo</button
-                  ></span
-                >
-              </div>
-            {/if}
-          </div>
-          <!-- The bench's corner selection: which conditions, which operating axes and which named range
-           ends count, and where the design is sized. Bench state, never written into the document —
-           the sheet describes the design; which corners count is a property of this bench, and every
-           panel, sweep, map and sensitivity view on it reads the same one. -->
-          <details
-            class="srange"
-            data-range-editor
-            open={rangeOpen}
-            ontoggle={(e) => (rangeOpen = (e.currentTarget as HTMLDetailsElement).open)}
-          >
-            <summary title={CONTROL_HELP.rangeEditor} data-range-count={ownPoints}
-              >Operating range</summary
-            >
-            {#each ownAxes as a, i (i)}
-              <div class="saxis" data-range-axis={a.param}>
-                <select
-                  data-axis-param
-                  value={a.param}
-                  onchange={(e) =>
-                    editAxis(i, { param: (e.currentTarget as HTMLSelectElement).value })}
-                >
-                  {#each axisChoices as n (n)}
-                    <option value={n} disabled={n !== a.param && ownAxes.some((b) => b.param === n)}
-                      >{n}</option
-                    >
-                  {/each}
-                  {#if !axisChoices.includes(a.param)}<option value={a.param}>{a.param}</option
-                    >{/if}
-                </select>
-                from
-                <input
-                  data-axis-lo
-                  value={a.lo}
-                  onchange={(e) => editAxis(i, { lo: (e.currentTarget as HTMLInputElement).value })}
-                />
-                to
-                <input
-                  data-axis-hi
-                  value={a.hi}
-                  onchange={(e) => editAxis(i, { hi: (e.currentTarget as HTMLInputElement).value })}
-                />
-                <button data-axis-drop onclick={() => dropAxis(i)} title="remove this axis"
-                  >×</button
-                >
-              </div>
-            {/each}
-            <div class="saxis">
-              <button
-                data-axis-add
-                use:disabledWhy={axisChoices.some((n) => !ownAxes.some((a) => a.param === n))
-                  ? null
-                  : 'every parameter that can be swept already has an axis'}
-                onclick={addAxis}>add axis</button
-              >
-              {#if axisPlan.cycle}
-                <span class="serr" data-axis-order="refused"
-                  >refused: {axisPlan.cycle.join(' → ')} read each other</span
-                >
-              {/if}
-              {#if cfg.operatingRange?.length}
-                <span data-range-named
-                  >named ends: {cfg.operatingRange.map((e) => e.name).join(', ')}</span
-                >
-              {/if}
-            </div>
-          </details>
-          <!-- The sizing of a single-device sheet: its device, and the bias it is sized at. -->
-          {#if result?.sizing && !multi}
-            <div class="sbindrow">
-              {#if result.sizing.ok}
-                <!-- The sized device, as each block's row reads its own. -->
-                <span class="susebind bind" data-sized
-                  >W {formatQuantity(result.sizing.W, 'm')} · V<sub>GS</sub>
-                  {formatQuantity(result.sizing.vgs, 'V')}<ErrorMark
-                    mark={ownMark('vgs', result.sizing.vgs)}
-                    about="vgs"
-                  /> · I<sub>D</sub>
-                  {formatQuantity(result.sizing.id, 'A')}<ErrorMark
-                    mark={ownMark('id', result.sizing.id)}
-                    about="id"
-                  /></span
-                >
-                {#if biasText}
-                  <span class="sbias" title={biasHelp(result.sizing?.assumed)}>at {biasText}</span>
-                {/if}
-              {/if}
-              {@render biasCtl(storedDoc.givens, result.sizing, [])}
-            </div>
-            {#if result.sizing.ok}
-              <ErrorReason mark={ownMark('vgs', result.sizing.vgs)} />
-              <ErrorReason mark={ownMark('id', result.sizing.id)} />
-            {/if}
-          {/if}
-          <!-- Outside the evaluated gate: these carry each block's device choice, which is exactly what
-           a designer reaches for when a condition was refused for want of one. -->
-          {#if cfg.blocks?.length}
-            <div class="suses">
-              <div class="gh">
-                <span class="glabel" title={CONTROL_HELP.provide}>Composed blocks</span><span
-                  class="x">· each sized on the device it is bound to</span
-                >
-              </div>
-              {#each partsIn(storedDoc) as name}{@render childCard([name])}{/each}
-            </div>
-          {/if}
-        </div>
-        <!-- The result stays in view while the design column scrolls. A result taller than the
-     window scrolls in its own column. -->
-        <div class="sresult" data-column="result">
-          <div class="sctl">
-            {@render cornerControl()}
-          </div>
-          {@render shownCondition()}
-          {#if result}
-            {@const res = result}
-            <div class="gh">
-              <span class="glabel">Checks</span><span class="x"
-                >· {worstByCheck && measuredCorners
-                  ? `worst over the ${measuredCorners} ${measuredCorners === 1 ? 'corner' : 'corners'} measured`
-                  : refKey
-                    ? `at ${condText(refKey)}`
-                    : 'at the sizing condition'}</span
-              >{@render errorLine('all')}
-            </div>
-            <div class="sscroll">
-              <table class="srules ct" role={ROLE.table}>
-                <tbody role={ROLE.rowgroup}>
-                  {#each CHECK_GROUPS as g (g.label)}
-                    {@const rows = checkRows(res, g.physical)}
-                    {@const ranged = g.physical && inputV !== undefined}
-                    {#if rows.length || ranged}
-                      <tr class="grp" role={ROLE.row}
-                        ><td role={ROLE.cell} colspan="4" title={CONTROL_HELP.checkKind}
-                          >{g.label}</td
-                        ><td role={ROLE.cell} class="rcrit" title={CONTROL_HELP.checkKind}
-                          >{rows.some((r) => markable.has(r.id)) ? 'critical' : ''}</td
-                        ></tr
-                      >
-                      <!-- The input range follows the rows that stand for every transistor. -->
-                      {@const lead = rows.findLast((r) => sharedRow(r))}
-                      {#if ranged && !lead}{@render inputRangeRows(g.cls)}{/if}
-                      {#each rows as r}
-                        {@const note = noteOf(r)}
-                        <!-- A width is the same at every corner, so it has no worst one. -->
-                        {@const w = r.minWidth ? undefined : worstByCheck?.get(r.id)}
-                        {@const worstFails = w !== undefined && w.marginPct < 0}
-                        {@const wcheck = w && checkAt(w, r.id)}
-                        {@const marks = errors.check(
-                          `check:${r.id}`,
-                          shownPoint,
-                          r,
-                          checkAs(r.id),
-                          w && wcheck && { ...w, check: wcheck },
-                        )}
-                        <!-- Over several corners the mark follows the worst case: a check that holds
-                           here and fails at another corner reads as failing. A margin that is smaller
-                           than its table error reads as a near miss. -->
-                        {@const isMiss = worstFails || r.status === 'fail'}
-                        {@const shown = checkMark(isMiss ? 'fail' : r.status, !!marks.within)}
-                        {@const isNear = shown === 'borderline'}
-                        {@const key = `check:${r.id}`}
-                        <tr
-                          role={ROLE.row}
-                          class="st-{shown} {g.cls}"
-                          class:hl={shown === 'fail' && r.kind !== 'advisory'}
-                          title={checkTitle(r)}
-                          data-check={r.id}
-                          data-item={rowItem(r)}
-                        >
-                          <td role={ROLE.cell} class="name"
-                            ><span
-                              class="g {STATUS_GLYPH[shown]}"
-                              data-mark={shown}
-                              title={shown === 'amber' || isNear
-                                ? marks.within
-                                  ? CONTROL_HELP.withinTableError
-                                  : CONTROL_HELP.amber
-                                : shown === 'na'
-                                  ? CONTROL_HELP.checkNa
-                                  : undefined}>{CHIP[shown]}</span
-                            ><!-- The check in the designer's words; it opens its note and its scripting
-                               name. --><button
-                              type="button"
-                              class="rid rnote"
-                              aria-expanded={opened.has(key)}
-                              data-note-toggle={r.id}
-                              onclick={() => toggleOpen(key)}>{checkLabelOf(rr.doc, r.id)}</button
-                            ></td
-                          >
-                          {#if r.status === 'na'}
-                            <td role={ROLE.cell} class="m rnum na" colspan="3"
-                              >— {VERDICT_WORDS['not-calculated']}</td
-                            >
-                          {:else}
-                            <td role={ROLE.cell} class="m rnum"
-                              >{checkSideText(rr.doc, r.id, r.lhsValue)}<ErrorMark
-                                mark={marks.lhs}
-                                about={checkLabelOf(rr.doc, r.id)}
-                              /> / {checkSideText(rr.doc, r.id, r.rhsValue)}<ErrorMark
-                                mark={marks.rhs}
-                                about="the limit of {checkLabelOf(rr.doc, r.id)}"
-                              /></td
-                            >
-                            <td
-                              role={ROLE.cell}
-                              class="m rmar"
-                              class:neg={r.marginPct < 0 && !isNear}
-                              class:near={r.marginPct < 0 && isNear}>{checkMarginText(r)}</td
-                            >
-                            <td role={ROLE.cell} class="rbar"
-                              >{@render marginBar(r.marginPct, isNear)}</td
-                            >
-                          {/if}
-                          <td role={ROLE.cell} class="rcrit"
-                            >{#if markable.has(r.id)}<label
-                                ><input
-                                  type="checkbox"
-                                  aria-label="{checkLabelOf(rr.doc, r.id)} is critical"
-                                  data-critical={r.id}
-                                  checked={r.kind !== 'advisory'}
-                                  onchange={(e) => markCritical(r.id, e.currentTarget.checked)}
-                                /></label
-                              >{/if}</td
-                          >
-                        </tr>
-                        <!-- The row keeps its name, value, margin and bar on one line. The relation
-                           and the point where the check is tightest follow whole on this line. -->
-                        <tr
-                          class="rsubrow {g.cls}"
-                          class:hl={shown === 'fail' && r.kind !== 'advisory'}
-                          role={ROLE.row}
-                          data-check-sub={r.id}
-                        >
-                          <td role={ROLE.cell} class="name rsub" colspan="5"
-                            ><span class="m req rrel">{@render relation(r)}</span
-                            >{#if w || noNumberText(r)}<span
-                                class="rsworst"
-                                class:neg={worstFails && !isNear}
-                                class:near={worstFails && isNear}
-                                title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
-                                data-worst-at={r.id}>{@render worstText(r, w, marks.within)}</span
-                              >{/if}{#if r.region === 'saturation' && noHeadroom.length}<span
-                                class="rsworst"
-                                data-no-headroom
-                                >{VERDICT_WORDS['not-calculated']} for {andWords(
-                                  noHeadroom.map((d) => transistor(d.device)),
-                                )}</span
-                              >{/if}{#if setsLength.has(r.id)}<span
-                                class="rsets"
-                                data-sets-length={r.id}>{` · sets ${setsLength.get(r.id)}`}</span
-                              >{/if}{#if marks.within && !w}<span
-                                class="rsworst within"
-                                data-within-error={r.id}
-                                >margin {marks.within.margin} is within its table error of {marks
-                                  .within.error}</span
-                              >{/if}</td
-                          >
-                        </tr>
-                        {#if marks.lhs?.open || marks.rhs?.open}
-                          <tr class="rnoterow {g.cls}" role={ROLE.row} data-error-row={r.id}>
-                            <td role={ROLE.cell} colspan="5"
-                              ><ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} /></td
-                            >
-                          </tr>
-                        {/if}
-                        {#if opened.has(key)}
-                          <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
-                            <td role={ROLE.cell} colspan="5">
-                              {#if r.region === 'saturation'}{@render headroomList()}{/if}
-                              {#if r.minWidth}{@render widthList()}{/if}
-                              {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
-                              {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
-                                  {r.detail}
-                                </p>{/if}
-                              {#if shortRelation(r)}<p class="snote sname">
-                                  relation <Equation expr={r.text} />
-                                </p>{/if}
-                              <p class="snote sname">scripting name <code>{r.id}</code></p>
-                            </td>
-                          </tr>
-                        {/if}
-                        {#if ranged && r === lead}{@render inputRangeRows(g.cls)}{/if}
-                      {/each}
-                    {/if}
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-            {@render cornerChips(res)}
-          {/if}
-          {@render conditionTable()}
-          {@render restsOn()}
-        </div>
-      </div>
-    {/if}
+    <FileDesign
+      {host}
+      {rows}
+      stated={imported?.stated}
+      devices={bench.options}
+      deviceOf={bench.deviceOf}
+      onGo={goToField}
+      onCurves={viewer && ((name) => viewer.open(id, name))}
+      {values}
+      simplified={simplifiedCircuit}
+      effects={{
+        rows: choices.rows,
+        outdated: choices.outdated,
+        notReady:
+          choices.ready || waiting || evaluator.busy('run')
+            ? undefined
+            : undecided
+              ? CONTROL_HELP.analysisUndetermined
+              : NOT_YET,
+      }}
+      {tableError}
+      reach={{
+        ranges: outsideRanges,
+        limitOf: limitWords,
+        notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
+      }}
+      before={cornerControl}
+      after={openItems ? undefined : belowEquations}
+      tools={onKept && keepAndCompare}
+      searched={searchedNote}
+      {hintHtmlOf}
+      isWaiting={waiting}
+    />
   </div>
 
   <!-- Sweep: the margin chart across one value, or the map across two. -->
@@ -6457,7 +4499,7 @@
     hidden={tab !== 'sweep'}
     data-pane="sweep"
   >
-    {#if file && !sweepable.length}
+    {#if !sweepable.length}
       <p class="feas" data-no-sweep>
         {openItems || undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
       </p>
@@ -6733,7 +4775,7 @@
       notReady={undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
       {undecided}
       onSet={setParam}
-      noteOf={(name) => rows?.lengthNotes.get(rows.fieldFor(name)?.id ?? '')}
+      noteOf={(name) => rows.lengthNotes.get(rows.fieldFor(name)?.id ?? '')}
       onMake={(change) => host.make(change)}
     />
     {#if choices.rows}
@@ -6817,55 +4859,13 @@
           </div>
         </details>
       {/if}
-      <!-- The Design tab of a sheet file has the voltage of each node. -->
-      {#if wireRows.length && !rows}
-        <details class="swires" data-wires>
-          <summary title={CONTROL_HELP.wireLevels}
-            >node voltages{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{/if}</summary
-          >
-          <table>
-            <tbody>
-              {#each wireRows as [w, l] (w)}
-                <tr data-wire={w}>
-                  <td class="wname">{w}</td>
-                  <td class="wlevel">{formatQuantity(l.level, 'V')}</td>
-                  <td class="wvia"
-                    >{#if l.seed}{w === 'gnd' ? 'ground' : 'set by the sheet'}{:else}from {@html l.via
-                        .map(relationHtml)
-                        .join(', ')}{/if}</td
-                  >
-                </tr>
-              {/each}
-              {#each res.nodes?.floating ?? [] as group, i (i)}
-                <tr class="wfloat">
-                  <td class="wname">{group.join(', ')}</td>
-                  <td class="wlevel">—</td>
-                  <td class="wvia"
-                    >not determined: neither ground nor an imposed voltage reaches {group.length ===
-                    1
-                      ? 'it'
-                      : 'them'}</td
-                  >
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          {#if sizedDesign}<div class="wnote">
-              {ERROR_UNKNOWN}{@render notCovered('node voltages')}
-            </div>{/if}
-        </details>
-      {/if}
-      {#if (res.sizing?.ok && refRun?.design === 'sized') || blockPoints.length}
+      {#if blockPoints.length}
         <div class="spoints" data-op-points>
           <div class="gh">
             <span class="glabel">Operating points</span><span class="x"
-              >· {pointCount} {pointCount === 1 ? 'device' : 'devices'}</span
+              >· {blockPoints.length} {blockPoints.length === 1 ? 'device' : 'devices'}</span
             >{@render errorLine('here')}
           </div>
-          <!-- The sheet's own device, where the design is sized: its full operating point. -->
-          {#if res.sizing?.ok && refRun?.design === 'sized'}
-            {@render opPoint(operatingPointOf(res.values, res.sizing), '')}
-          {/if}
           {#each blockPoints as b (b.key)}{@render opPoint(b.point, b.name)}{/each}
         </div>
       {/if}
@@ -6899,7 +4899,7 @@
     {#if noteCount}
       <details class="swhy snotes-more" data-range-notes>
         <summary>notes · {noteCount}</summary>
-        {#if report && rows}
+        {#if report}
           <ConversionNote
             text="This sheet is converted from an earlier format."
             {file}
@@ -6919,24 +4919,13 @@
         {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
             {@html typeset(n)}
           </p>{/each}
-        {#each boundGroups as g (g.name)}{@const w = boundWords(g)}
-          {#if file}<p class="pinfo" data-bound-note>{capital(boundNote(g))}.</p>{:else}<p
-              class="pinfo"
-              data-bound-note
-            >
-              {w.who.split(' ')[0]}
-              {#each g.blocks as b, k (b)}{k
-                  ? k === g.blocks.length - 1
-                    ? ' and '
-                    : ', '
-                  : ''}<code>{b}</code>{/each}
-              {w.verb} no device and {w.decl} polarity {g.polarity}; {w.it} sized on
-              <code>{g.name}</code>, the one {g.polarity}-channel device loaded
-            </p>{/if}{/each}
+        {#each boundGroups as g (g.name)}<p class="pinfo" data-bound-note>
+            {capital(boundNote(g))}.
+          </p>{/each}
       </details>
     {/if}
-    {#if cfg.description}
-      {@render clamp('desc', mathText(cfg.description), 'sdesc')}
+    {#if file.description}
+      {@render clamp('desc', mathText(file.description), 'sdesc')}
     {/if}
   </div>
 </div>
@@ -6998,11 +4987,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--s-1) var(--s-2);
-  }
-  .stitle strong {
-    font: var(--t-title);
-    font-size: calc(1.25rem * var(--text-scale));
-    line-height: 1.3;
   }
   /* The title of a sheet file can be typed in its place. It reads as a title until it is pointed at. */
   .filetitle {
@@ -7144,20 +5128,12 @@
   .sside {
     align-self: flex-start;
   }
-  .scols[data-side='design'] .sresult,
-  .scols[data-side='result'] .sdesign {
-    display: none;
-  }
   @container (min-width: 64rem) {
     .sside {
       display: none;
     }
     .scols {
       grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    }
-    .scols[data-side] .sdesign,
-    .scols[data-side] .sresult {
-      display: flex;
     }
     /* The result stays in view while the design column scrolls. A result taller than the
        sheet's box scrolls in its own column. */
@@ -7373,6 +5349,9 @@
     font-size: calc(1rem * var(--text-scale));
     line-height: 1.4375;
   }
+  .example {
+    margin-left: var(--s-2);
+  }
   .vw {
     font-weight: 650;
   }
@@ -7414,11 +5393,6 @@
     text-underline-offset: 2px;
     cursor: pointer;
   }
-  .spickb.nlact {
-    font: var(--t-head);
-    font-size: var(--head);
-    font-weight: 500;
-  }
   .spickb:hover {
     text-decoration-thickness: 2px;
   }
@@ -7448,6 +5422,19 @@
   .vw.und,
   .vw.no {
     color: var(--und);
+  }
+  /* The verdicts of a result that is older than the values on the screen. They keep their words. */
+  .slead.old,
+  .slead.old :global(*),
+  .old .ccl,
+  .old .ccv {
+    color: var(--muted);
+  }
+  .old .vbadge {
+    background: none;
+    border: 1px solid var(--rule);
+    box-shadow: none;
+    color: var(--muted);
   }
   .srest,
   .simposed {
@@ -7843,11 +5830,6 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0 var(--s-5);
   }
-  .suses > .gh,
-  .suse:has(> .bdetail:not([hidden])),
-  .suse:has(> .skids) {
-    grid-column: 1 / -1;
-  }
   @container (max-width: 60rem) {
     .suses {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -7994,10 +5976,6 @@
     background: var(--und-tint);
     font-size: var(--row);
   }
-  /* The heading stands above the fields, also where a short one leaves room beside it. */
-  .sgroup > .gh {
-    flex: 1 0 100%;
-  }
   .sdeclared {
     margin-top: var(--s-1);
   }
@@ -8026,9 +6004,6 @@
     flex-direction: column;
     gap: var(--s-1);
     padding: 0 0 var(--s-2) var(--s-5);
-  }
-  .bdetail[hidden] {
-    display: none;
   }
   .btitle {
     margin: 0;
@@ -8206,16 +6181,8 @@
     min-height: var(--h-row);
     line-height: var(--h-row);
   }
-  .srules td.name {
-    white-space: nowrap;
-  }
   .rid {
     font-weight: 400;
-  }
-  .srules td.na {
-    text-align: left;
-    color: var(--muted);
-    font-family: var(--sans);
   }
   .rmar.neg {
     color: var(--fail);
@@ -8224,20 +6191,8 @@
   .rsworst.near {
     color: var(--near);
   }
-  /* Each check keeps its name, value, margin and bar on one line. Its relation and the point
-     where it is tightest follow whole on a second line, red where it fails there. */
-  .srules td.name {
-    width: 100%;
-  }
   .srules tr:has(+ tr.rsubrow) > td {
     border-bottom: 0;
-  }
-  .srules td.rsub {
-    white-space: normal;
-    line-height: 1.3;
-    padding-block: 0 var(--s-0);
-    font-size: var(--head);
-    color: var(--muted);
   }
   .rsworst::before {
     content: ' · ';
@@ -8255,68 +6210,11 @@
   .rnoterow :global(.terrwhy) {
     padding: 0;
   }
-  @container (max-width: 40rem) {
-    .srules td.rbar .bar {
-      width: 2.5rem;
-    }
-  }
-  /* The box that marks a requirement as critical. The whole cell takes the click. */
-  .srules td.rcrit {
-    padding-right: var(--s-2);
-    text-align: right;
-  }
-  .srules td.rcrit label {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    min-width: 2.5rem;
-    height: var(--h-row);
-    cursor: pointer;
-  }
-  .srules td.rcrit input {
-    margin: 0;
-  }
   /* On a phone-width column the value and the margin of a check take a line of their own under
      its name, and the box stays at the right end of the name. Nothing runs past the edge. */
   @container (max-width: 28rem) {
-    .srules,
-    .srules > tbody {
+    .srules {
       display: block;
-    }
-    .srules > tbody > tr:not(.grp):not(.rnoterow):not(.rsubrow) {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      column-gap: var(--s-2);
-      padding-top: var(--s-0);
-    }
-    .srules > tbody > tr.grp {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .srules > tbody > tr.rnoterow,
-    .srules > tbody > tr.rsubrow {
-      display: block;
-    }
-    .srules > tbody > tr.rsubrow > td {
-      display: block;
-      border-bottom: 1px solid var(--rule);
-    }
-    .srules td.name {
-      grid-column: 1 / 3;
-    }
-    .srules tr:not(.grp) > td.rcrit {
-      grid-area: 1 / 3;
-      border-bottom: 0;
-    }
-    .srules td.rnum,
-    .srules td.rmar {
-      text-align: left;
-    }
-    .srules td.rnum {
-      grid-column: 1;
-    }
-    .srules td.rbar {
-      display: none;
     }
   }
   /* A check's name opens its note, in a row of its own under it. */
@@ -8361,9 +6259,6 @@
   }
   .hlist tbody th {
     font-weight: 600;
-  }
-  .hlist :is(th, td).hnum {
-    text-align: right;
   }
   .hlist .neg {
     color: var(--fail);

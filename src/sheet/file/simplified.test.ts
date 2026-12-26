@@ -371,16 +371,8 @@ describe('a declaration with a mistake', () => {
       'has a name that the tool does not know',
       'no-such',
       [
-        'The simplification no-such, declared on the sheet, is not one that the engine knows.',
+        'The simplification no-such, declared on the sheet, is not one that the tool knows.',
         'Declare no-channel-length-modulation.',
-      ],
-    ],
-    [
-      'names one that the tool does not calculate',
-      'no-body-effect',
-      [
-        'The engine does not evaluate the simplification no-body-effect, declared on the sheet, yet.',
-        'Remove it, or declare no-channel-length-modulation.',
       ],
     ],
     [
@@ -451,7 +443,7 @@ describe('voltages that depend on one another, with drain effects ignored', () =
     });
     expect(failed(r)).toEqual(failed(plain));
     const [there, without] = [{ ...telescopic, ...IGNORED } as FileSheet, telescopic].map((f) =>
-      solvedValuesIn(runSheet(linesOfFile(f), table, undefined, undefined, { settings })),
+      solvedValuesIn(runSheet(linesOfFile(f), table, undefined, { settings })),
     );
     expect(Object.keys(without)).toEqual(expect.arrayContaining(GROUP));
     for (const [name, v] of Object.entries(there))
@@ -557,19 +549,6 @@ describe('a simplified circuit beside the full one', () => {
     const lines = linesOfFile({ ...five, ...IGNORED } as FileSheet);
     const held = evaluateSheet(lines, table, undefined, { imposed: solvedValuesIn(r) });
     expect(held.simplified).toBeUndefined();
-  });
-
-  it('leaves its values and its misses to a view that shows them as tables', () => {
-    const s = both(five).r.simplified!;
-    const all = said(s);
-    const prose = simplifiedText(s, { tables: true }).lines;
-    const left = all.filter((l) => !prose.includes(l));
-    expect(prose.every((l) => all.includes(l))).toBe(true);
-    expect(left.map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
-      'The simplified circuit has mir_err = 0 and V(tail) = 0.489 V.',
-      'The full circuit does not meet its equations at these values.',
-      expect.stringMatching(/^The currents of in, inr, ld and ldr are a factor of /),
-    ]);
   });
 
   it('needs a typed drain voltage where the table holds only one', () => {

@@ -3,9 +3,8 @@
 // delivers.
 import { describe, it, expect } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
-import { operatingPointOf, SOLVE_TOL_REL, withParams } from './index';
+import { SOLVE_TOL_REL, withParams } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
-import { wholeOlder } from './file/older.fixtures';
 import { loadLibrary, partOf, table, withNumbers } from './library.fixtures';
 import type { SheetResult } from './types';
 
@@ -13,7 +12,7 @@ const fiveT = loadLibrary().find((s) => s.file === 'otas/five-transistor-ota.jso
 
 describe('the operating point of each device', () => {
   it('is kept on every sized block of a run that asks for it, and agrees with its sizing', () => {
-    const res = runSheet(fiveT, table, undefined, undefined, { operatingPoint: true });
+    const res = runSheet(fiveT, table, undefined, { operatingPoint: true });
     const blocks = res.blocks ?? [];
     expect(blocks.map((b) => b.name)).toEqual(['bias', 'tail', 'in', 'ldr', 'inr', 'ld']);
     // The bias reference is a block with one transistor in it.
@@ -33,26 +32,17 @@ describe('the operating point of each device', () => {
 
   it('is not kept by a run that does not ask, and asking moves no other number', () => {
     const plain = runSheet(fiveT, table);
-    const asked = runSheet(fiveT, table, undefined, undefined, { operatingPoint: true });
+    const asked = runSheet(fiveT, table, undefined, { operatingPoint: true });
     expect((plain.blocks ?? []).some((b) => b.point !== undefined)).toBe(false);
     const strip = (r: typeof plain) => JSON.stringify(r, (k, v) => (k === 'point' ? undefined : v));
     expect(strip(asked)).toBe(strip(plain));
-  });
-
-  it('is read for the older sheet’s own device from its values, by the same definition', () => {
-    const own = wholeOlder('stages/source-follower');
-    const res = runSheet(own, table);
-    expect(res.sizing?.ok).toBe(true);
-    const pt = operatingPointOf(res.values, res.sizing!);
-    expect(pt.id).toBeCloseTo(res.sizing!.id, 15);
-    expect(Object.keys(pt)).not.toContain('ceiling');
   });
 
   it('is kept by a device that sized and by none that reads a value the solve did not find', () => {
     // Asked for a common mode the pair cannot pass, the tail voltage is not found: every device
     // whose givens read it is not sized and has no point. The bias reference reads nothing that
     // failed, and keeps both.
-    const res = runSheet(withParams(fiveT, { CM_dc: 1.75 }), table, undefined, undefined, {
+    const res = runSheet(withParams(fiveT, { CM_dc: 1.75 }), table, undefined, {
       operatingPoint: true,
     });
     expect(res.solve?.kind).not.toBe('settled');
@@ -73,7 +63,7 @@ describe('the operating point of each device', () => {
     // At gm/ID 12 the inverter's input sits where its PMOS is asked for a gate voltage past the
     // table: the PMOS is refused, with the read recorded, and has no point. The NMOS sized.
     const doc = loadLibrary().find((s) => s.file === 'stages/cmos-inverter-amp.json')!.doc;
-    const res = runSheet(withNumbers(doc, { 'n.gm_id': 12 }), table, undefined, undefined, {
+    const res = runSheet(withNumbers(doc, { 'n.gm_id': 12 }), table, undefined, {
       operatingPoint: true,
     });
     const at = (name: string) => res.blocks!.find((b) => b.name === name)!;
@@ -93,7 +83,6 @@ describe('the operating point of each device', () => {
       device,
       [at, { corner: 'ss', temp: 27 }],
       () => undefined,
-      undefined,
       at,
       {
         operatingPoint: true,

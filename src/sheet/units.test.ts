@@ -9,7 +9,6 @@ import { example, linesOfFile, sought } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { unitsNotChecked, unitsNotCheckedText } from './units';
 import { describe as describeItem, standardProblems } from './describe';
-import type { SheetDoc } from './types';
 
 const unitWarnings = (sheet: LinedSheet): (string | undefined)[][] =>
   validateSheet(sheet)
@@ -316,7 +315,7 @@ describe('values in parallel that are not resistances', () => {
     rhs,
   });
   /** The lines of each item that failed, on the sheet and at the ends of its ranges. */
-  const said = (sheet: LinedSheet | SheetDoc): string[][] => {
+  const said = (sheet: LinedSheet): string[][] => {
     const r = runSheet(sheet);
     return [r.items ?? [], ...(r.rangeEnds ?? []).map((e) => e.items ?? [])]
       .flat()
@@ -324,7 +323,7 @@ describe('values in parallel that are not resistances', () => {
       .map((i) => [...describeItem(i).lines]);
   };
 
-  it.each<[string, LinedSheet | SheetDoc, string]>([
+  it.each<[string, LinedSheet, string]>([
     [
       'an equation',
       linesOfFile(caps({ equations: [half('Ct', 'C1 || C2'), half('twice', '2*Ct')] })),

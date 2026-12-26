@@ -18,18 +18,23 @@ import {
   heldIn,
   isFoundOutside,
   isImposed,
+  isOneOfSeveral,
   isWithinTableError,
   rootsFirst,
   setOf,
 } from './states';
 
-/** The items that failed, the roots first. */
-const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
-  rootsFirst(
-    items.flatMap((i) =>
-      i.status === 'failed' ? [{ kind: i.kind, path: i.path, name: i.name, cause: i.cause }] : [],
-    ),
+/** The items that failed, the roots first. A miss that another operating point can meet (Status.openBy) counts as
+ *  the voltages that leave it open. It is left out where the list has these voltages. */
+function failedItems(items: readonly Item[]): (ItemRef & { cause: Cause })[] {
+  const failed = items.flatMap((i) => (i.status === 'failed' ? [i] : []));
+  const isNamed = failed.some((i) => isOneOfSeveral(i.cause));
+  return rootsFirst(
+    failed
+      .filter((i) => !i.openBy || !isNamed)
+      .map(({ kind, path, name, cause, openBy }) => ({ kind, path, name, cause: openBy ?? cause })),
   );
+}
 
 /**
  * The verdict of one result, by four rules, the first that applies, after two rules ahead of them. Both
@@ -53,7 +58,8 @@ const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
  * nothing. Those two read only numbers that do not follow from the part.
  * No rule reads an item that decides nothing (decidesNothing): an advisory requirement that fails or
  * gives no number, or an equation that only such requirements read. The verdict lists those
- * requirements in `missed` and `notCalculated`.
+ * requirements in `missed` and `notCalculated`. A miss that another operating point can meet (Status.openBy)
+ * leaves the verdict to the other items, and it is never ok.
  * Rule 2 before rule 3 is three-valued logic: one requirement that fails decides, whatever else is
  * not known. The sheet is an item, so a sheet that was not read cannot reach rule 3. Withheld items
  * follow from failed ones, which the list already holds.

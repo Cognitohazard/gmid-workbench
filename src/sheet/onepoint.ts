@@ -25,7 +25,7 @@ import type { FlatDevice, FlatElement } from './flat';
 import { axesOf, signsOf } from './forms';
 import { add, constPoly, factorsOf, mul, type Poly } from './linear';
 import { unionFind } from './nodes';
-import { decomposeGraph } from './structure';
+import { decomposeGraph } from './graph';
 import { idAcrossBox, type CurrentReason, type TableCheckRecord } from './tablecheck';
 import { GROUND, type DeviceNodes } from './types';
 
@@ -67,8 +67,8 @@ export type OnePointReason =
   /** The current of a transistor doesn't move as the rule needs, at this length. */
   | { readonly kind: 'table'; readonly L: number; readonly why: CurrentReason | WrongWay };
 
-/** What the table of a transistor shows at its length, for one placement of it (`in`, `pair[1]`). */
-export type PlacedCheck = TableCheckRecord & { readonly placed: string; readonly L: number };
+/** What the table of a transistor shows at its length. */
+export type LengthCheck = TableCheckRecord & { readonly L: number };
 
 /** The current stays level along an axis of the table, or moves the other way on all of it. */
 export interface WrongWay {
@@ -82,7 +82,7 @@ export interface WrongWay {
  *  that both hold the same transistor at exactly V_DS = 0, because its gate has no effect there. `checks`
  *  has what the tables show for it. */
 export type OnePoint =
-  | { readonly shown: true; readonly checks: readonly PlacedCheck[] }
+  | { readonly shown: true; readonly checks: readonly LengthCheck[] }
   | { readonly shown: false; readonly reason: OnePointReason };
 
 /** The most products that a determinant is expanded into. The largest one in the library has about 1,500.
@@ -133,16 +133,16 @@ export function atMostOnePoint(circuit: SizedCircuit): OnePoint {
     for (const product of products.keys())
       for (const symbol of factorsOf(product)) {
         const slope = slopes.get(symbol);
-        if (slope) read.set(slope.placed, slope);
+        if (slope) read.set(slope.device.name, slope);
       }
   }
 
-  const checks: PlacedCheck[] = [];
-  for (const { device, on, placed } of read.values()) {
+  const checks: LengthCheck[] = [];
+  for (const { device } of read.values()) {
     const { L } = sizedOn(device);
-    const found = currentMoves(circuit, device, on);
+    const found = currentMoves(circuit, device);
     if ('why' in found) return not({ kind: 'table', L, why: found.why });
-    checks.push(...found.checks.map((c) => ({ ...c, placed, L })));
+    checks.push(...found.checks.map((c) => ({ ...c, L })));
   }
   return { shown: true, checks };
 }
@@ -214,8 +214,9 @@ function withoutCurrent(
     for (const c of currents.get(w) ?? [undefined]) {
       if (!c) return undefined;
       if ('device' in c) {
-        same.union(c.on.g, c.on.s);
-        channels.push({ polarity: c.device.line.polarity, nodes: c.on });
+        const { on, line } = c.device;
+        same.union(on.g, on.s);
+        channels.push({ polarity: line.polarity, nodes: on });
       } else if (c.element.element.kind === 'R') same.union(c.element.from, c.element.to);
       else return undefined;
     }
@@ -251,14 +252,11 @@ const ZERO: Range = [0, 0];
 /** What the whole table of a transistor shows at one length, by channel type and length. */
 const WHOLE = new WeakMap<DeviceTable, Map<string, Moves>>();
 
-/** Whether the current of the placement `on` rises with V_GS and V_DS and falls with V_SB, in the part
+/** Whether the current of a transistor rises with V_GS and V_DS and falls with V_SB, in the part
  *  of its table that the circuit can reach. That part holds fewer points than the whole table. The
  *  answer for the whole table is kept, because it holds for every circuit. */
-function currentMoves(
-  { sizedOn, reach }: SizedCircuit,
-  device: FlatDevice,
-  on: DeviceNodes,
-): Moves {
+function currentMoves({ sizedOn, reach }: SizedCircuit, device: FlatDevice): Moves {
+  const { on } = device;
   const { table, L } = sizedOn(device) as { table: DeviceTable; L: number };
   const { polarity } = device.line;
   const signs = signsOf(polarity, axesOf(table));

@@ -2,10 +2,11 @@
 // the exported netlist make of them.
 
 import { describe, expect, it } from 'vitest';
+import { columnOf } from '../../read';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { describe as describeItem } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { runSheet, sizedNetlist, sweepSheet } from '../index';
 import { table } from '../library.fixtures';
 import { solvedValuesIn } from '../types';
@@ -16,7 +17,7 @@ const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 12, vds: 0.5, vsb: 0, id: 1e
 const sheet = (over: object) => ({ formatVersion: 3, title: 'one', transistors: [M1], ...over });
 const linesOf = (file: object) => readSheet(file).lines!;
 const run = (file: object, t: DeviceTable = table) =>
-  evaluateLines(linesOf(file), t, undefined, { settings });
+  evaluateSheet(linesOf(file), t, undefined, { settings });
 /** A choice from 1 to 4 that the sheet leaves open, or that has the value `value`. */
 const choice = (name: string, value?: unknown) => ({
   ...{ name, owner: 'choice', range: { min: 1, max: 4 } },
@@ -47,7 +48,7 @@ it.each([-1, '0/0'])(
   'names a tolerance of %s once, and has no outcome for its requirement',
   (tolPct) => {
     const checks = [{ id: 'c', kind: 'critical', lhs: 'M1.gm', op: '==', rhs: 1, tolPct }];
-    const res = runSheet(linesOf(sheet({ checks })), table, undefined, undefined, { settings });
+    const res = runSheet(linesOf(sheet({ checks })), table, undefined, { settings });
     expect(res.checks[0].status).toBe('na');
     expect(res.verdict!.verdict).toBe('undetermined');
     const errors = res.warnings.filter((w) => w.severity === 'error');
@@ -65,7 +66,7 @@ describe('a component whose value gives no finite number', () => {
       checks: [{ id: 'g', kind: 'critical', lhs: 'M1.gm', op: '>=', rhs: 1 }],
     } as Parameters<typeof ota>[0]);
   const errorsIn = (file: object): (string | undefined)[] => {
-    const res = runSheet(linesOf(file), table, undefined, undefined, { settings });
+    const res = runSheet(linesOf(file), table, undefined, { settings });
     const failed = res.items!.find((i) => i.kind === 'sheet' && i.status === 'failed');
     const { lines = [], fixText } = failed ? describeItem(failed, []) : {};
     return [res.verdict!.verdict, ...lines, ...(fixText ? [fixText] : [])];
@@ -129,7 +130,7 @@ it('sets the gate voltage of a diode-connected transistor by its typed drain-sou
 
 /** The lines of what a sheet file fails for, with the last advice of each item. */
 const failedIn = (file: object, t: DeviceTable = table): string[] => {
-  const res = runSheet(linesOf(file), t, undefined, undefined, { settings });
+  const res = runSheet(linesOf(file), t, undefined, { settings });
   return [res, ...(res.rangeEnds ?? [])]
     .flatMap(({ items = [] }) => items)
     .filter((i) => i.status === 'failed')
@@ -149,7 +150,7 @@ describe('a sheet for one transistor without nodes', () => {
     });
 
   it.each([[{ a0: 40 }], [{ 'M1.gm/M1.gds': 40 }]])('finds a value: %j', (required) => {
-    const res = runSheet(linesOf(alone(required)), table, undefined, undefined, { settings });
+    const res = runSheet(linesOf(alone(required)), table, undefined, { settings });
     expect(res.verdict!.verdict).toBe('feasible');
     expect(res.values.a0).toBeCloseTo(40, 6);
     expect(res.warnings).toEqual([]);
@@ -178,7 +179,7 @@ it('calculates a block with a circuit that has no ports', () => {
 
 describe('a requirement on a column that only the table has', () => {
   const { quantities } = table.grid;
-  const bump = quantities.get('id')!.map(() => 0.2);
+  const bump = columnOf(table.grid, 'id')!.map(() => 0.2);
   const wide = {
     ...table,
     grid: { ...table.grid, quantities: new Map([...quantities, ['bump', bump] as const]) },
@@ -254,7 +255,7 @@ describe('a sweep of a choice', () => {
     const k = { name: 'k', owner: 'choice', value: 2 };
     const lines = linesOf(sheet({ ...y, params: [k], checks }));
     const between = (ends?: { min: number; max: number }) =>
-      sweepSheet(lines, 'k', table, 3, undefined, undefined, { ends });
+      sweepSheet(lines, 'k', table, 3, undefined, { ends });
     expect(between()).toMatchObject({ x: [], none: 'no-ends' });
     expect(between({ min: 3, max: 3 })).toMatchObject({ x: [], none: 'no-ends' });
     expect(between({ min: 1, max: 4 })).toMatchObject({

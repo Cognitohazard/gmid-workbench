@@ -23,17 +23,8 @@ import {
   VGS_GMID10_L05,
 } from '../sheet/library.fixtures';
 import { linesOfFile, oneTransistor, searching, sought } from '../sheet/file/file.fixtures';
-import { olderForm } from '../sheet/lines.fixtures';
 import { generateDemoDevice, withoutColumns } from '../demo';
-import {
-  runSheet,
-  bindingCheck,
-  sheetFile,
-  withParams,
-  type LinedSheet,
-  type SheetRefEntry,
-  type SheetVar,
-} from '../sheet';
+import { runSheet, bindingCheck, sheetFile, withParams, type LinedSheet } from '../sheet';
 import { nameAt } from '../sheet/types';
 import type { DeviceResolver } from '../sheet/eval';
 import type { DeviceTable } from '../types';
@@ -315,44 +306,12 @@ describe('spec application', () => {
   // The remaining refusals have no example in the library today, which is the argument FOR
   // pinning them: they exist to catch authoring drift, so the drift they catch must not be
   // able to arrive without a test failing. A minimal synthetic document is enough — the
-  // picker takes any SheetDoc.
-  const minimal = (param: SheetVar): SheetRefEntry => ({
-    path: 'synthetic/probe',
-    doc: olderForm({
-      title: 'probe',
-      polarity: 'n',
-      params: [param],
-      equations: [],
-      checks: [],
-    }),
-  });
-  const ignoredReason = (param: SheetVar): string =>
-    pickTopology({ CL: 1e-12 }, minimal(param), table, undefined).specIgnored[0].reason;
+  // picker takes the lines of any sheet.
 
   it('refuses a spec name a sheet declares as an implementation choice', () => {
     const doc = valuesOnly({ params: [{ name: 'CL', owner: 'choice', value: 2e-12, unit: 'F' }] });
     const c = pickTopology({ CL: 1e-12 }, { path: 'synthetic/probe', doc }, table);
     expect(c.specIgnored[0].reason).toContain('implementation choice');
-  });
-
-  // Distinct from the above on purpose: an undeclared role is the sheet saying nothing, and
-  // `knobsOf` does not treat it as a knob either — so calling it one would make the two halves
-  // of the same candidate contradict each other.
-  it('refuses a spec name whose role the sheet never declared, without calling it a choice', () => {
-    const reason = ignoredReason({ name: 'CL', value: 2e-12, unit: 'F' });
-    expect(reason).toContain('declares no role');
-    expect(reason).not.toContain('implementation choice');
-  });
-
-  it('refuses a spec name the engine solves', () => {
-    const reason = ignoredReason({
-      name: 'CL',
-      value: 2e-12,
-      unit: 'F',
-      role: 'spec',
-      solveFor: 'something',
-    });
-    expect(reason).toContain('the engine solves');
   });
 
   // A field outside the vocabulary is disclosed rather than dropped. TypeScript blocks it at

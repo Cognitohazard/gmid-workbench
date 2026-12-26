@@ -1,5 +1,5 @@
-// The corner selection: which conditions, which axes of the operating range and which named range
-// ends a bench asks about, and the one function that turns it into the list of corners.
+// The corner selection: which conditions and which axes of the operating range a bench asks about, and
+// the one function that turns it into the list of corners.
 //
 // One selection serves every operation on a bench — the corner run, the sweep, the feasibility map
 // and the sensitivity view — so they cannot disagree about which points are corners. A corner is a
@@ -11,7 +11,7 @@
 
 import type { ConditionKey } from '../types';
 import { conditionKeyId, sameCondition } from '../condition';
-import { addressOf, rangePoints, type RangePoint, type SheetDoc } from '../sheet/types';
+import { addressOf, rangePoints, type RangePoint } from '../sheet/types';
 import type { LinedSheet } from '../sheet/lines';
 import type { CharacterizedDevice } from './index';
 
@@ -23,18 +23,16 @@ import type { CharacterizedDevice } from './index';
  *    address of its value in a design. Every other axis counts, so an axis added later, or declared by
  *    another sheet, counts until the designer leaves it out. An axis left out stays at its design value,
  *    so two of four axes give 4 corners in place of 16.
- *  - `excludeEnds`: the named range ends (by name) the designer left out; every other one counts.
  *  - `base`: where the design is sized; absent, the primary device's nominal condition.
  */
 export interface CornerSelection {
   readonly conditions: 'all' | readonly ConditionKey[];
   readonly excludeAxes: readonly string[];
-  readonly excludeEnds: readonly string[];
   readonly base?: ConditionKey;
 }
 
-/** Every condition, every axis, every named end, sized at the nominal condition. */
-export const ALL_CORNERS: CornerSelection = { conditions: 'all', excludeAxes: [], excludeEnds: [] };
+/** Every condition and every axis, sized at the nominal condition. */
+export const ALL_CORNERS: CornerSelection = { conditions: 'all', excludeAxes: [] };
 
 /** One corner: a condition alone (`point` absent), or a condition at one range point. */
 export interface Corner {
@@ -43,25 +41,19 @@ export interface Corner {
 }
 
 /**
- * The sheet with its operating range cut to the axes and named ends the selection counts. An axis
+ * The sheet with its operating range cut to the axes the selection counts. An axis
  * left out is dropped from `operatingAxes`, so its param keeps its design value at every corner,
  * including in the ends of an axis that reads it. With everything selected the sheet is returned
  * as it is.
  */
-export function selectedRange<D extends SheetDoc | LinedSheet>(
-  doc: D,
-  selection: CornerSelection,
-): D {
-  const { excludeAxes, excludeEnds } = selection;
-  const { operatingAxes, operatingRange, ...rest } = doc;
+export function selectedRange<D extends LinedSheet>(doc: D, selection: CornerSelection): D {
+  const { excludeAxes } = selection;
+  const { operatingAxes, ...rest } = doc;
   const keptAxes = operatingAxes?.filter((a) => !excludeAxes.includes(addressOf(a?.param ?? '')));
-  const keptEnds = operatingRange?.filter((e) => !excludeEnds.includes(e?.name));
-  if (keptAxes?.length === operatingAxes?.length && keptEnds?.length === operatingRange?.length)
-    return doc;
+  if (keptAxes?.length === operatingAxes?.length) return doc;
   return {
     ...rest,
     ...(keptAxes?.length ? { operatingAxes: keptAxes } : {}),
-    ...(keptEnds?.length ? { operatingRange: keptEnds } : {}),
   } as D;
 }
 
@@ -108,7 +100,7 @@ export function selectedConditions(
  */
 export function cornersOf(
   device: CharacterizedDevice | undefined,
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   selection: CornerSelection,
 ): Corner[] {
   const points = rangePoints(selectedRange(doc, selection));
@@ -122,7 +114,7 @@ export function cornersOf(
  *  to the selection, every condition named (a condition no table holds is answered as not
  *  evaluated, never dropped), and the base the design is sized at. `doc`, `keys` and `base` are
  *  the arguments `runConditions` takes. */
-export interface SelectionRun<D extends SheetDoc | LinedSheet = SheetDoc> {
+export interface SelectionRun<D extends LinedSheet = LinedSheet> {
   /** The corners the run answers, from cornersOf: the one place that decides them. */
   readonly corners: readonly Corner[];
   readonly doc: D;
@@ -136,7 +128,7 @@ export interface SelectionRun<D extends SheetDoc | LinedSheet = SheetDoc> {
  *  the corners' conditions, with each named condition no table holds kept in its place so it is
  *  answered as not evaluated, and the range points are the corners' points, the range points of
  *  the cut sheet the engine is given. */
-export function selectionRun<D extends SheetDoc | LinedSheet>(
+export function selectionRun<D extends LinedSheet>(
   device: CharacterizedDevice | undefined,
   doc: D,
   selection: CornerSelection,

@@ -207,11 +207,18 @@ const assumed = (t: AnyTable, field: string, text: string): string =>
  * two holding one table it set aside. The label part is the bare identity, never deviceKey's marked
  * one: a uid is a stored key.
  */
-export function tableUid(t: AnyTable): string {
+export const tableUid = (t: AnyTable): string => uidWith(t, tableContentHash(t));
+
+/** The uid that the app gave a table before its present content hash, where the table has one
+ *  (GridFacts.formerHash). */
+export const formerUid = (t: AnyTable): string | undefined =>
+  t.facts?.formerHash && uidWith(t, t.facts.formerHash);
+
+function uidWith(t: AnyTable, hash: string): string {
   const parts = Object.entries(conditionOf(t.id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([n, v]) => conditionPart(n, v));
-  return `${[t.id.device, ...parts].join(' · ')}#${tableContentHash(t)}`;
+  return `${[t.id.device, ...parts].join(' · ')}#${hash}`;
 }
 
 /** Coerce an untrusted persisted list of conditions (the bench's chosen set). Keys are stored
@@ -361,10 +368,9 @@ export interface Dashboard {
 export const DEFAULT_CORNERS: CornerSelection = {
   conditions: [],
   excludeAxes: [],
-  excludeEnds: [],
 };
 
-/** Coerce an untrusted stored list of names (axes or named ends left out); absent is none. */
+/** Coerce an untrusted stored list of axis names; absent is none. */
 function sanitizeNames(v: unknown): string[] | undefined {
   if (v === undefined) return [];
   if (!Array.isArray(v)) return undefined;
@@ -390,14 +396,11 @@ function sanitizeCorners(v: unknown, lost?: string[]): CornerSelection {
   if (conditions === undefined) lost?.push('corners.conditions');
   const excludeAxes = sanitizeNames(o.excludeAxes);
   if (excludeAxes === undefined) lost?.push('corners.excludeAxes');
-  const excludeEnds = sanitizeNames(o.excludeEnds);
-  if (excludeEnds === undefined) lost?.push('corners.excludeEnds');
   const base = o.base === undefined ? undefined : sanitizeConditionKey(o.base);
   if (o.base !== undefined && !base) lost?.push('corners.base');
   return {
     conditions: conditions ?? DEFAULT_CORNERS.conditions,
     excludeAxes: excludeAxes ?? [],
-    excludeEnds: excludeEnds ?? [],
     ...(base ? { base } : {}),
   };
 }

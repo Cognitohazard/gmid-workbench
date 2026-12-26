@@ -13,7 +13,6 @@
     type FeasibleRange,
     type Limit,
     type LinedSheet,
-    type SheetDoc,
     type SheetVar,
     type sheetFile,
   } from '@gmid/mostab-core';
@@ -44,7 +43,7 @@
     noteOf,
     onMake,
   }: {
-    doc: SheetDoc | LinedSheet;
+    doc: LinedSheet;
     choices: readonly SheetVar[];
     host: ChoiceHost;
     /** The requirements that have a column, the one to rank by at the front: the key of its changes,

@@ -26,7 +26,6 @@ import {
   type Region,
   type SheetBlockReport,
   type SheetCheck,
-  type SheetDoc,
   type SheetResult,
   type SheetSweep,
   type SheetVar,
@@ -37,40 +36,30 @@ import {
   GROUND,
   withDotsAt,
 } from './types';
-import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
+import type { EntryAbout, NetlistAbout, QAWarning } from '../types';
 import { namesOf } from '../expr';
-import {
-  STRUCTURE,
-  undeterminedBy,
-  type Blocker,
-  type Origin,
-  type StructureFinding,
-} from './gate';
+import { STRUCTURE, type Blocker, type Origin, type StructureFinding } from './gate';
 import { chainOf } from './depends';
 import { setterOf } from './setters';
 import {
-  asLines,
   assignments,
   belowOf,
-  inNamesOfSheet,
   isLine,
   isSameEntry,
   leastHeadroomsOf,
   membersOf,
-  openedOf,
   placeOf,
-  smallSheetOf,
   unsupportedPart,
   type LinedSheet,
-  type LinedVar,
   type LineEntry,
   type TransistorLine,
   isBeforeSizing,
   type UnsupportedPart,
-  solvedRelation,
 } from './lines';
 import { expressionSites } from './sites';
-import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
+import { partsOf, sheetOf, type NameMeaning } from './meaning';
+import { reach } from './graph';
+import { treeOf, type SheetTree } from './structure';
 import { expressionProblem, problemAt, unitsNotChecked, type ExpressionProblem } from './units';
 import { widthsNotChecked } from './widths';
 import { fallbacksBehind } from './calculated';
@@ -79,7 +68,6 @@ import { noNumberIn } from './nonumber';
 import {
   describe,
   findingMessage,
-  gapsMessage,
   lineText,
   rowReason,
   structureMessage,
@@ -91,7 +79,6 @@ import {
 } from './describe';
 import {
   failsCause,
-  holdWaitsOn,
   isImposed,
   isOutsideRange,
   pointerTo,
@@ -102,7 +89,6 @@ import {
   type Verdict,
   type NotReadData,
   type OutsideTableData,
-  type RelationField,
   memberOf,
   setOf,
   type CannotEvaluateData,
@@ -303,14 +289,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   const problemOf = (expr: string): ExpressionProblem | undefined => problemIn(at, expr, place);
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);
-  // A wire the wiring states twice withholds nothing the evaluation computes, and the sheet stands
-  // by no design while it does: the sheet's own item fails with it, and the design is shown.
-  const twice = (res.structure ?? []).filter((f) => f.why === 'wiring');
   const out: Item[] = [
-    sheetWritten ??
-      (twice.length
-        ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
-        : { kind: 'sheet', path: [], name: '', status: 'ok' }),
+    sheetWritten ?? { kind: 'sheet', path: [], name: '', status: 'ok' },
     // The finding of the sheet names each part that is left out for a mistake.
     ...(isLine(at) ? [] : (at.unsupported ?? [])).flatMap(({ name, leftOut }): Item[] =>
       leftOut
@@ -324,7 +304,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     ),
   ];
   // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
-  const isBelow = place.tree.isFromFile && place.path !== '' && !sheetWritten && !twice.length;
+  const isBelow = place.path !== '' && !sheetWritten;
   const withheldOn = (name: string): WithheldOn[] | undefined => {
     const c = res.withheld?.[name];
     if (c === undefined) return undefined;
@@ -399,8 +379,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       out.push(w);
       continue;
     }
-    const isSearched = solvedRelation(p) !== undefined;
-    if (!isSearched && !p.hold) {
+    const isSearched = p.relation !== undefined;
+    if (!isSearched) {
       if (res.withheld?.[p.name] === STRUCTURE) {
         out.push({
           kind: 'value',
@@ -455,7 +435,6 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
                     {
                       kind: 'not-read',
                       data: {
-                        why: 'field',
                         where: p.name,
                         message: `param "${p.name}" is not a finite number`,
                         entry: 'param',
@@ -510,7 +489,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         ? withheldOn('W')
         : undefined;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
-    const given = s?.given === undefined ? undefined : line.states[s.given]?.written;
+    const given = s?.given === undefined ? undefined : line.states[s.given]?.expr;
     calculated.set(OWN_DEVICE, () =>
       s?.ok && res.values.feasible !== 0
         ? {
@@ -596,7 +575,6 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         cause: {
           kind: 'not-read',
           data: {
-            why: 'field',
             where: r.id,
             message: `check "${r.id}" has an operator the engine does not know`,
             entry: 'check',
@@ -709,11 +687,9 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       ({ why, at }, i) => blockers.findIndex((b) => b.why === why && isSameEntry(b.at, at)) === i,
     );
   };
-  const counted = place.tree.isFromFile
-    ? out.map((i) =>
-        i.status === 'withheld' ? { ...i, on: withBlockers(i.on, blockersOf(i)) } : i,
-      )
-    : out;
+  const counted = out.map((i) =>
+    i.status === 'withheld' ? { ...i, on: withBlockers(i.on, blockersOf(i)) } : i,
+  );
   return [...markAdvisory(at, counted), ...blockItems];
 }
 
@@ -732,7 +708,7 @@ const withBlockers = (on: readonly WithheldOn[], blockers: readonly Blocker[]): 
 /** Why an expression of a sheet or of a transistor is not read (expressionProblem). What a transistor
  *  states in the names of the sheet that holds it is read at its `place`. */
 function problemIn(at: At, expr: string, place?: SheetPlace): ExpressionProblem | undefined {
-  const sheet = isLine(at) ? smallSheetOf(at) : at;
+  const sheet = isLine(at) ? undefined : at;
   return sheet || !place
     ? expressionProblem(sheet, expr)
     : problemAt(place.tree, expr, place.path, false);
@@ -848,7 +824,7 @@ function readerOf(
         ? i.on[0]
         : { kind: i.kind, path: i.path, name: i.name, cause: 'cannot-evaluate' };
   // The line of a transistor in a sheet file is in the names of that sheet, not in those of its table.
-  const around = isLine(sheet) && inNamesOfSheet(sheet) ? sheetOf(path.slice(0, -1)) : undefined;
+  const around = isLine(sheet) ? sheetOf(path.slice(0, -1)) : undefined;
   const undeclared = (expr: string): string | undefined =>
     around === undefined
       ? namesOf(expr).find((n) => !declared(n))
@@ -1030,29 +1006,10 @@ export function noValueText(items: readonly Item[], name: string): string | unde
  *  list: a search, the device, or an item of a block. A block's other items were pointed when its
  *  list was made. `path` is where the sheet stands in the circuit. */
 export const resolveWithheld = (list: readonly Item[], path: string): Item[] => {
-  const items = list.map((i) => onWhatStoppedIt(i, list));
-  return onWhatHoldsWait(resolveIn(items, path));
-};
-
-/** A hold gives no number because of the item it reads. Where that item itself waits on another,
- *  the hold's record names that other, so a reader is told the cause and not a consequence of it.
- *  Another hold is not that cause: the item may wait on this very hold, and two holds may wait on
- *  each other, so the record then keeps the item that the hold reads. */
-const onWhatHoldsWait = (items: readonly Item[]): Item[] => {
-  const failedHold = (i: Item | undefined): boolean =>
-    i?.status === 'failed' && i.cause.kind === 'cannot-evaluate' && !!i.cause.data.hold;
-  const itemOf = (r: ItemRef): Item | undefined =>
-    items.find((x) => x.kind === r.kind && fullName(x) === fullName(r));
-  return items.map((i) => {
-    if (i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate' || !i.cause.data.hold) return i;
-    const read = i.cause.data.by && itemOf(i.cause.data.by);
-    const cause =
-      read?.status === 'withheld' ? read.on.find((r) => !failedHold(itemOf(r))) : undefined;
-    if (!cause) return i;
-    const { kind, path, name } = cause;
-    const data = { ...i.cause.data, by: { kind, path, name } };
-    return { ...i, cause: { kind: 'cannot-evaluate', data } };
-  });
+  return resolveIn(
+    list.map((i) => onWhatStoppedIt(i, list)),
+    path,
+  );
 };
 
 /** A search that nothing of its range evaluates, stopped by an item that failed in the final
@@ -1301,14 +1258,11 @@ function deviceCause(
     return {
       kind: 'not-read',
       data: {
-        why: 'field',
         where: 'givens',
         message: s.error ?? '',
         device: {
           binding: '',
           ...s.unresolved,
-          // The circuit of a sheet file is made of transistors, and each one is a level of its own.
-          ...(place.tree.isFromFile && place.path ? { isTransistor: true as const } : {}),
         },
       },
     };
@@ -1387,8 +1341,7 @@ function setBy(
 }
 
 /** The kind of a param's item: a search where one finds the value or a statement holds it. */
-export const paramKind = (p: SheetVar): 'search' | 'value' =>
-  solvedRelation(p) || p.hold ? 'search' : 'value';
+export const paramKind = (p: SheetVar): 'search' | 'value' => (p.relation ? 'search' : 'value');
 
 /** The item a finding's `location` names: a path of block names through the sheet, then an entry of
  *  the sheet it reaches — a param, an equation, a check, its device (`givens`) — or the sheet. */
@@ -1424,7 +1377,7 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     const member = at?.members.find((m) => parts.length && m.name === parts[0]);
     if (!member) break;
     path.push(parts.shift() as string);
-    below = openedOf(member);
+    below = belowOf(member);
     at = below && placeOf(below);
   }
   const name = parts.join('.');
@@ -1471,34 +1424,16 @@ export function entryOfItem(
   return list && { sheet: within, list, name };
 }
 
-/** The problems the netlist check raises on one placement of a part. */
-const ON_A_PLACEMENT: ReadonlySet<NetlistAbout['problem']> = new Set([
-  'placement',
-  'short',
-  'diode-flag',
-]);
-
-/** The item a finding of the netlist check names by what it is about: the sheet's own device, or
- *  a selector param of the sheet. Undefined where it names neither. */
+/** The item a finding of the netlist check names by what it is about. Undefined where it names none. */
 function aboutRef(sheet: At | undefined, w: QAWarning): ItemRef | undefined {
   const a = netlistOf(w);
   if (!a || !sheet) return undefined;
-  const { params, line } = placeOf(sheet);
-  // A finding the netlist check raises on a placement (a placement that is not well formed, a
-  // drain and source on one wire, a diode flag its wires contradict) is a finding of the netlist
-  // of the sheet that writes the placement: on that sheet's own item, its location less the last
-  // segment (`nodes` for the sheet's own device, the block's name for a part it composes). The
-  // part's own item is not failed by it.
-  if (ON_A_PLACEMENT.has(a.problem))
+  const { line } = placeOf(sheet);
+  // A transistor with its drain and source on one node, or with a terminal on none, is a finding of the
+  // sheet that writes the transistor: on that sheet's own item, which is its location less the last
+  // segment. The item of the transistor is not failed by it.
+  if (a.problem === 'short' || a.problem === 'no-terminal')
     return { kind: 'sheet', path: (w.location ?? '').split('.').slice(0, -1), name: '' };
-  // A selector the table contradicts is on its own item; where its value is not +1 or -1 that item
-  // holds the finding that its entry is not well formed, and the contradiction is on the sheet.
-  if (a.param) {
-    const p = Array.isArray(params) ? params.find((q) => q.name === a.param) : undefined;
-    if (p && (p.value === 1 || p.value === -1))
-      return { kind: paramKind(p), path: [], name: p.name };
-    if (p) return undefined;
-  }
   if (a.devices?.length === 1 && a.devices[0] === 'givens' && line)
     return { kind: 'device', path: [], name: 'givens' };
   return undefined;
@@ -1510,8 +1445,6 @@ const netlistOf = (w: QAWarning): NetlistAbout | undefined => {
   const { kind: _kind, ...n } = w.about;
   return n;
 };
-const decisionOf = (w: QAWarning): Extract<FindingAbout, { kind: 'decision' }> | undefined =>
-  w.about?.kind === 'decision' ? w.about : undefined;
 const entryOf = (w: QAWarning): EntryAbout | undefined =>
   w.about?.kind === 'entry' ? w.about : undefined;
 
@@ -1529,7 +1462,6 @@ const entryNotWellFormed =
   (w: QAWarning, _ref: ItemRef, stage: { stage?: 'validation' }): Cause => ({
     kind: 'not-read',
     data: {
-      why: 'field',
       where: w.location ?? '',
       message: w.message,
       entry,
@@ -1546,23 +1478,6 @@ const fieldOf = (w: QAWarning): { field?: NonNullable<NotReadData['field']> } =>
   return { field: { name: field, ...rest } };
 };
 
-/** For each of `names` that more than one statement of the sheet sets: the fields that set it. */
-function twiceStatements(
-  sheet: At | undefined,
-  names: readonly string[],
-): { name: string; fields: RelationField[] }[] {
-  const written = sheet && placeOf(sheet).params;
-  const params = Array.isArray(written) ? (written as readonly SheetVar[]) : [];
-  return names.flatMap((name) => {
-    const p = params.find((q) => q?.name === name);
-    if (!p) return [];
-    const fields = (['designConstraint', 'solveFor', 'hold'] as const).filter(
-      (f) => p[f] !== undefined,
-    );
-    return fields.length > 1 ? [{ name, fields }] : [];
-  });
-}
-
 /** A syntax error's cause with the expression and where the parser refuses it, read from the
  *  entry of the sheet that the item names. Any other cause as it is. */
 function withSyntax(cause: Cause, ref: ItemRef, sheet: At | undefined): Cause {
@@ -1577,7 +1492,7 @@ function withSyntax(cause: Cause, ref: ItemRef, sheet: At | undefined): Cause {
         ]
       : [
           ...equations.filter((e) => e.name === ref.name).map((e) => e.expr),
-          ...(params as readonly LinedVar[]).flatMap((p) => (p.name === ref.name ? [p.expr] : [])),
+          ...params.flatMap((p) => (p.name === ref.name ? [p.expr] : [])),
         ];
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
@@ -1587,40 +1502,6 @@ function withSyntax(cause: Cause, ref: ItemRef, sheet: At | undefined): Cause {
   return cause;
 }
 
-/** A cause with the statements of a value that more than one statement sets, where the sheet
- *  shows them. Any other cause as it is. */
-export function withStatements(cause: Cause, sheet: At | undefined): Cause {
-  if (cause.kind !== 'not-determined' || cause.data.why !== 'decision-twice') return cause;
-  const statements = twiceStatements(sheet, cause.data.names);
-  return statements.length ? { ...cause, data: { ...cause.data, statements } } : cause;
-}
-
-/** A finding that the sheet's statements leave a value without one decision, or with two. */
-const decisionCause = (
-  w: QAWarning,
-  d: Extract<FindingAbout, { kind: 'decision' }>,
-  stage: { stage?: 'validation' },
-): Cause => ({
-  kind: 'not-determined',
-  data: {
-    ...(d.decision === 'unmoved'
-      ? { structure: structureProblems(d.names.map(undeterminedBy)) }
-      : {}),
-    why:
-      d.decision === 'twice'
-        ? 'decision-twice'
-        : d.decision === 'range'
-          ? 'range-missing'
-          : d.decision === 'unmoved'
-            ? 'under'
-            : 'decision-missing',
-    names: d.names,
-    message: w.message,
-    ...(d.sizes ? { sizes: d.sizes } : {}),
-    ...stage,
-  },
-});
-
 /**
  * The cause each rule's error finding gives the item it is about. One entry for every rule the
  * sheet's validation and evaluation raise, and no default: a rule added without an entry fails
@@ -1628,61 +1509,15 @@ const decisionCause = (
  * never reaches here; a rule whose errors already have their item is covered where it is raised.
  */
 export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
-  // A key that the format does not read is on what holds it: the sheet, a block or a param.
-  'sheet-format': (w, ref, stage) => ({
-    kind: 'not-read',
-    data: {
-      why: 'format',
-      where: w.location ?? '',
-      message: w.message,
-      ...fieldOf(w),
-      ...(entryOf(w) && (ref.kind !== 'sheet' || ref.path.length)
-        ? { entry: ref.kind === 'sheet' ? ('block' as const) : ('param' as const) }
-        : {}),
-      ...stage,
-    },
-  }),
-  'sheet-ref': (w, _ref, stage) => ({
-    kind: 'not-read',
-    data: {
-      why: 'reference',
-      where: w.location ?? '',
-      message: w.message,
-      ...fieldOf(w),
-      ...stage,
-    },
-  }),
   'sheet-parse': (w, ref, stage) =>
     ref.kind === 'value' || ref.kind === 'requirement'
       ? { kind: 'cannot-evaluate', data: { why: 'syntax', name: ref.name, reason: w.message } }
       : entryNotWellFormed('expression')(w, ref, stage),
-  'sheet-param': (w, ref, stage) => {
-    const d = decisionOf(w);
-    return d ? decisionCause(w, d, stage) : entryNotWellFormed('param')(w, ref, stage);
-  },
-  'sheet-dc-inputs': (w, ref, stage) =>
-    decisionOf(w)
-      ? decisionCause(w, decisionOf(w)!, stage)
-      : ref.kind === 'sheet' && ref.path.length === 0
-        ? {
-            kind: 'not-determined',
-            data: {
-              why: 'assumed-level',
-              names: w.location ? [w.location] : [],
-              message: w.message,
-              ...stage,
-            },
-          }
-        : entryNotWellFormed('param')(w, ref, stage),
-  // A finding of the netlist check about wires or devices is on the device it names, where that
-  // is the sheet's own, or a selector the table contradicts; on the sheet otherwise, with the
-  // wires in `names`. Without them, one located at a param is about the param's own entry: an
-  // axis-sign selector whose value or convention is not one it may take.
-  'sheet-nodes': (w, ref, stage) => {
-    const n = netlistOf(w);
-    if (!n && (ref.kind === 'value' || ref.kind === 'search'))
-      return entryNotWellFormed('selector')(w, ref, stage);
-    const finding: NetlistAbout = n ?? {
+  'sheet-param': entryNotWellFormed('param'),
+  // A finding of the netlist check is on the transistor that it names, or on the sheet, with the nodes in
+  // `names`.
+  'sheet-nodes': (w, _ref, stage) => {
+    const finding: NetlistAbout = netlistOf(w) ?? {
       problem: 'other',
       ...(w.location ? { where: w.location } : {}),
       said: w.message,
@@ -1716,7 +1551,6 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-find': 'covered',
   'sheet-eval': 'never-an-error',
   'sheet-follow-on': 'never-an-error',
-  'sheet-ideal-current': 'never-an-error',
   'sheet-ideal-bias': 'never-an-error',
   'sheet-typed-read': 'never-an-error',
   'sheet-kept-number': 'never-an-error',
@@ -1724,7 +1558,6 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-passthrough': 'never-an-error',
   'sheet-imposed': 'never-an-error',
   'sheet-other-value': 'never-an-error',
-  'sheet-selector': 'never-an-error',
   'sheet-polarity': 'never-an-error',
   'sheet-polarity-bound': 'never-an-error',
   'sheet-mixed-process': 'never-an-error',
@@ -1757,7 +1590,7 @@ const stageOf = (mode: 'evaluation' | 'validation'): { stage?: 'validation' } =>
 /** A finding no rule reads: the item it names fails, with the rule as data. */
 const fallbackCause = (w: QAWarning, _ref: ItemRef, stage: { stage?: 'validation' }): Cause => ({
   kind: 'not-read',
-  data: { why: 'field', where: w.location ?? '', message: w.message, rule: w.rule, ...stage },
+  data: { where: w.location ?? '', message: w.message, rule: w.rule, ...stage },
 });
 
 function findingCause(w: QAWarning, ref: ItemRef, mode: 'evaluation' | 'validation'): Cause {
@@ -1768,7 +1601,7 @@ function findingCause(w: QAWarning, ref: ItemRef, mode: 'evaluation' | 'validati
   if (typeof read !== 'function')
     return {
       kind: 'not-read',
-      data: { why: 'field', where: w.location ?? '', message: w.message, rule: w.rule, ...stage },
+      data: { where: w.location ?? '', message: w.message, rule: w.rule, ...stage },
     };
   return read(w, ref, stage);
 }
@@ -1780,13 +1613,11 @@ function netlistNames(fs: readonly NetlistAbout[]): string[] {
   for (const f of fs)
     for (const n of f.wires?.length
       ? f.wires
-      : f.param
-        ? [f.param]
-        : f.devices?.length
-          ? f.devices
-          : f.where
-            ? [f.where]
-            : [])
+      : f.devices?.length
+        ? f.devices
+        : f.where
+          ? [f.where]
+          : [])
       if (!out.includes(n)) out.push(n);
   return out;
 }
@@ -1794,8 +1625,7 @@ function netlistNames(fs: readonly NetlistAbout[]): string[] {
 /** The cause an item takes when a finding reaches it that already failed: two findings of the
  *  netlist check on one item are one cause listing both, in the order raised; validation's finding
  *  that an entry is not well formed takes the place of a cause that came from evaluating that entry,
- *  whose result cannot be trusted, and of a design resting on an assumed level. Otherwise the
- *  item keeps its first cause. */
+ *  whose result cannot be trusted. Otherwise the item keeps its first cause. */
 function nextCause(prior: Cause, found: Cause): Cause {
   if (
     prior.kind === 'not-determined' &&
@@ -1816,7 +1646,6 @@ function nextCause(prior: Cause, found: Cause): Cause {
       data: { ...prior.data, netlist, names: netlistNames(netlist) },
     };
   }
-  const assumed = prior.kind === 'not-determined' && prior.data.why === 'assumed-level';
   const fromEvaluation =
     !('stage' in prior.data) || (prior.data as { stage?: string }).stage !== 'validation';
   // A syntax error the evaluation read, with where the parser stops, is the more specific of the
@@ -1835,14 +1664,13 @@ function nextCause(prior: Cause, found: Cause): Cause {
     found.data.field?.problem === 'operator';
   if (
     found.kind === 'not-read' &&
-    (found.data.why === 'field' || found.data.why === 'reference') &&
     found.data.stage === 'validation' &&
     fromEvaluation &&
     !sameSyntax &&
     !sameOperator
   )
     return found;
-  return assumed ? found : prior;
+  return prior;
 }
 
 /**
@@ -1870,12 +1698,9 @@ export function withFindings(
     // A block's own findings are on its own items, under its name.
     if (mode === 'evaluation' && ref.path.length) continue;
     const cause = withSyntax(
-      withStatements(
-        covered
-          ? (UNCOVERED[w.rule] ?? fallbackCause)(w, ref, stageOf(mode))
-          : findingCause(w, ref, mode),
-        sheet,
-      ),
+      covered
+        ? (UNCOVERED[w.rule] ?? fallbackCause)(w, ref, stageOf(mode))
+        : findingCause(w, ref, mode),
       ref,
       sheet,
     );
@@ -1950,9 +1775,8 @@ export function tellsFinding(item: Item, items: readonly Item[], w: QAWarning): 
 
 /** The findings of a run that stand on their own, in the words of the item each one is about: those
  *  of its validation (`pre`) that its evaluation does not repeat, then those of its evaluation. One
- *  that says why an item waiting on another was not calculated follows from that other, and so does
- *  one about a hold that another failed item gives no number: the item says so, and the finding is
- *  not repeated here. An error says that the run gives no design, so the finding that an error
+ *  that says why an item waiting on another was not calculated follows from that other: the item says so, and the
+ *  finding is not repeated here. An error says that the run gives no design, so the finding that an error
  *  follows from is an error too. */
 export function standingFindings(
   sheet: LinedSheet,
@@ -1964,15 +1788,12 @@ export function standingFindings(
   const byKey = new Map(items.map((i) => [key(i), i]));
   const keyOf = (w: QAWarning): string => key(aboutRef(sheet, w) ?? locate(sheet, w.location));
   const itemOf = (w: QAWarning): Item | undefined => byKey.get(keyOf(w));
-  const failed = items.filter((i) => i.status === 'failed');
   // The items a finding follows from; undefined for one that stands on its own.
   const followed = (w: QAWarning): readonly ItemRef[] | undefined => {
     const item = itemOf(w);
     const consequence = w.cause !== undefined && w.rule !== 'sheet-solve';
     if (isNote(w) && !consequence) return undefined;
     if (item?.status === 'withheld') return item.on;
-    const by = item?.status === 'failed' && holdWaitsOn(item, failed);
-    if (by) return [by];
     // A failed search is its own finding wherever its item failed, whatever its relation reads.
     return consequence ? (item?.status === 'failed' ? [item] : []) : undefined;
   };
@@ -2074,20 +1895,14 @@ export function standingFindings(
 const isNote = (w: QAWarning): boolean =>
   w.severity !== 'error' && w.rule !== 'sheet-undeclared' && w.rule !== 'sheet-nonfinite';
 
-/** A validation finding in the words of its cause, where its data say what is wrong and how, or that
- *  a device states no drain voltage; any other finding as validation wrote it. A reader with no run
+/** A validation finding in the words of its cause, where its data say what is wrong and how; any other
+ *  finding as validation wrote it. A reader with no run
  *  to look at, such as the import of a file, reads a finding through this function too. */
-export function inWordsOfCause(w: QAWarning, from: SheetDoc | LinedSheet): QAWarning {
-  const sheet = asLines(from);
+export function inWordsOfCause(w: QAWarning, sheet: LinedSheet): QAWarning {
   const ref = aboutRef(sheet, w) ?? locate(sheet, w.location);
-  if (w.about?.kind === 'entry' && w.about.problem === 'no-drain')
-    return { ...w, message: gapsMessage([{ axis: 'vds' }], false, false, ref) };
   if (w.severity !== 'error') return w;
   const covered = FINDING_CAUSES[w.rule] === 'covered' ? UNCOVERED[w.rule] : undefined;
-  const cause = withStatements(
-    covered?.(w, ref, stageOf('validation')) ?? findingCause(w, ref, 'validation'),
-    sheet,
-  );
+  const cause = covered?.(w, ref, stageOf('validation')) ?? findingCause(w, ref, 'validation');
   const message = validationText(cause, ref);
   return message === undefined ? w : { ...w, message };
 }
@@ -2095,7 +1910,6 @@ export function inWordsOfCause(w: QAWarning, from: SheetDoc | LinedSheet): QAWar
 /** The warnings of a run in the names of its sheet. A sheet file writes `M1.gm` for what the calculation
  *  names `M1__gm`. */
 export function inSheetNames(sheet: LinedSheet, warnings: readonly QAWarning[]): QAWarning[] {
-  if (!sheet.fromFile) return [...warnings];
   const parts = new Set<string>([TABLE_AFFIX]);
   for (const { at, member } of treeOf(sheet).levels.values()) {
     if (member) parts.add(member.name);
@@ -2126,9 +1940,7 @@ export function withValidation(
   sheet: LinedSheet,
   items: readonly Item[],
 ): SheetResult {
-  const structural = pre.filter(
-    (w) => w.rule === 'sheet-nodes' || w.rule === 'sheet-format',
-  ).length;
+  const structural = pre.filter((w) => w.rule === 'sheet-nodes').length;
   const nodes =
     res.nodes && structural && res.nodes.state !== 'not-applicable'
       ? {
@@ -2179,11 +1991,11 @@ export const withReasons = (
   });
 
 /** Whether a validation finding is about the sheet as a whole rather than about an entry a run
- *  evaluates: a finding of the netlist check, one about a decision, or one that names no entry. A
+ *  evaluates: a finding of the netlist check, or one that names no entry. A
  *  range end's list takes the findings about the entries its run evaluates (see runSheet); one
  *  about the sheet as a whole is read in the design point's list. */
 export function aboutTheSheet(sheet: LinedSheet, w: QAWarning): boolean {
-  if (w.about?.kind === 'netlist' || w.about?.kind === 'decision') return true;
+  if (w.about?.kind === 'netlist') return true;
   const ref = aboutRef(sheet, w) ?? locate(sheet, w.location);
   return ref.kind === 'sheet' && ref.path.length === 0;
 }
@@ -2403,7 +2215,7 @@ export function blockLists(
     // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
     // row of a transistor names the transistor, as its sheet does.
     const checks =
-      inside && isLine(inside) && inNamesOfSheet(inside)
+      inside && isLine(inside)
         ? withReasons(b.checks, itemsWithin(items, path), [b.name])
         : withReasons(b.checks, own);
     return {

@@ -5,7 +5,7 @@ import { signedMirrorDemo, withColumns } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { lookup, lookupByGmId, lookupByQuantity } from '../lookup';
-import { diodeGrid, sliceGrid } from '../read';
+import { columnOf, diodeGrid, sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import { table as simpleTable } from './library.fixtures';
 import { NoSpan, hasOneSign, type Range, type Span } from './span';
@@ -135,7 +135,7 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
   it('has slopes of both signs where the table has a fault', () => {
     // gm raised by a fifth at the points where V_SB is 0.5 V. gm/ID then rises steeply into them and
     // falls after them, and so does the gate voltage of a fixed gm/ID.
-    const [gm, vsb] = ['gm', 'vsb'].map((q) => t.grid.quantities.get(q)!);
+    const [gm, vsb] = ['gm', 'vsb'].map((q) => columnOf(t.grid, q)!);
     const faulty = withColumns(t, { gm: gm.map((v, i) => (vsb[i] === 0.5 ? 1.2 * v : v)) });
     const over = (on: DeviceTable): Span =>
       spans(on, {
@@ -207,7 +207,7 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
         expect(reasonOf(refused)).toMatchObject({ kind: 'table-reach', axis: 'vgs' });
       // Where a leakage current adds to it, gm/ID falls again below its peak.
       const leaking = withColumns(cut, {
-        id: cut.grid.quantities.get('id')!.map((i) => i + Math.sign(i || 1) * 3 * Math.abs(last)),
+        id: columnOf(cut.grid, 'id')!.map((i) => i + Math.sign(i || 1) * 3 * Math.abs(last)),
       });
       expect(reasonOf(() => read([0.02, 0.15], leaking).at('id'))).toMatchObject({
         kind: 'table-reach',

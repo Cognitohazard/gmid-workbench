@@ -64,27 +64,8 @@ export type ProofReason =
   /** The unknown is settled together with others by repetition. */
   | { readonly kind: 'group'; readonly members: readonly string[] }
   /** The relation reads `name`, an unknown found earlier whose root is not shown to be the only
-   *  one in its own range. */
+   *  one in its own range. At fixed sizes, no unknown found earlier is. */
   | { readonly kind: 'earlier'; readonly name: string }
-  /** At fixed sizes, the relation reads `name` where another search landed on it, within that search's
-   *  tolerance of its root, and the engine could not show the sign that the proof needs at every
-   *  value that tolerance allows. `why` says what stopped it:
-   *  - `tolerance`: the relation reads opposite signs, or zero, at the two ends of the bracket
-   *    around that root, so a root of the relation within the tolerance is not excluded;
-   *  - `end`: the search took an end of its range as the root by its tolerance, with no bracket
-   *    around the root;
-   *  - `chain`: the search for `name` read other params found before it, so the tolerance of those
-   *    moves its root by an amount that the engine does not bound;
-   *  - `corner`: at a corner of the brackets, a device is outside its table or not sized;
-   *  - `budget`: the evaluations ran out before every corner of the brackets was read;
-   *  - `circuit`: the circuit isn't shown to move one way with `name` (`circuit` is the reason);
-   *  - `many`: more params than the engine reads the corners of. */
-  | {
-      readonly kind: 'landed';
-      readonly name: string;
-      readonly why: 'tolerance' | 'end' | 'chain' | 'corner' | 'budget' | 'circuit' | 'many';
-      readonly circuit?: OnePointReason;
-    }
   /** The relation reads `name`, which is found again inside its block at each trial value. */
   | { readonly kind: 'block-search'; readonly name: string }
   /** The search is of a block's param, and what its parent sets for the block may still be moving. */

@@ -12,36 +12,43 @@
 // (it is still newer than what the panel shows, which keeps a slider drag live), and only one
 // still running after it is cancelled.
 //
-// The page holds no values of the tables. Before a job goes to the worker, the page reads each table
-// that the worker does not hold yet and hands it over, one at a time (tablevalues.svelte.ts).
+// The page holds no values of the tables. Before a job goes to the worker, the page hands over the file of each
+// table that the worker does not have yet (tablevalues.svelte.ts). The worker reads the parts that the
+// calculation needs, and keeps them up to its share of one limit.
 //
 // When no worker can be started at all, the same jobs run on the page instead. The page is less
 // responsive then, but the answers are the same.
 
 import { tick, untrack } from 'svelte';
 import {
+  keepAtMost,
   sameCondition,
   tablesRead,
   type CharacterizedDevice,
   type ConditionRun,
   type AnyTable,
   type DeviceTable,
-  type SheetRefHit,
-  type SheetRefIndex,
   type TableHeader,
-  headerOf,
 } from '@gmid/mostab-core';
 import SheetWorker from './sheet.worker.ts?worker&inline';
 import { tableUid } from './dashboard';
 import { devicesOf, type Bench } from './families';
-import { readValues } from './tablevalues.svelte';
+import {
+  blockBytes,
+  closeValues,
+  files,
+  plainHeader,
+  heldTable,
+  unread,
+} from './tablevalues.svelte';
+import type { ReadTable, Values } from './filereading';
 import {
   jobConditions,
   jobRunner,
   type Checked,
   type DeviceOutline,
+  type FromWorker,
   type JobKind,
-  type JobProgress,
   type JobReply,
   type JobRequest,
   type JobResults,
@@ -65,13 +72,11 @@ const PRIORITY: readonly JobKind[] = [
   'sens',
   'props',
   'sweep',
-  'findwhy',
   'errordevice',
   'feasible',
   'worksover',
   'place',
   'map',
-  'inputrange',
   'errors',
 ];
 
@@ -100,7 +105,6 @@ interface Pending {
   about: unknown;
   bench: Bench;
   primary: CharacterizedDevice;
-  refs: SheetRefIndex;
   runs?: readonly ConditionRun[];
   deliver: (result: unknown, answered: Answered<JobKind>) => void;
   fail: (error: string) => void;
@@ -111,6 +115,8 @@ interface Running extends Pending {
   id: number;
   /** Whether the worker has it. Until then the page reads its tables. */
   sent: boolean;
+  /** The tables whose files were opened again for it, after a read of them failed. */
+  reopened: string[];
   /** When its grace period began: when it was sent, or when the worker loaded if that was later. */
   started: number;
   /** A newer request of the same kind is queued behind it. */
@@ -118,58 +124,120 @@ interface Running extends Pending {
 }
 
 /** What takes the messages of the page: a worker, or the page itself (pagePort). */
-type Port = Pick<Worker, 'postMessage' | 'terminate'>;
+export interface Port {
+  postMessage(message: ToWorker, handedOver?: Transferable[]): void;
+  terminate(): void;
+  /** Whether it can read parts of a file, known once it has loaded. */
+  readonly readsFiles: Promise<boolean>;
+}
 
 /** The work of the worker done on the page, one message in each task, so that the page can redraw
  *  between them. */
-function pagePort(hear: (m: JobReply | JobProgress | Checked) => void): Port {
+export function pagePort(hear: (m: FromWorker) => void): Port {
   const run = jobRunner(hear);
   let open = true;
   return {
     postMessage: (m: ToWorker) => void setTimeout(() => open && run(m), 0),
     terminate: () => (open = false),
+    readsFiles: Promise.resolve(false),
   };
 }
 
-/** Send a table to `port` by `message`. Its arrays are handed over, unless the page holds them too. */
-async function sendTable(
-  port: Port,
-  t: AnyTable,
-  message: (t: DeviceTable) => ToWorker,
-): Promise<void> {
-  const { table, kept } = await readValues(t);
-  const buffers = [...table.grid.quantities.values()].map((c) => c.buffer as ArrayBuffer);
-  port.postMessage(message(table), kept ? [] : [...new Set(buffers)]);
+/** `values` as `port` can read them. */
+const readableBy = async (port: Port, values: Values): Promise<Values> =>
+  values instanceof Blob && !(await port.readsFiles)
+    ? new Uint8Array(await values.arrayBuffer())
+    : values;
+
+/** Starts a worker. `hear` gets what it says, and `ended` hears that it stopped by itself, with whether it had
+ *  loaded. Throws where no worker can be started. */
+function startWorker(
+  hear: (m: FromWorker) => void,
+  ended: (e: ErrorEvent, hadLoaded: boolean) => void,
+  loaded: () => void = () => {},
+): Port {
+  const w = new SheetWorker();
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  let hasLoaded = false;
+  w.onmessage = ({ data }: MessageEvent<FromWorker | WorkerReady>) => {
+    if (!('ready' in data)) return hear(data);
+    hasLoaded = true;
+    resolve(data.readsFiles);
+    loaded();
+  };
+  w.onerror = (e) => ended(e, hasLoaded);
+  return {
+    postMessage: (message, handedOver = []) => w.postMessage(message, handedOver),
+    terminate: () => w.terminate(),
+    readsFiles: promise,
+  };
 }
 
-/** What the entry of a stored table says of its values, made again off the page's thread. Rejects when
- *  the table cannot be read or the worker stops. */
-export function checkTable(t: AnyTable): Promise<Checked['checked']> {
+/** A worker of its own for one piece of work, or the page where no worker can be started. `stopped` hears
+ *  that the worker ended by itself. */
+export function startPort(hear: (m: FromWorker) => void, stopped: (e: Error) => void): Port {
+  try {
+    return startWorker(hear, (e) => stopped(new Error(e.message)));
+  } catch {
+    return pagePort(hear);
+  }
+}
+
+/** One piece of work about one table in a worker of its own: `ask` posts it, and `answer` picks what the
+ *  worker says of it. Rejects when the table cannot be read or the worker stops. */
+function askOnce<T>(
+  ask: (port: Port) => Promise<void>,
+  answer: (m: FromWorker) => T | undefined,
+): Promise<T> {
   let port: Port | undefined;
-  return new Promise<Checked['checked']>((resolve, reject) => {
-    const hear = (m: JobReply | JobProgress | Checked | WorkerReady): void => {
-      if ('checked' in m) resolve(m.checked);
-    };
-    try {
-      const w = new SheetWorker();
-      w.onmessage = (e: MessageEvent<Checked | WorkerReady>) => hear(e.data);
-      w.onerror = (e) => reject(new Error(e.message));
-      port = w;
-    } catch {
-      port = pagePort(hear);
-    }
-    sendTable(port, t, (check) => ({ check })).catch(reject);
+  return new Promise<T>((resolve, reject) => {
+    port = startPort((m) => {
+      const a = answer(m);
+      if (a !== undefined) resolve(a);
+    }, reject);
+    ask(port).catch(reject);
   }).finally(() => port?.terminate());
 }
 
-function plainRefs(refs: SheetRefIndex): [string, SheetRefHit][] {
-  return [...refs].map(([k, hit]) => [
-    k,
-    'doc' in hit ? { doc: $state.snapshot(hit.doc) } : { ambiguous: [...hit.ambiguous] },
-  ]);
+/** What a table says of itself, found again from `values` off the page's thread. */
+export const checkValues = (t: AnyTable, values: Values): Promise<Checked['checked']> =>
+  askOnce(
+    async (port) => {
+      const check = [plainHeader(t), await readableBy(port, values)] as [TableHeader, Values];
+      port.postMessage({ check });
+    },
+    (m) => ('checked' in m ? m.checked : undefined),
+  );
+
+/** The same for a table on the bench. `t` can have another identity than the table `at` whose values it has. */
+export async function checkTable(t: AnyTable, at: AnyTable = t): Promise<Checked['checked']> {
+  const { table, values } = await heldTable(at);
+  return checkValues({ ...plainHeader(t), parts: table.parts }, values);
 }
 
-/** A number per object the page has built (a sheet library, the answer of a run), so a request can
+/** The present form of a table that an earlier build stored, made off the page's thread. */
+export const renewTable = (renew: DeviceTable): Promise<ReadTable> =>
+  askOnce(
+    async (port) => port.postMessage({ renew }),
+    (m) => ('renewed' in m ? m.renewed : undefined),
+  );
+
+/** How much the calculations of the page keep of what they read from the tables [bytes]. */
+const LIMIT = 2 ** 31;
+/** The workers that calculate now. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is rendered reads it
+const calculating = new Set<Port>();
+
+/** Gives each worker that calculates, and the page, an equal share of the limit. A worker that is busy gets
+ *  its new share after its calculation. */
+function shareLimit(change: () => void): void {
+  change();
+  const limit = LIMIT / (calculating.size + 1);
+  keepAtMost(limit);
+  for (const port of calculating) port.postMessage({ limit });
+}
+
+/** A number per object the page has built (the answer of a run), so a request can
  *  name the one it means without serializing it. */
 const ids = new WeakMap<object, number>();
 let nextId = 0;
@@ -190,7 +258,6 @@ export class SheetEvaluator {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
   #given = new Map<string, Promise<void>>();
   /** The sheet library the current worker holds. */
-  #refsSent: SheetRefIndex | null = null;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping; #busy is what renders
   #queue = new Map<JobKind, Pending>();
   #running: Running | null = null;
@@ -230,7 +297,6 @@ export class SheetEvaluator {
     ctx: {
       bench: Bench;
       primary: CharacterizedDevice;
-      refs: SheetRefIndex;
       runs?: readonly ConditionRun[];
       about?: A;
       /** Hears what the job says while it runs. */
@@ -241,7 +307,7 @@ export class SheetEvaluator {
   ): void {
     if (this.#disposed) return;
     const snap = $state.snapshot(job) as SheetJob;
-    const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${idOf(ctx.refs)}|${ctx.runs ? idOf(ctx.runs) : ''}`;
+    const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${ctx.runs ? idOf(ctx.runs) : ''}`;
     const { about, onProgress, ...bench } = ctx;
     const done = this.#done.get(job.kind);
     if (done?.key === key) {
@@ -335,11 +401,16 @@ export class SheetEvaluator {
   /** Stop the running job by terminating the worker it runs in; the next pump starts another. */
   #restart(): void {
     this.#running = null;
-    this.#worker?.terminate();
+    this.#stopWorker();
+  }
+
+  #stopWorker(): void {
+    const worker = this.#worker;
+    worker?.terminate();
+    if (worker && calculating.has(worker)) shareLimit(() => calculating.delete(worker));
     this.#worker = null;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
     this.#given = new Map();
-    this.#refsSent = null;
   }
 
   /** Start the next job if nothing is running, then bring the busy indicator up to date. */
@@ -365,30 +436,16 @@ export class SheetEvaluator {
   }
 
   #spawn(): Port {
-    let w: Worker;
-    try {
-      w = new SheetWorker();
-    } catch {
-      this.#inline = true;
-      return this.#onPage();
-    }
     // If the worker stops with an error, its job is lost. If it stopped before it finished
     // loading, this browser cannot run the worker, so every later job runs on the page. If it
     // stopped later (for example, out of memory), the job is reported as failed and the other
     // jobs continue.
-    let loaded = false;
-    w.onmessage = (e: MessageEvent<JobReply | JobProgress | WorkerReady>) => {
-      if (!('ready' in e.data)) return this.#hear(w, e.data);
-      loaded = true;
-      // Start the job's grace period now, so the time spent loading the worker is not counted.
-      if (w === this.#worker && this.#running) this.#running.started = performance.now();
-    };
-    w.onerror = (e) => {
+    const ended = (e: ErrorEvent, hadLoaded: boolean): void => {
       e.preventDefault();
-      if (w !== this.#worker) return;
+      if (port !== this.#worker) return;
       const job = this.#running;
       this.#restart();
-      if (!loaded) this.#inline = true;
+      if (!hadLoaded) this.#inline = true;
       if (job) {
         // Run the job on the page instead, unless a newer request of its kind replaced it.
         if (this.#inline) {
@@ -397,14 +454,29 @@ export class SheetEvaluator {
       }
       this.#settle();
     };
-    return w;
+    // Start the job's grace period once the worker has loaded, so that time is not counted.
+    const loaded = (): void => {
+      if (port === this.#worker && this.#running) this.#running.started = performance.now();
+    };
+    let port: Port;
+    try {
+      port = startWorker((m) => this.#hear(port, m), ended, loaded);
+    } catch {
+      this.#inline = true;
+      return this.#onPage();
+    }
+    shareLimit(() => calculating.add(port));
+    return port;
   }
 
-  #hear(port: Port, m: JobReply | JobProgress | Checked): void {
+  #hear(port: Port, m: FromWorker): void {
     const job = this.#running;
     if (port !== this.#worker || !job || !('id' in m) || m.id !== job.id) return; // a job since abandoned
     if ('progress' in m) job.onProgress?.(m.progress);
-    else this.#finish(job, m);
+    else if (!m.ok && m.unread !== undefined) {
+      this.#stopWorker();
+      void this.#reopen(job, m.unread, m.error);
+    } else this.#finish(job, m);
   }
 
   #finish(job: Running, r: JobReply): void {
@@ -416,6 +488,28 @@ export class SheetEvaluator {
     this.#settle();
   }
 
+  /** A part of the table `uid` could not be read. Its file can have a new date or another place, so the job runs
+   *  once more where the same table is there. */
+  async #reopen(job: Running, uid: string, error: string): Promise<void> {
+    const isAgain = job.reopened.includes(uid);
+    if (!isAgain && (await files.again(uid))) {
+      if (this.#running !== job) return;
+      job.reopened.push(uid);
+      job.sent = false;
+      void this.#send(job, this.#port());
+      return;
+    }
+    if (!unread.has(uid)) closeValues(uid, isAgain ? 'damaged' : 'lost');
+    await this.#endUnread(job, error);
+  }
+
+  /** End a job for which a table could not be read. The bench now leaves that table out, so a caller whose
+   *  request reads the bench asks again first. */
+  async #endUnread(job: Running, error: string): Promise<void> {
+    await tick();
+    if (this.#running === job) this.#finish(job, { id: job.id, ok: false, error });
+  }
+
   #pump(): void {
     if (this.#running || this.#disposed) return;
     const kind = PRIORITY.find((k) => this.#queue.has(k));
@@ -423,7 +517,8 @@ export class SheetEvaluator {
     const p = this.#queue.get(kind) as Pending;
     this.#queue.delete(kind);
     const id = ++this.#seq;
-    this.#running = { ...p, id, sent: false, started: performance.now(), superseded: false };
+    const started = performance.now();
+    this.#running = { ...p, id, sent: false, reopened: [], started, superseded: false };
     void this.#send(this.#running, this.#port());
   }
 
@@ -433,22 +528,14 @@ export class SheetEvaluator {
     // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
     // of what it evaluates rather than of the whole bench.
     for (const uid of [...this.#given.keys()]) if (!keep.has(uid)) this.#given.delete(uid);
-    port.postMessage({ keep: [...keep] } satisfies ToWorker);
+    port.postMessage({ keep: [...keep] });
     try {
       for (const t of evaluated) {
         await this.#give(port, t);
         if (this.#running !== job) return; // withdrawn, or replaced by a newer request
       }
     } catch (err) {
-      // The bench now leaves that table out, so a caller whose request reads the bench asks again.
-      await tick();
-      if (this.#running === job)
-        this.#finish(job, { id: job.id, ok: false, error: (err as Error).message });
-      return;
-    }
-    if (this.#refsSent !== job.refs) {
-      request.refs = plainRefs(job.refs);
-      this.#refsSent = job.refs;
+      return this.#endUnread(job, (err as Error).message);
     }
     job.sent = true;
     job.started = performance.now();
@@ -460,7 +547,12 @@ export class SheetEvaluator {
     const uid = tableUid(t);
     let giving = given.get(uid);
     if (!giving) {
-      giving = sendTable(port, t, (table) => ({ table: [uid, table] }));
+      const give = async (): Promise<void> => {
+        const { table, values } = await heldTable(t);
+        const readable = port.readsFiles.then((can) => (can ? values : blockBytes(t)));
+        port.postMessage({ table: [uid, table, await readable] });
+      };
+      giving = give();
       giving.catch(() => given.delete(uid));
       given.set(uid, giving);
     }
@@ -473,7 +565,6 @@ export class SheetEvaluator {
     const { devices, bindings, byPolarity } = devicesOf(p.job.doc, {
       primary: p.primary,
       deviceOf: p.bench.deviceOf,
-      refs: p.refs,
     });
     const outlines = [...devices.values()].map((d): DeviceOutline => ({
       // The members the nominal rule set aside are for the bench's own display (the QA list), not for a run.
@@ -488,7 +579,6 @@ export class SheetEvaluator {
     // the sheet, so a job at one condition of a nine-condition device reads one table, not nine.
     const conditions = jobConditions(p.job);
     const evaluated = tablesRead(p.job.doc, p.primary, conditions, p.bench.deviceOf, {
-      refs: p.refs,
       ...(p.job.kind === 'sweep' ? { sweep: p.job.param } : {}),
     });
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message
@@ -496,7 +586,7 @@ export class SheetEvaluator {
     const headers = [...devices.values()].flatMap((d) =>
       d.conditions.flatMap((t): [string, TableHeader][] => {
         const uid = tableUid(t);
-        return full.has(uid) ? [] : [[uid, $state.snapshot(headerOf(t)) as TableHeader]];
+        return full.has(uid) ? [] : [[uid, plainHeader(t)]];
       }),
     );
     return {

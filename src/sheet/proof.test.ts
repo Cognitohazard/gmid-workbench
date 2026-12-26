@@ -11,10 +11,9 @@ import { describe as describeItem, fixOf, lineText, standardProblems, textOf } f
 import type { FileTransistor } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
-import { wholeOlder } from './file/older.fixtures';
 import { chain, constrained, follower, twoNodes } from './followers.fixtures';
 import type { LinedSheet } from './lines';
-import { analyzeStructure } from './structure';
+import { circuitGraph } from './structure';
 import type { ProofReason } from './proof';
 import { type Cause, type Item } from './states';
 import { verdictOf } from './verdict';
@@ -23,7 +22,8 @@ import { CONSTANTS } from '../constants';
 import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
-import type { SheetDoc, SheetResult, SheetVar } from './types';
+import type { SheetResult } from './types';
+import { columnOf } from '../read';
 
 /** The library table with gate and drain voltages up to the 1.8 V supply of the library. */
 const toSupply = generateDemoDevice({
@@ -88,25 +88,6 @@ describe.each<[string, () => DeviceTable]>([
       expect(r.verdict?.verdict).toBe('infeasible');
     },
   );
-
-  it('shows a relation where another transistor moves with the node', () => {
-    // The folded cascode's bias wire, made unreachable and given the range its wiring allows.
-    const base = wholeOlder('otas/folded-cascode-ota');
-    const doc: SheetDoc = {
-      ...base,
-      params: base.params.map((p) => {
-        if (p.name !== 'V_bp') return p;
-        const { min: _min, max: _max, solveFor: _solveFor, ...rest } = p;
-        return { ...rest, designConstraint: { lhs: '2*V_bp', rhs: 'pbias__V_b + 5' } } as SheetVar;
-      }),
-    };
-    const c = searchCause(runSheet(doc, t).items, 'V_bp');
-    expect(c).toMatchObject({
-      kind: 'no-solution',
-      data: { direction: { shown: true, way: 'rising' } },
-    });
-    expectStandard(c);
-  });
 });
 
 describe('a full circuit proved to have no solution', () => {
@@ -181,7 +162,7 @@ describe('a full circuit proved to have no solution', () => {
 
 describe('the structure graph of a circuit', () => {
   it('keeps each relation expression and what each name in it stands for', () => {
-    const r = analyzeStructure(follower(0.2));
+    const r = circuitGraph(follower(0.2));
     // Kirchhoff's voltage law from the gate of the follower to its source.
     expect(r.relations.find((x) => x.id === 'c:V(out)')).toMatchObject({
       expr: '(V_in - V_out) - (vgs)',
@@ -194,14 +175,6 @@ describe('the structure graph of a circuit', () => {
       binds: { 'V(out)': 'p:V(out)' },
     });
   });
-
-  it('reads each transistor with the quantities that the caller gives it', () => {
-    const r = analyzeStructure(follower(0.2), {
-      givensAt: (path, g) => (path === 'M2.' ? { ...g, vds: undefined, diode: true } : g),
-    });
-    expect(r.relations.find((x) => x.id === 'g:M2.diode')).toMatchObject({ kind: 'diode' });
-    expect(r.relations.find((x) => x.id === 'g:M1.vds')).toMatchObject({ kind: 'given' });
-  });
 });
 
 describe('a relation with a peak', () => {
@@ -209,7 +182,7 @@ describe('a relation with a peak', () => {
    *  node, and the relation crosses its target on either side of the peak. */
   const wide = wideTable();
   const bumped = (name: string): DeviceTable => {
-    const vsb = wide.grid.quantities.get('vsb') as Float64Array;
+    const vsb = columnOf(wide.grid, 'vsb')!;
     const col = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
     const out = withColumns(wide, { [name]: col });
     return name === 'bump' ? { ...out, passthrough: new Set([name]) } : out;
@@ -234,8 +207,7 @@ describe('a relation with a peak', () => {
       Object.keys(CONSTANTS).filter((k) => DEVICE_NAMES.has(k) && !META_PUBLISHED.has(k)),
     ).toEqual(['gamma']);
     expect(
-      analyzeStructure(constrained('V(in) + M1.gamma')).relations.find((x) => x.id === 'n:in')
-        ?.binds,
+      circuitGraph(constrained('V(in) + M1.gamma')).relations.find((x) => x.id === 'n:in')?.binds,
     ).toMatchObject({ M1__gamma: 'd:M1.gamma' });
   });
 });
@@ -342,36 +314,13 @@ describe('a search whose node can go beyond a table', () => {
 });
 
 describe('the sentences of a proof', () => {
-  it('give each reason to the message standard, in the words for a sheet of the older form', () => {
+  it('say what the circuit or a table leaves open, to the message standard', () => {
     const c = searchCause(
       runSheet(constrained('V(out) + (V(out) > 0.4 ? 2 : 3)'), table).items,
       'V(out)',
     );
     if (c.kind !== 'no-crossing') throw new Error('expected no crossing');
-    // The words for a sheet file name the law, and they leave out why a search proves nothing.
-    const { law: _law, ...relation } = c.data.relation;
-    const at = [0.28125, 0.9] as const;
-    const on = { device: 'inr' };
     const reasons: ProofReason[] = [
-      ...['', 'inr'].flatMap((device): ProofReason[] => [
-        { kind: 'both-ways', at, device, quantity: 'vgs' },
-        { kind: 'table-turns', device, quantity: 'gm_id', vgs: at, at: {} },
-        { kind: 'table-turns', device, quantity: 'id_w', vgs: at, at: {} },
-      ]),
-      { kind: 'both-ways', at },
-      { kind: 'near-zero', at: 0.9 },
-      { kind: 'limit', at },
-      { kind: 'root', at },
-      { kind: 'jump', form: '>', expr: 'V_s > 0.4' },
-      { kind: 'no-rule', form: '^', expr: '2^V_s' },
-      { kind: 'no-rule', ...on, quantity: 'cgg' },
-      { kind: 'sign', expr: 'V_s - 0.4', values: [-0.4, 0.5] },
-      { kind: 'unknown-name', name: 'V_x' },
-      { kind: 'table-reach', ...on, axis: 'vsb', asked: [0, 1.2], held: [0, 0.9] },
-      { kind: 'table-reach', ...on, axis: 'gm_id', asked: [30, 30], held: [2, 28] },
-      { kind: 'table-reach', ...on, axis: 'id_w', asked: [1, 2], held: [3, 4] },
-      { kind: 'table-shape', ...on, axis: 'vsb' },
-      { kind: 'table-id-not-positive', ...on },
       ...(['below', 'above'] as const).flatMap((side): ProofReason[] => [
         { kind: 'free-node', name: 'V_s', wire: 'tail', side },
         { kind: 'free-node', name: 'V_s', wire: 'tail', side, source: { name: 'I0', kind: 'I' } },
@@ -400,20 +349,14 @@ describe('the sentences of a proof', () => {
           ...more,
         },
       ]),
-      { kind: 'inner-range', name: 'k' },
-      { kind: 'group', members: ['V_s', 'V_x', 'V_y'] },
-      { kind: 'earlier', name: 'V_x' },
-      { kind: 'block-search', name: 'amp.V_x' },
-      { kind: 'block' },
     ];
+    const linesOf = (reason: ProofReason): readonly string[] =>
+      expectStandard({ ...c, data: { ...c.data, direction: { shown: false, reason } } });
+    // A gap in the proof that the designer can do nothing about gets no sentence.
+    const without = linesOf({ kind: 'near-zero', at: 0.9 });
     for (const reason of reasons) {
-      const lines = expectStandard({
-        ...c,
-        data: { ...c.data, relation, direction: { shown: false, reason } },
-      });
-      // One reason or more after the sentence that this is no proof.
-      expect(lines.indexOf('This is not a proof.'), reason.kind).toBeGreaterThan(0);
-      expect(lines.at(-1), reason.kind).not.toBe('This is not a proof.');
+      const lines = linesOf(reason);
+      expect(lines.length, reason.kind).toBeGreaterThan(without.length);
       expect(lines.join(' '), reason.kind).not.toMatch(/undefined|NaN/);
     }
   });
