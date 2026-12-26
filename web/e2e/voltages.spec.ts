@@ -80,17 +80,25 @@ test('each branch is a column to scale, and a click shows what moves a headroom'
   await least.getByRole('button').click();
   await expect(design.locator('[data-moves]')).toHaveAttribute('data-moves', name);
 
-  // Five choices show at first, those with the largest change before the others.
+  // Five choices show at first, those with the largest change before the others. The lengths come last,
+  // each with the length that it rises to.
   await box('M1').getByRole('button').click();
   const choices = design.locator('[data-moves="M1"] [data-move]');
   await expect(choices).toHaveCount(5);
   await design.locator('[data-moves="M1"]').getByRole('button', { name: '1 more' }).click();
   await expect(choices).toHaveCount(6);
-  const changes = (await choices.locator('.effect').allTextContents()).map((text) => {
-    expect(text).toMatch(/^[+−][\d.]+\smV$/);
-    return parseFloat(text.slice(1));
-  });
-  expect(changes).toEqual(changes.toSorted((x, y) => y - x));
+  const texts = await choices.locator('.effect').allInnerTexts();
+  const firstLength = texts.findIndex((text) => text.startsWith('at'));
+  expect(firstLength).toBeGreaterThan(0);
+  for (const group of [texts.slice(0, firstLength), texts.slice(firstLength)]) {
+    const changes = group.map((text) => {
+      expect(text).toMatch(
+        group[0] === texts[0] ? /^[+−][\d.]+\smV$/ : /^at [\d.]+\s[nµ]m\s[+−][\d.]+\smV$/,
+      );
+      return parseFloat(/[+−]([\d.]+)/.exec(text)![1]);
+    });
+    expect(changes).toEqual(changes.toSorted((x, y) => y - x));
+  }
 
   await box('M5').getByRole('button').click();
   const moves = design.locator('[data-moves="M5"]');
@@ -115,9 +123,9 @@ test('each branch is a column to scale, and a click shows what moves a headroom'
   await expect(change).not.toHaveText(wasChange);
   await expect(design.locator('.outdated')).toHaveCount(0);
   // Until the new changes are there, the old ones stay, and nothing says that there will be none.
-  const texts = await said.evaluate((all) => [...all]);
-  expect(texts.length).toBeGreaterThan(0);
-  expect(texts.filter((text) => text.includes('not calculated'))).toEqual([]);
+  const saidTexts = await said.evaluate((all) => [...all]);
+  expect(saidTexts.length).toBeGreaterThan(0);
+  expect(saidTexts.filter((text) => text.includes('not calculated'))).toEqual([]);
   await expect(headroom('M5')).toHaveText(/^\d+\smV$/);
   await design.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(headroom('M5')).toHaveText(before);

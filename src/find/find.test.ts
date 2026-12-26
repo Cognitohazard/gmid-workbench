@@ -7,11 +7,17 @@
 
 import { describe, expect, it } from 'vitest';
 import { headerOf } from '../lookup';
-import { conditionLabelIn, groupDevices, runConditions, valuesOf } from '../corners';
+import {
+  conditionLabelIn,
+  groupDevices,
+  runConditions,
+  valuesOf,
+  type DeviceLookup,
+} from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { lineText as rawText, evaluateSheet, standardProblems, validateSheet } from '../sheet';
-import type { Line, SheetVar } from '../sheet';
+import type { Line, NextLength, SheetVar } from '../sheet';
 import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, m1Of, oneTransistor, linesOnTables } from '../sheet/file/file.fixtures';
@@ -31,6 +37,7 @@ import {
   findLength,
   foundFor,
   foundIsCurrent,
+  nextLengths,
   searchLength,
   searchedRanges,
   withFindResult,
@@ -1062,4 +1069,73 @@ it('writes an order as a reader does', () => {
     '22nd',
     '103rd',
   ]);
+});
+
+describe('the length that follows in the table', () => {
+  /** The amplifier at this length [nm], which it types. */
+  const at = (value: number, range?: FileRange, more?: More): FileSheet =>
+    ampFile(1, [], { value: value * nm, ...(range ? { range } : {}) }, more);
+  const next = (
+    doc: LinedSheet,
+    dev = device,
+    deviceOf: DeviceLookup = () => undefined,
+  ): [string, NextLength][] =>
+    [...nextLengths(doc, dev, TT, deviceOf)].map(([name, l]) => [
+      name,
+      typeof l === 'number' ? um(l) : l,
+    ]);
+  const of = (file: FileSheet) => next(linesOfFile(file));
+
+  it('is the next one that the table stores, also from a length between two stored ones', () => {
+    expect(of(at(500))).toEqual([['L_x', 0.7]]);
+    expect(of(at(501))).toEqual([['L_x', 0.7]]);
+    // A length of another file can differ in its last digits.
+    expect(of(at(500.0001))).toEqual([['L_x', 0.7]]);
+    expect(of(at(499.9999))).toEqual([['L_x', 0.7]]);
+  });
+
+  it('ends at the longest length of the table, and at the end of the typed range', () => {
+    expect(of(at(2000))).toEqual([['L_x', 'table']]);
+    expect(of(at(700, { min: 200 * nm, max: 900 * nm }))).toEqual([['L_x', 'range']]);
+    expect(of(at(700, { min: 200 * nm, max: 1000 * nm }))).toEqual([['L_x', 1]]);
+    expect(of(at(2000, { min: 200 * nm, max: 2000 * nm }))).toEqual([['L_x', 'table']]);
+  });
+
+  it('belongs to each choice that a transistor has as its length, whatever its name or its unit', () => {
+    const params: FileParam[] = [
+      { name: 'L_wire', owner: 'choice', value: 500 * nm, unit: 'm' },
+      { name: 'size', owner: 'choice', value: 180 * nm },
+    ];
+    const file = at(500, undefined, { params });
+    const [m1] = file.transistors!;
+    const transistors = [m1, { ...m1, name: 'M2', L: 'size' }, { ...m1, name: 'M3', L: '350n' }];
+    expect(of({ ...file, transistors })).toEqual([
+      ['L_x', 0.7],
+      ['size', 0.25],
+    ]);
+  });
+
+  /** The amplifier with a second transistor, which has its length from the first one. */
+  const tied = (value: number, L: string): LinedSheet => {
+    const file = at(value);
+    const [m1] = file.transistors!;
+    return linesOfFile({ ...file, transistors: [m1, { ...m1, name: 'M2', L, device: 'other' }] });
+  };
+  const other = (...lengths: number[]): DeviceLookup => {
+    const stored = lengths.map((l) => l * nm);
+    const [made] = groupDevices([demo({}, 'tt', stored)]);
+    return (name) => (name === 'other' ? made : undefined);
+  };
+
+  it('is in every table that the length is read from', () => {
+    for (const L of ['L_x', 'M1.L'])
+      expect(next(tied(500, L), device, other(180, 500, 1000, 3000))).toEqual([['L_x', 1]]);
+    expect(next(tied(500, 'L_x'), device, other(180, 500))).toEqual([['L_x', 'table']]);
+    // Each table has a longer one, and they share none.
+    expect(next(tied(500, 'L_x'), device, other(180, 500, 800, 3000))).toEqual([['L_x', 'apart']]);
+  });
+
+  it('takes no account of a length that follows from it by an equation', () => {
+    expect(next(tied(350, '2*L_x'), device, other(700, 900))).toEqual([['L_x', 0.5]]);
+  });
 });

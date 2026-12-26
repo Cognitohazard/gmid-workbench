@@ -13,6 +13,7 @@
   import {
     WITHHELD_NAME,
     addressOf,
+    lengthText,
     millivoltText,
     sheetFile,
     type Drawing,
@@ -308,16 +309,24 @@
       {isTriode ? 'What moves the triode margin of' : 'What moves the headroom of'}
       {nameOf(pickedBox)}
     </h4>
-    <div class="move head"><span>choice</span><span></span><span>if it rises 1&nbsp;%</span></div>
-    {#each shownMoves as { param, volts } (param)}
+    {#each shownMoves as { param, volts, next }, i (param)}
       {@const view = rows.fieldFor(param)}
+      {#if i === 0 || (next !== undefined && shownMoves[i - 1].next === undefined)}
+        <div class="move head">
+          <span>{i === 0 ? 'choice' : ''}</span><span class="rise"
+            >{next === undefined ? 'if it rises 1\u00a0%' : 'if L rises to the next length'}</span
+          >
+        </div>
+      {/if}
       <div class="move" data-move={addressOf(param)}>
         <span>{@html view?.labelHtml ?? qLabel(param)}</span>
         <span
           >{#if view}{@render field(view, { hasUnit: view.path.at(-1) !== GM_ID })}{/if}</span
         >
         <span class="effect"
-          >{#if effects.notReady}<span class="hatch"></span>{:else}{moveText(volts)}{/if}</span
+          >{#if effects.notReady}<span class="hatch"></span>{:else}{#if next !== undefined}<span
+                class="to">at {lengthText(next)}</span
+              >&nbsp;{/if}{moveText(volts)}{/if}</span
         >
         {#if view}{@render under(view)}{/if}
       </div>
@@ -586,7 +595,7 @@
   }
   .move {
     display: grid;
-    grid-template-columns: minmax(6rem, 1fr) minmax(8rem, auto) 6rem;
+    grid-template-columns: minmax(6rem, 1fr) minmax(7rem, auto) 8rem;
     column-gap: var(--s-2);
     align-items: center;
     min-height: 1.75rem;
@@ -600,12 +609,21 @@
     font: var(--t-note);
     color: var(--muted);
   }
-  .move > :nth-child(3) {
+  .move > :nth-child(3),
+  .rise {
     text-align: right;
+  }
+  .rise {
+    grid-column: 2 / -1;
+  }
+  .to {
+    font: var(--t-note);
+    color: var(--muted);
   }
   .effect {
     font: var(--t-value);
     font-size: calc(0.8125rem * var(--text-scale));
+    white-space: nowrap;
   }
   .outdated .effect {
     color: var(--faint);

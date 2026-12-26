@@ -5,7 +5,7 @@ import { conditionKeyOf } from '../condition';
 import type { PointProbe } from '../corners';
 import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../corners/lengths';
 import type { AnyTable } from '../types';
-import type { SheetBlockReport, SheetVar } from '../sheet';
+import type { NextLength, SheetBlockReport, SheetVar } from '../sheet';
 import { chainOf } from '../sheet/depends';
 import { lengthsFrom, setBy } from '../sheet/setters';
 import { fingerChoices } from '../sheet/fingers';
@@ -269,6 +269,27 @@ const readsOf = (probe: PointProbe, p: SheetVar, beside: Values): TableRead[] =>
     });
   });
 
+/** The transistors that have the length `p` itself, and not one that follows from it, such as `2*L_in`. With
+ *  the lengths that some of their tables store, and those that all of them store. */
+function sharedBy(all: readonly TableRead[]) {
+  const direct = all.filter(({ own, lengths }) => lengths.every((l) => sameLength(own(l) ?? 0, l)));
+  const candidates = distinctLengths(direct.flatMap(({ lengths }) => lengths));
+  const common = sharedLengths([candidates, ...direct.map(({ lengths }) => lengths)]);
+  return { direct, candidates, common };
+}
+
+/** What follows the present value of the length `p` in the tables at the points of `probe`. Undefined where
+ *  no transistor that has this length has a table there. */
+export function nextLengthOf(probe: PointProbe, p: SheetVar): NextLength | undefined {
+  const { direct, common } = sharedBy(readsOf(probe, p, {}));
+  if (!direct.length) return undefined;
+  const isLonger = (l: number): boolean => l > p.value && !sameLength(l, p.value);
+  const next = common.find(isLonger);
+  if (next === undefined)
+    return direct.every(({ lengths }) => lengths.some(isLonger)) ? 'apart' : 'table';
+  return next <= (p.range?.max ?? Infinity) * (1 + SAME_LENGTH) ? next : 'range';
+}
+
 /** The lengths that a search of the length `p` tries: each one that every table stores, inside what the
  *  sheet accepts. A length that follows from it, such as `2*L_in`, is stored too. */
 function lengthsOf(probe: PointProbe, p: SheetVar, beside: Values): FindRange | NoValue {
@@ -276,9 +297,7 @@ function lengthsOf(probe: PointProbe, p: SheetVar, beside: Values): FindRange | 
   const without = all.find(({ lengths }) => !lengths.length);
   if (!all.length || without)
     return { why: 'no-length', ...(without ? { empty: without.table } : {}) };
-  const direct = all.filter(({ own, lengths }) => lengths.every((l) => sameLength(own(l) ?? 0, l)));
-  const candidates = distinctLengths(direct.flatMap(({ lengths }) => lengths));
-  const common = sharedLengths([candidates, ...direct.map(({ lengths }) => lengths)]);
+  const { direct, candidates, common } = sharedBy(all);
   if (!common.length) return { why: 'no-length', apart: apartIn(direct, candidates) };
   /** The tables that don't store what follows from some of the lengths. */
   const followers = (of: readonly number[]): TableOf[] =>

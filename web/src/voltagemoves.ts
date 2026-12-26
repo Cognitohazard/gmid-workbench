@@ -5,8 +5,10 @@ import { PATH_SEP, REGION_CHECK_ID, UNIT_SPACE, type SheetSensitivity } from '@g
 export interface Move {
   /** The name of the choice in the sheet. */
   readonly param: string;
-  /** What 1 % more of it adds to the headroom [V]. */
+  /** What it adds to the headroom where it rises by 1 %, or where a length rises to `next` [V]. */
   readonly volts: number;
+  /** For a length, the next one that its tables store [m]. */
+  readonly next?: number;
 }
 
 /** The change in millivolts with two digits after the point, or one from 10 mV up. */
@@ -17,14 +19,22 @@ const digits = (volts: number): string => {
 export const moveText = (volts: number): string =>
   `${volts < 0 ? '−' : '+'}${digits(volts)}${UNIT_SPACE}mV`;
 
-/** The choices that move it, the largest change first. A change that would read 0 is left out. */
+/** The choices that move it, the largest change first, and then the lengths in the same order, because their
+ *  steps are larger. A change that would read 0 is left out. */
 export function movesOf(rows: readonly SheetSensitivity[], transistor: string): Move[] {
   const id = `${transistor}${PATH_SEP}${REGION_CHECK_ID}`;
   return rows
-    .flatMap(({ param, value, checks }): Move[] => {
-      const perUnit = checks.find((c) => c.id === id)?.dMarginPerUnit;
-      const volts = perUnit === undefined ? NaN : perUnit * value * 0.01;
-      return Number.isFinite(volts) && Number(digits(volts)) > 0 ? [{ param, volts }] : [];
+    .flatMap(({ param, value, next, checks }): Move[] => {
+      const change = checks.find((c) => c.id === id);
+      if (!change) return [];
+      const isLength = typeof next === 'number';
+      const volts = isLength ? change.deltaPlus : change.dMarginPerUnit * value * 0.01;
+      if (!Number.isFinite(volts) || !Number(digits(volts))) return [];
+      return [{ param, volts, ...(isLength ? { next } : {}) }];
     })
-    .sort((a, b) => Math.abs(b.volts) - Math.abs(a.volts));
+    .sort(
+      (a, b) =>
+        Number(a.next !== undefined) - Number(b.next !== undefined) ||
+        Math.abs(b.volts) - Math.abs(a.volts),
+    );
 }

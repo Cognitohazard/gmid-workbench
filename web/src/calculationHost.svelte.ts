@@ -56,7 +56,7 @@ const JOB_WORDS: Record<PanelJob, string> = {
   sweep: 'The sweep',
   map: 'The map',
   place: 'The design at a place on the map',
-  sens: 'The calculation of the changes for 1\u00a0%',
+  sens: 'The calculation of how the results move with each choice',
   searched: 'The preparation of the range of each choice',
   feasible: 'The search for the values that a choice can have',
   worksover: 'The search for how far a value from outside the circuit can go',

@@ -27,4 +27,25 @@ describe('the choices that move a headroom', () => {
       ...['+9.00 mV', '−2.00 mV', '+0.01 mV'],
     ]);
   });
+
+  it('are followed by the lengths, with their change at the next length of the table', () => {
+    const toNext = (param: string, next: SheetSensitivity['next'], deltaPlus?: number) =>
+      ({
+        ...{ param, value: 1e-6, next },
+        checks:
+          deltaPlus === undefined ? [] : [{ id: 'M5.region', dMarginPerUnit: NaN, deltaPlus }],
+      }) as unknown as SheetSensitivity;
+    const rows = [
+      toNext('L_a', 1.4e-6, 0.002),
+      toNext('L_b', 2e-6, -0.03),
+      toNext('L_c', 'table'),
+      toNext('L_d', 2e-6, 1e-6),
+      row('gm_id', 10, { 'M5.region': -0.02 }),
+    ];
+    expect(movesOf(rows, 'M5')).toEqual([
+      { param: 'gm_id', volts: -0.002 },
+      { param: 'L_b', volts: -0.03, next: 2e-6 },
+      { param: 'L_a', volts: 0.002, next: 1.4e-6 },
+    ]);
+  });
 });
