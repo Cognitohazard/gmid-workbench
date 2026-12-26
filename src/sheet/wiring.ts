@@ -996,8 +996,7 @@ export function withWiring(
   const { at, parent, path } = level;
   if (isLine(at) || formatOf(at) === 'unknown') return res;
   if (parent && flattened(at)) {
-    const values = at.from === undefined ? res.values : valuesAt(pass, at.from);
-    return { ...res, wiringValues: wiringValuesOf(at, values) };
+    return { ...res, wiringValues: wiringValuesOf(at, valuesAt(pass, at.from ?? path)) };
   }
   if (formatOf(at) === 'earlier') return withoutWiring(pass.of, level, res);
   const plan = parent ? undefined : pass.of.circuit.tree.nodes;

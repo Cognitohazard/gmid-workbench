@@ -25,6 +25,7 @@ import {
   MAX_BLOCK_DEPTH,
   PATH_SEP,
   prefixBlockPath,
+  sameStructure,
 } from './types';
 import type { RangeEndReport, SizingReport, SheetBlockReport } from './types';
 import {
@@ -141,14 +142,14 @@ export function withNominalRange(
         return { ...a, lo: fixed('lo'), hi: fixed('hi') };
       })
     : axes;
-  return {
-    ...held,
-    doc: {
-      ...held.doc,
-      ...(operatingRange ? { operatingRange } : {}),
-      ...(operatingAxes ? { operatingAxes } : {}),
-    },
+  const doc: LinedSheet = {
+    ...held.doc,
+    ...(operatingRange ? { operatingRange } : {}),
+    ...(operatingAxes ? { operatingAxes } : {}),
   };
+  // No line reads the operating range.
+  sameStructure(doc, held.doc);
+  return { ...held, doc };
 }
 
 /** Why a design sized under assumed voltages is not asked whether it still works anywhere else.
