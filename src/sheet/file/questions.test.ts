@@ -51,8 +51,8 @@ describe('a transistor that names its table', () => {
   const file = withTransistor('M1', { device: 'nmos_lvt' });
 
   it('is listed with the tables that the sheet needs', () => {
-    expect(namedBindings(linesOf(file)).bindings).toEqual([{ path: 'M1', binding: 'nmos_lvt' }]);
-    expect(namedBindings(linesOf(amplifier())).bindings).toEqual([]);
+    expect(namedBindings(linesOf(file))).toEqual([{ path: 'M1', binding: 'nmos_lvt' }]);
+    expect(namedBindings(linesOf(amplifier()))).toEqual([]);
   });
 
   it('is sized on that table', () => {

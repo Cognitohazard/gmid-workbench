@@ -167,7 +167,7 @@ A place that has no number anywhere is left to set. The result then lists it, fo
 
 **The operating range of a spec** has an end `min` and an end `max`. Each end is a number, or an expression that reads typed values of `params`, such as `"VDD - 0.45"`. An end that you leave out is the value itself. [The operating range](#the-operating-range) says how the tool checks the ends.
 
-**A choice** has a typed number or `find`. Its range holds the values that you accept. The tool searches a value to `find` in that range first. The tool warns you about a typed number outside its range, and it still uses the number.
+**A choice** has a typed number or `find`. Its range holds the values that you accept. The tool searches a value to `find` in that range first. A range can have one end for a node voltage, a gm/ID and a length. The circuit or the table gives the other end. A width, a current, a ratio and a resistance need both ends. The tool warns you about a typed number outside its range, and it still uses the number.
 
 Give each value a [unit](#units-unit). The tool then compares the units of the expressions that read it.
 
@@ -867,7 +867,6 @@ A script can change the limits of the calculation with the option `settings`. Th
 | `solveEvaluations` | 10 000 | the most calculations for all searches of one run |
 | `inwardSteps` | 50 | the most halvings from an end that gives no number |
 | `kclTolRel` | 1e-3 | how far the currents at a node may miss balance, as a fraction |
-| `closureTol` | 0.01 V | how far two statements of one voltage may differ |
 | `nearMiss` | 0.05 | the relative margin below which a requirement is `amber` |
 
 ### A length found from the requirements
@@ -885,10 +884,10 @@ The tool can find one length that meets every critical requirement. Mark the len
 
 The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
 
-This search runs only when you ask for it. Until then, everything that reads the length is not calculated. In a script, `findLengths` runs the search, and `withFindResult` gives the lines with the length in them:
+This search runs only when you ask for it. Until then, everything that reads the length is not calculated. In a script, `findLength` runs the search, and `withFindResult` gives the lines with the length in them:
 
 ```js
-const search = findLengths(lines, device, device.keys, deviceOf);
+const search = findLength(lines, device, device.keys, deviceOf);
 const sized = runSheet(withFindResult(lines, search), table, resolve);
 ```
 

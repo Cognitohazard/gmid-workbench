@@ -129,6 +129,7 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 | Earlier name | Current name |
 |---|---|
-| `exprRoots` | `exprProvenance` |
 | `identifiersOf`, `expressionReads` | `namesOf` |
+| `findLengths`, `searchLengths`, `openLengths` | `findLength`, `searchLength`, `openLength` |
+| `analyzeStructure` | `circuitGraph` |
 | the function `solvedReads` | the field `solvedReads` of `devicePropertySensitivities` |

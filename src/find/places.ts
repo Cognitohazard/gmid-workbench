@@ -319,15 +319,10 @@ export interface TransistorLength {
 /** The lengths to simulate before the length `p` can be `l`: each one that a transistor then has and that
  *  a table of it does not store. One simulation is enough for all the transistors that read one table, so
  *  the first one names it. */
-export function toSimulate(
-  probe: PointProbe,
-  p: SheetVar,
-  beside: Values,
-  l: number,
-): TransistorLength[] {
+export function toSimulate(probe: PointProbe, p: SheetVar, l: number): TransistorLength[] {
   const out: TransistorLength[] = [];
   const named: { readonly values: AnyTable; readonly length: number }[] = [];
-  for (const { table, values, own, holds } of readsOf(probe, p, beside)) {
+  for (const { table, values, own, holds } of readsOf(probe, p, {})) {
     const length = clean(own(l) ?? l);
     if (holds(l) || named.some((n) => n.values === values && sameLength(n.length, length)))
       continue;
@@ -378,12 +373,3 @@ export const withLength = (place: Place, length: number): Place => {
 
 /** The value in the middle of the ones that are tried. */
 export const middle = ({ stops, value }: Steps): number => value(stops[stops.length >> 1]);
-
-/** The middle of the range of each of `params` that has one. */
-export const middleOf = (probe: PointProbe, params: readonly SheetVar[]): Values =>
-  Object.fromEntries(
-    params.flatMap((p) => {
-      const place = placeFor(probe, p);
-      return place && 'steps' in place ? [[p.name, middle(place.steps)]] : [];
-    }),
-  );

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches } from '../sheet/circuit';
-import { evaluateLines } from '../sheet/eval';
+import { evaluateSheet } from '../sheet/eval';
 import type { FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile } from '../sheet/file/file.fixtures';
@@ -33,7 +33,7 @@ function pointsOf(file: Partial<FileSheet>) {
   const doc = linesOfFile({ formatVersion: 3, title: 'A circuit', ...file });
   const asked = { doc, table: n, resolveDevice: byName };
   const circuit = openCircuit({ ...asked, doc: withSearches(asked) });
-  const res = evaluateLines(doc, n, byName);
+  const res = evaluateSheet(doc, n, byName);
   const points = res.operatingPoints?.points ?? [
     { voltages: solvedValuesIn(res), nodes: levelsIn(res) },
   ];
@@ -85,7 +85,7 @@ describe('an operating point that the circuit leaves', () => {
         transistors: [sized('M1', 'n', 'd d gnd gnd', 1e-6)],
         equations: [{ name: 'gain', expr: `M1.gm/(M1.gds + 1/${ohms})`, unit: '1' }],
       });
-      expect(balanced.leaves).toBe(evaluateLines(half, n, byName).values.gain > 1);
+      expect(balanced.leaves).toBe(evaluateSheet(half, n, byName).values.gain > 1);
     }
   });
 

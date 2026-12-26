@@ -25,13 +25,12 @@ import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { sizeDevice } from '../device';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { fixTable } from '../series';
-import { treeCheckResults, type SheetDoc } from '../sheet';
+import { treeCheckResults } from '../sheet';
 import type { FileSheet } from '../sheet/file';
 import { apart, settings } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
-import { loadLibrary, notACircuit, sheet, withNumbers } from '../sheet/library.fixtures';
+import { loadLibrary, sheet, withNumbers } from '../sheet/library.fixtures';
 import type { LinedSheet } from '../sheet/lines';
-import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
 
 const TT: ConditionKey = { corner: 'tt', temp: 27 };
@@ -91,18 +90,6 @@ const several = (
     sheets: [{ name: 'part', sheet: part }],
     ...more,
   });
-/** The sheet in the older form with a transistor of its own, for a key that a sheet file does not have. */
-const older = (more: Partial<SheetDoc>): SheetDoc =>
-  olderForm(
-    notACircuit({
-      title: 'One device',
-      params: Object.entries(AT).map(([name, value]) => ({ name, value })),
-      givens: { W: 'W', L: 'L', vgs: 'VG', vds: 'VD', vsb: 'VB' },
-      equations: [],
-      checks: [],
-      ...more,
-    }),
-  );
 
 const errorsOf = (doc: LinedSheet, table = coarse): PointTableErrors =>
   tableErrors(doc, deviceOn(table), TT, none)[0];
@@ -186,8 +173,8 @@ describe('the table error of a value', () => {
       vsb: { min: 0, max: 0.9, step: 0.3 },
     });
     const dev = deviceOn(coarse, relabelled(other, 'ss'));
-    const [, run] = runConditions(device(), dev, [TT, SS], none, undefined, TT);
-    const [at] = tableErrors(device(), dev, SS, none, undefined, TT);
+    const [, run] = runConditions(device(), dev, [TT, SS], none, TT);
+    const [at] = tableErrors(device(), dev, SS, none, TT);
     expect(run.result!.values.M1__id).toBeGreaterThan(0);
     expect(at.reads.find((r) => r.axis === 'vds')?.points).toEqual([
       expect.closeTo(0.3, 12),
@@ -196,22 +183,10 @@ describe('the table error of a value', () => {
     expect(at.values.M1__id.error).toBeGreaterThan(0);
   });
 
-  it('covers a design under an assumed voltage, which no corner check holds', () => {
-    const assumed = older({ operatingRange: [{ name: 'low', set: { VG: '0.55' } }] });
-    assumed.params = assumed.params.map((p) =>
-      p.name === 'VB' ? { ...p, class: 'assumed' as const } : p,
-    );
-    const [centre, low] = tableErrors(assumed, deviceOn(coarse), TT, none);
-    const { error, most } = errorsOf(device()).values.M1__id;
-    expect(centre.values.id).toEqual({ error, most: { ...most, devices: ['givens'] } });
-    expect(centre.gaps).toEqual([]);
-    expect(low.gaps).toEqual([{ why: 'no-answer' }]);
-  });
-
   it('takes the runs a caller has, and gives the same errors', () => {
     const dev = deviceOn(coarse);
     const runs = runConditions(device(), dev, [TT], none);
-    expect(tableErrors(device(), dev, TT, none, undefined, TT, { runs })).toEqual(
+    expect(tableErrors(device(), dev, TT, none, TT, { runs })).toEqual(
       tableErrors(device(), dev, TT, none),
     );
   });
@@ -265,7 +240,7 @@ describe('a case with no estimate', () => {
   it('is named where only one of the voltages is found on a shifted table', () => {
     // On one shifted table, V(vbp) is then found and the other five voltages are not.
     const short = withNumbers(sheet('otas/folded-cascode-ota.json'), { L_cbn: 2e-7 });
-    const [{ gaps, checks }] = tableErrors(short, deviceOn(coarse), TT, none, undefined, TT);
+    const [{ gaps, checks }] = tableErrors(short, deviceOn(coarse), TT, none, TT);
     expect(gaps).toEqual([expect.objectContaining({ why: 'no-result' })]);
     expect(Object.keys(checks).length).toBeGreaterThan(0);
   });
@@ -440,7 +415,7 @@ describe('the device that causes most of an error', () => {
     const dev = deviceOn(coarse);
     const [errors] = tableErrors(doc, dev, TT, none);
     const by = [{ value: 'out' } as const, { check: 'some', side: 'margin' } as const].map((of) =>
-      tableErrorDevice(doc, dev, TT, none, undefined, TT, errors, of),
+      tableErrorDevice(doc, dev, TT, none, TT, errors, of),
     );
     expect(by[0]).toEqual(by[1]);
     return by[0]?.device;
@@ -520,7 +495,7 @@ describe('a library sheet', () => {
   ])('has the errors of a design that is solved exactly: %s, %s', (path, name) => {
     const lines = sheet(`${path}.json`);
     const [now, exact] = [{}, { settings }].map((options) => {
-      const [point] = tableErrors(lines, deviceOn(coarse), TT, none, undefined, TT, options);
+      const [point] = tableErrors(lines, deviceOn(coarse), TT, none, TT, options);
       return point.values[name].error;
     });
     expect(exact).toBeGreaterThan(0);
@@ -530,12 +505,12 @@ describe('a library sheet', () => {
   it('has the numbers of its corner check under its errors, and one entry for each point', () => {
     const { doc } = loadLibrary().find((s) => s.file === 'otas/differential-pair-tail.json')!;
     const dev = deviceOn(coarse, relabelled(coarse, 'ss'));
-    const runs = runConditions(doc, dev, [TT, SS], none, undefined, TT);
-    const errors = tableErrors(doc, dev, SS, none, undefined, TT, { runs });
+    const runs = runConditions(doc, dev, [TT, SS], none, TT);
+    const errors = tableErrors(doc, dev, SS, none, TT, { runs });
     expect(errors.map((p) => p.rangeEnd)).toEqual(runs[1].points.map((p) => p.rangeEnd));
     expect(errors.length).toBeGreaterThan(1);
     const only = (points: 'centre' | 'ends'): PointTableErrors[] =>
-      tableErrors(doc, dev, SS, none, undefined, TT, { runs, points });
+      tableErrors(doc, dev, SS, none, TT, { runs, points });
     expect([...only('centre'), ...only('ends')]).toEqual(errors);
     for (const p of errors) {
       expect(p.gaps.filter((g) => g.why === 'no-design' || g.why === 'no-answer')).toEqual([]);

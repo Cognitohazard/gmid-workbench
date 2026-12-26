@@ -14,12 +14,7 @@
   // Two designs side by side: what differs between them, and then the results of both. The other design is
   // the one before the last change, a kept one or another open sheet. It is calculated here while the
   // panel is open, with the tables that are loaded now and at the conditions of the present sheet.
-  import {
-    VERDICT_WORDS,
-    selectionRun,
-    type ConditionRun,
-    type SheetRefIndex,
-  } from '@gmid/mostab-core';
+  import { VERDICT_WORDS, selectionRun, type ConditionRun } from '@gmid/mostab-core';
   import { keptNames } from './clock';
   import { differenceRows, choicesHtml, isEvaluatedDifferently } from './differences';
   import Differences from './Differences.svelte';
@@ -51,7 +46,6 @@
     kept,
     sheets,
     bench,
-    refs,
     onUse,
     onDelete,
     onNetlist,
@@ -68,7 +62,6 @@
     kept: readonly KeptDesign[];
     sheets: readonly OpenSheet[];
     bench: Bench;
-    refs: SheetRefIndex;
     /** Puts a kept design in the place of the present one. */
     onUse: (pair: sheetFile.Pair) => void;
     onDelete: (design: KeptDesign) => void;
@@ -164,7 +157,6 @@
   const asking = $derived({
     asked,
     primary,
-    refs,
     settings: solverSettings(),
     tables: bench.revision,
   });
@@ -178,7 +170,7 @@
     const { doc, keys, base } = to.asked;
     evaluator.request(
       { kind: 'run', doc, keys: [...keys], ...(base ? { base } : {}), settings: to.settings },
-      { bench, primary: to.primary, refs: to.refs, about: to },
+      { bench, primary: to.primary, about: to },
       (runs, from) => (answer = { to: from.about, runs }),
       () => (answer = { to, runs: [] }),
     );
@@ -289,9 +281,7 @@
   </div>
   {#if !choice}
     <p class="none">No design is kept, and the sheet has no change to compare with.</p>
-  {:else if !shownOne}
-    <p class="none">This design can’t be read.</p>
-  {:else}
+  {:else if shownOne}
     <div class="table" role="table" aria-label="{heads[0]} and {heads[1]}">
       <div class="row heads" role="row">
         <span role="columnheader"></span>

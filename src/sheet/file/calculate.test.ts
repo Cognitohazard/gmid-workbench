@@ -17,9 +17,8 @@ import {
   verdictText,
   waitsText,
 } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { runTrial as runSheet } from '../trial.fixtures';
-import { olderLdo } from '../ldo.fixtures';
 import { designOf, LIBRARY, linesWithLibrary, table, wholeFile } from '../library.fixtures';
 import { noValueText } from '../items';
 import { isImposed, type Item } from '../states';
@@ -28,15 +27,7 @@ import { treeOf } from '../structure';
 import { validateSheet } from '../validate';
 import type { LinedSheet } from '../lines';
 import { structureOrigin, type SheetResult } from '../types';
-import {
-  apart,
-  converted,
-  ota,
-  settings,
-  sizesOf,
-  wired,
-  withoutMirrorBias,
-} from './circuits.fixtures';
+import { apart, ota, settings, sizesOf, wired, withoutMirrorBias } from './circuits.fixtures';
 import { BOTH_WAYS } from './form';
 import { asValue } from './held';
 import type {
@@ -52,33 +43,7 @@ import { readSheet } from './read';
 import { split } from './split';
 
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
-  evaluateLines(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
-
-describe('a circuit of the earlier format, as a file', () => {
-  it('has the numbers that it has in that format', () => {
-    const old = runSheet(olderLdo, table, undefined, undefined, { settings });
-    const res = calculated(converted('an LDO', olderLdo));
-    const [was, is] = [sizesOf(old), sizesOf(res)];
-    const far: string[] = [];
-    for (const [name, x] of was) {
-      const y =
-        is.get(name) ??
-        [...is].find(([n]) => !was.has(n) && n.split('.').slice(0, -1).join('.') === name)?.[1];
-      for (const q of ['W', 'L', 'id', 'vgs'] as const) {
-        const [a, b] = [x[q], y?.[q]] as [number, number];
-        if (!(apart(a, b) <= 1e-9)) far.push(`${name}.${q}: ${a} is ${b}`);
-      }
-    }
-    // The region of a small sheet's transistor is a check of that transistor in the file.
-    for (const c of old.checks) {
-      if (c.id === 'region') continue;
-      const d = res.checks.find((x) => x.id === c.id);
-      if (!(apart(c.lhsValue, d?.lhsValue as number) <= 1e-9))
-        far.push(`${c.id}: ${c.lhsValue} is ${d?.lhsValue}`);
-    }
-    expect(far).toEqual([]);
-  });
-});
+  evaluateSheet(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
 
 describe('the searches of a circuit', () => {
   it.each([...LIBRARY.keys()])('find each voltage by itself in %s', (path) => {
@@ -127,7 +92,7 @@ describe('a sheet that differs from another one in typed values', () => {
     // A copy that no read has seen has no other sheet to share with.
     const alone = structuredClone(edited);
     const [a, b] = [edited, alone].map((x) =>
-      evaluateLines(x, table, undefined, { settings, rangePoint: 'none' }),
+      evaluateSheet(x, table, undefined, { settings, rangePoint: 'none' }),
     );
     expect(a.values).toEqual(b.values);
     expect(a.checks).toEqual(b.checks);
@@ -137,7 +102,7 @@ describe('a sheet that differs from another one in typed values', () => {
 
   it('keeps no proof that rests on the values of the other one', () => {
     const run = (lines: LinedSheet) =>
-      evaluateLines(lines, table, undefined, { settings, rangePoint: 'none' });
+      evaluateSheet(lines, table, undefined, { settings, rangePoint: 'none' });
     /** A pair whose gm asks for a tail current of 2*I_ref. The tail current ends at 10 µA. */
     const pair = (title: string, { I_ref, ratio }: Record<'I_ref' | 'ratio', number>): LinedSheet =>
       linesOf(
@@ -359,7 +324,7 @@ describe('a typed drain voltage of a p-channel transistor', () => {
     byPolarity: (polarity: 'n' | 'p') => (polarity === 'p' ? ['p'] : []),
   });
   const sized = (file: object): SheetResult =>
-    evaluateLines(readSheet(file).lines!, table, devices, { settings, rangePoint: 'none' });
+    evaluateSheet(readSheet(file).lines!, table, devices, { settings, rangePoint: 'none' });
   const line = { name: 'M1', type: 'p', L: 5e-7, gm_id: 12 };
   const read = { formatVersion: 3, title: 'one', equations: [{ name: 'v', expr: 'M1.vds' }] };
 
@@ -554,7 +519,7 @@ describe('a circuit whose currents follow from one another', () => {
     };
     const { lines } = readSheet(ota({ params: [], ...stage }));
     // A value that a script gives to a node voltage takes the node off its balance.
-    const { items } = evaluateLines(lines!, table, undefined, {
+    const { items } = evaluateSheet(lines!, table, undefined, {
       settings,
       rangePoint: 'none',
       imposed: { 'V(out)': 0.1 },
@@ -950,7 +915,7 @@ describe('a gm/ID that the tool finds', () => {
   it('is the value that a script imposes on it', () => {
     const { lines } = readSheet(loaded(gm_id('g')));
     const imposed = { g: 9 };
-    const res = evaluateLines(lines!, table, undefined, { imposed, rangePoint: 'none' });
+    const res = evaluateSheet(lines!, table, undefined, { imposed, rangePoint: 'none' });
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.values.g).toBe(9);
     expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
@@ -1409,14 +1374,14 @@ describe('a sheet with a mistake', () => {
   it('is calculated beside a voltage of a node that no part is on yet', () => {
     const unused = ota({ imposed: { ...ota().imposed, vcc: 1.2 } });
     const namedIn = (sheet: FileSheet): string[] =>
-      runSheet(readSheet(sheet).lines!, table, undefined, undefined, { settings }).warnings.flatMap(
+      runSheet(readSheet(sheet).lines!, table, undefined, { settings }).warnings.flatMap(
         ({ message }) => (message.includes('vcc') ? [message] : []),
       );
     const { 'V(vcc)': vcc, ...values } = calculated(unused).values;
     expect(vcc).toBe(1.2);
     expect(values).toEqual(calculated(ota()).values);
     // No number depends on that voltage, so the verdict stays and the check gives a warning.
-    const res = runSheet(readSheet(unused).lines!, table, undefined, undefined, { settings });
+    const res = runSheet(readSheet(unused).lines!, table, undefined, { settings });
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings.filter(({ message }) => message.includes('vcc'))).toEqual([
       expect.objectContaining({
@@ -1945,7 +1910,7 @@ it('names the voltage that was not found where a transistor waits for another on
     'operatingRange' in p ? { ...p, operatingRange: { min: 0.3, max: 1.05 } } : p,
   );
   const { lines } = readSheet({ ...sheet, params });
-  const [low] = evaluateLines(lines!, table, undefined, { settings }).rangeEnds!;
+  const [low] = evaluateSheet(lines!, table, undefined, { settings }).rangeEnds!;
   // The search for the drain voltage of the input pair fails, so its tail voltage is not calculated either.
   for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])
     expect([name, noValueText(low.items!, name)]).toEqual([

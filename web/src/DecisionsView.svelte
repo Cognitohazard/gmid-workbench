@@ -10,7 +10,6 @@
     paramLabelOf,
     sheetFile,
     type LinedSheet,
-    type SheetDoc,
     type SheetSensitivity,
   } from '@gmid/mostab-core';
   import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
@@ -22,7 +21,7 @@
     outdated = false,
   }: {
     rows: readonly SheetSensitivity[];
-    doc?: SheetDoc | LinedSheet;
+    doc?: LinedSheet;
     /** The rows are of the sheet before its last change, so they show in grey. */
     outdated?: boolean;
   } = $props();

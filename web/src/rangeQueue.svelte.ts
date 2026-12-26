@@ -56,10 +56,10 @@ export function rangeQueue<K extends RangeJob>(o: RangeQueueOpts<K>): RangeQueue
     const to = question;
     const [param] = waiting;
     if (!to || param === undefined) return void o.background.cancel(o.kind);
-    const { bench, primary, refs, job } = to;
+    const { bench, primary, job } = to;
     o.background.request<K>(
       { ...job, kind: o.kind, param } as JobOf<K>,
-      { bench, primary, refs },
+      { bench, primary },
       (range) => {
         o.answered(o.kind);
         untrack(() => {

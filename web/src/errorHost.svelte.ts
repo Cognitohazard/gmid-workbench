@@ -24,7 +24,6 @@ import {
   type ConditionRun,
   type PointTableErrors,
   type ReadBetween,
-  type SheetRefIndex,
   type TableError,
   type TableErrorOf,
   type WithinError,
@@ -42,7 +41,6 @@ import type { JobOf, SheetEvaluator } from './sheetEvaluator.svelte';
 export interface ErrorQuestion {
   readonly bench: Bench;
   readonly primary: CharacterizedDevice;
-  readonly refs: SheetRefIndex;
   readonly job: JobOf<'run'>;
   readonly runs: readonly ConditionRun[];
 }
@@ -224,8 +222,8 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
   $effect(() => {
     const a = now;
     if (!a || a.failed !== undefined || o.paused()) return;
-    const { bench, primary, refs, job, runs } = a.to;
-    const ctx = { bench, primary, refs, runs };
+    const { bench, primary, job, runs } = a.to;
+    const ctx = { bench, primary, runs };
     const about = { doc: job.doc, base: baseOf(a.to), settings: job.settings };
     const add = (more: (to: Answer) => Partial<Answer>): void => {
       if (answer?.to === a.to) answer = { ...answer, ...more(answer) };

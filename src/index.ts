@@ -41,7 +41,6 @@ export type { Circuit, Drawing, DrawnPart, Part, PlacedPart, Shape } from '@gmid
 export * from './picker';
 export * from './corners';
 export * from './corners/describe';
-export * from './corners/inputrange';
 export * from './corners/lengths';
 export * from './corners/selection';
 export * from './corners/table';

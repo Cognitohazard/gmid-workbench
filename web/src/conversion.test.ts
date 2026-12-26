@@ -16,7 +16,7 @@ const line = (over: Partial<SheetReport>) => conversionLine({ ...NOTHING, ...ove
 function groupsOf(source: unknown, more: Partial<SheetReport> = {}) {
   const opened = sheetFile.openSheet(source);
   const report: SheetReport = { ...opened.report!, ...more };
-  const counted = countedOf(opened.pair!)!;
+  const counted = countedOf(opened.pair!);
   return conversionGroups(counted.file, fileRows(counted), report).map(
     ({ sentence, rows: of }) => ({
       sentence,

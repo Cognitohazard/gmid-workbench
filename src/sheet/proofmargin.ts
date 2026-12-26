@@ -7,8 +7,10 @@
 // estimate, and wide enough for a kink at a stored length. Pure; zero DOM.
 
 import type { ShiftBy } from '../read';
-import type { CircuitGraph } from './structure';
-import { partsOf, reach, relationsOf, type SheetTree } from './structure';
+import type { CircuitGraph } from './graph';
+import { partsOf } from './meaning';
+import { reach, relationsOf } from './graph';
+import { type SheetTree } from './structure';
 import { blockPath, OWN_DEVICE, PATH_SEP } from './types';
 import type { Pass } from './calculate';
 import type { Circuit } from './circuit';

@@ -3,7 +3,6 @@ import {
   importStart,
   sheetFile,
   type ConditionDimension,
-  type SheetDoc,
   type TableStart,
 } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
@@ -81,18 +80,7 @@ describe('the parts of a sheet that are bound to a device', () => {
     ]);
   });
 
-  it('are the blocks of a sheet of the earlier format, at any depth', () => {
-    const inner = { formatVersion: 2, title: 'inner', params: [], equations: [], checks: [] };
-    const doc = {
-      ...inner,
-      blocks: [
-        { name: 'cs', device: 'nch', doc: { ...inner, blocks: [{ name: 'a', device: 'nch' }] } },
-      ],
-    } as unknown as SheetDoc;
-    expect(partsBoundTo(doc, isNch)).toEqual([
-      { kind: 'block', path: 'cs' },
-      { kind: 'block', path: 'cs.a' },
-    ]);
+  it('are none without a sheet', () => {
     expect(partsBoundTo(undefined, isNch)).toEqual([]);
   });
 });

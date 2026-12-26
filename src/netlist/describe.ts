@@ -4,9 +4,9 @@
 
 import { namesOf } from '../expr';
 import { andLines, lineText, nm, quantityText, t, upperFirst, type Line } from '../sheet/describe';
-import { asLines, inNamesOfSheet, type LinedSheet } from '../sheet/lines';
+import { type LinedSheet } from '../sheet/lines';
 import { treeOf } from '../sheet/structure';
-import { PATH_SEP, splitProvide, type SheetDoc } from '../sheet/types';
+import { PATH_SEP, splitProvide } from '../sheet/types';
 import {
   blocksOfComponent,
   deviceOfName,
@@ -212,23 +212,20 @@ function lookAgain(
 }
 
 /** The expression that ties a size of a transistor to the size of another one, where the sheet writes
- *  it so: `K*bias__W`. It is that of the device, or the one that the sheet above passes to its block. */
+ *  it so: `K*bias__W`. */
 function tieOf(doc: LinedSheet, part: string, of: 'W' | 'L', to: string): string | undefined {
   const path = deviceOfName(part).split(PATH_SEP).filter(Boolean);
   const above = path.slice(0, -1);
-  const { line, member } = treeOf(doc).levels.get(pathOfBlocks(path)) ?? {};
-  const own = line?.states[of];
-  const passed = line && inNamesOfSheet(line) ? own?.expr : own && member?.params?.[own.written];
+  const passed = treeOf(doc).levels.get(pathOfBlocks(path))?.line?.states[of]?.expr;
   const reads = namesOf(passed).map((n) => splitProvide(n)?.[0]);
   return reads.some((b) => b && [...above, b].join(PATH_SEP) === deviceOfName(to))
     ? passed
     : undefined;
 }
 
-/** The sentence for each difference of a comparison, in the order to read them. `from` is the sheet
+/** The sentence for each difference of a comparison, in the order to read them. `doc` is the sheet
  *  that was compared. */
-export function differenceTexts(c: Comparison, from: SheetDoc | LinedSheet): DifferenceText[] {
-  const doc = asLines(from);
+export function differenceTexts(c: Comparison, doc: LinedSheet): DifferenceText[] {
   const byId = <T extends { id: string }>(xs: readonly T[]): ReadonlyMap<string, T> =>
     new Map(xs.map((x) => [x.id, x]));
   const sheet = byId(c.sheet);

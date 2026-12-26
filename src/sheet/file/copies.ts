@@ -15,8 +15,7 @@ export const sizesOf = (
   placed,
   states: Object.fromEntries(
     ['L', 'W'].map((q): [string, Statement] => {
-      const written = joinProvide(placed, q);
-      return [q, { expr: written, written, ...(at === undefined ? {} : { at }) }];
+      return [q, { expr: joinProvide(placed, q), ...(at === undefined ? {} : { at }) }];
     }),
   ),
 });

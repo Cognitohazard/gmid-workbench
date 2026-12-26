@@ -4,14 +4,13 @@
 // V_SB and V_GS of each transistor are then differences of node voltages. A statement that gives no node
 // is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
-import { REF, placedName, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
-import { axisPoly, givenPlace, sourceOf, typedOf, type Forms } from './forms';
+import { REF, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
+import { givenPlace, sourceOf, typedOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
-import type { Level } from './structure';
-import { inNamesOfSheet } from './lines';
+import type { Level } from './meaning';
 import { nodeVoltageName } from '../expr';
-import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
+import { nodesOn, GROUND, PATH_SEP, PROVIDE_SEP } from './types';
 
 /** The canonical order of the kinds of statement: the reference first. */
 export const STATEMENT_KINDS = { ground: 0, placement: 1, element: 2, anchor: 3 } as const;
@@ -34,7 +33,7 @@ export interface VoltageStatement {
   readonly b: string;
   readonly sign: 1 | -1;
   /** The expression that says it, and where the sheet writes it. Without one, the statement is the
-   *  V_GS that the sizing gives a transistor (`gate`), or zero. */
+   *  V_GS that the sizing gives a transistor (`gate`), or that ground is at zero. */
   readonly expr?: {
     readonly src: string;
     readonly at: Level;
@@ -85,9 +84,6 @@ export const statementOrder =
     return byNodes || cmp(xp, yp) || cmp(x.inst, y.inst) || cmp(x.tie, y.tie);
   };
 
-/** The order of statements by the names of what they are about. */
-export const byStatement = statementOrder();
-
 /** The term of a form that stands for the current of a component. */
 export const currentTerm = (label: string): string => `I(${label})`;
 
@@ -103,10 +99,9 @@ export function formOf(
     const current = atomPoly(currentTerm(label));
     return mul(current, sym.srcIn(src, at, place)) ?? atomPoly(`~(${label})`);
   }
-  const said = terminal
-    ? axisPoly(sym, terminal.axis, sourceOf(src, at, place))
-    : sym.srcIn(src, at, place);
-  return scale(said, sign);
+  if (!terminal) return scale(sym.srcIn(src, at, place), sign);
+  const from = sourceOf(src, at, place);
+  return scale(sym.srcIn(from.src, from.at, from.place, false), sign);
 }
 
 /** Every statement about the voltages of a flat circuit. `signsAt` gives the signs of a transistor,
@@ -122,41 +117,40 @@ export function statementsOf(
     out.push({ ...s, form: formOf(s, sym) });
   };
   for (const dev of flat.devices) {
-    const { line, at, name } = dev;
+    const { line, at, name, on } = dev;
     const signs = signsAt(dev);
     if (!signs) continue;
-    // The nodes alone give a voltage that such a line doesn't state.
-    const isOpen = inNamesOfSheet(line);
     const { m, k, axis } = signs;
     ids.set(`${prefixAt(at)}vgs`, `d:${at.path}vgs`);
-    // The drain of a transistor connected as a diode is at the voltage of its gate.
-    const drain = line.diode === true ? 'vgs' : 'vds';
-    dev.wires.forEach((n, i) => {
-      const state = (a: string, pair: TerminalPair, key: string, sign: 1 | -1): void => {
-        const src = typedOf(line, key, axis);
-        if (isOpen && (pair === 'gs' ? false : src === undefined || line.diode)) return;
-        say({
-          a,
-          b: n.s,
-          sign,
-          ...(src !== undefined
-            ? { expr: { src, at, post: false, place: givenPlace(at, key) } }
-            : key === 'vgs'
-              ? { gate: at }
-              : {}),
-          kind: STATEMENT_KINDS.placement,
-          inst: dev.inst,
-          tie: `${name}#${String(i).padStart(4, '0')}:${pair}`,
-          label: `${placedName(dev, i)}.${pair}`,
-          terminal: { device: name, path: at.path, pair, axis },
-        });
-      };
-      // Its line can state that voltage by either name.
-      const isByDrain = isOpen && line.diode && !line.states.vgs && !!line.states.vds;
-      state(n.g, 'gs', isByDrain ? 'vds' : 'vgs', m);
-      state(n.d, 'ds', drain, m);
-      state(n.b, 'bs', 'vsb', k);
-    });
+    const state = (
+      a: string,
+      pair: TerminalPair,
+      sign: 1 | -1,
+      says: Pick<VoltageStatement, 'expr' | 'gate'>,
+    ): void =>
+      say({
+        a,
+        b: on.s,
+        sign,
+        ...says,
+        kind: STATEMENT_KINDS.placement,
+        inst: dev.inst,
+        tie: `${name}#${pair}`,
+        label: `${name}.${pair}`,
+        terminal: { device: name, path: at.path, pair, axis },
+      });
+    const typed = (key: string): Pick<VoltageStatement, 'expr'> | undefined => {
+      const src = typedOf(line, key, axis);
+      const place = givenPlace(at, key);
+      return src === undefined ? undefined : { expr: { src, at, post: false, place } };
+    };
+    // The nodes alone give a V_DS and a V_SB that the line doesn't state. In a diode the V_DS is the V_GS,
+    // and the line can state it by either name.
+    const [vgs, vds, vsb] = ['vgs', 'vds', 'vsb'].map(typed);
+    state(on.g, 'gs', m, vgs ?? (line.diode ? vds : undefined) ?? { gate: at });
+    if (line.diode) continue;
+    if (vds) state(on.d, 'ds', m, vds);
+    if (vsb) state(on.b, 'bs', k, vsb);
   }
   const source = (
     a: string,
@@ -190,7 +184,7 @@ export function statementsOf(
       ...(kind === 'R' && !idle ? { through: componentId(e) } : {}),
     });
   }
-  const placed = flat.devices.flatMap(({ wires }) => wires.flatMap((n) => Object.values(n)));
+  const placed = flat.devices.flatMap(({ on }) => nodesOn(on));
   if (placed.includes(GROUND) || out.some((s) => s.a === GROUND || s.b === GROUND))
     say({
       a: GROUND,

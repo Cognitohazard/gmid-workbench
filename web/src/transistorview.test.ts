@@ -48,7 +48,7 @@ describe('the entries', () => {
   });
 
   it('names those whose width is a multiple', () => {
-    const rows = fileRows(countedOf(pairOf(FILE))!);
+    const rows = fileRows(countedOf(pairOf(FILE)));
     expect(viewedTransistors(rows, () => undefined).map((t) => t.scaled)).toEqual([[], [], ['M5']]);
   });
 });

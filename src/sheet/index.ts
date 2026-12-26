@@ -4,6 +4,7 @@
 
 import type { DeviceTable, OutsideTable, QAWarning } from '../types';
 import {
+  withFound,
   MIN_WIDTH_CHECK_ID,
   PATH_SEP,
   RANGE_END_SEP,
@@ -29,7 +30,6 @@ import type {
   CheckKind,
   CheckResult,
   NamedMargin,
-  SheetDoc,
   RangeEndReport,
   SheetResult,
   SheetSweep,
@@ -38,7 +38,6 @@ import type {
   SweepEnds,
   SweepWindow,
 } from './types';
-import { typedVoltages } from './depends';
 import { comparedWithTable, errorsOfDesign } from './borderline';
 import { holdDesign, type HeldDesign } from './held';
 import { validateSheet } from './validate';
@@ -46,7 +45,6 @@ import {
   isLine,
   belowOf,
   coveredBy,
-  formatOf,
   leastHeadroomsOf,
   placeOf,
   type HeadroomRequirement,
@@ -54,7 +52,6 @@ import {
   type TransistorLine,
 } from './lines';
 import {
-  evaluateLines,
   evaluateSheet,
   loadedFingers,
   tableWarnings,
@@ -83,14 +80,11 @@ import {
   type SampleStop,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
-import { openedSheet, type SheetRefIndex } from './resolve';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
 
 export * from './types';
 export * from './settings';
-export * from './legacy';
-export * from './load';
 export * from './labels';
 export * from './headroom';
 // Named rather than `export *`: these modules, and structure.ts below, also export what only the engine
@@ -112,6 +106,7 @@ export { MARGIN_PCT_CAP } from './quantity';
 export { MARGIN_SNAP_REL } from '../constants';
 export { operatingPointOf } from './report';
 export type { BindingNamer, DeviceResolver } from './circuit';
+export { namedBindings, type NamedBinding } from './devices';
 export {
   bindDeclaredPolarity,
   polarityBindingNote,
@@ -121,14 +116,7 @@ export {
   type OpenPolarity,
   type PolarityBinding,
 } from './polarity';
-export {
-  exprProvenance,
-  typedVoltages,
-  type ExprProvenance,
-  type RootClass,
-  type TypedVoltages,
-} from './depends';
-export { configEligibility, levelEligibility, validateSheet } from './validate';
+export { validateSheet } from './validate';
 export { inWordsOfCause, noValueText, tellsFinding } from './items';
 export { docExpressions, expressionSites, type ExpressionSite, type SiteUnit } from './sites';
 export { unitsNotCheckedText } from './units';
@@ -137,43 +125,14 @@ export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
 // constants the wiring check reports against. The check itself runs inside every
 // evaluation (see SheetResult.nodes).
-export { CLOSURE_NOTE, NO_ANSWER_NOTE } from './wiring';
-export {
-  KCL_TOL_REL,
-  NODE_TOL,
-  carriedBlockWiring,
-  carriedConvention,
-  carriedDocWiring,
-  composedWiringProblems,
-  earlierKeyFix,
-  formatOf,
-  placementsOf,
-  sheetFormat,
-  unreadFormat,
-  unwiredDevices,
-  wiredDiode,
-  wiringRefusal,
-} from './nodes';
-export {
-  MAX_REF_EXPANSION,
-  buildSheetRefIndex,
-  flattenSheetDoc,
-  namedBindings,
-  resolveSheetRefs,
-  resolvedSheet,
-  type NamedBinding,
-  type ResolveResult,
-  type SheetRefEntry,
-  type SheetRefHit,
-  type SheetRefIndex,
-} from './resolve';
+export { NO_ANSWER_NOTE } from './wiring';
+export { KCL_TOL_REL, composedWiringProblems, unwiredDevices, wiringRefusal } from './nodes';
 export * from './states';
 export * from './verdict';
 export * from './describe';
 export * from './pointstext';
 export * from './sensitivity';
 export * from './properties';
-export * from './examples';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';
 export * from './axisreads';
@@ -206,10 +165,6 @@ export interface SweepOptions extends RunOptions {
   readonly ends?: SweepEnds;
 }
 
-/** A result with no values: what the names a sheet always has (its equations and solved values)
- *  are read against before any sample is evaluated. */
-const NO_VALUES: SheetResult = { values: {}, checks: [], warnings: [] };
-
 /** A named result at one evaluated sample, or null where the sample does not determine it (see
  *  SweepCurve): a value the evaluation withheld, or one that is not finite. */
 export function sampleValue(res: SheetResult | undefined, name: string): number | null {
@@ -222,35 +177,25 @@ export function sampleValue(res: SheetResult | undefined, name: string): number 
  *  validation error (e.g. a non-finite param, which eval silently skips, or a block's
  *  structural error) also fails the item it is about, so a structurally broken
  *  sheet is never reported feasible. `validateSheet` and `evaluateSheet` both recurse into
- *  composed children, so the whole tree is covered. `refs` materializes by-reference
- *  children first (see resolveSheetRefs) — a reference that does not resolve fails its block the
- *  same way. The result also carries the assumed DC inputs the design
- *  was sized under (SheetResult.assumptions). */
+ *  composed children, so the whole tree is covered. */
 export function runSheet(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
-  refs?: SheetRefIndex,
   opts: RunOptions = {},
 ): SheetResult {
-  // A document in a format this app does not read is opened with that reason and not evaluated —
-  // nor resolved, since its blocks are written in terms this engine does not know.
-  if (formatOf(doc) === 'unknown') return evaluateSheet(doc);
   // A block bound by its declared channel type is bound by evaluateSheet (bindDeclaredPolarity),
   // which every evaluation passes through, and noted on its result.
-  const r = openedSheet(doc, refs);
-  const sheet = r.doc;
-  const pre = [...r.warnings, ...validateSheet(sheet)];
-  const assumptions = typedVoltages(sheet).assumed;
-  const res = evaluateLines(sheet, table, resolveDevice, {
-    assumed: assumptions,
+  const sheet = withFound(doc);
+  const pre = validateSheet(sheet);
+  const res = evaluateSheet(sheet, table, resolveDevice, {
     settings: opts.settings,
     ...(opts.operatingPoint ? { operatingPoint: true } : {}),
   });
   // What the tables of the transistors give is said once for the run, and not by every evaluation
   // inside it.
   const bound = tableWarnings(sheet, table, resolveDevice);
-  const result = { ...withCheck(sheet, res, pre, bound), assumptions };
+  const result = withCheck(sheet, res, pre, bound);
   if (opts.trial) return result;
   const hold = (): HeldDesign =>
     holdDesign(sheet, result, table, resolveDevice ?? (() => undefined), opts.settings);
@@ -287,23 +232,14 @@ function judged(
   pre: readonly QAWarning[],
   held = false,
 ): Judged {
-  // Each finding is on the entry it names: a finding about one range end on the sheet item of that
-  // end's own list, which an end that was not run has too. A finding about the operating axes is
-  // about every corner they span.
-  const points = rangePoints(sheet);
-  const endNames = new Set(points.map((e) => e.name));
-  const corners = new Set(points.filter((e) => e.corner).map((e) => e.name));
-  const onEnd = (w: QAWarning): boolean =>
-    w.rule === 'sheet-range' &&
-    w.location !== undefined &&
-    (endNames.has(w.location) || w.location === AXES_LOCATION);
-  const ownedBy = (w: QAWarning, name: string): boolean =>
-    w.location === name || (w.location === AXES_LOCATION && corners.has(name));
-  // A finding about one range end is on that end's list alone; the sheet's verdict reads the ends'
-  // lists (runVerdict), so it is not feasible while the end's entry is not well formed.
+  // Each finding is on the entry it names. One about the operating range is about every corner of it, so it
+  // is on the sheet item of each end's own list, which an end that was not run has too. The sheet's verdict
+  // reads those lists (runVerdict), so it is not feasible while an end of the range is not well formed.
+  const onEnds = (w: QAWarning): boolean =>
+    w.rule === 'sheet-range' && w.location === AXES_LOCATION;
   const items = withFindings(
     res.items ?? [],
-    pre.filter((w) => !onEnd(w)),
+    pre.filter((w) => !onEnds(w)),
     sheet,
     'validation',
   );
@@ -311,11 +247,12 @@ function judged(
   // about them the way the design point's list does. A finding about the sheet as a whole is read in
   // the design point's list; the end is then not calculated, as it is where the design point gives
   // no design, so an end never reads compliant on a sheet with a validation error.
-  const errors = pre.filter((w) => w.severity === 'error' && !onEnd(w));
+  const [own, errors] = [true, false].map((ends) =>
+    pre.filter((w) => w.severity === 'error' && onEnds(w) === ends),
+  );
   const entries = errors.filter((w) => !aboutTheSheet(sheet, w));
   const wholeSheet = errors.length > entries.length;
   const rangeEnds = res.rangeEnds?.map((e) => {
-    const own = pre.filter((w) => w.severity === 'error' && onEnd(w) && ownedBy(w, e.name));
     const notRun = !e.items?.length || isNotCalculated(e.items) || wholeSheet || own.length > 0;
     if (!notRun && !own.length && !entries.length) return e;
     const list = withFindings(
@@ -332,6 +269,7 @@ function judged(
     if (own.length)
       return {
         name: e.name,
+        corner: e.corner,
         set: {},
         checks: [],
         solved: {},
@@ -535,10 +473,9 @@ export interface SweepSample {
  * with the sample's value written in, its transistors as lines.
  */
 export function sweepOf(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   param: string,
   samples: number | readonly number[],
-  refs: SheetRefIndex | undefined,
   sample: (doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample,
   probe: ((doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample) | undefined,
   range: SheetSweep['range'],
@@ -567,24 +504,22 @@ export function sweepOf(
     const n = Math.max(2, Math.min(401, Math.floor(samples)));
     x = Array.from({ length: n }, (_, i) => min + ((max - min) * i) / (n - 1));
   } else x = samples.filter((value) => value >= min && value <= max);
-  // Resolve refs ONCE — the tree is constant across the sweep, only param values move —
-  // so ref'd children's hard checks ride the sweep like embedded ones.
-  const r = openedSheet(doc, refs);
+  const sheet = withFound(doc);
   // Validate the doc AS SWEPT: the swept param's stored default is overridden at every
   // sample, so validating it (e.g. a NaN default with a finite [min,max]) would leave
   // every sample undetermined for a value no sample ever uses. Any finite stand-in works
   // structurally; min is one.
-  const findings = [...r.warnings, ...validateSheet(withParams(r.doc, { [param]: v.min }))];
+  const findings = validateSheet(withParams(sheet, { [param]: v.min }));
   const passes = (s: SweepSample): boolean =>
     (s.verdict === 'feasible' || s.verdict === 'compliant') && s.complete;
   const checks: SheetSweepCheck[] = [];
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
-  collectTreeChecks(r.doc, '', checks);
+  collectTreeChecks(sheet, '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. Held
   // in a parallel array (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no
   // id matching.
-  const rangeEndChecks: SheetSweepCheck[] = rangePoints(r.doc).map((e) => ({
+  const rangeEndChecks: SheetSweepCheck[] = rangePoints(sheet).map((e) => ({
     id: e.name + RANGE_END_SEP,
     kind: 'spec',
     marginPct: [],
@@ -595,21 +530,9 @@ export function sweepOf(
   const complete: boolean[] = [];
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
-  // One curve per named result (namedResults). The list of a sheet file is complete before the first
-  // sample. In a sheet of the earlier form, each value a block provides is there from the first sample
-  // that holds it, a gap before.
-  const curves = new Map<string, SweepCurve>();
-  const addNamed = (res: SheetResult, filled: number): void => {
-    for (const { name, unit } of namedResults(r.doc, res))
-      if (!curves.has(name))
-        curves.set(name, {
-          name,
-          unit: unit ?? '',
-          y: Array<number | null>(filled).fill(null),
-          on: [],
-        });
-  };
-  addNamed(NO_VALUES, 0);
+  const curves = new Map<string, SweepCurve>(
+    namedResults(sheet).map(({ name, unit }) => [name, { name, unit: unit ?? '', y: [], on: [] }]),
+  );
   /** The hard checks failing in one run's own outcomes, by the ids the sweep's curves carry: each one
    *  whose margin may be read (marginReadable). */
   const failingIn = (
@@ -639,18 +562,18 @@ export function sweepOf(
   const withResult = new Set<string>();
   /** Each sample's failing hard checks. */
   const failedAt: string[][] = [];
-  /** Each sample's items. A curve that joins late reads the ones before it for its gap. */
+  /** Each sample's items, which say why a curve has a gap there. */
   const itemsAt: (readonly Item[])[] = [];
 
-  for (const [i, t] of x.entries()) {
-    const s = sample(withParams(r.doc, { [param]: t }), findings);
+  for (const t of x) {
+    const s = sample(withParams(sheet, { [param]: t }), findings);
     const { res } = s;
     passed.push(passes(s));
     verdicts.push(s.verdict && trialVerdict(s.verdict));
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
-    if (res && !r.doc.fromFile) addNamed(res, i);
+
     itemsAt.push(res?.items ?? []);
     for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
     const byPath = new Map<string, CheckResult>();
@@ -695,7 +618,7 @@ export function sweepOf(
     stop: stops[i],
   }));
   const at = (t: number): PastEdge & { ok: boolean } => {
-    const s = probe(withParams(r.doc, { [param]: t }), findings);
+    const s = probe(withParams(sheet, { [param]: t }), findings);
     return {
       ok: passes(s),
       failing: s.res ? failingAt(s.res) : [],
@@ -774,12 +697,11 @@ function windowsOf(
  * `M1.gm_id`, and the result has it as `param`. Pure; never throws.
  */
 export function sweepSheet(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   at: string,
   table?: DeviceTable,
   n = SWEEP_POINTS,
   resolveDevice?: DeviceResolver,
-  refs?: SheetRefIndex,
   opts: SweepOptions = {},
 ): SheetSweep {
   const param = nameIn(doc, at);
@@ -790,7 +712,7 @@ export function sweepSheet(
   const swept = range === 'checked' ? over : withoutRange(over);
   const whole = asksEveryPoint(doc, range);
   const sample = (d: LinedSheet, findings: readonly QAWarning[]): SweepSample => {
-    const res = evaluateLines(d, table, resolveDevice, { settings: opts.settings });
+    const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
     const { items, rangeEnds, verdict, designPoint } = judged(d, res, findings);
     return {
       res: rangeEnds ? { ...res, rangeEnds } : res,
@@ -801,26 +723,20 @@ export function sweepSheet(
   };
   const samples = loadedFingers(doc, param, table, resolveDevice) ?? n;
   const windows = opts.windows ? sample : undefined;
-  return { ...sweepOf(swept, param, samples, refs, sample, windows, range), param: at };
+  return { ...sweepOf(swept, param, samples, sample, windows, range), param: at };
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.
+export { STRUCTURE_ASSUMPTIONS, type StructureAssumption } from './types';
+export { circuitGraph, searchOrder, type StructureOptions } from './structure';
 export {
-  STRUCTURE_ASSUMPTIONS,
-  analyzeStructure,
   decomposeGraph,
-  searchOrder,
-  summarizeStructure,
-  widthInvariant,
   type Decomposition,
   type RelationKind,
-  type StructureAssumption,
   type StructureGraph,
-  type StructureOptions,
   type StructureRelation,
-  type StructureReport,
+  type CircuitGraph,
   type StructureSet,
-  type StructureSuggestion,
   type StructureUnknown,
-  type UnknownKind,
-} from './structure';
+} from './graph';
+export { widthInvariant, type UnknownKind } from './meaning';

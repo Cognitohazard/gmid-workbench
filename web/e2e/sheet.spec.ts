@@ -601,7 +601,7 @@ test('design sheet: the page answers during a sweep, and another sweep replaces 
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'non-compliant', { timeout: 20_000 });
-  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  await expect(verdictOf(sp)).toHaveAttribute('aria-busy', 'false');
 
   // With both ends of the range, this sweep takes a second or more.
   const sweeping = sp.locator('[data-sweeping]');
@@ -625,7 +625,7 @@ test('design sheet: the page answers during a sweep, and another sweep replaces 
   await page.evaluate(() => (window as unknown as { goOn: () => void }).goOn());
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm/ID of in');
-  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  await expect(verdictOf(sp)).toHaveAttribute('aria-busy', 'false');
   expect(errors).toEqual([]);
 });
 
@@ -669,7 +669,7 @@ test('design sheet: without workers, the sheet is calculated on the page', async
   await addSheet(page);
   await expect(verdictOf(lastPanel(page))).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(widthOf(lastPanel(page), 'M1')).toHaveText('1.085\u00a0µm');
-  await expect(lastPanel(page).locator('[data-busy]')).toHaveCount(0);
+  await expect(verdictOf(lastPanel(page))).toHaveAttribute('aria-busy', 'false');
   expect(errors).toEqual([]);
 });
 
@@ -705,7 +705,7 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
   );
   await expect(sp.locator('[data-warnings]', { hasText: 'stopped on an error' })).toHaveCount(0);
   await expect(sp.locator('[data-sweeping]')).toHaveCount(0);
-  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  await expect(verdictOf(sp)).toHaveAttribute('aria-busy', 'false');
   // It is asked for once, and the verdict stands.
   expect(
     await page.evaluate(() => (window as unknown as { sweepsAsked: () => number }).sweepsAsked()),

@@ -7,8 +7,7 @@
 import { conductancesAt } from '../smallsignal/leaves';
 import type { SmallSignalCircuit } from '../smallsignal/solve';
 import type { DeviceTable } from '../types';
-import { boundTo, evaluateLines } from './eval';
-import { cornerCheckDoc } from './coverage';
+import { boundTo, evaluateSheet } from './eval';
 import { devicesOf } from './devices';
 import {
   openCircuit,
@@ -17,17 +16,16 @@ import {
   type Circuit,
   type DeviceResolver,
 } from './circuit';
-import { belowOf, isLine, mapMembers, type LinedSheet } from './lines';
+import { isLine, mapMembers, type LinedSheet } from './lines';
 import type { SolveOptions } from './search';
 import type { Settings } from './settings';
-import { atRangeEnd } from './sized';
+import { atRangeEnd, sizedDesign } from './sized';
 import { hasDesign } from './states';
 import {
   childPath,
   OWN_DEVICE,
   sameStructure,
   solvedValuesIn,
-  withParams,
   withoutRange,
   type SheetResult,
 } from './types';
@@ -59,7 +57,7 @@ export function holdDesign(
   resolve: DeviceResolver,
   settings: Settings | undefined,
 ): HeldDesign {
-  const held = cornerCheckDoc(doc, sized);
+  const held = sizedDesign(doc, sized);
   const bound = boundTo(withoutRange(held.doc), primary, resolve).doc;
   const tables = new Map<string, DeviceTable>();
   for (const [device, { table }] of devicesOf(bound, { table: primary }, resolve))
@@ -67,11 +65,8 @@ export function holdDesign(
   // Each device is bound by its own path, so that one device can be given another table alone.
   const own = (d: LinedSheet, path: string): LinedSheet =>
     mapMembers(d, (b) => {
-      if (!belowOf(b)) return b;
       const at = childPath(path, b.name);
-      // A block has no table where only its transistors state their finger widths.
-      const device = isLine(b) || tables.has(at) ? at : undefined;
-      return isLine(b) ? { ...b, device } : { ...b, device, doc: b.doc && own(b.doc, at) };
+      return isLine(b) ? { ...b, device: at } : { ...b, doc: b.doc && own(b.doc, at) };
     });
   const sheet = own(bound, '');
   // The tables of its devices and the ends of its operating range change nothing about what depends on what.
@@ -101,7 +96,7 @@ function askedAt(
     return t && tables(device, t);
   };
   return {
-    doc: withParams(atRangeEnd(design.sheet, set), set),
+    doc: atRangeEnd(design.sheet, set),
     table: give(OWN_DEVICE),
     resolveDevice: Object.assign(give, { wasSized: true as const }),
   };
@@ -116,7 +111,7 @@ export function evaluatePartly(
   beside: Pick<SolveOptions, 'near' | 'nearPoints' | 'notFound'> = {},
 ): SheetResult {
   const { doc, table, resolveDevice } = askedAt(design, set, tables);
-  return evaluateLines(doc, table, resolveDevice, {
+  return evaluateSheet(doc, table, resolveDevice, {
     cornerCheck: true,
     operatingPoint: true,
     ...beside,

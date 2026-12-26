@@ -6,7 +6,7 @@ import { circuitOfSheet } from '../../smallsignal/sheet';
 import { moving, voltageAt } from '../../smallsignal/smallsignal.fixtures';
 import { Calculation, valuesAt } from '../calculate';
 import { openCircuit } from '../circuit';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { relErr, table } from '../library.fixtures';
 import { amplifier } from './file.fixtures';
 import type { FileSheet } from './form';
@@ -70,7 +70,7 @@ describe('the small-signal circuit of a sheet file', () => {
       sheets: [{ name: 'stage', sheet: stage }],
     };
     const doc = readSheet(file).lines!;
-    const { blocks = [], values } = evaluateLines(doc, table);
+    const { blocks = [], values } = evaluateSheet(doc, table);
     const imposed = { 'V(o1)': values['V(o1)'], 'V(o2)': values['V(o2)'] };
     const circuit = circuitOfSheet(
       new Calculation(openCircuit({ doc, table, resolveDevice: undefined }), { imposed }).run({}),

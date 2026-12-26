@@ -31,7 +31,7 @@ export const [device] = groupDevices([condition('tt', 1), condition('ss', 0.8)])
 /** The design point, and the same design at the slow condition. */
 export function runs(sheet: LinedSheet): readonly [SheetResult, SheetResult] {
   const [tt, ss] = device.keys;
-  const all = runTrials(sheet, device, [tt, ss], () => device, undefined, tt);
+  const all = runTrials(sheet, device, [tt, ss], () => device, tt);
   const at = (key: typeof tt): SheetResult => all.find((r) => r.key === key)!.result!;
   return [at(tt), at(ss)];
 }

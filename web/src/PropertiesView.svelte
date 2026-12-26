@@ -4,13 +4,7 @@
   // and in each cell the relative change of the row for a 1 % larger property with the design
   // held (devicePropertySensitivities). The view says, beside the table, what it is not: it reads
   // the formulas and does not size or solve the circuit again.
-  import {
-    deviceWords,
-    OWN_DEVICE,
-    sheetFile,
-    type PropertyColumn,
-    type PropertySensitivities,
-  } from '@gmid/mostab-core';
+  import { sheetFile, type PropertyColumn, type PropertySensitivities } from '@gmid/mostab-core';
   import { escapeHtml, isRatioZero, qLabel, qPlain, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
@@ -68,8 +62,6 @@
     }
     return out;
   });
-  /** One sentence per device listing what nothing moves with, what its table lacks, or that one sizing
-   *  stands in several places. */
   /** A column key as the notes write it: its symbol, or the scripting name the toggle shows. */
   const keyHtml = (k: string): string => (showNames ? `<code>${escapeHtml(k)}</code>` : qLabel(k));
   const listHtml = (keys: string[], last: string): string => {
@@ -89,18 +81,13 @@
       const unread = of.filter((c) => !c.error && !read.includes(c)).map((c) => c.key);
       const missing = of.filter((c) => c.notInTable).map((c) => c.key);
       const broken = of.filter((c) => c.error && !c.notInTable);
-      const who = escapeHtml(deviceWords(d));
+      const who = escapeHtml(d);
       if (unread.length) out.push(`Nothing here moves with ${listHtml(unread, 'or')} of ${who}.`);
       if (missing.length) {
         const key = missing.join(' ');
-        lacking[key] = [...(lacking[key] ?? []), deviceWords(d)];
+        lacking[key] = [...(lacking[key] ?? []), d];
       }
       for (const c of broken) later.push(escapeHtml(c.error as string));
-      const placed = of.find((c) => c.placements)?.placements;
-      if (placed)
-        later.push(
-          `One sizing of ${who} stands in ${placed} places, so its properties move in all of them together; this view cannot answer for one side of the pair.`,
-        );
     }
     for (const [key, who] of Object.entries(lacking)) {
       const names = who.map(escapeHtml);
@@ -115,7 +102,6 @@
     return [...out, ...later];
   });
 
-  const head = (d: string): string => (d === OWN_DEVICE ? 'this sheet' : d);
   const signed = signedRatio;
 
   function cell(
@@ -123,7 +109,7 @@
     row: { relPerPct?: number; why?: string } | undefined,
     what: string,
   ): { text: string; why: string; zero: boolean } {
-    const of = `${showNames ? c.key : qPlain(c.key)} of ${deviceWords(c.device)}`;
+    const of = `${showNames ? c.key : qPlain(c.key)} of ${c.device}`;
     if (row?.relPerPct === 0)
       return { text: '·', why: `${what} does not move with ${of}.`, zero: true };
     if (row?.relPerPct !== undefined)
@@ -191,8 +177,7 @@
           <thead>
             <tr>
               <th></th>
-              {#each groups as g}<th colspan={g.columns.length} class="dev">{head(g.device)}</th
-                >{/each}
+              {#each groups as g}<th colspan={g.columns.length} class="dev">{g.device}</th>{/each}
             </tr>
             <tr>
               <th></th>
@@ -222,7 +207,7 @@
                         text={x.why}
                         about="is {rowText(name, 'results')} empty for {showNames
                           ? c.key
-                          : qPlain(c.key)} of {deviceWords(c.device)}"
+                          : qPlain(c.key)} of {c.device}"
                       /></td
                     >
                   {/if}
@@ -254,7 +239,7 @@
                         text={x.why}
                         about="is {rowText(id, 'checks')} empty for {showNames
                           ? c.key
-                          : qPlain(c.key)} of {deviceWords(c.device)}"
+                          : qPlain(c.key)} of {c.device}"
                       /></td
                     >
                   {/if}

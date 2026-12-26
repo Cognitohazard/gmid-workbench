@@ -8,14 +8,72 @@ import { nodeOfName } from '../expr';
 import { gmIdHeld } from '../lookup';
 import type { DeviceTable } from '../types';
 import type { Circuit } from './circuit';
-import { GROUND, deviceName, engineSolved, ranged, type SheetVar, type SolveRange } from './types';
+import {
+  GROUND,
+  PATH_SEP,
+  PROVIDE_SEP,
+  deviceName,
+  engineSolved,
+  ranged,
+  type SheetVar,
+  type SolveRange,
+} from './types';
 import { REF, flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
-import { solvedRelation, type LinedSheet } from './lines';
+import { belowOf, placeOf, type LinedSheet, type TransistorLine } from './lines';
 import { quantityText, rangeText } from './quantity';
-import { paramsOfTree, spelled, withRangeRead, type OpenParam } from './validate';
+import { setBy } from './setters';
+import type { Level } from './meaning';
 import { nodeId } from './voltages';
 import { loopsOf, rowOf, type NodePlan } from './plan';
+
+/** One param of a tree: its path (`bias.V_B1`), and its name in the forms of the node voltages
+ *  (`bias__V_B1`). */
+export interface TreeParam {
+  readonly p: SheetVar;
+  readonly id: string;
+  readonly atom: string;
+}
+
+/** Every param of a tree, the top sheet's first, each sheet's before its blocks'. */
+export function paramsOfTree(at: LinedSheet | TransistorLine, path = ''): TreeParam[] {
+  const { params, members } = placeOf(at);
+  const own = params.map((p) => ({
+    p,
+    id: `${path}${p.name}`,
+    atom: `${path.replaceAll(PATH_SEP, PROVIDE_SEP)}${p.name}`,
+  }));
+  const below = members.flatMap((m) => {
+    const sheet = belowOf(m);
+    return sheet ? paramsOfTree(sheet, `${path}${m.name}${PATH_SEP}`) : [];
+  });
+  return [...own, ...below];
+}
+
+/** A solved param that may go without a typed range (openParams). */
+interface OpenParam extends TreeParam {
+  /** The quantity that it is of some transistors, where it is their length or their gm/ID. */
+  readonly sets?: { readonly quantity: 'l' | 'gm_id'; readonly of: readonly Level[] };
+}
+
+/** The solved params of a tree whose range is read: a device's length or its gm/ID, whose table holds more
+ *  than a typed range, and a voltage that states no range, whose range the wiring gives, or the tables where
+ *  no node limits it. Anything else, such as a current, a ratio or a resistance, is the design's scale, which only
+ *  its author can say where to look for. */
+function openParams(sheet: LinedSheet, params: readonly TreeParam[]): readonly OpenParam[] {
+  const solved = params.filter(({ p }) => p.relation);
+  if (!solved.length) return [];
+  const lengths = setBy(sheet, 'L');
+  const gmIds = setBy(sheet, 'gm_id');
+  return solved.flatMap((x): OpenParam[] => {
+    const ofLength = lengths.get(x.id);
+    if (ofLength) return [{ ...x, sets: { quantity: 'l', of: ofLength } }];
+    const ofGmId = gmIds.get(x.id);
+    if (ofGmId) return [{ ...x, sets: { quantity: 'gm_id', of: ofGmId } }];
+    const isVoltage = x.p.unit === undefined || x.p.unit === 'V';
+    return isVoltage && !ranged(x.p) ? [x] : [];
+  });
+}
 
 /** A range read for a param: the physical one that its wiring gives a node, or the table's for a
  *  length, a gm/ID and a voltage that no node limits — or why none could be read. */
@@ -47,10 +105,7 @@ export interface Wiring {
   /** What the sheet says a node is at, as forms: along the statements that give the nodes their
    *  voltages first, and then with a difference that a statement left over says is zero. */
   readonly forms: (wire: string) => readonly Poly[];
-  /** Each node that a `hold` keeps at a value in a corner check, with that value. */
-  readonly held: ReadonlyMap<string, number>;
-  /** For a sheet from a file, which gives no range for a node: ground and the nodes that sources hold.
-   *  They bound a node on a side where nothing nearer does. */
+  /** Ground and the nodes that sources hold. They bound a node on a side where nothing nearer does. */
   readonly outer: readonly string[];
   /** The nodes that sources hold and that a channel or a component is on. */
   readonly drives: ReadonlySet<string>;
@@ -98,15 +153,12 @@ export function wiringOf(
   const plan = tree.nodes;
   if (!plan) return undefined;
   const flat = flatCircuit(tree.levels.values());
-  const isOpen = tree.isFromFile;
   const { forms, at } = formsIn(plan);
-  const channels = flat.devices.flatMap(({ name: device, line, wires }) =>
-    wires.flatMap(({ d, s }) => {
-      if (d === s) return [];
-      const [high, low] = line.polarity === 'p' ? [s, d] : [d, s];
-      return [{ device, high, low }];
-    }),
-  );
+  const channels = flat.devices.flatMap(({ name: device, line, on: { d, s } }) => {
+    if (d === s) return [];
+    const [high, low] = line.polarity === 'p' ? [s, d] : [d, s];
+    return [{ device, high, low }];
+  });
   const listed = (all: readonly ChannelNeighbour[]): ChannelNeighbour[] =>
     [...new Map(all.map((n) => [`${n.wire}|${n.device}`, n]))]
       .sort(([x], [y]) => cmp(x, y))
@@ -125,22 +177,13 @@ export function wiringOf(
       );
     wires.set(q, { wires: on, below: to('high', 'low'), above: to('low', 'high') });
   }
-  const held = new Map<string, number>();
-  for (const { sheet, wire, expr } of flat.levels) {
-    if (typeof expr !== 'string' || held.has(wire)) continue;
-    const gate = sheet.at.params
-      .map(solvedRelation)
-      .find((r) => r?.field === 'hold' && spelled(r.lhs) === spelled(expr));
-    const v = Number(gate?.rhs ?? NaN);
-    if (Number.isFinite(v)) held.set(wire, v);
-  }
-  const outer = isOpen ? [GROUND, ...flat.levels.map(({ wire }) => wire)] : [];
+  const outer = [GROUND, ...flat.levels.map(({ wire }) => wire)];
   const carries = new Set([
     ...channels.flatMap(({ high, low }) => [high, low]),
     ...flat.elements.flatMap(({ from, to }) => [from, to]),
   ]);
   const drives = new Set(outer.filter((w) => w !== GROUND && carries.has(w)));
-  return { wires, forms: (w) => forms.get(w) ?? [], held, outer, drives };
+  return { wires, forms: (w) => forms.get(w) ?? [], outer, drives };
 }
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
@@ -170,7 +213,7 @@ type Reach = readonly [number | undefined, number | undefined];
 /** The node that bounds another one on one side, with its voltage, or why there is none. */
 type Bound = { readonly v: number; readonly wire: string } | { readonly why: string };
 
-/** The voltage of a wire that the values of the params fix, or that a corner check holds. */
+/** The voltage of a wire that the values of the params fix. */
 function levelOf(
   wiring: Wiring,
   wire: string,
@@ -180,7 +223,7 @@ function levelOf(
     const v = linearValue(f, valueOf);
     if (v !== undefined) return v;
   }
-  return wiring.held.get(wire);
+  return undefined;
 }
 
 /** A wire-level param's reading of the wiring: its range between the wires around it, or why none
@@ -196,9 +239,9 @@ type WiringRead =
 
 /**
  * The wiring range of each of `names` that is the level of a wire (wiringOf), read from the
- * wires around it: a neighbour held or fixed by the params' values (rules 1 and 2), or the outer
+ * wires around it: a neighbour held or fixed by the params' values (rule 1), or the outer
  * end of a solved neighbour's current reach, starting at `reach` and widened round by round as each
- * neighbour's own range is read (rule 3). Undefined for a name that is no wire's level.
+ * neighbour's own range is read (rule 2). Undefined for a name that is no wire's level.
  */
 export function readWiringRanges(
   wiring: Wiring | undefined,
@@ -213,7 +256,7 @@ export function readWiringRanges(
     wiring &&
     ((wiring.outer.includes(w) ? valueOf(nodeId(w)) : undefined) ?? levelOf(wiring, w, valueOf));
   /** The node that bounds one param on each side, or why none does, from the outer ends of the
-   *  others' current ranges (rule 3). */
+   *  others' current ranges (rule 2). */
   const bounds = (name: string, sw: SolvedWire, reach: ReadonlyMap<string, Reach>) => {
     const bound = (side: 'below' | 'above'): Bound => {
       /** The voltage of a node, or the outer end of the range where it is another value to find. */
@@ -280,7 +323,7 @@ export function readWiringRanges(
   };
 
   if (once) return new Map(names.map((n) => [n, read(n, reach0)]));
-  // The rounds (rule 3): each param's reach is its author's range, widened to its wiring range. One end
+  // The rounds (rule 2): each param's reach is its author's range, widened to its wiring range. One end
   // can be known before the other, because each comes from the nodes on its own side.
   const reach = new Map<string, Reach>(reach0);
   let widened = true;
@@ -318,11 +361,11 @@ export function readWiringRanges(
 }
 
 /**
- * The range that is read for each solved param of the tree, by its path, and for each held one that
- * states no range. It is read once at the top of the tree, where the whole netlist is. A param that is
- * the voltage of a node gets the range that the nodes around it permit, wherever in the tree it is
- * declared. One that is the length or the gm/ID of a device (withRangeRead) gets the values that its
- * tables hold. A voltage with no range of its own that no node limits runs from
+ * The range that is read for each solved param of the tree, by its path. It is read once at the top of
+ * the tree, where the whole netlist is. A param that is the voltage of a node gets the range that the
+ * nodes around it permit, wherever in the tree it is declared. One that is the length or the gm/ID of a
+ * device (openParams) gets the values that its tables hold. A voltage with no range of its own that no
+ * node limits runs from
  * 0 V to the largest V_DS that a table of the circuit holds. `imposed` holds the params that the run sets,
  * by path. `valueOf` gives the value of a param or of a node at this point, by its unknown, where no search
  * is behind it.
@@ -332,15 +375,13 @@ export function readWiringRanges(
  * is placed only by what holds it there:
  *  1. a voltage that the wiring states through params that nothing solves: gnd, an imposed node, or a
  *     node one statement away from those. Its value at this point, also where an expression gives it;
- *  2. a gate held at a hold's value in a corner check (`"vbn": "V_a + casc_n__vgs"`, the hold's
- *     design constraint `held`): that value, which the run holds it at;
- *  3. a node whose voltage is another solved param: the outer end of where that param can land, which
+ *  2. a node whose voltage is another solved param: the outer end of where that param can land, which
  *     is its own range, widened to the one that is read for it;
- *  4. otherwise it cannot be placed: a device sets its voltage, which moves with the operating point.
+ *  3. otherwise it cannot be placed: a device sets its voltage, which moves with the operating point.
  * A side is bounded by the nodes on it that can be placed. One with none leaves no range to read from the
  * wiring, and so does a node placed below another placed above it.
  *
- * Rule 3 reads a range that is still being read, so the ranges are read together (readWiringRanges).
+ * Rule 2 reads a range that is still being read, so the ranges are read together (readWiringRanges).
  * Each end is one of finitely many numbers and the ranges only widen, so the rounds end.
  */
 export function rangesOfTree(
@@ -349,8 +390,8 @@ export function rangesOfTree(
   valueOf: (id: string) => number | undefined,
 ): ReadonlyMap<string, FoundRange> {
   const sheet = circuit.top.at as LinedSheet;
-  const params = paramsOfTree(sheet);
-  const open = new Map(withRangeRead(sheet, params).map((x) => [x.id, x]));
+  const params = paramsOfTree(circuit.top.at);
+  const open = new Map(openParams(sheet, params).map((x) => [x.id, x]));
   const typed = new Map<string, string>();
   const reach = new Map<string, [number, number]>();
   const asked = params.filter(({ p, id, atom }) => {
@@ -448,9 +489,7 @@ export function endMissed(
 
 /**
  * The range that a search of the param `p` runs over, and where it came from. The range that its author
- * types is searched first, and then the one that is read for it. One whose author's range lies wholly
- * outside the wiring's is not searched (refuseOutside), and its note says why. `what` is what a message
- * calls the param.
+ * types is searched first, and then the one that is read for it. `what` is what a message calls the param.
  */
 export function searchRangeOf(p: SheetVar, what: string, read: FoundRange | undefined): SolveRange {
   return rangeWithEnds(withBothEnds(p, read), what, read);
@@ -500,17 +539,6 @@ function rangeWithEnds(p: SheetVar, what: string, read: FoundRange | undefined):
     const none = on && `no range is read from the wiring for ${on} — `;
     return { ...own, ...wires, why, note: `${first} ${span(author)}: ${none}${why}` };
   }
-  const { range, wiring } = read;
-  if (author[1] < range[0] || author[0] > range[1])
-    return {
-      ...own,
-      ...wires,
-      wiring,
-      note:
-        `${what}: its range ${span(author)} lies outside the range ${on} can take, ${between} — the ` +
-        `circuit cannot put the node at any voltage that range allows. Move min/max inside the ` +
-        `wiring's range`,
-    };
   return {
     ...own,
     ...read,

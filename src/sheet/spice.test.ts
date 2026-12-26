@@ -56,7 +56,7 @@ describe('sizedNetlist', () => {
     expect(net.devices.map((d) => d.path)).toEqual(['bias.ref', 'tail', 'in', 'ldr', 'inr', 'ld']);
     // The bias reference wires itself; its port vb is the parent's vbn through the port map.
     const bias = net.devices.find((d) => d.path === 'bias.ref')!;
-    expect(bias.placements).toEqual([{ d: 'vbn', g: 'vbn', s: 'gnd', b: 'gnd' }]);
+    expect(bias.on).toEqual({ d: 'vbn', g: 'vbn', s: 'gnd', b: 'gnd' });
     const tail = net.devices.find((d) => d.path === 'tail')!;
     const tailReport = block(res, 'tail');
     expect(tail).toMatchObject({ polarity: 'n', sized: true, W: tailReport.W, L: tailReport.L });
@@ -118,14 +118,13 @@ describe('sizedNetlist', () => {
     const { doc, res } = run('otas/telescopic-cascode-ota.json');
     const net = sizedNetlist(doc, res);
     const base = net.devices.find((d) => d.path === 'cbn.base')!;
-    expect(base.placements).toEqual([{ d: 'cbn__m', g: 'cbn__m', s: 'gnd', b: 'gnd' }]);
+    expect(base.on).toEqual({ d: 'cbn__m', g: 'cbn__m', s: 'gnd', b: 'gnd' });
     expect(net.wires).toHaveProperty('cbn__m');
 
     const pair = run('otas/differential-pair-tail.json');
     const { devices } = sizedNetlist(pair.doc, pair.res);
-    const drains = (path: string) =>
-      devices.find((d) => d.path === path)!.placements.map((p) => p.d);
-    expect([drains('in'), drains('in_b')]).toEqual([['outn'], ['outp']]);
+    const drain = (path: string) => devices.find((d) => d.path === path)!.on.d;
+    expect([drain('in'), drain('in_b')]).toEqual(['outn', 'outp']);
   });
 
   it('finds nodes whose names differ only in letter case', () => {
@@ -345,18 +344,18 @@ describe('spiceText', () => {
 
     // One M card per placement of each device, with its nodes, model, W and L.
     const ms = cs.filter((c) => c[0].startsWith('M'));
-    expect(ms).toHaveLength(net.devices.reduce((n, d) => n + d.placements.length, 0));
-    for (const d of net.devices)
-      d.placements.forEach((p, i) => {
-        const c = ms.find((m) => m[0] === spiceInstance(d, i))!;
-        expect(c.slice(1, 5)).toEqual([p.d, p.g, p.s, p.b].map(spiceNode));
-        expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
-        // m copies of the sized width over m, so the total is the sized width.
-        const [m] = widthCopies([d.W!], d.Wf!);
-        expect(valueOf(c[8])).toBe(m);
-        expect(close(valueOf(c[6]) * m, d.W!)).toBe(true);
-        expect(close(valueOf(c[7]), d.L!)).toBe(true);
-      });
+    expect(ms).toHaveLength(net.devices.length);
+    for (const d of net.devices) {
+      const { on } = d;
+      const c = ms.find((m) => m[0] === spiceInstance(d))!;
+      expect(c.slice(1, 5)).toEqual([on.d, on.g, on.s, on.b].map(spiceNode));
+      expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
+      // m copies of the sized width over m, so the total is the sized width.
+      const [m] = widthCopies([d.W!], d.Wf!);
+      expect(valueOf(c[8])).toBe(m);
+      expect(close(valueOf(c[6]) * m, d.W!)).toBe(true);
+      expect(close(valueOf(c[7]), d.L!)).toBe(true);
+    }
 
     // Each element as drawn, at its value.
     for (const el of net.elements) {
@@ -515,14 +514,7 @@ describe('spiceText', () => {
       const devices = net.devices.map((d) => ({ ...d, Wf: 1e-6, ...change(d) }));
       const text = spiceText({ ...net, devices }, model ? { model } : {});
       const card = (at: string): string[] =>
-        cards(text).find(
-          (c) =>
-            c[0] ===
-            spiceInstance(
-              devices.find((d) => d.path === at)!,
-              0,
-            ),
-        )!;
+        cards(text).find((c) => c[0] === spiceInstance(devices.find((d) => d.path === at)!))!;
       return { text, m: (at) => valueOf(card(at)[8]), each: (at) => valueOf(card(at)[6]) };
     };
 

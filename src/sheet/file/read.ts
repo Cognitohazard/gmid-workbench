@@ -18,13 +18,12 @@ import { setBy } from '../setters';
 import { statesWiring, wireOk } from '../flat';
 import { differenceText } from '../sources';
 import {
+  isDiode,
   isDrainOnSource,
-  wiredDiode,
   type LeftOut,
   type LineEntry,
   type LinedBlock,
   type LinedSheet,
-  type LinedVar,
   type Statement,
   type TransistorLine,
   type UnsupportedPart,
@@ -32,7 +31,7 @@ import {
   FINGER,
 } from '../lines';
 import {
-  FORMAT_VERSION,
+  type SheetVar,
   GIVENS_KEYS,
   PATH_SEP,
   SOURCE_CHECK_ID,
@@ -212,7 +211,7 @@ const IN_LINES: {
     sigmas: LATER,
   },
   sheet: {
-    formatVersion: () => ({ formatVersion: FORMAT_VERSION }),
+    formatVersion: () => ({}),
     params: APART,
     imposed: APART,
     required: APART,
@@ -333,19 +332,19 @@ function linesOfFile(
     ]);
 
   /** What stands in place of a value. One that is there and wrong is a finding, and not open. */
-  const openAs = (p: FileParam): LinedVar['open'] => {
+  const openAs = (p: FileParam): SheetVar['open'] => {
     if (p.value === FIND) return 'find';
     return p.value !== undefined || Object.hasOwn(at(p).written, 'value') ? undefined : 'empty';
   };
-  const valueLine = (p: FileParam, words: string | undefined): LinedVar => {
-    const [stated] = line<Partial<LinedVar>, FileParam>(p, IN_LINES.param);
+  const valueLine = (p: FileParam, words: string | undefined): SheetVar => {
+    const [stated] = line<Partial<SheetVar>, FileParam>(p, IN_LINES.param);
     const open = openAs(p);
     return {
       value: NaN,
       ...(words === undefined ? {} : { label: words }),
       ...stated,
       ...(open ? { open } : {}),
-    } as LinedVar;
+    } as SheetVar;
   };
 
   const axisOf = (p: FileParam): SheetAxis[] => {
@@ -403,10 +402,10 @@ function linesOfFile(
     const states = QUANTITIES.filter((q) => t[q] !== undefined).map((q): [string, Statement] => {
       const value = t[q] as Expression;
       if (!STATED.has(q)) later(t, q);
-      return [q, { expr: said(value), written: said(value) }];
+      return [q, { expr: said(value) }];
     });
     const [rest] = line<TransistorLine, FileTransistor>(t, IN_LINES.transistor);
-    return { ...rest, states: withWidth(t.name, Object.fromEntries(states)), entries: [] };
+    return { ...rest, states: withWidth(t.name, Object.fromEntries(states)) };
   };
 
   /** The statements of a transistor with its width in place of its number of fingers, which gives the
@@ -414,8 +413,8 @@ function linesOfFile(
   const withWidth = (name: string, all: Record<string, Statement>): Record<string, Statement> => {
     const { [FINGERS]: fingers, ...states } = all;
     if (!fingers || states.W) return all;
-    const width = `(${fingers.written})*${joinProvide(name, FINGER)}`;
-    return { ...states, W: { expr: width, written: width, key: FINGERS } };
+    const width = `(${fingers.expr})*${joinProvide(name, FINGER)}`;
+    return { ...states, W: { expr: width, key: FINGERS } };
   };
 
   /** A line at the nodes of `t`, which has the sizes of `first`. */
@@ -433,7 +432,7 @@ function linesOfFile(
       name: t.name,
       at: index,
       ...(nodes ? { nodes } : {}),
-      ...(wiredDiode(nodes) ? { diode: true } : {}),
+      ...(isDiode(nodes) ? { diode: true } : {}),
       ...(isCapacitor ? { capacitor: true } : {}),
     };
   };
@@ -541,7 +540,6 @@ function linesOfFile(
     const sizes = isBlock ? sizesIn({ transistors, blocks: lined }) : [];
     return {
       ...rest,
-      fromFile: true,
       title: sheet.title ?? '',
       ...(sizes.length ? { provides: [...new Set([...(rest.provides ?? []), ...sizes])] } : {}),
       ...(circuit ? {} : { nodes: 'none' }),
@@ -596,7 +594,7 @@ function linesOfFile(
   if (searched === undefined) return { lines: whole, ...others() };
   const { for: inputs = '', values = {} } = file.found ?? {};
   const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
-  const params = whole.params.map((p): LinedVar => {
+  const params = whole.params.map((p): SheetVar => {
     if (p.name !== searched) return p;
     const { open: _, ...rest } = p;
     const prefer = goal?.max === searched ? 'max' : 'min';
@@ -680,6 +678,11 @@ const problemOf = (raw: unknown, what: 'sheet' | 'design' | 'project'): FileRead
  * Reads a sheet that is already data, such as a file that a script has parsed, with the numbers of a design.
  * A sheet that comes without a design can have numbers of its own.
  */
+export function readSheet(
+  raw: FileSheet,
+  numbers?: FileDesign,
+): FileRead & Required<Pick<FileRead, 'file' | 'lines'>>;
+export function readSheet(raw: unknown, numbers?: unknown): FileRead;
 export function readSheet(raw: unknown, numbers?: unknown): FileRead {
   const problem = problemOf(raw, 'sheet');
   if (problem) return problem;
@@ -723,10 +726,10 @@ const FORGET = new FinalizationRegistry<string>((text) => {
  *  tool searches for and in which order depends on none of them, and finding it can take longer than the
  *  calculation. So an edit of a number doesn't choose it again. */
 function withSharedPlan(lines: LinedSheet): LinedSheet {
-  const untyped = (p: LinedVar): LinedVar => (Number.isFinite(p.value) ? { ...p, value: 0 } : p);
+  const untyped = (p: SheetVar): SheetVar => (Number.isFinite(p.value) ? { ...p, value: 0 } : p);
   const text = JSON.stringify(lines, (key, x: unknown) =>
     // The values that a sheet sets in a block stand under the same key, as an object.
-    key === 'params' && Array.isArray(x) ? (x as LinedVar[]).map(untyped) : x,
+    key === 'params' && Array.isArray(x) ? (x as SheetVar[]).map(untyped) : x,
   );
   const first = READ.get(text)?.deref();
   if (!first) {

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../../demo';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { table } from '../library.fixtures';
 import { withParams, type SheetResult } from '../types';
 import { amplifier, linesOfFile } from './file.fixtures';
@@ -30,7 +30,7 @@ const linesWith = (value: unknown, range = {}) => {
   return linesOfFile(amplifier({ params, checks }));
 };
 const run = (lines: ReturnType<typeof linesWith>): SheetResult =>
-  evaluateLines(lines, table, byName);
+  evaluateSheet(lines, table, byName);
 
 describe('a number that is given for a value', () => {
   it.each([

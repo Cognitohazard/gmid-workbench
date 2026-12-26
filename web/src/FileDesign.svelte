@@ -127,7 +127,7 @@
   /** The id on the page of the message at a field. */
   const messageIdOf = (field: string): string => `${uid}-${field}`;
 
-  const { file, pair } = $derived(host.counted!);
+  const { file, pair } = $derived(host.counted);
   const nodes = $derived(
     [...sheetFile.nodesOf(file)]
       .map(nodeName)
@@ -807,7 +807,7 @@
     {#if after}<div class="after">{@render after()}</div>{/if}
     <div class="simplified">
       <SimplifiedCircuit
-        counted={host.counted!}
+        counted={host.counted}
         rows={rows.simplified}
         {values}
         {...simplified}
@@ -844,7 +844,7 @@
           bind:show={host.canvas.show}
           openRow={host.canvas.row}
           drawings={host.canvas.drawings}
-          counted={host.counted!}
+          counted={host.counted}
           {rows}
           {values}
           onOpen={openRow}
@@ -854,7 +854,7 @@
     {#if isInVoltages}
       <section aria-label="Voltages" data-voltages>
         <Voltages
-          counted={host.counted!}
+          counted={host.counted}
           {rows}
           {values}
           drawings={host.canvas.drawings}

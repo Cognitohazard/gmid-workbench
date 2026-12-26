@@ -9,7 +9,9 @@ import { flatCircuit, prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
 import { isLine, type LinedSheet, type Member, type TransistorLine } from './lines';
 import type { Law, RelationData } from './states';
-import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
+import { relationsOf, restsOn } from './graph';
+import { type Level } from './meaning';
+import { type SheetTree } from './structure';
 import { GROUND, PATH_SEP, PROVIDE_SEP, isConstantName, isMadeName, withDots } from './types';
 import { unitOfRelation } from './units';
 import { nodeId, type VoltageStatement } from './voltages';
@@ -125,8 +127,10 @@ export function gatesTo(
   let from = wire;
   for (let isOn = true; isOn;) {
     isOn = false;
-    for (const { name, wires } of on) {
-      const { g, s } = wires[0] ?? {};
+    for (const {
+      name,
+      on: { g, s },
+    } of on) {
       if (!left.has(name) || (from !== g && from !== s)) continue;
       from = from === g ? s : g;
       gates.unshift(name);
@@ -214,7 +218,7 @@ function lineBehind(run: InRun, path: string, name: string): Law | undefined {
   if (own?.kind === 'line' && isRequired(run, own) && own.left !== name && own.right !== name)
     return own;
   const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }) => {
-    const current = isLine(at) ? at.states.id?.written : undefined;
+    const current = isLine(at) ? at.states.id?.expr : undefined;
     const stated: [string, string][] = isLine(at)
       ? current === undefined || !member
         ? []

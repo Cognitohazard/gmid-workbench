@@ -25,8 +25,9 @@ import {
   type Poly,
 } from './linear';
 import { atMostOnePoint, type OnePoint, type SizedCircuit } from './onepoint';
-import { givenBy, partsOf, readersIn, relationsOf, type StructureRelation } from './structure';
-import { GROUND, type DeviceNodes } from './types';
+import { givenBy, readersIn, relationsOf, type StructureRelation } from './graph';
+import { partsOf } from './meaning';
+import { nodesOn, GROUND } from './types';
 import { nodeId } from './voltages';
 
 /** What the check is asked about. The searched values are named by their unknowns, `p:V_x`. */
@@ -57,8 +58,6 @@ export interface OneWay {
   /** Whether the relation only rises or only falls with the searched value, with one state of the
    *  circuit at each trial value. */
   readonly across: OnePoint;
-  /** The same for the relation as one of the earlier values moves and the searched value stays. */
-  readonly with: (earlier: string) => OnePoint;
 }
 
 /**
@@ -86,15 +85,13 @@ export function oneWayOf(circuit: Circuit, x: string): OneWay {
       ? atMostOnePoint(asked)
       : { shown: false, reason: { kind: 'open', nodes: [partsOf(open).name] } };
   };
-  const moving = (id: string): OnePoint =>
-    ask({ free: [id], stay: [x, ...earlier].filter((other) => other !== id), hold: [x] });
-  if (earlier.some((id) => readBy(id).has(x)))
-    return { earlier, across: UNSHOWN, with: () => UNSHOWN };
+  if (earlier.some((id) => readBy(id).has(x))) return { earlier, across: UNSHOWN };
   const alone = [
     ask({ free: earlier, stay: [], hold: earlier }),
     ask({ free: [], stay: [x, ...earlier], hold: [] }),
   ];
-  return { earlier, across: alone.find((a) => !a.shown) ?? moving(x), with: moving };
+  const across = alone.find((a) => !a.shown) ?? ask({ free: [x], stay: earlier, hold: [x] });
+  return { earlier, across };
 }
 
 /** A sheet as the circuit in which the searched voltages `names` are to be found. What waits for another
@@ -227,7 +224,7 @@ function flowsOf(
 ): Map<string, Flow> {
   const flows = new Map<string, Flow>();
   const apart = (a: string, b: string): Poly => add(volt(a), volt(b), -1);
-  const drain = ({ at, line }: FlatDevice, on: DeviceNodes): Flow | undefined => {
+  const drain = ({ at, line, on }: FlatDevice): Flow | undefined => {
     const table = levels.get(at.path)?.table;
     const signs = signsOf(line.polarity, axesOf(table));
     const id = (key: string): string => `d:${at.path}${key}`;
@@ -270,7 +267,7 @@ function flowsOf(
   const isLast = (c: NodeCurrent): boolean => 'element' in c && c.element.element.kind === 'V';
   for (const c of nodes.flat().sort((a, b) => Number(isLast(a)) - Number(isLast(b)))) {
     const term = currentTermOf(c);
-    const flow = flows.get(term) ?? ('device' in c ? drain(c.device, c.on) : component(c));
+    const flow = flows.get(term) ?? ('device' in c ? drain(c.device) : component(c));
     if (flow) flows.set(term, flow);
   }
   return flows;
@@ -349,23 +346,10 @@ function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
   }
   for (const c of all.flatMap((r) => r.currents))
     if (!named.has(currentTermOf(c))) loose.add(currentTermOf(c));
-  // A line that is placed several times has one current and one set of voltages. The wiring shows at a
-  // result that they are equal, so the line doesn't need to say it.
-  for (const { name, wires } of about ? [] : flat.devices)
-    wires.slice(1).forEach((on, i) => {
-      known.push(add(atomPoly(`i(${name}[${i + 1}])`), atomPoly(`i(${name}[0])`), -1));
-      for (const end of ['g', 'd', 'b'] as const)
-        known.push(
-          [node(on.s), node(wires[0][end])].reduce(
-            (row, w) => add(row, w, -1),
-            add(node(on[end]), node(wires[0].s)),
-          ),
-        );
-    });
 
   const held = new Set<string>();
   const lines: Poly[] = [];
-  const wires = flat.devices.flatMap((dev) => dev.wires.flatMap(({ d, g, s, b }) => [d, g, s, b]));
+  const wires = flat.devices.flatMap(({ on }) => nodesOn(on));
   for (const w of new Set([...wires, ...rules.keys()])) {
     if (w === GROUND) continue;
     const { rule, currents = [] } = rules.get(w) ?? {};

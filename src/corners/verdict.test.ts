@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { conditionOf } from '../condition';
-import { runSheet, sweepSheet, type SheetDoc } from '../sheet';
+import { runSheet, sweepSheet } from '../sheet';
 import { lineText } from '../sheet/describe';
 import type { FileParam, FileSheet } from '../sheet/file';
 import { ota } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
-import { olderForm } from '../sheet/lines.fixtures';
 import { sizedNetlist } from '../sheet/spice';
 import {
   aggregateConditionRuns,
@@ -55,30 +54,11 @@ const gainOf = (target: number): FileSheet['checks'] => [
   { id: 'gain-target', kind: 'critical', lhs: 'gain', op: '>=', rhs: target },
 ];
 
-/** The amplifier in the older form, without a range. */
-const older = (over: Partial<SheetDoc> = {}): SheetDoc =>
-  olderForm({
-    title: 'amplifier',
-    formatVersion: 2,
-    polarity: 'n',
-    nodes: 'none',
-    params: [
-      { name: 'g', value: 12, min: 8, max: 14, unit: '1/V', role: 'choice' },
-      { name: 'V', value: 0.9, unit: 'V', class: 'independent' },
-      { name: 'V_lo', value: 0.7, unit: 'V', class: 'independent' },
-      { name: 'V_hi', value: 1.1, unit: 'V', class: 'independent' },
-    ],
-    givens: { id: '20e-6', gm_id: 'g', L: '0.5e-6', vds: 'V' },
-    equations: [{ name: 'gain', expr: 'gm/gds' }],
-    checks: [{ id: 'gain-target', kind: 'spec', lhs: 'gain', op: '>=', rhs: '10' }],
-    ...over,
-  });
-
 /** The verdict as each reader gives it. A point with no verdict reads `not calculated`. */
-const readers = (doc: SheetDoc | LinedSheet) => {
+const readers = (doc: LinedSheet) => {
   const word = (p: { verdict?: { verdict: string } }) => p.verdict?.verdict ?? 'not calculated';
   const res = runSheet(doc, table);
-  const runs = runConditions(doc, device, [key], () => undefined, undefined, key);
+  const runs = runConditions(doc, device, [key], () => undefined, key);
   const all = aggregateConditionRuns(runs);
   const { total, ...counts } = all.checkedPoints;
   return {
@@ -87,7 +67,7 @@ const readers = (doc: SheetDoc | LinedSheet) => {
     points: runs[0].points.map(word),
     aggregate: word(all),
     counts: [Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0)), total],
-    sample: sweepSheet(doc, 'g', table, 3, undefined, undefined, { range: 'checked' }).verdicts[1],
+    sample: sweepSheet(doc, 'g', table, 3, undefined, { range: 'checked' }).verdicts[1],
     header: sizedNetlist(doc, res).verdict,
   };
 };
@@ -140,7 +120,7 @@ describe('the verdict of a run, by each reader', () => {
     // A sweep that leaves the range ends out speaks of its design point alone. The third of its four
     // samples is the sheet's own gm/ID.
     const swept = (range?: 'checked') =>
-      sweepSheet(amplifier({ checks }), 'g', table, 4, undefined, undefined, { range });
+      sweepSheet(amplifier({ checks }), 'g', table, 4, undefined, { range });
     expect(swept().x[2]).toBeCloseTo(12, 9);
     expect(swept().verdicts[2]).toBe('compliant');
     expect(swept('checked').verdicts[2]).toBe('non-compliant');
@@ -168,26 +148,11 @@ describe('the verdict of a run, by each reader', () => {
     ];
     expect(readers(amplifier({ equations }))).toEqual(undetermined);
   });
-
-  it('is undetermined, with no end calculated, where a voltage is assumed', () => {
-    // A sheet file has no assumed voltage: each one is typed or found.
-    const { params } = older();
-    const assumed = older({
-      params: params.map((p) => (p.name === 'V' ? { ...p, class: 'assumed' } : p)),
-      operatingAxes: [{ param: 'V', lo: 'V_lo', hi: 'V_hi' }],
-    });
-    expect(readers(assumed)).toEqual({
-      ...undetermined,
-      ends: ['not calculated', 'not calculated'],
-      points: ['undetermined', 'not calculated', 'not calculated'],
-      counts: [{ undetermined: 1, notCalculated: 2 }, 3],
-    });
-  });
 });
 
 describe('a range end whose own entry gives no point to check', () => {
-  const reasonAt = (doc: SheetDoc | LinedSheet, index: number) => {
-    const run = runConditions(doc, device, [key], () => undefined, undefined, key)[0];
+  const reasonAt = (doc: LinedSheet, index: number) => {
+    const run = runConditions(doc, device, [key], () => undefined, key)[0];
     return {
       verdicts: run.points.map((p) => p.verdict?.verdict),
       lines: pointReason({ run, index, device, doc }).lines.map(lineText),
@@ -210,16 +175,6 @@ describe('a range end whose own entry gives no point to check', () => {
     expect(verdicts).toEqual(['compliant', 'undetermined', 'undetermined']);
     expect(lines[0]).toMatch(/gives no number\.$/);
   });
-
-  it('is undetermined where a set gives no number, and the other end is checked', () => {
-    const operatingRange = [
-      { name: 'low', set: { V: '0.8' } },
-      { name: 'high', set: { V: '1/(V_hi-1.1)' } },
-    ];
-    const { verdicts, lines } = reasonAt(older({ operatingRange }), 2);
-    expect(verdicts).toEqual(['compliant', 'compliant', 'undetermined']);
-    expect(lines[0]).toMatch(/gives no number\.$/);
-  });
 });
 
 describe('a block of the design, over every point', () => {
@@ -237,7 +192,7 @@ describe('a block of the design, over every point', () => {
     ],
     sheets: [{ name: 'stage', sheet: stage }],
   });
-  const runs = runConditions(pair, device, [key], () => undefined, undefined, key);
+  const runs = runConditions(pair, device, [key], () => undefined, key);
 
   it('has a failure of its own at any point, with its report there', () => {
     const first = blockOver(runs, ['first']);
@@ -272,7 +227,7 @@ describe('a block of the design, over every point', () => {
       blocks: [{ name: 'first', ref: 'ota' }],
       sheets: [{ name: 'ota', sheet: ota(apart) }],
     });
-    const inside = runConditions(top, device, [key], () => undefined, undefined, key);
+    const inside = runConditions(top, device, [key], () => undefined, key);
     expect(inside[0].result?.verdict?.verdict).toBe('infeasible');
     const first = blockOver(inside, ['first']);
     expect(first).toMatchObject({ verdict: 'infeasible', decidedBy: [{ key }] });

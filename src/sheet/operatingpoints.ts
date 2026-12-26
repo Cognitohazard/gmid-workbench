@@ -28,9 +28,9 @@ import type { FlatDevice, FlatElement } from './flat';
 import { add, atomPoly, constPoly, replaced, scale, type Poly } from './linear';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
-import { decomposeGraph } from './structure';
+import { decomposeGraph } from './graph';
 import type { DeviceTable } from '../types';
-import { GROUND, type DeviceNodes } from './types';
+import { nodesOn, GROUND, type DeviceNodes } from './types';
 
 /** The voltage of a node at an operating point, with the narrow range that holds it. */
 export interface PointVoltage extends Range {
@@ -85,7 +85,7 @@ export interface CircuitPart {
   /** Its transistors, each with what its limits are read from (SizedTransistor). */
   readonly devices: readonly (Pick<SizedTransistor, 'polarity' | 'table' | 'L' | 'bodyOnSource'> & {
     readonly device: string;
-    readonly wires: FlatDevice['wires'];
+    readonly on: DeviceNodes;
   })[];
   /** The nodes at them. */
   readonly nodes: ReadonlySet<string>;
@@ -191,13 +191,13 @@ export function openVoltages(
       const of = [...values].map((x) => sums[sumOf(x)]);
       const nameOf = currentNames(circuit, volts);
       const isIn = (device: FlatDevice): boolean =>
-        device.wires.some((on) => of.some(({ devices }) => devices.has(nameOf(device, on))));
+        of.some(({ devices }) => devices.has(nameOf(device)));
       const devices = circuit.flat.devices.filter(isIn).map((device) => {
         const { table, L } = circuit.sizedOn(device);
-        const { name, wires } = device;
-        const bodyOnSource = wires.every(({ b, s }) => b === s);
+        const { name, on } = device;
+        const bodyOnSource = on.b === on.s;
         const polarity = polarityOf(device);
-        return { device: name, wires, polarity, table: table!, L, bodyOnSource };
+        return { device: name, on, polarity, table: table!, L, bodyOnSource };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -237,7 +237,7 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
   const { flat, held, lines, reach, ohmsOrVolts, currentOf, sizedOn } = circuit;
   const nodes = new Set([
     GROUND,
-    ...flat.devices.flatMap(({ wires }) => wires.flatMap(({ d, g, s, b }) => [d, g, s, b])),
+    ...flat.devices.flatMap(({ on }) => nodesOn(on)),
     ...flat.elements.flatMap(({ from, to }) => [from, to]),
   ]);
   const forms = new Map<string, Poly>();
@@ -373,7 +373,7 @@ const SAME_WIDTH = 1e-6;
 function currentNames(
   { flat, sizedOn }: SizedCircuit,
   { formOf }: Voltages,
-): (device: FlatDevice, on: DeviceNodes) => string {
+): (device: FlatDevice) => string {
   const sizes = flat.devices.map((dev) => ({ ...sizedOn(dev), polarity: dev.line.polarity }));
   const isLike = (a: (typeof sizes)[number], b: (typeof sizes)[number]): boolean =>
     a.table === b.table &&
@@ -381,9 +381,9 @@ function currentNames(
     a.L === b.L &&
     Math.abs(a.W! - b.W!) <= SAME_WIDTH * a.W!;
   const names = new Map<string, string>();
-  return (device, { d, g, s, b }) => {
+  return (device) => {
     const index = flat.devices.indexOf(device);
-    const nodes = [d, g, s, b];
+    const nodes = nodesOn(device.on);
     const like = sizes.findIndex((size) => isLike(size, sizes[index]));
     // Which of its nodes are one decides how the table is read.
     const what = JSON.stringify([
@@ -409,9 +409,9 @@ function sumsOf(circuit: SizedCircuit, volts: Voltages): readonly CurrentSum[] {
     if ('device' in c) {
       const { table, W, L } = sizedOn(c.device);
       if (!table || !W || !L || loose?.has(currentTermOf(c))) return undefined;
-      if (c.on.d === c.on.s) return NO_CURRENT;
+      if (c.device.on.d === c.device.on.s) return NO_CURRENT;
       return {
-        devices: new Map([[nameOf(c.device, c.on), 1]]),
+        devices: new Map([[nameOf(c.device), 1]]),
         line: new Map(),
       };
     }

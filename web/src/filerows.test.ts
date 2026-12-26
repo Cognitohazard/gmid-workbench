@@ -29,7 +29,7 @@ const rowsOf = (
   sheet: FileSheet | Pair,
   opened?: Opened,
   last?: sheetFile.StatementPlace,
-): FileRows => fileRows(countedOf(paired(sheet), last)!, opened);
+): FileRows => fileRows(countedOf(paired(sheet), last), opened);
 
 /** The sheet after some texts are typed, each at its path. */
 const typed = (sheet: FileSheet | Pair, ...texts: [sheetFile.EntryPath, string][]): Pair =>

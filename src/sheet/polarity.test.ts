@@ -156,7 +156,7 @@ describe('a transistor that names no table', () => {
     const nch = devices.find((d) => d.device === 'nch')!;
     const tt = { corner: 'tt', temp: 27 };
     const ss = { corner: 'ss', temp: -40 };
-    const runs = runConditions(OTA, nch, [tt, ss], lookup, undefined, tt);
+    const runs = runConditions(OTA, nch, [tt, ss], lookup, tt);
     for (const run of runs) {
       const ws = run.result?.warnings ?? [];
       // Bound, said once, and never also "sized on its parent's table".
@@ -195,7 +195,6 @@ describe('the netlist export of a sheet whose p-channel transistors were bound b
     // The netlist is written from the document the run sized: the transistors bound as it bound them.
     const bound = bindDeclaredPolarity(OTA, 'n', {
       byPolarity: (p) => resolve.byPolarity!(p, 'sky130A'),
-      polarityOf: (b) => tables[b as keyof typeof tables]?.meta.polarity?.device,
     });
     const net = sizedNetlist(bound.doc, res);
     const byPath = Object.fromEntries(net.devices.map((d) => [d.path, d]));

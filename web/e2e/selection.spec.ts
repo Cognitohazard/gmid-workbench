@@ -614,7 +614,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
   // The bench stores what was left out, not what counts.
   const stored = () =>
     page.evaluate(() => JSON.parse(localStorage.getItem('gmid.dash.v5')!).corners);
-  await expect.poll(stored).toMatchObject({ excludeAxes: [B], excludeEnds: [] });
+  await expect.poll(stored).toMatchObject({ excludeAxes: [B] });
 
   // A third range is counted from the moment it is typed: 1 + 2 × 2 corners at the base.
   await typeRange(sp, 'elements.1', 'load capacitor C2', '50f', '200f');

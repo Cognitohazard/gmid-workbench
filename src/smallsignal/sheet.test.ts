@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { Calculation, valuesAt, type Pass } from '../sheet/calculate';
 import { openCircuit } from '../sheet/circuit';
-import { cornerCheckDoc } from '../sheet/coverage';
-import { evaluateLines } from '../sheet/eval';
+import { sizedDesign } from '../sheet/sized';
+import { evaluateSheet } from '../sheet/eval';
 import { readSheet, type FileElement, type FileSheet } from '../sheet/file';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { BODY_FACTOR, gdsOf, loadLibrary, relErr, sheet, table } from '../sheet/library.fixtures';
@@ -34,7 +34,7 @@ const allCharged = withShares(ALL_SHARES);
 
 /** The calculation of a sheet at the values that its searches find. */
 function passOf(doc: LinedSheet, on: DeviceTable = table): Pass {
-  const imposed = solvedValuesIn(evaluateLines(doc, on));
+  const imposed = solvedValuesIn(evaluateSheet(doc, on));
   return new Calculation(openCircuit({ doc, table: on, resolveDevice: undefined }), {
     imposed,
   }).run({});
@@ -105,7 +105,7 @@ describe('the amplifiers of the library', () => {
     // With every width fixed, the table is read the same way for both halves. At the design point, one half
     // is sized from its gm/ID and the other is read at that width, and their gm differ by about 0.02 %.
     const amplifier = sheet('multistage/fd-telescopic-ota.json');
-    const { doc } = cornerCheckDoc(amplifier, evaluateLines(amplifier, allCharged));
+    const { doc } = sizedDesign(amplifier, evaluateSheet(amplifier, allCharged));
     const circuit = given(circuitIn(doc, allCharged));
     for (const f of [0, 1e8]) {
       const both = voltagesAt(circuit, f, moving({ vinp: 1, vinn: 1 }));
@@ -227,8 +227,8 @@ describe('the circuit of a sheet', () => {
 
   it('follows the fixed sizes to another operating point', () => {
     const doc = linesOfFile(stage());
-    const designed = evaluateLines(doc, table);
-    const { doc: held } = cornerCheckDoc(doc, designed);
+    const designed = evaluateSheet(doc, table);
+    const { doc: held } = sizedDesign(doc, designed);
     const gainAt = (I: number): number => {
       const circuit = circuitOfSheet(passOf(withParams(held, { I })));
       return voltageAt(given(circuit), 0, moving({ in: 1 }), 'out')[0];

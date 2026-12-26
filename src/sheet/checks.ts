@@ -4,7 +4,7 @@
 
 import { MARGIN_SNAP_REL } from '../constants';
 import type { DeviceTable, QAWarning, Scope } from '../types';
-import type { HeadroomRequirement, TransistorLine } from './lines';
+import type { LinedSheet, HeadroomRequirement, TransistorLine } from './lines';
 import { evalScalar } from './scalar';
 import type { Sized } from './transistor';
 import {
@@ -17,7 +17,6 @@ import {
   type CheckResult,
   type CheckStatus,
   type Region,
-  type SheetDoc,
   type SizingReport,
   type SourceCheck,
   type SourceRead,
@@ -33,7 +32,7 @@ const TINY = 1e-300;
 /** Evaluate one check's two sides and classify into a signed-margin CheckResult; `nearMiss` is
  *  the margin below which a pass reads amber (Settings.nearMiss). */
 export function evalCheck(
-  check: SheetDoc['checks'][number],
+  check: LinedSheet['checks'][number],
   values: Record<string, number>,
   scope: Scope,
   warn: (w: QAWarning) => void,

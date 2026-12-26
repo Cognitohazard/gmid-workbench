@@ -43,7 +43,7 @@ function atBoth(file: FileSheet, dn: number, dp: number) {
     nameOf: (name: string) => name,
   });
   const [typical, slow] = n.keys;
-  const all = runTrials(linesOfFile(file), n, [typical, slow], deviceOf, undefined, typical);
+  const all = runTrials(linesOfFile(file), n, [typical, slow], deviceOf, typical);
   return [typical, slow].map((key) => all.find((r) => r.key === key)!.result!);
 }
 

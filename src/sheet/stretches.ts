@@ -28,7 +28,7 @@ import {
   type Range,
   type Span,
 } from './span';
-import { widthInvariant } from './structure';
+import { widthInvariant } from './meaning';
 import {
   tableSpans,
   type PastEnd,

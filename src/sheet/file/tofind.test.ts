@@ -4,13 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import { typedAxisReads } from '../axisreads';
 import { lineText, standardProblems, verdictReason } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { devicePropertySensitivities } from '../properties';
 import { namedResults } from '../sensitivity';
-import { axisEligible, choiceKnobs, solvedValuesIn, type SheetResult } from '../types';
-import { validateSheet } from '../validate';
+import { choiceKnobs, solvedValuesIn, type SheetResult } from '../types';
+
 import { apart, ota, settings } from './circuits.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
@@ -21,7 +21,7 @@ const linesOf = (file: object): LinedSheet => {
   return lines!;
 };
 const run = (lines: LinedSheet, imposed?: Record<string, number>): SheetResult =>
-  evaluateLines(lines, table, undefined, { settings, ...(imposed ? { imposed } : {}) });
+  evaluateSheet(lines, table, undefined, { settings, ...(imposed ? { imposed } : {}) });
 const imposedWarnings = ({ warnings }: SheetResult): string[] =>
   warnings.filter(({ rule }) => rule === 'sheet-imposed').map(({ message }) => message);
 
@@ -146,22 +146,10 @@ describe('a value to find', () => {
   const res = run(lines);
 
   it('is a result, and not a value of the designer', () => {
-    expect(namedResults(lines, res).map(({ name }) => name)).toContain('L_in');
+    expect(namedResults(lines).map(({ name }) => name)).toContain('L_in');
     expect(solvedValuesIn(res).L_in).toBeCloseTo(1e-6, 12);
     expect(choiceKnobs(lines).map(({ name }) => name)).toEqual(['I_tail']);
     expect(typedAxisReads(lines).map(({ param }) => param)).not.toContain('L_in');
-  });
-
-  it('cannot be an end of the operating range', () => {
-    const L_in = lines.params.find((p) => p.name === 'L_in')!;
-    expect(axisEligible(L_in)).toBe(false);
-    const said = validateSheet({
-      ...lines,
-      operatingAxes: [{ param: 'L_in', lo: '5e-7', hi: '1e-6' }],
-    });
-    expect(said.map(({ message }) => message)).toEqual([
-      "The tool finds L_in, so L_in can't have an operating range.",
-    ]);
   });
 
   it('stays while a property of a transistor moves', () => {

@@ -6,12 +6,13 @@
 
 import { pointProbe, type PointProbe } from '../corners';
 import { scalarScope } from '../expr';
-import { nameIn, type SheetDoc } from '../sheet';
+import { nameIn } from '../sheet';
 import { NO_WARN, evalFinite } from '../sheet/scalar';
 import { placeBetween, searchedIn, type Steps } from './places';
 import { rangeAround, type FeasibleRange, type SheetAsked } from './range';
 import { Readings } from './readings';
 import type { Limit } from './result';
+import type { LinedSheet } from '../sheet/lines';
 
 /** The numbers of one value from outside at which the sized design passes every hard requirement. */
 export interface WorksOver extends FeasibleRange {
@@ -93,15 +94,15 @@ function failingAtAll(name: string, readings: Readings, { stops, value }: Steps)
  * the value as in feasibleRange.
  */
 export function worksOver(at: string, ...asked: SheetAsked): WorksOver {
-  const [doc, device, keys, deviceOf, refs, base, opts] = asked;
+  const [doc, device, keys, deviceOf, base, opts] = asked;
   const name = nameIn(doc, at);
-  const probe = pointProbe(doc, device, keys, deviceOf, refs, base, opts, name);
+  const probe = pointProbe(doc, device, keys, deviceOf, base, opts, name);
   const p = probe.doc.params.find((q) => q.name === name);
-  if (!probe.doc.fromFile || !p || !Number.isFinite(p.value)) return { name: at };
+  if (!p || !Number.isFinite(p.value)) return { name: at };
 
   const values = { ...probe.at({}, probe.points[0]).run.result?.values };
   const scope = scalarScope(values);
-  const { operatingAxes = [] }: Pick<SheetDoc, 'operatingAxes'> = doc;
+  const { operatingAxes = [] }: Pick<LinedSheet, 'operatingAxes'> = doc;
   const axis = operatingAxes.find(({ param }) => param === name);
   const ends = (axis ? [axis.lo, axis.hi] : []).flatMap(
     (end) => evalFinite(end, values, scope, NO_WARN, end) ?? [],

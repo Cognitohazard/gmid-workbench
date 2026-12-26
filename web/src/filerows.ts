@@ -439,10 +439,9 @@ function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
 }
 
 /** Reads a sheet with its design, and counts its statements. `last` is the place that the designer changed
- *  last. It gives nothing for a sheet that can't be read. */
-export function countedOf(pair: Pair, last?: Place): CountedFile | undefined {
+ *  last. */
+export function countedOf(pair: Pair, last?: Place): CountedFile {
   const { lines, findings } = sheetFile.readSheet(pair.sheet, pair.design);
-  if (!lines) return undefined;
   const file = sheetFile.filled(pair);
   return { pair, file, lines, findings, count: sheetFile.countStatements(lines, { last }) };
 }

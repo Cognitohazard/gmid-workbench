@@ -5,8 +5,6 @@ import type { FileSheet, FileTransistor } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
-import { olderForm } from './lines.fixtures';
-import type { SheetDoc } from './types';
 
 const L = 5e-7;
 
@@ -80,61 +78,3 @@ export const twoNodes = (
     [top('M1', 'vdd ia a gnd', m1), sink('M2', 'a'), top('M3', 'vdd ib b gnd'), sink('M4', 'b')],
     { ...more, required },
   );
-
-/** A transistor from a node to ground that takes 20 µA. */
-const olderSink = olderForm({
-  title: 'Sink',
-  formatVersion: 2,
-  polarity: 'n',
-  params: [
-    { name: 'I_k', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-    { name: 'vgs_k', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
-    { name: 'L_k', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-    { name: 'vds_k', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
-  ],
-  givens: { L: 'L_k', id: 'I_k', vgs: 'vgs_k', vds: 'vds_k', region: 'saturation' },
-  equations: [],
-  checks: [],
-  provides: ['id'],
-} as unknown as SheetDoc);
-
-/** A follower: the sheet's own transistor, sized from a width and a current, with its drain at the supply,
- *  its gate at V_g and its source on node out. A second transistor takes its current to ground. The source
- *  voltage is the one unknown, searched over the range that the wiring allows. It is in the older form,
- *  because a follower with fixed sizes has a proof only there. */
-export function olderFollower(vg: number, more: Partial<SheetDoc> = {}): SheetDoc {
-  return olderForm({
-    title: 'Follower',
-    formatVersion: 2,
-    polarity: 'n',
-    params: [
-      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
-      { name: 'V_g', class: 'independent', value: vg, unit: 'V', role: 'spec' },
-      { name: 'V_b', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
-      { name: 'I_b', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-      { name: 'W_m', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
-      { name: 'L_m', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-      {
-        name: 'V_s',
-        value: 0.3,
-        unit: 'V',
-        role: 'choice',
-        designConstraint: { lhs: 'V_s + vgs', rhs: 'V_g' },
-      },
-    ],
-    givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_s', vsb: 'V_s', region: 'saturation' },
-    equations: [],
-    checks: [],
-    blocks: [
-      {
-        name: 'sink',
-        doc: olderSink,
-        params: { vgs_k: 'V_b', vds_k: 'V_s' },
-        nodes: { d: 'out', g: 'vb', s: 'gnd', b: 'gnd' },
-      },
-    ],
-    nodes: { d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
-    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_b' },
-    ...more,
-  } as unknown as SheetDoc);
-}

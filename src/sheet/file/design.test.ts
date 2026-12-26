@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { countStatements } from '../count';
 import { lineText, placeLine, standardProblems } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { treeOf } from '../structure';
@@ -18,7 +18,7 @@ import { readProject, readSheet, type FileFinding } from './read';
 import { split } from './split';
 
 const run = (lines: LinedSheet | undefined): SheetResult =>
-  evaluateLines(lines!, table, undefined, { settings, rangePoint: 'none' });
+  evaluateSheet(lines!, table, undefined, { settings, rangePoint: 'none' });
 /** The numbers of a design for a sheet. */
 const design = (
   values: FileDesign['values'] = {},
@@ -192,7 +192,7 @@ describe('a sheet with its design', () => {
       return linesOf({ ...sheet, imposed }, { ...numbers, values: { ...others, 'V(inp)': V_in } });
     };
     const inputs = (inn: string) => {
-      const { nodes, rangeEnds } = evaluateLines(at(inn), table, undefined, { settings });
+      const { nodes, rangeEnds } = evaluateSheet(at(inn), table, undefined, { settings });
       return [nodes, ...rangeEnds!.map((e) => e.nodes)].map((n) =>
         ['inp', 'inn'].map((node) => n?.levels[node]?.level),
       );
@@ -277,7 +277,7 @@ describe('a sheet with its design', () => {
     const missed: string[] = [];
     for (const path of LIBRARY.keys()) {
       const parts = split(wholeFile(path));
-      const base = evaluateLines(linesOf(parts.sheet, parts.design), table, undefined, {
+      const base = evaluateSheet(linesOf(parts.sheet, parts.design), table, undefined, {
         rangePoint: 'none',
       });
       for (const t of parts.sheet.transistors ?? []) {
@@ -295,7 +295,7 @@ describe('a sheet with its design', () => {
           ...parts.design,
           values: { ...parts.design.values, ...asked } as FileDesign['values'],
         });
-        const res = evaluateLines(lines!, table, undefined, { rangePoint: 'none' });
+        const res = evaluateSheet(lines!, table, undefined, { rangePoint: 'none' });
         const now = res.values[gm_id === undefined ? nameAt(name) : name];
         if (Math.abs(now / held - 1) < 1e-2) found++;
         else missed.push(`${path} ${t.name}`);

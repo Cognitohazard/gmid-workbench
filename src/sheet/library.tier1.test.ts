@@ -267,7 +267,6 @@ describe('tier1 goldens: Cascode CS amp', () => {
     expect(
       Math.abs(res.values['V(x)'] + res.values.casc__vgs - res.values.cb__ref__vgs),
     ).toBeLessThan(1e-6);
-    expect(res.holdValues).toBeUndefined();
     expect(res.nodes?.state).toBe('checked-clean');
   });
 
@@ -350,7 +349,6 @@ describe('tier1 goldens: Source follower', () => {
     );
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings).toHaveLength(0);
-    expect(res.assumptions).toEqual([]);
   });
 
   it('the source follows the device when its inversion level moves', () => {

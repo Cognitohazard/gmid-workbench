@@ -1,8 +1,8 @@
 <script lang="ts">
-  // The marks that the bars of a range share: the found length (LengthBar) and the input range
-  // (InputRangeBar). A span is a part of the bar, a bracket is a limit whose open side is allowed, and
-  // the diamond is a value: filled where the app found it, open where the designer typed it. Each
-  // place is in percent, so each bar keeps its own scale.
+  // The marks that the bars of a range share: the feasible range of a choice (FeasibleBar) and how far
+  // a value from outside can go (WorksOver). A span is a part of the bar, a bracket is a limit whose
+  // open side is allowed, and the diamond is a value: filled where the app found it, open where the
+  // designer typed it. Each place is in percent, so each bar keeps its own scale.
   //
   // The bar around it can set --bar, the height of a span, --removed, its colour where nothing is
   // allowed, and --bracket, the colour of a limit.

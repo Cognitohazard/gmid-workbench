@@ -2,8 +2,7 @@
 // code that produces a result writes data, never these sentences, so the app and a script read the
 // same words, and a change of wording is a change here alone.
 
-import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
-import { OP_SELECTORS } from '../device';
+import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable } from '../types';
 import { nodeCapacitanceName, nodeIn, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, spellUnit, withMinus } from '../units';
@@ -14,7 +13,6 @@ import {
   meantLength,
   millivoltText,
   quantityText,
-  sideText,
   withSharedUnit,
   withinTexts,
 } from './quantity';
@@ -33,14 +31,12 @@ export {
 } from './quantity';
 import {
   BIAS_AXES,
-  AXES_LOCATION,
-  FORMAT_VERSION,
   GROUND,
   MIN_WIDTH_CHECK_ID,
   OWN_DEVICE,
   PATH_SEP,
-  SIMPLIFICATION_NAMES,
   PROVIDE_SEP,
+  SIMPLIFICATION_NAMES,
   addressOf,
   childPath,
   splitProvide,
@@ -86,31 +82,20 @@ import type {
   SearchData,
   SearchEnd,
   SearchStep,
-  StatementFalseData,
   UnevaluableAt,
   UnevaluablePoint,
   UnresolvedDevice,
   Verdict,
   WithheldOn,
 } from './states';
-import {
-  heldIn,
-  holdWaitsOn,
-  isFingerProblem,
-  isWithinTableError,
-  pointerTo,
-  rootsFirst,
-} from './states';
+import { heldIn, isFingerProblem, isWithinTableError, pointerTo, rootsFirst } from './states';
 import { endEntryNotWellFormed, isProof } from './verdict';
 import { incompleteOn } from './states';
-import { versionsRead } from './nodes';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
-import type { OnePointReason } from './onepoint';
 import type { ProofDirection, ProofGap, ProofReason, TableErrorReason } from './proof';
 import type { StatementPlace } from './relations';
-import type { NoMeanings } from './structure';
-import type { CurrentReason, TableCheckRecord } from './tablecheck';
+import type { NoMeanings } from './meaning';
 import { isRatio } from './laws';
 import { MOST_POINTS } from './severalpoints';
 import type { ErrorSource, ReadBetween } from './tableshift';
@@ -349,7 +334,6 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'several-points': 'several operating points',
   'did-not-settle': 'did not settle',
   limit: 'did not settle',
-  'statement-false': 'statement is false',
   'outside-range': 'outside its range',
   fails: 'fails',
 };
@@ -628,13 +612,6 @@ const capitalized = (l: Line): Line => {
  *  its place, and shown once in its own line. */
 const isName = (s: string): boolean => /^[A-Za-z_][\w.]*$/.test(s.trim());
 
-/** The two sides of a relation as a sentence names them: each by its name where it is one, and
- *  both by their place where either is an expression. */
-const sidesOf = (r: { lhs: string; rhs: string }): { lhs: Line; rhs: Line } =>
-  isName(r.lhs) && isName(r.rhs)
-    ? { lhs: nameText(r.lhs), rhs: nameText(r.rhs) }
-    : { lhs: t`the left side`, rhs: t`the right side` };
-
 /** What a proof takes of a transistor past an end of its table. Both lines are right too for a p-channel
  *  transistor, whose table can have negative voltages. */
 const pastTableLines = (p?: Extract<ProofDirection, { shown: true }>): Line[] =>
@@ -652,11 +629,8 @@ function noRootLines(
   d: SearchData & NoSolutionRead,
   p?: Extract<ProofDirection, { shown: true }>,
 ): Line[] {
-  const { lhs, rhs } = sidesOf(d.relation);
   const U = unknownName(d);
-  const [g0, g1] = d.ends.map((e) => e.lhs - e.rhs);
   const outside = p?.outside ?? [];
-  const apart = d.relation.law ? t`the difference` : t`${lhs} minus ${rhs}`;
   const [from, to] = d.range.wiring?.range ?? d.searched;
   const left = outside.reduce((rest, { at }) => rest - (at[1] - at[0]), to - from);
   if (outside.length)
@@ -667,45 +641,11 @@ function noRootLines(
       ),
       left <= 1e-9 * (to - from)
         ? t`That is the whole range, so no solution exists.`
-        : t`In the rest of the range, ${apart} is never zero, so no solution exists.`,
+        : t`In the rest of the range, the difference is never zero, so no solution exists.`,
     ];
-  if (d.relation.law)
-    return [t`The difference is never zero in this range, so no solution exists.`];
-  const side = g0 > 0 ? 'above' : 'below';
-  if (!p?.way) return [t`${lhs} minus ${rhs} stays ${side} zero, so no solution exists.`];
-  const way = p.way === 'rising' ? 'rises' : 'falls';
-  const only = t`${lhs} minus ${rhs} only ${way} with ${U}`;
-  const grows = g0 > 0 === (p.way === 'rising') ? 'grows' : 'shrinks';
-  return [
-    g0 * g1 > 0 ? t`${only}, so its size only ${grows}.` : t`${only}.`,
-    t`It is ${side} zero at both ends, so no solution exists.`,
-  ];
+  return [t`The difference is never zero in this range, so no solution exists.`];
 }
 
-/** A search's relation as the subject of a sentence: "the constraint of k_x". */
-const relationName = (d: SearchData): Line =>
-  d.relation.field === 'hold'
-    ? t`the hold on ${unknownName(d)}`
-    : d.relation.field === 'solveFor'
-      ? t`the equation of ${unknownName(d)}`
-      : t`the constraint of ${unknownName(d)}`;
-
-/** The line that shows a relation once, where a sentence names its sides by their place. */
-function relationLine(d: SearchData): Line[] {
-  if (isName(d.relation.lhs) && isName(d.relation.rhs)) return [];
-  const U = unknownName(d);
-  const what =
-    d.relation.field === 'hold'
-      ? t`The hold on ${U}`
-      : d.relation.field === 'solveFor'
-        ? t`The equation of ${U}`
-        : t`The constraint of ${U}`;
-  return [
-    t`${what} is ${ex(`${sideText(d.relation.lhs).trim()} = ${sideText(d.relation.rhs).trim()}`)}.`,
-  ];
-}
-
-/** Whether a search stepped in from an end of its range, so it did not read the whole of it. */
 /** Whether the search stepped end `k` in from the range by more than a thousandth of the range: a
  *  step that small sits at the numerical edge of the range, says nothing a designer can use, and
  *  reads as the range end. The data keep the true numbers. */
@@ -718,8 +658,6 @@ const farStep = (d: SearchData & NoSolutionRead, k: 0 | 1): boolean => {
     quantityText(e.x, d.unit, 4) !== quantityText(span[k], d.unit, 4)
   );
 };
-
-const steppedIn = (d: SearchData & NoSolutionRead): boolean => farStep(d, 0) || farStep(d, 1);
 
 /** The words for the quantity that a search without a typed range ran over. */
 const searchedWords = ({ range }: SearchData): QuantityWords =>
@@ -750,121 +688,12 @@ function rangeGiven(d: SearchData): { span: [number, number]; what: Line } {
   return { span: [d.searched[0], d.searched[1]], what: t`the search range on the sheet` };
 }
 
-/** The lines that say where a failed search searched. Where it read its whole range: one
- *  sentence. Where it stepped in from an end: the range, the stretch it searched, and why each
- *  end stepped in. */
-function searchedLines(d: SearchData & NoSolutionRead): Line[] {
-  const { span, what } = rangeGiven(d);
-  const range = spanText(span[0], span[1], d.unit);
-  if (!steppedIn(d))
-    return [
-      d.stage === 'physical' && d.range.wiring
-        ? d.range.wires?.[0]
-          ? t`The engine searched ${range}, the whole range node ${nm(d.range.wires[0])} can take.`
-          : t`The engine searched the full physical range of ${unknownName(d)}, ${range}.`
-        : t`The engine searched ${what}, ${range}.`,
-    ];
-  // Each end stepped in far enough to matter has its own line, which says where the search stopped;
-  // a line of the stretch searched would repeat them.
-  const lines: Line[] = [t`${what} is ${range}.`];
-  d.ends.forEach((e, k) => {
-    if (!farStep(d, k as 0 | 1)) return;
-    const past = `${k === 0 ? 'Below' : 'Above'} ${apartText(e.x, span[k], d.unit)}`;
-    lines.push(
-      e.steppedOutside
-        ? t`${past}, ${partName(e.steppedOutside.device)} is outside its table.`
-        : t`${past}, ${relationName(d)} gives no number.`,
-    );
-  });
-  return lines;
-}
-
-/** An end of the stretch searched: by where the search stopped where it stepped in far enough to
- *  matter, otherwise "the low end" or "the high end". */
-const endPlace = (d: SearchData & NoSolutionRead, k: 0 | 1): string =>
-  farStep(d, k)
-    ? `at ${apartText(d.ends[k].x, rangeGiven(d).span[k], d.unit)}`
-    : k === 0
-      ? 'at the low end'
-      : 'at the high end';
-
-/** A side's values at the two ends of the stretch searched. */
-const endValues = (
-  d: SearchData & NoSolutionRead,
-  side: Line,
-  a: number,
-  b: number,
-  unit?: string,
-): Line =>
-  t`${side} is ${quantityText(a, unit)} ${endPlace(d, 0)} and ${quantityText(b, unit)} ${endPlace(d, 1)}.`;
-
-/** The left side at each end, where the two sides read the same at one of them in every digit a
- *  message quotes: how far apart they are there, since their values would read as a solution.
- *  Undefined where the values tell the sides apart. */
-function nearlyEqualLines(
-  d: SearchData & NoSolutionRead,
-  lhs: Line,
-  rhs: Line,
-  unit?: string,
-): Line[] | undefined {
-  const near = d.ends.map((e) => quantityText(e.lhs, unit) === quantityText(e.rhs, unit));
-  if (!near.some(Boolean)) return undefined;
-  return d.ends.map((e, k) => {
-    const place = upperText(endPlace(d, k as 0 | 1));
-    return near[k]
-      ? t`${place}, ${lhs} is ${quantityText(Math.abs(e.lhs - e.rhs), unit, 2)} ${e.lhs > e.rhs ? 'above' : 'below'} ${rhs}.`
-      : t`${place}, ${lhs} is ${quantityText(e.lhs, unit)}.`;
-  });
-}
-
-/** The lines every failed search gives: what has no solution, the relation where its sides are
- *  expressions, where the engine searched, and what the two sides read at the ends. */
-function searchLines(c: NotFoundCause): Line[] {
-  const d = c.data;
-  const { lhs, rhs } = sidesOf(d.relation);
-  const { unit } = d.relation;
-  const [lo, hi] = d.ends;
-  const U = unknownName(d);
-  const lines: Line[] = [];
-  if (c.kind === 'none-in-range' && d.stage === 'sheet') {
-    lines.push(
-      t`No value of ${U} ${spanText(d.searched[0], d.searched[1], d.unit)} makes ${lhs} equal to ${rhs}.`,
-      ...relationLine(d),
-      t`This range is the search range on the sheet, and the engine did not search outside it.`,
-    );
-  } else {
-    lines.push(t`No value of ${U} makes ${lhs} equal to ${rhs}.`, ...relationLine(d));
-    const a = d.range.author;
-    const w = d.range.wiring?.range;
-    if (d.stage === 'physical' && a && w && (a[0] !== w[0] || a[1] !== w[1]))
-      lines.push(
-        t`The search range on the sheet, ${spanText(a[0], a[1], d.unit)}, holds no solution.`,
-        t`The engine then searched the physical range.`,
-      );
-    lines.push(...searchedLines(d));
-  }
-  // Where the left side is the unknown itself, its values at the ends are the range again.
-  if (d.relation.lhs.trim() !== d.unknown)
-    lines.push(
-      ...(nearlyEqualLines(d, lhs, rhs, unit) ?? [endValues(d, lhs, lo.lhs, hi.lhs, unit)]),
-    );
-  lines.push(
-    d.relation.rhsFixed
-      ? t`${rhs} is ${quantityText(lo.rhs, unit)}.`
-      : lo.rhs === hi.rhs
-        ? t`${rhs} is ${quantityText(lo.rhs, unit)} at both ends.`
-        : endValues(d, rhs, lo.rhs, hi.rhs, unit),
-  );
-  return lines;
-}
-
 // ── The searches of a sheet file ──────────────────────────────────────────────────────────────
 //
 // A sheet file says nothing about searches. So a text names what the value has to meet in the circuit
 // (Law), and no expression that only the calculation has.
 
 /** The program, as the text of a sheet file and that of an earlier sheet name it. */
-const programIn = (d: SearchData | undefined): string => (d?.relation.law ? 'tool' : 'engine');
 
 /** The voltage of a node by its path from the top sheet, such as `V(out)` and `bias.V(x)`. */
 const voltageOf = (node: string): string => {
@@ -1161,7 +990,7 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
  *  names no one change. Where the search held other voltages at trial values, these can be what took a
  *  transistor past the end of its table, so a wider table is no advice. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
-  if (d.ended.kind === 'flat' || d.ended.kind === 'hold-flat') return undefined;
+  if (d.ended.kind === 'flat') return undefined;
   if (d.direction?.shown)
     return smallerGates(d.direction.currentSource?.takes, [], d.direction.source, ref);
   // A value inside the range that comes closest says that a wider one is no help.
@@ -1243,7 +1072,7 @@ const currentSourceOf = (d: ProofDirection | undefined): SourceRead | undefined 
 function triedLines(f: Finding): Line[] | undefined {
   if (f.kind !== 'no-solution' && f.kind !== 'no-crossing') return undefined;
   const { relation, direction } = f.data;
-  return relation.law && currentSourceOf(direction) ? searchedText(f, relation.law) : undefined;
+  return currentSourceOf(direction) ? searchedText(f, relation.law) : undefined;
 }
 
 type NotFoundCause = Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>;
@@ -1293,12 +1122,7 @@ function searchedText(c: NotFoundCause, law: Law): Line[] {
     );
   const proof = d.direction?.shown ? d.direction : undefined;
   if (c.kind === 'no-solution') lines.push(...pastTableLines(proof), ...noRootLines(d, proof));
-  // What the circuit or the table leaves open is for the designer to know. Any other gap in a proof is not.
-  else if (
-    d.direction?.shown === false &&
-    ['free-node', 'table-error'].includes(d.direction.reason.kind)
-  )
-    lines.push(...proofReasonLines(d, d.direction.reason));
+  else if (d.direction?.shown === false) lines.push(...openReasonLines(d, d.direction.reason));
   const fix = c.kind === 'none-in-range' ? fileFix(d, law) : undefined;
   if (fix) lines.push(advice(fix));
   return [...lines, ...setLines(d), ...givenLines(d), ...nestedLines(d)];
@@ -1318,16 +1142,8 @@ const givenLines = (d: SearchData): Line[] =>
   (d.given ?? []).map((o) =>
     o.start === 'simplified'
       ? t`The engine kept ${nameText(o.name)} at ${quantityText(o.value, o.unit)}, its value on the simplified circuit, during this search.`
-      : t`The ${programIn(d)} kept ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
+      : t`The tool kept ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
   );
-
-/** The words for a device quantity a proof names, by its key. */
-const proofQuantity = (q: string): string =>
-  q === 'id/W' ? 'current density' : quantityWords(q).one;
-
-/** One table check a proof rests on, in one line. */
-const checkLine = (c: TableCheckRecord): Line =>
-  t`${upperFirst(partName(c.device))} was checked at every table point in its drain-current range, and between them.`;
 
 /** That the tables do not decide a miss, because their own error can be as large, and which transistors
  *  are read between two stored lengths. */
@@ -1432,178 +1248,22 @@ export function simulateHint({ axis, reads, simulate }: ErrorSource): Line {
 const hintOf = (source: ErrorSource | undefined): Line | undefined =>
   source && capitalized(t`${simulateHint(source)}.`);
 
-/** That nothing shows which way a relation moves with its unknown. */
-const notOneWay = (d: SearchData): Line =>
-  t`The engine did not show that ${sidesOf(d.relation).lhs} minus ${sidesOf(d.relation).rhs} only rises or only falls.`;
-
-/** Why the table of a transistor doesn't show what a proof needs. */
-function tableReasonLines(r: CurrentReason): Line[] {
-  const part = partName(r.device);
-  switch (r.kind) {
-    case 'table-reach': {
-      const w = quantityWords(r.axis);
-      return [
-        r.asked[0] === r.asked[1]
-          ? t`${upperFirst(part)} needs a ${w.one} of ${quantityText(r.asked[0], w.unit)}.`
-          : t`${upperFirst(part)} needs ${w.many} ${spanText(r.asked[0], r.asked[1], w.unit)}.`,
-        t`Its table holds ${w.many} ${spanText(r.held[0], r.held[1], w.unit)}.`,
-      ];
-    }
-    case 'table-shape':
-      return [t`On the table of ${part}, the check does not read the axis ${nm(r.axis)}.`];
-    case 'table-mixed': {
-      const a = quantityWords(r.axis);
-      const [v0, v1] = r.example.values;
-      const vgs = r.example.at.vgs;
-      const moves = t`it ${v1 > v0 ? 'rises' : 'falls'} from ${quantityText(v0, 'A')} to ${quantityText(v1, 'A')}`;
-      const between = `${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}`;
-      return [
-        t`On the table of ${part}, the drain current both rises and falls along the ${a.one}.`,
-        ...(vgs === undefined
-          ? [t`Between ${between}, ${moves}.`]
-          : [
-              t`At a gate-source voltage of ${quantityText(vgs, 'V')}, ${moves}.`,
-              t`That is between ${between}.`,
-            ]),
-      ];
-    }
-    case 'table-id-not-positive':
-      return [
-        t`On the table of ${part}, the drain current is not positive at a point the check reads.`,
-      ];
-  }
-}
-
-/** Why a search over the physical range is not a proof: the first condition that failed. */
-function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
-  const U = unknownName(d);
-  const { lhs, rhs } = sidesOf(d.relation);
-  const oneWay = (why?: OnePointReason): Line[] =>
-    why?.kind === 'table' && why.why.kind !== 'wrong-way'
-      ? tableReasonLines(why.why)
-      : [notOneWay(d)];
-  switch (r.kind) {
-    case 'both-ways': {
-      const moving =
-        r.device !== undefined && r.quantity !== undefined
-          ? t`the ${proofQuantity(r.quantity)} of ${partName(r.device)}`
-          : t`${lhs} minus ${rhs}`;
-      return [
-        t`The engine did not show which way ${moving} moves with ${U}.`,
-        t`This is in the part of the range ${spanText(r.at[0], r.at[1], d.unit)}.`,
-      ];
-    }
-    case 'near-zero':
-      return [
-        t`At ${U} = ${quantityText(r.at, d.unit)}, ${lhs} minus ${rhs} is too near zero.`,
-        t`The engine could not show its sign there.`,
-      ];
-    case 'limit':
-      return [
-        t`The engine reached its calculation limit before it read the part of the range ${spanText(r.at[0], r.at[1], d.unit)}.`,
-      ];
-    case 'root':
-      return [
-        t`The relation has a solution with ${U} ${spanText(r.at[0], r.at[1], d.unit)}.`,
-        t`The search did not land on it.`,
-      ];
-    case 'jump':
-      return [t`The ${r.form} in ${ex(r.expr)} can jump as ${U} moves.`];
-    case 'no-rule':
-      return 'form' in r
-        ? [t`The engine has no rule for the ${r.form} in ${ex(r.expr)}.`]
-        : [
-            t`The engine has no rule for how the ${proofQuantity(r.quantity)} of ${partName(r.device)} moves with ${U}.`,
-          ];
-    case 'sign':
-      return [t`The engine did not show that ${ex(r.expr)} keeps one sign across the range.`];
-    case 'unknown-name':
-      return [t`The engine cannot follow ${nm(r.name)}.`];
-    case 'table-turns':
-      return [
-        t`On the table of ${partName(r.device)}, the ${proofQuantity(r.quantity)} does not move one way with the gate-source voltage.`,
-        t`This is at gate-source voltages ${spanText(r.vgs[0], r.vgs[1], 'V')}.`,
-        t`One value of it can then stand for more than one gate voltage.`,
-      ];
-    case 'table-reach':
-    case 'table-shape':
-    case 'table-id-not-positive':
-      return tableReasonLines(r);
-    case 'circuit':
-      return oneWay(r.why);
-    case 'free-node': {
-      const U = nameText(r.name);
-      const by = r.source;
-      const what =
-        r.part !== undefined
-          ? t`The part ${nm(r.part)}, which is not supported,`
-          : by && t`${by.kind === 'I' ? 'Current' : 'Voltage'} source ${nm(by.name)}`;
-      return [
-        what
-          ? t`${what} can take node ${nm(r.wire)} ${r.side} the other nodes.`
-          : t`Nothing in the circuit stops node ${nm(r.wire)} from going ${r.side} the other nodes.`,
-        t`A solution can then have ${U} outside the range that was searched.`,
-      ];
-    }
-    case 'table-error':
-      return tableErrorLines(d, r);
-    case 'inner-range':
-      return [
-        t`${nameText(r.name)} is not the voltage of a node, so the engine has no physical range for it.`,
-        t`The engine cannot show that no value of ${nameText(r.name)} outside its search range solves the pair.`,
-      ];
-    case 'group':
-      // A member of a set that failed says it beside the set (setLines), with the fix.
-      return d.set && d.set.length > 1
-        ? []
-        : [
-            t`${U} is found together with ${andLines(r.members.filter((m) => m !== d.unknown).map((m) => [nm(m)]))} by repetition.`,
-          ];
-    case 'earlier':
-      return [t`The relation reads ${nm(r.name)}, which is not shown to have only one solution.`];
-    case 'landed': {
-      const N = nm(r.name);
-      switch (r.why) {
-        case 'tolerance':
-          return [
-            t`The relation reads ${N}, which the engine found within its search tolerance.`,
-            t`Within that tolerance the relation changes sign, so the engine could not exclude a root.`,
-          ];
-        case 'end':
-          return [
-            t`The relation reads ${N}, which the engine took at an end of its range by its tolerance.`,
-            t`The engine has no bracket around that root, so it could not exclude a root of the relation.`,
-          ];
-        case 'chain':
-          return [
-            t`The relation reads ${N}, whose own search read other values that the engine found.`,
-            t`The engine does not bound how far their search tolerance moves ${N}.`,
-          ];
-        case 'corner':
-          return [
-            t`At a value of ${N} within its search tolerance, a device is outside its table or not sized.`,
-          ];
-        case 'budget':
-          return [
-            t`The engine reached its calculation limit before it read ${N} at both ends of its search tolerance.`,
-          ];
-        case 'circuit':
-          return [
-            t`The engine did not show which way the relation moves as ${N} moves within its search tolerance.`,
-            ...(r.circuit?.kind === 'table' ? oneWay(r.circuit) : []),
-          ];
-        case 'many':
-          return [
-            t`The relation reads ${N} and other values that the engine found, more than it checks at their search tolerance.`,
-          ];
-      }
-      break;
-    }
-    case 'block-search':
-      return [t`The relation reads ${nm(r.name)}, which is solved inside its block.`];
-    case 'block':
-      return [t`The search runs inside a block, whose inputs its parent may still be finding.`];
-  }
+/** What the circuit or a table leaves open, so that a search over the physical range is no proof. Any other gap
+ *  in a proof is not for the designer to know. */
+function openReasonLines(d: SearchData, r: ProofReason): Line[] {
+  if (r.kind === 'table-error') return tableErrorLines(d, r);
+  if (r.kind !== 'free-node') return [];
+  const by = r.source;
+  const what =
+    r.part !== undefined
+      ? t`The part ${nm(r.part)}, which is not supported,`
+      : by && t`${by.kind === 'I' ? 'Current' : 'Voltage'} source ${nm(by.name)}`;
+  return [
+    what
+      ? t`${what} can take node ${nm(r.wire)} ${r.side} the other nodes.`
+      : t`Nothing in the circuit stops node ${nm(r.wire)} from going ${r.side} the other nodes.`,
+    t`A solution can then have ${nameText(r.name)} outside the range that was searched.`,
+  ];
 }
 
 /** For the outer search of a pair: that the engine searched for the inner member at each trial
@@ -1612,79 +1272,13 @@ function nestedLines(d: SearchData): Line[] {
   if (!d.nested) return [];
   const [outer, inner] = [unknownName(d), nameText(d.nested.inner)];
   return [
-    ...(d.relation.law
-      ? [
-          t`${outer} and ${inner} depend on each other, so each try of ${outer} takes a whole search for ${inner}.`,
-        ]
-      : [
-          t`${outer} and ${inner} depend on each other.`,
-          t`At each value of ${outer} that the engine tried, it searched for ${inner}.`,
-        ]),
+    t`${outer} and ${inner} depend on each other, so each try of ${outer} takes a whole search for ${inner}.`,
     ...(d.nested.swapped
       ? [
-          t`The ${programIn(d)} also searched the pair with ${inner} outside and ${outer} inside, and found nothing that way either.`,
+          t`The tool also searched the pair with ${inner} outside and ${outer} inside, and found nothing that way either.`,
         ]
       : []),
   ];
-}
-
-function noSolutionText(c: NotFoundCause, ref?: ItemRef): Line[] {
-  const d = c.data;
-  if (d.relation.law) return notFoundText(c, d.relation.law, ref);
-  const { lhs, rhs } = sidesOf(d.relation);
-  const U = unknownName(d);
-  const e = d.ended;
-  const span = spanText(d.ends[0].x, d.ends[1].x, d.unit);
-  if (e.kind === 'flat') {
-    const [lo, hi] = d.ends;
-    const { unit } = d.relation;
-    // Each side can move with the unknown while the two keep the same distance, as in x = x + 1.
-    const apart = quantityText(Math.abs(lo.lhs - lo.rhs), unit);
-    return [
-      ...(lo.lhs === hi.lhs
-        ? [
-            t`${lhs} does not change with ${U}.`,
-            ...relationLine(d),
-            t`${lhs} is ${quantityText(lo.lhs, unit)} at both ends and the middle of the range ${span}.`,
-          ]
-        : [
-            t`No value of ${U} brings ${lhs} closer to ${rhs}.`,
-            ...relationLine(d),
-            t`They are ${apart} apart at both ends and the middle of the range ${span}.`,
-          ]),
-      advice(
-        t`Change ${relationName(d)} so that ${U} changes the difference between its two sides.`,
-      ),
-    ];
-  }
-  if (e.kind === 'hold-flat')
-    return [
-      t`${lhs} does not change with ${U} ${span}.`,
-      t`The hold on ${U} does not determine ${U}.`,
-    ];
-  const lines = searchLines(c);
-  if (e.kind === 'step')
-    lines.push(
-      t`${lhs} jumps past ${rhs} at ${U} = ${quantityText(e.at.x, d.unit)} without reaching it.`,
-    );
-  if (c.kind === 'no-solution') {
-    const proof = d.direction?.shown ? d.direction : undefined;
-    lines.push(...pastTableLines(proof), ...noRootLines(d, proof));
-    if (d.direction?.shown) {
-      if (d.direction.nested)
-        lines.push(
-          t`This holds for every value of ${nameText(d.direction.nested.inner)} that solves its own relation.`,
-        );
-      lines.push(...d.direction.checks.map(checkLine));
-      if (d.direction.fullCircuit) lines.push(t`This proof is about the full circuit.`);
-    }
-  } else if (c.kind === 'no-crossing') {
-    lines.push(t`This is not a proof.`);
-    if (d.direction && !d.direction.shown) lines.push(...proofReasonLines(d, d.direction.reason));
-    else if (e.kind === 'sign' && c.data.notProof === 'not-monotonic') lines.push(notOneWay(d));
-  } else if (d.range.from === 'table') lines.push(advice(beyondTable(d)));
-  else if (d.stage === 'sheet') lines.push(advice(t`Widen the search range of ${U}.`));
-  return [...lines, ...setLines(d, ref), ...givenLines(d), ...nestedLines(d)];
 }
 
 /** What separates a set whose members depend on each other. The engine never applies it, so the app puts
@@ -1697,12 +1291,9 @@ const separatingLines = (names: readonly string[]): Line[] =>
 const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
 
-/** A sentence's opening words, with the first letter upper case. */
-const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** That no operating point was found, that no input gives the voltage that a circuit has to hold, or that nothing
- *  chooses one of several operating points, for the line that starts with the word of the verdict. Undefined where the verdict rests on something else too, and where
- *  its word says all of it (VERDICT_WORDS). */
+ *  chooses one of several operating points, for the line that starts with the word of the verdict. Undefined
+ *  where the verdict rests on something else too, and where its word says all of it (VERDICT_WORDS). */
 export function noPointLine(v: Verdict<string>): Line | undefined {
   const causes = v.failed.map(({ cause }) => cause);
   const several = causes.find((c) => c.kind === 'several-points');
@@ -1841,7 +1432,6 @@ function allowedLines(reason: TableErrorReason | undefined): Line[] {
 function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
   const names = andLines(d.members.map(unknownName));
   const why = d.why;
-  const program = programIn(d.members[0]);
   const pair = d.members.length > 1 ? [t`${names} depend on each other.`] : [];
   // A member the data name, or the name alone where the list does not hold it.
   const member = (name: string): Line => {
@@ -1854,18 +1444,8 @@ function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
     const moved = member(why.moved.name);
     const by = quantityText(why.moved.by, m?.unit);
     return [
-      ...(m?.relation.law
-        ? [
-            t`${names} depend on one another, and the tool could not settle them.`,
-            t`After ${why.sweeps === 1 ? 'one pass' : `${String(why.sweeps)} passes`} they still move. ${moved} moved by ${by} in the last one.`,
-          ]
-        : [
-            t`${names} read each other, and the engine could not settle them.`,
-            why.sweeps === 1
-              ? t`The engine searched each of them once, and they still moved.`
-              : t`The engine searched them in turn ${String(why.sweeps)} times, and they still moved.`,
-            t`In the last pass, ${moved} moved by ${by}.`,
-          ]),
+      t`${names} depend on one another, and the tool could not settle them.`,
+      t`After ${why.sweeps === 1 ? 'one pass' : `${String(why.sweeps)} passes`} they still move. ${moved} moved by ${by} in the last one.`,
       ...(why.lost === undefined
         ? []
         : [
@@ -1878,99 +1458,32 @@ function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
     const inner = linesOf(why.failure);
     return [
       ...pair,
-      t`One search found no solution while the ${program} kept the others fixed.`,
+      t`One search found no solution while the tool kept the others fixed.`,
       ...inner.slice(0, 1),
       ...simplificationLines(d, ref),
     ];
   }
   if (why.kind === 'verification') {
-    const off = why.off.map((o) => {
+    const off = why.off.flatMap((o) => {
       const m = d.members.find((x) => x.unknown === o.name);
-      const law = m?.relation.law;
-      if (law) {
-        const { verb, what } = taskOf(law, m);
-        const met = t`When the tool checked the solution, ${member(o.name)} did not ${verb} ${what}`;
-        return o.lhs === undefined || o.rhs === undefined
+      if (!m) return [];
+      const { law } = m.relation;
+      const { verb, what } = taskOf(law, m);
+      const met = t`When the tool checked the solution, ${unknownName(m)} did not ${verb} ${what}`;
+      return [
+        o.lhs === undefined || o.rhs === undefined
           ? t`${met}.`
-          : t`${met}, because ${offText(law, o.lhs, o.rhs)}.`;
-      }
-      if (o.lhs === undefined || o.rhs === undefined) {
-        const { lhs, rhs } = m ? sidesOf(m.relation) : { lhs: [], rhs: [] };
-        const none = o.lhs === undefined ? lhs : rhs;
-        return none.length
-          ? t`When the engine checked the solution for ${member(o.name)}, ${none} gave no number.`
-          : t`When the engine checked the solution for ${member(o.name)}, a side gave no number.`;
-      }
-      const gap = quantityText(Math.abs(o.lhs - o.rhs), m?.relation.unit);
-      return t`When the engine checked the solution, the two sides for ${member(o.name)} differed by ${gap}.`;
+          : t`${met}, because ${offText(law, o.lhs, o.rhs)}.`,
+      ];
     });
     return [
       ...pair,
-      ...(off.length
-        ? off
-        : [t`When the ${program} checked the solution, its two sides differed.`]),
+      ...(off.length ? off : [t`When the tool checked the solution, its two sides differed.`]),
     ];
   }
   return d.members[0]
-    ? unevaluableLines(d.members[0], why.at)
+    ? notCalculableLines(d.members[0], d.members[0].relation.law, why.at)
     : [t`A relation of the search gives no number where the engine tried it.`];
-}
-
-/** What stopped the points a search tried: one reason for each item that failed there and its
- *  cause, in that cause's own first lines, after the values of the unknown it was found at. */
-function stoppedBy(m: SearchData, points: readonly UnevaluablePoint[]): Line[] {
-  const groups = new Map<string, { xs: number[]; lines: Line[] }>();
-  for (const p of points)
-    for (const f of p.failed) {
-      const lines = linesOf(f.cause, f.ref).slice(0, 2);
-      const key = `${f.ref.kind}:${itemName(f.ref)}:${lines.map(lineText).join('\n')}`;
-      const g = groups.get(key) ?? { xs: [], lines };
-      if (!g.xs.includes(p.x)) g.xs.push(p.x);
-      groups.set(key, g);
-    }
-  return [...groups.values()].flatMap(({ xs, lines: [first, ...rest] }) =>
-    first
-      ? [
-          t`At ${unknownName(m)} = ${andLines([...xs].sort((a, b) => a - b).map((x) => t`${quantityText(x, m.unit)}`))}, ${lowerFirst(first)}`,
-          ...rest.map(upperFirst),
-        ]
-      : [],
-  );
-}
-
-/** Where a search found its relation giving no number, and what it searched. */
-function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
-  if (m.relation.law) return notCalculableLines(m, m.relation.law, at);
-  const { lhs, rhs } = sidesOf(m.relation);
-  const span = spanText(m.searched[0], m.searched[1], m.unit);
-  if (at.where === 'nowhere')
-    return [
-      setting(t`The engine searched ${unknownName(m)} ${span}.`),
-      ...relationLine(m).map(setting),
-      t`${relationName(m)} gives no number at any value that the engine tried.`,
-      ...nestedLines(m),
-      ...stoppedBy(m, at.points),
-    ];
-  if (at.where === 'one-point') {
-    const x = quantityText(at.end.x, m.unit);
-    const { steppedOutside: outside, steppedCause: cause, steppedBy: by } = at.end;
-    const why = outside ? outsideTableText(outside, by) : cause ? linesOf(cause, by) : [];
-    const past = at.stepped[0]?.side === 'below' ? 'Below' : 'Above';
-    return [
-      t`${relationName(m)} gives a number only at ${unknownName(m)} = ${x}.`,
-      ...relationLine(m),
-      t`The engine searched ${unknownName(m)} ${span}.`,
-      ...(why.length ? [t`${past} ${x}, ${lowerFirst(why[0])}`, ...why.slice(1, 2)] : []),
-      ...nestedLines(m),
-    ];
-  }
-  return [
-    t`${lhs} crosses ${rhs} between ${quantityText(at.between[0], m.unit)} and ${quantityText(at.between[1], m.unit)}.`,
-    ...relationLine(m),
-    t`${relationName(m)} gives no number at the values that the engine tried there.`,
-    ...nestedLines(m),
-    ...stoppedBy(m, at.points),
-  ];
 }
 
 /** The trial value at which the calculation of a circuit came furthest, of those that stopped it. The bias
@@ -2039,14 +1552,7 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
     ];
   return d.limit === 'evaluations'
     ? [
-        ...(m.relation.law
-          ? [
-              t`The tool stopped at its limit of ${String(d.count)} calculations, while it searched for ${unknownName(m)}.`,
-            ]
-          : [
-              t`The engine stopped after ${String(d.count)} calculations, because it reached its limit.`,
-              t`The last search was for ${unknownName(m)}.`,
-            ]),
+        t`The tool stopped at its limit of ${String(d.count)} calculations, while it searched for ${unknownName(m)}.`,
         ...nestedLines(m),
         advice(t`Raise the calculation limit in the solver settings.`),
       ]
@@ -2056,16 +1562,6 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
         advice(t`Narrow the search range of ${unknownName(m)}.`),
         ...setLines({ ...m, set: d.set }, ref),
       ];
-}
-
-function statementFalseText(d: StatementFalseData): Line[] {
-  const at = d.balance
-    ? t`At the design point, ${ex(d.statement)} is ${quantityText(d.balance.reads, 'A')} and not zero.`
-    : t`At the design point, ${ex(d.statement)} gives no number.`;
-  return [
-    t`The sheet sets ${inBlock(d.param, d.path)} by the statement that ${ex(d.statement)} is zero.`,
-    at,
-  ];
 }
 
 function notReadText(d: NotReadData, ref?: ItemRef): Line[] {
@@ -2079,52 +1575,13 @@ function notReadText(d: NotReadData, ref?: ItemRef): Line[] {
     return [upperFirst(t`${why}.`)];
   }
   const where = d.where.replace(/"/g, '');
-  if (d.why === 'format' && d.field) return keyLines(keyHolder(d), d.field);
-  const reason =
-    d.why === 'format'
-      ? d.declared !== undefined
-        ? t`The sheet declares format version ${JSON.stringify(d.declared)}.`
-        : t`The file is not in a sheet format that this app reads.`
-      : d.why === 'reference'
-        ? where && d.field?.value !== undefined
-          ? t`Block ${nm(where)} refers to the sheet ${val(d.field.value)}, and the library holds no sheet of that name.`
-          : where
-            ? t`Block ${nm(where)} refers to a sheet, and the library holds no sheet of that name.`
-            : t`The sheet refers to a sheet, and the library holds no sheet of that name.`
-        : where
-          ? t`The entry ${nm(where)} holds a value that is not valid.`
-          : t`An entry of the sheet holds a value that is not valid.`;
+  const reason = where
+    ? t`The entry ${nm(where)} holds a value that is not valid.`
+    : t`An entry of the sheet holds a value that is not valid.`;
   // A field of one entry that is not well formed: the entry, as its rule knows it.
-  // A block that refers to a sheet the library does not hold: the block and the reference.
-  if (d.why === 'reference' && where) return [reason];
-  if (d.why === 'field' && d.entry && where)
+  if (d.entry && where)
     return (d.field && fieldLines(d.entry, where, d.field)) || [entryLine(d.entry, where)];
-  const reads =
-    d.why === 'format'
-      ? [
-          t`This app reads format version ${versionsRead(d.declared, !!where)} and sheets with no version.`,
-        ]
-      : [];
-  return [t`The engine cannot read the sheet.`, reason, ...reads];
-}
-
-/** What holds a key that the format of the sheet does not read: a block, a param or the sheet. */
-const keyHolder = (d: NotReadData): Line =>
-  d.entry === 'block'
-    ? t`block ${nm(d.where)}`
-    : d.entry === 'param'
-      ? [nm(d.where)]
-      : t`the sheet`;
-
-/** A key that the format of the sheet does not read. */
-function keyLines(holder: Line, f: NonNullable<NotReadData['field']>): Line[] {
-  const [key, two] = [nm(f.name), String(FORMAT_VERSION)];
-  return f.problem === 'earlier-key'
-    ? [t`${holder} has the key ${key}, and no sheet format reads it.`]
-    : [
-        t`${holder} has the key ${key}, and only format version ${two} reads it.`,
-        t`The sheet gives no format version.`,
-      ];
+  return [t`The engine cannot read the sheet.`, reason];
 }
 
 /** What is wrong with one entry of the sheet, as far as its rule's finding says. The finding does
@@ -2160,33 +1617,21 @@ function fieldLines(
   if (f.refused) {
     const written = ex(writtenValue(f.value));
     return [
-      entry === 'range-end' && where === AXES_LOCATION
+      entry === 'range-end'
         ? capitalized(t`${axisEnd(f)} is ${written}.`)
-        : entry === 'range-end'
-          ? t`Range end ${nm(where)} sets ${nm(f.key ?? '')} to ${written}.`
-          : t`The sheet writes ${f.name} as ${written}.`,
+        : t`The sheet writes ${f.name} as ${written}.`,
       refusedLine(f.refused),
     ];
   }
-  if (
-    entry === 'param' &&
-    f.name === 'class' &&
-    f.problem === 'solved' &&
-    f.relation !== undefined &&
-    typeof f.value === 'string'
-  )
-    return f.relation === 'designConstraint'
-      ? [
-          t`${nm(where)} is marked ${f.value} and also has a constraint.`,
-          t`Remove the mark or the constraint.`,
-        ]
-      : [
-          t`${nm(where)} is marked ${f.value} and is also solved by a solve-for entry.`,
-          t`Remove the mark or the solve-for entry.`,
-        ];
-  if (entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldLines(where, f);
+  if (f.problem === 'empty-range') return [t`The range of ${nm(where)} holds no value.`];
   if (entry === 'simplification') return declarationLines(where, f);
-  if (entry === 'device') return deviceFieldLines(where, f);
+  if (f.problem === 'diode') {
+    const device = deviceAt(where);
+    return [
+      t`${device} is diode-connected, so it declares no region.`,
+      t`Its drain is at its gate voltage.`,
+    ];
+  }
   if (f.problem === 'reserved' && entry === 'param')
     return [
       t`The word ${nm(where)} is a logical operator in an expression, so no value can have it as its name.`,
@@ -2205,58 +1650,13 @@ function fieldLines(
   return line && [line];
 }
 
-/** The fields that give a choice to the search, or say where and in which order it looks. */
-const SEARCH_FIELDS: ReadonlySet<string> = new Set(['prefer', 'range', 'findOrder']);
-
-/** What is wrong with a field that gives a choice to the search (SEARCH_FIELDS). */
-function searchFieldLines(where: string, f: NonNullable<NotReadData['field']>): Line[] | undefined {
-  const n = nm(where);
-  switch (f.problem) {
-    case 'preferred-end':
-      return [t`The preferred end of ${n} is ${val(f.value)}, and it must be min or max.`];
-    case 'solved':
-      return [t`${n} has a preferred end, and the engine already solves it.`];
-    case 'not-a-choice':
-      return [t`${n} has a preferred end, and the sheet does not mark it as a choice.`];
-    case 'not-a-length':
-      return [t`${n} has a preferred end, and it is not the length of a device.`];
-    case 'empty-range':
-      return [t`The range of ${n} holds no value.`];
-    case 'find-order':
-      return [t`The sheet does not name each value to find once in ${nm('findOrder')}.`];
-    default:
-      return undefined;
-  }
-}
-
-/** The change that corrects a field that gives a choice to the search (searchFieldLines). */
-function searchFieldFix(where: string, f: NonNullable<NotReadData['field']>): Line | undefined {
-  const n = nm(where);
-  switch (f.problem) {
-    case 'preferred-end':
-      return t`Set ${nm('prefer')} of ${n} to min or max.`;
-    case 'solved':
-    case 'not-a-length':
-      return t`Remove ${nm('prefer')} from ${n}.`;
-    case 'not-a-choice':
-      return t`Give ${n} the role choice, or remove ${nm('prefer')}.`;
-    case 'empty-range':
-      return t`Give ${n} a range whose minimum is not above its maximum.`;
-    case 'find-order':
-      return t`List each value that has a preferred end once in ${nm('findOrder')}.`;
-    default:
-      return undefined;
-  }
-}
-
 /** The device a finding about its givens is located at (`givens`, or `bias.givens` in a block). */
 const deviceAt = (where: string): Line => partName(where.replace(/\.?givens$/, ''));
 
 /** What the validation says of an entry whose finding holds no data on what is wrong with it, where
  *  the item's own line says only that the entry is not well formed. */
 export const entryReason = (c: Cause): Line | undefined => {
-  if (c.kind !== 'not-read' || c.data.why !== 'field' || !c.data.entry || c.data.field)
-    return undefined;
+  if (c.kind !== 'not-read' || !c.data.entry || c.data.field) return undefined;
   const said = upperFirst(t`${c.data.message}`);
   return /[.!?]$/.test(c.data.message) ? said : t`${said}.`;
 };
@@ -2270,13 +1670,7 @@ export function validationText(c: Cause, ref: ItemRef): string | undefined {
     c.kind === 'not-read'
       ? c.data.field !== undefined
       : c.kind === 'not-determined' &&
-        (c.data.why === 'netlist'
-          ? !!c.data.netlist?.length
-          : c.data.why === 'decision-missing'
-            ? !!c.data.sizes?.length
-            : c.data.why === 'decision-twice'
-              ? !!c.data.statements?.length
-              : c.data.why === 'range-missing');
+        (c.data.why === 'netlist' ? !!c.data.netlist?.length : c.data.why === 'range-missing');
   if (!told) return undefined;
   const lines = findingLines(textOf(c, ref)).filter((l) => !SETTING.has(l));
   const at = ref.path.join('.');
@@ -2291,68 +1685,6 @@ export function validationText(c: Cause, ref: ItemRef): string | undefined {
   ]
     .map(lineText)
     .join(' ');
-}
-
-/** The names a finding about a device's pair of quantities holds. */
-const pairOf = (f: NonNullable<NotReadData['field']>): string[] =>
-  Array.isArray(f.value) ? f.value.map(String) : [];
-
-/** What is wrong with a device's givens: the quantities bound on it, its diode flag, or the region
- *  it declares. */
-function deviceFieldLines(where: string, f: NonNullable<NotReadData['field']>): Line[] | undefined {
-  const device = deviceAt(where);
-  switch (f.problem) {
-    case 'pair': {
-      const set = pairOf(f);
-      const names = andLines(set.map((k) => [nm(k)]));
-      if (set.length === 2) return [t`${names} both set the operating point of ${device}.`];
-      return [
-        set.length
-          ? t`The sheet sets ${set.length === 1 ? 'only ' : ''}${names} to size ${device}.`
-          : t`The sheet sets no quantity that sizes ${device}.`,
-        t`The engine sizes a device from exactly two quantities.`,
-      ];
-    }
-    case 'flag':
-      return [t`The diode flag of ${device} is ${val(f.value)}, and it must be true or false.`];
-    case 'region':
-      return [
-        t`The region of ${device} is ${val(f.value)}, and it must be saturation, triode or none.`,
-      ];
-    case 'diode':
-      return [
-        t`${device} is diode-connected, so it declares no region.`,
-        t`Its drain is at its gate voltage.`,
-      ];
-    default:
-      return undefined;
-  }
-}
-
-/** The change that makes a device's givens well formed. */
-function deviceFieldFix(f: NonNullable<NotReadData['field']>): Line | undefined {
-  switch (f.problem) {
-    case 'pair': {
-      const set = pairOf(f);
-      const names = set.map((k) => [nm(k)]);
-      const isPoint = (k: string): boolean => (OP_SELECTORS as readonly string[]).includes(k);
-      const sizes = t`${nm('id')}, ${nm('gm')} or ${nm('W')}`;
-      if (!set.length) return t`Set ${nm('gm_id')} and one of ${sizes}.`;
-      if (set.length > 2) return t`Keep two of ${andLines(names)}.`;
-      if (set.length === 2) return t`Replace one of them with ${sizes}.`;
-      return isPoint(set[0])
-        ? t`Set ${sizes} as well.`
-        : t`Set one more quantity, such as ${nm('gm_id')}.`;
-    }
-    case 'flag':
-      return t`Set the diode flag to true or false.`;
-    case 'region':
-      return t`Set the region to saturation, triode or none.`;
-    case 'diode':
-      return t`Remove the region.`;
-    default:
-      return undefined;
-  }
 }
 
 /** What is wrong with one field of an entry, where the finding says which field and what it holds;
@@ -2380,25 +1712,15 @@ function fieldLine(
           ? t`The engine cannot read ${n}, because its ${PARAM_FIELD[f.name] ?? f.name} ${v} is not a number.`
           : t`The engine cannot read ${n}, because it has no ${PARAM_FIELD[f.name] ?? f.name}.`;
       return undefined;
-    case 'sign':
-      return t`${n} is ${v}, and a sign convention must be +1 or −1.`;
-    case 'convention':
-      return t`The sign convention of ${n} is ${v}, and the only one known is axis-sign.`;
     case 'unknown-name':
-      if (entry === 'range-end')
-        return t`Range end ${n} sets ${key}, which is not an input of this sheet.`;
       if (entry === 'block')
         return t`Block ${n} sets ${key}, but its sheet has no input of that name.`;
       return undefined;
-    case 'solved':
-      return entry === 'range-end'
-        ? t`Range end ${n} sets ${key}, which the engine solves.`
-        : undefined;
     case 'syntax':
       if (entry !== 'range-end' || !has) return undefined;
-      return where === AXES_LOCATION
-        ? capitalized(t`${axisEnd(f)} is ${ex(writtenValue(f.value))}, which has a syntax error.`)
-        : t`Range end ${n} sets ${key} to ${ex(writtenValue(f.value))}, which has a syntax error.`;
+      return capitalized(
+        t`${axisEnd(f)} is ${ex(writtenValue(f.value))}, which has a syntax error.`,
+      );
     case 'operator':
       return entry === 'check' && has
         ? t`Check ${n} compares its two sides with ${v}. A check compares with >=, <= or ==.`
@@ -2406,31 +1728,27 @@ function fieldLine(
     case 'duplicate':
       return entry === 'check' ? t`Two checks have the scripting name ${n}.` : undefined;
     case 'no-sheet':
-      return undefined;
-    case 'not-evaluated':
+      return t`Block ${n} refers to the sheet ${v}, and the library holds no sheet of that name.`;
     case 'not-typed':
     case 'triode':
+    case 'diode':
     case 'reserved':
+    case 'empty-range':
       return undefined;
   }
 }
 
 /** What is wrong with a declared simplification, where the finding says (see
- *  simplificationProblems): a name the engine does not know or does not evaluate yet, a typed drain
- *  voltage that reads a value that is not typed or does not parse, or a bare declaration over a
- *  device declared in triode. Each with its fix. */
+ *  simplificationProblems): a name that the engine does not know, a typed drain voltage that reads a
+ *  value that is not typed or does not parse, or a bare declaration over a device declared in triode.
+ *  Each with its fix. */
 function declarationLines(where: string, f: NonNullable<NotReadData['field']>): Line[] {
   const on = declaredOn(where);
   switch (f.problem) {
     case 'unknown-name':
       return [
-        t`The simplification ${val(f.value)}, declared on ${on}, is not one that the engine knows.`,
-        advice(t`Declare ${SIMPLIFICATION_LIST}.`),
-      ];
-    case 'not-evaluated':
-      return [
-        t`The engine does not evaluate the simplification ${val(f.value)}, declared on ${on}, yet.`,
-        t`Remove it, or declare ${SIMPLIFICATION_LIST}.`,
+        t`The simplification ${val(f.value)}, declared on ${on}, is not one that the tool knows.`,
+        advice(t`Declare ${SIMPLIFICATION_NAMES.join(' or ')}.`),
       ];
     case 'not-typed':
       return [
@@ -2455,16 +1773,11 @@ function declarationLines(where: string, f: NonNullable<NotReadData['field']>): 
 const declaredOn = (where: string): Line =>
   where === 'simplifications' ? t`the sheet` : t`block ${nm(where)}`;
 
-/** The simplifications the engine evaluates, as a sentence lists them. */
-const SIMPLIFICATION_LIST = SIMPLIFICATION_NAMES.join(' or ');
-
 function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Line {
   const n = nm(where);
   switch (entry) {
     case 'param':
       return t`The entry of ${n} is not well formed.`;
-    case 'selector':
-      return t`The axis-sign selector ${n} is not well formed.`;
     case 'check':
       return t`The entry of check ${n} is not well formed.`;
     case 'tolerance':
@@ -2480,11 +1793,7 @@ function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Lin
     case 'simplification':
       return t`A simplification declared on ${declaredOn(where)} is not well formed.`;
     case 'range-end':
-      return where === 'operatingRange'
-        ? t`A range end of the operating range is not well formed.`
-        : where === AXES_LOCATION
-          ? t`The operating axes are not well formed.`
-          : t`Range end ${n} is not well formed.`;
+      return t`The operating range is not well formed.`;
   }
 }
 
@@ -2512,51 +1821,12 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   const head = setting(t`The statements of the sheet do not determine one design.`);
   const each = (f: (n: Segment) => Line): Line[] => d.names.map((n) => f(nm(n)));
   switch (d.why) {
-    case 'decision-missing':
-      // A voltage the sheet types, with no word on whether the designer chose it.
-      if (d.sizes?.length)
-        return d.names.flatMap((n) => [
-          t`${nm(n)} sets a voltage of ${andLines(d.sizes!.map(deviceAt))}.`,
-          t`The sheet does not mark ${nm(n)} as independent or assumed.`,
-        ]);
-      return [head, ...each((n) => t`No statement sets ${n}.`)];
     case 'not-found':
       return each((n) => t`No search has found a value for ${n}.`);
-    // A solved or held param with no range: in the words of the warnings about what reads it.
+    // A value to find with no range: in the words of the warnings about what reads it.
     case 'range-missing':
       if (d.missing) return d.missing.map((m) => t`${nm(m.name)} has no ${m.end}.`);
       return each((n) => t`${n} has no range to search.`);
-    case 'decision-twice':
-      return [
-        head,
-        ...d.names.map((n) => {
-          const fields = d.statements?.find((x) => x.name === n)?.fields;
-          return fields?.length
-            ? t`${nm(n)} has ${andLines(fields.map((f) => [{ kind: 'text', text: FIELD_WORD[f] }]))}, and only one may set it.`
-            : t`More than one statement sets ${nm(n)}.`;
-        }),
-      ];
-    case 'assumed-level':
-      return [
-        head,
-        ...each(
-          (n) =>
-            t`${n} is an assumed voltage, and the engine runs no condition on an assumed voltage.`,
-        ),
-      ];
-    case 'range-outside':
-      return [
-        head,
-        ...(d.ranges?.length
-          ? d.ranges.flatMap((r) => [
-              t`The search range of ${nm(r.name)} is ${spanText(r.search[0], r.search[1], r.unit)}.`,
-              t`The nodes around it permit ${spanText(r.wires[0], r.wires[1], r.unit)}.`,
-            ])
-          : each(
-              (n) =>
-                t`The search range of ${n} lies outside the range that the nodes around it permit.`,
-            )),
-      ];
     case 'beyond-wires': {
       const { value, unit, wires } = d.beyond as NonNullable<typeof d.beyond>;
       return [
@@ -2585,7 +1855,6 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'under':
     case 'cycle':
     case 'unresolved':
-    case 'wiring':
     case 'duplicate':
     case 'left':
     case 'many':
@@ -2596,10 +1865,6 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'file':
       return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
-      // A selector its tables contradict, alone, opens with what is wrong rather than the
-      // sheet's general sentence; its fix follows separately.
-      if (d.netlist?.length === 1 && d.netlist[0].problem === 'selector')
-        return selectorLead(d.netlist[0], ref?.path ?? []);
       // Each finding of the netlist check gives its own lines, in the order raised. The statements of
       // the sheet are not at fault where currents do not balance at the solution, or where a component
       // has no finite value.
@@ -2722,10 +1987,6 @@ function structureFix(f: StructureFinding): Line {
       return f.names.length > 1
         ? t`Give ${names(f.names, 'or')} a value, or let a constraint solve one of them.`
         : t`Give ${names(f.names, 'or')} an expression that does not read itself, or let a constraint solve it.`;
-    case 'wiring':
-      return f.relations.length > 2
-        ? t`Remove one of ${names(f.relations, 'and')}, or write one of them in terms of the others.`
-        : t`Remove ${names(f.relations, 'or')}, or write one of them in terms of the other.`;
     case 'duplicate':
       return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
@@ -2841,8 +2102,6 @@ function structureLines(p: StructureFinding): Line[] {
         return p.names.length > 1
           ? t`${names} are defined in terms of each other.`
           : t`${names} is defined in terms of itself.`;
-      case 'wiring':
-        return t`The wiring sets a node voltage on the loop through ${names} twice.`;
       case 'duplicate': {
         const params = p.places ?? [];
         const equations = p.equationPlaces ?? [];
@@ -2872,13 +2131,7 @@ function structureLines(p: StructureFinding): Line[] {
   })();
   // A line of its own: what closes a loop and why no search can help, or what a name may stand for.
   const how =
-    p.why === 'wiring'
-      ? [t`${read} close the loop, and no value that the tool solves can make them agree.`]
-      : p.why === 'unresolved'
-        ? meantSlope(p.names)
-        : p.why === 'one-terminal'
-          ? [NODE_RULE]
-          : [];
+    p.why === 'unresolved' ? meantSlope(p.names) : p.why === 'one-terminal' ? [NODE_RULE] : [];
   // What the reader of a sheet file says of an entry says what to correct too.
   return p.why === 'file' ? [what] : [what, ...how, advice(structureFix(p))];
 }
@@ -2934,29 +2187,21 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
       ];
     case 'unwired':
       return [t`The sheet names no nodes for ${andLines(parts)}.`];
-    case 'diode-flag':
-      return n.diodeFlag === false
-        ? [t`The nodes of ${part} put its gate on its drain, but its diode flag is off.`]
-        : n.diodeFlag === true
-          ? [t`The diode flag of ${part} is on, but its nodes do not put its gate on its drain.`]
-          : [t`The nodes of ${part} and its diode flag disagree.`];
-    case 'placement':
-      return n.placement
-        ? placementLines(n.placement, part)
-        : [t`The wiring of ${part} is not well formed.`];
+    case 'no-terminal':
+      return [
+        t`The wiring of ${part} names no node for the ${TERMINAL_WORD[n.terminal ?? 'd']}.`,
+        t`Each terminal needs a node.`,
+      ];
     case 'level-refused':
       return n.refused?.length
         ? [
             t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}.`,
-            ...refusedLines(n.refused),
+            ...n.refused.flatMap(refusalLines),
+            LEVEL_FIX,
           ]
         : [
             t`The sheet imposes ${ex(n.level ?? '')} on node ${wire}, but a node voltage can read only numbers, specs and choices.`,
           ];
-    case 'level-gate':
-      return [
-        t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
-      ];
     case 'one-way':
       return [upperFirst(t`${oneWayClause(n, parts)}.`)];
     case 'not-finite':
@@ -2977,35 +2222,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
       return n.where
         ? [t`The netlist check reports a problem at ${nm(n.where.replace(/"/g, ''))}.`]
         : [t`The netlist check reports a problem in the wiring of the sheet.`];
-    case 'selector':
-      // Devices on tables of opposite sign: no one value is right for both.
-      if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
-        return [
-          t`The axis-sign selector ${nm(n.param ?? '')} is read by devices on tables of opposite sign.`,
-          ...n.tables.map((x) =>
-            upperFirst(
-              t`${partName(x.device === 'givens' ? at.join('.') : [...at, x.device].join('.'))} is sized on table ${nm(x.table)}, whose sign is ${x.sign === 1 ? '+1' : '−1'}.`,
-            ),
-          ),
-        ];
-      // A table that records no direction: the typed value stands, and no sign is right for it.
-      return [
-        t`The axis-sign selector ${nm(n.param ?? '')} cannot be read from the table of ${part}.`,
-        t`Its gate voltages run both ways.`,
-      ];
   }
-}
-
-/** A verdict's clause for a selector its tables contradict: that its devices' tables run opposite
- *  ways, or that its table runs both ways. Undefined for any other cause. */
-function selectorClause(c: Cause): Line | undefined {
-  if (c.kind !== 'not-determined' || c.data.why !== 'netlist') return undefined;
-  const n = c.data.netlist?.find((x) => x.problem === 'selector');
-  if (!n) return undefined;
-  const s = nm(n.param ?? '');
-  return n.tables && new Set(n.tables.map((x) => x.sign)).size > 1
-    ? t`the devices that read the axis-sign selector ${s} are sized on tables of opposite sign`
-    : t`the axis-sign selector ${s} cannot be read from its table`;
 }
 
 /** A verdict's clause for nodes whose currents do not balance at the solution. Undefined for any other
@@ -3018,26 +2235,6 @@ function balanceClause(c: Cause): Line | undefined {
   return off.length
     ? t`the currents at ${off.length > 1 ? 'nodes' : 'node'} ${andLines(off)} do not balance`
     : undefined;
-}
-
-/** A selector its tables contradict, as the one problem of an item: what is wrong, in one line. */
-function selectorLead(n: NetlistAbout, at: readonly string[]): Line[] {
-  const s = nm(n.param ?? '');
-  const part = (device: string): Line =>
-    partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
-  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
-    return [
-      t`${s} has no one value; ${andLines(
-        n.tables.map((x) => [
-          ...part(x.device),
-          ...t` is on ${nm(x.table)} at ${x.sign === 1 ? '+1' : '−1'}`,
-        ]),
-      )}.`,
-    ];
-  return [
-    t`The axis-sign selector ${s} cannot be read from the table of ${part(n.devices?.[0] ?? 'givens')}.`,
-    t`Its gate voltages run both ways.`,
-  ];
 }
 
 /** The change that resolves one finding of the netlist check, where its data name one. */
@@ -3054,61 +2251,21 @@ function netlistFix(n: NetlistAbout, at: readonly string[] = []): Line | undefin
       return t`Correct the name ${wire}, or remove its voltage.`;
     case 'unwired':
       return t`Give each transistor its nodes, or declare that the sheet is not a circuit.`;
-    case 'diode-flag':
-      return t`Remove the diode flag, because the nodes give the connection.`;
-    case 'level-gate':
-      return LEVEL_FIX;
     case 'not-finite':
       return t`Change the value of ${componentIn(n, at)}, or a value that it reads.`;
     case 'one-way':
       return t`Correct the nodes of the transistors there, or connect the part that ${n.way === 'in' ? 'takes' : 'brings'} the current.`;
-    case 'selector':
-      return selectorFix(n, at);
     default:
       return undefined;
   }
 }
 
 /** What may set the voltage that a sheet imposes on a node. */
-const LEVEL_FIX = t`Write the node voltage as a number, or from values marked independent.`;
-
-/** The change that resolves a selector its tables contradict. */
-function selectorFix(n: NetlistAbout, at: readonly string[]): Line | undefined {
-  const s = nm(n.param ?? '');
-  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
-    return t`Size the devices that read ${s} on tables of one convention, or give each its own selector.`;
-  const device = n.devices?.[0];
-  if (device === undefined) return undefined;
-  const part = partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
-  return t`Load a table of ${part} whose gate voltages run one way.`;
-}
-
-/** Why a level cannot hold a wire, from its data: one line for each reason, then what to do. A
- *  param a hold re-solves at a device's gate is followed by its own action, holding the gate wire
- *  the hold keeps; where every reason is one of those, it is the whole of what to do. */
-function refusedLines(rs: readonly LevelRefusal[]): Line[] {
-  const lines = rs.flatMap(refusalLines);
-  const onlyHeld = rs.every((r) => r.reason === 'class' && r.cls === 'hold' && r.device);
-  return onlyHeld ? lines : [...lines, LEVEL_FIX];
-}
+const LEVEL_FIX = t`Write the node voltage as a number, or from values that you type.`;
 
 /** One reason a level cannot hold a wire, as the clause after "because". */
 function refusalClause(r: LevelRefusal): Line {
   switch (r.reason) {
-    case 'class':
-      switch (r.cls) {
-        case 'assumed':
-          return t`${nm(r.name)} is marked assumed`;
-        case 'solved':
-          return t`the engine solves ${nm(r.name)}`;
-        case 'hold':
-          return t`the engine calculates ${nm(r.name)} again`;
-        case 'unclassified':
-          return t`${nm(r.name)} has no mark`;
-      }
-      break;
-    case 'unresolved':
-      return t`${nm(r.name)} names nothing on the sheet`;
     case 'cycle':
       return t`${andLines(r.via.map((v) => [nm(v)]))} read each other`;
     case 'device':
@@ -3119,40 +2276,12 @@ function refusalClause(r: LevelRefusal): Line {
       return t`it reads ${nm(nodeCapacitanceName(r.node))}`;
     case 'equation':
       return t`it reads equation ${nm(r.name)}`;
-    case 'analysis':
-      return t`it reads analysis ${nm(r.name)}`;
   }
 }
 
 /** The lines of one reason a level cannot hold a wire. */
 function refusalLines(r: LevelRefusal): Line[] {
   switch (r.reason) {
-    case 'class':
-      switch (r.cls) {
-        case 'assumed':
-          return [
-            t`${nm(r.name)} is marked assumed, and an imposed node voltage cannot read an assumed value.`,
-          ];
-        case 'solved':
-          return [
-            t`The node voltage reads ${nm(r.name)}, which the engine solves, so it is derived.`,
-          ];
-        case 'hold':
-          return [
-            t`The node voltage reads ${nm(r.name)}, which the engine calculates again in a corner check, so it is derived.`,
-            // A hold that balances currents keeps no gate: no wire to hold instead.
-            ...(r.device !== undefined
-              ? [t`Hold the gate node of ${partName(r.device)} at the expression of its hold.`]
-              : []),
-          ];
-        case 'unclassified':
-          return [
-            t`${nm(r.name)} has no mark, and an imposed node voltage reads only values marked independent.`,
-          ];
-      }
-      break;
-    case 'unresolved':
-      return [t`${nm(r.name)} names nothing on the sheet.`];
     case 'cycle': {
       const names = andLines(r.via.map((v) => [nm(v)]));
       return [
@@ -3177,50 +2306,11 @@ function refusalLines(r: LevelRefusal): Line[] {
       return [
         t`The node voltage reads equation ${nm(r.name)}, and a node voltage cannot read an equation.`,
       ];
-    case 'analysis':
-      return [
-        t`The node voltage reads analysis ${nm(r.name)}, and a node voltage cannot read an analysis.`,
-      ];
   }
 }
 
 /** Each terminal, as a sentence names it. */
 const TERMINAL_WORD = { d: 'drain', g: 'gate', s: 'source', b: 'body' } as const;
-
-/** A placement that is not well formed, by its fault. */
-function placementLines(f: PlacementFault, part: Line): Line[] {
-  const which = (index: number | undefined): Line =>
-    index === undefined ? t`The wiring of ${part}` : t`Placement ${String(index + 1)} of ${part}`;
-  switch (f.fault) {
-    case 'shape':
-      return [
-        t`The wiring of ${part} is not well formed.`,
-        f.none
-          ? t`A transistor's wiring is one placement of drain, gate, source and body nodes, a list of placements, or none.`
-          : t`A transistor's wiring is one placement of drain, gate, source and body nodes, or a list of placements.`,
-      ];
-    case 'unknown-key':
-      return [
-        t`${which(f.index)} names ${nm(f.key)}, which a placement does not have.`,
-        t`A placement names only the drain, gate, source and body nodes.`,
-      ];
-    case 'no-wire':
-      return [
-        t`${which(f.index)} names no node for the ${TERMINAL_WORD[f.terminal]}.`,
-        t`Each terminal needs a node.`,
-      ];
-    case 'intent':
-      return [
-        t`${which(f.index)} sets its intent to ${val(f.value)}.`,
-        t`The only intent that a placement can set is off, for a device meant to be off.`,
-      ];
-    case 'mixed-diode':
-      return [
-        t`Some placements of ${part} put the gate on the drain node and some do not.`,
-        t`Put the diode-connected placements and the others in separate blocks.`,
-      ];
-  }
-}
 
 const SIDE_WORD = { lhs: 'left', rhs: 'right' } as const;
 
@@ -3247,25 +2337,6 @@ const syntaxReason = (problem: string): Line | undefined =>
  *  backticks as an expression. */
 const refusedLine = (problem: string): Line =>
   problem.split('`').map((text, k) => (k % 2 ? ex(text) : { kind: 'text', text }));
-
-/** Each field that states a relation, as a sentence names it. */
-const FIELD_WORD = {
-  designConstraint: 'a constraint',
-  solveFor: 'a solve-for entry',
-  hold: 'a hold',
-} as const;
-
-/** What gave no number where the engine read it: a part read beyond its table, with the record,
- *  or another item. */
-function byLines(d: CannotEvaluateData): Line[] {
-  if (d.outside) return outsideTableText(d.outside).slice(0, 2);
-  if (!d.by) return [];
-  return [
-    d.by.kind === 'device'
-      ? t`${itemName(d.by)} cannot be sized.`
-      : t`${itemName(d.by)} gives no number.`,
-  ];
-}
 
 /** The axes a record names without what the table holds on them. */
 const gapsNamed = (names: string): AxisGap[] => names.split(', ').map((axis) => ({ axis }));
@@ -3351,8 +2422,6 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     const sized = t`${subject} cannot be sized.`;
     if (d.why === 'no-sweep' || d.why === 'no-bias')
       return [sized, ...gapLines(d.gaps ?? gapsNamed(d.name), d.why, subject, d.bySimplification)];
-    if (d.why === 'illegal-pair')
-      return [sized, t`The two quantities bound on it do not determine its size.`];
     if (d.sizing) {
       const { quantity, value, isGiven } = d.sizing;
       const { one: word, unit } = quantityWords(quantity);
@@ -3393,18 +2462,11 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
   if (d.unevaluable) {
     const m = d.unevaluable.member;
     return [
-      ...unevaluableLines(m, d.unevaluable.at),
+      ...notCalculableLines(m, m.relation.law, d.unevaluable.at),
       ...setLines({ ...m, set: d.unevaluable.set }, ref),
       ...givenLines(m),
     ];
   }
-  // A hold that gives no number where the design is sized, and what gave none there.
-  if (d.hold)
-    return [
-      t`The sheet sets ${inBlock(d.hold.param, d.hold.path)} by the statement that ${ex(d.hold.statement)} is zero.`,
-      t`At the design point, ${ex(d.hold.statement)} gives no number.`,
-      ...byLines(d),
-    ];
   // A block that is not evaluated, because a value its parent sets for it gives no number.
   if (d.inputs?.length) {
     // The block, by its path where the item has one, else by the name the data hold.
@@ -3524,8 +2586,6 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
       return [head, t`The table holds no sweep of ${nm(d.name)}.`];
     case 'no-bias':
       return [head, t`The sheet gives no value for ${nm(d.name)}.`];
-    case 'illegal-pair':
-      return [head, t`The two quantities bound on the device do not determine its size.`];
     case 'not-finite':
       if (d.notFinite?.length) return [head, readsNoNumber(subject, d.notFinite, d.slopeEnd)];
       return [head, ...(d.operation ? [operationLine(subject, d.operation)] : [])];
@@ -3905,7 +2965,7 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
     case 'no-solution':
     case 'no-crossing':
     case 'none-in-range':
-      return noSolutionText(c, ref);
+      return notFoundText(c, c.data.relation.law, ref);
     case 'no-point':
       return noPointText(c.data);
     case 'several-points':
@@ -3914,8 +2974,6 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return didNotSettleText(c.data, ref);
     case 'limit':
       return limitText(c.data, ref);
-    case 'statement-false':
-      return statementFalseText(c.data);
     case 'outside-range':
       return outsideRangeText(c.data, ref);
     case 'fails':
@@ -3938,7 +2996,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'no-solution':
     case 'no-crossing':
     case 'none-in-range':
-      return searchFix(c, ref);
+      return fileFix(c.data, c.data.relation.law, ref);
     case 'did-not-settle': {
       const d = c.data;
       const left = undeclared(d.simplifications, d.declared, ref);
@@ -3967,7 +3025,6 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     }
     case 'several-points':
       return choosesText(c.data, unknownName(c.data.members[0]));
-    case 'statement-false':
     case 'not-supported':
       return undefined;
     // The designer chooses between the range and the statement that gives the value.
@@ -4012,38 +3069,6 @@ function widerTable(
   return t`Load a table of ${partName(device)} that holds ${w.many} ${isBelow ? 'below' : 'above'} ${end}.`;
 }
 
-/** A failed search's fix: a relation that does not read its unknown is rewritten; a search that
- *  stepped in because a part left its table needs that part's table to reach; a range the author
- *  typed is widened or moved; a length the table does not hold needs a table that holds it. The
- *  wiring's range, where the circuit can put the wire nowhere else, names no change, and nor does
- *  a search proved to have no solution. */
-function searchFix(c: NotFoundCause, ref?: ItemRef): Line | undefined {
-  const d = c.data;
-  const U = unknownName(d);
-  if (d.relation.law) return fileFix(d, d.relation.law, ref);
-  if (d.ended.kind === 'flat')
-    return t`Change ${relationName(d)} so that ${U} changes the difference between its two sides.`;
-  // A hold that reads its unknown too weakly to settle it: no one change is named by the data.
-  if (d.ended.kind === 'hold-flat') return undefined;
-  if (c.kind === 'no-solution') return d.direction?.shown ? hintOf(d.direction.source) : undefined;
-  const authors = d.stage === 'sheet' || d.range.from === 'author';
-  // The voltages that a table lacks can hide a solution. Otherwise the search stepped past the end of a
-  // table. The end of the table, and the side, say where the new table has to reach.
-  const why = d.direction?.shown === false ? d.direction.reason : undefined;
-  if (why?.kind === 'table-reach' && [...BIAS_AXES, 'vgs'].includes(why.axis)) {
-    const [below, above] = [why.held[0] - why.asked[0], why.asked[1] - why.held[1]];
-    return widerTable(why.device, why.axis, why.held, below > above);
-  }
-  if (why?.kind === 'table-error') return hintOf(why.source);
-  const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
-  if (out)
-    return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
-  if (d.range.from === 'table') return beyondTable(d);
-  if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
-  if (authors) return t`Move or widen the search range of ${U}.`;
-  return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
-}
-
 /** The simplifications a fix may ask the designer to declare: those that separate the set, less
  *  any the sheet already declares. None for a set inside a block: the engine starts only the top
  *  sheet's own searches from the simplified circuit, so no declaration changes how a block's set is
@@ -4086,37 +3111,17 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
 function notReadFix(d: NotReadData): Line | undefined {
   if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device)[1];
   const where = d.where.replace(/"/g, '');
-  if (d.why === 'format')
-    switch (d.field?.problem) {
-      case 'earlier-key':
-        return t`Write the nodes of ${keyHolder(d)} under the key ${nm('nodes')}, and remove ${nm(d.field.name)}.`;
-      case 'later-key':
-        return t`Set the key ${nm('formatVersion')} of the sheet to ${String(FORMAT_VERSION)}.`;
-      // A sheet in a format this app does not read: whether a newer app or a damaged file wrote
-      // it, the data do not say, so no change is named.
-      default:
-        return undefined;
-    }
-  if (d.why === 'reference')
-    return where
-      ? t`Change the reference of block ${nm(where)} to a sheet that the library holds.`
-      : undefined;
   const f = d.field;
   // The line that says why an expression is refused says what to write.
-  if (d.why !== 'field' || !d.entry || !f || f.refused) return undefined;
+  if (!d.entry || !f || f.refused) return undefined;
   const n = nm(where);
-  if (d.entry === 'device') return deviceFieldFix(f);
-  if (d.entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldFix(where, f);
-  if (d.entry === 'param' && f.name === 'class' && f.problem === 'solved')
-    return f.relation === 'designConstraint'
-      ? t`Remove the mark or the constraint.`
-      : t`Remove the mark or the solve-for entry.`;
+  if (f.problem === 'diode') return t`Remove the region.`;
+  if (f.problem === 'no-sheet')
+    return t`Change the reference of block ${n} to a sheet that the library holds.`;
+  if (f.problem === 'empty-range')
+    return t`Give ${n} a range whose minimum is not above its maximum.`;
   if (d.entry === 'simplification')
     switch (f.problem) {
-      case 'unknown-name':
-        return t`Declare ${SIMPLIFICATION_LIST}.`;
-      case 'not-evaluated':
-        return t`Remove it, or declare ${SIMPLIFICATION_LIST}.`;
       case 'not-typed':
         return t`Type it from numbers, constants and typed inputs.`;
       case 'triode':
@@ -4128,18 +3133,9 @@ function notReadFix(d: NotReadData): Line | undefined {
     return t`Give check ${n} a tolerance of zero or more.`;
   if (d.entry === 'param' && f.problem === 'not-a-number')
     return t`Give ${n} a number as its ${PARAM_FIELD[f.name] ?? f.name}.`;
-  if (f.problem === 'sign') return t`Set ${n} to +1 or −1.`;
-  if ((d.entry === 'range-end' || d.entry === 'block') && f.key !== undefined)
-    switch (f.problem) {
-      case 'unknown-name':
-        return t`Correct the name ${nm(f.key)}, or remove it from ${d.entry === 'block' ? t`block ${n}` : t`range end ${n}`}.`;
-      case 'solved':
-        return t`Remove ${nm(f.key)} from range end ${n}.`;
-      case 'syntax':
-        return where === AXES_LOCATION
-          ? t`Correct ${axisEnd(f)}.`
-          : t`Correct the expression of ${nm(f.key)}.`;
-    }
+  if (d.entry === 'block' && f.key !== undefined && f.problem === 'unknown-name')
+    return t`Correct the name ${nm(f.key)}, or remove it from block ${n}.`;
+  if (d.entry === 'range-end' && f.problem === 'syntax') return t`Correct ${axisEnd(f)}.`;
   if (d.entry === 'check' && f.problem === 'operator')
     return t`Give check ${n} one of these three comparisons.`;
   if (d.entry === 'check' && f.problem === 'duplicate')
@@ -4171,12 +3167,6 @@ function missingEndFix(missing: readonly MissingEnd[]): Line {
 function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Line | undefined {
   const names = andLines(d.names.map((n) => [nm(n)]));
   switch (d.why) {
-    case 'decision-missing':
-      if (d.sizes?.length)
-        return t`Mark ${names} independent where you choose it, or assumed where the circuit sets it.`;
-      return d.names.length
-        ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
-        : undefined;
     case 'not-found':
       return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
@@ -4184,18 +3174,6 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
       return d.names.length
         ? t`Give ${names} a range, with its minimum below its maximum.`
         : undefined;
-    case 'decision-twice':
-      return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
-    case 'assumed-level':
-      return d.names.length
-        ? t`Derive ${names} from the sheet, or class it independent where nothing on the sheet sets it.`
-        : undefined;
-    case 'range-outside': {
-      const r = d.ranges?.[0];
-      return r
-        ? t`Move the search range of ${nm(r.name)} inside ${spanText(r.wires[0], r.wires[1], r.unit)}.`
-        : undefined;
-    }
     case 'beyond-wires':
       return t`Change the statement of ${names}, or a value that it reads.`;
     case 'netlist':
@@ -4209,7 +3187,6 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'under':
     case 'cycle':
     case 'unresolved':
-    case 'wiring':
     case 'duplicate':
     case 'left':
     case 'many':
@@ -4271,7 +3248,6 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
         undeclared(d.unevaluable.member.separatedBy ?? [], d.unevaluable.member.declared, ref),
       )
     );
-  if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
   if (d.inputs?.length)
     return d.why === 'not-defined'
       ? d.noMeaning
@@ -4316,17 +3292,17 @@ const parentGivesNo = (inputs: readonly string[] | undefined): Line =>
     ? t`its parent sheet gives it no value for ${andLines(inputs.map((n) => [nm(n)]))}`
     : t`its parent sheet gives it no value`;
 
-/** Why the block or the transistor `block`, or the sheet's own device without one, has no table to size on, and what
+/** Why the transistor `at`, or the sheet's own device without one, has no table to size on, and what
  *  to do: the message of the evaluation. */
 export const noTableMessage = (
-  block: string | undefined,
+  at: string | undefined,
   d: Omit<NonNullable<NotReadData['device']>, 'binding'>,
 ): string => {
   const [why, fix] = UNRESOLVED_TEXT[d.problem](nm(d.name), d);
   const what =
-    block === undefined
+    at === undefined
       ? t`The device of this sheet is not sized`
-      : t`${d.isTransistor ? 'Transistor' : 'Block'} ${nm(block)} is not calculated`;
+      : t`Transistor ${nm(at)} is not calculated`;
   return lineText(t`${what}, because ${why}. ${fix}`);
 };
 
@@ -4406,8 +3382,7 @@ export function withheldClause(r: WithheldOn): Line {
   if (r.unfound) return t`no value was found for ${n}`;
   switch (r.cause) {
     case 'not-read':
-      if (r.device)
-        return noTableClause(r.device, r.isTransistor ? t`transistor ${blockSegment(r.path)}` : n);
+      if (r.device) return noTableClause(r.device, t`transistor ${blockSegment(r.path)}`);
       return r.kind !== 'sheet'
         ? t`the engine cannot read ${n}`
         : r.path.length
@@ -4439,7 +3414,6 @@ export function withheldClause(r: WithheldOn): Line {
       return t`${n} did not settle`;
     case 'limit':
       return t`the engine reached its calculation limit`;
-    case 'statement-false':
       return t`the statement on ${n} is false`;
     case 'outside-range':
       return r.kind === 'device'
@@ -4477,8 +3451,8 @@ export const noDesignClause = (design?: DesignRun): Line => {
 
 /** Why a range end is not calculated, from the design point's items its pointers name: the design
  *  point has no design (noDesignClause) where one of them failed for a cause other than
- *  not-determined; else its statements do not determine one design; else it rests on an assumed
- *  level. Undefined where none of these is what the items say. */
+ *  not-determined; else its statements do not determine one design. Undefined where neither is what the
+ *  items say. */
 export function designReason(on: readonly WithheldOn[], design: DesignRun): Line | undefined {
   const items = on.flatMap((r) => {
     const i = r.frame === 'design' ? pointedAt(r, design.items) : undefined;
@@ -4486,16 +3460,10 @@ export function designReason(on: readonly WithheldOn[], design: DesignRun): Line
   });
   const determined = (i: Item): boolean =>
     i.status === 'failed' && i.cause.kind === 'not-determined';
-  const assumed = (i: Item): boolean =>
-    determined(i) &&
-    i.status === 'failed' &&
-    i.cause.kind === 'not-determined' &&
-    i.cause.data.why === 'assumed-level';
   if (items.some((i) => i.status === 'failed' && !determined(i))) return noDesignClause(design);
-  if (items.some((i) => determined(i) && !assumed(i)))
-    return t`the statements of the sheet do not determine one design`;
-  if (items.some(assumed)) return t`the design point rests on an assumed voltage`;
-  return undefined;
+  return items.some(determined)
+    ? t`the statements of the sheet do not determine one design`
+    : undefined;
 }
 
 /** A line as the clause after "At the design point,": its first word in lower case where it opens
@@ -4509,16 +3477,13 @@ const lowerFirst = (l: Line): Line => {
   ];
 };
 
-/** The one line a range end that is not calculated gives for a failed item of the design point it
- *  waits on: that item's first specific sentence, after "At the design point, ". A design on an
- *  assumed level says the value is one; a finding that the statements do not determine one design
- *  gives the sentence after its heading; any other cause, the clause that names what failed. The
- *  details stay on the design point. */
+/** The one line a range end that is not calculated gives for a failed item of the design point it waits on:
+ *  that item's first specific sentence, after "At the design point, ". A finding that the statements do not
+ *  determine one design gives the sentence after its heading; any other cause, the clause that names what
+ *  failed. The details stay on the design point. */
 export function designLine(i: Item): Line {
   const ref = { kind: i.kind, path: i.path, name: i.name };
   if (i.status === 'failed' && i.cause.kind === 'not-determined') {
-    if (i.cause.data.why === 'assumed-level')
-      return t`At the design point, ${itemName(ref)} is an assumed voltage.`;
     // A level that cannot hold a wire: the level and wire, with its reason, or how many it has.
     const [first] = i.cause.data.netlist ?? [];
     if (first?.problem === 'level-refused' && first.refused?.length) {
@@ -4726,12 +3691,9 @@ function nestedText(r: ItemRef, pair: { outer: string; inner: string }): Finding
 
 function imposedText(r: ItemRef, a: Extract<Attributes, { kind: 'imposed' }>): FindingText {
   const n = inBlock(r.name, r.path, { kind: r.kind, path: r.path, name: r.name });
-  const relation = a.relation?.field === 'solveFor' ? 'the equation' : 'the constraint';
   return finding(IMPOSED_NAME, [
     t`${n} has the imposed value ${quantityText(a.value, a.unit)}.`,
-    a.relation
-      ? t`The engine did not check ${relation} of ${n} at this value.`
-      : t`The tool did not check what the sheet requires of ${n} at this value.`,
+    t`The tool did not check what the sheet requires of ${n} at this value.`,
   ]);
 }
 
@@ -4806,7 +3768,7 @@ const ownClause = (f: FailedAt): Line =>
       ? rangeMissingClause(f.cause.data, f.path)
       : isOfSimplified(f.cause)
         ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${withheldClause(pointerTo(f))}`
-        : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
+        : (balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** What misses by less than the error of the table: a requirement, or a value that no search found. */
 export const withinErrorClause = (f: FailedAt): Line =>
@@ -4814,10 +3776,8 @@ export const withinErrorClause = (f: FailedAt): Line =>
     ? t`${itemName(f)} ${failsClause(f.cause.data)}`
     : t`${withheldClause(pointerTo(f))}, but the error of the table allows one`;
 
-/** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
- *  a hold that waits on another of them says nothing of its own. */
-const stopRoots = (s: SampleStop): SampleStop['failed'] =>
-  rootsFirst(s.failed).filter((f) => !holdWaitsOn(f, s.failed));
+/** The failed items that say why a sample has no design (SampleStop), the cause of the others first. */
+const stopRoots = (s: SampleStop): SampleStop['failed'] => rootsFirst(s.failed);
 
 /** Why a sample of a sweep has no design to measure, as a clause after a place or "because": the
  *  first item that failed. Undefined where the sample names none. */
@@ -4895,16 +3855,15 @@ export function verdictText(
     unresolved.set(k, at);
   }
   for (const { of, blocks } of unresolved.values()) {
-    const { problem, isTransistor } = of;
+    const { problem } = of;
     // The sheet's own device has no block path: it is "this sheet", said first.
     const own = blocks.includes('');
     const named = blocks.filter((b) => b !== '');
-    const word = isTransistor ? 'transistor' : 'block';
     const blockWords =
       named.length > 1
-        ? t`${word}s ${andLines(named.map((b) => [nm(b)]))}`
+        ? t`transistors ${andLines(named.map((b) => [nm(b)]))}`
         : named.length
-          ? t`${word} ${nm(named[0])}`
+          ? t`transistor ${nm(named[0])}`
           : t``;
     const who = own ? (named.length ? t`this sheet and ${blockWords}` : t`this sheet`) : blockWords;
     const which = blocks.length > 1 ? t`${who} are` : t`${who} is`;
@@ -4930,7 +3889,7 @@ export function verdictText(
   }
   if (v.verdict === 'undetermined')
     for (const f of rootsFirst(v.failed).map(rooted)) {
-      if (saidTogether(f) || holdWaitsOn(f, v.failed)) continue;
+      if (saidTogether(f)) continue;
       if (!lead && !isEndEntry(f) && (!f.path.length || parentSaysWhy(f, within))) continue;
       const clause = failedClause(f);
       lines.push(
@@ -4964,7 +3923,7 @@ export const verdictReason = (
   distinctLines([
     ...verdictText(v, [], { lead: false }),
     ...v.failed
-      .filter((f) => !saidTogether(f) && !holdWaitsOn(f, v.failed))
+      .filter((f) => !saidTogether(f))
       .flatMap((f) => findingLines(describe(failedItem(f), [], { end: f.end, list: items }))),
     ...simplifiedHint(v),
   ]);
@@ -4978,7 +3937,7 @@ export function verdictBrief(
   items: readonly Item[] | undefined,
   chars: number,
 ): { text: string; fix: boolean; cut: boolean } {
-  const roots = rootsFirst(v.failed).filter((f) => !holdWaitsOn(f, v.failed));
+  const roots = rootsFirst(v.failed);
   // A requirement with no number follows from the item that it reads, so another item comes first.
   const first = roots.find((f) => f.kind !== 'requirement') ?? roots[0];
   // A block with no table to size on is the root of what else gives no number, and its line holds
@@ -5245,10 +4204,6 @@ const readAtText = (d: SimplificationRead, nearer: boolean): Line => {
   return t`On the simplified circuit, ${covered} has its drain ${drain}.`;
 };
 
-/** A relation's field as a sentence names it. */
-const relationOf = (field: string): string =>
-  field === 'solveFor' ? 'the equation' : field === 'hold' ? 'the hold' : 'the constraint';
-
 /** Whether a cause, anywhere in its data, holds a read of a drain voltage beyond a table. */
 const readsDrainOutside = (x: unknown): boolean =>
   typeof x === 'object' && x !== null
@@ -5293,15 +4248,14 @@ export const undeterminedText = (name: string): Line =>
  * is about. Where every solved param was found there: their values, how each declaration reads its
  * devices, that the values are not the design, and each relation of the top sheet that the full
  * circuit holds outside its tolerance at those values. Otherwise: each search or device that failed
- * there, with its own text and its fix. The verdict never reads any of this. With `tables`, the
- * values found and each relation's miss are left to a view that shows them as tables. With `rows`,
+ * there, with its own text and its fix. The verdict never reads any of this. With `rows`,
  * the view has a row for each declaration and for each value, found or not, so no sentence repeats them.
  * With `decides`, the verdict rests on a proof of this circuit (Verdict.circuit) and says what the tool
  * found for the full circuit, so no sentence here says anything of it.
  */
 export function simplifiedText(
   r: SimplifiedReport,
-  opts: { tables?: boolean; rows?: boolean; decides?: boolean } = {},
+  opts: { rows?: boolean; decides?: boolean } = {},
 ): FindingText {
   // The report opens by naming each declaration it reads under, by its label.
   const lines: Line[] = r.declared.length && !opts.rows ? [t`${underText(r.declared)}.`] : [];
@@ -5362,23 +4316,17 @@ export function simplifiedText(
   if ((r.order?.length ?? 0) > 1)
     lines.push(t`On the simplified circuit, the engine searched ${names(r.order ?? [])} in turn.`);
   if (r.outcome === 'order-failed') {
-    for (const c of r.changed ?? []) {
-      const own = r.items.find((i) => i.kind === 'search' && !i.path.length && i.name === c.name);
-      const field =
-        own?.status === 'failed' && own.cause.kind === 'did-not-settle'
-          ? own.cause.data.members.find((m) => m.unknown === c.name)?.relation.field
-          : undefined;
+    for (const c of r.changed ?? [])
       lines.push(
-        t`On the simplified circuit, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
+        t`On the simplified circuit, the constraint of ${nm(c.name)} no longer held when read again after the last search.`,
       );
-    }
     lines.push(t`The simplified solution is not used.`);
     lines.push(...fromMiddle, ...close);
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
     // A view that shows the values itself leaves their sentences out.
-    const values = Object.entries(opts.tables || opts.rows ? {} : r.values).map(
+    const values = Object.entries(opts.rows ? {} : r.values).map(
       ([k, v]) => t`${imposedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     // Three values to a line, so a sheet that solves many reads one sentence at a time.
@@ -5411,16 +4359,11 @@ export function simplifiedText(
       cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance)
     )
       lines.push(t`The full circuit meets its equations at these values too.`);
-    const missed = opts.tables ? [] : cost.filter((c) => Math.abs(c.lhs - c.rhs) > c.tolerance);
-    if (missed.some((c) => c.relation.law))
-      lines.push(t`The full circuit does not meet its equations at these values.`);
+    const missed = cost.filter((c) => Math.abs(c.lhs - c.rhs) > c.tolerance);
+    if (missed.length) lines.push(t`The full circuit does not meet its equations at these values.`);
     const large = missed.filter((c) => !isSmallMiss(c));
-    for (const { name, field, relation, lhs, rhs, unit } of large.length ? large : missed)
-      lines.push(
-        relation.law
-          ? t`${offText(relation.law, lhs, rhs, true)}.`
-          : t`At these values on the full circuit, ${relationOf(field)} of ${nm(name)} on this sheet is off by ${quantityText(lhs - rhs, unit)}.`,
-      );
+    for (const { relation, lhs, rhs } of large.length ? large : missed)
+      lines.push(t`${offText(relation.law, lhs, rhs, true)}.`);
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   const ownGate = r.declared.some((d) => d.vds === 'own-gate');

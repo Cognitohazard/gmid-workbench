@@ -13,7 +13,7 @@ import { chainOf } from './depends';
 import { setterOf, statedBy } from './setters';
 import { devicesOf } from './devices';
 import { fingerOf, withFingers } from './fingers';
-import { asLines, type LinedSheet } from './lines';
+import { type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
 import { treeOf } from './structure';
 import {
@@ -21,7 +21,6 @@ import {
   blockPath,
   engineSolved,
   type SheetBlockReport,
-  type SheetDoc,
   type SheetResult,
 } from './types';
 
@@ -49,18 +48,16 @@ export interface AxisRead {
 
 /**
  * Every typed param of `doc` that some device of its tree reads as a table coordinate, by name.
- * `doc` should be the tree with its references resolved (see resolveSheetRefs), so a library
- * block's own givens are followed; an unresolved reference is simply not entered. A transistor whose
- * channel type leaves its device open (bindDeclaredPolarity) reads no table, so it is left out.
+ * A transistor whose channel type leaves its device open (bindDeclaredPolarity) reads no table, so it is
+ * left out.
  */
-export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
-  const sheet = withFingers(asLines(doc));
+export function typedAxisReads(doc: LinedSheet): AxisRead[] {
+  const sheet = withFingers(doc);
   const tree = treeOf(sheet);
   const on = devicesOf(sheet);
   return [...tree.levels.values()].flatMap((lv) => {
-    const chain = chainOf(lv);
-    if (chain.some((m) => m.channel)) return [];
-    const path = chain.map((m) => m.name);
+    if (lv.line?.channel) return [];
+    const path = chainOf(lv).map((m) => m.name);
     const device = on.get(blockPath(lv.path))?.device;
     const finger = fingerOf(lv.line);
     return Object.keys(lv.line?.states ?? {}).flatMap((given) => {
@@ -109,10 +106,10 @@ export interface TypedOutside {
  * single entry to correct, so only the finding about the transistor names them.
  */
 export function typedOutside(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   res: Pick<SheetResult, 'sizing' | 'blocks'>,
 ): TypedOutside[] {
-  const tree = treeOf(asLines(doc));
+  const tree = treeOf(doc);
   const found = new Map<string, TypedOutside>();
   const read = (path: readonly string[], o: OutsideTable): void => {
     const lv = tree.levels.get(path.map((b) => b + PATH_SEP).join(''));

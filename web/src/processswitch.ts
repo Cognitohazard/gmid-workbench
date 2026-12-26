@@ -43,7 +43,7 @@ import {
   type sheetFile,
 } from '@gmid/mostab-core';
 import { bindingOfDevice, shownAt } from './families';
-import { devicesNamed, type KeptSheet, type PartOnDevice, type PartPath } from './parts';
+import { devicesNamed, type PartPath } from './parts';
 import { storedKey } from './storage';
 
 type LinedSheet = sheetFile.LinedSheet;
@@ -109,33 +109,27 @@ export function processesOf(devices: readonly CharacterizedDevice[]): Process[] 
   return out;
 }
 
-/** A transistor or a block of an open sheet that names a device of its own. */
+/** A transistor of an open sheet with a table of its own. */
 export interface Slot {
   readonly panelId: string;
   /** The sheet's title, for saying where it is. */
   readonly sheet: string;
   readonly path: PartPath;
-  readonly kind: PartOnDevice['kind'];
   readonly binding: string;
 }
 
-/** Every transistor and block of `sheet` that names a device of its own. */
-export const slotsOf = (panelId: string, sheet: KeptSheet): Slot[] =>
-  devicesNamed(sheet).map(({ path, kind, device }) => ({
+/** Every transistor of a sheet with a table of its own. */
+export const slotsOf = (panelId: string, pair: sheetFile.Pair): Slot[] =>
+  devicesNamed(pair).map(({ path, device }) => ({
     panelId,
-    sheet: 'design' in sheet ? sheet.sheet.title : sheet.title,
+    sheet: pair.sheet.title,
     path,
-    kind,
     binding: device,
   }));
 
-/** How many transistors and blocks the slots are, such as `2 transistors, 1 block`. */
-export const slotCount = (slots: readonly Slot[]): string =>
-  (['transistor', 'block'] as const)
-    .map((kind) => [slots.filter((s) => s.kind === kind).length, kind] as const)
-    .filter(([n]) => n)
-    .map(([n, kind]) => `${n} ${kind}${n === 1 ? '' : 's'}`)
-    .join(', ');
+/** How many transistors the slots are, such as `2 transistors`. */
+export const slotCount = ({ length }: readonly Slot[]): string =>
+  `${length} transistor${length === 1 ? '' : 's'}`;
 
 /** The name of a slot in a sentence, such as `bias.ref`. */
 export const slotName = ({ path }: Slot): string => path.join(PATH_SEP);

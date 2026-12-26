@@ -83,6 +83,4 @@ export type NoValue =
   /** The design has no answer at any value tried. */
   | { readonly why: 'no-answer'; readonly by: Limit }
   /** No stored length can be tried. */
-  | ({ readonly why: 'no-length' } & NoLength)
-  /** The length before it in the order was not found, so it was not searched. */
-  | { readonly why: 'waits'; readonly on: string };
+  | ({ readonly why: 'no-length' } & NoLength);

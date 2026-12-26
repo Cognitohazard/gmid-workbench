@@ -62,13 +62,4 @@ export const ALLOWED_CIRCLES = [
   ['src/units/display.ts', 'src/units/index.ts'],
   ['src/derive/availability.ts', 'src/derive/index.ts', 'src/derive/readernotes.ts'],
   ['src/sheet/forms.ts', 'src/sheet/voltages.ts'],
-  [
-    'src/sheet/capacitance.ts',
-    'src/sheet/gate.ts',
-    'src/sheet/laws.ts',
-    'src/sheet/plan.ts',
-    'src/sheet/relations.ts',
-    'src/sheet/structure.ts',
-    'src/sheet/units.ts',
-  ],
 ];

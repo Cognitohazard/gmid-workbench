@@ -22,11 +22,8 @@ const listed = ({ parts }: CircuitOfSheet): string[] =>
   });
 /** The same lines, from the flat circuit. */
 const stated = ({ devices, elements }: FlatCircuit): string[] => [
-  ...devices.flatMap(({ name, line, wires }) =>
-    wires.map(({ d, g, s, b }, i) => {
-      const placed = wires.length > 1 ? `${name}[${i}]` : name;
-      return `${placed} ${line.polarity} ${d} ${g} ${s} ${b}`;
-    }),
+  ...devices.map(({ name, line, on: { d, g, s, b } }) =>
+    [name, line.polarity, d, g, s, b].join(' '),
   ),
   ...elements.map(
     ({ sheet, element: { name, kind }, from, to }) =>
@@ -66,7 +63,8 @@ describe.each(loadLibrary())('$file', ({ doc }) => {
 describe('the plain list', () => {
   const flat = flatOf(
     {
-      pair: ['n x inp tail well', 'n out inn tail well'],
+      Ma: 'n x inp tail well',
+      Mb: 'n out inn tail well',
       load: 'p out x vdd vdd',
       I1: 'I tail gnd',
       V1: 'V vdd x',
@@ -77,11 +75,11 @@ describe('the plain list', () => {
   const [sheet] = flat.sheets;
   const levels = [{ sheet, wire: 'vdd' }] as unknown as FlatCircuit['levels'];
 
-  it('has each placement, each component and each node that something holds', () => {
+  it('has each transistor, each component and each node that something holds', () => {
     const circuit = circuitOfSheet({ ...flat, levels, sheets: [{ ...sheet, open: ['well'] }] });
     expect(listed(circuit)).toEqual([
-      'pair[0] n x inp tail well',
-      'pair[1] n out inn tail well',
+      'Ma n x inp tail well',
+      'Mb n out inn tail well',
       'load p out x vdd vdd',
       'I1 I tail gnd',
       'V1 V vdd x',

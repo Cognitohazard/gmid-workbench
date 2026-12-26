@@ -41,8 +41,8 @@ export interface SweepNames {
   readonly hardware: string;
   /** The condition where that design was sized. */
   readonly sizedAt: string;
-  /** The found lengths that the sweep keeps. */
-  readonly kept?: readonly KeptLength[];
+  /** The found length that the sweep keeps. */
+  readonly kept?: KeptLength;
   /** The condition of the sweep, where the sheet is checked at others too. */
   readonly at?: string;
 }
@@ -113,26 +113,20 @@ const spansText = (spans: readonly Span[], n: SweepNames): string =>
 
 /** The lengths that a sweep or a map keeps, which its first sentence starts with: "L of ld at
  *  345 nm". */
-const keptText = (kept: readonly KeptLength[]): string =>
-  listText(kept.map((l) => `${l.name} at ${lengthText(l.value)}`));
+const keptText = ({ name, value }: KeptLength): string => `${name} at ${lengthText(value)}`;
 
-/** `said`, which starts with a lower-case word, as a sentence about these lengths where there are
- *  any: "With L of ld at 345 nm, the sheet is …". */
-export const withKept = (kept: readonly KeptLength[], said: string): string =>
-  kept.length
-    ? `With ${keptText(kept)}, ${said}`
-    : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
+/** `said`, which starts with a lower-case word, as a sentence about the kept length where there is
+ *  one: "With L of ld at 345 nm, the sheet is …". */
+export const withKept = (kept: KeptLength | undefined, said: string): string =>
+  kept ? `With ${keptText(kept)}, ${said}` : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
 
-/** That a sweep or a map does not find these lengths again at each value. `current`: they belong to
- *  the design as set. */
-export function keptSentence(kept: readonly KeptLength[], current: boolean): string {
-  const one = kept.length === 1;
-  const stay = listText(
-    kept.map((l, i) => `${l.name} ${i ? '' : 'stays '}at ${lengthText(l.value)}`),
-  );
-  return current
-    ? `${stay} here, the ${one ? 'length' : 'lengths'} found for the design as set. After an edit, ${one ? 'it is' : 'they are'} found again.`
-    : `${stay} here. ${one ? 'This length is' : 'These lengths are'} out of date.`;
+/** That a sweep or a map does not find the length again at each value. `isCurrent`: it belongs to the
+ *  design as set. */
+export function keptSentence({ name, value }: KeptLength, isCurrent: boolean): string {
+  const stays = `${name} stays at ${lengthText(value)} here`;
+  return isCurrent
+    ? `${stays}, the length found for the design as set. After an edit, it is found again.`
+    : `${stays}. This length is out of date.`;
 }
 
 /** The reasons that these samples give, as text. */
@@ -210,7 +204,7 @@ export function windowSentences(
   n: SweepNames,
 ): Sentence[] {
   const held = s.design === 'checked';
-  const { kept = [] } = n;
+  const { kept } = n;
   if (!windows.length) {
     const range = spansText([{ lo: s.x[0], hi: s.x[s.x.length - 1] }], n);
     return [
@@ -232,13 +226,13 @@ export function windowSentences(
   const meets = 'the sheet meets every critical requirement';
   const said = !asked
     ? `the sheet is ${VERDICT_WORDS.feasible} ${values}`
-    : kept.length
+    : kept
       ? `${meets} ${asked} ${values}`
       : `${asked}, ${meets} ${values}`;
   return [
     {
       text: held
-        ? `With ${kept.length ? `${keptText(kept)} and ` : ''}${n.hardware}, the design is ${VERDICT_WORDS.compliant} ${values}`
+        ? `With ${kept ? `${keptText(kept)} and ` : ''}${n.hardware}, the design is ${VERDICT_WORDS.compliant} ${values}`
         : withKept(kept, said),
     },
     ...windows.flatMap((w) => edgeSentences(w, n)),

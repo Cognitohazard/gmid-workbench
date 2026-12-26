@@ -18,8 +18,6 @@ import {
   type ConditionRun,
   type Settings,
   type LinedSheet,
-  type SheetDoc,
-  type SheetRefIndex,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
 import type { ErrorQuestion } from './errorHost.svelte';
@@ -30,12 +28,11 @@ export type MapAxes = readonly [string, string];
 
 /** What a run of the sheet reads. */
 interface Inputs {
-  readonly doc: SheetDoc | LinedSheet;
+  readonly doc: LinedSheet;
   readonly keys: readonly ConditionKey[];
   readonly base: ConditionKey | undefined;
   readonly settings: Settings;
   readonly primary: CharacterizedDevice | undefined;
-  readonly refs: SheetRefIndex;
   /** The revision of the tables on the bench. */
   readonly tables: string;
 }
@@ -47,7 +44,7 @@ export interface MapHostOpts {
   readonly inputs: () => Inputs;
   readonly axes: () => MapAxes | undefined;
   /** The sheet as the designer wrote it. */
-  readonly sheet: () => SheetDoc | LinedSheet;
+  readonly sheet: () => LinedSheet;
   /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
   readonly write: (values: Readonly<Record<string, number>>) => () => void;
   readonly failed: (kind: 'map' | 'place', error: string) => void;
@@ -60,7 +57,7 @@ export interface MapHost {
   /** The map as far as it is calculated. */
   readonly map: ChoiceMap | undefined;
   /** The sheet that it was calculated for. */
-  readonly doc: SheetDoc | LinedSheet | undefined;
+  readonly doc: LinedSheet | undefined;
   readonly running: boolean;
   draw(): void;
   stop(): void;
@@ -85,7 +82,7 @@ interface Subject {
   readonly on: readonly unknown[];
 }
 
-function subjectOf({ doc, keys, base, settings, primary, refs, tables }: Inputs, axes: MapAxes) {
+function subjectOf({ doc, keys, base, settings, primary, tables }: Inputs, axes: MapAxes) {
   const values = Object.fromEntries([
     ...doc.params.filter(finds).map((p) => [p.name, p.found?.value ?? p.value] as const),
     ...axes.map((name) => [name, 0] as const),
@@ -97,7 +94,7 @@ function subjectOf({ doc, keys, base, settings, primary, refs, tables }: Inputs,
   return {
     inputs: JSON.stringify([axes, withParams(doc, values), keys, base, settings]),
     ranges: axes.map(range),
-    on: [primary, refs, tables],
+    on: [primary, tables],
   } satisfies Subject;
 }
 
@@ -170,14 +167,14 @@ export function mapHost(o: MapHostOpts): MapHost {
     },
     draw: () => {
       if (!question || !axes || !subject) return;
-      const { bench, primary, refs, job } = question;
+      const { bench, primary, job } = question;
       drawn = { subject, question, axes };
       map = last = next = undefined;
       running = true;
       o.answered('map');
       evaluator.request<'map'>(
         { ...job, kind: 'map', param: axes[0], param2: axes[1] },
-        { bench, primary, refs, onProgress: (m) => (map = m) },
+        { bench, primary, onProgress: (m) => (map = m) },
         (m) => {
           map = m;
           running = false;
@@ -204,7 +201,7 @@ export function mapHost(o: MapHostOpts): MapHost {
           kind: 'place',
           doc: withParams(q.job.doc, { [names[0]]: x, [names[1]]: y }),
         },
-        { bench: q.bench, primary: q.primary, refs: q.refs },
+        { bench: q.bench, primary: q.primary },
         (runs) => {
           o.answered('place');
           last = { x, y, runs };

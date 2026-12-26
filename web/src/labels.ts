@@ -9,12 +9,8 @@ import {
   UNIT_SPACE,
   spellUnit,
   quantityAvailability,
-  simplificationLabel,
   type TableStart,
 } from '@gmid/mostab-core';
-
-// The label of a declared simplification has one source, beside the report's sentences that use it.
-export { simplificationLabel, simplificationPhrase } from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a
@@ -343,22 +339,6 @@ export function valueWithUnit(v: number, unit: string): string {
   if (unit.startsWith('1/')) return `${plainNumber(v, 4)}${UNIT_SPACE}/${unit.slice(2)}`;
   return formatQuantity(v, unit);
 }
-
-/** Each declaration a simplified circuit was read under, by its label and where it is declared:
- *  "drain effects ignored (V_DS held at V_GS) · declared on the sheet". */
-export const declaredWords = (
-  declared: readonly { vds: 'own-gate' | number; at: readonly string[] }[],
-): string =>
-  [
-    ...new Set(
-      declared.map(
-        (d) =>
-          `${simplificationLabel(d.vds, true)} · ${
-            d.at.length ? `declared on block ${d.at.join('.')}` : 'declared on the sheet'
-          }`,
-      ),
-    ),
-  ].join('; ');
 
 /** A sentence of the core as the screen says it. The screen has no word for the part that calculates. */
 export const asTool = (sentence: string): string =>

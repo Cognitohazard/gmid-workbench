@@ -2020,14 +2020,11 @@ They close with it. Stored data in the settings lists each of them.
 
 ### The comparison with a netlist
 
-The line under the checks that says `wiring clean` also has the action `compare with a netlist`
-(`[data-netlist-compare]`). A sheet with a circuit in format version 3 has this action in the list of
-[`Compare`](#two-designs-side-by-side) instead. A sheet that is not a circuit has no such line, so it has
-no action. The action opens the file picker at once, and the dialog behind it also takes pasted text
-(`NetlistDialog.svelte`).
+The list of [`Compare`](#two-designs-side-by-side) has the action `a netlist…`. It opens the file picker at
+once, and the dialog behind it also takes pasted text (`NetlistDialog.svelte`).
 
-After a comparison, its result stands on the line that says `wiring clean`, and it opens the dialog
-again:
+After a comparison, its result stands on the line that says `wiring clean` (`[data-netlist-compare]`), and it
+opens the dialog again:
 
 - `✓ same circuit as ota.spice` uses `--ok`. It shows only when nothing differs, each port and each
   device type is checked, each size could be compared and each line of the file was read.
@@ -2362,7 +2359,7 @@ a line under the header names the table and asks you to load its file again. Unt
 the table as not loaded, so it never uses another table in its place.
 Appearance sets the theme to follow the system, or to light or dark.
 
-The Solver section lists the seven settings of the engine and the two bounds of the Picker, each
+The Solver section lists the six settings of the engine and the two bounds of the Picker, each
 with its default (`SolverSettings.svelte`). The browser stores only a value that differs from its
 default, so a bench at its defaults stores nothing (`solver.svelte.ts`). Each setting has its own
 Reset button, and one more button resets them all. The settings of the engine are counts and
@@ -2456,9 +2453,7 @@ A sheet that is not imported gives its first error. An error of the netlist, of 
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error
 (`inWordsOfCause` in `src/sheet/items.ts`).
 
-The wiring line says `wiring clean` only when the wiring check made every comparison. If it found
-nothing but could not compare the placements of a device, the line says `wiring partly checked` in
-the neutral style of `wiring not checked`. The notes then name the device and the reason.
+The wiring line says `wiring clean` where the wiring check has nothing to report.
 
 A check row names its check. If the check has no number, the reason in the row starts with `Not
 calculated, because` and does not repeat the name.

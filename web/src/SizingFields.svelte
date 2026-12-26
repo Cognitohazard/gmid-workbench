@@ -249,7 +249,7 @@
       <span class="choice"
         ><FileField
           view={{ ...field, text }}
-          isWrong={host.rows!.messages.has(field.id)}
+          isWrong={host.rows.messages.has(field.id)}
           onType={(typed) => {
             void keepFocus(q);
             return host.type(field.path, typed);
@@ -272,7 +272,7 @@
     <span class="u">{unitBeside(text, unitOf(q))}</span>
   </div>
   {#if field}
-    {@const message = host.rows!.messages.get(field.id)}
+    {@const message = host.rows.messages.get(field.id)}
     {#if message?.html}<FileMessage {message} onMake={(change) => void host.make(change)} />{/if}
     {@render lengthNote(q)}
     {#if choice && number !== undefined}
@@ -290,7 +290,7 @@
   {@const { length } = entry!.row}
   {@const note =
     q === LENGTH_AXIS && typeof length !== 'string'
-      ? host.rows!.lengthNotes.get(length.id)
+      ? host.rows.lengthNotes.get(length.id)
       : undefined}
   {#if note}<FileMessage message={note} isNote onMake={(change) => void host.make(change)} />{/if}
 {/snippet}
@@ -298,7 +298,7 @@
 <!-- The feasible range of a choice, as the Sensitivity tab of the sheet has it. -->
 {#snippet reach(name: string, value: number)}
   {@const { choices, host, limitOf } = sheet!}
-  {@const lines = host.counted!.lines}
+  {@const lines = host.counted.lines}
   {@const label = paramLabelOf(lines, name)}
   {@const range = choices.range(name)}
   {@const p = lines.params.find((q) => q.name === name)!}

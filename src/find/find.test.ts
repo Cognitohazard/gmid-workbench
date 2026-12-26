@@ -10,21 +10,12 @@ import { headerOf } from '../lookup';
 import { conditionLabelIn, groupDevices, runConditions, valuesOf } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
-import {
-  lineText as rawText,
-  evaluateSheet,
-  sanitizeSheet,
-  standardProblems,
-  sweepSheet,
-  validateSheet,
-  withParams,
-} from '../sheet';
-import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
+import { lineText as rawText, evaluateSheet, standardProblems, validateSheet } from '../sheet';
+import type { Line, SheetVar } from '../sheet';
 import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, m1Of, oneTransistor, linesOnTables } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
-import { olderForm } from '../sheet/lines.fixtures';
 import type { AnyTable, DeviceTable, TableMeta } from '../types';
 import {
   allowedRows,
@@ -37,16 +28,12 @@ import {
 } from './describe';
 import {
   feasibleRange,
-  findableLengths,
-  findLengths,
-  findOrderOf,
+  findLength,
   foundFor,
   foundIsCurrent,
-  searchLengths,
+  searchLength,
   searchedRanges,
-  withFindPlace,
   withFindResult,
-  withPreferred,
   type FindResult,
   type LengthFound,
 } from './index';
@@ -120,36 +107,11 @@ const ampFile = (
     },
   );
 const amp = (...of: Parameters<typeof ampFile>): LinedSheet => linesOfFile(ampFile(...of));
-/** The same sheet in the older form, which can find more than one length. */
-const older = (
-  target: number,
-  checks: SheetCheck[] = [],
-  length: Partial<SheetVar> = {},
-): SheetDoc =>
-  olderForm({
-    formatVersion: 2,
-    nodes: 'none',
-    title: 'amp',
-    description: '',
-    params: [
-      {
-        ...{ name: 'L_x', label: 'L of x', value: 400 * nm, unit: 'm', role: 'choice' },
-        prefer: 'min',
-        ...length,
-      },
-      { name: 'Av_target', value: target, role: 'spec' },
-    ],
-    givens: { gm_id: String(GM_ID), id: '20u', L: 'L_x', vds: String(VDS), region: 'none' },
-    equations: [{ name: 'Av', expr: 'gm/gds' }],
-    checks: [{ id: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' }, ...checks],
-  });
-
-type Sheet = SheetDoc | LinedSheet;
-const find = (doc: Sheet, dev = device, keys = [TT]): FindResult =>
-  findLengths(doc, dev, keys, () => undefined);
-const one = (doc: Sheet): LengthFound => find(doc).lengths[0];
-const words = (doc: Sheet, keys = [TT], dev = device) => ({ doc, keys, device: dev });
-const said = (doc: Sheet, l = one(doc)): string[] => {
+const find = (doc: LinedSheet, dev = device, keys = [TT]): FindResult =>
+  findLength(doc, dev, keys, () => undefined);
+const one = (doc: LinedSheet): LengthFound => find(doc).length!;
+const words = (doc: LinedSheet, keys = [TT], dev = device) => ({ doc, keys, device: dev });
+const said = (doc: LinedSheet, l = one(doc)): string[] => {
   const lines = foundLines(l, words(doc));
   for (const line of lines) expect(standardProblems(line), lineText(line)).toEqual([]);
   return lines.map(lineText);
@@ -185,7 +147,7 @@ describe('the length it finds', () => {
         ),
       ).sizing!.W;
     const [dev] = groupDevices([demo({ minWidth: width(612 * nm) })]);
-    const [l] = find(doc, dev).lengths;
+    const l = find(doc, dev).length!;
     expect(um(l.value)).toBe(0.7);
     expect(l.by).toEqual({ id: 'M1.min-width', at: { key: TT } });
     expect(foundLines(l, words(doc, [TT], dev)).map(lineText)[1]).toBe(
@@ -329,7 +291,7 @@ describe('the length it finds', () => {
     );
     const [two] = groupDevices([demo(), demo({}, 'ss')]);
     const keys = [TT, { corner: 'ss', temp: 27 }];
-    const l = find(doc, two, keys).lengths[0];
+    const l = find(doc, two, keys).length!;
     expect(um(l.value)).toBe(1);
     expect(l.by).toMatchObject({ id: 'area', at: { rangeEnd: 'L_min=hi' } });
     expect(lineText(setByText(l, words(doc, keys, two)))).toBe(
@@ -358,11 +320,11 @@ describe('the lengths that the tables store', () => {
   it('are tried only where every condition stores them', () => {
     const doc = amp(gainAt(300 * nm));
     const dev = cornersWith([180, 350, 500, 700], [180, 400, 700, 900]);
-    const [l] = find(doc, dev, TWO).lengths;
+    const l = find(doc, dev, TWO).length!;
     expect(l.range?.stored.map(um)).toEqual([0.18, 0.7]);
     expect(um(l.value)).toBe(0.7);
     // At one corner alone, its own lengths count.
-    expect(um(find(doc, dev).lengths[0].value)).toBe(0.35);
+    expect(um(find(doc, dev).length!.value)).toBe(0.35);
   });
 
   it('are the same where they differ by the rounding of a simulator, and not where they are apart', () => {
@@ -371,7 +333,7 @@ describe('the lengths that the tables store', () => {
         amp(gainAt(300 * nm)),
         cornersWith([180, 500], [180, other]),
         TWO,
-      ).lengths[0].range?.stored.map(um);
+      ).length!.range?.stored.map(um);
     expect(stored(500.0001)).toEqual([0.18, 0.5]);
     expect(stored(500.01)).toEqual([0.18]);
   });
@@ -474,7 +436,7 @@ describe('the lengths that the tables store', () => {
     );
     const both = (range?: SheetVar['range']) => {
       const doc = beside('L_x', ampFile(1, [], { range }), 'other');
-      const [l] = findLengths(doc, own, [TT], (d) => (d === 'other' ? other : undefined)).lengths;
+      const l = findLength(doc, own, [TT], (d) => (d === 'other' ? other : undefined)).length!;
       return { l, lines: said(doc, l) };
     };
     const { l, lines } = both();
@@ -493,7 +455,7 @@ describe('the lengths that the tables store', () => {
   it('are named with their conditions where two tables of one transistor have none in common', () => {
     const doc = amp(gainAt(300 * nm));
     const dev = cornersWith([180, 350], [200, 400]);
-    const [l] = find(doc, dev, TWO).lengths;
+    const l = find(doc, dev, TWO).length!;
     const lines = foundLines(l, words(doc, TWO, dev)).map(lineText);
     expect(lines[0]).toBe(
       'The tables of M1 at tt · 27 °C and at ss · 27 °C have no length in common.',
@@ -505,14 +467,14 @@ describe('the lengths that the tables store', () => {
     const axes = bare.grid.axes.filter((a) => a.name !== 'l');
     const [dev] = groupDevices([{ ...bare, grid: { ...bare.grid, axes } } as DeviceTable]);
     const doc = amp(gainAt(300 * nm));
-    const [l] = find(doc, dev).lengths;
+    const l = find(doc, dev).length!;
     expect(lineText(setByText(l, words(doc)))).toBe('no lengths in the table');
     expect(said(doc, l)).toEqual(['The table of M1 has no lengths.', 'Type L of x.']);
   });
 });
 
 describe('a length between two stored ones that is worth a simulation', () => {
-  const between = (doc: Sheet) => {
+  const between = (doc: LinedSheet) => {
     const { between: b } = one(doc);
     return b && { lengths: b.lengths.map(um), at: um(b.at) };
   };
@@ -682,7 +644,7 @@ describe('no length', () => {
       checks: [{ id: 'out', kind: 'critical', lhs: 'V(out)', op: '<=', rhs: 1 }],
     });
     const [dev] = groupDevices([generateEkvDevice({ lengths: [0.5e-6, 1e-6] })]);
-    const { none } = find(doc, dev).lengths[0];
+    const { none } = find(doc, dev).length!;
     expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContain(
       'Not every value of V(tail) and V(out) was tried. Another operating point is possible.',
     );
@@ -712,7 +674,7 @@ describe('no length', () => {
 });
 
 describe('the feasible range of a choice', () => {
-  const range = (doc: Sheet, name: string, dev = device) => {
+  const range = (doc: LinedSheet, name: string, dev = device) => {
     const { ends, ...r } = feasibleRange(name, doc, dev, [TT], () => undefined);
     return { ...r, ends: ends?.map(({ fails: _, ...e }) => ({ ...e, by: e.by?.id })) };
   };
@@ -727,7 +689,7 @@ describe('the feasible range of a choice', () => {
   it('goes from the found length to the other limit of the search', () => {
     const doc = amp(gainAt(612 * nm), [check('area', 'L_x', '<=', '1.234u')]);
     const result = find(doc);
-    const [l] = result.lengths;
+    const l = result.length!;
     const { ends } = feasibleRange(
       'L_x',
       withFindResult(doc, result),
@@ -1010,137 +972,10 @@ describe('the feasible range of a choice', () => {
   });
 });
 
-describe('several lengths', () => {
-  /** Two transistors whose gains add, so the sum of the two lengths has to reach the target. */
-  const pair = (sum: number, order: string[], start = 500 * nm): SheetDoc => {
-    const doc = older(0, [{ id: 'sum', kind: 'spec', lhs: 'L_x + L_y', op: '>=', rhs: 'L_sum' }]);
-    const given = { gm_id: '15', id: '20u', vds: '0.5', region: 'none' } as const;
-    return {
-      ...doc,
-      findOrder: order,
-      params: [
-        ...doc.params.map((p) => (p.name === 'L_x' ? { ...p, value: start } : p)),
-        { name: 'L_y', label: 'L of y', value: start, unit: 'm', role: 'choice', prefer: 'min' },
-        { name: 'L_sum', value: sum, unit: 'm', role: 'spec' },
-      ],
-      blocks: [
-        {
-          name: 'y',
-          params: { L: 'L_y' },
-          doc: olderForm({
-            formatVersion: 2,
-            nodes: 'none',
-            title: 'y',
-            description: '',
-            params: [{ name: 'L', value: 1e-6, unit: 'm', role: 'choice' }],
-            givens: { ...given, L: 'L' },
-            equations: [],
-            checks: [],
-          }),
-        },
-      ],
-    } as SheetDoc;
-  };
-
-  it('finds them one after the other in the order of the sheet, each with the others beside it', () => {
-    const [a, b] = find(pair(1200 * nm, ['L_x', 'L_y'])).lengths;
-    expect([a.name, um(a.value), b.name, um(b.value)]).toEqual(['L_x', 0.7, 'L_y', 0.5]);
-    expect(a.beside).toEqual({ L_y: 500 * nm });
-    expect(um(b.beside.L_x)).toBe(0.7);
-    const [c, d] = find(pair(1200 * nm, ['L_y', 'L_x'])).lengths;
-    expect([c.name, um(c.value), d.name, um(d.value)]).toEqual(['L_y', 0.7, 'L_x', 0.5]);
-  });
-
-  it('reads the typed value of the second while it finds the first', () => {
-    const [a, b] = find(pair(1200 * nm, ['L_x', 'L_y'], 800 * nm)).lengths;
-    expect([um(a.value), um(b.value)]).toEqual([0.5, 0.7]);
-  });
-
-  it('gives a length to the search last, moves it in the order, and types it again at what was found', () => {
-    const typed = { ...pair(1200 * nm, []), findOrder: undefined };
-    typed.params = typed.params.map(({ prefer: _prefer, ...p }) => p);
-    const y = withPreferred(typed, 'L_y', 'max');
-    expect([findOrderOf(y), y.findOrder]).toEqual([['L_y'], undefined]);
-    const both = withPreferred(y, 'L_x', 'min');
-    expect(both.findOrder).toEqual(['L_y', 'L_x']);
-    expect(withPreferred(both, 'L_y', 'min').findOrder).toEqual(['L_y', 'L_x']);
-    expect(withFindPlace(both, 'L_x', 0).findOrder).toEqual(['L_x', 'L_y']);
-    const found = withFindResult(both, find(both));
-    const again = withPreferred(found, 'L_x');
-    const x = again.params.find((p) => p.name === 'L_x')!;
-    expect(x.value).toBe(found.params.find((p) => p.name === 'L_x')!.found!.value);
-    expect([x.prefer, x.found, again.findOrder]).toEqual([undefined, undefined, undefined]);
-  });
-
-  describe('after both are found, one of them set', () => {
-    const doc = pair(1200 * nm, ['L_x', 'L_y']); // 700 nm and 500 nm
-    const found = withFindResult(doc, find(doc));
-    const verdict = (d: SheetDoc) =>
-      runConditions(d, device, [TT], () => undefined)[0].points[0].verdict?.verdict;
-
-    it('by a sweep: each sample is a design, with the other at the length found for it', () => {
-      const verdicts = (name: string) => {
-        const params = found.params.map((p) =>
-          p.name === name ? { ...p, min: 400 * nm, max: 800 * nm } : p,
-        );
-        return sweepSheet({ ...found, params }, name, demo(), 5).verdicts;
-      };
-      // The two add up to 1.2 µm or more from 700 nm and from 500 nm.
-      const [no, ok] = ['non-compliant', 'feasible'];
-      expect(verdicts('L_x')).toEqual([no, no, no, ok, ok]);
-      expect(verdicts('L_y')).toEqual([no, ok, ok, ok, ok]);
-    });
-
-    it('by an override: it leaves the order of the searches', () => {
-      const set = withParams(found, { L_x: 800 * nm });
-      expect([set.findOrder, verdict(set)]).toEqual([['L_y'], 'compliant']);
-      expect(verdict(withParams(found, { L_x: 600 * nm }))).toBe('non-compliant');
-      const both = withParams(found, { L_x: 700 * nm, L_y: 500 * nm });
-      expect(['findOrder' in both, verdict(both)]).toEqual([false, 'compliant']);
-    });
-
-    it('by a parent: the block takes that length, and the other as found', () => {
-      const parent = (L_x: string): SheetDoc =>
-        olderForm({
-          formatVersion: 2,
-          nodes: 'none',
-          title: 'parent',
-          description: '',
-          params: [],
-          equations: [],
-          checks: [],
-          blocks: [{ name: 'a', params: { L_x }, doc: found }],
-        });
-      expect(verdict(parent('800n'))).toBe('compliant');
-      expect(verdict(parent('600n'))).toBe('non-compliant');
-    });
-  });
-
-  it('names the devices of each length that can be given to the search', () => {
-    expect([...findableLengths(pair(1200 * nm, []))]).toEqual([
-      ['L_x', ['']],
-      ['L_y', ['y']],
-    ]);
-  });
-
-  it('does not search the second where the first was not found', () => {
-    const doc = pair(5000 * nm, ['L_x', 'L_y']);
-    const [a, b] = find(doc).lengths;
-    expect(a.none?.why).toBe('never');
-    expect(b.none).toEqual({ why: 'waits', on: 'L_x' });
-    // The first was searched with the second at its typed value, which the reasons say.
-    expect(said(doc, a).slice(-2)).toEqual([
-      'In this search, L of y was at 500 nm, the length you typed.',
-      'Change this requirement or another choice, or start L of y at a different length.',
-    ]);
-    expect(said(doc, b)).toHaveLength(1);
-    expect(lineText(setByText(b, words(doc)))).toBe('waits for L of x');
-  });
-});
-
 describe('what is stored', () => {
   const doc = amp(gainAt(612 * nm));
-  const inputs = (d: Sheet, dev = device, keys = [TT]) => foundFor(d, dev, keys, () => undefined);
+  const inputs = (d: LinedSheet, dev = device, keys = [TT]) =>
+    foundFor(d, dev, keys, () => undefined);
 
   it('writes each found length with the inputs it was found for, and takes away an old one', () => {
     const r = find(doc);
@@ -1189,7 +1024,7 @@ describe('what is stored', () => {
   });
 
   it('evaluates the design at the found length, and withholds what reads one that was not found', () => {
-    const run = (d: Sheet) => runConditions(d, device, [TT], () => undefined)[0];
+    const run = (d: LinedSheet) => runConditions(d, device, [TT], () => undefined)[0];
     const found = run(withFindResult(doc, find(doc)));
     expect(um(found.result?.values.L_x)).toBe(0.7);
     expect(found.result?.verdict?.verdict).toBe('feasible');
@@ -1202,82 +1037,15 @@ describe('what is stored', () => {
 
   it('gives the lengths before the reasons, and the reasons change none of them', () => {
     const seen: number[] = [];
-    const s = searchLengths(doc, device, [TT], () => undefined, undefined, undefined, {
-      onProgress: (p) => seen.push(p.count),
+    const s = searchLength(doc, device, [TT], () => undefined, undefined, {
+      onProgress: (count) => seen.push(count),
     });
-    expect(s.result.lengths[0].reasons).toBeUndefined();
+    expect(s.result.length!.reasons).toBeUndefined();
     expect(seen).toEqual(seen.map((_, i) => i + 1));
     const full = s.reasons();
-    expect(full.lengths[0].value).toBe(s.result.lengths[0].value);
+    expect(full.length!.value).toBe(s.result.length!.value);
     expect(full.for).toBe(s.result.for);
-    expect(full.lengths[0].reasons).toBeDefined();
-  });
-});
-
-describe('the inputs of a found length', () => {
-  it('hold a parameter of a block and a node whose name is also a key for words', () => {
-    const child = (title: string, note: string): SheetDoc => ({
-      ...older(gainAt(612 * nm)),
-      levels: { note },
-      blocks: [
-        {
-          name: 'b',
-          params: { title },
-          doc: {
-            ...older(1),
-            params: [{ name: 'title', value: 1 }],
-            givens: undefined,
-            checks: [],
-          },
-        },
-      ],
-    });
-    const inputs = (d: SheetDoc) => foundFor(d, device, [TT], () => undefined);
-    const was = inputs(child('1', '0.5'));
-    expect(inputs(child('2', '0.5'))).not.toBe(was);
-    expect(inputs(child('1', '0.6'))).not.toBe(was);
-  });
-});
-
-describe('the keys', () => {
-  const problems = (d: SheetDoc): string[] =>
-    validateSheet(d)
-      .filter((w) => w.rule === 'sheet-param')
-      .map((w) => w.message);
-
-  it('refuses an end that is not one, a value nobody chooses, and one that is no length', () => {
-    const doc = older(10);
-    const change = (i: number, p: Partial<SheetVar>): SheetDoc => ({
-      ...doc,
-      params: doc.params.map((q, k) => (k === i ? { ...q, ...p } : q)),
-    });
-    expect(problems(doc)).toEqual([]);
-    expect(problems(change(0, { prefer: 'short' as never }))[0]).toMatch(/must be "min" or "max"/);
-    expect(problems(change(0, { role: 'spec' }))[0]).toMatch(/not a choice/);
-    expect(problems(change(1, { role: 'choice', prefer: 'min' })).join()).toMatch(
-      /no device's length/,
-    );
-    expect(problems(change(0, { range: { min: 2e-6, max: 1e-6 } }))[0]).toMatch(/holds no value/);
-  });
-
-  it('asks for the order of the searches where there are two', () => {
-    const doc = older(10);
-    const two: SheetDoc = {
-      ...doc,
-      params: [...doc.params, { ...doc.params[0], name: 'L_z' }],
-      givens: { ...doc.givens!, L: 'L_x + 0*L_z' },
-    };
-    expect(problems(two).join()).toMatch(/"findOrder" must name each value/);
-    expect(problems({ ...two, findOrder: ['L_z', 'L_x'] }).join()).not.toMatch(/findOrder/);
-    expect(findOrderOf({ ...two, findOrder: ['L_z', 'L_x'] })).toEqual(['L_z', 'L_x']);
-    expect(findOrderOf(two)).toEqual(['L_x', 'L_z']);
-  });
-
-  it('keeps what a file writes, and reports what it cannot read', () => {
-    const lost: string[] = [];
-    const raw = { ...older(10), findOrder: 'L_x' } as unknown as Record<string, unknown>;
-    sanitizeSheet(raw, 0, lost as never);
-    expect(lost.length).toBe(1);
+    expect(full.length!.reasons).toBeDefined();
   });
 });
 

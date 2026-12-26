@@ -11,7 +11,6 @@ import { runTrial as runSheet } from './trial.fixtures';
 import type { FileParam, FileSheet } from './file';
 import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
-import { olderForm } from './lines.fixtures';
 import { linesWithLibrary, loadLibrary, sheet, table, wholeFile } from './library.fixtures';
 import { operatingPoint, sizeTransistor, tableNames } from './transistor';
 import { withParams, type SheetResult } from './types';
@@ -283,7 +282,7 @@ describe('the operating point of a transistor', () => {
   const inputOf = ({ states }: ReturnType<typeof line>) => ({
     table,
     states: new Set(Object.keys(states)),
-    stated: (k: string) => states[k] && Number(states[k].written),
+    stated: (k: string) => states[k] && Number(states[k].expr),
     bySimplification: false,
   });
 
@@ -315,43 +314,6 @@ describe('the operating point of a transistor', () => {
         [...tableNames(by, table, new Set()).gives].sort(),
       );
     }
-  });
-});
-
-describe('a name that a transistor with no size gives', () => {
-  /** A transistor longer than its table holds, with an equation and a check that read `name`. */
-  const tooLong = (name: string, gm: string): SheetResult =>
-    evaluateSheet(
-      olderForm({
-        title: 'too long',
-        polarity: 'n',
-        params: [{ name: 'gm', value: 0.2e-3 }],
-        givens: { L: '5e-6', vds: '0.6', gm_id: '12', gm },
-        equations: [{ name: 'A', expr: `2*${name}` }],
-        checks: [{ id: 'enough', lhs: name, op: '>=', rhs: '0.1e-3', kind: 'spec' }],
-      }),
-      table,
-    );
-  const on = [{ kind: 'device', path: [], name: 'givens', cause: 'outside-table' }];
-
-  it('has no number, although a param has the same name', () => {
-    const res = tooLong('gm', '1.1*gm');
-    expect(res.values).not.toHaveProperty('gm');
-    expect(itemOf(res, 'gm')).toMatchObject({ kind: 'value', status: 'ok' });
-    expect(itemOf(res, 'A')).toMatchObject({ status: 'withheld', on });
-    expect(itemOf(res, 'enough')).toMatchObject({ status: 'withheld', on });
-  });
-
-  it('has no number, although a constant has the same name', () => {
-    const res = tooLong('gamma', 'gm');
-    expect(itemOf(res, 'A')).toMatchObject({ status: 'withheld', on });
-    expect(itemOf(res, 'enough')).toMatchObject({ status: 'withheld', on });
-  });
-
-  it('is the param that the transistor is stated by', () => {
-    const res = tooLong('gm', 'gm');
-    expect(res.values).toMatchObject({ gm: 0.2e-3, A: 0.4e-3 });
-    expect(itemOf(res, 'enough')).toMatchObject({ status: 'ok' });
   });
 });
 

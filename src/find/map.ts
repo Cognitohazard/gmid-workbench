@@ -22,8 +22,6 @@ import {
   sweepable,
   type LinedSheet,
   type RunOptions,
-  type SheetDoc,
-  type SheetRefIndex,
   type SheetVar,
 } from '../sheet';
 import type { ConditionKey, DeviceTable } from '../types';
@@ -222,17 +220,16 @@ const movable = (doc: LinedSheet, name: string): SheetVar | undefined => {
  */
 export function choiceMap(
   names: readonly [x: string, y: string],
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   device: CharacterizedDevice | DeviceTable,
   keys?: readonly ConditionKey[],
   deviceOf: DeviceLookup = () => undefined,
-  refs?: SheetRefIndex,
   base?: ConditionKey,
   { onRow, ...opts }: MapOptions = {},
 ): ChoiceMap {
   const primary = 'conditions' in device ? device : groupDevices([device])[0];
   const asked = keys ?? primary.keys;
-  const probe = pointProbe(doc, primary, asked, deviceOf, refs, base, opts);
+  const probe = pointProbe(doc, primary, asked, deviceOf, base, opts);
   const [x, y] = names.map((at) => movable(probe.doc, nameIn(probe.doc, at)));
   const places = x && y && x !== y ? placesOf(probe, [x, y]) : [undefined, undefined];
   const [px, py] = places;
@@ -304,7 +301,7 @@ class Mapping {
     this.#readings = new Readings(probe, inTheMiddle, (values, point, { run: { result } }) => {
       if (point !== 0 || !result) return;
       const area = gateArea(probe.doc, result);
-      if (!this.#results.length) this.#results = namedResults(probe.doc, result);
+      if (!this.#results.length) this.#results = namedResults(probe.doc);
       this.#designs.set(this.#key(values), {
         ...(area === undefined ? {} : { area }),
         values: this.#results.map(({ name }) => sampleValue(result, name)),

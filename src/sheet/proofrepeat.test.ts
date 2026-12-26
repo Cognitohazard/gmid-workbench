@@ -4,8 +4,8 @@
 
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { cornerCheckDoc } from './coverage';
-import { evaluateLines } from './eval';
+import { sizedDesign } from './sized';
+import { evaluateSheet } from './eval';
 import { readSheet } from './file';
 import { ota } from './file/circuits.fixtures';
 import { onSource } from './followers.fixtures';
@@ -43,13 +43,13 @@ const withResistor = (id: number): SheetResult => {
     imposed: { vdd: 1.8, inp: 0.9, inn: 0.9 },
     elements: [{ name: 'R_t', kind: 'R', between: ['tail', 'gnd'], value: 2e4 }],
   });
-  return evaluateLines(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
+  return evaluateSheet(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
 };
 
 /** A library sheet at a supply voltage. */
 const atSupply = (path: string, vdd: number): SheetResult => {
   const doc = withParams(sheet(`${path}.json`), { VDD: vdd });
-  return evaluateLines(doc, table, undefined, { rangePoint: 'none' });
+  return evaluateSheet(doc, table, undefined, { rangePoint: 'none' });
 };
 
 /** The five-transistor OTA with its input close to the supply, on the realistic device. */
@@ -86,9 +86,9 @@ it.each<[string, () => SheetResult]>([
 });
 
 it('is the same proof on the same table, for a circuit with fixed sizes', () => {
-  const base = evaluateLines(onSource(0.6), table, undefined);
-  const { doc } = cornerCheckDoc(onSource(0.2), base);
-  const held = evaluateLines(doc, table, undefined, { cornerCheck: true });
+  const base = evaluateSheet(onSource(0.6), table, undefined);
+  const { doc } = sizedDesign(onSource(0.2), base);
+  const held = evaluateSheet(doc, table, undefined, { cornerCheck: true });
   expect(held.designPoint?.verdict).toBe('no-operating-point');
   expectSame();
 });

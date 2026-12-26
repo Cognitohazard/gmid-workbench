@@ -84,16 +84,15 @@ describe('evaluating under settings', () => {
   it('gives every library sheet the same answer at the defaults, given or not', () => {
     // The goldens run with no settings at all; this holds the explicit defaults to them.
     for (const { file, doc } of loadLibrary())
-      expect(
-        runSheet(doc, table, undefined, undefined, { settings: DEFAULT_SETTINGS }),
-        file,
-      ).toEqual(runSheet(doc, table));
+      expect(runSheet(doc, table, undefined, { settings: DEFAULT_SETTINGS }), file).toEqual(
+        runSheet(doc, table),
+      );
   });
 
   it('reports a dependent set as not settled when it gets one sweep', () => {
     const doc = three(0.5);
     expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
-    const one = runSheet(doc, table, undefined, undefined, with_({ solveSweeps: 1 }));
+    const one = runSheet(doc, table, undefined, with_({ solveSweeps: 1 }));
     expect(one.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
     expect(one.verdict?.verdict).toBe('undetermined');
     expect(one.warnings.find((w) => w.rule === 'sheet-solve')?.message).toContain(
@@ -178,7 +177,7 @@ describe('evaluating under settings', () => {
       ),
     });
     expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
-    const res = runSheet(doc, table, undefined, undefined, {
+    const res = runSheet(doc, table, undefined, {
       settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 },
     });
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
@@ -190,7 +189,7 @@ describe('evaluating under settings', () => {
   it('lands a solved param within the looser tolerance it is given, not on the same value', () => {
     const doc = sheet('otas/folded-cascode-ota.json');
     const tight = runSheet(doc, table);
-    const loose = runSheet(doc, table, undefined, undefined, with_({ solveTolRel: 1e-3 }));
+    const loose = runSheet(doc, table, undefined, with_({ solveTolRel: 1e-3 }));
     const [min, max] = tight.ranges!.find((r) => r.param === 'V(tail)')!.range!;
     const at = [loose, tight].map((r) => r.values['V(tail)']);
     expect(at[0]).not.toBe(at[1]);
@@ -206,12 +205,12 @@ describe('evaluating under settings', () => {
     const at = runSheet(doc, table);
     expect(status(at)).toBe('pass');
     const margin = at.checks.find((c) => c.id === 'gain-spec')!.marginPct;
-    expect(
-      status(runSheet(doc, table, undefined, undefined, with_({ nearMiss: margin * 1.01 }))),
-    ).toBe('amber');
-    expect(
-      status(runSheet(doc, table, undefined, undefined, with_({ nearMiss: margin * 0.99 }))),
-    ).toBe('pass');
+    expect(status(runSheet(doc, table, undefined, with_({ nearMiss: margin * 1.01 })))).toBe(
+      'amber',
+    );
+    expect(status(runSheet(doc, table, undefined, with_({ nearMiss: margin * 0.99 })))).toBe(
+      'pass',
+    );
   });
 
   it('reads the tolerance of a current balance from the settings', () => {
@@ -219,7 +218,7 @@ describe('evaluating under settings', () => {
     // in the data unraised.
     const comparator = sheet('applications/preamp-latch-comparator.json');
     const balance = (s?: Partial<Settings>): number =>
-      runSheet(comparator, table, undefined, undefined, s ? with_(s) : {}).warnings.filter((w) =>
+      runSheet(comparator, table, undefined, s ? with_(s) : {}).warnings.filter((w) =>
         /do not balance/.test(w.message),
       ).length;
     expect(balance()).toBe(0);
@@ -230,7 +229,7 @@ describe('evaluating under settings', () => {
     const doc = three(0.5);
     const knob = 'k';
     expect(sweepSheet(doc, knob, table, 2).complete).toEqual([true, true]);
-    const swept = sweepSheet(doc, knob, table, 2, undefined, undefined, with_({ solveSweeps: 1 }));
+    const swept = sweepSheet(doc, knob, table, 2, undefined, with_({ solveSweeps: 1 }));
     expect(swept.complete).toEqual([false, false]);
     const rows = sheetSensitivities(doc, table, undefined, {
       settings: { ...DEFAULT_SETTINGS, solveSweeps: 1 },
