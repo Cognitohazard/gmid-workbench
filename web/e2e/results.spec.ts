@@ -21,7 +21,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
   page,
 }) => {
   const { panel, line } = await open(page, whole());
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   await sheetTab(panel, 'sweep');
   await pickSweep(panel, 'M3.gm_id');
 
@@ -56,7 +56,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
 
 test('the Sensitivity tab lists the same results', async ({ page }) => {
   const { panel, line } = await open(page, whole());
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   await sheetTab(panel, 'sensitivity');
   const all = panel.locator('[data-all-results]');
   await expect(all.locator('> summary')).toHaveText(`All ${RESULTS.length} results`);

@@ -1027,9 +1027,9 @@ describe('what is stored', () => {
     const run = (d: LinedSheet) => runConditions(d, device, [TT], () => undefined)[0];
     const found = run(withFindResult(doc, find(doc)));
     expect(um(found.result?.values.L_x)).toBe(0.7);
-    expect(found.result?.verdict?.verdict).toBe('feasible');
+    expect(found.result?.verdict?.verdict).toBe('compliant');
     const none = run(doc);
-    expect(none.result?.verdict?.verdict ?? 'none').not.toBe('feasible');
+    expect(none.result?.verdict?.verdict ?? 'none').not.toBe('compliant');
     expect(none.result?.checks[0].status).toBe('na');
     // The sheet itself has no fault: only its value is missing.
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);

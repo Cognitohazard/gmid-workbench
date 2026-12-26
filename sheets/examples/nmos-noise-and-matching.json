@@ -1,7 +1,7 @@
 {
   "formatVersion": 3,
   "title": "NMOS noise & matching",
-  "description": "One device at a fixed current budget: raise $g_m/I_D$ and the integrated input noise falls ($g_m$ grows) while the saturation headroom shrinks — sweep $g_m/I_D$ to see the bounded feasible window. Pelgrom offset is set by the sized $W*L$ area.",
+  "description": "One device at a fixed current budget: raise $g_m/I_D$ and the integrated input noise falls ($g_m$ grows) while the saturation headroom shrinks — sweep $g_m/I_D$ to see the feasible range between the two. Pelgrom offset is set by the sized $W*L$ area.",
   "params": [
     { "name": "I_bias", "label": "bias current", "owner": "spec", "unit": "A", "note": "fixed current budget" },
     { "name": "L", "label": "length", "owner": "choice", "unit": "m" },

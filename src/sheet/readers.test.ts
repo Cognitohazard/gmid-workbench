@@ -7,13 +7,13 @@ import { describe as group, it, expect } from 'vitest';
 import { evaluateSheet, runSheet, sweepOf, sweepSheet } from './index';
 import { sheetSensitivities } from './sensitivity';
 import { devicePropertySensitivities } from './properties';
-import { givesValue, unreadValues } from './items';
+import { givesValue } from './items';
 import { amplifier, linesOfFile } from './file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from './file';
 import type { LinedSheet } from './lines';
 import { sizedDesign } from './sized';
-import { OPEN_RULINGS, isComplete, marginReadable } from './states';
-import { sizedVerdictOf, verdictOf } from './verdict';
+import { isComplete, marginReadable } from './states';
+import { verdictOf } from './verdict';
 import { incompleteText, standardProblems } from './describe';
 import { stands, withoutRange, type CheckResult, type SheetResult } from './types';
 import { loadLibrary, table } from './library.fixtures';
@@ -62,9 +62,9 @@ group('an advisory requirement', () => {
     rhs: 1e12,
   });
 
-  it('that is missed leaves the design feasible and is listed; a critical one decides', () => {
+  it('that is missed leaves the design compliant and is listed; a critical one decides', () => {
     const advisory = evaluated(stage([], [missed()]));
-    expect(advisory.verdict?.verdict).toBe('feasible');
+    expect(advisory.verdict?.verdict).toBe('compliant');
     expect(advisory.verdict?.missed?.map((m) => m.name)).toContain('gbw-spec');
     const own = advisory.verdict?.missed?.find((m) => m.name === 'gbw-spec')?.cause.data;
     expect(own?.lhs).toBe(advisory.values.GBW);
@@ -86,7 +86,7 @@ group('an advisory requirement', () => {
         [missed(), { id: 'open', kind, lhs: 'root' }],
       );
     const advisory = evaluated(open('advisory'));
-    expect(advisory.verdict?.verdict).toBe('feasible');
+    expect(advisory.verdict?.verdict).toBe('compliant');
     expect(isComplete(advisory)).toBe(true);
     expect(advisory.verdict?.notCalculated).toEqual([
       { kind: 'requirement', path: [], name: 'open' },
@@ -104,7 +104,7 @@ group('an advisory requirement', () => {
         { name: 'more', expr: 'twice + A0' },
       ]),
     );
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(isComplete(res)).toBe(true);
     // An equation that nothing reads and that has no number for a reason of its own still counts.
     const own = evaluated(waits([{ name: 'own', expr: 'sqrt(-A0)' }]));
@@ -183,17 +183,6 @@ group('an equation that reads a name no entry declares', () => {
     expect(devicePropertySensitivities(stage(), table, undefined).error).toBeUndefined();
   });
 
-  it('is a value no requirement and no output reads, which still makes the verdict undetermined', () => {
-    const unread = unreadValues(ghost);
-    expect(unread.has('ghost')).toBe(true);
-    expect(unread.has('ghost_twice')).toBe(true);
-    // Read by a requirement, directly or through another equation.
-    const read = unreadValues(stage([{ name: 'half', expr: 'A0/2' }], [{ id: 'x', lhs: 'half' }]));
-    expect([read.has('half'), read.has('A0'), read.has('GBW')]).toEqual([false, false, true]);
-    expect(OPEN_RULINGS.unreadValue).toBe('undetermined');
-    expect(verdictOf(evaluated(ghost).items ?? [], unread).verdict).toBe('undetermined');
-  });
-
   it('says why there is no design, from the text module', () => {
     const res = evaluated(ghost);
     const why = incompleteText(res.items ?? []);
@@ -203,7 +192,7 @@ group('an equation that reads a name no entry declares', () => {
 });
 
 group('a sweep', () => {
-  it('passes where the sample reads feasible', () => {
+  it('passes where the sample reads compliant', () => {
     const s = sweepSheet(ghost, 'gm_id_in', table, 5, undefined, {
       range: 'checked',
       windows: true,
@@ -216,7 +205,7 @@ group('a sweep', () => {
       windows: true,
     });
     // The first sample leaves the range at one end. Each one is what a run of the same values gives.
-    expect(plain.verdicts).toEqual(['non-compliant', ...Array(4).fill('feasible')]);
+    expect(plain.verdicts).toEqual(['non-compliant', ...Array(4).fill('compliant')]);
     expect(plain.verdicts).toEqual(
       plain.x.map((gm_id_in) => runSheet(stage([], [], gm_id_in), table).verdict?.verdict),
     );
@@ -256,7 +245,7 @@ group('a sweep', () => {
       3,
       (d) => ({
         res: res(d.params[0].value),
-        verdict: 'feasible',
+        verdict: 'compliant',
         complete: false,
       }),
       undefined,
@@ -466,7 +455,7 @@ group('each sample of a sweep', () => {
           items: [],
           rangeEnds: [{ ...end, name: 'x=lo' }, end],
         },
-        verdict: 'feasible',
+        verdict: 'compliant',
         complete: true,
       }),
       undefined,
@@ -483,7 +472,7 @@ group('the result of a corner check', () => {
     const held = sizedDesign(doc, base);
     const res = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
     expect(res.designPoint).toBeDefined();
-    expect(res.designPoint).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
+    expect(res.designPoint).toEqual(verdictOf(res.items ?? []));
   });
 
   it('gives each block the word of its point, where it is sized and where it is checked', () => {
@@ -495,7 +484,6 @@ group('the result of a corner check', () => {
     expect(res.blocks?.length).toBeGreaterThan(0);
     for (const run of [res, base])
       for (const b of run.blocks ?? []) expect(b.verdict?.verdict, b.name).toBe('compliant');
-    // The run that checks the sized design has the word of its point too, and not that of a design.
-    expect([base.verdict?.verdict, res.verdict?.verdict]).toEqual(['feasible', 'compliant']);
+    expect([base.verdict?.verdict, res.verdict?.verdict]).toEqual(['compliant', 'compliant']);
   });
 });

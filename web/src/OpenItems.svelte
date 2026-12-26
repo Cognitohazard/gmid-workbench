@@ -2,7 +2,7 @@
   // The part of the line under the title that names what stops the numbers: what is left to set or to
   // correct, a choice that is open, a value that no search found, or a part that is not supported. Each
   // name leads to its field or its row.
-  import { itemLine, type Item } from './filerows';
+  import { countText, itemLine, type Item } from './filerows';
 
   let {
     items,
@@ -23,7 +23,7 @@
   const lead = $derived.by((): string => {
     if (kind === 'not found') return 'no value found for';
     if (kind === 'not supported') return `${kind}:`;
-    return `${count} ${kind === 'choice open' && count > 1 ? 'choices open' : kind}:`;
+    return `${countText({ items, kind, count })}:`;
   });
 </script>
 

@@ -228,7 +228,7 @@ describe('the full circuit searches in the structural analysis order', () => {
     // A + (A - 2)/10 = 5.
     expect(res.values.A).toBeCloseTo(52 / 11, 5);
     expect(res.values.B).toBeCloseTo(30 / 11, 5);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(
       validateSheet(doc)
         .filter((w) => w.rule === 'sheet-collision')

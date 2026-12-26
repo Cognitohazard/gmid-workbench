@@ -24,11 +24,11 @@ export interface HeldOptions extends Pick<RunOptions, 'settings'> {
    *  it. Absent: it is run first. */
   readonly runs?: readonly ConditionRun[];
   /** Also hold what a design without every value has, where a point of this condition waits for the error of
-   *  its requirements (Compared.notCompared). */
+   *  its misses (Compared.notCompared). */
   readonly partly?: true;
 }
 
-/** Whether the verdict of a point waits for the table errors of its requirements. */
+/** Whether the verdict of a point waits for the table errors of its misses. */
 const isWaiting = ({ verdict }: CompliancePoint): boolean => verdict?.notCompared === true;
 
 /** The sized design of a sheet, held for its evaluation at `key`, with the condition's own run and

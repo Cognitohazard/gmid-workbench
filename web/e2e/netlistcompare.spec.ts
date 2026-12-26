@@ -226,7 +226,7 @@ test('each difference is a row that opens, and names what to look at again', asy
   // A difference is not a fault of the design: the verdict stays.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant)$/,
+    /^(compliant|non-compliant)$/,
   );
   expect(errors).toEqual([]);
 });
@@ -534,7 +534,7 @@ test('a size that is missing on either side is not compared, and the line says s
   await page.keyboard.press('Enter');
   await expect(sp.locator('[data-feasibility]')).not.toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant)$/,
+    /^(compliant|non-compliant)$/,
   );
   // The connections are what they were, so the result stays. The file is read again with its sizes.
   await expect(line(sp)).toContainText('ota.spice');

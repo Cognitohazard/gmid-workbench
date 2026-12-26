@@ -201,7 +201,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   // With a relaxed offset target every corner complies.
   await typeValue(sp, 'offset', '30m');
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 3 of 3 corners');
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // At the upper end of this common-mode range, the input pair carries more current than the tail
   // transistor at every voltage that the tail node can take.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
@@ -335,11 +335,11 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   const row = requirement(sp, 'GBW');
   const box = row.getByRole('checkbox', { name: 'GBW is critical' });
 
-  // Advisory: the design is feasible, the headline names the miss, and its name opens the row.
+  // Advisory: the design is compliant, the headline names the miss, and its name opens the row.
   await box.uncheck();
-  await expect(badge).toHaveAttribute('data-verdict', 'feasible');
+  await expect(badge).toHaveAttribute('data-verdict', 'compliant');
   await expect(sentence).toContainText(
-    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s*$/,
+    /^\s*Compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s*$/,
   );
   const missed = await sentence.innerText();
   await sentence.locator('[data-ref="requirement::gbw-spec"]').click();
@@ -366,7 +366,7 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await valueField(sp, 'input headroom is critical').uncheck();
   await typeValue(sp, 'Highest V(vinp)', '1.35');
   await expect(sentence).toContainText(
-    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s+1 more\s*$/,
+    /^\s*Compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s+1 more\s*$/,
   );
   await sentence.locator('[data-more-missed]').click();
   await expect(requirement(sp, 'input headroom')).toHaveClass(/sflash/);
@@ -401,13 +401,13 @@ test('sheet panel at 400 px: the critical box stands at the right end of the nam
   expect(at.tap).toBeGreaterThanOrEqual(40);
   // The offset is the one target that this design misses at its design point.
   await box.uncheck();
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText('offset');
   const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(wide[0]).toBeLessThanOrEqual(wide[1]);
 });
 
-test('a design checked at another condition is feasible only where both conditions comply', async ({
+test('a design checked at another condition is compliant only where both conditions comply', async ({
   page,
 }) => {
   await page.goto('/');
@@ -434,12 +434,12 @@ test('a design checked at another condition is feasible only where both conditio
     'sized at tt, checked at ss · −40\u00a0°C',
   );
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 6 of 6 corners');
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // The line names the tightest of the Requirements group, the offset, though a physical limit
   // (the common mode, +9 %) is nearer its own. The value names the point that it is read at.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Feasible at 2 of 2 conditions\s+tightest offset \+\d+\u00a0% at ss, −40\u00a0°C, CM_dc\s=\s1\.2\u00a0V\s+least headroom \w+\s+\d+\u00a0mV at tt/,
+    /^\s*Compliant at 2 of 2 conditions\s+tightest offset \+\d+\u00a0% at ss, −40\u00a0°C, CM_dc\s=\s1\.2\u00a0V\s+least headroom \w+\s+\d+\u00a0mV at tt/,
   );
   await expect(lead.locator('[data-tightest] [data-ref="requirement::offset-spec"]')).toHaveText(
     'offset',

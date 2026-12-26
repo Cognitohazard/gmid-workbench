@@ -19,12 +19,16 @@ export function download(filename: string, href: string, revoke = false): void {
   if (revoke) URL.revokeObjectURL(href);
 }
 
+/** The name of a file from the title of what it holds, such as `5t-ota`. It keeps the letters and the digits of
+ *  every script, so two titles stay apart. */
+export const fileNameOf = (title: string): string =>
+  title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .replace(/^-|-$/g, '') || 'sheet';
+
 /** Saves a text as a JSON file with the name of what it holds, such as `5t-ota.json`. */
 export function saveJson(title: string, text: string): void {
-  const name = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
   const blob = new Blob([text], { type: 'application/json' });
-  download(`${name || 'sheet'}.json`, URL.createObjectURL(blob), true);
+  download(`${fileNameOf(title)}.json`, URL.createObjectURL(blob), true);
 }

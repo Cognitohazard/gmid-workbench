@@ -31,7 +31,7 @@ test('the line under the title gives the least headroom, and its name leads to t
   const sp = await open(page);
   await set(sp, MEETS);
   await expect(lineOf(sp)).toContainText(
-    /^\s*Feasible at tt\s+tightest phase margin \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
+    /^\s*Compliant at tt\s+tightest phase margin \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
   );
   const least = lineOf(sp).locator('[data-least-headroom]');
   await expect(least).toHaveAttribute('title', /CM_dc\s=\s900\u00a0mV/);
@@ -89,7 +89,7 @@ test('the line under the title counts the conditions where all complies, and pla
   await set(sp, { ...MEETS, gain: '10', GBW: '5M', 'slew rate': '3' });
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(lineOf(sp)).toContainText(
-    /^\s*Feasible at 2 of 2 conditions\s+tightest [\w ]+ \+\d+\u00a0% at \S.*\s+least headroom \w+\s+\d+\u00a0mV at (tt|ss, −40\u00a0°C)/,
+    /^\s*Compliant at 2 of 2 conditions\s+tightest [\w ]+ \+\d+\u00a0% at \S.*\s+least headroom \w+\s+\d+\u00a0mV at (tt|ss, −40\u00a0°C)/,
   );
 });
 

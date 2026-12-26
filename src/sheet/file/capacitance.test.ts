@@ -165,7 +165,7 @@ describe('a stage sized for a bandwidth', () => {
     const [is, byHand] = ['C(out)', '(CL + M1.cdd + M2.cdd)'].map((c) =>
       run(stage({ equations: [equation('GBW', `M1.gm/(2*pi*${c})`, 'Hz')] })),
     );
-    expect(is.verdict?.verdict).toBe('feasible');
+    expect(is.verdict?.verdict).toBe('compliant');
     expect(quantity(is, 'I')).toBeGreaterThan(1e-7);
     for (const name of ['I', 'M1__W', 'M2__W', 'GBW'])
       expect(apart(quantity(is, name), quantity(byHand, name))).toBeLessThan(1e-9);
@@ -194,7 +194,7 @@ describe('a stage sized for a bandwidth', () => {
       });
       const { lines } = readSheet(file);
       const pass = passOf(lines!, charged, evaluateSheet(lines!, charged));
-      return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8]);
+      return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8], 'proof');
     };
     const is = partsFor('C(out)');
     expect(is).toEqual([{ at: [0.5, 0.8], way: 1, roots: 0 }]);
@@ -450,7 +450,8 @@ describe('a node without a number', () => {
   });
 
   it('names the table and the column that it lacks', () => {
-    const bare = run(reading('C(mir)'), table);
+    const gatesOnly = withShares({});
+    const bare = run(reading('C(mir)'), gatesOnly);
     expect(messagesOf(bare)).toEqual([
       'c gives no number. The table of transistor M3 holds no column for cdd. Load a table that ' +
         'holds a column for cdd.',
@@ -461,7 +462,7 @@ describe('a node without a number', () => {
     // A table without that column still gives a node with gates alone.
     expect(m4.value).toBeGreaterThan(0);
     const gate = { ...block, equations: [equation('c', 'C(in)')] } as unknown as FileSheet;
-    const res = run(gate, table);
+    const res = run(gate, gatesOnly);
     expect(quantity(res, 'c')).toBe(quantity(res, 'M1__cgg'));
   });
 

@@ -17,7 +17,7 @@ import {
 const openCircuit = async (
   page: Parameters<typeof open>[0],
   sheet = whole(),
-  verdict = 'Feasible at tt',
+  verdict = 'Compliant at tt',
 ) => {
   const opened = await open(page, sheet);
   await expect(opened.line).toContainText(verdict);
@@ -76,7 +76,7 @@ test('the values of the simplified circuit stand beside those of the design', as
   await section.getByRole('button', { name: '+ another' }).click();
   await expect(section.getByLabel('Where drain effects are ignored')).toHaveCount(2);
   await expect(value('V(out)')).toHaveText(['1.116 V', '1.132 V']);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
 });
 
 test('a voltage that no current depends on is not determined', async ({ page }) => {
@@ -89,7 +89,7 @@ test('a voltage that no current depends on is not determined', async ({ page }) 
   await expect(section.locator('[data-why]')).toHaveText(
     'With drain effects ignored, no current depends on V(out).',
   );
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   await section.screenshot({ path: 'e2e/__screens__/simplified-not-determined.png' });
 });
 
@@ -121,7 +121,7 @@ test('where only this circuit is proved impossible, the verdict says so and link
       transistors: sheet.transistors.map((t) => ({ ...t, region: 'none' })),
       simplifications: [IGNORED],
     } as never,
-    'Infeasible at tt',
+    'No operating point at tt',
   );
   await expect(line).toContainText('With drain effects ignored, no V(tail) meets');
   const hint = line.locator('[data-simplified-hint]');
@@ -130,7 +130,7 @@ test('where only this circuit is proved impossible, the verdict says so and link
   );
   await expect(section.locator('[data-not-found]')).toContainText('No V(tail) meets');
   await expect(section).not.toContainText('full circuit');
-  await panel.screenshot({ path: 'e2e/__screens__/simplified-infeasible.png' });
+  await panel.screenshot({ path: 'e2e/__screens__/simplified-no-operating-point.png' });
   await panel.getByRole('tab', { name: 'Sweep' }).click();
   await expect(section).toBeHidden();
   await hint.getByRole('button', { name: 'ignored here' }).click();
@@ -215,7 +215,7 @@ test('a typed V_DS starts at that of the design', async ({ page }) => {
   await expect(typed).toHaveCount(0);
   await expect(held.locator('option:checked')).toHaveText('V_GS');
   await expect(held).toBeFocused();
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
 
   await section.getByRole('button', { name: /^remove/ }).click();
   await expect(covers).toHaveCount(0);

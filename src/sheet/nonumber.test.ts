@@ -205,7 +205,7 @@ describe('a name of the sheet that the engine also gives a number', () => {
 });
 
 describe('a check with an operator the engine does not know', () => {
-  it('has no outcome, though its two sides are equal, and the sheet is not feasible', () => {
+  it('has no outcome, though its two sides are equal, and the sheet is not compliant', () => {
     // The reader of a file refuses such a check. A program can still give it to the calculation.
     const known = doc({ checks: [{ id: 'c', kind: 'critical', lhs: 1, op: '<=', rhs: 1 }] });
     const r = runSheet(

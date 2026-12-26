@@ -248,7 +248,7 @@ describe('the circuit of a sheet', () => {
   });
 
   it('solves direct current on a table with no capacitances, and names the first above it', () => {
-    const circuit = circuitOf(stage());
+    const circuit = circuitOf(stage(), withShares({}));
     answer(solveAt(circuit, 0));
     expect(solveAt(circuit, 1e6)).toEqual({ kind: 'no-value', part: 'M1', quantity: 'cdd' });
   });

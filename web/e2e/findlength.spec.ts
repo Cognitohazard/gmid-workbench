@@ -18,12 +18,12 @@ test('a sweep says at which found length it is', async ({ page }) => {
   await pickSweep(panel, 'M1.gm_id');
   await expect(kept).toHaveText(STAYS);
   await expect(panel.locator('[data-sweep-window]')).toContainText(
-    /^With L of M3 at 500\u00a0nm, the sheet is feasible for gm\/ID of M1 from [\d.]+\s\/V to [\d.]+\s\/V\./,
+    /^With L of M3 at 500\u00a0nm, the design is compliant for gm\/ID of M1 from [\d.]+\s\/V to [\d.]+\s\/V\./,
   );
   // A sweep of the length itself keeps no length.
   await pickSweep(panel, 'L_M3');
   await expect(panel.locator('[data-sweep-window]')).toContainText(
-    /^The sheet is feasible for L of M3 from [\d.]+\snm to 2\sµm\./,
+    /^The design is compliant for L of M3 from [\d.]+\snm to 2\sµm\./,
   );
   await expect(kept).toHaveCount(0);
 });

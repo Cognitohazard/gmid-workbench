@@ -75,7 +75,7 @@ describe('a CMOS inverter where the thresholds of its two transistors moved', ()
 
   it('has the input voltage at which the currents balance', () => {
     const [typical, slow] = atBoth(inverter, DN, DP);
-    expect([typical, slow].map((r) => r.verdict?.verdict)).toEqual(['feasible', 'compliant']);
+    expect([typical, slow].map((r) => r.verdict?.verdict)).toEqual(['compliant', 'compliant']);
     const [n, p] = ['Mn', 'Mp'].map((name) => sizeOf(slow, name));
     expect(relErr(sizeOf(typical, 'Mp').W, sizeOf(typical, 'Mn').W)).toBeLessThan(2e-3);
     expect([n.W, p.W]).toEqual(['Mn', 'Mp'].map((name) => sizeOf(typical, name).W));
@@ -111,7 +111,7 @@ describe('a transistor with a stated current at a range end', () => {
   /** The design, and the end of its range that is not the design point. */
   const run = (file: FileSheet, end: string) => {
     const r = runTrial(linesOfFile(file), dev);
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('compliant');
     const at = r.rangeEnds!.find((e) => e.name === end)!;
     return { base: sizeOf(r, 'M1'), end: sizeOf(at, 'M1'), of: at.blocks![0].provides };
   };

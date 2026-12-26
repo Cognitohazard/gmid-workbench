@@ -87,6 +87,15 @@ describe('what differs between two sheets', () => {
     `);
   });
 
+  it('names a transistor that follows another one only where nothing else differs', () => {
+    // Both read `L_ld`. The other sheet then writes the same tie as `ldr.L`.
+    const follows: [string, unknown] = ['transistors/ld/L', 'ldr.L'];
+    expect(rowsOf(follows, ['transistors/ldr/L', 'in.L'])).toEqual([
+      'transistor: L of ldr | 500 nm | as in',
+    ]);
+    expect(rowsOf(follows)).toEqual(['transistor: L of ld | L_ld | ldr.L']);
+  });
+
   it('names a value of another quantity, a searched value and the end of a range', () => {
     expect(
       rowsOf(

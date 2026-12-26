@@ -45,7 +45,7 @@ describe('what stays and what moves in a sized design', () => {
       );
       more.forEach((r, i) => {
         expect(r.values.x).toBeGreaterThan(0);
-        const passes = i ? 'compliant' : 'feasible';
+        const passes = i ? 'compliant' : 'compliant';
         expect([r.verdict?.verdict, plain[i].verdict?.verdict]).toEqual([passes, passes]);
         [r, ...r.rangeEnds!].forEach((at, k) => {
           const was = [plain[i], ...plain[i].rangeEnds!][k];
@@ -277,7 +277,7 @@ describe('a load that moves over its range', () => {
       };
       const { lines } = readSheet(f);
       const [tt] = file(f as unknown as FileSheet);
-      expect(tt.verdict?.verdict).toBe('feasible');
+      expect(tt.verdict?.verdict).toBe('compliant');
       return sizedDesign(lines!, tt).assumedSource;
     };
     expect(assumed({ gm: 2e-4 })).toEqual(['M1']);

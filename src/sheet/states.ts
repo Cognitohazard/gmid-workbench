@@ -443,6 +443,23 @@ export const heldIn = (c: Cause): readonly HeldVoltage[] =>
     ? c.data.held
     : [];
 
+/** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
+ *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
+export const isInRegions = ({
+  searched,
+  range,
+  direction,
+}: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
+  if (!direction?.shown) return false;
+  const [from, to] = range.wiring?.range ?? searched;
+  return (
+    direction.nested?.outside !== undefined ||
+    !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from))
+  );
+};
+/** The part of a range that reads as its end. */
+export const ALMOST_NONE = 1e-3;
+
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
  *  Kirchhoff's current law. Every value in `range` was tried. */
 export interface NoPointData {
@@ -561,8 +578,8 @@ export interface TypedValue {
   readonly unit?: string;
 }
 
-/** A value that is found outside the range of its choice, which holds the values that the designer
- *  accepts (SheetVar.range). The circuit gives the value, so its number stays. */
+/** A choice outside its range, which holds the values that the designer accepts (SheetVar.range). The circuit
+ *  has the value that was found, so its number stays. */
 export interface OutsideRangeData {
   /** Absent where no value was found. */
   readonly value?: number;
@@ -572,18 +589,38 @@ export interface OutsideRangeData {
   readonly limit: number;
   /** The line or the law of the circuit that gives the value. */
   readonly law?: Law;
-  /** What the value must be at least, past the high end, or at most, past the low end. The typed values and
-   *  Kirchhoff's current law alone show it (boundsOf), so no design has a value in the range. Absent
-   *  where they don't. */
+  /** What the value must be at least, past the high end, or at most, past the low end, where no value was found.
+   *  The typed values and Kirchhoff's current law alone show it (boundsOf). */
   readonly proved?: number;
-  /** For a transistor, whose current is never negative: the values that contradict each other, because with
-   *  them `proved` is negative. That is its current, or its V_DS where its current is known to flow. */
-  readonly typed?: readonly TypedValue[];
-  /** The voltage of a node that follows from other values, and that the circuit cannot take. */
-  readonly node?: NodeBeyond;
+  /** The error of the tables in the value, in the design with its sizes held (borderline.ts). Absent where it
+   *  was not calculated. */
+  readonly tableError?: MarginError;
+}
+
+/** A value that the circuit cannot take, so no voltages and currents fit the values of the design. */
+export type ImpossibleData = NegativeData | BeyondData;
+
+/** The typed values that contradict each other, because a transistor would need a negative current with them, or
+ *  a negative V_DS where its current is known to flow. */
+export interface NegativeData {
+  readonly why: 'negative';
+  /** That current or V_DS. */
+  readonly value: number;
+  readonly unit: 'A' | 'V';
+  readonly typed: readonly TypedValue[];
+  /** The circuit that needs it, where it is not the full circuit (SearchData.circuit). */
+  readonly circuit?: 'simplified';
+}
+
+/** The voltage of a node that follows from other values, and that the circuit cannot take. */
+export interface BeyondData {
+  readonly why: 'wiring';
+  readonly node: NodeBeyond;
+  /** The end of what the node can take that its voltage misses. */
+  readonly limit: number;
   /** The error of the tables in that voltage, where the miss is smaller. The tables then do not decide. */
   readonly tableError?: MarginError;
-  /** The circuit that has the value, where it is not the full circuit (SearchData.circuit). */
+  /** The circuit that needs it, where it is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
 }
 
@@ -650,6 +687,7 @@ export type Cause =
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
   | { readonly kind: 'outside-range'; readonly data: OutsideRangeData }
+  | { readonly kind: 'impossible'; readonly data: ImpossibleData }
   | { readonly kind: 'fails'; readonly data: FailsData };
 
 export type CauseName = Cause['kind'];
@@ -669,6 +707,7 @@ export const CAUSES: readonly CauseName[] = [
   'did-not-settle',
   'limit',
   'outside-range',
+  'impossible',
   'fails',
 ];
 
@@ -695,8 +734,9 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'several-points': ['search'],
   'did-not-settle': ['search'],
   limit: ['search'],
-  // On a transistor, that the typed values give it a negative current.
-  'outside-range': ['value', 'search', 'device'],
+  'outside-range': ['value', 'search'],
+  // On a transistor, that the typed values contradict each other. On a value, the voltage of a node.
+  impossible: ['value', 'device'],
   fails: ['requirement'],
 };
 
@@ -842,19 +882,6 @@ const isUnfound = (c: Cause): boolean => {
 // ── Mapping today's search outcomes to causes, in one place ───────────────────────────────────
 
 /**
- * The choices not yet ruled on, in one place, so that each is a change here alone:
- *  - `equationOnly`: the verdict of a sheet that sizes no device and solves nothing, where every
- *    item is ok. It has no design to be feasible; "feasible" stands until its word is ruled.
- *  - `unreadValue`: what a failed or withheld value that no requirement and no output reads
- *    (unreadValues) does to the verdict: it makes it undetermined, as every failed item does, or
- *    it only shows as not calculated and decides nothing. Undetermined stands until it is ruled.
- */
-export const OPEN_RULINGS: {
-  readonly equationOnly: DesignVerdict;
-  readonly unreadValue: 'undetermined' | 'not-calculated';
-} = { equationOnly: 'feasible', unreadValue: 'undetermined' };
-
-/**
  * The cause of a search that found no solution in what it searched, from its data — where its
  * range came from (`range.from`) and how the search ended — whether both ends of the stretch read
  * the design, and what is shown of its roots where the engine looked (`direction`, see proof.ts). The
@@ -988,17 +1015,13 @@ export function withoutSet(c: Cause): Cause {
 
 // ── The verdict ───────────────────────────────────────────────────────────────────────────────
 
-/** The verdict of a sheet, over every point where it is checked (sheetVerdictOf), and of a block
- *  where it is sized. */
+/** The verdict of a design: at one point, over every point where it is checked, and of a block of it. */
 export type DesignVerdict =
-  'infeasible' | 'non-compliant' | 'feasible' | 'borderline' | 'undetermined';
-/** The verdict of one point: the design point, a range end, another process condition. */
-export type SizedVerdict =
   'no-operating-point' | 'non-compliant' | 'compliant' | 'borderline' | 'undetermined';
 
-/** The word of a point that is one of many trials, such as a sample of a sweep. Its requirements are not
- *  compared with the error of the table, so none of them reads borderline there. A proof that misses by less
- *  than that error leaves the point open. */
+/** The word of a point that is one of many trials, such as a sample of a sweep. Its misses are not compared
+ *  with the error of the table, so none of them reads borderline there. A proof that misses by less than that
+ *  error leaves the point open. */
 export const trialVerdict = <V extends string>(v: V): Exclude<V, 'borderline'> | 'undetermined' =>
   v === 'borderline' ? 'undetermined' : (v as Exclude<V, 'borderline'>);
 
@@ -1006,20 +1029,20 @@ export const trialVerdict = <V extends string>(v: V): Exclude<V, 'borderline'> |
  *  point's list. */
 export type AtEnd<R extends ItemRef = ItemRef> = R & { readonly end?: string };
 
-/** A verdict, with the failed items it rests on: for an infeasible, non-compliant or borderline one, the
- *  items that decide it; for an undetermined one, every failed item that can be more than borderline. */
-export interface Verdict<V extends string = DesignVerdict> extends Compared {
-  readonly verdict: V;
+/** A verdict, with the failed items it rests on: for an undetermined one, every failed item that can be more
+ *  than borderline, and for every other one, the items that decide it. */
+export interface Verdict extends Compared {
+  readonly verdict: DesignVerdict;
   /** Each failed item the verdict rests on. */
   readonly failed: readonly AtEnd<ItemRef & { readonly cause: Cause }>[];
   /** The circuit that `failed` is about, where it is not the full circuit. The simplified circuit has no
-   *  design, and the engine found none for the full circuit and proved nothing about it. */
+   *  operating point, and the engine found none for the full circuit and proved nothing about it. */
   readonly circuit?: 'simplified';
   /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
    *  undetermined. */
   readonly imposed?: readonly ItemRef[];
   /** The advisory requirements that fail, with their numbers, where any does. They decide nothing,
-   *  so a feasible design can carry them. */
+   *  so a compliant design can carry them. */
   readonly missed?: readonly MissedRequirement[];
   /** The advisory requirements that give no number, where any does. They decide nothing either. */
   readonly notCalculated?: readonly AtEnd[];
@@ -1030,17 +1053,16 @@ export type MissedRequirement = AtEnd<
   ItemRef & { readonly cause: Extract<Cause, { kind: 'fails' }> }
 >;
 
-/** Whether a verdict can still change once the misses of its requirements are compared with the error of the
- *  table. */
+/** Whether a verdict can still change once its misses are compared with the error of the table. */
 export interface Compared {
-  /** The verdict is non-compliant, and no miss that decides it was compared yet. It can still become
-   *  borderline, or undetermined. */
+  /** The verdict is non-compliant, and each miss that decides it still waits for that comparison: a requirement
+   *  that fails, or a found value outside its range. It can still become borderline, or undetermined. */
   readonly notCompared?: true;
 }
 
 /** One verdict over several points, with the points that decide it: none where every one complies. */
-export interface VerdictOver<V extends string, P> extends Compared {
-  readonly verdict: V;
+export interface VerdictOver<P> extends Compared {
+  readonly verdict: DesignVerdict;
   readonly decidedBy: readonly P[];
 }
 
@@ -1051,12 +1073,11 @@ export interface RunPoint {
 
 /** The verdict of a sheet over the points of one run (runVerdict in items.ts). It lists each item
  *  once: at the design point where that point lists it, else at the first range end that does. */
-export type SheetVerdict<V extends string = DesignVerdict> = Verdict<V> & VerdictOver<V, RunPoint>;
+export type SheetVerdict = Verdict & VerdictOver<RunPoint>;
 
 /**
- * Why one sample of a sweep has no design to measure: the failed items that its verdict rests on
- * (Verdict.failed), where that verdict is undetermined, infeasible or no operating point, or borderline by a
- * proof. Its text is stopClause's and stopLines' (./describe.ts).
+ * Why one sample of a sweep has no numbers to measure: the failed items that its verdict rests on
+ * (Verdict.failed), where none of them has its numbers. Its text is stopClause's and stopLines' (./describe.ts).
  */
 export interface SampleStop {
   readonly failed: Verdict['failed'];
@@ -1065,28 +1086,32 @@ export interface SampleStop {
   readonly unsized?: true;
 }
 
-/** Why a sample whose verdict is `v` has no design to measure; null where it has one. A sheet with
- *  no operating point at a range end is non-compliant with no requirement that fails, so it has the
- *  items that prove it. A borderline requirement has a design, and a borderline proof has none. */
-export function stopOf(v: Verdict<DesignVerdict | SizedVerdict> | undefined): SampleStop | null {
-  if (!v) return null;
-  const fails = v.failed.filter((f) => f.cause.kind === 'fails').length;
-  const stops =
-    v.verdict === 'undetermined' ||
-    v.verdict === 'infeasible' ||
-    v.verdict === 'no-operating-point' ||
-    (v.verdict === 'borderline' && fails < v.failed.length) ||
-    (v.verdict === 'non-compliant' && v.failed.length > 0 && !fails);
-  return stops ? { failed: v.failed } : null;
+/** Whether a miss has the numbers of its design: a requirement that fails, or a choice that was found outside
+ *  its range. */
+export const isMeasured = (c: Cause): boolean => c.kind === 'fails' || isFoundOutside(c);
+
+/** Why a sample whose verdict is `v` has no numbers to measure; null where it has them. The items decide, and
+ *  not the word: a non-compliant sheet can have a range end without an operating point, or a choice that no
+ *  value was found for. A borderline requirement has a design, and a borderline proof has none. */
+export function stopOf(v: Verdict | undefined): SampleStop | null {
+  if (!v || v.verdict === 'compliant') return null;
+  const { verdict, failed } = v;
+  const hasNumbers =
+    verdict === 'non-compliant'
+      ? !failed.length || failed.some((f) => isMeasured(f.cause))
+      : verdict === 'borderline' && failed.every((f) => isMeasured(f.cause));
+  return hasNumbers ? null : { failed };
 }
 
 /** Whether a failed item misses by less than the error of the table, so that the table cannot tell whether it
- *  holds: a requirement, the voltage of a node beyond its range, or a proof that a search has no solution. Where a part of the error is not known, a
- *  requirement is compared with the rest, and a proof is not compared. A designer can check a requirement
- *  with one simulation, and no simulation checks a proof. */
+ *  holds: a requirement, a choice outside its range, the voltage of a node beyond its range, or a proof that a
+ *  search has no solution. Where a part of the error is not known, a number is compared with the rest, and a
+ *  proof is not compared. A designer can check a number with one simulation, and no simulation checks a proof. */
 export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return Math.abs(c.data.margin) < (c.data.tableError?.error ?? 0);
-  if (c.kind === 'outside-range') return !!c.data.tableError;
+  if (isFoundOutside(c))
+    return Math.abs(c.data.value - c.data.limit) < (c.data.tableError?.error ?? 0);
+  if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
 }
@@ -1100,28 +1125,20 @@ const openBy = (c: Cause): TableErrorReason | undefined =>
     : undefined;
 
 /** Where most of the error comes from that leaves a borderline verdict open, for the first miss that names it. */
-export function sourceOfMiss({ failed }: Pick<Verdict<string>, 'failed'>): ErrorSource | undefined {
+export function sourceOfMiss({ failed }: Pick<Verdict, 'failed'>): ErrorSource | undefined {
   for (const { cause: c } of failed) {
     if (!isWithinTableError(c)) continue;
-    if ((c.kind === 'fails' || c.kind === 'outside-range') && c.data.tableError?.source)
-      return c.data.tableError.source;
-    const source = openBy(c)?.source;
+    const source = 'tableError' in c.data ? c.data.tableError?.source : openBy(c)?.source;
     if (source) return source;
   }
   return undefined;
 }
 
-/** Whether a value misses the range of its choice. */
-export const isOutsideRange = (
-  i: Item,
-): i is Item & {
-  readonly status: 'failed';
-  readonly cause: Extract<Cause, { kind: 'outside-range' }>;
-} => i.status === 'failed' && i.cause.kind === 'outside-range';
-
 /** Whether a value was found outside the range of its choice. The circuit has that value, so a reader may
  *  take its number and the design that rests on it. */
-export const isFoundOutside = (c: Cause): boolean =>
+export const isFoundOutside = (
+  c: Cause,
+): c is Extract<Cause, { kind: 'outside-range' }> & { readonly data: { readonly value: number } } =>
   c.kind === 'outside-range' && c.data.value !== undefined;
 
 /** Whether a failed item has its number still in place, so that a reader may take it. */

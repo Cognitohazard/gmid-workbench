@@ -79,7 +79,7 @@ it('a proof stays where the shift takes most of the range of a node away', () =>
   );
   const file = ota({ transistors, imposed: { vdd: 0.65, inp: 0.9, inn: 0.9, vb: 'find' } });
   const r = evaluateSheet(readSheet(file).lines!, kinked, undefined, { rangePoint: 'none' });
-  expect(r.verdict?.verdict).toBe('infeasible');
+  expect(r.verdict?.verdict).toBe('no-operating-point');
 });
 
 it('a proof with two transistors at two lengths between stored ones adds their errors', () => {
@@ -106,8 +106,8 @@ it('a proof with two transistors at two lengths between stored ones adds their e
   };
   expect(at(5e-7, 9e-7, 8.1)).toBe('borderline');
   // The errors cancel where both have one length, and a larger miss is still a proof.
-  expect(at(5e-7, 5e-7, 8.1)).toBe('infeasible');
-  expect(at(5e-7, 9e-7, 14)).toBe('infeasible');
+  expect(at(5e-7, 5e-7, 8.1)).toBe('no-operating-point');
+  expect(at(5e-7, 9e-7, 14)).toBe('no-operating-point');
 });
 
 describe('a corner check', () => {
@@ -138,7 +138,7 @@ it('a proof keeps the region of a transistor that its relation does not read', (
     V_out_dc: 0.9,
   });
   const r = runSheet(doc, toSupply);
-  expect(r.verdict?.verdict).toBe('infeasible');
+  expect(r.verdict?.verdict).toBe('non-compliant');
   const item = r.items?.find((i) => i.kind === 'search' && i.name === 'V(tail)');
   expect(item?.status === 'failed' && item.cause).toMatchObject({
     kind: 'no-solution',

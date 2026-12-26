@@ -87,7 +87,7 @@ describe('the sentences under a sweep', () => {
     const hatch = [pastTable(s, w.hi)];
     const said = windowSentences(s, s.windows!, hatch, names);
     expect(said.map(sentenceText)).toEqual([
-      `The sheet is ${VERDICT_WORDS.feasible} for VD from 0.4 V to 1.2 V.`,
+      `The design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
       'Above 1.2 V, transistor M1 is outside its table.',
     ]);
     // An edge is one point, which the sentence names, so the text behind it does not.
@@ -102,7 +102,7 @@ describe('the sentences under a sweep', () => {
     expect(s.windows).toEqual([]);
     const hatch = [pastTable(s, 1.2)];
     expect(windowSentences(s, [], hatch, names).map(sentenceText)).toEqual([
-      `No value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.feasible} design.`,
+      `No value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.compliant} design.`,
       'gain-spec fails at 9 of the 13 swept values.',
     ]);
     const [why, ...more] = hatchedSentences(s, [], hatch, names);
@@ -141,7 +141,7 @@ describe('the sentences under a sweep', () => {
     );
     // Asked at each corner of the range, a sample has the verdict of the sheet.
     const whole = sweep(ranged, tt, tt, 'checked');
-    expect(first(whole)).toBe(`The sheet is ${VERDICT_WORDS.feasible} ${values}`);
+    expect(first(whole)).toBe(`The design is ${VERDICT_WORDS.compliant} ${values}`);
     // The sweep is at one condition, and the sheet is checked at others too.
     expect(first(whole, { at: 'tt' })).toBe(
       `At tt, the sheet meets every critical requirement ${values}`,
@@ -158,10 +158,10 @@ describe('the sentences under a sweep', () => {
     const first = (n: SweepNames, windows = s.windows!) =>
       text(sentenceText(windowSentences(s, windows, [], n)[0]));
     expect(first({ ...names, kept })).toBe(
-      `With L of ld at 345 nm, the sheet is ${VERDICT_WORDS.feasible} for VD from 0.4 V to 1.2 V.`,
+      `With L of ld at 345 nm, the design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
     );
     expect(first({ ...names, kept }, [])).toBe(
-      `With L of ld at 345 nm, no value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.feasible} design.`,
+      `With L of ld at 345 nm, no value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.compliant} design.`,
     );
     const held = sweep(sheet(), ss, tt);
     expect(

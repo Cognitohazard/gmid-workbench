@@ -90,9 +90,9 @@ describe('a range end is only checked with a design that exists', () => {
     expect(curve.marginPct.map((m) => m === null)).toEqual([true, false, false, false, true]);
     expect(sw.verdicts).toEqual([
       'undetermined',
-      'feasible',
-      'feasible',
-      'feasible',
+      'compliant',
+      'compliant',
+      'compliant',
       'undetermined',
     ]);
   });
@@ -126,7 +126,7 @@ describe('the verdict of a range end, apart from the verdict of the design', () 
   it('is compliant at each claimed end that holds', () => {
     const res = evaluateSheet(mk(20, RANGE), dev);
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('is non-compliant where the design complies at its design point and not at one end', () => {
@@ -184,10 +184,10 @@ describe('a range end the data or the sheet cannot speak for', () => {
     ]);
   });
 
-  it('reads undetermined where the design is sized beyond the table, never feasible', () => {
+  it('reads undetermined where the design is sized beyond the table, never compliant', () => {
     // At the design's own operating point a read beyond the table is the same outcome as at a range
     // end: the device is not sized, what reads it is withheld, and the design is undetermined — not
-    // feasible on data from another bias with a warning beside it.
+    // compliant on data from another bias with a warning beside it.
     const res = runSheet(linesOfFile(offHull({ value: 1.3 })), dev);
     expect(m1Of(res).sizing?.ok).toBe(false);
     expect(m1Of(res).sizing?.bias).toBeUndefined();

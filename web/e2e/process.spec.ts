@@ -3,6 +3,7 @@ import { inPanel, OTA, typeValue, valueField } from './circuit';
 import {
   closeSettings,
   confirmImport,
+  designList,
   loadSheetFile,
   openSettings,
   addSheet,
@@ -303,7 +304,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(sp.locator('[data-feasibility]').first()).not.toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant|infeasible)$/,
+    /^(compliant|non-compliant|no-operating-point)$/,
   );
 
   // Typing a length the tables hold clears the mark on that field.
@@ -679,7 +680,7 @@ test('the transistors of a sheet file move to the other process and back', async
   await loadSheetFile(page, FILE_OTA);
   const { line, row, field } = inPanel(page);
   const width = (id: string) => row(id).locator('.value.W .number');
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   const before = [
     await width('transistors.0').innerText(),
     await width('transistors.2').innerText(),
@@ -691,7 +692,7 @@ test('the transistors of a sheet file move to the other process and back', async
   );
   await expect(banner(page)).toContainText("Typed lengths and bias voltages fit demo_b's tables.");
   // The devices of demo_b carry half the current, so each width is another one.
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   for (const [i, id] of ['transistors.0', 'transistors.2'].entries())
     await expect(width(id)).not.toHaveText(before[i]);
   await expect(field('gm/ID of M3')).toHaveValue('8');
@@ -702,6 +703,43 @@ test('the transistors of a sheet file move to the other process and back', async
     await expect(width(id)).toHaveText(before[i]);
 });
 
+test('a changed mapping moves the design that was open at the switch, and no other one', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-nmos-hv', 'proc-b-pmos');
+  await loadSheetFile(page, FILE_OTA);
+  const sheet = page.locator('.sheet:visible');
+  const pick = async (name: string | RegExp): Promise<void> => {
+    await designList(sheet).locator('.qtrigger').click();
+    await designList(sheet).getByRole('option', { name }).click();
+  };
+  await sheet.getByRole('button', { name: 'Keep', exact: true }).click();
+
+  await process(page, 'demo_b').click();
+  await pop(page).locator('[data-switch-option="nmos_demo_hv"]').check();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_b');
+  await pick(/^kept /);
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_a');
+
+  await page.locator('[data-switch-change]').click();
+  await expect(pop(page)).toContainText('2 transistors');
+  await pop(page).locator('[data-switch-option="nmos_demo"]').check();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expect(banner(page)).toContainText('nmos_demo → nmos_demo (your pick of 2');
+  await expect(banner(page)).toContainText('(the only PMOS; 2 transistors)');
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_a');
+  await pick(/^design 1/);
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_b');
+
+  // The switch goes back in the same design.
+  await pick(/^kept /);
+  await page.locator('[data-switch-back]').click();
+  await pick(/^design 1/);
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_a');
+});
+
 test('the lengths and the transistors of a sheet file that the other process has no table for', async ({
   page,
 }) => {
@@ -709,7 +747,7 @@ test('the lengths and the transistors of a sheet file that the other process has
   await load(page, ...A, 'proc-c-nmos');
   await loadSheetFile(page, FILE_OTA);
   const { line, field, type } = inPanel(page);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
 
   await process(page, 'demo_c').click();
   await expect(banner(page)).toContainText('demo_c has no PMOS, so M3 and M4 have no table');

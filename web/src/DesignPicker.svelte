@@ -2,7 +2,15 @@
   // The list of the designs of a sheet, beside its title. A click opens a design. The line of the open one
   // turns the button into a field for its title.
   import { tick } from 'svelte';
-  import { EXAMPLE, openDesign, openPair, pairOf, shownTitle, type DesignList } from './designs';
+  import {
+    EXAMPLE,
+    isOlder,
+    openDesign,
+    openPair,
+    pairOf,
+    shownTitle,
+    type DesignList,
+  } from './designs';
   import { differsHtml } from './differences';
   import { CONTROL_HELP } from './help';
   import { escapeHtml } from './labels';
@@ -35,11 +43,15 @@
         const isOpen = id === designs.open;
         const own = id === EXAMPLE ? undefined : 'rename';
         const label = shownTitle(design.title);
+        const differs = [
+          differsHtml(pairOf(designs, listed), present),
+          ...(isOlder(designs, listed) ? ['older version'] : []),
+        ];
         return {
           value: id,
           label,
           nameHtml: escapeHtml(label),
-          detailHtml: isOpen ? own : differsHtml(pairOf(designs, listed), present),
+          detailHtml: isOpen ? own : differs.filter(Boolean).join(' · '),
         };
       }),
       { value: NEW, label: '', nameHtml: '+ design', isApart: true },

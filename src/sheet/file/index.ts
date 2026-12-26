@@ -76,7 +76,7 @@ export {
   type OutsideWords,
 } from './outside';
 export type { ConversionReport, Removed, ToSet } from './convert';
-export type { Library } from './library';
+export type { Library, VersionMark } from './library';
 export { openSheet, type Examples, type OpenedSheet } from './open';
 export { sweepEnds } from './sweeps';
 export {

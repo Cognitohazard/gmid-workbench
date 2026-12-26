@@ -11,7 +11,7 @@ import { open } from './helpers';
 const badge = ({ panel }: Opened) => panel.locator('[data-feasibility]');
 
 const LIMITS = [
-  { limit: '10', verdict: 'feasible', word: '✓ feasible', mark: '✓', line: /^Feasible/ },
+  { limit: '10', verdict: 'compliant', word: '✓ compliant', mark: '✓', line: /^Compliant/ },
   {
     limit: '23.75',
     verdict: 'borderline',
@@ -34,7 +34,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   const sheet = await open(page, whole(), [table(N), table(P)]);
   const { panel, line, row, type } = sheet;
   await type('L of M1', '300n');
-  await expect(badge(sheet)).toHaveText('✓ feasible');
+  await expect(badge(sheet)).toHaveText('✓ compliant');
 
   // Each verdict that differs from the one before it, in order. Between two of them, the badge can say that the
   // next one is on its way, and on a slow machine it says so before the same verdict too.
@@ -58,7 +58,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
     await expect(badge(sheet)).toHaveAttribute('data-verdict', verdict);
     await expect(line).toHaveText(text, { useInnerText: true });
     await expect(row('checks.1')).toContainText(mark);
-    expect(await seen()).toEqual(verdict === 'feasible' ? [] : [verdict]);
+    expect(await seen()).toEqual(verdict === 'compliant' ? [] : [verdict]);
   }
 
   // While the error is calculated, the numbers stand and the verdict waits.
@@ -74,6 +74,32 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   await expect(panel).toContainText('calculating table error');
   await expect(badge(sheet)).toHaveText('◐ borderline');
   await expect(badge(sheet)).toHaveAttribute('aria-busy', 'false');
+});
+
+test('borderline: a value that misses its typed range by less than the table error says what to simulate', async ({
+  page,
+}) => {
+  const range = { max: 12.3 };
+  const params = whole().params.map((p) =>
+    p.name === 'gm_id_M1' ? { ...p, value: 'find', range } : p,
+  );
+  const sheet = await open(page, whole({ params, required: { 'M1.gm': 1.2e-4 } }));
+  const { panel, line, field, type } = sheet;
+  // At a stored length, the table shows the miss.
+  await expect(badge(sheet)).toHaveText('✗ non-compliant');
+  const miss = String.raw`gm of M1 = 120\sµS needs gm/ID of M1 = 12\.\d\s/V, but its range ends at 12\.3\s/V\.`;
+  await expect(line).toHaveText(
+    new RegExp(String.raw`^\s*Non-compliant at tt: ${miss}\s*(why.*)?$`),
+  );
+  await type('L of M1', '300n');
+  await expect(badge(sheet)).toHaveText('◐ borderline');
+  await expect(line).toHaveText(
+    new RegExp(
+      String.raw`^\s*Borderline at tt: ${miss}\s*Simulate M1 at L = 300\snm to find out\.`,
+    ),
+  );
+  await expect(panel).toContainText(/its table error is [\d.]+\s%/);
+  await expect(field('gm/ID of M1')).toHaveValue(/^12\.6/);
 });
 
 test('borderline: a value has one error in the line, in its row and in its equation', async ({

@@ -276,6 +276,7 @@ describe('a case with no estimate', () => {
     expect(errorsOf(doc)).toEqual({
       values: {},
       checks: {},
+      ranges: {},
       reads: [],
       gaps: [{ why: 'no-design' }],
     });
@@ -290,6 +291,7 @@ describe('a case with no estimate', () => {
       rangeEnd: 'VD=hi',
       values: {},
       checks: {},
+      ranges: {},
       reads: [],
       gaps: [{ why: 'no-answer' }],
     });

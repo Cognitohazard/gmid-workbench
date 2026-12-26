@@ -68,6 +68,14 @@ export type ProofReason =
   /** The search is of a block's param, and what its parent sets for the block may still be moving. */
   | { readonly kind: 'block' };
 
+/** A part of a range that a proof leaves out, because a transistor is outside its region there. */
+export interface LeftOut {
+  readonly device: string;
+  readonly at: Range;
+  /** How much of the part leaves the transistor a V_DS in its own direction (Part.conducts). */
+  readonly conducts?: number;
+}
+
 /** Whether a search that found no crossing proves that its relation has no root in its range. */
 export type ProofDirection =
   | {
@@ -75,15 +83,16 @@ export type ProofDirection =
       /** Which way the relation moves, where it moves one way across the whole range. */
       readonly way?: 'rising' | 'falling';
       /** Each part of the range where a transistor is outside its region, with that transistor. */
-      readonly outside?: readonly { readonly device: string; readonly at: Range }[];
+      readonly outside?: readonly LeftOut[];
       /** The transistors that go past an end of their table, where the proof takes the current or V_GS from its
        *  value at the end. */
       readonly past?: readonly PastEnd[];
       /** The sheet also declares a simplification, and this proof is about its full circuit. */
       readonly fullCircuit?: true;
       /** The search is the outer one of a pair: the proof covers every value of `inner` that
-       *  solves its own relation. */
-      readonly nested?: { readonly inner: string };
+       *  solves its own relation. At some values of `inner`, the transistor `outside` is outside its region, and
+       *  they are left out. */
+      readonly nested?: { readonly inner: string; readonly outside?: string };
       /** Where most of the error of the tables comes from, where a transistor behind the proof is read between
        *  two stored lengths. The relation misses by more than that error. */
       readonly source?: ErrorSource;

@@ -5,7 +5,6 @@
 // What a search finds besides a voltage, such as a current or a resistance, stays out, and so does each
 // voltage that waits for such a value. Pure; zero DOM.
 
-import { nodeOfName } from '../expr';
 import type { Circuit } from './circuit';
 import { circuitOfVoltages, type FromNode } from './driven';
 import { farthestOutside, lackingAxis, type LimitsBy, type Range } from './currentspan';
@@ -21,7 +20,6 @@ import type { SizedCircuit } from './onepoint';
 import type { ProofGap } from './proof';
 import type { NoPointDirection, OpenLoop } from './states';
 import { sourceNodes } from './sources';
-import { sheetOf } from './meaning';
 import { solvedReadBy } from './graph';
 import { shiftsOfSized } from './tableshift';
 import { nodesOn } from './types';
@@ -64,12 +62,16 @@ export function sizedVoltages(
 export function uncheckedIn(circuit: Circuit, among: readonly string[]): readonly string[] {
   if (!among.length || isSimplified(circuit)) return [];
   const checked = openedFor(circuit, among)?.ways;
+  const others = among.filter((name) => !checked?.has(name));
+  if (!others.length) return [];
+  const { fromNode } = circuitOfVoltages(circuit, others, true);
+  // A voltage that has a typed range has a name of its own, and only its node tells what it is.
   const waitsOnlyForVoltages = (name: string): boolean => {
     const all = new Set([name]);
     for (const x of all) for (const other of solvedReadBy(circuit.graph, x)) all.add(other);
-    return [...all].every((x) => nodeOfName(x.slice(sheetOf(x).length)) !== undefined);
+    return [...all].every((x) => fromNode(`p:${x}`) !== undefined);
   };
-  const left = among.filter((name) => !checked?.has(name) && waitsOnlyForVoltages(name));
+  const left = others.filter(waitsOnlyForVoltages);
   if (!left.length) return [];
   const { flat, sizedOn } = circuitOfVoltages(circuit, left, true);
   const isSized = flat.devices.every((device) => {

@@ -126,7 +126,7 @@ describe('a second placement', () => {
         equations: [{ name: 'error', expr: 'M2.id/M1.id - 1' }],
       });
     const r = mirror({ placed: 'M1' });
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('compliant');
     // The channel of M2 is modulated by 1.5 V, and the one of M1 by its gate voltage.
     expect(r.values.error).toBeGreaterThan(0.02);
     expect(sizeOf(r, 'M2').W).toBe(sizeOf(r, 'M1').W);

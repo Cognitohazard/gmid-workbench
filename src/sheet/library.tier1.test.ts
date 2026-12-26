@@ -347,7 +347,7 @@ describe('tier1 goldens: Source follower', () => {
     expect(Math.abs((block(res, 'in').bias?.vds ?? NaN) - (1.8 - 1.2 + vgs))).toBeLessThanOrEqual(
       SOLVE_TOL_REL * 1.8,
     );
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.warnings).toHaveLength(0);
   });
 

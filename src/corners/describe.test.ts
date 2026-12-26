@@ -68,29 +68,19 @@ const read = (lines: readonly Line[]): string[] =>
 const lines = (s: Said): string[] => read(s.lines);
 const notes = (s: Said): string[] => read(s.notes);
 
+/** The counts of the checked points by verdict (ConditionAggregate.checkedPoints), the rest zero. */
 const counts = (
   c: Partial<ConditionAggregate['checkedPoints']>,
-): ConditionAggregate['checkedPoints'] => {
-  const full = {
-    compliant: 0,
-    nonCompliant: 0,
-    noOperatingPoint: 0,
-    borderline: 0,
-    undetermined: 0,
-    notCalculated: 0,
-    ...c,
-  };
-  return {
-    ...full,
-    total:
-      full.compliant +
-      full.nonCompliant +
-      full.noOperatingPoint +
-      full.borderline +
-      full.undetermined +
-      full.notCalculated,
-  };
-};
+): ConditionAggregate['checkedPoints'] => ({
+  compliant: 0,
+  'non-compliant': 0,
+  'no-operating-point': 0,
+  borderline: 0,
+  undetermined: 0,
+  'not-calculated': 0,
+  ...c,
+  total: Object.values(c).reduce((sum, n) => sum + n, 0),
+});
 
 group('the condition in words, and its note', () => {
   const marked = sole([
@@ -140,21 +130,21 @@ group('the held-point counts', () => {
     checkedPointsText(counts(c)).chip;
 
   it('reads every count present in one sentence, the first with its total', () => {
-    expect(sentence({ compliant: 3, nonCompliant: 1, undetermined: 1 })).toEqual([
+    expect(sentence({ compliant: 3, 'non-compliant': 1, undetermined: 1 })).toEqual([
       'The sized design is compliant at 3 of 5 points, non-compliant at 1 and undetermined at 1.',
     ]);
-    expect(sentence({ compliant: 3, noOperatingPoint: 2 })).toEqual([
+    expect(sentence({ compliant: 3, 'no-operating-point': 2 })).toEqual([
       'The sized design is compliant at 3 of 5 points and has no operating point at 2.',
     ]);
     expect(sentence({ compliant: 5 })).toEqual(['The sized design is compliant at all 5 points.']);
-    expect(sentence({ nonCompliant: 3, undetermined: 2 })).toEqual([
+    expect(sentence({ 'non-compliant': 3, undetermined: 2 })).toEqual([
       'The sized design is non-compliant at 3 of 5 points and undetermined at 2.',
     ]);
-    expect(sentence({ compliant: 3, notCalculated: 2 })).toEqual([
+    expect(sentence({ compliant: 3, 'not-calculated': 2 })).toEqual([
       'The sized design is compliant at 3 of 5 points.',
       'The engine did not calculate 2 points.',
     ]);
-    expect(sentence({ notCalculated: 5 })).toEqual([
+    expect(sentence({ 'not-calculated': 5 })).toEqual([
       'The engine did not calculate the sized design at any of the 5 points.',
     ]);
     expect(sentence({ compliant: 1 })).toEqual([]);
@@ -162,13 +152,13 @@ group('the held-point counts', () => {
 
   it('gives a chip: the word alone at one point, else the worst word or how many comply', () => {
     expect(chip({ compliant: 1 })).toBe('compliant');
-    expect(chip({ nonCompliant: 1 })).toBe('non-compliant');
+    expect(chip({ 'non-compliant': 1 })).toBe('non-compliant');
     expect(chip({ compliant: 2 })).toBe('compliant at both points');
-    expect(chip({ compliant: 1, nonCompliant: 1 })).toBe('non-compliant at 1 of 2 points');
-    expect(chip({ compliant: 3, notCalculated: 2 })).toBe('compliant at 3 of 5 points');
+    expect(chip({ compliant: 1, 'non-compliant': 1 })).toBe('non-compliant at 1 of 2 points');
+    expect(chip({ compliant: 3, 'not-calculated': 2 })).toBe('compliant at 3 of 5 points');
     expect(chip({ compliant: 5 })).toBe('compliant at all 5 points');
-    expect(chip({ notCalculated: 5 })).toBe('not calculated at all 5 points');
-    expect(chip({ nonCompliant: 1, noOperatingPoint: 1, compliant: 3 })).toBe(
+    expect(chip({ 'not-calculated': 5 })).toBe('not calculated at all 5 points');
+    expect(chip({ 'non-compliant': 1, 'no-operating-point': 1, compliant: 3 })).toBe(
       'no operating point at 1 of 5 points',
     );
   });
@@ -340,7 +330,7 @@ group('the margins', () => {
     marginPoints: { read: 5, unreadable: 0, notCalculated: 0, total: 5 },
     worst: null,
     onLimit: [],
-    verdict: { verdict: 'feasible', decidedBy: [] },
+    verdict: { verdict: 'compliant', decidedBy: [] },
     ...over,
   });
   const w = (marginPct: number, rangeEnd?: string) => ({
@@ -770,7 +760,7 @@ group('the aggregate from real runs', () => {
       ];
       expect(open.length).toBeGreaterThan(6);
       for (const l of open) expect(l).toMatch(/[Tt]he design point is undetermined\.$/);
-      for (const l of proved) expect(l).toMatch(/[Tt]he design point has no design\.$/);
+      for (const l of proved) expect(l).toMatch(/[Tt]he design has no operating point\.$/);
       expect(proved).toHaveLength(open.length);
     });
 
@@ -802,7 +792,7 @@ group('the aggregate from real runs', () => {
       });
       // This one is proved: no voltage of the source node meets KCL there.
       expect(text[0]).toBe(
-        'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point has no design.',
+        'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design has no operating point.',
       );
     });
 

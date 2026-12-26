@@ -55,7 +55,7 @@ test('the name of a transistor opens its curves at the point that the sheet calc
   page,
 }) => {
   const { row, line } = await open(page, whole());
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   const inRow = (q: string) => row('transistors.0').locator(`.value.${q} .number`).innerText();
   const [W, vds] = [await inRow('W'), await inRow('vds')];
   const name = row('transistors.0').getByRole('button', { name: 'M1', exact: true });
@@ -71,7 +71,7 @@ test('the name of a transistor opens its curves at the point that the sheet calc
     'M6, M5 · OTA with a circuit',
   ]);
   await expect(page.locator('[data-viewed-device]')).toContainText('nmos_demo');
-  await expect(bar(page).locator('[data-verdict-sentence]')).toContainText('Feasible at tt');
+  await expect(bar(page).locator('[data-verdict-sentence]')).toContainText('Compliant at tt');
 
   await expect(field(page, 'gm_id')).toHaveValue('12');
   await expect(field(page, 'l')).toHaveValue('500 n');

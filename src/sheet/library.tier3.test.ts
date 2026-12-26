@@ -519,7 +519,7 @@ describe('tier-3 goldens: degenerated differential pair', () => {
     // the device's own output conductance equals the 3 µS load and the gain is 7.5 against a
     // target of 10. The linear range needs the tail to deliver about 20 µA into the two resistors,
     // which takes a reference programmed a little above that.
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
       ['CM_dc=lo', 'compliant'],
       ['CM_dc=hi', 'compliant'],
@@ -1244,7 +1244,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // The defaults are chosen so that it does. With the pair carrying what the tail delivers
     // rather than the programmed current, the pair, the output mirror and the folding sources
     // need their 1 µm: with all of them at 0.5 µm the gain and the offset both miss.
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
       ['CM_dc=lo', 'compliant'],
       ['CM_dc=hi', 'compliant'],
@@ -1653,7 +1653,7 @@ const itIsAMirrorOta = (
       expect([name, relErr(c.rhsValue!, vdsatDemo(gate, L)) < 1e-2]).toEqual([name, true]);
     }
     expect(doc.checks.map((c) => c.id).filter((id) => /-saturated$/.test(id))).toEqual([]);
-    // Each one trips when its own device is squeezed, and takes feasibility with it. Under
+    // Each one trips when its own device is squeezed, and the design is then non-compliant. Under
     // a 1.4 V supply, an output 0.2 V above ground squeezes the NMOS output device and one 0.2 V
     // below the supply the PMOS output device beside it.
     const failing = (over: Record<string, number>): string[] => {
@@ -2225,7 +2225,7 @@ describe('operating-range honesty on the demo table', () => {
   it('the low CM_dc end lands the tail node where the fixed design puts it', () => {
     // Holding the widths moves the landing: the same claim proven on the design the defaults
     // produce settles the tail higher than it would with the endpoint free to re-size the
-    // devices around it, which lands at (0.95 − vgs(12))/1.2 = 0.31915 V. Two things let the held
+    // devices around it, which lands at (0.96 − vgs(12))/1.2 = 0.32748 V. Two things let the held
     // pair's gate back off: more drain-source voltage, and less current, because the tail device
     // is on its reference's gate and delivers less with its drain 80 mV lower. Locked as intent, not
     // as a regression.
@@ -2234,11 +2234,11 @@ describe('operating-range honesty on the demo table', () => {
     // RECORDED from the engine on this table to six decimals. Beside it stands the held-width
     // landing in closed form: the drain of the transistor on the non-inverting input is the load's
     // diode node, VDD − vgs(10), it sits at gm/ID 12, and its current is its share of what the
-    // tail delivers at the node, which gives 0.32291 V.
-    expect(lo?.solved['V(tail)']).toBeCloseTo(0.32272, 6);
-    const held = heldTailNode(0.95, 1.05, VGS_GMID12_L05, 12, 1.8 - VGS_GMID10_L05, true);
+    // tail delivers at the node, which gives 0.33087 V.
+    expect(lo?.solved['V(tail)']).toBeCloseTo(0.330685, 6);
+    const held = heldTailNode(0.96, 1.05, VGS_GMID12_L05, 12, 1.8 - VGS_GMID10_L05, true);
     expect(relErr(lo!.solved['V(tail)'], held)).toBeLessThan(1e-3);
-    expect(relErr(sourceNodeUnder(0.95, VGS_GMID12_L05), held)).toBeGreaterThan(5e-3);
+    expect(relErr(sourceNodeUnder(0.96, VGS_GMID12_L05), held)).toBeGreaterThan(5e-3);
     // The tail's current at that end is the closed form read at the landed node: the reference
     // has not moved, so it is the design point's ratio with the new drain voltage.
     const tailAt = lo!.blocks!.find((c) => c.name === 'tail')!.sizing!;

@@ -194,9 +194,9 @@ function blockerSentences(s: ConditionSweep, hatched: readonly Hatch[], n: Sweep
   ];
 }
 
-/** Where the sheet is feasible, or the sized design compliant, and what stops it past each edge.
- *  Where no value passes, what stops the most values. A sheet is feasible only where every point
- *  that it checks passes, so a sweep that leaves some of them out names the ones that it asked. */
+/** Where the design is compliant, and what stops it past each edge. Where no value passes, what stops the
+ *  most values. A design is compliant only where every point that it checks passes, so a sweep that leaves
+ *  some of them out names the ones that it asked. */
 export function windowSentences(
   s: ConditionSweep,
   windows: readonly SweepWindow[],
@@ -213,19 +213,18 @@ export function windowSentences(
           kept,
           held
             ? `no value of ${n.param} ${range} keeps ${n.hardware} ${VERDICT_WORDS.compliant}.`
-            : `no value of ${n.param} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
+            : `no value of ${n.param} ${range} gives a ${VERDICT_WORDS.compliant} design.`,
         ),
       },
       ...blockerSentences(s, hatched, n),
     ];
   }
   const values = `for ${n.param} ${spansText(windows, n)}.`;
-  // The samples have the words of one point where the range ends were left out (SheetSweep.verdicts).
-  const own = s.verdicts.includes('compliant') ? 'at its design values' : '';
+  const own = s.leavesOutEnds ? 'at its design values' : '';
   const asked = [n.at ? `at ${n.at}` : '', own].filter(Boolean).join(', ');
   const meets = 'the sheet meets every critical requirement';
   const said = !asked
-    ? `the sheet is ${VERDICT_WORDS.feasible} ${values}`
+    ? `the design is ${VERDICT_WORDS.compliant} ${values}`
     : kept
       ? `${meets} ${asked} ${values}`
       : `${asked}, ${meets} ${values}`;

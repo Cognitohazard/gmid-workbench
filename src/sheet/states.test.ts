@@ -1,4 +1,4 @@
-// The set of states: the closed list of causes, the kinds of item each may occur on, the four
+// The set of states: the closed list of causes, the kinds of item each may occur on, the
 // verdict rules and their order, the one place a failed search is taken as proved, and the text
 // module that builds today's messages from a cause's data.
 
@@ -9,7 +9,6 @@ import { evaluateSheet } from './index';
 import {
   CAUSES,
   OCCURS_ON,
-  OPEN_RULINGS,
   causeFits,
   failsCause,
   hasDesign,
@@ -25,11 +24,11 @@ import {
   type ItemRef,
   type SearchData,
   type NoSolutionRead,
-  type SizedVerdict,
+  type DesignVerdict,
   type Verdict,
   type WithheldOn,
 } from './states';
-import { sheetVerdictOf, sizedVerdictOf, verdictOf, worstOf } from './verdict';
+import { verdictOf, verdictOver, type PointChecked } from './verdict';
 import {
   CAUSE_NAMES,
   causeMessage,
@@ -93,7 +92,7 @@ const read = (lo: [number, number, number], hi: [number, number, number]): NoSol
 });
 
 /** The run of a design point with these items. */
-const runOf = (items: Item[]): DesignRun => ({ items, ...runVerdict(undefined, items) });
+const runOf = (items: Item[]): DesignRun => ({ items, ...runVerdict(items) });
 const ok = (kind: Item['kind'], name: string): Item => ({ kind, path: [], name, status: 'ok' });
 const failed = (kind: Item['kind'], name: string, cause: Cause, advisory?: true): Item => ({
   kind,
@@ -132,7 +131,7 @@ const notEvaluated: Cause = {
 group('the closed list of causes', () => {
   it('names the kinds of item every cause may occur on, and nothing else', () => {
     expect(Object.keys(OCCURS_ON).sort()).toEqual([...CAUSES].sort());
-    expect(CAUSES).toHaveLength(14);
+    expect(CAUSES).toHaveLength(15);
     for (const c of CAUSES) expect(OCCURS_ON[c].length).toBeGreaterThan(0);
     expect(causeFits('search', proved)).toBe(true);
     expect(causeFits('value', proved)).toBe(false);
@@ -214,15 +213,15 @@ group('a part that is not supported', () => {
   });
 });
 
-group('the verdict, by four rules in order', () => {
+group('the verdict of a point, by its rules in order', () => {
   const sheet = ok('sheet', '');
-  it('reads a proved search as infeasible, before a failing requirement', () => {
+  it('reads a proved search as no operating point, before a failing requirement', () => {
     const v = verdictOf([
       sheet,
       failed('search', 'x', proved),
       failed('requirement', 'c', hardFail),
     ]);
-    expect(v.verdict).toBe('infeasible');
+    expect(v.verdict).toBe('no-operating-point');
     expect(v.failed.map((f) => f.name)).toEqual(['x']);
   });
 
@@ -243,9 +242,9 @@ group('the verdict, by four rules in order', () => {
     expect(v.failed.map((f) => f.name)).toEqual(['c']);
   });
 
-  it('reads every item ok as feasible; an advisory requirement that fails decides nothing', () => {
-    expect(verdictOf([sheet, ok('value', 'a'), ok('requirement', 'c')]).verdict).toBe('feasible');
-    expect(verdictOf([sheet, failed('requirement', 'adv', softFail)]).verdict).toBe('feasible');
+  it('reads every item ok as compliant; an advisory requirement that fails decides nothing', () => {
+    expect(verdictOf([sheet, ok('value', 'a'), ok('requirement', 'c')]).verdict).toBe('compliant');
+    expect(verdictOf([sheet, failed('requirement', 'adv', softFail)]).verdict).toBe('compliant');
   });
 
   it('lists the advisory requirements that fail or give no number beside the verdict', () => {
@@ -255,7 +254,7 @@ group('the verdict, by four rules in order', () => {
     const ref = (name: string) => ({ kind: 'requirement', path: [], name });
     const v = verdictOf([sheet, ok('requirement', 'c'), missed, unknown, value]);
     expect(v).toEqual({
-      verdict: 'feasible',
+      verdict: 'compliant',
       failed: [],
       missed: [{ ...ref('adv'), cause: softFail }],
       notCalculated: [ref('open')],
@@ -265,10 +264,6 @@ group('the verdict, by four rules in order', () => {
     expect(fails.verdict).toBe('non-compliant');
     expect(fails.failed.map((f) => f.name)).toEqual(['c']);
     expect(fails.missed?.map((f) => f.name)).toEqual(['adv']);
-    expect(sizedVerdictOf([sheet, missed])).toMatchObject({
-      verdict: 'compliant',
-      missed: [ref('adv')],
-    });
     // Neither list is there where it would be empty.
     expect(Object.keys(verdictOf([sheet, ok('requirement', 'c')])).sort()).toEqual([
       'failed',
@@ -276,122 +271,105 @@ group('the verdict, by four rules in order', () => {
     ]);
   });
 
-  it('gives a sheet with no device and no search the word the open ruling holds', () => {
-    expect(verdictOf([sheet, ok('value', 'a')]).verdict).toBe(OPEN_RULINGS.equationOnly);
-    expect(verdictOf([sheet, ok('device', 'givens')]).verdict).toBe('feasible');
+  it('reads a sheet with no device and no search as compliant', () => {
+    expect(verdictOf([sheet, ok('value', 'a')]).verdict).toBe('compliant');
+    expect(verdictOf([sheet, ok('device', 'givens')]).verdict).toBe('compliant');
   });
 
   it('reads anything else as undetermined, listing each failed item', () => {
     const v = verdictOf([sheet, failed('value', 'z', notEvaluated), ok('requirement', 'c')]);
     expect(v.verdict).toBe('undetermined');
     expect(v.failed.map((f) => f.name)).toEqual(['z']);
-    // A withheld item alone cannot reach rule 3.
+    // A withheld item alone is not ok.
     expect(
       verdictOf([sheet, { kind: 'value', path: [], name: 'w', status: 'withheld', on: [] }])
         .verdict,
     ).toBe('undetermined');
-    // A sheet that was not read cannot reach rule 3.
+    // Neither is a sheet that was not read.
     const unread = failed('sheet', '', {
       kind: 'not-read',
       data: { where: '', message: 'unknown format' },
     });
     expect(verdictOf([unread]).verdict).toBe('undetermined');
   });
-
-  it('says the same at a checked point in its own words', () => {
-    expect(sizedVerdictOf([sheet, failed('search', 'x', proved)]).verdict).toBe(
-      'no-operating-point',
-    );
-    expect(sizedVerdictOf([sheet, failed('requirement', 'c', hardFail)]).verdict).toBe(
-      'non-compliant',
-    );
-    expect(sizedVerdictOf([sheet]).verdict).toBe('compliant');
-    expect(sizedVerdictOf([sheet, failed('value', 'z', notEvaluated)]).verdict).toBe(
-      'undetermined',
-    );
-  });
 });
 
 group('the verdict over several points of one design', () => {
-  /** The point where the design is sized, and then the points where it is checked. */
+  /** The point that the others stand around, and then the others. */
   const over = (
-    sized: SizedVerdict | undefined,
-    ...checked: readonly (SizedVerdict | undefined)[]
-  ) =>
-    [sized, ...checked].map((v, at) => ({
+    own: DesignVerdict | undefined,
+    ...others: readonly (DesignVerdict | undefined)[]
+  ) => {
+    const points = [own, ...others].map((v, at): PointChecked<number> => ({
       at,
-      sized: at === 0,
       ...(v ? { verdict: { verdict: v } } : {}),
     }));
+    return verdictOver(points, points[0]);
+  };
 
-  it('is infeasible where the engine proved at the design point that no design exists', () => {
-    expect(sheetVerdictOf(over('no-operating-point', undefined))).toEqual({
-      verdict: 'infeasible',
-      decidedBy: [0],
-    });
+  it('has no operating point where its own point has none, whatever fails elsewhere', () => {
+    for (const other of [undefined, 'non-compliant', 'compliant'] as const)
+      expect(over('no-operating-point', other)).toEqual({
+        verdict: 'no-operating-point',
+        decidedBy: [0],
+      });
   });
 
-  it('is non-compliant where a critical requirement fails at any point', () => {
-    expect(sheetVerdictOf(over('compliant', 'compliant', 'non-compliant'))).toEqual({
+  it('is non-compliant where a point is, or where another point has no operating point', () => {
+    expect(over('compliant', 'compliant', 'non-compliant')).toEqual({
       verdict: 'non-compliant',
       decidedBy: [2],
     });
-    expect(sheetVerdictOf(over('non-compliant', 'compliant'))?.decidedBy).toEqual([0]);
-  });
-
-  it('is non-compliant where the sized design has no operating point at a checked point', () => {
-    expect(sheetVerdictOf(over('compliant', 'no-operating-point'))).toEqual({
+    expect(over('non-compliant', 'compliant')?.decidedBy).toEqual([0]);
+    expect(over('compliant', 'no-operating-point')).toEqual({
       verdict: 'non-compliant',
       decidedBy: [1],
     });
-    // A requirement that fails elsewhere decides first.
-    expect(sheetVerdictOf(over('compliant', 'no-operating-point', 'non-compliant'))).toEqual({
+    expect(over('compliant', 'no-operating-point', 'non-compliant')).toEqual({
       verdict: 'non-compliant',
-      decidedBy: [2],
+      decidedBy: [1, 2],
     });
   });
 
+  it('does not depend on the order of the points', () => {
+    const own: PointChecked<string> = { at: 'tt', verdict: { verdict: 'compliant' } };
+    const ss: PointChecked<string> = { at: 'ss', verdict: { verdict: 'no-operating-point' } };
+    for (const points of [
+      [own, ss],
+      [ss, own],
+    ])
+      expect(verdictOver(points, own)).toEqual({ verdict: 'non-compliant', decidedBy: ['ss'] });
+    expect(verdictOver([ss, own], ss)?.verdict).toBe('no-operating-point');
+  });
+
   it('is undetermined where a point is undetermined or was not calculated, and nothing fails', () => {
-    expect(sheetVerdictOf(over('compliant', 'undetermined', undefined))).toEqual({
+    expect(over('compliant', 'undetermined', undefined)).toEqual({
       verdict: 'undetermined',
       decidedBy: [1, 2],
     });
   });
 
-  it('is feasible where every point complies', () => {
-    expect(sheetVerdictOf(over('compliant', 'compliant'))).toEqual({
-      verdict: 'feasible',
-      decidedBy: [],
-    });
+  it('is compliant where every point complies', () => {
+    expect(over('compliant', 'compliant')).toEqual({ verdict: 'compliant', decidedBy: [] });
   });
 
   it('lets a point that fails decide while another one is undetermined', () => {
-    expect(sheetVerdictOf(over('compliant', 'undetermined', 'non-compliant', undefined))).toEqual({
+    expect(over('compliant', 'undetermined', 'non-compliant', undefined)).toEqual({
       verdict: 'non-compliant',
       decidedBy: [2],
     });
   });
 
   it('lets a borderline point decide only where every other one complies', () => {
-    const word = (sized: SizedVerdict, end: SizedVerdict) =>
-      sheetVerdictOf(over(sized, end))?.verdict;
+    const word = (own: DesignVerdict, end: DesignVerdict) => over(own, end)?.verdict;
     expect(word('compliant', 'borderline')).toBe('borderline');
     expect(word('borderline', 'undetermined')).toBe('undetermined');
     expect(word('borderline', 'no-operating-point')).toBe('non-compliant');
   });
 
   it('gives no verdict where the engine calculated no point', () => {
-    expect(sheetVerdictOf([])).toBeUndefined();
-    expect(sheetVerdictOf(over(undefined, undefined))).toBeUndefined();
-    expect(worstOf(over(undefined))).toBeUndefined();
-  });
-
-  it('gives the worst of the points in the words of one point', () => {
-    expect(worstOf(over('no-operating-point', 'compliant'))?.verdict).toBe('no-operating-point');
-    expect(worstOf(over('compliant', 'compliant'))).toEqual({
-      verdict: 'compliant',
-      decidedBy: [],
-    });
+    expect(verdictOver([], undefined)).toBeUndefined();
+    expect(over(undefined, undefined)).toBeUndefined();
   });
 });
 

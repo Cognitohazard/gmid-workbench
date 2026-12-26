@@ -561,11 +561,12 @@ export async function loadSheetFile(page: Page, doc: object): Promise<void> {
   });
 }
 
-/** Opens a sheet file beside its tables. */
+/** Opens a sheet file beside its tables. A table above 50 MB is given by its path, because Playwright takes
+ *  no larger content. */
 export async function open(
   page: Page,
   sheet: { title: string },
-  tables: ReturnType<typeof table>[] = [table(N), table(P)],
+  tables: ReturnType<typeof table>[] | string[] = [table(N), table(P)],
 ): Promise<Opened> {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles(tables);

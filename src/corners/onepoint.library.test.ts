@@ -43,7 +43,7 @@ function atDesign(circuit: Circuit, result: SheetResult, sheet: LinedSheet): str
     const known = new Map(
       others.map((x) => [x, { value: [solved[x], solved[x]], slope: [0, 0] }] as const),
     );
-    const parts = rootParts({ pass, of: name, known }, rangeOf(name));
+    const parts = rootParts({ pass, of: name, known }, rangeOf(name), 'search');
     const why = parts.find((p) => p.why)?.why;
     if (why) return `${name}: ${why.kind}`;
     if (parts.filter((p) => p.roots === 1).length > 1) return `${name}: more than one root`;

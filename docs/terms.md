@@ -64,7 +64,7 @@ one entry of `blocks`, and it holds a copy of the sheet of each block in `sheets
 
 ## Borderline
 
-Borderline is a verdict of a sheet and of one point. The design misses by less than the
+Borderline is a [verdict](#verdict) of a design. The design misses by less than the
 [table error](#table-error), so the table cannot tell a miss from a pass. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The result
 names what to simulate, for example `simulate M1 at L = 300 nm to find out`. See
@@ -103,14 +103,10 @@ or a length. A choice of one transistor has its field in the row of that transis
 several parts share has a name in the sheet, with `"owner": "choice"`. See
 [Values](sheet-format.md#values-params).
 
-## Compliance
+## Compliant
 
-Compliance is the answer to the second question about a design. It tells if the one design that was
-sized works at one point where it is checked. The words of a point are defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The result
-writes them as `compliant`, `borderline`, `non-compliant`, `no-operating-point` and `undetermined`
-(`SizedVerdict`). A point that was not calculated has no verdict. See
-[Verdicts](sheet-format.md#verdicts).
+Compliant is a [verdict](#verdict) of a design. Every critical requirement holds. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Condition
 
@@ -128,9 +124,8 @@ design at each corner. See
 ## Corner check
 
 A corner check calculates the sized design at a corner. The widths, the lengths and the values of
-the components stay fixed, and only the operating point settles again. Its verdict is compliant,
-borderline, non-compliant, no operating point or undetermined, and the verdict of the sheet follows
-the worst one. See
+the components stay fixed, and only the operating point settles again. It gives a
+[verdict](#verdict), and the verdict of the design follows the worst one. See
 [What stays fixed at another condition](sheet-format.md#what-stays-fixed-at-another-condition).
 
 ## Corner selection
@@ -198,16 +193,11 @@ A fallback is a lesser form of a definition that the tool uses when a table lack
 result names the quantity, the missing column and the form used. Each sized device lists them in
 `fallbacks`. See [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these).
 
-## Feasibility
-
-Feasibility is the answer to the first question about a design. It tells if the circuit can meet the
-targets at every point where it is checked. The verdict of the sheet gives the answer, and the
-result writes it in `verdict`. See [Verdicts](sheet-format.md#verdicts).
-
 ## Feasible
 
-Feasible is one of the five verdicts of a sheet. It is about every point that is checked, and the
-word for one point is [compliant](#compliance). It is defined in
+Feasible is a verdict of a topology. It means that the circuit can meet its targets with some values.
+The word for a design with its values is [compliant](#compliant). The tool does not give a verdict
+of a topology yet. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Feasible range
@@ -277,13 +267,10 @@ sheet lists the node in `imposed`, and the design gives the number. See
 
 ## Infeasible
 
-Infeasible is one of the five verdicts of a sheet. It is defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Four causes
-make a sheet infeasible where the design is sized: `no-solution`, `no-point` with a proof,
-`outside-range` with a proof, and `fails` for an ideal current source below 0 V. At a corner,
-`no-solution` and a proved `no-point` mean that these sizes have no operating point there, and the
-sheet is [non-compliant](#non-compliant). See
-[Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
+Infeasible is a verdict of a topology. It means that no values of its choices can meet the targets.
+A design that fails with its values is [non-compliant](#non-compliant) or has
+[no operating point](#no-operating-point). The tool does not give a verdict of a topology yet. It is
+defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Item
 
@@ -327,6 +314,22 @@ lists what differs. The result never changes the verdict of the sheet. The scree
 `a netlist…`, in the list of `Compare`. See
 [The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
 
+## Newer version
+
+A newer version of a sheet is its form after a change of an equation, a tie or a name in one of its designs. The
+other designs keep the earlier version until you update them. The mark `newer version` stands at the title of
+such a design. See [A newer version of the sheet](ui.md#a-newer-version-of-the-sheet).
+
+## No operating point
+
+No operating point is a [verdict](#verdict) of a design. The tool proved that no voltages and currents
+fit the values. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Four causes
+give it: `no-solution` and `no-point` with a proof, `impossible`, and `fails` for an ideal current
+source below 0 V. If the proof needs a voltage that the sheet requires, or a transistor in its
+[region](#region), the design is [non-compliant](#non-compliant). See
+[Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
+
 ## Nominal condition
 
 The nominal condition is the condition that the bench designates as nominal. Sheets size there by
@@ -336,11 +339,12 @@ the nominal condition with a star. See [Header chips](ui.md#header-chips).
 
 ## Non-compliant
 
-Non-compliant is a verdict of a sheet and of one point. It is defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. A point is
-non-compliant where a critical check fails by more than the [table error](#table-error), or where
-the tool proved that the sized design cannot hold a required voltage. A sheet is non-compliant where
-one of its points is, or where the sized design has no operating point at a corner.
+Non-compliant is a [verdict](#verdict) of a design. The circuit does not do what you asked. It is
+defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
+A critical check fails or a found value is outside its [typed range](#typed-range), in both cases by
+more than the [table error](#table-error). It is also the verdict where the tool proved one of three
+things. The circuit cannot hold a required voltage, no operating point has every transistor in its
+[region](#region), or the design has no operating point at a corner only.
 
 ## Operating point
 
@@ -502,8 +506,9 @@ voltage, as in `V_DS held at 0.9 V`. These words come from `SIMPLIFICATION_LABEL
 ## Simplified circuit
 
 The simplified circuit is the full circuit read under the simplifications that the designer
-declares. The tool solves it a second time, and the screen marks its values with ≈. A proof on it
-makes a sheet [infeasible](#infeasible) only where the full circuit has no design and no proof. See
+declares. The tool solves it a second time, and the screen marks its values with ≈. If the tool finds no
+operating point of the full circuit and has no proof, a proof on the simplified circuit gives the
+verdict [no operating point](#no-operating-point). See
 [A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
 
 ## Sized design
@@ -583,14 +588,14 @@ many also count. See [A read beyond the table](sheet-format.md#a-read-beyond-the
 ## Typed range
 
 A typed range holds the values that you accept for a choice or a node voltage that the tool finds.
-The tool searches it first. A value outside it is reported with the end that it misses. The design
-writes it as `range`, with `min` and `max`. See
+The tool searches it first. A value outside it makes the design [non-compliant](#non-compliant), and
+the result names the end that it misses. The design writes it as `range`, with `min` and `max`. See
 [The range a node voltage is searched in](sheet-format.md#the-range-a-node-voltage-is-searched-in).
 
 ## Undetermined
 
-Undetermined is a verdict of a sheet and of one point. A point that the tool did not calculate also
-leaves the sheet undetermined. It is defined in
+Undetermined is a [verdict](#verdict) of a design. The tool found no answer and proved nothing. A
+point that the tool did not calculate also leaves the design undetermined. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Value column
@@ -600,11 +605,11 @@ A value column is a column of a table that holds a measured quantity at each gri
 
 ## Verdict
 
-A verdict is the label of the result of a sheet, or of one point where it is checked. The verdict of
-the sheet follows the worst point: the design point, each end of the operating range and each
-condition that you check at. The five verdicts of a sheet and the five of a point are defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The keys
-are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
+A verdict is the label of the result of a design, over all points or at one point where it is
+checked. The points are the design point, each end of the operating range and each condition that you
+check at. The five words are defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The type is
+`DesignVerdict` in `src/sheet/states.ts`. See [Verdicts](sheet-format.md#verdicts) and
 [The checks and the verdict](ui.md#the-checks-and-the-verdict).
 
 ## Voltages

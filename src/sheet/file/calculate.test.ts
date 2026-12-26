@@ -100,7 +100,7 @@ describe('a sheet that differs from another one in typed values', () => {
     expect(sizesOf(a)).toEqual(sizesOf(b));
   });
 
-  it('keeps no proof that rests on the values of the other one', () => {
+  it('keeps no limit that rests on the values of the other one', () => {
     const run = (lines: LinedSheet) =>
       evaluateSheet(lines, table, undefined, { settings, rangePoint: 'none' });
     /** A pair whose gm asks for a tail current of 2*I_ref. The tail current ends at 10 µA. */
@@ -129,7 +129,7 @@ describe('a sheet that differs from another one in typed values', () => {
     ];
     for (const [title, first, next, verdict] of [
       ['down', high, past, 'undetermined'],
-      ['up', past, high, 'infeasible'],
+      ['up', past, high, 'non-compliant'],
     ] as const) {
       run(pair(title, first));
       const edited = pair(title, next);
@@ -146,7 +146,7 @@ describe('a circuit with the choices of its designer and nothing more', () => {
   const at = (name: string) => res.blocks!.find((b) => b.name === name)!.sizing!;
 
   it('has each size and each node voltage', () => {
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     for (const name of ['M1', 'M2', 'M3', 'M4', 'M5']) expect(at(name).W).toBeGreaterThan(0);
     expect(at('M2').W).toBeCloseTo(at('M1').W, 20);
     expect(res.values['V(vb)']).toBeCloseTo(at('M5').vgs, 12);
@@ -183,7 +183,7 @@ describe('a circuit with the choices of its designer and nothing more', () => {
         elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
       }),
     );
-    expect(back.verdict?.verdict).toBe('feasible');
+    expect(back.verdict?.verdict).toBe('compliant');
     for (const v of ['V(tail)', 'V(x)', 'V(out)'])
       expect(back.values[v]).toBeCloseTo(res.values[v], 9);
   });
@@ -192,7 +192,7 @@ describe('a circuit with the choices of its designer and nothing more', () => {
     // With the inputs at 0.5 V, the pair needs its source at about -0.02 V.
     const low = { vdd: 1.4, inp: 0.5, inn: 0.5 };
     expect(calculated(ota({ imposed: { ...low, vb: 'find' } })).verdict?.verdict).toBe(
-      'infeasible',
+      'no-operating-point',
     );
     const ideal = calculated(
       ota({
@@ -202,7 +202,7 @@ describe('a circuit with the choices of its designer and nothing more', () => {
         elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
       }),
     );
-    expect(ideal.verdict?.verdict).toBe('infeasible');
+    expect(ideal.verdict?.verdict).toBe('no-operating-point');
     expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
       'Raise the gm/ID of M1. No V(tail) meets',
     );
@@ -211,7 +211,7 @@ describe('a circuit with the choices of its designer and nothing more', () => {
   it('reads a transistor used as a capacitor at the voltage of its nodes', () => {
     const cap = { ...wired('MC', 'n', 'gnd out gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' };
     const back = calculated(ota({ transistors: [...ota().transistors!, cap] }));
-    expect(back.verdict?.verdict).toBe('feasible');
+    expect(back.verdict?.verdict).toBe('compliant');
     expect(back.values['V(out)']).toBeCloseTo(res.values['V(out)'], 9);
     expect(back.values.MC__cgg).toBeGreaterThan(0);
   });
@@ -253,7 +253,7 @@ describe('a second circuit with the widths of the first', () => {
 
   it('has the voltages of the first', () => {
     const { verdict, values } = twice(0.9);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     for (const n of ['tail', 'x', 'out'])
       expect(apart(values[`V(${n}_2)`], values[`V(${n})`])).toBeLessThan(1e-9);
   });
@@ -298,7 +298,7 @@ describe('the length of a transistor that follows from another one', () => {
       ],
       ...rest,
     });
-    expect(verdict?.verdict).toBe('feasible');
+    expect(verdict?.verdict).toBe('compliant');
     return values;
   };
 
@@ -338,7 +338,7 @@ describe('a typed drain voltage of a p-channel transistor', () => {
       elements: [{ name: 'I1', kind: 'I', between: ['x', 'gnd'], value: 1e-5 }],
     });
     for (const res of [alone, onNodes]) {
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(res.values.v).toBeCloseTo(-0.6, 9);
     }
     expect(onNodes.values['V(x)']).toBeCloseTo(1.2, 9);
@@ -454,7 +454,7 @@ describe('a circuit whose currents follow from one another', () => {
   /** The current of each transistor and the voltage of each node, for a circuit that has them all. */
   const solved = (file: Partial<FileSheet>) => {
     const { verdict, values } = calculated(ota({ params: [], ...file }));
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     return { V: (n: string) => values[`V(${n})`], I: (n: string) => values[`${n}__id`] };
   };
 
@@ -583,7 +583,7 @@ describe('common-source stages with resistor loads and typed widths', () => {
 
   it('are found from the input to the output, up to one that is outside its table', () => {
     const [one, two] = [[1e-5], [1e-5, 1e-6]].map((widths) => stages(0.5, 5e3, widths));
-    expect(one.verdict!.verdict).toBe('feasible');
+    expect(one.verdict!.verdict).toBe('compliant');
     expect(two.values['V(o1)']).toBeCloseTo(one.values['V(o1)'], 9);
     expect(two.values['V(o2)']).toBeUndefined();
     expect(two.warnings.find((w) => w.severity === 'error')!.message).toMatch(
@@ -593,7 +593,7 @@ describe('common-source stages with resistor loads and typed widths', () => {
 
   it('balance where only leakage flows', () => {
     const { verdict, values } = stages(0, 2e3, [1e-5]);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     expect(values['V(o1)']).toBeCloseTo(1.5, 5);
     expect(values.M1__id).toBeLessThan(1e-9);
   });
@@ -675,7 +675,7 @@ describe('a resistor or a source whose value is to find', () => {
     ['the part of it that is to find', undefined, '2*r', 3.5e4],
   ])('is a resistor that follows from %s', (_, range, value, r) => {
     const { values, verdict } = stage('R', value, { params: find('r', range), required });
-    expect(verdict?.verdict).toBe('feasible');
+    expect(verdict?.verdict).toBe('compliant');
     expect(values.r / r).toBeCloseTo(1, 6);
     expect(values['V(x)']).toBeCloseTo(0.8, 9);
   });
@@ -705,7 +705,7 @@ describe('a resistor or a source whose value is to find', () => {
       imposed: { vdd: 'find', in: 'find' },
       required,
     });
-    expect(verdict?.verdict).toBe('feasible');
+    expect(verdict?.verdict).toBe('compliant');
     expect(values['V(vdd)']).toBeCloseTo(0.8 + 1e-5 * 5e4, 9);
   });
 
@@ -730,7 +730,7 @@ describe('something in a file that its lines leave out', () => {
     ota({ ...over, elements: [R1] as unknown as FileSheet['elements'] });
 
   it('leaves the verdict undetermined, also where a requirement fails', () => {
-    expect(calculated(ota(gain(20))).verdict?.verdict).toBe('feasible');
+    expect(calculated(ota(gain(20))).verdict?.verdict).toBe('compliant');
     for (const rhs of [20, 100])
       for (const res of [
         calculated(withR1(gain(rhs))),
@@ -868,7 +868,7 @@ describe('a gm/ID that the tool finds', () => {
   it('is that of the transistor, and needs no range', () => {
     const file = loaded(gm_id('g'), { equations: [{ name: 'twice', expr: '2*g' }] });
     const res = calculated(file);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const { g, twice, 'V(x)': x } = res.values;
     expect(x).toBeCloseTo(1.1, 5);
     expect(g).toBe(res.values.M3__gm_id);
@@ -892,7 +892,7 @@ describe('a gm/ID that the tool finds', () => {
       required: { 'M5.id': 2e-5 },
     });
     const { verdict, values, blocks } = calculated(file);
-    expect(verdict?.verdict).toBe('feasible');
+    expect(verdict?.verdict).toBe('compliant');
     const [m5, m6] = ['M5', 'M6'].map((name) => blocks!.find((b) => b.name === name)!.sizing!);
     expect(m5.id / 2e-5).toBeCloseTo(1, 6);
     expect(values.g).toBe(values.M6__gm_id);
@@ -901,7 +901,7 @@ describe('a gm/ID that the tool finds', () => {
 
   it('is what a requirement on it says', () => {
     const { verdict, values } = calculated(loaded(gm_id('g'), { required: { g: '2*4' } }));
-    expect([verdict?.verdict, values.g]).toEqual(['feasible', 8]);
+    expect([verdict?.verdict, values.g]).toEqual(['compliant', 8]);
   });
 
   it('stays to pick where nothing gives it', () => {
@@ -939,33 +939,33 @@ describe('a value that is found outside the range of its choice', () => {
     checks: [{ id: 'gain', lhs: 'M1.gm/M2.gds', op: '>=', rhs, kind: 'critical' }],
   });
 
-  it('is infeasible where the current of one half is already past the range', () => {
+  it('is non-compliant where the current of one half is already past the range', () => {
     const { res, says } = tail({ min: 1e-6, max: 1e-5 });
     expect(says).toEqual([
-      'infeasible',
+      'non-compliant',
       'M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA.',
     ]);
     expect(res.values.I_tail / 4e-5).toBeCloseTo(1, 5);
     expect(res.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
   });
 
-  it('is undetermined where the proof needs the current of the other half', () => {
+  it('is non-compliant where only the two currents together are past the range', () => {
     const needs = 'M1.id = 20 µA needs I_tail = 40 µA, but its range';
-    expect(tail({ max: 3e-5 }).says).toEqual(['undetermined', `${needs} ends at 30 µA.`]);
-    expect(tail({ min: 5e-5 }).says).toEqual(['undetermined', `${needs} starts at 50 µA.`]);
+    expect(tail({ max: 3e-5 }).says).toEqual(['non-compliant', `${needs} ends at 30 µA.`]);
+    expect(tail({ min: 5e-5 }).says).toEqual(['non-compliant', `${needs} starts at 50 µA.`]);
   });
 
   it('names the current that is typed in the transistor', () => {
     const transistors = ota().transistors!.map((t) => (t.name === 'M1' ? { ...t, id: 2e-5 } : t));
     expect(tail({ min: 1e-6, max: 1e-5 }, { transistors }).says).toEqual([
-      'infeasible',
+      'non-compliant',
       'M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA.',
     ]);
   });
 
   it('is inside at an end of the range', () => {
-    expect(tail({ min: 4e-5, max: 1e-4 }).says).toEqual(['feasible', '']);
-    expect(tail({ min: 1e-6, max: 4e-5 }).says).toEqual(['feasible', '']);
+    expect(tail({ min: 4e-5, max: 1e-4 }).says).toEqual(['compliant', '']);
+    expect(tail({ min: 1e-6, max: 4e-5 }).says).toEqual(['compliant', '']);
   });
 
   const fromGm = (gm: string, needed: string) =>
@@ -977,33 +977,33 @@ describe('a value that is found outside the range of its choice', () => {
       },
     );
 
-  it('is infeasible where a required gm needs a larger current', () => {
+  it('is non-compliant where a required gm needs a larger current', () => {
     const { res, says } = fromGm('M1.gm', '30*I_ref');
     expect(says).toEqual([
-      'infeasible',
+      'non-compliant',
       'M1.gm = 30*I_ref needs I_tail = 40 µA, but its range ends at 10 µA.',
     ]);
     expect(res.values.I_tail / 4e-5).toBeCloseTo(1, 5);
   });
 
-  it('is proved from twice a gm with a typed gm/ID, where no value is found', () => {
+  it('is known from twice a gm with a typed gm/ID, where no value is found', () => {
     const { res, says } = fromGm('2*M1.gm', '60*I_ref');
     expect(says).toEqual([
-      'infeasible',
+      'non-compliant',
       '2*M1.gm = 60*I_ref needs I_tail of at least 20 µA, but its range ends at 10 µA.',
     ]);
     expect(res.values.I_tail).toBeUndefined();
   });
 
-  it('is proved while other values are still to set', () => {
+  it('is known while other values are still to set', () => {
     const transistors = ota().transistors!.map((t) => {
       const { gm_id: _, ...rest } = t as unknown as Record<string, unknown>;
       return t.name === 'M3' ? rest : t;
     });
-    expect(tail({ min: 1e-6, max: 1e-5 }, { ...inM1, transistors }).says[0]).toBe('infeasible');
+    expect(tail({ min: 1e-6, max: 1e-5 }, { ...inM1, transistors }).says[0]).toBe('non-compliant');
   });
 
-  it('is not proved from a requirement that has no value yet', () => {
+  it('is not known from a requirement that has no value yet', () => {
     const [verdict, reason] = tail(
       { min: 1e-6, max: 1e-5 },
       { required: { I_tail: 'SR*1e-12' }, params: [{ name: 'SR', owner: 'spec', unit: 'V/s' }] },
@@ -1022,27 +1022,24 @@ describe('a value that is found outside the range of its choice', () => {
     );
   });
 
-  it('comes after a requirement that fails, unless it is proved', () => {
-    const fails = { ...inM1, ...gain('1e6') };
-    const { res, says } = tail({ min: 1e-6, max: 3e-5 }, fails);
+  it('stands in the reason beside a requirement that fails', () => {
+    const { res, says } = tail({ min: 1e-6, max: 3e-5 }, { ...inM1, ...gain('1e6') });
     expect(says[0]).toBe('non-compliant');
-    // The reason stays beside the value.
-    expect(res.items!.find((i) => i.name === 'I_tail')).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'outside-range', data: { limit: 3e-5 } },
-    });
-    expect(tail({ min: 1e-6, max: 1e-5 }, fails).says[0]).toBe('infeasible');
+    expect(res.verdict!.failed.map((f) => [f.name, f.cause.kind])).toEqual([
+      ['I_tail', 'outside-range'],
+      ['gain', 'fails'],
+    ]);
   });
 
   it('is named where it is the voltage of a node', () => {
     const gate = (range: object) =>
       said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } }).says;
     const [verdict, reason] = gate({ min: 0.05, max: 0.15 });
-    expect(verdict).toBe('undetermined');
+    expect(verdict).toBe('non-compliant');
     expect(reason).toMatch(
       /^V\(vb\) = V_GS of transistor M5 needs V_b = 0\.5\d+ V, but its range ends at 0\.15 V\.$/,
     );
-    expect(gate({ min: 0.05, max: 1.5 })).toEqual(['feasible', '']);
+    expect(gate({ min: 0.05, max: 1.5 })).toEqual(['compliant', '']);
   });
 
   it('is only a warning in a block that the sheet around it gives the value', () => {
@@ -1061,12 +1058,12 @@ describe('a value that is found outside the range of its choice', () => {
       } as unknown as FileSheet);
     const message = 'block "a": I_tail = 40\u00a0µA, but its range ends at 10\u00a0µA.';
     const typed = around({}, { I_tail: 4e-5 });
-    expect(typed.verdict?.verdict).toBe('feasible');
+    expect(typed.verdict?.verdict).toBe('compliant');
     expect(typed.warnings).toContainEqual(
       expect.objectContaining({ severity: 'warning', message }),
     );
     const found = around(inM1, {});
-    expect(found.verdict?.verdict).toBe('infeasible');
+    expect(found.verdict?.verdict).toBe('non-compliant');
     expect(verdictReason(found.verdict!, found.items).map(lineText)).toEqual([
       'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA in block a, but its range ends at 10\u00a0µA.',
     ]);
@@ -1085,9 +1082,9 @@ describe('typed currents that contradict each other', () => {
   /** The OTA with a tail current and the current of M1, and what else changes. */
   const pair = (I_tail: number | undefined, id: number, over: object = {}): FileSheet =>
     ota({ params: typed(I_tail), transistors: own, required: { 'M1.id': id }, ...over });
-  /** The items that are outside their range. */
-  const outside = (items: readonly Item[]) =>
-    items.flatMap((i) => (i.status === 'failed' && i.cause.kind === 'outside-range' ? [i] : []));
+  /** The items with a value that the circuit cannot take. */
+  const impossible = (items: readonly Item[]) =>
+    items.flatMap((i) => (i.status === 'failed' && i.cause.kind === 'impossible' ? [i] : []));
   /** The verdict, with its reason and what to change. */
   const said = (file: FileSheet): string[] => {
     const { verdict, items } = calculated(file);
@@ -1103,26 +1100,26 @@ describe('typed currents that contradict each other', () => {
   });
   const fix = 'Change one of the two, or swap the drain and the source of M2.';
 
-  it('are infeasible, and the reason names them and the transistor', () => {
+  it('have no operating point, and the reason names them and the transistor', () => {
     const reason =
       'M1.id = 20 µA and I_tail = 10 µA contradict each other, because M2 would need −10 µA.';
-    expect(said(pair(1e-5, 2e-5))).toEqual(['infeasible', reason, fix]);
+    expect(said(pair(1e-5, 2e-5))).toEqual(['no-operating-point', reason, fix]);
     expect(standardProblems(reason)).toEqual([]);
     expect(standardProblems(fix)).toEqual([]);
   });
 
   it('are named by the gm and the gm/ID that give a current', () => {
     expect(said(pair(1e-5, 0, { required: { 'M1.gm': 3e-4 } }))).toEqual([
-      'infeasible',
+      'no-operating-point',
       'M1.gm = 300 µS, M1.gm_id = 15 /V and I_tail = 10 µA contradict each other, ' +
         'because M2 would need −10 µA.',
       'Change one of them, or swap the drain and the source of M2.',
     ]);
   });
 
-  it('are infeasible where a transistor is drawn with its drain and source swapped', () => {
+  it('have no operating point where a transistor is drawn with its drain and source swapped', () => {
     expect(said(pair(1e-5, 5e-6, swapped()))).toEqual([
-      'infeasible',
+      'no-operating-point',
       'M1.id = 5 µA and I_tail = 10 µA contradict each other, because M2 would need −5 µA.',
       fix,
     ]);
@@ -1132,7 +1129,7 @@ describe('typed currents that contradict each other', () => {
       'undetermined',
       'The tool does not calculate with bidirectional of transistor M2 yet.',
     ]);
-    expect(outside(calculated(bothWays).items!)).toEqual([]);
+    expect(impossible(calculated(bothWays).items!)).toEqual([]);
   });
 
   it('name the block that has them', () => {
@@ -1148,7 +1145,7 @@ describe('typed currents that contradict each other', () => {
       sheets: [{ name: 'ota', sheet: { ...block, imposed: { vb: 'find' } } }],
     } as unknown as FileSheet;
     expect(said(around)).toEqual([
-      'infeasible',
+      'no-operating-point',
       'amp.M1.id = 20 µA and I_b = 10 µA contradict each other, because amp.M2 would need −10 µA.',
       'Change one of the two, or swap the drain and the source of amp.M2.',
     ]);
@@ -1168,14 +1165,14 @@ describe('typed currents that contradict each other', () => {
       elements: [{ name: 'R_t', kind: 'R', between: ['tail', 'gnd'], value: 2e4 }],
     });
     expect(said(file)).toEqual([
-      'infeasible',
+      'no-operating-point',
       'M1.id = 20 µA, R_t = 20 kΩ and V(tail) = 0.2 V contradict each other, because M2 would need −10 µA.',
       'Change one of them, or swap the drain and the source of M2.',
     ]);
   });
 
   it.each<[string, FileSheet, string]>([
-    ['the tail current is large enough', pair(2e-5, 1e-5), 'feasible'],
+    ['the tail current is large enough', pair(2e-5, 1e-5), 'compliant'],
     ['the tail current is empty', pair(undefined, 2e-5), 'undetermined'],
     [
       'each side has a typed current',
@@ -1185,12 +1182,12 @@ describe('typed currents that contradict each other', () => {
   ])('is not the reason where %s', (_, file, verdict) => {
     const { verdict: is, items } = calculated(file);
     expect(is?.verdict).toBe(verdict);
-    expect(outside(items!)).toEqual([]);
+    expect(impossible(items!)).toEqual([]);
   });
 
   it('count from the smallest current that is not rounding', () => {
     expect(said(pair(2e-5, 2.00001e-5))).toEqual([
-      'infeasible',
+      'no-operating-point',
       'M1.id = 20 µA and I_tail = 20 µA contradict each other, because M2 would need −100 pA.',
       fix,
     ]);
@@ -1203,7 +1200,7 @@ describe('typed currents that contradict each other', () => {
 
   it('decide it before a requirement that fails', () => {
     const checks = [{ id: 'high', lhs: 'I_tail', op: '>=', rhs: '1', kind: 'critical' }];
-    expect(said(pair(1e-5, 2e-5, { checks }))[0]).toBe('infeasible');
+    expect(said(pair(1e-5, 2e-5, { checks }))[0]).toBe('no-operating-point');
   });
 
   it('leave the value of a current whose rest is zero', () => {
@@ -1220,8 +1217,8 @@ describe('typed currents that contradict each other', () => {
       elements: [branch('I1', 1e-5), branch('I2', 2e-5), branch('I3', 'I_b')],
     } as unknown as FileSheet;
     const { verdict, items } = calculated(file);
-    expect(verdict?.verdict).not.toBe('infeasible');
-    expect(outside(items!)).toEqual([]);
+    expect(verdict?.verdict).not.toBe('no-operating-point');
+    expect(impossible(items!)).toEqual([]);
   });
 });
 
@@ -1304,7 +1301,7 @@ describe('an operating range that cannot be right', () => {
 
   it('is right with the design point at one of its ends', () => {
     expect(across({ min: 0.5, max: 0.55 })).toMatchObject({
-      verdict: 'feasible',
+      verdict: 'compliant',
       ends: ['compliant', 'compliant'],
     });
   });
@@ -1382,7 +1379,7 @@ describe('a sheet with a mistake', () => {
     expect(values).toEqual(calculated(ota()).values);
     // No number depends on that voltage, so the verdict stays and the check gives a warning.
     const res = runSheet(readSheet(unused).lines!, table, undefined, { settings });
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.warnings.filter(({ message }) => message.includes('vcc'))).toEqual([
       expect.objectContaining({
         severity: 'warning',
@@ -1938,7 +1935,7 @@ describe('a column that only the table of a transistor has', () => {
   it('has a value', () => {
     const res = calculated(file, withColumns(table, { rg: 120 }));
     expect(res.values.x).toBeCloseTo(240, 9);
-    expect(said(res)).toEqual(['feasible']);
+    expect(said(res)).toEqual(['compliant']);
   });
 
   it('is missing where the table has no such column', () => {

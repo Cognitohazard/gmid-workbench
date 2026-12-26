@@ -258,6 +258,8 @@ export function join(
   const put = (value: FileParam, held: DesignValue, place: Place): void => {
     const param = value as { -readonly [K in keyof DesignValue]?: DesignValue[K] } & FileParam;
     const says = wordsOf(place.location);
+    /** The range is refused alone, because the number beside it still has its place. */
+    const keyIn = (key: keyof DesignValue): Place => ({ ...place, path: [...place.path, key] });
     const isMade = param.name !== addressOf(param.name);
     // What the tool finds, and what has a range to find it in, is a choice.
     if (isMade && (held.value === FIND || held.range)) param.owner = 'choice';
@@ -265,15 +267,18 @@ export function join(
     if (held.range)
       if (param.owner === 'spec')
         report(
-          place,
+          keyIn('range'),
           `${says} comes from outside. Give it an operating range in place of a range.`,
         );
       else if (param.range)
-        report(place, `The sheet sets the range of ${says}. ${unused('range')}`);
+        report(keyIn('range'), `The sheet sets the range of ${says}. ${unused('range')}`);
       else param.range = held.range;
     if (held.operatingRange)
       if (param.owner === 'choice')
-        report(place, `${says} is a choice. Give it a range in place of an operating range.`);
+        report(
+          keyIn('operatingRange'),
+          `${says} is a choice. Give it a range in place of an operating range.`,
+        );
       else param.operatingRange = joined(param, held).operatingRange as typeof param.operatingRange;
     entries.set(value, { ...entryAt(value), written: { ...value } });
     mark(value, 'value', place);
@@ -329,7 +334,8 @@ export function join(
     if (sigmas !== undefined) giveOwn(check, 'sigmas', sigmas, place);
     if (limit === undefined) continue;
     const value = valueAt(top, limitOf(id), { path: place.path, prefix: '', toFind: false });
-    if (value && 'refused' in value) report(place, value.refused);
+    const own = isObject(requirements[id]) ? { ...place, path: [...place.path, 'limit'] } : place;
+    if (value && 'refused' in value) report(own, value.refused);
     else if (value) put(value, { value: limit }, { ...place, location: limitOf(id) });
   }
 
