@@ -406,6 +406,22 @@ input[aria-invalid='true'] {
   font-size: var(--head);
   color: var(--muted);
 }
+/* ---------- A name in a text of a sheet panel that leads to its row. A label is words, set in the text
+   face; a scripting name stays in the code face. */
+.nameref {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  /* Below the descenders, so an underscore in a name (V_tail) stays visible. */
+  text-underline-offset: 0.3em;
+}
+.nameref.lab code {
+  font-family: inherit;
+}
 /* ---------- What a sheet says about a chart or a map: a caption, and a sentence on its own. */
 .scap {
   font-size: calc(0.76rem * var(--text-scale));

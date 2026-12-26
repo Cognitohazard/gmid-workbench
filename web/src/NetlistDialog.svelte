@@ -38,6 +38,7 @@
   import { CONTROL_HELP } from './help';
   import type { NetlistCompare } from './netlistcompare.svelte';
   import { sizeQuestions } from './netlistquestions';
+  import ItemLine from './ItemLine.svelte';
   import NetlistSource from './NetlistSource.svelte';
   import Remarks from './Remarks.svelte';
 
@@ -298,10 +299,6 @@
     result?.pairs.find((p) => p.sheet === sheet && p.by === 'choice')?.netlist ?? '';
 </script>
 
-{#snippet line(l: Line)}{#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else}<code
-        >{seg.text}</code
-      >{/if}{/each}{/snippet}
-
 {#snippet names(list: readonly string[])}{#each list as name, k (name)}{k
       ? k === list.length - 1
         ? ' and '
@@ -317,13 +314,13 @@
 {#snippet components(list: readonly ComparedComponent[], side: 'sheet' | 'netlist')}
   <dl class="parts" data-only-in={side}>
     {#each list as c (c.id)}
-      <dt>{@render line(side === 'sheet' ? componentName(c.id) : [nm(c.id)])}</dt>
+      <dt><ItemLine line={side === 'sheet' ? componentName(c.id) : [nm(c.id)]} /></dt>
       <dd>
-        {@render line(
-          c.nodes.length === 2 && (c.value || side === 'sheet')
+        <ItemLine
+          line={c.nodes.length === 2 && (c.value || side === 'sheet')
             ? componentText(c, (w) => [nm(side === 'sheet' ? w : nodeName(w))])
-            : [{ kind: 'expr', text: c.lines[0]?.text ?? '' }],
-        )}
+            : [{ kind: 'expr', text: c.lines[0]?.text ?? '' }]}
+        />
       </dd>
     {/each}
   </dl>
@@ -378,14 +375,14 @@
 {#snippet answerList()}
   {#if answers.length}
     <p>
-      {@render line(commas(answers))}
+      <ItemLine line={commas(answers)} />
       <button class="link" onclick={() => (changing = true)} data-change-answers>change</button>
     </p>
   {/if}
 {/snippet}
 
 {#snippet pairTable()}
-  {#each missingTexts as l, k (k)}<p>{@render line(l)}</p>{/each}
+  {#each missingTexts as l, k (k)}<p><ItemLine line={l} /></p>{/each}
   {#if pairs.length}
     <table class="which" data-pairs>
       <thead><tr><th>sheet, then netlist</th><th>W</th><th>L</th></tr></thead>
@@ -393,19 +390,19 @@
         <tbody>
           <tr>
             <td
-              >{@render line(transistorName(p.sheet))}
+              ><ItemLine line={transistorName(p.sheet)} />
               <span class="muted">{p.a.model}</span></td
             >
-            <td>{@render line(size(p.a.W))}</td>
-            <td>{@render line(size(p.a.L))}</td>
+            <td><ItemLine line={size(p.a.W)} /></td>
+            <td><ItemLine line={size(p.a.L)} /></td>
           </tr>
           <tr>
             <td
               ><code>{p.b.names.join(', ')}</code>
               <span class="muted">{p.b.model}</span></td
             >
-            <td>{@render line(size(p.b.W))}</td>
-            <td>{@render line(size(p.b.L))}</td>
+            <td><ItemLine line={size(p.b.W)} /></td>
+            <td><ItemLine line={size(p.b.L)} /></td>
           </tr>
         </tbody>
       {/each}
@@ -429,7 +426,7 @@
 {/snippet}
 
 {#snippet deviceType(d: DeviceTypePair)}
-  <span>{@render line(deviceTypeText(d))}</span>
+  <span><ItemLine line={deviceTypeText(d)} /></span>
   <span class="seg" role="group" aria-label={lineText(deviceTypeText(d))}>
     {#each [[true, 'yes'], [false, 'no']] as const as [same, label] (label)}<button
         type="button"
@@ -460,7 +457,7 @@
       onclick={() => toggle(key)}
       data-closed-line
       >{@render twisty(isOpen(key))}<span>{name}</span>
-      <span class="muted">{@render line(summary)}</span></button
+      <span class="muted"><ItemLine line={summary} /></span></button
     >
     {#if isOpen(key)}<div class="body">{@render body()}</div>{/if}
   </div>
@@ -528,7 +525,7 @@
           onPick={(value) => (said[q.key] = value)}
           data-netlist-question={q.key}
         >
-          {#snippet question()}{@render line(q.text)}{/snippet}
+          {#snippet question()}<ItemLine line={q.text} />{/snippet}
         </AnswerRow>
       {/each}
       <p>
@@ -557,7 +554,7 @@
             <tbody>
               {#each result.sheet as d (d.id)}
                 <tr data-pair-part={d.id}>
-                  <td>{@render line(transistorName(d.id))}</td>
+                  <td><ItemLine line={transistorName(d.id)} /></td>
                   <td class="muted">{d.polarity}-channel</td>
                   <td>
                     <select
@@ -626,32 +623,34 @@
                     class="opener"
                     aria-expanded={isOpen(key)}
                     onclick={() => toggle(key)}
-                    >{@render twisty(isOpen(key))}{@render line(d.row.what)}</button
+                    >{@render twisty(isOpen(key))}<ItemLine line={d.row.what} /></button
                   ></span
                 >
-                <span role="cell">{@render line(d.row.sheet)}</span>
-                <span role="cell">{@render line(d.row.netlist)}</span>
+                <span role="cell"><ItemLine line={d.row.sheet} /></span>
+                <span role="cell"><ItemLine line={d.row.netlist} /></span>
                 {#if d.row.look && !isOpen(key)}
-                  <span role="cell" class="wide muted" data-look>{@render line(d.row.look)}</span>
+                  <span role="cell" class="wide muted" data-look
+                    ><ItemLine line={d.row.look} /></span
+                  >
                 {/if}
               </div>
               {#if isOpen(key)}
                 <div role="row" class="more" data-difference-more>
                   <div role="cell">
-                    {#if d.row.headSaysMore}<p>{@render line(d.head)}</p>{/if}
+                    {#if d.row.headSaysMore}<p><ItemLine line={d.head} /></p>{/if}
                     <dl>
                       {#each [['sheet', d.sheet], ['netlist', d.netlist]] as const as [side, lines] (side)}
                         {#if lines.length}
                           <dt>{side}</dt>
                           <dd>
-                            {#each lines as l, j (j)}<p>{@render line(l)}</p>{/each}
+                            {#each lines as l, j (j)}<p><ItemLine line={l} /></p>{/each}
                           </dd>
                         {/if}
                       {/each}
                     </dl>
                     {#if d.look.length}
                       <p class="look">
-                        {#each d.look as l, j (j)}{j ? ' ' : ''}{@render line(l)}{/each}
+                        {#each d.look as l, j (j)}{j ? ' ' : ''}<ItemLine line={l} />{/each}
                       </p>
                     {/if}
                   </div>
@@ -674,12 +673,12 @@
         <div class="questions">
           {#each result.undecided as g (g.sheet[0])}
             <div data-question="parts">
-              <p>{@render line(undecidedText(g))}</p>
+              <p><ItemLine line={undecidedText(g)} /></p>
               <ul class="choose">
                 {#each g.sheet as id (id)}
                   <li>
                     <label
-                      >{@render line(transistorName(id))}
+                      ><ItemLine line={transistorName(id)} />
                       <select
                         class="sel"
                         value=""
@@ -705,7 +704,7 @@
           {/each}
           {#if unchecked.length}
             <div class="q" data-question="ports">
-              <span>{@render line(portsQuestion)}</span>
+              <span><ItemLine line={portsQuestion} /></span>
               <span class="seg" role="group" aria-label={lineText(portsQuestion)}
                 ><button
                   type="button"
@@ -822,7 +821,8 @@
   p {
     margin: 0;
   }
-  code {
+  code,
+  :is(.asked, .cols, .result) :global(code) {
     font-family: var(--mono);
     font-size: 0.95em;
     overflow-wrap: anywhere;
