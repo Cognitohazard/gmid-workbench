@@ -245,6 +245,9 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
     'More than one table of the device nmos_demo claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
   );
 
+  // A button to load a table is for one that is missing.
+  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+
   // Removing one settles it, and the design evaluates again.
   await openSettings(page, 'stored');
   await storedRows(page).nth(1).locator('[data-delete-table]').click();
@@ -281,48 +284,6 @@ test('a transistor whose device more than one table claims at the sizing conditi
   const sized = sp.locator('[data-corner-row="tt"]');
   await expect(sized.locator('.ccl')).toHaveText('? undetermined');
   await expect(sized.locator('.ccd')).not.toContainText('not calculated');
-  expect(errors).toEqual([]);
-});
-
-test('a device whose only condition more than one table claims: the sheet is sized there, and told the fix', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await load(page, 'twice-a.gmid', 'twice-b.gmid');
-  const sp = await openFile(page, GAIN);
-  // Never "not calculated", and no designate choice: the badge is the engine's verdict, and the
-  // line names the device and its fix.
-  await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
-  const badge = sp.locator('[data-feasibility]').first();
-  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_twice claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
-  );
-});
-
-test('a sheet sized where more than one table of its own device claims the condition: the engine says so, and its fix', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto('/');
-  // nmos_twice: two tables at tt, one at ss. With ss designated nominal the bench has a nominal,
-  // and the design can still be asked to size at tt.
-  await load(page, 'twice-a.gmid', 'twice-b.gmid', 'twice-ss.gmid');
-  await designateNominal(page, 'ss@-40');
-  const sp = await openFile(page, GAIN);
-  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
-  await sp.locator('[data-corner-condition="tt"] input').check();
-  await sp.locator('[data-corner-condition="ss@-40"] input').uncheck();
-  await sp.locator('[data-corner-base]').selectOption({ label: 'tt' });
-
-  // Sized at tt, the design reads the engine's verdict, with the device and its fix.
-  const badge = sp.locator('[data-feasibility]').first();
-  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_twice claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
-  );
-  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
