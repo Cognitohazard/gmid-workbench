@@ -24,7 +24,6 @@
     setByText,
     simulateClause,
     simulateHint,
-    type DesignVerdict,
     isMeasured,
     isProofOfKnown,
     isWithinTableError,
@@ -142,8 +141,13 @@
     lookOf,
     NEAR_MISS,
     shownAs,
-    wordClass,
     wordOf,
+    passes,
+    fails,
+    isNear,
+    noAnswer,
+    misses,
+    pointWord,
     type CheckMark,
     type ShownVerdict,
   } from './verdict';
@@ -1248,33 +1252,6 @@
         await goToField(view.id);
       })();
   }
-
-  // ── What the header says: the verdict of the sheet over every point, and the count of the points
-  // that comply. A corner that is undetermined or was not calculated is counted as exactly that,
-  // never as a pass and never as a failure.
-  /** Whether a verdict passes, fails, misses by less than the table error or gives no answer, and the colour
-   *  of a corner row. */
-  const VERDICT_CLASS: Record<DesignVerdict | 'not-calculated', 'ok' | 'no' | 'near' | 'skip'> = {
-    compliant: 'ok',
-    'non-compliant': 'no',
-    'no-operating-point': 'no',
-    borderline: 'near',
-    undetermined: 'skip',
-    'not-calculated': 'skip',
-  };
-  type Point = Pick<CompliancePoint, 'verdict'>;
-  /** What the numbers of a point say. A miss counts as one before it is compared with its table error. */
-  const verdictOf = (pt: Point | undefined): DesignVerdict | 'not-calculated' =>
-    pt?.verdict?.verdict ?? 'not-calculated';
-  const classOf = (pt: Point): string => VERDICT_CLASS[verdictOf(pt)];
-  const passes = (pt: Point): boolean => classOf(pt) === 'ok';
-  const fails = (pt: Point): boolean => classOf(pt) === 'no';
-  const isNear = (pt: Point): boolean => classOf(pt) === 'near';
-  /** Whether the engine has no answer at a point: undetermined, or not calculated. */
-  const noAnswer = (pt: Point): boolean => classOf(pt) === 'skip';
-  /** The verdict of a point in words. */
-  const misses = (pt: Point): boolean => fails(pt) || isNear(pt);
-  const pointWord = (pt: Point): string => wordOf(shownAs(pt.verdict));
   const hardware = $derived(
     baseKey ? `the hardware sized at ${condText(baseKey)}` : 'the same hardware',
   );
@@ -1423,7 +1400,7 @@
         for (const pt of r.points) {
           if (!fails(pt) || !stopOf(pt.verdict)) continue;
           const text = noPointLine(pt.verdict!);
-          if (text || verdictOf(pt) === 'no-operating-point')
+          if (text || pt.verdict?.verdict === 'no-operating-point')
             return { at: { key: r.key, rangeEnd: pt.rangeEnd }, text, lines: pointLines(r, pt) };
         }
       return undefined;
@@ -1564,7 +1541,7 @@
       .join('\n');
   const runClass = (r: ConditionRun): string => {
     const v = conditionVerdict(r);
-    return v?.notCompared ? '' : VERDICT_CLASS[v?.verdict ?? 'not-calculated'];
+    return v?.notCompared ? '' : lookOf(v?.verdict).row;
   };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
@@ -2552,7 +2529,7 @@
            follow. -->
       {#snippet leadLine()}
         <p class="slead" class:old={isUpdating}>
-          {#snippet word()}<b class="vw {isComparing ? 'calc' : wordClass(v)}"
+          {#snippet word()}<b class="vw {isComparing ? 'calc' : lookOf(v).word}"
               >{capital(wordOf(badgeVerdict))}</b
             >{verdictPlace}{/snippet}
           {#if openItems}{@render word()}<OpenItems

@@ -10,7 +10,7 @@
   import { countText, openEntries, type CountedFile, type FileRows } from './filerows';
   import { versionGroups, type Moved } from './newerversion';
   import { otherDesign } from './otherDesign.svelte';
-  import { LOOK, wordClass } from './verdict';
+  import { LOOK } from './verdict';
 
   let {
     name,
@@ -103,7 +103,7 @@
     <p class="none" role="status">calculating {subject}</p>
   {:else if next && next !== 'not-calculated' && verdict !== 'not-calculated' && next !== verdict}
     <p data-verdict-change>
-      <span class="g {wordClass(next)}" aria-hidden="true">{LOOK[next].glyph}</span>
+      <span class="g {LOOK[next].word}" aria-hidden="true">{LOOK[next].glyph}</span>
       {changeWith(next)}{#if open}: {countText(open)}{:else if why}{why.at === undefined
           ? ''
           : ` at ${why.at}`}: {why.text}{/if}{#each missed as { nameHtml }, i (nameHtml)}{@const field =
