@@ -118,8 +118,11 @@ The command prints a report as JSON:
 - `--sizes` writes the size that the netlist gives a part under its name. A transistor shows W/L in µm and the number of copies in parallel, for example `5/0.5 ×4`. W is the width of one copy with all its fingers. A resistor, a capacitor or a source shows its value, for example `100k`. Where the netlist does not determine a number, its expression stands there.
 - `--no-symmetry` lets the matched transistors of an amplifier stand off its axis where that makes the lines shorter. Without the option, they stand on both sides of the input pair.
 - `--no-gate-lines` keeps every line off the transistors. Without the option, one straight line joins the gates of a row and runs through the transistors between them.
+- `--line-jumps` draws a small arc where a line crosses another one that it does not join. Without the option, the two lines cross straight, and only a dot marks a connection.
 
-A call of a subcircuit that the netlist does not define is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the netlist, and `--circuit` draws that circuit.
+Equal parts in parallel are one part with their number under its name, for example `×8` for the large side of a bandgap. They have one model, one size and the same nodes. Boxes stay apart. The report names them under `notes`, and a browser shows their names while the pointer is on the part.
+
+A call of a subcircuit that the netlist does not define is a bipolar transistor where its name has `npn` or `pnp`, for example `sky130_fd_pr__pnp_05v5_W3p40L3p40`. Its nodes are read as collector, base, emitter and substrate, and a line under `notes` says so. For another order, name the ports in the netlist with `c`, `b`, `e` and `s`, for example `.subckt mypnp e b c` and `.ends`. Any other such call is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the netlist, and `--circuit` draws that circuit.
 
 Of a CDL netlist, the command reads the subcircuits, their parts and their calls. It skips the lines that start with `*.`, so a global node needs a `.GLOBAL` line or a name that ends with `!`. It cannot read a call that names its ports with `$PINS`, and the report lists such a call under `unread`.
 
