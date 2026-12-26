@@ -800,7 +800,8 @@ function relationsOf({ devices, components }: Side, ports: readonly string[]): R
  * others, form a group. The scale of a transistor is its size in the netlist over its size in the
  * sheet. Where all scales of a group are equal, every ratio is kept. Otherwise each transistor whose
  * scale differs from that of the most others is one difference, so one wrong width in a mirror of
- * four is reported once and not three times.
+ * four is reported once and not three times. A size that the netlist gives as a name compares only with
+ * the sizes of that name.
  */
 function sizesOf(
   setup: Setup,
@@ -851,8 +852,8 @@ function sizesOf(
       const scale = new Map(group.map((i) => [i, scales[of](i)]));
       const agree = (i: number, j: number): boolean =>
         same(scale.get(i), scale.get(j), RATIO_TOL + 1e-9);
-      // Two sizes that the file gives as different texts may still be equal, so only equal texts compare.
       const written = group.filter((i) => scale.get(i));
+      // Two names in a file may stand for one size, so only the scales of one unit compare.
       for (const sized of grouped(written, (i) => scale.get(i)!.unit).values()) {
         const votes = (i: number): number => sized.filter((j) => agree(j, i)).length;
         const [head] = [...sized].sort(
