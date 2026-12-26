@@ -3473,7 +3473,6 @@ export function withheldClause(r: WithheldOn): Line {
       return t`${n} did not settle`;
     case 'limit':
       return t`the engine reached its calculation limit`;
-      return t`the statement on ${n} is false`;
     case 'outside-range':
       return t`${n} is outside its range`;
     case 'impossible':
