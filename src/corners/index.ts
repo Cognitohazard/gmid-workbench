@@ -1266,9 +1266,10 @@ function heldFrom(
 
 /** What one checked point of a design gives a search (PointProbe). */
 export interface ProbedPoint {
-  /** Whether the point answers for its design: the engine calculated it, its run raised no error,
-   *  and the design rests on no assumed voltage. A value that only advisory requirements read raises
-   *  none, so the point still answers without it, and its verdict may then be undetermined. */
+  /** Whether the point answers for its design: the engine calculated it, its run raised no error, no
+   *  requirement misses that another operating point can meet, and the design rests on no assumed
+   *  voltage. A value that only advisory requirements read raises none, so the point still answers
+   *  without it, and its verdict may then be undetermined. */
   readonly answered: boolean;
   /** Whether it answers, and its verdict is not undetermined, for example because of a mistake in an
    *  equation that no requirement reads. */
@@ -1412,7 +1413,9 @@ export function pointProbe(
         rangeEnd === undefined
           ? made.result !== undefined && whyUnmeasured(made.result) === undefined
           : end !== undefined && rangeEndFinished(end);
-      const answered = measured && !prepared.assumptions.length;
+      // A miss that another operating point can meet says nothing about the design.
+      const isOpen = !!report?.items?.some((i) => i.status === 'failed' && i.openBy);
+      const answered = measured && !isOpen && !prepared.assumptions.length;
       const { verdict } = made.points.find((p) => p.rangeEnd === rangeEnd)?.verdict ?? {};
       return {
         answered,

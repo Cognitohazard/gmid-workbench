@@ -211,6 +211,8 @@ export interface Standing {
   readonly others: ReadonlyMap<string, readonly OtherValue[]>;
   /** The voltages of known sizes for which not every value could be tried. */
   readonly untried?: readonly string[];
+  /** Why the operating point that was found is not the design. Its voltages keep their values. */
+  readonly oneOf?: readonly Failed[];
   readonly settings: Settings;
   /** What the error of the tables says of the voltage by which each of the nodes `high` is below each of the
    *  nodes `low`, in every design that the sheet allows. Undefined where that is not shown (marginBetween). */
@@ -1379,7 +1381,7 @@ export class Report {
    */
   private withOutcome(level: CircuitLevel, res: SheetResult): SheetResult {
     const { path } = level;
-    const { unfound: all, failed: failures, sheets } = this.on;
+    const { unfound: all, failed: failures, sheets, untried, oneOf = [] } = this.on;
     const failed = failures.filter((f) => f.path === path);
     const passed = this.passedItem(level);
     const solving = sheets.get(path);
@@ -1421,14 +1423,17 @@ export class Report {
       ...(failed.length
         ? searchItems(failed, new Map([...unfound].map(([n, o]) => [n, refOf(o, level)])))
         : []),
+      ...searchItems(
+        oneOf.filter((f) => f.path === path),
+        new Map(),
+      ),
     ];
     if (items.length) out = { ...out, items };
     if (solving) {
       out = withRanges(out, path, solving, (u) => this.othersOf(path, u));
       out = this.withOtherValues(out, level, solving);
     }
-    const { untried } = this.on;
-    if (!path && untried?.length && untried.every((name) => !this.on.unfound.has(name)))
+    if (!path && !oneOf.length && untried?.length && untried.every((name) => !all.has(name)))
       out = { ...out, warnings: [...out.warnings, untriedNote(untried)] };
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
       const message = textOf(cause, ref).body.map(lineText).join(' ');

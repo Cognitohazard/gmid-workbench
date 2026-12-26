@@ -103,7 +103,7 @@ export const checkKey = ({ path, name }: ItemRef): string => childPath(path.join
 
 /** What a requirement that fails says of it, and undefined for every other item. */
 export const failsOf = (i: Item): FailsData | undefined =>
-  i.kind === 'requirement' && i.status === 'failed' && i.cause.kind === 'fails'
+  i.kind === 'requirement' && i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'
     ? i.cause.data
     : undefined;
 
