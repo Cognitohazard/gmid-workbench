@@ -236,6 +236,28 @@ const sizedAndChecked = (doc: LinedSheet): [SheetResult, SheetResult] => {
   return [sized.result, held.result];
 };
 
+describe('tier4: the phase margin of the Miller OTAs where gm2 is not at its design value', () => {
+  it.each(['two-stage-miller-ota', 'fd-two-stage-ota'])(
+    '%s: the resistor keeps its value, and the zero that is left adds its lag',
+    (file) => {
+      const [design, held] = sizedAndChecked(sheet(file)).map((r) => r.values);
+      expect(relErr(held.Rz, 1 / design.gm2)).toBeLessThan(1e-9);
+      // The second stage has about half its gm at the second condition, so the zero is at a finite
+      // frequency in the right half plane, where it takes phase.
+      const zero = 1 / (2 * Math.PI * held.Cc * (1 / held.gm2 - held.Rz));
+      expect(zero).toBeGreaterThan(0);
+      const mirror = held.p_mir;
+      const lags =
+        lagAt(held.fu, held.p2) +
+        lagAt(held.fu, held.p3) +
+        (mirror === undefined ? 0 : lagAt(held.fu, mirror) - lagAt(held.fu, 2 * mirror)) +
+        lagAt(held.fu, zero);
+      expect(relErr(held.PM, 90 - lags)).toBeLessThan(1e-9);
+      expect(lagAt(held.fu, zero)).toBeGreaterThan(1);
+    },
+  );
+});
+
 describe('tier4: which devices each multistage sheet needs saturated', () => {
   // Written down from each schematic: every device the design needs in saturation, and none of
   // the diode-connected ones. A matched pair is two devices, and each of them is held. The second
@@ -512,8 +534,8 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('fu and the phase margin count the second pole, the pole of the resistor and the mirror', () => {
-    // The sheet supplies Rz = 1/gm2, which moves the RHP zero to infinity, so the estimate has no zero
-    // term. Half of the pair's current passes the mirror, so its node adds a pole and a zero at twice the
+    // Rz is 1/gm2 at the design point, so the zero of the second stage is at infinity and adds no lag.
+    // Half of the pair's current passes the mirror, so its node adds a pole and a zero at twice the
     // frequency of that pole.
     const { p2, p3 } = millerPoles(v.gm2, [v.Rout1, c1], [v.Rout, c2], CC + cgd);
     expect(relErr(v.p2, p2)).toBeLessThan(1e-9);
@@ -1495,7 +1517,7 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
   });
 
   it('fu and the phase margin count the second pole and the pole of the resistor', () => {
-    // Rz = 1/gm2 moves the RHP zero to infinity, so the estimate has no zero term; z_rhp stays as the
+    // Rz is 1/gm2 at the design point, so the RHP zero is at infinity and adds no lag; z_rhp stays as the
     // uncompensated reference point asserted above. The sheet takes the gain above the dominant pole as
     // GBW/f, which reads high by the part 1/(2·Av²), 1e-5 here.
     const { p2, p3 } = millerPoles(v.gm2, [v.Rout1, c1], [v.Rout, c2], CC + cgd);

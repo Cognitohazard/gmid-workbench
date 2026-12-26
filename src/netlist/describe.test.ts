@@ -61,7 +61,7 @@ describe('the sentence of a difference', () => {
       netlist: ['M9 out en 0 0 nmos'],
       look: [
         'It adds a drain at out.',
-        expect.stringMatching(/^Look at .*Rout.* again, because they read a part there\.$/),
+        expect.stringMatching(/^Look at .*C2.* again, because they read a part there\.$/),
         expect.stringMatching(/^\d+ more results? reads? them\.$/),
       ],
     });
