@@ -100,7 +100,8 @@ describe('the library', () => {
   it('names what reads the compensation capacitor', () => {
     const { doc: two } = twoStage();
     const { direct } = equationsAt(two, [{ part: 'Cc', terminal: 'end' }]);
-    // C1 and C2 read it through the capacitances of its two nodes.
-    expect(direct.map((r) => r.name)).toEqual(['C1', 'C2', 'Cf', 'p3', 'SR', 'z_rhp']);
+    // C1 and C2 read it through the capacitances of its two nodes. The phase margin reads it for the zero
+    // that the nulling resistor leaves at a corner.
+    expect(direct.map((r) => r.name)).toEqual(['C1', 'C2', 'Cf', 'p3', 'PM', 'SR', 'z_rhp']);
   });
 });
