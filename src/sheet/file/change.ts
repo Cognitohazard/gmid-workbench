@@ -220,7 +220,7 @@ function accepted(before: Pair, after: Pair, path: EntryPath): Change {
 }
 
 /** The change from `before` to `after`, with the limits that follow it, or why it is not made. */
-function changed(before: Pair, after: Pair | Refused, path: EntryPath): Change {
+export function changed(before: Pair, after: Pair | Refused, path: EntryPath): Change {
   const next = 'refused' in after ? after : withLimits(before, after);
   return 'refused' in next ? next : accepted(before, next, path);
 }

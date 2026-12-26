@@ -1,0 +1,128 @@
+// What the tool says of a design beside its table errors: which nodes only output resistances hold, which
+// required voltages have moved at another condition, and which typed values fix the design only weakly.
+
+import { describe, expect, it } from 'vitest';
+import { scaleQuantities, signedMirrorDemo } from '../demo';
+import type { FileSheet } from '../sheet/file';
+import { linesOfFile, ratioMirror } from '../sheet/file/file.fixtures';
+import { sheet, table } from '../sheet/library.fixtures';
+import { ADD_FEEDBACK, fixOf } from '../sheet/describe';
+import type { LinedSheet } from '../sheet/lines';
+import type { DeviceTable } from '../types';
+import { shiftedThreshold, TYPICAL } from './conditions.fixtures';
+import { groupDevices, runConditions, type ConditionKey, type DeviceLookup } from './index';
+import { tableErrors } from './tableerror';
+
+const SLOW: ConditionKey = { corner: 'ss', temp: 27 };
+/** An n-channel and a p-channel device that differ from the typical ones at SLOW as `slower` says. */
+const benchWith = (slower: Partial<Record<'n' | 'p', (t: DeviceTable) => DeviceTable>>) => {
+  const channels = { n: table, p: signedMirrorDemo(table) };
+  const device = (type: 'n' | 'p') => {
+    const of = (t: DeviceTable, condition: ConditionKey) => ({
+      ...t,
+      id: { device: type, condition },
+    });
+    const slow = slower[type]?.(channels[type]) ?? channels[type];
+    return groupDevices([of(channels[type], TYPICAL), of(slow, SLOW)])[0];
+  };
+  const devices = { n: device('n'), p: device('p') };
+  const deviceOf: DeviceLookup = Object.assign((name: string) => devices[name as 'n' | 'p'], {
+    byPolarity: (type: 'n' | 'p') => [type],
+    nameOf: (name: string) => name,
+  });
+  return { n: devices.n, deviceOf };
+};
+const current =
+  (by: number) =>
+  (t: DeviceTable): DeviceTable =>
+    scaleQuantities(t, { id: by, gm: by, gds: by, gmb: by });
+
+const STAGE = 'stages/cs-amp-current-source-load.json';
+const openStage = (more: object = {}): LinedSheet =>
+  sheet(STAGE, ({ feedback: _, imposed, ...file }: FileSheet) => ({
+    ...file,
+    imposed: { ...imposed, in: 'find' },
+    ...more,
+  }));
+
+describe('the hints about a node that only output resistances hold', () => {
+  // 1 % less current in the load: about 17 mV at the output of the stage.
+  const { n, deviceOf } = benchWith({ p: current(0.98) });
+  const errorsOf = (doc: LinedSheet, key: ConditionKey) =>
+    tableErrors(doc, n, key, deviceOf, TYPICAL);
+
+  it('are about the design point, and about the voltage at another condition', () => {
+    const doc = openStage();
+    const [typical] = errorsOf(doc, TYPICAL);
+    expect(typical.held!.loose).toEqual([{ node: 'out' }]);
+    expect(typical).not.toHaveProperty('moved');
+    const [slow] = errorsOf(doc, SLOW);
+    expect(slow).not.toHaveProperty('held');
+    const [, checked] = runConditions(doc, n, [TYPICAL, SLOW], deviceOf, TYPICAL);
+    const to = checked.result!.nodes!.levels.out.level;
+    expect(Math.abs(to - 0.9)).toBeGreaterThan(0.02);
+    expect(slow.moved).toEqual([{ node: 'out', from: expect.closeTo(0.9, 6) as number, to }]);
+  });
+
+  it('are about a voltage that moved until a transistor is in triode too', () => {
+    // The output conductance of the load is large there, so a small error hardly moves the output any more.
+    const bench = benchWith({ p: (t) => scaleQuantities(current(1.05)(t), { gds: 10 }) });
+    const doc = openStage();
+    const [, fast] = runConditions(doc, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
+    const { level } = fast.result!.nodes!.levels.out;
+    const [{ moved }] = tableErrors(doc, bench.n, SLOW, bench.deviceOf, TYPICAL);
+    expect(moved!.map(({ node, to }) => [node, to])).toEqual([['out', level]]);
+  });
+
+  it('go where a feedback loop of the sheet holds the node', () => {
+    const doc = sheet(STAGE);
+    expect(errorsOf(doc, TYPICAL)[0].held!.loose).toEqual([]);
+    expect(errorsOf(doc, SLOW)[0]).not.toHaveProperty('moved');
+  });
+
+  it('say nothing of a required V_GS of a diode, which moves with the threshold', () => {
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'Diode',
+      imposed: { vdd: 1.8 },
+      transistors: [
+        {
+          ...{ name: 'M1', type: 'n', d: 'g', g: 'g', s: 'gnd', b: 'gnd' },
+          L: 5e-7,
+          region: 'none',
+        },
+      ],
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'g'], value: 1e-5 }],
+      required: { 'V(g)': 0.6 },
+    } as Partial<FileSheet> as FileSheet);
+    const bench = benchWith({ n: (t) => shiftedThreshold(t, 0.06) });
+    const run = (key: ConditionKey) => tableErrors(doc, bench.n, key, bench.deviceOf, TYPICAL)[0];
+    const [, slow] = runConditions(doc, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
+    expect(slow.result!.nodes!.levels.g.level).toBeCloseTo(0.66, 2);
+    expect(run(SLOW)).not.toHaveProperty('moved');
+    expect(run(TYPICAL).held!.loose).toEqual([]);
+  });
+
+  it('advise feedback where the node of a sized design has no solution at another condition', () => {
+    // The load gives a fifth less current, which the output can't make up for.
+    const bench = benchWith({ p: current(0.8) });
+    const fixesOf = (doc: LinedSheet) => {
+      const [, slow] = runConditions(doc, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
+      const { verdict, failed } = slow.result!.designPoint!;
+      return { verdict, fixes: failed.map((f) => fixOf(f.cause, f)) };
+    };
+    expect(fixesOf(openStage())).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
+    expect(fixesOf(sheet(STAGE)).fixes).not.toContainEqual(ADD_FEEDBACK);
+  });
+});
+
+describe('the hint about typed values that fix the design only weakly', () => {
+  it('is about the design point, because the sizes are chosen there', () => {
+    const { n, deviceOf } = benchWith({});
+    const { sheet: source, design } = ratioMirror(2.02e-5);
+    const doc = linesOfFile(source, design);
+    const [typical] = tableErrors(doc, n, TYPICAL, deviceOf, TYPICAL);
+    expect(typical.weak!.map(({ name }) => name)).toEqual(['V(g)']);
+    expect(tableErrors(doc, n, SLOW, deviceOf, TYPICAL)[0]).not.toHaveProperty('weak');
+  });
+});

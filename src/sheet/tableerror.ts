@@ -11,6 +11,8 @@ import type { Shift } from '../read';
 import type { DeviceTable } from '../types';
 import { sidesOf } from './checks';
 import { answered, conductancesOf, evaluatePartly, type HeldDesign, type Tables } from './held';
+import type { HeldNodes, MovedNode } from './loose';
+import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
 import {
@@ -77,6 +79,12 @@ export interface PointTableErrors {
   /** The conductances show that the circuit leaves the point, however far the reads of the tables are off
    *  (SheetResult.leavesPoint). */
   readonly leavesPoint?: true;
+  /** What holds each node. Only at the design point, because the sizes are chosen there. */
+  readonly held?: HeldNodes;
+  /** The nodes and the widths that the typed values fix only weakly. Only at the design point too. */
+  readonly weak?: readonly WeakValue[];
+  /** The required voltages that have moved here, because only output resistances hold them. */
+  readonly moved?: readonly MovedNode[];
 }
 
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
@@ -178,7 +186,7 @@ const sideName = (path: string, side: string): string =>
  *  RangeEndReport, or a SheetResult with no value set for its design point. */
 export interface PointRun extends Pick<
   RangeEndReport,
-  'set' | 'items' | 'blocks' | 'operatingPoints' | 'leavesPoint'
+  'set' | 'items' | 'blocks' | 'nodes' | 'operatingPoints' | 'leavesPoint'
 > {
   readonly solved?: Readonly<Record<string, number>>;
 }
