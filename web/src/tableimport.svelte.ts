@@ -2,18 +2,23 @@
 // of each file (readSelection). After the screen, a few files at once are read off the page's thread, so that
 // the bench stays usable. The tables join the bench in the order of the list, each as soon as it is read. More
 // files join the end of the list. The import line (ImportLine.svelte) shows where the reading is.
+//
+// A table file is open already, so its table joins the bench without a reading.
 
 import {
   conditionPartText,
+  hasCurrentFacts,
+  hasCurrentFindings,
   importStart,
   pdkOf,
   type ConditionDimension,
   type StartResult,
+  type TableHeader,
   type TableMeta,
   type TableStart,
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
-import { MOVED, type FileOrder, type FileReply, type ReadTable } from './filereading';
+import { MOVED, type FileOrder, type FileReply, type Values } from './filereading';
 import {
   notImported,
   polarityLabel,
@@ -22,8 +27,10 @@ import {
   type ImportNote,
   type ImportRow,
 } from './importscreen';
-import { pagePort, startPort, type Port } from './sheetEvaluator.svelte';
+import type { FoundFile } from './places';
+import { checkValues, pagePort, startPort, type Port } from './sheetEvaluator.svelte';
 import type { FromWorker } from './sheetjobs';
+import type { TableFile } from './tablefiles';
 
 /** What a selection of files holds, each list in the order of the selection. */
 export interface Selection {
@@ -48,14 +55,14 @@ async function startOf(
   }
 }
 
-/** Reads who the table of each file is, and each sheet whole. A .json file is a sheet, and any other file is
- *  a table. */
+/** Reads who the table of each CSV is, and each sheet whole. A .json file is a sheet. */
 export async function readSelection(
-  files: readonly File[],
+  files: readonly FoundFile[],
   dimensions: readonly ConditionDimension[],
 ): Promise<Selection> {
   const found: Selection = { rows: [], sheets: [], failed: [] };
-  for (const file of files) {
+  for (const at of files) {
+    const { file } = at;
     const { name } = file;
     try {
       if (/\.json$/i.test(name)) {
@@ -64,13 +71,28 @@ export async function readSelection(
       }
       const start = await startOf(file, dimensions);
       if (start.ok)
-        found.rows.push(rowOf(name, start.table, dimensions, { from: { file, dimensions } }));
+        found.rows.push(rowOf(name, start.table, dimensions, { from: { ...at, dimensions } }));
       else found.failed.push({ name, error: start.errors.map((e) => e.message).join(' ') });
     } catch (e) {
       found.failed.push({ name, error: (e as Error).message });
     }
   }
   return found;
+}
+
+/** The row of a table file. */
+export const rowOfFile = (
+  opened: TableFile,
+  dimensions: readonly ConditionDimension[],
+): ImportRow =>
+  rowOf(opened.found.file.name, opened.table, dimensions, {
+    from: { ...opened.found, dimensions, opened },
+  });
+
+/** A table that joins the bench: its values as one block, and everything else of it. */
+export interface NewTable {
+  readonly values: Values;
+  readonly table: TableHeader;
 }
 
 /** The files of one confirmed import screen. */
@@ -84,6 +106,8 @@ interface Batch {
 /** A file that waits to be read. */
 interface WaitingFile {
   readonly file: File;
+  /** The table file, which is not read. */
+  readonly opened?: TableFile;
   /** What the import screen says of it. */
   readonly row: Pick<FileOrder, 'name' | 'startedWith' | 'set'>;
   /** Its table as it was confirmed on the import screen. */
@@ -108,10 +132,12 @@ class Reading {
     onShare: () => void,
   ) {
     const stopped = new Promise<undefined>((resolve) => (this.stop = () => resolve(undefined)));
-    this.end = readOne(from, dimensions, stopped, (share) => {
-      this.share = share;
-      onShare();
-    });
+    this.end = from.opened
+      ? tableIn(from.opened, from.table)
+      : readOne(from, dimensions, stopped, (share) => {
+          this.share = share;
+          onShare();
+        });
   }
 }
 
@@ -121,6 +147,8 @@ export interface Joining {
   /** Whether the bench goes over to the table. */
   readonly isShown: boolean;
   readonly fileName: string;
+  /** The table file that has its values. */
+  readonly opened?: TableFile;
   /** The dimensions of the bench when the file was read. */
   readonly dimensions: readonly ConditionDimension[];
 }
@@ -128,7 +156,7 @@ export interface Joining {
 /** What a file gave: its table, or why it gave none. `isTooLarge` says that a browser that reads a file
  *  part by part could read it. */
 type FileEnd =
-  Extract<FileReply, { read: unknown }> | { readonly refused: string; readonly isTooLarge?: true };
+  { readonly read: NewTable } | { readonly refused: string; readonly isTooLarge?: true };
 
 /** A file that gave no table, and why. */
 export interface UnreadFile {
@@ -217,7 +245,7 @@ export class TableImport {
       /** The condition dimensions of the bench. */
       dimensions: () => readonly ConditionDimension[];
       /** Adds a table to the bench. */
-      add: (read: ReadTable, how: Joining) => void;
+      add: (read: NewTable, how: Joining) => void;
       /** Hears about a file whose table did not join the bench. */
       note: (n: ImportNote) => void;
     },
@@ -280,9 +308,9 @@ export class TableImport {
     const batch: Batch = { tables: new Map(), isSettled: false };
     const list = [...this.#files];
     for (const [i, { name, table, from, cells, declared }] of rows.entries()) {
-      const { file, dimensions } = from!;
+      const { file, opened, dimensions } = from!;
       const row = $state.snapshot({ name, startedWith: dimensions, set: { cells, declared } });
-      const waiting = { file, row, table: { ...table, ...identities[i] }, stored, batch };
+      const waiting = { file, opened, row, table: { ...table, ...identities[i] }, stored, batch };
       if (!list.some((f) => isSame(f, waiting))) list.push(waiting);
     }
     this.#files = list;
@@ -322,7 +350,7 @@ export class TableImport {
     while (this.#ended < this.#files.length) {
       this.#startMore();
       const from = this.#files[this.#ended];
-      const { name, size } = from.file;
+      const { name } = from.file;
       const { end, dimensions } = this.#readings.get(from)!;
       const got = await end;
       if (!got) return; // stopped
@@ -330,7 +358,7 @@ export class TableImport {
       else
         this.#unread = [...this.#unread, { name, why: got.refused, isTooLarge: !!got.isTooLarge }];
       this.#readings.delete(from);
-      this.#bytes += size;
+      this.#bytes += bytesIn([from]);
       this.#ended++;
       this.#hearShares();
     }
@@ -342,7 +370,7 @@ export class TableImport {
   #startMore(): void {
     let bytes = 0;
     for (const from of this.#files.slice(this.#ended, this.#ended + AT_ONCE)) {
-      bytes += from.file.size;
+      bytes += bytesIn([from]);
       if (this.#readings.size && bytes > MOST_AT_ONCE) return;
       if (this.#readings.has(from)) continue;
       const dimensions = this.bench.dimensions();
@@ -350,9 +378,9 @@ export class TableImport {
     }
   }
 
-  #join(read: ReadTable, from: WaitingFile, dimensions: readonly ConditionDimension[]): void {
+  #join(read: NewTable, from: WaitingFile, dimensions: readonly ConditionDimension[]): void {
     const { table } = read;
-    const { batch, stored, file } = from;
+    const { batch, stored, file, opened } = from;
     const uid = tableUid(table);
     // The same table twice in one import is one table: the first occurrence stands. Two files can hold
     // one table and differ in what they declare (one states the `tt` the other leaves to the default):
@@ -372,7 +400,7 @@ export class TableImport {
     batch.tables.set(uid, { name: file.name, filled });
     const isShown = !batch.isSettled;
     batch.isSettled = true;
-    this.bench.add(read, { stored, isShown, fileName: file.name, dimensions });
+    this.bench.add(read, { stored, isShown, fileName: file.name, opened, dimensions });
     const changed = changedFile(from, table, dimensions);
     if (changed) this.changed = [...this.changed, changed];
   }
@@ -380,13 +408,26 @@ export class TableImport {
   /** Works out how far the reading is, and once in a while the time that is left. */
   #hearShares(): void {
     let ahead = 0;
-    for (const [{ file }, { share }] of this.#readings) ahead += share * file.size;
+    for (const [from, { share }] of this.#readings) ahead += share * bytesIn([from]);
     this.#ahead = ahead;
     const now = performance.now();
     if (!this.#bytes || now - this.#leftAt < TICK) return;
     this.#leftAt = now;
     this.#left = ((now - this.#began) / (this.#bytes + ahead)) * this.#unreadBytes();
   }
+}
+
+/** The table of a table file, with the identity that the import screen gave it. What an earlier build of the app
+ *  found in the values is found again, and so is what depends on the temperature where that one changed. */
+async function tableIn(opened: TableFile, { id, meta }: TableStart): Promise<FileEnd> {
+  const { values } = opened;
+  const table = { ...opened.table, id, meta };
+  if (hasCurrentFacts(table) && hasCurrentFindings(table)) return { read: { values, table } };
+  const checked = await checkValues(table, values).catch((e: unknown) => (e as Error).message);
+  if (typeof checked === 'object') return { read: { values, table: checked } };
+  return {
+    refused: checked === 'unread' ? 'damaged. Copy the file again, or load the CSV.' : checked,
+  };
 }
 
 /** Reads one file in a worker of its own, which gives its memory back at the end. Undefined where `stopped`
@@ -438,5 +479,6 @@ function readOne(
 /** Why the page could not read a whole file where a worker can't read its parts. */
 const TOO_LARGE = 'too large for this browser when the app is opened from a file';
 
+/** How many bytes of these files have to be read. */
 const bytesIn = (files: readonly WaitingFile[]): number =>
-  files.reduce((n, f) => n + f.file.size, 0);
+  files.reduce((n, f) => n + (f.opened ? 0 : f.file.size), 0);

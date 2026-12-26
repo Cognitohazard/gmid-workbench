@@ -78,15 +78,15 @@ export function importStart(input: string | Bytes, hints?: ImportHints): StartRe
 }
 
 /** How much of each end of a CSV its mark reads [bytes]. */
-const END = 2 ** 16;
+export const CSV_END = 2 ** 16;
 
 /** What tells a CSV from another version of itself. A new sweep has other header lines or other numbers at its
  *  end, and often the same size. */
 export function csvMarkOf(file: Bytes): CsvMark {
   const size = file.length;
-  const ends = new Uint8Array(2 * END);
-  ends.set(file.subarray(0, Math.min(END, size)));
-  ends.set(file.subarray(Math.max(0, size - END), size), END);
+  const ends = new Uint8Array(2 * CSV_END);
+  ends.set(file.subarray(0, Math.min(CSV_END, size)));
+  ends.set(file.subarray(Math.max(0, size - CSV_END), size), CSV_END);
   return { size, ends: sumOf(ends) };
 }
 

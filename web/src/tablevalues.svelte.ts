@@ -1,14 +1,15 @@
-// Where the values of the loaded tables are. The bench holds what each table says of itself (TableEntry), and the
-// browser's store holds the values as one block for each table. A worker reads the parts of a block that a
-// calculation needs. The page reads whole blocks, for the tables that it draws or sizes on.
+// Where the values of the loaded tables are. The bench holds what each table says of itself (TableEntry). The
+// values are one block for each table, in a file of the designer or in the browser's store. A worker reads the
+// parts of a block that a calculation needs. The page reads whole blocks, for the tables that it draws or sizes
+// on.
 //
-// A table that the store does not hold stays in memory: one for this session only, and one whose save
-// has not ended.
+// A table that is in neither place stays in memory: one from a CSV for this session only, and one whose save has
+// not ended.
 
 /* eslint svelte/prefer-svelte-reactivity: 'off' -- a Map or a Set here is replaced whole, or nothing
    that is rendered reads it. */
 
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import {
   headerOf,
   inMemory,
@@ -23,39 +24,77 @@ import { loadTable } from './devstore';
 import { tableName, tableUid } from './dashboard';
 import type { Bytes, Values } from './filereading';
 
-/** Why a table is not used, for a table in `unread`. */
-export const UNREAD = 'this browser could not read the stored values of the table';
+/** Why a table is not used, for a table in `unread`: the browser's store does not give its values, or its file is
+ *  not open yet, is not where it was, holds another table now, or is damaged. */
+export type Unread = 'lost' | 'closed' | 'missing' | 'replaced' | 'damaged';
 
-const kept = new Map<string, Bytes>();
+export const WHY_UNREAD: Record<Unread, string> = {
+  lost: 'this browser could not read the stored values of the table',
+  closed: 'the file of the table is not open',
+  missing: 'the file of the table is not where it was',
+  replaced: 'the file of the table now holds another one',
+  damaged: 'the file of the table is damaged',
+};
 
-/** The tables whose values could not be read, by uid, until they are read or loaded again. The bench
- *  leaves them out of every calculation, and names them. */
-export const unread = new SvelteSet<string>();
+/** The values that are in memory, or in a file of the designer that is open. */
+const held = new Map<string, Values>();
 
-/** Keep the values of a table in memory. */
-export function keepValues(uid: string, values: Bytes): void {
-  kept.set(uid, values);
+/** The tables whose values can't be read, by uid, until they are read or loaded again. The bench leaves them out
+ *  of every calculation, and names them. */
+export const unread = new SvelteMap<string, Unread>();
+
+/** Hold the values of a table: its bytes, or the file that has them. */
+export function holdValues(uid: string, values: Values): void {
+  held.set(uid, values);
   unread.delete(uid);
 }
 
 /** Let the values of a table go: the store holds them, or the table has left the bench. */
-export const dropValues = (uid: string): boolean => kept.delete(uid);
+export function dropValues(uid: string): void {
+  held.delete(uid);
+  unread.delete(uid);
+}
 
-export const clearValues = (): void => kept.clear();
+/** Hold what is held of the table `uid` under its new uid `to`. */
+export function renameValues(uid: string, to: string): void {
+  const [values, why] = [held.get(uid), unread.get(uid)];
+  dropValues(uid);
+  if (values) held.set(to, values);
+  if (why) unread.set(to, why);
+}
+
+/** Leave a table out of every calculation. */
+export function closeValues(uid: string, why: Unread): void {
+  held.delete(uid);
+  unread.set(uid, why);
+}
+
+export function clearValues(): void {
+  held.clear();
+  unread.clear();
+}
+
+/** Opens the file of a table again after a read of it failed, and gives whether the same table is there
+ *  (TablePlaces). */
+export const files: { again: (uid: string) => Promise<boolean> } = {
+  again: () => Promise.resolve(false),
+};
 
 /** The values of `t` where they are. Memory keeps the ones that it holds, so they cannot be handed over to a
- *  worker without a copy. Throws when the store does not give them, for example because another tab
- *  deleted the table, and lists the table in `unread`. */
+ *  worker without a copy. Throws when nothing gives them, for example because another tab deleted the table,
+ *  and lists the table in `unread`. */
 export async function storedValues(t: AnyTable): Promise<Values> {
   const uid = tableUid(t);
-  const found = kept.get(uid) ?? (await loadTable(uid).catch(() => undefined));
+  const found = held.get(uid) ?? (await loadTable(uid).catch(() => undefined));
   if (found instanceof Uint8Array || found instanceof Blob) return found;
   throw notRead(t);
 }
 
 function notRead(t: AnyTable): Error {
-  unread.add(tableUid(t));
-  return new Error(`${UNREAD} ${tableName(t)}`);
+  const uid = tableUid(t);
+  const why = unread.get(uid) ?? 'lost';
+  unread.set(uid, why);
+  return new Error(`${WHY_UNREAD[why]} ${tableName(t)}`);
 }
 
 /** The bytes of the values of `t`. Throws as `storedValues`. */
@@ -75,10 +114,26 @@ export const plainHeader = (t: AnyTable): TableHeader =>
 
 /** `t` with its values in memory. Throws as `storedValues`, and where the values are damaged. */
 export async function readValues(t: AnyTable): Promise<DeviceTable> {
-  const table = tableIn(plainHeader(t), inMemory(await blockBytes(t)));
-  if (!isIntact(sourceOf(table.grid)!.block)) throw notRead(t);
-  unread.delete(tableUid(t));
-  return table;
+  const uid = tableUid(t);
+  const read = async (): Promise<DeviceTable | undefined> => {
+    const table = tableIn(plainHeader(t), inMemory(await blockBytes(t)));
+    return isIntact(sourceOf(table.grid)!.block) ? table : undefined;
+  };
+  const isInFile = held.get(uid) instanceof Blob;
+  const table = await read().catch((e: unknown) => {
+    if (isInFile) return undefined;
+    throw e;
+  });
+  if (table) {
+    unread.delete(uid);
+    return table;
+  }
+  if (isInFile && (await files.again(uid))) {
+    const again = await read();
+    if (again) return again;
+    closeValues(uid, 'damaged');
+  }
+  throw notRead(t);
 }
 
 /**

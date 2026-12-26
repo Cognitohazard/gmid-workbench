@@ -1,0 +1,278 @@
+import { test, expect, type Page } from '@playwright/test';
+import { importMostab, tableFileOf } from '../../src/index';
+import {
+  generateDemoDevice,
+  scaleQuantities,
+  toMostabCsv,
+  type DemoOptions,
+} from '../../src/demo/index';
+import {
+  conditionChips,
+  confirmImport,
+  openAddMenu,
+  openSettings,
+  closeSettings,
+  selectCondition,
+  showView,
+  sizingFields,
+  typeSizing,
+} from './helpers';
+
+// Tables that the app reads from the designer's own folder. The folder is one of the browser's private file
+// system, because a test can't answer the window in which the browser asks for a folder. The app gets the same
+// kind of handle to it.
+
+const FEW: DemoOptions = {
+  vds: { min: 0, max: 1.2, step: 0.3 },
+  vsb: { min: 0, max: 0.9, step: 0.45 },
+};
+const BASE = generateDemoDevice(FEW);
+
+/** The CSV of the demo device at a corner. `gds` makes it another table. */
+const csvAt = (corner: string, gds = 1): string =>
+  toMostabCsv({
+    ...scaleQuantities(BASE, { gds }),
+    id: { device: 'nmos_demo', condition: { corner, temp: 27 } },
+    meta: { ...BASE.meta, temp: 27, pdk: 'demo', polarity: { device: 'n', signedInput: false } },
+  });
+/** The table file of a CSV. */
+function gmidOf(csv: string): Buffer {
+  const read = importMostab(new TextEncoder().encode(csv));
+  if (!read.ok) throw new Error(read.errors[0].message);
+  return Buffer.concat(tableFileOf(read.dataset.tables[0]));
+}
+const gmidAt = (corner: string, gds?: number): Buffer => gmidOf(csvAt(corner, gds));
+
+type Files = Record<string, Buffer | null>;
+/** Writes files into a folder that the app can choose. Null deletes a file. */
+const write = (page: Page, folder: string, files: Files): Promise<void> =>
+  page.evaluate(
+    async ([name, list]) => {
+      const root = await navigator.storage.getDirectory();
+      const at = await root.getDirectoryHandle(name, { create: true });
+      for (const [path, text] of list) {
+        const parts = path.split('/');
+        const leaf = parts.pop()!;
+        let dir = at;
+        for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: true });
+        if (text === null) {
+          await dir.removeEntry(leaf);
+          continue;
+        }
+        const out = await (await dir.getFileHandle(leaf, { create: true })).createWritable();
+        await out.write(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
+        await out.close();
+      }
+    },
+    [folder, Object.entries(files).map(([p, b]) => [p, b?.toString('base64') ?? null])] as [
+      string,
+      [string, string | null][],
+    ],
+  );
+const removeFolder = (page: Page, folder: string): Promise<void> =>
+  page.evaluate(async (name) => {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry(name, { recursive: true });
+  }, folder);
+
+/** The next folder that the designer chooses. */
+const choosesNext = (page: Page, folder: string): Promise<void> =>
+  page.evaluate((name) => sessionStorage.setItem('chosen', name), folder);
+/** Whether the browser asks again at the next start if the app may read the folder. */
+const asksAgain = (page: Page, isAsked: boolean): Promise<void> =>
+  page.evaluate((v) => localStorage.setItem('test.asks', v), isAsked ? 'yes' : 'no');
+
+/** Opens the app with a stand-in for the windows of the browser. */
+async function openApp(page: Page): Promise<string[]> {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => {
+    let isAllowed = localStorage.getItem('test.asks') !== 'yes';
+    const answer = (): Promise<PermissionState> =>
+      Promise.resolve(isAllowed ? 'granted' : 'prompt');
+    Object.assign(FileSystemHandle.prototype, {
+      queryPermission: answer,
+      requestPermission: () => ((isAllowed = true), answer()),
+    });
+    Object.assign(window, {
+      showDirectoryPicker: async () => {
+        const root = await navigator.storage.getDirectory();
+        return root.getDirectoryHandle(sessionStorage.getItem('chosen')!);
+      },
+    });
+  });
+  await page.goto('/');
+  return errors;
+}
+
+async function loadFolder(page: Page, folder: string): Promise<void> {
+  await choosesNext(page, folder);
+  await page.locator('[data-load]').click();
+  await page.locator('[data-load-from="folder"]').click();
+}
+
+/** The lines about the files of the designer. */
+const lines = (page: Page) => page.locator('[data-table-line]');
+
+/** The number of records in each store of the browser. */
+const counts = (page: Page): Promise<Record<string, number>> =>
+  page.evaluate(async () => {
+    const done = <T>(r: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    const db = await done(indexedDB.open('gmid'));
+    const tx = db.transaction(['tables', 'entries', 'places']);
+    const names = ['tables', 'entries', 'places'];
+    const found = await Promise.all(names.map((n) => done(tx.objectStore(n).count())));
+    db.close();
+    return Object.fromEntries(names.map((n, i) => [n, found[i]]));
+  });
+
+/** Opens the single transistor in a sheet and gives its width. */
+const width = (page: Page) => sizingFields(page).locator('[data-bind="W"] input');
+async function sized(page: Page): Promise<string> {
+  await showView(page, 'viewer');
+  await typeSizing(page, { gm_id: '15', id: '10u' });
+  await expect(width(page)).not.toHaveValue('');
+  return width(page).inputValue();
+}
+
+const THREE = {
+  'tt.gmid': gmidAt('tt'),
+  'ss.gmid': gmidAt('ss', 1.1),
+  'fast/ff.gmid': gmidAt('ff', 1.2),
+};
+
+test('folder: its tables open again at the next start, and the browser keeps no copy of them', async ({
+  page,
+}) => {
+  const errors = await openApp(page);
+  await write(page, 'my-tables', THREE);
+  await loadFolder(page, 'my-tables');
+  const screen = page.locator('[data-import-screen="new"]');
+  await expect(screen.locator('[data-row]')).toHaveCount(3);
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(3);
+  await selectCondition(page, 'tt');
+  const w = await sized(page);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 3, places: 1 });
+
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(3);
+  expect(await sized(page)).toBe(w);
+  await expect(lines(page)).toHaveCount(0);
+
+  // A file that somebody put into the folder joins the bench at the next start.
+  await write(page, 'my-tables', { 'sf.gmid': gmidAt('sf', 1.3) });
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(4);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 4, places: 1 });
+  expect(errors).toEqual([]);
+});
+
+test('folder: the browser asks again, and no number shows before it is open', async ({ page }) => {
+  const errors = await openApp(page);
+  await write(page, 'my-tables', THREE);
+  await loadFolder(page, 'my-tables');
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const w = await sized(page);
+  await openAddMenu(page);
+  await page.locator('[data-new="all"]').click();
+  await page.getByRole('menuitem', { name: 'Single NMOS gm/ID sizing' }).click();
+  const verdict = page.locator('.sheetslot:not([hidden]) [data-feasibility]').first();
+  // The demo device misses a target of this sheet.
+  await expect(verdict).toHaveText(/non-compliant/, { timeout: 20_000 });
+
+  await asksAgain(page, true);
+  await page.reload();
+  await expect(lines(page)).toHaveText(/^3 tables are in the folder my-tables\.\s*Open\s*$/);
+  await expect(verdict).toHaveText(/undetermined/i);
+  await showView(page, 'viewer');
+  await expect(page.locator('[data-empty="not-open"]')).toContainText('No tables open');
+  await lines(page).getByRole('button', { name: 'Open' }).click();
+  await expect(lines(page)).toHaveCount(0);
+  expect(await sized(page)).toBe(w);
+  await showView(page, 'sheets');
+  await expect(verdict).toHaveText(/non-compliant/, { timeout: 20_000 });
+  expect(errors).toEqual([]);
+});
+
+test('folder: a folder that moved is chosen again, and its tables stay on the bench', async ({
+  page,
+}) => {
+  await openApp(page);
+  await write(page, 'my-tables', THREE);
+  await loadFolder(page, 'my-tables');
+  await confirmImport(page);
+  await selectCondition(page, 'ss');
+  const w = await sized(page);
+
+  await write(page, 'other-name', THREE);
+  await removeFolder(page, 'my-tables');
+  await page.reload();
+  await expect(lines(page)).toHaveText(
+    /^The folder my-tables moved or has another name\.\s*Choose folder\s*$/,
+  );
+  await choosesNext(page, 'other-name');
+  await lines(page).getByRole('button').click();
+  await expect(lines(page)).toHaveCount(0);
+  await expect(page.locator('[data-import-screen]')).toHaveCount(0);
+  await expect(conditionChips(page)).toHaveCount(3);
+  await selectCondition(page, 'ss');
+  expect(await sized(page)).toBe(w);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 3, places: 1 });
+});
+
+test('folder: a file that is replaced, missing or damaged is named, and one with a new date is not', async ({
+  page,
+}) => {
+  await openApp(page);
+  await write(page, 'my-tables', THREE);
+  await loadFolder(page, 'my-tables');
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const w = await sized(page);
+
+  // The same file again, and a file that moved inside the folder.
+  await write(page, 'my-tables', {
+    'tt.gmid': THREE['tt.gmid'],
+    'fast/ff.gmid': null,
+    'ff.gmid': THREE['fast/ff.gmid'],
+  });
+  await typeSizing(page, { gm_id: '14' });
+  await expect(width(page)).not.toHaveValue(w);
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(3);
+  await expect(lines(page)).toHaveCount(0);
+
+  // A new sweep wrote another table into one file, and somebody deleted another one.
+  await write(page, 'my-tables', { 'tt.gmid': gmidAt('tt', 3), 'ss.gmid': null });
+  await page.reload();
+  await expect(lines(page)).toHaveText([
+    /^1 of 3 tables is not in my-tables\.\s*Choose folder\s*$/,
+    /^1 file in my-tables now holds another table\.\s*Use it\s*$/,
+  ]);
+  await lines(page).nth(1).getByRole('button', { name: '1 file' }).click();
+  await expect(lines(page).nth(1).locator('li')).toHaveText('tt.gmid');
+  await lines(page).nth(1).getByRole('button', { name: 'Use it' }).click();
+  await expect(lines(page)).toHaveCount(1);
+  await expect(conditionChips(page)).toHaveCount(3);
+  await selectCondition(page, 'tt');
+  await sized(page);
+
+  // Damage in the numbers shows when a calculation reads them.
+  const bad = Buffer.from(THREE['fast/ff.gmid']);
+  for (let i = bad.length - 200_000; i < bad.length; i += 64) bad[i] ^= 1;
+  await write(page, 'my-tables', { 'ff.gmid': bad });
+  await page.reload();
+  await expect(lines(page)).toHaveCount(1);
+  await selectCondition(page, 'ff');
+  await showView(page, 'viewer');
+  await expect(lines(page).nth(1)).toHaveText(
+    /^The file of nmos_demo.*ff.* is damaged\. Replace it, or load the CSV\.\s*$/,
+  );
+});

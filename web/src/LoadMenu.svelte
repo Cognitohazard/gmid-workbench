@@ -1,0 +1,76 @@
+<script lang="ts">
+  // The menu under `Load tables`: a folder or files. A browser that can't keep a folder has only files, and its
+  // own button for folders would ask if the designer wants to upload them.
+  import Menu from './Menu.svelte';
+  import { canRemember, chooseFiles, chooseFolder, chosenFiles, type FoundFile } from './places';
+
+  let {
+    onFiles,
+    isMain = false,
+    ...rest
+  }: {
+    onFiles: (files: Promise<FoundFile[]>) => void;
+    /** The button is the one action of the page. */
+    isMain?: boolean;
+    [data: `data-${string}`]: unknown;
+  } = $props();
+
+  let menu = $state<Menu>();
+  let input = $state<HTMLInputElement>();
+  const hasFolders = canRemember();
+
+  export const open = (): void => menu?.open();
+  /** Asks for a folder. */
+  export const folder = (): void => onFiles(chooseFolder());
+  /** Asks for files. */
+  export const files = (): void => (hasFolders ? onFiles(chooseFiles()) : input?.click());
+
+  function take(act: () => void): void {
+    menu?.close();
+    act();
+  }
+</script>
+
+{#snippet entry(text: string, act: () => void)}
+  <button
+    type="button"
+    class="entry"
+    role="menuitem"
+    tabindex="-1"
+    onclick={() => take(act)}
+    data-load-from={text.toLowerCase()}>{text}</button
+  >
+{/snippet}
+
+<Menu
+  bind:this={menu}
+  name="Load tables"
+  class={isMain ? 'btn primary' : 'btn'}
+  aria-label="Load tables"
+  title="load device tables: .gmid files of this app or mostab .csv files, one for each corner. Files also takes a design-sheet .json"
+  {...rest}
+>
+  {#snippet button()}Load&nbsp;<span class="wide">tables&nbsp;</span>▾{/snippet}
+  <div class="group">
+    {#if hasFolders}{@render entry('Folder', folder)}{/if}
+    {@render entry('Files', files)}
+    <div class="heading">
+      {hasFolders ? 'or drop them on the page' : 'or drop a folder on the page'}
+    </div>
+  </div>
+</Menu>
+<input
+  bind:this={input}
+  type="file"
+  multiple
+  accept=".gmid,.csv,.txt,text/csv,.json,application/json"
+  aria-label="device tables or a design-sheet .json"
+  tabindex="-1"
+  onchange={(e) => onFiles(Promise.resolve(chosenFiles(e.currentTarget.files ?? [])))}
+/>
+
+<style>
+  input {
+    display: none;
+  }
+</style>

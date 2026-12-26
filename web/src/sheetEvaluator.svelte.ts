@@ -35,7 +35,14 @@ import {
 import SheetWorker from './sheet.worker.ts?worker&inline';
 import { tableUid } from './dashboard';
 import { devicesOf, type Bench } from './families';
-import { blockBytes, plainHeader, storedValues, unread } from './tablevalues.svelte';
+import {
+  blockBytes,
+  closeValues,
+  files,
+  plainHeader,
+  storedValues,
+  unread,
+} from './tablevalues.svelte';
 import type { ReadTable, Values } from './filereading';
 import {
   jobConditions,
@@ -113,6 +120,8 @@ interface Running extends Pending {
   id: number;
   /** Whether the worker has it. Until then the page reads its tables. */
   sent: boolean;
+  /** The tables whose files were opened again for it, after a read of them failed. */
+  reopened: string[];
   /** When its grace period began: when it was sent, or when the worker loaded if that was later. */
   started: number;
   /** A newer request of the same kind is queued behind it. */
@@ -137,11 +146,11 @@ export function pagePort(hear: (m: FromWorker) => void): Port {
   };
 }
 
-/** The values of `t` as `port` can read them. */
-async function valuesFor(port: Port, t: AnyTable): Promise<Values> {
-  const values = await storedValues(t);
-  return values instanceof Blob && !(await port.readsFiles) ? blockBytes(t) : values;
-}
+/** `values` as `port` can read them. */
+const readableBy = async (port: Port, values: Values): Promise<Values> =>
+  values instanceof Blob && !(await port.readsFiles)
+    ? new Uint8Array(await values.arrayBuffer())
+    : values;
 
 /** Starts a worker. `hear` gets what it says, and `ended` hears that it stopped by itself, with whether it had
  *  loaded. Throws where no worker can be started. */
@@ -193,16 +202,19 @@ function askOnce<T>(
   }).finally(() => port?.terminate());
 }
 
-/** What a table says of itself, found again from its values off the page's thread. `t` can have another identity
- *  than the table `at` whose values it has. */
-export const checkTable = (t: AnyTable, at: AnyTable = t): Promise<Checked['checked']> =>
+/** What a table says of itself, found again from `values` off the page's thread. */
+export const checkValues = (t: AnyTable, values: Values): Promise<Checked['checked']> =>
   askOnce(
     async (port) => {
-      const values = await valuesFor(port, at);
-      port.postMessage({ check: [plainHeader(t), values] } satisfies ToWorker);
+      const check = [plainHeader(t), await readableBy(port, values)] as [TableHeader, Values];
+      port.postMessage({ check } satisfies ToWorker);
     },
     (m) => ('checked' in m ? m.checked : undefined),
   );
+
+/** The same for a table on the bench. `t` can have another identity than the table `at` whose values it has. */
+export const checkTable = async (t: AnyTable, at: AnyTable = t): Promise<Checked['checked']> =>
+  checkValues(t, await storedValues(at));
 
 /** The present form of a table that an earlier build stored, made off the page's thread. */
 export const renewTable = (renew: DeviceTable): Promise<ReadTable> =>
@@ -473,9 +485,8 @@ export class SheetEvaluator {
     if (port !== this.#worker || !job || !('id' in m) || m.id !== job.id) return; // a job since abandoned
     if ('progress' in m) job.onProgress?.(m.progress);
     else if (!m.ok && m.unread !== undefined) {
-      unread.add(m.unread);
       this.#stopWorker();
-      void this.#endUnread(job, m.error);
+      void this.#reopen(job, m.unread, m.error);
     } else this.#finish(job, m);
   }
 
@@ -486,6 +497,21 @@ export class SheetEvaluator {
       job.deliver(r.result, { job: job.job as JobOf<JobKind>, about: job.about });
     } else job.fail(r.error);
     this.#settle();
+  }
+
+  /** A part of the table `uid` could not be read. Its file can have a new date or another place, so the job runs
+   *  once more where the same table is there. */
+  async #reopen(job: Running, uid: string, error: string): Promise<void> {
+    const isAgain = job.reopened.includes(uid);
+    if (!isAgain && (await files.again(uid))) {
+      if (this.#running !== job) return;
+      job.reopened.push(uid);
+      job.sent = false;
+      void this.#send(job, this.#port());
+      return;
+    }
+    if (!unread.has(uid)) closeValues(uid, isAgain ? 'damaged' : 'lost');
+    await this.#endUnread(job, error);
   }
 
   /** End a job for which a table could not be read. The bench now leaves that table out, so a caller whose
@@ -502,7 +528,8 @@ export class SheetEvaluator {
     const p = this.#queue.get(kind) as Pending;
     this.#queue.delete(kind);
     const id = ++this.#seq;
-    this.#running = { ...p, id, sent: false, started: performance.now(), superseded: false };
+    const started = performance.now();
+    this.#running = { ...p, id, sent: false, reopened: [], started, superseded: false };
     void this.#send(this.#running, this.#port());
   }
 
@@ -535,9 +562,12 @@ export class SheetEvaluator {
     const uid = tableUid(t);
     let giving = given.get(uid);
     if (!giving) {
-      giving = valuesFor(port, t).then((values) =>
-        port.postMessage({ table: [uid, plainHeader(t), values] } satisfies ToWorker),
-      );
+      const give = async (): Promise<void> => {
+        const values = await storedValues(t);
+        const readable = port.readsFiles.then((can) => (can ? values : blockBytes(t)));
+        port.postMessage({ table: [uid, plainHeader(t), await readable] } satisfies ToWorker);
+      };
+      giving = give();
       giving.catch(() => given.delete(uid));
       given.set(uid, giving);
     }

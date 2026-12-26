@@ -70,11 +70,24 @@
   import Help from './Help.svelte';
   import Picker from './Picker.svelte';
   import ImportLine from './ImportLine.svelte';
+  import LoadMenu from './LoadMenu.svelte';
+  import TableLine from './TableLine.svelte';
   import ImportScreen from './ImportScreen.svelte';
-  import type { ReadTable } from './filereading';
-  import { readSelection, TableImport, type Joining, type Selection } from './tableimport.svelte';
+  import {
+    readSelection,
+    rowOfFile,
+    TableImport,
+    type Joining,
+    type NewTable,
+    type Selection,
+  } from './tableimport.svelte';
+  import { TablePlaces, type PlaceState } from './tableplaces.svelte';
+  import type { TableFile } from './tablefiles';
+  import { linesOf, type LineAct } from './tableline';
+  import { canRemember, droppedFiles, type FoundFile } from './places';
   import {
     applyRows,
+    isAssumed,
     partsBoundTo,
     followCornerKeys,
     notImported,
@@ -146,23 +159,28 @@
   import {
     clearTables,
     deleteTable,
-    loadEntries,
+    loadStored,
     loadTable,
     moveTable,
     putEntry,
     putTable,
     savesPending,
+    type FilePlace,
+    type LoadedTable,
     type TableEntry,
   } from './devstore';
   import { earlierTable, saneTable, type EarlierRecord } from './earliertables';
   import {
-    UNREAD,
+    WHY_UNREAD,
     blockBytes,
     clearValues,
+    closeValues,
     dropValues,
-    keepValues,
+    holdValues,
     plainHeader,
+    renameValues,
     shownTables,
+    storedValues,
     unread,
   } from './tablevalues.svelte';
   import { checkTable, renewTable } from './sheetEvaluator.svelte';
@@ -241,11 +259,7 @@
   //
   // The bench holds a table without its values (TableEntry). What needs the values reads them when it
   // needs them (tablevalues.svelte.ts).
-  type Loaded = TableEntry & {
-    /** A copy is kept in this browser; false = session only, never written to browser storage. */
-    stored: boolean;
-  };
-  let tables = $state<Loaded[]>([]);
+  let tables = $state<LoadedTable[]>([]);
   let activeIdx = $state(0);
   let overlayIdx = $state<number[]>([]);
   const active = $derived(tables[activeIdx]);
@@ -411,14 +425,14 @@
     // What a composed child's device menu offers: one entry per DEVICE, because a child is bound
     // to a logical device and projected to whichever condition the run fixed.
     options: deviceOptions(devices),
-    revision: [primaryDevice?.deviceUid, deviceRevision(devices), ...unread].join('|'),
+    revision: [primaryDevice?.deviceUid, deviceRevision(devices), ...unread.keys()].join('|'),
     designate,
     // One corner selection for every sheet on the bench, stored with the layout.
     corners: dashboard?.corners ?? DEFAULT_CORNERS,
     setCorners: (c: CornerSelection) => {
       if (dashboard) dashboard.corners = c;
     },
-    openLoad: () => fileInput?.click(),
+    openLoad: () => loadMenu?.open(),
   });
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
   // select/overlay/remove still address the flat list.
@@ -429,7 +443,7 @@
   const AT_ONCE = 4;
   /** Every stored table is on the bench. */
   let isRestored = $state(false);
-  void loadEntries().then(async (held) => {
+  void loadStored().then(async (held) => {
     const skipped: StoreSkip[] = [];
     /** A record that cannot come back is kept as stored and said, never dropped unseen. */
     const skip = (key: string, raw: unknown, why: string, importedAt?: number): undefined => {
@@ -467,14 +481,17 @@
     /** An entry whose answers about the values an earlier build gave, with those of this build. */
     const corrected = async (key: string, entry: TableEntry): Promise<TableEntry | undefined> => {
       const checked = await checkTable(entry.table).catch(() => 'unread' as const);
-      if (checked === 'unread') return skip(key, entry.table, UNREAD, entry.importedAt);
+      if (checked === 'unread') return skip(key, entry.table, WHY_UNREAD.lost, entry.importedAt);
       const made = { ...entry, table: checked };
       const uid = tableUid(made.table);
       void (uid === key ? putEntry(uid, made) : moveTable(key, uid, made));
       return made;
     };
-    const found = held ?? [];
-    const late = found.filter(({ entry }) => !entry || !hasCurrentFacts(entry.table));
+    const found = held?.tables ?? [];
+    // The answers about a table in a file of the designer are found again once the file is open (TablePlaces).
+    const late = found.filter(
+      ({ entry }) => !entry || (!entry.from && !hasCurrentFacts(entry.table)),
+    );
     renewing = { done: 0, of: late.length };
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
     const made = new Map<string, TableEntry | undefined>();
@@ -503,7 +520,7 @@
     // registry recorded; without a registry every rank ties and order is kept).
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
     const have = new Set(tables.map((d) => tableUid(d.table)));
-    const restored: { item: Loaded; rank: number }[] = [];
+    const restored: { item: LoadedTable; rank: number }[] = [];
     // Every key the store holds, and the uid of each readable record under it: a registry entry
     // matched by neither is a table whose save did not finish.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
@@ -537,11 +554,10 @@
       // Self-migration: the uid algorithm changed since this was stored — re-key the record; the registry
       // effect above then records the new uids. Only a stored record is ever re-keyed: a session-only
       // table has no record to come back from.
-      if (key !== uid && !made.has(key)) void moveTable(key, uid, entry);
-      restored.push({
-        item: { ...entry, stored: true },
-        rank: rank ?? Number.MAX_SAFE_INTEGER,
-      });
+      const item = { ...entry, stored: true };
+      if (key !== uid && !made.has(key))
+        void (entry.from ? places.store(item, key) : moveTable(key, uid, entry));
+      restored.push({ item, rank: rank ?? Number.MAX_SAFE_INTEGER });
     }
     storeSkipped = skipped;
     // A table the registry lists as stored but the store does not hold: its save had not finished
@@ -555,13 +571,20 @@
     // In the same breath as the tables themselves: the save effect fires as soon as `tables`
     // changes below, and it writes only designated conditions.
     nominalByFamily = { ...nominalsOf(bootReg?.nominalTables ?? {}, byUid), ...nominalByFamily };
+    restored.sort((a, b) => a.rank - b.rank);
+    const { tables: now, more } = await places.start(
+      held?.places ?? new Map(),
+      restored.map((r) => r.item),
+    );
     isRestored = true;
     if (!restored.length) return;
-    restored.sort((a, b) => a.rank - b.rank);
     const wasEmpty = tables.length === 0;
-    tables = [...tables, ...restored.map((r) => r.item)];
+    // Files can have been chosen while the app looked for the folders.
+    const loaded = new Set(tables.map((d) => tableUid(d.table)));
+    tables = [...tables, ...now.filter((d) => !loaded.has(tableUid(d.table)))];
     if (wasEmpty) select(Math.min(Math.max(bootReg?.active ?? 0, 0), restored.length - 1));
     void checkAgain();
+    void more.then(addFiles);
   });
   /** Check each table again whose findings come from other checks than those of this build: off the page's
    *  thread, and one table after another, because each one is read whole. Until then its findings stay. */
@@ -573,7 +596,7 @@
       if (!checked || i < 0) continue;
       // This build does not read the stored values as the earlier one wrote them, so none of them is used.
       if (checked === 'unread') {
-        unread.add(uid);
+        closeValues(uid, tables[i].from ? 'damaged' : 'lost');
         continue;
       }
       tables[i] = { ...tables[i], table: checked };
@@ -581,13 +604,15 @@
     }
   }
   /** The entry of a loaded table as the browser can store it: a reactive proxy cannot be cloned. */
-  function entryIn(d: Loaded): TableEntry {
-    const { stored: _stored, ...entry } = $state.snapshot(d) as Loaded;
+  function entryIn(d: LoadedTable): TableEntry {
+    const { stored: _stored, ...entry } = $state.snapshot(d) as LoadedTable;
     return entry;
   }
   /** The loaded tables whose values this browser could not read, by name. */
-  const unreadTables = $derived(
-    tables.filter((d) => unread.has(tableUid(d.table))).map((d) => deviceKey(d.table, benchTables)),
+  const lostTables = $derived(
+    tables
+      .filter((d) => unread.get(tableUid(d.table)) === 'lost')
+      .map((d) => deviceKey(d.table, benchTables)),
   );
   /** What an import did not do, a line for each file or table it is about. */
   let importErrors = $state<ImportNote[]>([]);
@@ -775,26 +800,28 @@
   const lastRetention = new Map<string, number>();
   /**
    * Make the browser's copy of one table match its retention: store it (with its import date), or
-   * delete any stored copy. `hadCopy` says a stored copy is known to exist, so a delete that fails
-   * is worth saying; a session-only import of a table that was not stored deletes only to be sure,
-   * and a failure there says nothing about a copy.
+   * delete any stored copy. Of a table in a file of the designer, the browser stores only the place.
+   * `hadCopy` says a stored copy is known to exist, so a delete that fails is worth saying; a
+   * session-only import of a table that was not stored deletes only to be sure, and a failure there
+   * says nothing about a copy.
    */
-  function retain(d: Loaded, hadCopy: boolean): Promise<boolean> {
+  function retain(d: LoadedTable, hadCopy: boolean): Promise<boolean> {
     const { table, stored } = d;
     const uid = tableUid(table);
     const seq = ++retentionSeq;
     lastRetention.set(uid, seq);
     const latest = (): boolean => lastRetention.get(uid) === seq;
     const write = async (): Promise<boolean> => {
+      if (d.from) return stored ? places.store(d) : deleteTable(uid);
       // The values are in memory until the store holds them, and again before it loses them.
-      const values = await blockBytes(table);
+      const values = stored ? await storedValues(table) : await blockBytes(table);
       if (!latest()) return false;
-      keepValues(uid, values);
+      holdValues(uid, values);
       return stored ? putTable(uid, values, entryIn(d)) : deleteTable(uid);
     };
     const op = write().catch(() => false);
     return op.then((ok) => {
-      if (latest() && (stored ? ok : !ok && hadCopy)) dropValues(uid);
+      if (latest() && !d.from && (stored ? ok : !ok && hadCopy)) dropValues(uid);
       // A record under this key that could not be restored has just been replaced or deleted.
       if (ok) storeSkipped = storeSkipped.filter((s) => s.key !== uid);
       // A table loaded again and stored is no longer missing.
@@ -819,6 +846,14 @@
     d.stored = stored;
     void retain(d, true);
   }
+  /** The most that the browser keeps of all tables together [bytes]. All 99 tables of the open processes in one
+   *  finger width take 0.6 GB, and a set that doesn't fit is one of which a second copy takes too much room. */
+  const BROWSER_LIMIT = 1e9;
+  /** What the browser keeps of the tables, without the one with this uid. */
+  const browserBytes = (uid?: string): number =>
+    tables
+      .filter((d) => d.stored && !d.from && tableUid(d.table) !== uid)
+      .reduce((n, d) => n + d.bytes, 0);
   /** Every loaded table, and every stored record that could not be restored, as Stored data
    *  lists them. */
   const settingsTables = $derived<TableRow[]>([
@@ -1121,30 +1156,51 @@
     note: (n) => (importErrors = [...importErrors, n]),
   });
 
+  /** The folders and files of the designer that tables are read from. */
+  const places = new TablePlaces({
+    tables: () => tables,
+    dimensions: () => $state.snapshot(dimensions) as ConditionDimension[],
+    replace: (uid, next) => {
+      const i = tables.findIndex((d) => tableUid(d.table) === uid);
+      if (i >= 0) tables[i] = next;
+    },
+    add: addFiles,
+    opened: () => void checkAgain(),
+  });
+
   /**
    * Import a selection (file picker or drop): a .json is a design sheet for the library
-   * (sanitized + persisted by sheetlib); anything else is a mostab CSV device table — a
-   * multi-corner export is several files, since one file carries one table.
+   * (sanitized + persisted by sheetlib); anything else is a device table, in a table file of the app
+   * or in a mostab CSV. A multi-corner export is several files, since one file carries one table.
    *
    * The start of every file is read first, and the import screen opens on all of them, where the
    * designer sees each table's device and condition and can change them. The tables of a second selection
    * join the end of a screen that is still open. The files of a confirmed screen are read in the
-   * background (`reading`), and each table joins the bench when it is read.
+   * background (`reading`), and each table joins the bench when it is read. A table file whose table is
+   * on the bench opens without the screen.
    *
    * Every device table in the selection is kept across reloads or used for this session only, as
    * the keep control said when the files were chosen.
    */
-  function loadFiles(files: FileList | null | undefined): void {
-    const chosen = files ? [...files] : [];
+  function loadFiles(chosen: Promise<FoundFile[]>): void {
     const isKept = keepNext;
-    if (chosen.length)
-      selections = selections.catch(() => {}).then(() => openSelection(chosen, isKept));
+    selections = selections.catch(() => {}).then(async () => openSelection(await chosen, isKept));
   }
   /** The selections, one after another, so that a slow one keeps its place before the next. */
   let selections = Promise.resolve();
-  async function openSelection(files: readonly File[], isKept: boolean): Promise<void> {
+  async function openSelection(files: readonly FoundFile[], isKept: boolean): Promise<void> {
+    if (!files.length) return;
     const before = $state.snapshot(dimensions) as ConditionDimension[];
-    const { rows, sheets, failed } = await readSelection(files, before);
+    const { tables: found, refused, others } = await places.take(files);
+    const { rows: read, sheets, failed: unread } = await readSelection(others, before);
+    const rows = [...found.map((f) => rowOfFile(f, before)), ...read];
+    const failed = [
+      ...refused.map(({ found, errors }) => ({
+        name: found.file.name,
+        error: errors.map((e) => e.message).join(' '),
+      })),
+      ...unread,
+    ];
     const errors: ImportNote[] = [];
     const opened: sheetFile.FileSheet[] = [];
     for (const { name, text } of sheets) {
@@ -1154,6 +1210,17 @@
       if (err) errors.push(notImported(name, err));
     }
     openSheetFiles(opened);
+    if (rows.length || screen?.mode === 'new') showRows(rows, before, isKept, failed, errors);
+    else importErrors = [...notImportedFiles(failed), ...errors];
+  }
+  /** Shows the import screen with these rows, made with the dimensions `before`, or adds them to the open one. */
+  function showRows(
+    rows: ImportRow[],
+    before: readonly ConditionDimension[],
+    isKept: boolean,
+    failed: Selection['failed'] = [],
+    errors: ImportNote[] = [],
+  ): void {
     if (screen?.mode === 'new') {
       importScreen?.join(rows, before);
       screen = {
@@ -1162,7 +1229,7 @@
         errors: [...screen.errors, ...errors],
         stored: screen.stored && isKept,
       };
-    } else if (rows.length)
+    } else
       screen = {
         mode: 'new',
         rows: withDimensions(rows, before, dimensions),
@@ -1170,7 +1237,46 @@
         errors,
         stored: isKept,
       };
-    else importErrors = [...notImportedFiles(failed), ...errors];
+  }
+  /** Adds the tables of new files in a place of the bench, which are kept as its other tables are. The screen
+   *  opens only for a file that does not say who its table is. */
+  function addFiles(files: readonly TableFile[]): void {
+    const before = $state.snapshot(dimensions) as ConditionDimension[];
+    const at = new Set(files.map((f) => f.found.place.id));
+    const isKept = tables.some((d) => d.stored && d.from && at.has(d.from.place));
+    const names = ['device', ...before.map((d) => dimensionName(d.name))];
+    const rows = files.map((f) => rowOfFile(f, before));
+    const isClear = (r: ImportRow): boolean => !names.some((n) => isAssumed(r, n));
+    const clear = rows.filter(isClear);
+    const { identities } = applyRows(clear, before, []);
+    reading.add(clear, identities as Identity[], isKept, []);
+    const others = rows.filter((r) => !isClear(r));
+    if (others.length) showRows(others, before, isKept);
+  }
+
+  /** The lines about the files of the designer, each with the files that it is about. */
+  const fileLines = $derived(
+    places.states.flatMap((state) => {
+      const names = (of: readonly LoadedTable[]): string[] =>
+        of.map((d) => deviceKey(d.table, benchTables));
+      const now = {
+        folder: state.folder?.name,
+        isGone: state.isGone,
+        count: state.tables.length,
+        closed: names(state.closed),
+        missing: names(state.missing),
+        damaged: names(state.damaged),
+        replaced: state.replaced,
+        csvs: state.csvs,
+      };
+      return linesOf(now, canRemember()).map((line) => ({ line, state }));
+    }),
+  );
+  function actOn(kind: LineAct, state: PlaceState): void {
+    if (kind === 'open') void places.open();
+    else if (kind === 'folder') loadMenu?.folder();
+    else if (kind === 'files') loadMenu?.files();
+    else if (kind === 'use') addFiles(places.others(state));
   }
   const notImportedFiles = (failed: Selection['failed']): ImportNote[] =>
     failed.map((f) => notImported(f.name, f.error));
@@ -1198,24 +1304,42 @@
 
   /** Adds a table that was read to the bench. */
   function addTable(
-    { values, table }: ReadTable,
-    { stored, isShown, fileName, dimensions: readWith }: Joining,
+    { values, table }: NewTable,
+    { stored: isKept, isShown, fileName, opened, dimensions: readWith }: Joining,
   ) {
     const uid = tableUid(table);
-    keepValues(uid, values);
-    const bytes = values.byteLength;
-    const added: Loaded = { table, bytes, fileName, importedAt: Date.now(), stored };
+    holdValues(uid, values);
+    const bytes = values instanceof Blob ? values.size : values.byteLength;
+    const fits = browserBytes(uid) + bytes <= BROWSER_LIMIT;
+    // A browser that can't find the file again keeps the table itself, as long as it fits.
+    const from =
+      opened && (opened.found.place.handle || !isKept || !fits) ? places.add(opened) : undefined;
+    const stored = isKept && (fits || !!from);
+    const added: LoadedTable = {
+      table,
+      bytes,
+      fileName,
+      importedAt: Date.now(),
+      stored,
+      ...(from ? { from } : {}),
+    };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
     // refreshes it without moving its chip). It takes the retention chosen for this import, like every
     // other table in it.
     const place = placeOf(table);
     const hadCopy = !!tables[place]?.stored;
-    if (place < 0) tables.push(added);
+    // The table that the file held before, on which a sheet can still stand.
+    const last = from && tables.find((d) => isSameFile(d.from, from) && d !== tables[place]);
+    if (last && place < 0) {
+      const old = tableUid(last.table);
+      conditionNotes = replaceTables(new Map([[old, added]]));
+      forgetTable(old);
+    } else if (place < 0) tables.push(added);
     else tables[place] = added;
     if (isShown || tables.length === 1) {
       // select() clears the lines about the import, and this import can already have some.
       const errors = importErrors;
-      select(place < 0 ? tables.length - 1 : place);
+      select(placeOf(table));
       importErrors = errors;
     }
     // A session-only import is never written; it deletes any stored copy of the same table (an
@@ -1238,6 +1362,8 @@
 
   const placeOf = (t: AnyTable): number =>
     tables.findIndex((d) => tableUid(d.table) === tableUid(t));
+  const isSameFile = (a: FilePlace | undefined, b: FilePlace): boolean =>
+    a?.place === b.place && a.path === b.path;
 
   /**
    * Put the values of a table under its new identity, where they are now: in the store or in memory.
@@ -1250,8 +1376,12 @@
       if (stored) void putEntry(uid, to);
       return stored;
     }
+    if (to.from) {
+      renameValues(old, uid);
+      return stored && (await places.store({ ...to, stored }, old));
+    }
     if (!stored || !(await moveTable(old, uid, to))) {
-      keepValues(uid, await blockBytes(from));
+      holdValues(uid, await blockBytes(from));
       if (stored) notStored(to.table);
       stored = false;
     }
@@ -1297,7 +1427,7 @@
         let to: TableHeader = { ...plainHeader(from), ...identities[i] };
         if (!hasCurrentFindings(to)) {
           const checked = await checkTable(to, from);
-          if (checked === 'unread') throw new Error(`${UNREAD} ${tableName(from)}`);
+          if (checked === 'unread') throw new Error(`${WHY_UNREAD.lost} ${tableName(from)}`);
           to = checked;
         }
         plan.push({ row: i, from, to });
@@ -1317,13 +1447,24 @@
     if (refused.some((e) => e)) return refused;
 
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
-    const moves = new Map<string, Loaded>();
+    const moves = new Map<string, LoadedTable>();
     for (const { from, to } of plan) {
       const d = tables[placeOf(from)];
       if (!d) continue;
       const entry = { ...entryIn(d), table: to };
       moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, d.stored) });
     }
+    conditionNotes = replaceTables(moves);
+    return refused;
+  }
+
+  /** Puts each table of `moves` in the place of the one with the uid before it. What named the old table names the
+   *  new one then. Gives what could not follow, with why. */
+  function replaceTables(moves: ReadonlyMap<string, LoadedTable>): string[] {
+    const plan = tables.flatMap(({ table: from }) => {
+      const to = moves.get(tableUid(from))?.table;
+      return to ? [{ from, to }] : [];
+    });
     // The device each moved table belonged to, read before the bench regroups.
     const lookupBefore = deviceOf;
     const deviceBefore = plan.map((p) => lookupBefore(tableUid(p.from)));
@@ -1390,8 +1531,7 @@
       for (const m of moved)
         notes.push(...boundDevice(`library sheet "${lib.name}"`, lib.doc, m, lookupBefore));
     }
-    conditionNotes = notes;
-    return refused;
+    return notes;
   }
 
   /** A sheet's parts bound to a table whose identity a change replaced, as unresolved notes. */
@@ -1433,7 +1573,7 @@
   async function reconditionLoaded(
     before: readonly ConditionDimension[],
     after: readonly ConditionDimension[],
-    isAsked: (d: Loaded) => boolean,
+    isAsked: (d: LoadedTable) => boolean,
   ): Promise<void> {
     const live = after.map((d) => dimensionName(d.name));
     const removed = before.map((d) => dimensionName(d.name)).filter((n) => !live.includes(n));
@@ -1702,7 +1842,7 @@
   function onDrop(e: DragEvent): void {
     e.preventDefault();
     dragging = false;
-    void loadFiles(e.dataTransfer?.files);
+    if (e.dataTransfer) loadFiles(droppedFiles(e.dataTransfer));
   }
 
   // ── The app's views, one tab each: the viewer (a transistor beside the charts of its table), the design
@@ -1896,7 +2036,7 @@
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
   let qaOpen = $state(false);
-  let fileInput = $state<HTMLInputElement>();
+  let loadMenu = $state<LoadMenu>();
   let dashMenu = $state<HTMLDetailsElement>();
   let devDetails = $state<HTMLDetailsElement>();
   /** Read another entry, at the condition the bench reads now when it holds one, else at the nominal of
@@ -2391,6 +2531,7 @@
      outside them, as a menu does. -->
 <svelte:document oncopy={copyAsTyped} />
 <svelte:window
+  onfocus={() => void places.lookAgain()}
   onclickcapture={settle}
   onkeydowncapture={settle}
   onkeydown={(e) => {
@@ -2535,27 +2676,10 @@
   {/if}
   <span class="grow"></span>
   <span class="loadgroup">
-    <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
+    <!-- One file carries one table, so a device's corners arrive as a folder or as a selection of
          files (see loadFiles). -->
-    <!-- A real button in the tab order; the file input it opens is labelled and hidden. -->
     <span class="load" aria-busy={reading.isReading}>
-      <button
-        type="button"
-        class="btn"
-        onclick={() => fileInput?.click()}
-        title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
-        aria-label="Load tables"
-        data-load>Load <span class="wide">tables</span></button
-      >
-      <input
-        bind:this={fileInput}
-        type="file"
-        multiple
-        accept=".csv,.txt,text/csv,.json,application/json"
-        aria-label="mostab .csv tables or a design-sheet .json"
-        tabindex="-1"
-        onchange={(e) => loadFiles((e.currentTarget as HTMLInputElement).files)}
-      />
+      <LoadMenu bind:this={loadMenu} onFiles={loadFiles} data-load />
     </span>
   </span>
   <button
@@ -2670,11 +2794,11 @@
     <button class="btn" onclick={() => (storeUnsaved = [])}>dismiss</button>
   </div>
 {/if}
-{#if unreadTables.length}
+{#if lostTables.length}
   <!-- A loaded table whose values are gone from the store, for example because another tab deleted them.
        It stays on the bench, and every calculation that needs it says that it has no table. -->
   <div class="qa warning" data-store-unread>
-    this browser could not read the stored values of {andList(unreadTables)}. Load the {unreadTables.length ===
+    this browser could not read the stored values of {andList(lostTables)}. Load the {lostTables.length ===
     1
       ? 'file'
       : 'files'} again.
@@ -2757,6 +2881,13 @@
   />
 {/if}
 <ImportLine {reading} />
+{#each fileLines as { line, state }, i (i)}
+  <TableLine
+    {line}
+    onAct={(kind) => actOn(kind, state)}
+    onClose={() => state.folder && places.closeCsvs(state.folder)}
+  />
+{/each}
 {#if importErrors.length}
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, one line for each. -->
@@ -3090,7 +3221,7 @@
   class="main"
   class:dragging
   role="region"
-  aria-label="drop a mostab CSV or a sheet JSON here to load"
+  aria-label="drop tables, a folder with tables or a sheet JSON here to load"
   ondragover={(e) => {
     e.preventDefault();
     dragging = true;
@@ -3151,7 +3282,7 @@
           <h3>{row.name} has no table</h3>
           <p>Its curves come from a table. Load one, or pick a loaded one in the sheet.</p>
           <div class="acts">
-            <button class="btn primary" onclick={() => fileInput?.click()}>Load tables</button>
+            <LoadMenu onFiles={loadFiles} isMain />
             <button class="btn" onclick={() => viewed.sheet.goTo(idOf(row.path), true)}
               >Pick a table in the sheet</button
             >
@@ -3239,12 +3370,11 @@
         {:else}
           <h2>No tables loaded</h2>
           <p>
-            Drop mostab <code>.csv</code> files here, or load them from disk. Nothing leaves this machine.
+            Drop <code>.gmid</code> or mostab <code>.csv</code> files here, or a folder with them. Nothing
+            leaves this machine.
           </p>
           <div class="acts">
-            <button class="btn primary" onclick={() => fileInput?.click()} data-empty-load
-              >Load tables</button
-            >
+            <LoadMenu onFiles={loadFiles} isMain data-empty-load />
           </div>
           <p class="hint">
             The app ships with no built-in data. Load your team's characterization tables, or
@@ -3255,7 +3385,7 @@
     </div>
   {/if}
   {#if dragging}<div class="drophint">
-      drop a mostab .csv or a sheet .json — tables {keepNext
+      drop tables, a folder with tables or a sheet .json — tables {keepNext
         ? 'are kept after reload'
         : 'are for this session only'}
     </div>{/if}
@@ -3613,9 +3743,6 @@
     padding: 0.15rem 0.5rem;
     /* the header keeps its own control size until it is redrawn on the shared button */
     height: auto;
-  }
-  .load input {
-    display: none;
   }
   /* The keep box sits right after the load button it qualifies, closer than the header's gap. */
   .loadgroup {

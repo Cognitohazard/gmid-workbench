@@ -31,6 +31,8 @@ import {
   type SheetDoc,
   type TableStart,
 } from '@gmid/mostab-core';
+import type { FoundFile } from './places';
+import type { TableFile } from './tablefiles';
 
 export interface ImportRow {
   /** The file the table came from, or the stored table's label when the screen is reopened. */
@@ -39,7 +41,11 @@ export interface ImportRow {
   readonly table: TableStart;
   /** The file that the table comes from, and the dimensions that its start was read with. None where the
    *  table is loaded. */
-  readonly from?: { readonly file: File; readonly dimensions: readonly ConditionDimension[] };
+  readonly from?: FoundFile & {
+    readonly dimensions: readonly ConditionDimension[];
+    /** The table file, where it is one. */
+    readonly opened?: TableFile;
+  };
   /** Each dimension's value as text, by dimension name; '' when the table has none. Under
    *  `device`, the device the table characterizes. */
   cells: Record<string, string>;

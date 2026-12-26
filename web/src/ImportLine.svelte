@@ -2,6 +2,7 @@
   // The line about the files that are read now (tableimport.svelte.ts): which one, how far the reading
   // is and how long it takes. After the last file, the line stays only where a file gave no table or
   // where the designer stopped the reading.
+  import BenchLine from './BenchLine.svelte';
   import { plural } from './importscreen';
   import type { TableImport } from './tableimport.svelte';
 
@@ -66,67 +67,59 @@
   >
 {/snippet}
 {#if reading.isReading ? isLong : reading.total}
-  <div class="qa importline" data-import-line={reading.isReading ? 'reading' : 'ended'}>
-    <div class="row">
-      {#if reading.isReading}
-        <span class="said" role="status"
-          >Reading {reading.at} of {plural(reading.total, 'file', 'files')}<span class="name"
-            >{SEP}<span class="v">{reading.name}</span></span
-          >{#if left}<span data-import-left>{SEP}{left}</span>{/if}</span
-        >
-        <button class="btn" onclick={() => reading.stop()}>Stop</button>
-      {:else}
-        <div class="said" class:alone={isAlone} role="status">
-          {#if isAlone && !reading.isStopped}
-            {@render list()}
-          {:else}
-            {loaded}
-            {#if reading.unread.length}
-              {@render opener(`${reading.unread.length} could not be read.`, 'fail')}
-            {/if}
-            {#if reading.changed.length}
-              {@render opener(
-                `${plural(reading.changed.length, 'differs', 'differ')} from the import screen.`,
-                'near',
-              )}
-            {/if}
-          {/if}
-        </div>
-        <button class="btn" aria-label="Close" onclick={() => reading.close()}>×</button>
-      {/if}
-    </div>
-    {#if !reading.isReading && isOpen && !isAlone}
-      <div id="import-files">{@render list()}</div>
-    {/if}
+  <BenchLine data-import-line={reading.isReading ? 'reading' : 'ended'}>
     {#if reading.isReading}
-      <div
-        class="progress"
-        role="progressbar"
-        aria-label="Reading files"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow={Math.round(100 * reading.share)}
+      <span class="said" role="status"
+        >Reading {reading.at} of {plural(reading.total, 'file', 'files')}<span class="name"
+          >{SEP}<span class="v">{reading.name}</span></span
+        >{#if left}<span data-import-left>{SEP}{left}</span>{/if}</span
       >
-        <div style:width="{100 * reading.share}%"></div>
+    {:else}
+      <div class="said" class:alone={isAlone} role="status">
+        {#if isAlone && !reading.isStopped}
+          {@render list()}
+        {:else}
+          {loaded}
+          {#if reading.unread.length}
+            {@render opener(`${reading.unread.length} could not be read.`, 'fail')}
+          {/if}
+          {#if reading.changed.length}
+            {@render opener(
+              `${plural(reading.changed.length, 'differs', 'differ')} from the import screen.`,
+              'near',
+            )}
+          {/if}
+        {/if}
       </div>
     {/if}
-  </div>
+    {#snippet acts()}
+      {#if reading.isReading}
+        <button class="btn" onclick={() => reading.stop()}>Stop</button>
+      {:else}
+        <button class="btn" aria-label="Close" onclick={() => reading.close()}>×</button>
+      {/if}
+    {/snippet}
+    {#snippet below()}
+      {#if !reading.isReading && isOpen && !isAlone}
+        <div id="import-files">{@render list()}</div>
+      {/if}
+      {#if reading.isReading}
+        <div
+          class="progress"
+          role="progressbar"
+          aria-label="Reading files"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={Math.round(100 * reading.share)}
+        >
+          <div style:width="{100 * reading.share}%"></div>
+        </div>
+      {/if}
+    {/snippet}
+  </BenchLine>
 {/if}
 
 <style>
-  .importline {
-    display: block;
-    position: relative;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .said {
-    flex: 1;
-    min-width: 0;
-  }
   span.said {
     overflow: hidden;
     text-overflow: ellipsis;

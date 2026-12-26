@@ -6,7 +6,8 @@
 // A table is stored as its own file (tablefile in the core), which the browser gives back without reading it.
 // So a calculation can read a part of its values without the rest. A second, small record holds what the bench
 // says of the table, so the app starts without opening a file (TableEntry). Both are written and deleted
-// together.
+// together. A table that the app reads from a file of the designer has only the small record, and a third one
+// holds the folder or the file (places.ts).
 // Every stored table is listed in Settings > Stored data (marked stored, with its size and
 // import date, a keep box that turns it session-only and deletes the stored copy, and a
 // Delete), "Remove every table" there wipes the store, and the gear carries a dot while
@@ -16,12 +17,29 @@
 // took effect so the page can say so instead of showing a table as stored when it is not.
 
 import { isBlockList, tableFileHead, type AnyTable, type TableHeader } from '@gmid/mostab-core';
+import type { Place } from './places';
 
 const DB = 'gmid';
 /** The file of each table. */
 const TABLES = 'tables';
 /** What the app keeps of each table without its values (TableEntry), under the same key. */
 const ENTRIES = 'entries';
+/** The folders and files of the designer that entries name, by their id. */
+const PLACES = 'places';
+const STORES = [TABLES, ENTRIES, PLACES] as const;
+/** The index of ENTRIES by the place that an entry names. */
+const BY_PLACE = 'place';
+
+/** Where the file of a table is. */
+export interface FilePlace {
+  /** The id of its folder, or of the file itself (Place). */
+  readonly place: string;
+  /** Where the file is in the folder, or its name. */
+  readonly path: string;
+  /** What tells the table in the file from every other one (fileKey). The designer can have given the table
+   *  another condition on the bench. */
+  readonly key: string;
+}
 
 /** What the bench holds of a loaded table, and what the browser stores beside its values. The app
  *  starts from these entries and reads the values of a table when something asks for them. */
@@ -34,6 +52,15 @@ export interface TableEntry {
   readonly importedAt?: number;
   /** The name of the file that it was imported from. */
   readonly fileName?: string;
+  /** The file of the designer that has its values. The browser keeps none of them then. */
+  readonly from?: FilePlace;
+}
+
+/** A table on the bench. */
+export interface LoadedTable extends TableEntry {
+  /** Kept in this browser across reloads, with its values or with the place of its file; false for a table of
+   *  this session only. */
+  stored: boolean;
 }
 
 /** What one record of TABLES holds. The records of earlier builds hold the whole table (earliertables.ts). */
@@ -54,10 +81,12 @@ function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     // Version 1 had no entries, and the records of versions 1 and 2 hold whole tables. They stay as they are,
     // and the next start stores them again.
-    const req = indexedDB.open(DB, 3);
+    const req = indexedDB.open(DB, 4);
     req.onupgradeneeded = () => {
-      for (const store of [TABLES, ENTRIES])
+      for (const store of STORES)
         if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store);
+      const entries = req.transaction!.objectStore(ENTRIES);
+      if (!entries.indexNames.contains(BY_PLACE)) entries.createIndex(BY_PLACE, 'entry.from.place');
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -83,17 +112,19 @@ function committed(tx: IDBTransaction): Promise<void> {
   });
 }
 
-/** One transaction over a table and its entry, so neither is ever stored or deleted alone. */
+type Stores = [tables: IDBObjectStore, entries: IDBObjectStore, places: IDBObjectStore];
+
+/** One transaction over a table, its entry and its place, so none is ever stored or deleted alone. */
 async function txn<T>(
   mode: IDBTransactionMode,
-  run: (tables: IDBObjectStore, entries: IDBObjectStore) => Promise<T>,
+  run: (...stores: Stores) => Promise<T>,
 ): Promise<T> {
   const db = await open();
   try {
-    const tx = db.transaction([TABLES, ENTRIES], mode);
+    const tx = db.transaction([...STORES], mode);
     // Both are awaited together so neither rejection goes unhandled.
     const [result] = await Promise.all([
-      run(tx.objectStore(TABLES), tx.objectStore(ENTRIES)),
+      run(...(STORES.map((s) => tx.objectStore(s)) as Stores)),
       committed(tx),
     ]);
     return result;
@@ -113,9 +144,7 @@ function inOrder(op: () => Promise<boolean>): Promise<boolean> {
 }
 
 /** Run a write; true when it committed, false when storage refused or is unavailable. */
-const attempt = (
-  run: (tables: IDBObjectStore, entries: IDBObjectStore) => Promise<unknown>,
-): Promise<boolean> =>
+const attempt = (run: (...stores: Stores) => Promise<unknown>): Promise<boolean> =>
   inOrder(async () => {
     try {
       await txn('readwrite', run);
@@ -140,13 +169,15 @@ export function putTable(
   savesRunning++;
   const head = tableFileHead(entry.table);
   const record: StoredFile = { v: 2, file: new Blob([head, values]), at: head.length };
-  return attempt((tables, entries) =>
-    Promise.all([
+  return attempt(async (...stores) => {
+    const [tables, entries] = stores;
+    await Promise.all([
       req(tables.put(record, uid)),
       putIn(entries, uid, entry),
       ...(before === uid ? [] : [tables, entries].map((s) => req(s.delete(before)))),
-    ]),
-  ).finally(() => savesRunning--);
+    ]);
+    await forgetPlaces(stores);
+  }).finally(() => savesRunning--);
 }
 
 const putIn = (entries: IDBObjectStore, uid: string, entry: TableEntry): Promise<unknown> =>
@@ -154,9 +185,43 @@ const putIn = (entries: IDBObjectStore, uid: string, entry: TableEntry): Promise
 
 /** Store a new entry of a table. A table that is no longer stored gets none. */
 export function putEntry(uid: string, entry: TableEntry): Promise<boolean> {
-  return attempt(async (tables, entries) => {
-    if (await req(tables.count(uid))) await putIn(entries, uid, entry);
+  return attempt(async (_, entries) => {
+    if (await req(entries.count(uid))) await putIn(entries, uid, entry);
   });
+}
+
+/** Store the entry of a table that the app reads from `place`. The browser then keeps no values of it. `before`
+ *  is the key of the record of the same table that goes then, where it has another one. */
+export function putFileEntry(
+  uid: string,
+  entry: TableEntry,
+  place: Place,
+  before = uid,
+): Promise<boolean> {
+  return attempt(async (...stores) => {
+    const [tables, entries, places] = stores;
+    await Promise.all([
+      req(places.put(place, place.id)),
+      putIn(entries, uid, entry),
+      req(tables.delete(before)),
+      ...(before === uid ? [] : [req(entries.delete(before))]),
+    ]);
+    await forgetPlaces(stores);
+  });
+}
+
+/** Store what changed of a place. A place that no entry names is not stored. */
+export function putPlace(place: Place): Promise<boolean> {
+  return attempt(async (_, _entries, places) => {
+    if (await req(places.count(place.id))) await req(places.put(place, place.id));
+  });
+}
+
+/** Deletes each place that no entry names. */
+async function forgetPlaces([, entries, places]: Stores): Promise<void> {
+  const by = entries.index(BY_PLACE);
+  for (const id of await req(places.getAllKeys()))
+    if (!(await req(by.count(id)))) await req(places.delete(id));
 }
 
 // Saves asked for that have not yet committed or failed. A page that closes while one runs loses
@@ -182,36 +247,49 @@ export function moveTable(from: string, uid: string, entry: TableEntry): Promise
 
 /** Delete one stored table; resolves false when the delete did not commit. */
 export function deleteTable(uid: string): Promise<boolean> {
-  return attempt((...stores) => Promise.all(stores.map((s) => req(s.delete(uid)))));
+  return attempt(async (...stores) => {
+    const [tables, entries] = stores;
+    await Promise.all([tables, entries].map((s) => req(s.delete(uid))));
+    await forgetPlaces(stores);
+  });
 }
 
 export function clearTables(): Promise<boolean> {
   return attempt((...stores) => Promise.all(stores.map((s) => req(s.clear()))));
 }
 
+/** What the browser holds at the start of the app. */
+export interface Stored {
+  /** The key of every stored table with its entry, which a table that an earlier build stored is without. */
+  readonly tables: readonly { readonly key: string; readonly entry?: TableEntry }[];
+  /** The places that entries name, by their id. */
+  readonly places: ReadonlyMap<string, Place>;
+}
+
 /**
- * The key of every stored table with its entry, which a table that an earlier build stored is
- * without; [] when storage is empty, and null when it is unavailable, so a caller never reads an
+ * Every stored table and place; null when the store is unavailable, so a caller never reads an
  * unreadable store as an empty one. The key matters: it is the uid of the algorithm that stored the
  * record, and deletion must target it — a uid recomputed by a newer algorithm can differ, and
  * deleting by the recomputed value would strand the record invisibly.
  */
-export async function loadEntries(): Promise<{ key: string; entry?: TableEntry }[] | null> {
+export async function loadStored(): Promise<Stored | null> {
   try {
-    return await txn('readonly', async (tables, entries) => {
-      const [keys, held, records] = await Promise.all([
+    return await txn('readonly', async (tables, entries, places) => {
+      const [keys, held, records, found] = await Promise.all([
         req(tables.getAllKeys()),
         req(entries.getAllKeys()),
         req(entries.getAll()),
+        req(places.getAll() as IDBRequest<Place[]>),
       ]);
       const of = new Map(held.map((k, i) => [String(k), records[i] as StoredEntry]));
-      return keys.map((k) => {
-        const held = of.get(String(k));
-        return {
-          key: String(k),
-          entry: held?.v === 2 && saneEntry(held.entry) ? held.entry : undefined,
-        };
-      });
+      const known = new Map(found.map((p) => [p.id, p]));
+      const inFiles = [...of].filter(([, e]) => known.has(e.entry?.from?.place ?? ''));
+      const all = new Set([...keys.map(String), ...inFiles.map(([k]) => k)]);
+      const entryOf = (key: string): TableEntry | undefined => {
+        const held = of.get(key);
+        return held?.v === 2 && saneEntry(held.entry) ? held.entry : undefined;
+      };
+      return { tables: [...all].map((key) => ({ key, entry: entryOf(key) })), places: known };
     });
   } catch {
     return null;

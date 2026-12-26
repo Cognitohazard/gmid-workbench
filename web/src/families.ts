@@ -162,7 +162,7 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
  *  Their finger widths are still loaded, so none is read for a transistor that states none. */
 export function readable(
   device: CharacterizedDevice | undefined,
-  unread: ReadonlySet<string>,
+  unread: { readonly has: (uid: string) => boolean },
 ): CharacterizedDevice | undefined {
   if (!device || !device.conditions.some((t) => unread.has(tableUid(t)))) return device;
   const conditions = device.conditions.map((t): AnyTable =>
