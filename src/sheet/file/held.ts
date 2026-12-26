@@ -11,6 +11,7 @@ import { PATH_SEP, isObject } from '../types';
 import { isLimit, limitOf } from './address';
 import { keysOf, stated } from './entries';
 import {
+  FIND,
   isByAddress,
   type ByAddress,
   type DesignRequirement,
@@ -103,8 +104,8 @@ export function heldAt(design: FileDesign, address: string): DesignValue {
 }
 
 /** The design with something else for the number at an address. Without a key, it holds nothing there. A
- *  limit and the finger width of the sheet are a number alone. The mark that keeps a number (`held`) goes
- *  with the number. */
+ *  limit and the finger width of the sheet are a number alone. The mark that keeps a number (`held`) waits for
+ *  the next number in an empty value, and it goes where the tool finds the value. */
 export function withHeld(design: FileDesign, address: string, held: DesignValue): FileDesign {
   if (address === FINGER) {
     const { Wf: _, ...others } = design;
@@ -112,8 +113,7 @@ export function withHeld(design: FileDesign, address: string, held: DesignValue)
   }
   if (isLimit(address))
     return withRequirement(design, idOf(address), { limit: held.value as number | undefined });
-  const isNumber = typeof held.value === 'number';
-  const next = orNone(isNumber ? held : { ...held, held: undefined });
+  const next = orNone(held.value === FIND ? { ...held, held: undefined } : held);
   return withIn(design, 'values', address, next && short(next, 'value'));
 }
 
