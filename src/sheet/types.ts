@@ -1069,8 +1069,35 @@ export const splitProvide = (name: string): [string, string] | undefined => {
   return at > 0 ? [name.slice(0, at), name.slice(at + PROVIDE_SEP.length)] : undefined;
 };
 
+/**
+ * The name under which the calculation has a number that has none in its sheet, because a design gives it at
+ * an address such as `M1.gm_id`. It starts with the separator, so no expression of a sheet file can read it.
+ * A message writes the address (addressOf).
+ */
+export const nameAt = (address: string): string =>
+  PROVIDE_SEP +
+  address
+    // An underscore that is not between two letters or digits could read as a part of a separator.
+    .replace(/[^\w.]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, (c) => {
+      return `___${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+    })
+    .replaceAll('.', PROVIDE_SEP);
+
+/** The address that a name of `nameAt` stands for, and any other name as it is. */
+export const addressOf = (name: string): string =>
+  name.startsWith(PROVIDE_SEP)
+    ? name
+        .slice(PROVIDE_SEP.length)
+        .replace(/___([0-9a-f]{4})|__/g, (_, code?: string) =>
+          code === undefined ? '.' : String.fromCharCode(parseInt(code, 16)),
+        )
+    : name;
+
 /** A name in an expression, and not the exponent of a number. */
 const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
+
+/** A text with the address of each number of a design in place of its name. */
+export const withAddresses = (text: string): string => text.replace(NAME, addressOf);
 
 /** The names of a text that are written as the calculation writes them, `M1__gm`. */
 export const joinedNames = (text: string): string[] =>
@@ -1080,6 +1107,7 @@ export const joinedNames = (text: string): string[] =>
  *  names are parts, because a table can have a name such as `sky130_fd_pr__nfet_01v8`. */
 export const withDotsAt = (text: string, isPart: (name: string) => boolean): string =>
   text.replace(NAME, (name) => {
+    if (name.startsWith(PROVIDE_SEP)) return addressOf(name);
     const [part] = splitProvide(name) ?? [];
     return part !== undefined && isPart(part) ? name.replaceAll(PROVIDE_SEP, '.') : name;
   });

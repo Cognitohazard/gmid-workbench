@@ -104,6 +104,17 @@ describe('the picture', () => {
     expect(long.slice(1)).toEqual(short.slice(1));
   });
 
+  it('gives each text the width that the places have room for, but not a value that a page fills', () => {
+    const { parts, ports } = circuitOf({ MWIDE: 'n out in gnd gnd' }, ['in', 'out']);
+    const svg = svgOf(drawCircuit({ parts: [{ ...parts[0], room: 8 } as Part], ports }));
+    const long = (name: string): number =>
+      Number(new RegExp(`textLength="([^"]+)"[^>]*>${name}</text>`).exec(svg)?.[1]);
+    // The widths of the letters in thousandths of their height, which is 1.35 steps.
+    expect(long('MWIDE')).toBeCloseTo(((833 + 944 + 278 + 722 + 667) * 1.35) / 1000, 2);
+    expect(long('out')).toBeCloseTo(((556 + 556 + 278) * 1.35) / 1000, 2);
+    expect(svg).toMatch(/<text ((?!textLength)[^>])*data-value=""><\/text>/);
+  });
+
   it('writes a name that has a character of the markup', () => {
     const c = circuitOf({ 'R<0>': 'R d<0> a&b' }, ['d<0>', 'a&b']);
     const svg = svgOf(drawCircuit(c));

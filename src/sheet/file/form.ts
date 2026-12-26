@@ -138,7 +138,8 @@ export interface FileElement extends Described {
   name: string;
   kind: SheetElement['kind'];
   between: [string, string];
-  value: Expression;
+  /** Without it, the number is still to set, or the design gives it. */
+  value?: Expression;
   testbench?: boolean;
 }
 
@@ -194,7 +195,8 @@ export interface FileCheck extends Described {
   kind: FileCheckKind;
   lhs: Expression;
   op: CheckOp;
-  rhs: Expression;
+  /** The limit. Without it, the number is still to set, or the design gives it. */
+  rhs?: Expression;
   /** The tolerance of `==`, in percent. */
   tolPct?: number;
   /** The number of sigmas of the mismatch at which it must hold, in place of the one of the sheet. */
@@ -222,10 +224,11 @@ export interface FileSheet {
   params?: FileParam[];
   /** The nodes that a sheet may join when it uses this one as a block. */
   ports?: string[];
-  /** The voltage of each node that a source holds, or `find`. */
-  imposed?: Record<string, Expression>;
-  /** What the design must reach, exactly: the two sides are equal. `V(out)` is the voltage of a node. */
-  required?: Record<string, Expression>;
+  /** The voltage of each node that a source holds, or `find`. A null is a number that the design gives. */
+  imposed?: Record<string, Expression | null>;
+  /** What the design must reach, exactly: the two sides are equal. `V(out)` is the voltage of a node. A
+   *  null is a number that the design gives, and without one it states nothing. */
+  required?: Record<string, Expression | null>;
   /** The nodes that a loop outside the sheet keeps at their required voltage, each with the node that
    *  the loop drives. */
   feedback?: Record<string, string>;
@@ -265,6 +268,63 @@ export interface FileCopy {
   sheet: FileSheet;
 }
 
+/**
+ * What a design holds for one address of its sheet. An address is the name of a value, `V(out)` for a
+ * node, `M1.gm_id` for a quantity of a transistor, `CL.value` for a component, and `bias.` before any of
+ * them for one in a block. A plain number, or `find`, is short for one with only a `value`.
+ */
+export interface DesignValue {
+  value?: FileChoice['value'];
+  /** The values that the designer accepts, all of them. */
+  range?: FileRange<number>;
+  /** The design is sized at `value`, and must also work at both ends. */
+  operatingRange?: FileRange<number>;
+  /** Whether a search for a better design leaves this number as it is. */
+  held?: boolean;
+  note?: string;
+}
+
+/** What a design says of a requirement in place of its sheet. `none` takes the requirement out. A plain
+ *  number is short for one with only a `limit`, and a word for one with only a `kind`. */
+export interface DesignRequirement {
+  limit?: number;
+  kind?: FileCheckKind | 'none';
+  sigmas?: number;
+}
+
+/** Something for the whole design, or for the parts at several addresses. An empty address is the whole
+ *  design. */
+export type ByAddress<T> = T | Record<string, T>;
+
+/** The numbers of a designer for one sheet. The sheet holds the circuit, the equations and the ties. */
+export interface FileDesign {
+  formatVersion: typeof FILE_VERSION;
+  title: string;
+  /** The name of the sheet that it is for. */
+  sheet: string;
+  values?: Record<string, number | typeof FIND | DesignValue>;
+  /** By the id of the requirement, `bias.sat` for one in a block. */
+  requirements?: Record<string, number | FileCheckKind | 'none' | DesignRequirement>;
+  /** The device whose table each transistor reads. */
+  tables?: Record<string, string>;
+  /** The finger width of every transistor that states none. */
+  Wf?: FileChoice['value'];
+  headroom?: ByAddress<FileHeadroom>;
+  simplifications?: ByAddress<FileSimplification[]>;
+  sigmas?: number;
+  goal?: FileGoal;
+  found?: FileFound;
+  /** Whatever a program keeps with the design. No result reads it. */
+  metadata?: Record<string, unknown>;
+}
+
+/** Sheets and the designs for them. Each design names one of the sheets. */
+export interface FileProject {
+  formatVersion: typeof FILE_VERSION;
+  sheets: FileCopy[];
+  designs: FileDesign[];
+}
+
 // ---------------------------------------------------------------------------------------------
 // The tables
 // ---------------------------------------------------------------------------------------------
@@ -284,14 +344,14 @@ interface Single {
 }
 
 /** What a key holds: one value, a list (`sorted` where it is written in the order of the names in it),
- *  names that the author chooses with a value each (`by` where the file says what they name), or an
- *  entry with keys of its own. */
+ *  names that the author chooses with a value each (`by` where the file says what they name), an entry
+ *  with keys of its own, or one of several of these, which the value itself tells (`choose`). */
 export type Shape =
   | Single
   | { readonly list: Shape; readonly sorted?: true }
   | { readonly names: Shape; readonly by?: Single }
   | EntryShape
-  | { readonly single: Single; readonly or: EntryShape };
+  | { readonly choose: (value: unknown) => Shape };
 
 /** An entry with the table of its keys, which can depend on what it holds. */
 export interface EntryShape {
@@ -304,15 +364,16 @@ export interface EntryKind {
   readonly keys: Readonly<Record<string, KeyShape>>;
 }
 
-/** What a key holds, and whether an entry says nothing without it. */
-export type KeyShape = Shape & { readonly needed?: true };
+/** What a key holds, and whether an entry says nothing without it. `where written` is for a number that the
+ *  design gives: the key can be left out, and an entry with a wrong one says nothing. */
+export type KeyShape = Shape & { readonly needed?: true | 'where written' };
 
 /** The keys that a type names one by one. */
 export type Named<T> = keyof { [K in keyof T as string extends K ? never : K]: T[K] };
 /** A table with every key of `T`. A key that `T` must have is marked as needed. */
 type Table<T> = {
   readonly [K in Named<T>]-?: undefined extends T[K]
-    ? Shape & { readonly needed?: never }
+    ? Shape & { readonly needed?: 'where written' }
     : Shape & { readonly needed: true };
 };
 
@@ -324,6 +385,15 @@ const entry = <T>(noun: string, keys: Table<T>): EntryShape => {
 const needed = <S extends Shape>(shape: S): S & { readonly needed: true } => ({
   ...shape,
   needed: true,
+});
+/** A number that the design can give, so the sheet can leave it out. */
+const leftOpen = <S extends Shape>(shape: S): S & { readonly needed: 'where written' } => ({
+  ...shape,
+  needed: 'where written',
+});
+/** One value, or an entry with keys. */
+const orEntry = (single: Single, or: Shape): Shape => ({
+  choose: (value) => (isObject(value) ? or : single),
 });
 
 const isNumber = (x: unknown): boolean => typeof x === 'number' && Number.isFinite(x);
@@ -403,6 +473,8 @@ const orFind = ({ is, ...value }: Single): Single => ({
   takes: value.takes.replace(' or ', ', ') + ` or ${FIND}`,
   is: (x) => x === FIND || is(x),
 });
+/** A value that can be null, where the design gives the number. */
+const orNull = ({ is, ...value }: Single): Single => ({ ...value, is: (x) => x === null || is(x) });
 const EXPRESSION = withQuantities('a number or an expression', (x) => isNumber(x) || isName(x));
 /** The reader says which expressions can be one (fingerFaults), and that the tool can't find one yet. */
 const FINGER_WIDTH = orFind(EXPRESSION);
@@ -445,17 +517,21 @@ const KIND = word('critical', 'advisory');
 
 const range = <End>(end: Single): Shape => entry<FileRange<End>>('range', { min: end, max: end });
 
-const HEADROOM = entry<FileHeadroom>('headroom', { min: needed(EXPRESSION), kind: needed(KIND) });
-
-const SIMPLIFICATIONS: Shape = {
-  list: {
-    single: NAME,
-    or: entry<Exclude<FileSimplification, string>>('simplification', {
+/** The headroom that every transistor keeps, and the simplifications, with values of one kind in them. A
+ *  design has numbers there, because it has no names. */
+const headroomIn = (value: Single): Shape =>
+  entry<FileHeadroom>('headroom', { min: needed(value), kind: needed(KIND) });
+const simplificationsIn = (value: Single): Shape => ({
+  list: orEntry(
+    NAME,
+    entry<Exclude<FileSimplification, string>>('simplification', {
       name: needed(NAME),
-      vds: EXPRESSION,
+      vds: value,
     }),
-  },
-};
+  ),
+});
+const HEADROOM = headroomIn(EXPRESSION);
+const SIMPLIFICATIONS = simplificationsIn(EXPRESSION);
 
 const SPEC = kind<FileSpec>('spec', {
   name: needed(VALUE_NAME),
@@ -551,7 +627,7 @@ const ELEMENT = kind<FileElement>('component', {
   label: TEXT,
   kind: needed(word(...ELEMENT_KINDS, 'unsupported')),
   between: needed(PAIR),
-  value: needed(EXPRESSION),
+  value: leftOpen(EXPRESSION),
   testbench: MARK,
   note: TEXT,
 });
@@ -625,7 +701,7 @@ const CHECK = entry<FileCheck>('requirement', {
   kind: needed(KIND),
   lhs: needed(EXPRESSION),
   op: needed(word(...CHECK_OPS)),
-  rhs: needed(EXPRESSION),
+  rhs: leftOpen(EXPRESSION),
   tolPct: { takes: 'a number of 0 or more', is: (x) => isNumber(x) && (x as number) >= 0 },
   sigmas: SIGMAS,
   displayUnit: TEXT,
@@ -635,6 +711,15 @@ const CHECK = entry<FileCheck>('requirement', {
 
 const LEAST = kind<Extract<FileGoal, { min: Expression }>>('goal', { min: needed(EXPRESSION) });
 const MOST = kind<Extract<FileGoal, { max: Expression }>>('goal', { max: needed(EXPRESSION) });
+
+const GOAL = orEntry(word('none'), {
+  entry: ({ max }) => (max === undefined ? LEAST : MOST),
+});
+
+const FOUND = entry<FileFound>('found values', {
+  for: needed(TEXT),
+  values: needed({ names: NUMBER, by: EXPRESSION }),
+});
 
 const COPY = kind<FileCopy>('sheet', {
   name: needed(NAME),
@@ -653,8 +738,8 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
     },
   },
   ports: { list: NODE },
-  imposed: { names: orFind(EXPRESSION), by: NODE },
-  required: { names: EXPRESSION, by: EXPRESSION },
+  imposed: { names: orNull(orFind(EXPRESSION)), by: NODE },
+  required: { names: orNull(EXPRESSION), by: EXPRESSION },
   feedback: { names: NODE, by: NODE },
   blocks: { list: { entry: ({ placed }) => (placed === undefined ? BLOCK : SECOND_BLOCK) } },
   transistors: { list: { entry: ({ placed }) => (placed === undefined ? SIZED : SECOND) } },
@@ -666,15 +751,60 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   headroom: HEADROOM,
   sigmas: SIGMAS,
   checks: { list: CHECK },
-  goal: { single: word('none'), or: { entry: ({ max }) => (max === undefined ? LEAST : MOST) } },
-  found: entry<FileFound>('found values', {
-    for: needed(TEXT),
-    values: needed({ names: NUMBER, by: EXPRESSION }),
-  }),
+  goal: GOAL,
+  found: FOUND,
   provides: { list: PROVIDED },
   simplifications: SIMPLIFICATIONS,
   sheets: { list: { entry: () => COPY }, sorted: true },
   metadata: { ...ANYTHING, within: METADATA },
+});
+
+const DESIGN_VALUE = orEntry(
+  orFind(NUMBER),
+  entry<DesignValue>('value', {
+    value: orFind(NUMBER),
+    range: range<number>(NUMBER),
+    operatingRange: range<number>(NUMBER),
+    held: MARK,
+    note: TEXT,
+  }),
+);
+
+const DESIGN_KIND = word('critical', 'advisory', 'none');
+const DESIGN_REQUIREMENT = orEntry(
+  { takes: `a number, ${DESIGN_KIND.takes}`, is: (x) => isNumber(x) || DESIGN_KIND.is(x) },
+  entry<DesignRequirement>('requirement', { limit: NUMBER, kind: DESIGN_KIND, sigmas: SIGMAS }),
+);
+
+/** Whether a key holds one thing for the whole design, or something for each of several addresses. */
+export const isByAddress = <T>(held: ByAddress<T>): held is Record<string, T> =>
+  isObject(held) && Object.values(held).every((x) => typeof x === 'object');
+const byAddress = (one: Shape): Shape => ({
+  choose: (value) => (isByAddress(value) ? { names: one } : one),
+});
+
+/** The keys of a design. Its values stand in the order of the sheet (writeDesign). */
+export const DESIGN: EntryKind = kind<FileDesign>('design', {
+  formatVersion: needed(VERSION),
+  title: needed(TEXT),
+  sheet: needed(NAME),
+  values: { names: DESIGN_VALUE },
+  requirements: { names: DESIGN_REQUIREMENT },
+  tables: { names: NAME },
+  Wf: orFind(NUMBER),
+  headroom: byAddress(headroomIn(NUMBER)),
+  simplifications: byAddress(simplificationsIn(NUMBER)),
+  sigmas: SIGMAS,
+  goal: GOAL,
+  found: FOUND,
+  metadata: ANYTHING,
+});
+
+/** The keys of a file that holds sheets and designs. */
+export const PROJECT: EntryKind = kind<FileProject>('project', {
+  formatVersion: needed(VERSION),
+  sheets: needed({ list: { entry: () => COPY }, sorted: true }),
+  designs: needed({ list: { entry: () => DESIGN } }),
 });
 
 /**
@@ -686,7 +816,7 @@ export function withTexts<S extends Partial<FileSheet>>(
   change: (text: string, names: Naming) => string,
 ): S {
   const walk = (value: unknown, shape: Shape): unknown => {
-    if ('single' in shape) return walk(value, isObject(value) ? shape.or : shape.single);
+    if ('choose' in shape) return walk(value, shape.choose(value));
     if ('is' in shape) {
       if (shape.within) return walk(value, shape.within);
       // The word `find` stands in place of a number and reads nothing.

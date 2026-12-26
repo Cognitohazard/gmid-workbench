@@ -20,6 +20,9 @@
 //    a load outside the circuit follows, such as V_out/200k. So does a current with a factor that moves and
 //    that has no other purpose, such as I0*(1 + x).
 //
+// The lines read each number of the design point by a name, as a value of their sheet. Two designs of a sheet
+// then differ in values alone, and what is read of the first one holds for the second one.
+//
 // Pure; zero DOM.
 
 import { nodeVoltageName, scalarScope } from '../expr';
@@ -47,12 +50,13 @@ import {
   ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
-  PROVIDE_SEP,
+  addressOf,
   blockPath,
   joinProvide,
   prefixBlockPath,
   sameStructure,
   structureOrigin,
+  withDots,
   type SheetBlockReport,
   type SizingReport,
 } from './types';
@@ -95,10 +99,20 @@ interface Plan {
   /** The values that move and that each stated size, current or component would follow, if it did not keep
    *  its number: by the path of its sheet with its name. */
   readonly kept: Map<string, readonly string[]>;
+  /** The first design of each form. The others of that form differ from it in numbers alone, so they share
+   *  its structure. */
+  readonly designs: Map<string, LinedSheet>;
 }
 
-/** The plans of a sheet, by the value that moves. */
-const PLANS = new WeakMap<LinedSheet, Map<string | undefined, Plan>>();
+/** The plans of a sheet, by the value that moves and by what its design point gives. */
+const PLANS = new WeakMap<LinedSheet, Map<string, Plan>>();
+
+/** What a design point gives: the names of its values, and the transistors that have a size. */
+const givenIn = ({ values = {}, sizing, blocks = [] }: DesignPoint): unknown => [
+  Object.keys(values).filter((name) => Number.isFinite(values[name])),
+  sizing?.ok,
+  blocks.map(givenIn),
+];
 
 /** The sized design that `base` reports for `sheet`: for another condition, for an end of its range, or for
  *  other numbers of its value `moves`. */
@@ -106,9 +120,15 @@ export function sizedDesign(sheet: LinedSheet, base: DesignPoint, moves?: string
   const origin = structureOrigin(sheet);
   let plans = PLANS.get(origin);
   if (!plans) PLANS.set(origin, (plans = new Map()));
-  let plan = plans.get(moves);
-  if (!plan) plans.set(moves, (plan = planOf(sheet, base, moves)));
-  return withSizes(sheet, base, plan);
+  const key = JSON.stringify([moves, givenIn(base)]);
+  let plan = plans.get(key);
+  if (!plan) plans.set(key, (plan = planOf(sheet, base, moves)));
+  const out = withSizes(sheet, base, plan);
+  const form = JSON.stringify(out.doc, (_, x: unknown) => (Number.isFinite(x) ? 0 : x));
+  const first = plan.designs.get(form);
+  if (first) sameStructure(out.doc, first);
+  else plan.designs.set(form, out.doc);
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -146,6 +166,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
     atEnds: [],
     typedReads: typedReads(all),
     kept: new Map(),
+    designs: new Map(),
   };
 
   // --- what an expression follows from ---
@@ -427,7 +448,35 @@ const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
     .slice(0, -1)
     .reduce<DesignPoint | undefined>((at, name) => at?.blocks?.find((b) => b.name === name), base);
 
-const numbered = (v: number): Statement => ({ expr: String(v), written: String(v) });
+/** The name of the number that an expression has at the design point. No name in a file has a `$`. */
+const nameOfNumber = (expr: string): string =>
+  `$${expr.replace(/\W/g, (c) => `$${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}`;
+
+/** The numbers of the design point that the lines of one sheet read, each as a value of that sheet. Another
+ *  design of the sheet then has other values and the same expressions. */
+class Numbers {
+  readonly values: LinedVar[] = [];
+
+  /** The name of a number, which `expr` has at the design point. Equal voltages, currents and components
+   *  have one name, because two halves of a circuit are equal where they read the same. A size has its own,
+   *  so an edit of one length doesn't change what a line reads. */
+  name(expr: string, value: number, unit?: string): string {
+    const own = nameOfNumber(expr);
+    const known = this.values.find(
+      (p) => p.value === value && (p.name === own || (p.unit === unit && unit !== 'm')),
+    );
+    if (known) return known.name;
+    const isTaken = this.values.some((p) => p.name === own);
+    const name = isTaken ? `${own}$${this.values.length}` : own;
+    this.values.push({ name, value, unit, class: 'independent', isNumber: true });
+    return name;
+  }
+
+  said(expr: string, value: number, unit: string): Statement {
+    const name = this.name(expr, value, unit);
+    return { expr: name, written: name };
+  }
+}
 
 function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardware {
   const assumedSource: string[] = [];
@@ -446,24 +495,31 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     sheet: string,
     sizing: SizingReport | undefined,
     numberOf: (expr: string) => number | undefined,
+    numbers: Numbers,
   ): TransistorLine => {
     if (!sizing?.ok) return line;
     const path = `${sheet}${line.name}${PATH_SEP}`;
     const keeps = (key: string, value: number | undefined, unit: string): void =>
       keep(sheet, joinProvide(line.name, key), value, unit);
-    // A second placement still says which sheet has the first one.
+    // A second placement still says which sheet has the first one. It reads the size there, and it has one
+    // only where the first one has.
     const at = line.placed === undefined ? undefined : line.states.L?.at;
-    const of = (v: number): Statement => ({ ...numbered(v), ...(at === undefined ? {} : { at }) });
-    const size = { W: of(sizing.W), L: of(sizing.L) };
-    const now = plan.numbered.has(path) ? numberOf(line.states.id!.expr) : undefined;
-    const typed = now === undefined ? line.states.id : numbered(now);
+    const sizeOf = (key: 'W' | 'L'): Statement => ({
+      ...numbers.said(joinProvide(line.placed ?? line.name, key), sizing[key], 'm'),
+      ...(at === undefined ? {} : { at }),
+    });
+    const size = { W: sizeOf('W'), L: sizeOf('L') };
+    const stated = line.states.id;
+    const now = plan.numbered.has(path) ? numberOf(stated!.expr) : undefined;
+    const typed = now === undefined ? stated : numbers.said(stated!.expr, now, 'A');
+    const calculated = (): Statement => numbers.said(joinProvide(line.name, 'id'), sizing.id, 'A');
     keeps('W', sizing.W, 'm');
     keeps('L', sizing.L, 'm');
     keeps('id', now, 'A');
     // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
     if (!line.nodes) {
       const { W, vds, vsb } = line.states;
-      const id = typed ?? numbered(sizing.id);
+      const id = typed ?? calculated();
       if (!W && !typed) assumedSource.push(blockPath(path));
       const states = W ? { ...line.states, ...size } : { vds, vsb, id, ...size };
       return { ...line, states };
@@ -471,7 +527,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     if (!plan.currents.has(path)) return { ...line, states: size };
     const isAssumed = plan.assumed.has(path);
     if (isAssumed) assumedSource.push(blockPath(path));
-    return { ...line, states: { ...size, id: isAssumed ? numbered(sizing.id) : typed } };
+    return { ...line, states: { ...size, id: isAssumed ? calculated() : typed } };
   };
 
   const sheetOf = (s: LinedSheet, at: DesignPoint, path: string): LinedSheet => {
@@ -481,22 +537,26 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     const scope = scalarScope(stated);
     const numberOf = (expr: string): number | undefined =>
       evalFinite(expr, stated, scope, NO_WARN, expr);
+    const numbers = new Numbers();
     const below = mapMembers(s, (m, i) => {
       const under = `${path}${m.name}${PATH_SEP}`;
       const report = at.blocks?.[i];
-      if (isLine(m)) return lineOf(m, path, report?.sizing, numberOf);
+      if (isLine(m)) return lineOf(m, path, report?.sizing, numberOf, numbers);
       if (!m.doc || !report) return m;
       const given = Object.entries(m.params ?? {}).map(([name, expr]) => {
         const value = plan.fixed.has(`p:${under}${name}`) ? report.values?.[name] : undefined;
-        return [name, value === undefined ? expr : String(value)];
+        const unit = m.doc!.params.find((p) => p.name === name)?.unit;
+        const said = joinProvide(m.name, name);
+        return [name, value === undefined ? expr : numbers.name(said, value, unit)];
       });
       return { ...m, params: Object.fromEntries(given), doc: sheetOf(m.doc, report, under) };
     });
     const elements = s.elements?.map((e) => {
       if (!plan.components.has(`${path}${e.name}`)) return e;
-      const value = numberOf(String(e.value));
-      keep(path, e.name, value, ELEMENT_UNITS[e.kind]);
-      return value === undefined ? e : { ...e, value };
+      const [expr, unit] = [String(e.value), ELEMENT_UNITS[e.kind]];
+      const value = numberOf(expr);
+      keep(path, e.name, value, unit);
+      return value === undefined ? e : { ...e, value: numbers.name(expr, value, unit) };
     });
     const params = s.params.map((p): LinedVar => {
       if (!Number.isFinite(values[p.name])) return p;
@@ -507,7 +567,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     });
     const equations = s.equations.map((e) =>
       plan.fixed.has(`e:${path}${e.name}`) && Number.isFinite(values[e.name])
-        ? { ...e, expr: String(values[e.name]) }
+        ? { ...e, expr: numbers.name(e.name, values[e.name], e.unit) }
         : e,
     );
     const levels = { ...(s.levels as Record<string, string> | undefined) };
@@ -517,7 +577,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     for (const w of still) {
       const value = values[nodeVoltageName(w)];
       if (Number.isFinite(value)) {
-        levels[w] = String(value);
+        levels[w] = numbers.name(nodeVoltageName(w), value, 'V');
         gates.push({ sheet: path, name: w, value });
       } else unrecorded.push(`${path}${nodeVoltageName(w)}`);
     }
@@ -525,12 +585,12 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       if (plan.gone.has(`${path}${left}`)) return [];
       const now = plan.numbered.has(`${path}${left}`) ? numberOf(right) : undefined;
       keep(path, left, now, 'A');
-      return [[left, now === undefined ? right : String(now)]];
+      return [[left, now === undefined ? right : numbers.name(right, now, 'A')]];
     });
     return {
       ...below,
       ...(elements ? { elements } : {}),
-      params,
+      params: [...params, ...numbers.values],
       equations,
       levels,
       toFind: [...new Set([...(s.toFind ?? []), ...moving])].filter((w) => !still.includes(w)),
@@ -611,12 +671,14 @@ export const keptWarnings = (
   values: Readonly<Record<string, number>>,
 ): QAWarning[] =>
   (sized?.kept ?? []).flatMap(({ sheet, name, value, unit, by }) => {
-    const moved = by.filter((from) => isApart(values[from.name], from.value)).map((x) => x.name);
+    const moved = by
+      .filter((from) => isApart(values[from.name], from.value))
+      .map((x) => addressOf(x.name));
     if (!moved.length) return [];
     const last = moved[moved.length - 1];
     const names =
       moved.length > 1 ? `${moved.slice(0, -1).join(', ')} and ${last} move` : `${last} moves`;
-    const quantity = name.replaceAll(PROVIDE_SEP, PATH_SEP);
+    const quantity = withDots(name);
     return [
       prefixBlockPath(sheet.split(PATH_SEP).slice(0, -1), {
         rule: 'sheet-kept-number',

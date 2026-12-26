@@ -3,7 +3,7 @@
 // zero DOM.
 
 import { isTransistor, last, type CircuitToDraw, type DrawnPart } from './circuit';
-import { EDGE, MARGIN, apart, framed, type Placed } from './keep';
+import { EDGE, MARGIN, PORT_GAP, apart, framed, type Placed } from './keep';
 import {
   COLUMN,
   ROW,
@@ -20,17 +20,18 @@ import {
 import type { Box, Side } from './parts';
 import type { Tight } from './route';
 import {
-  LETTER,
   REACH,
   BOX,
   boxShape,
-  longOf,
+  extentOf,
+  lyingLong,
   nameBox,
   shapeBetween,
   type BoxShape,
   type Place,
   type PlacedPart,
 } from './symbols';
+import { widthOf } from './text';
 
 /** How wide a gap gets for names in different rows. Names in one row always have their room. */
 const MOST = 18;
@@ -60,7 +61,7 @@ function reachOf({ parts, faces }: Prepared, i: number, side: 1 | -1, to: 1 | -1
   const gate =
     part.gate === undefined || side !== to
       ? 1
-      : REACH + 1 + (alone ? part.gate.length * LETTER : 0);
+      : REACH + 1 + (alone ? widthOf(part.gate, 'node') : 0);
   return Math.max(gate, to === 1 ? name.x2 : -name.x1);
 }
 
@@ -76,7 +77,7 @@ interface Lying {
 const pitchOf = (run: readonly DrawnPart[]): number => {
   const half = (p: DrawnPart): number => {
     const shape = shapeBetween(p, 1);
-    return shape ? shape.w + 1 : Math.ceil((longOf(p.label ?? p.name, p.room) + 1) / 2);
+    return shape ? shape.w + 1 : Math.ceil((lyingLong(p) + 1) / 2);
   };
   return 2 * Math.max(REACH, ...run.map(half));
 };
@@ -85,6 +86,15 @@ const heightOf = (run: readonly DrawnPart[]): number =>
   Math.max(REACH, ...run.map((p) => (shapeBetween(p, 1)?.h ?? 0) + 1));
 
 const yOf = (row: number): number => EDGE + ROW * (row - 1);
+
+/** The first and the last row of the ports at the edge that usually has the most of them, around the middle
+ *  of the drawing. A few rows of parts with many inputs are lower than those ports. */
+function portRows({ ports }: CircuitToDraw, rows: number): [number, number] {
+  const inputs = [...ports.values()].filter((p) => p.input).length;
+  const reach = ((Math.max(inputs, ports.size - inputs) - 1) * PORT_GAP) / 2;
+  const middle = (yOf(1) + yOf(rows)) / 2;
+  return [middle - reach, middle + reach];
+}
 
 /** A box beside the columns, in a column of its own. */
 interface Beside {
@@ -245,7 +255,11 @@ function layOut(
     return Math.ceil(Math.max(Math.min(MOST, names + 1), ...inRow.map((n) => n + 1)));
   });
   const xs: number[] = [];
-  let x = MARGIN + (wide[0] ? wide[0] - 2 : 0) + more(0);
+  // The margin starts at the terminals of the first column, and a box is wider than a symbol.
+  const box = boxes.find((b) => steps[b.column] === 0)?.shape;
+  const shapes = [box, ...(standing[0] ?? []).map((q) => shapeBetween(p.parts[q]))];
+  const first = Math.max(REACH, ...shapes.map((s) => (s ? s.w + 1 : 0)));
+  let x = MARGIN - REACH + (wide[0] || first) + more(0);
   order.forEach((_, i) => {
     if (i) x += Math.max(COLUMN, wide[i]) + more(i);
     xs.push(x);
@@ -274,10 +288,11 @@ function layOut(
       parts.push(placed(q, { x: mid + k, y, side: -1, turned }));
     });
   }
-  const outer = Math.max(x, ...parts.map((q) => q.x));
-  const width = outer + MARGIN + (wide[order.length] ? 2 : 0) + more(order.length) + 1;
+  const outer = Math.max(x + REACH, ...parts.map((q) => q.x + extentOf(q)[0]));
+  const width = outer - REACH + MARGIN + (wide[order.length] ? 2 : 0) + more(order.length) + 1;
+  const least = { left: 0, top: 0, width, height: yOf(rows) + EDGE + 1 };
   return {
-    ...framed(apart([], parts), width, yOf(rows) + EDGE + 1),
+    ...framed(apart([], parts), least, portRows(circuit, rows)),
     order,
     side,
     room,

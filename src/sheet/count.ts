@@ -180,6 +180,10 @@ function countOf(
   const openWith = (known: readonly Relation[]): readonly string[] =>
     decomposeGraph({ unknowns, relations: known }).under;
   const toSet = leftToSet(all, stated, places, settled);
+  // The capacitance of a component carries no direct current, so no relation reads it.
+  const unreadEmpty = all.open.flatMap(({ id, p }) =>
+    p.open === 'empty' && !unknowns.includes(id) ? [id] : [],
+  );
   // The calculation searches for some of the values to find. A sheet that is not complete has no list of them
   // yet, so the statements that are there tell which ones need a search.
   const isComplete = !(toSet.length || conflicts.length || unread.length || all.unsupported.length);
@@ -221,7 +225,7 @@ function countOf(
           .map(({ p, lv }) => placeOfValue(lv, p)));
       },
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
-      open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
+      open: new Set([...openWith(certain), ...byMistake.map(([id]) => id), ...unreadEmpty]),
     },
     tree: all.tree,
     blockers: () => {

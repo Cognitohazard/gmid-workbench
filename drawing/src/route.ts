@@ -16,14 +16,15 @@ import {
   type Edge,
   type Price,
 } from './board';
-import type { KeptPort } from './keep';
+import { PORT_GAP, type KeptPort } from './keep';
 import {
   after,
   REACH,
   bodyOf,
   isTied,
-  longOf,
+  meets,
   nameBox,
+  nodeLong,
   terminalsOf,
   type Pin,
   type PlacedPart,
@@ -116,8 +117,6 @@ const LONGEST = { byName: 60, port: 70, rail: 16, other: 400 } as const;
 const NAME_COST = 40;
 /** What it costs to put an input on the right edge, or an output on the left one. */
 const OTHER_EDGE = 20;
-/** How far apart two ports on one edge stand. */
-const PORT_GAP = 2;
 /** The length of the line at a port that only its name joins to the circuit. */
 const STUB = 2;
 
@@ -141,7 +140,7 @@ export function route(input: ToRoute): Routed | undefined {
   const at = (x: number, y: number): number => y * width + x;
   const isRail = (w: string): boolean => supplies.has(w) || grounds.has(w);
   /** How many steps the name of a port or a rail takes, with the value after it. */
-  const endLong = (w: string): number => Math.ceil(longOf(w, input.rooms?.[w]));
+  const endLong = (w: string): number => Math.ceil(nodeLong(w, input.rooms?.[w]));
 
   const pins = new Map<number, Pin[]>();
   /** The points of the gates of each node, and the node whose gate line may use a point of a symbol. */
@@ -295,7 +294,9 @@ export function route(input: ToRoute): Routed | undefined {
       const way: number[] = [];
       if (above?.x === p.x) for (let y = above.y; y <= p.y; y++) way.push(at(p.x, y));
       above = p;
-      if (way.length && way.every((c) => open(b, id, c) && (!down[c] || down[c] === id))) {
+      const free = (c: number): boolean =>
+        open(b, id, c) && (!down[c] || down[c] === id) && !isText(b, c);
+      if (way.length && way.every(free)) {
         lay(b, id, way);
         for (const c of way) own[own.length - 1].add(c);
       } else own.push(new Set([at(p.x, p.y)]));
@@ -572,6 +573,17 @@ export function route(input: ToRoute): Routed | undefined {
             break;
           }
     }
+    // A part that stands between two columns has no room of its own for its name. It moves by half of what
+    // the gap grows.
+    const standing = parts.filter((p) => !p.shape && !p.turned);
+    standing.forEach((p, i) => {
+      const a = nameBox(p);
+      for (const c of standing.slice(i + 1).map(nameBox)) {
+        if (!meets(a, c)) continue;
+        const [from, to] = [Math.max(a.x1, c.x1), Math.min(a.x2, c.x2)];
+        tight.push({ x: from + left, by: 2 * Math.ceil(to - from) });
+      }
+    });
     const shown = input.parts.map((p, i): PlacedPart => {
       const { x, y } = parts[i];
       return gates.size && 'gate' in p.part && p.part.gate !== undefined && across[at(x, y)]
@@ -586,7 +598,7 @@ export function route(input: ToRoute): Routed | undefined {
   }
   /** Write a name on the grid, or take it away with `by` -1. */
   function writeTag({ node, x, y, at }: NameTag, by: 1 | -1): void {
-    const long = Math.ceil(longOf(node));
+    const long = Math.ceil(nodeLong(node));
     if (at === 'over') write(b, x, y - 1, long, by);
     else write(b, at === 'right' ? x + 1 : x - long, y, long, by);
   }
@@ -595,19 +607,19 @@ export function route(input: ToRoute): Routed | undefined {
    *  both lines, so it stands beside one. */
   function tag(id: number, group: Group): Tag {
     const node = nodes[id];
-    const long = Math.ceil(longOf(node));
+    const long = nodeLong(node);
     const clear = (x: number, y: number): boolean => {
       const c = at(x, y);
       return (
         inside(b, x, y) && !b.blocked[c] && !across[c] && !down[c] && !b.pin[c] && !isText(b, c)
       );
     };
-    let best = { c: [...group][0], at: 'right' as NameTag['at'], end: 0, short: long + 1 };
+    let best = { c: [...group][0], at: 'right' as NameTag['at'], end: 0, short: Infinity };
     const offer = (c: number, side: NameTag['at'], dir: 1 | -1): void => {
       if ((across[c] && across[c] !== id) || (down[c] && down[c] !== id)) return;
       const [x, y] = side === 'over' ? [xOf[c], yOf[c] - 1] : [xOf[c] + dir, yOf[c]];
-      // A name over a line starts right at the point, so it takes one step more.
-      const need = side === 'over' ? long + 1 : long;
+      // A name over a line starts right at the point, and one beside the point half a step from it.
+      const need = side === 'over' ? Math.ceil(long) + 1 : Math.ceil(long + 0.5);
       let n = 0;
       while (n < need && clear(x + dir * n, y)) n++;
       if (need - n < best.short) best = { c, at: side, end: x + dir * (n - 1), short: need - n };
