@@ -1,0 +1,15 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "examples/nmos-sizing",
+  "values": {
+    "GBW_target": 1e7,
+    "CL": 2e-12,
+    "gbw_margin": { "value": 0.25, "range": { "min": 0, "max": 1 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "vstar_floor": 0.2,
+    "vn_target": 2e-8,
+    "V_ds": 0.6
+  }
+}

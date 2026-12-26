@@ -1,0 +1,32 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "otas/current-mirror-ota",
+  "values": {
+    "VDD": 1.8,
+    "CL": 2e-12,
+    "Av_target": 20,
+    "GBW_target": 1.2e7,
+    "SR_target": 1e7,
+    "PM_target": 60,
+    "vn_target": 3e-8,
+    "V_out_dc": 0.9,
+    "CM_lo": 0.95,
+    "CM_hi": 1.35,
+    "CM_dc": 1.05,
+    "I_tail": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "K_m": { "value": 2, "range": { "min": 1, "max": 8 } },
+    "gm_id_ml": { "value": 10, "range": { "min": 4, "max": 16 } },
+    "gm_id_tail": { "value": 10, "range": { "min": 4, "max": 16 } },
+    "L_in": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_mir": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_tail": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "in.gm_id": {
+      "value": 12,
+      "range": { "min": 6, "max": 18 },
+      "note": "input-pair inversion, set on the transistor on the output-driving side; its partner copies its width and carries the rest of the tail current. Sets gm per current and the input-referred noise floor"
+    }
+  },
+  "requirements": { "input-sat-margin": 0.1 },
+  "metadata": { "sweeps": { "CM_dc": { "min": 0.7, "max": 1.3 } } }
+}

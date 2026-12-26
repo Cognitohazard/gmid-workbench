@@ -1,213 +1,101 @@
 {
+  "formatVersion": 3,
   "title": "Super source follower",
-  "description": "A super source follower (SSF): a plain source follower whose output resistance is driven down by a local feedback device. The input follower sets the DC level shift (the output sits about one input $V_{GS}$ below the input), and the feedback device senses the follower current and closes a local loop that lowers the output resistance by the loop gain $g_{m,fb}/g_{ds,in}$ (the feedback transconductance into the follower's own output resistance): $R_{out} \\approx g_{ds,in}/((g_{m,in} + g_{mb,in}) * g_{m,fb})$, versus $1/g_{m,in}$ for a plain follower. The input device's source is the output, the feedback device sits between the output and ground, and the feedback device's gate is the input device's drain. So the input device's drain-source voltage is not a free choice — it is the feedback device's gate-source voltage minus the output voltage. Two currents are typed, one per source: the bias source into the input device's drain sets $I_{in}$, which the input device carries down to the output, and the output source, an ideal current from the supply into the output node worth $I_{fb} - I_{in}$, adds the rest, so the feedback device carries $I_{fb}$ to ground. That output source is what makes this a super source follower rather than a flipped voltage follower: it lets the feedback device run at its own current, and with it its own $g_m$, while the input device's current stays fixed. Both sources are ideal: each stands for the bias device a realization places there, typically a current-source transistor on a bias line, which this sheet does not size. That makes it a compact low-impedance buffer. The feedback is a local loop; its own phase margin (whether that loop is stable) is a small-signal AC check the simulator owns, out of this sheet's scope — this sheet sizes the DC operating point and the low-frequency output resistance only. The input gate is held at the output voltage plus the input device's $V_{GS}$, the input voltage the application presents, so no gate is a port. The output voltage, vds_fb, is stated at the design point and carries a hold: where the design is held at another condition, the input gate stays at that voltage and the output is solved again under it. On the demo NMOS table both devices size against the same data.",
-  "polarity": "n",
+  "description": "A super source follower (SSF): a plain source follower whose output resistance is driven down by a local feedback device. The input follower sets the DC level shift (the output sits about one input $V_{GS}$ below the input), and the feedback device senses the follower current and closes a local loop that lowers the output resistance by the loop gain $g_{m,fb}/g_{ds,in}$ (the feedback transconductance into the follower's own output resistance): $R_{out} \\approx g_{ds,in}/((g_{m,in} + g_{mb,in}) * g_{m,fb})$, versus $1/g_{m,in}$ for a plain follower. The input device's source is the output, the feedback device sits between the output and ground, and the feedback device's gate is the input device's drain. So the input device's drain-source voltage is not a free choice — it is the feedback device's gate-source voltage minus the output voltage. Two currents are typed, one per source: the bias source into the input device's drain sets $I_{in}$, which the input device carries down to the output, and the output source, an ideal current from the supply into the output node worth $I_{fb} - I_{in}$, adds the rest, so the feedback device carries $I_{fb}$ to ground. That output source is what makes this a super source follower rather than a flipped voltage follower: it lets the feedback device run at its own current, and with it its own $g_m$, while the input device's current stays fixed. Both sources are ideal: each stands for the bias device a realization places there, typically a current-source transistor on a bias line, which this sheet does not size. That makes it a compact low-impedance buffer. The feedback is a local loop; its own phase margin (whether that loop is stable) is a small-signal AC check the simulator owns, out of this sheet's scope — this sheet sizes the DC operating point and the low-frequency output resistance only. The input gate is held at the output voltage plus the input device's $V_{GS}$, the input voltage the application presents, so no gate is a port. You type the output voltage, vds_fb, at the design point. At another condition the input gate stays at its voltage, and the output follows from it.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
-    {
-      "name": "Rout_target",
-      "label": "output resistance",
-      "value": 200,
-      "unit": "ohm",
-      "role": "spec",
-      "note": "required buffer output resistance"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "Rout_target", "label": "output resistance", "owner": "spec", "unit": "ohm", "note": "required buffer output resistance" },
     {
       "name": "I_in",
       "label": "input current",
-      "value": 50e-6,
-      "min": 5e-6,
-      "max": 500e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the bias source's current into the input device's drain: the input follower carries it, held fixed, which linearizes the buffer",
-      "class": "independent"
+      "note": "the bias source's current into the input device's drain: the input follower carries it, held fixed, which linearizes the buffer"
     },
     {
       "name": "I_fb",
       "label": "feedback current",
-      "value": 50e-6,
-      "min": 5e-6,
-      "max": 500e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the feedback device's current: what the input device brings down to the output plus what the output source adds, so the output source is worth I_fb - I_in. At I_fb = I_in that source carries nothing and the cell is a flipped voltage follower",
-      "class": "independent"
-    },
-    {
-      "name": "gm_id_in",
-      "label": "gm/ID of in",
-      "value": 10,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "input follower inversion (sets gm_in)"
-    },
-    {
-      "name": "gm_id_fb",
-      "label": "gm/ID of fb",
-      "value": 10,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "feedback device inversion: at fixed I_fb it sets gm_fb, and with it the loop gain gm_fb/gds_in"
-    },
-    {
-      "name": "L_in",
-      "label": "L of in",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_fb",
-      "label": "L of fb",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "the loop gain gm_fb/gds_in does not depend on L_fb (gm_fb is set by gm_id_fb and I_fb), so this choice moves the feedback device's vdsat and area, not Rout"
+      "note": "the feedback device's current: what the input device brings down to the output plus what the output source adds, so the output source is worth I_fb - I_in. At I_fb = I_in that source carries nothing and the cell is a flipped voltage follower"
     },
     {
       "name": "vds_fb",
       "label": "V_DS of fb",
-      "value": 0.3,
-      "min": 0.15,
-      "max": 0.45,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "feedback-device drain-source, which is the output node: the feedback device sits between the output and ground. Stated at this design point. Where the design is held fixed, the input device's gate (this node plus its gate-source voltage) is what stays put and the node is solved again under it, between min and max.",
-      "hold": "vds_fb + in__vgs"
+      "note": "feedback-device drain-source, which is the output node: the feedback device sits between the output and ground. At another condition the gate of the input device stays at its voltage, and this node follows from it."
     }
   ],
-  "blocks": [
+  "ports": ["vin"],
+  "imposed": { "vdd": "VDD", "vin": "find" },
+  "required": { "V(out)": "vds_fb" },
+  "transistors": [
     {
       "name": "fb",
-      "doc": {
-        "title": "Feedback device",
-        "description": "The local-feedback device that senses the follower current; its transconductance into the follower's output resistance, gm_fb/gds_in, is the loop gain that lowers the output resistance. It sinks everything that arrives at the output node: the input device's current plus the output source's.",
-        "polarity": "n",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 50e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" }
-        ],
-        "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "av0", "vgs", "gds"]
-      },
-      "params": { "Ix": "I_fb", "Lx": "L_fb", "gx": "gm_id_fb", "vx": "vds_fb" },
-      "nodes": { "d": "out", "g": "x", "s": "gnd", "b": "gnd" }
+      "label": "Feedback device",
+      "type": "n",
+      "d": "out",
+      "g": "x",
+      "s": "gnd",
+      "b": "gnd",
+      "note": "The local-feedback device that senses the follower current; its transconductance into the follower's output resistance, gm_fb/gds_in, is the loop gain that lowers the output resistance. It sinks everything that arrives at the output node: the input device's current plus the output source's."
     },
     {
       "name": "in",
-      "doc": {
-        "title": "Input follower device",
-        "description": "The source-follower input device carrying a fixed current; its gm sets the base output resistance and its vgs the DC level shift.",
-        "polarity": "n",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 50e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" },
-          { "name": "vsbx", "label": "V_SB", "value": 0, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "Lx",
-          "id": "Ix",
-          "gm_id": "gx",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "gmb", "gds", "vgs", "cgg", "W"]
-      },
-      "params": {
-        "Ix": "I_in",
-        "Lx": "L_in",
-        "gx": "gm_id_in",
-        "vx": "fb__vgs - vds_fb",
-        "vsbx": "vds_fb"
-      },
-      "nodes": { "d": "x", "g": "vin", "s": "out", "b": "gnd" }
+      "label": "Input follower device",
+      "type": "n",
+      "d": "x",
+      "g": "vin",
+      "s": "out",
+      "b": "gnd",
+      "note": "The source-follower input device carrying a fixed current; its gm sets the base output resistance and its vgs the DC level shift."
     }
+  ],
+  "elements": [
+    { "name": "ix", "kind": "I", "between": ["vdd", "x"], "value": "I_in" },
+    { "name": "iout", "kind": "I", "between": ["vdd", "out"], "value": "I_fb - I_in" }
   ],
   "equations": [
     {
       "name": "vds_in",
-      "expr": "fb__vgs - vds_fb",
+      "expr": "fb.vgs - V(out)",
       "unit": "V",
       "note": "input-device drain-source: its drain sits on the feedback device's gate, one feedback gate-source voltage above ground, and its source is the output"
     },
     {
       "name": "gm_in",
-      "expr": "in__gm",
+      "expr": "in.gm",
       "unit": "S",
       "note": "input follower transconductance (most of what a plain follower presents at its output)"
     },
     {
       "name": "av0_fb",
-      "expr": "fb__av0",
+      "expr": "fb.av0",
       "unit": "V/V",
       "note": "reference reading of the feedback device's own intrinsic gain; the loop gain that Rout actually divides by is gm_fb/gds_in, not this"
     },
     {
       "name": "Rout",
-      "expr": "1/(fb__gm*(in__gm + in__gmb + in__gds)/in__gds + fb__gds)",
+      "expr": "1/(fb.gm*(in.gm + in.gmb + in.gds)/in.gds + fb.gds)",
       "unit": "ohm",
       "note": "SSF output resistance, the inverse of two conductances at the output. The first is the local loop: the input device's current is held, so its drain moves by (gm + gmb + gds)/gds of that device for each volt at the output, and the feedback device turns that into current with its gm. The source-body generator adds to gm because the output node is the input device's source. The second is the feedback device's own gds. Both current sources are ideal, so they add nothing"
     },
     {
       "name": "Rout_plain",
-      "expr": "1/(in__gm + in__gmb + in__gds)",
+      "expr": "1/(in.gm + in.gmb + in.gds)",
       "unit": "ohm",
       "note": "the output resistance of the input device as a plain source follower, for comparison"
     },
     {
       "name": "level_shift",
-      "expr": "in__vgs",
+      "expr": "in.vgs",
       "unit": "V",
       "note": "output sits about one input Vgs below the input (source-follower DC level shift)"
     },
     {
       "name": "cgg_in",
-      "expr": "in__cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance the input terminal presents, taken as the input device's whole gate capacitance. It OVERSTATES what a driver sees — the source follows the gate near unity, bootstrapping most of the gate-source capacitance away. No check reads it"
     },
@@ -222,18 +110,12 @@
     {
       "id": "rout-spec",
       "label": "output resistance",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "Rout",
       "op": "<=",
       "rhs": "Rout_target",
       "note": "the buffer output resistance meets the target"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "levels": { "vin": "vds_fb + in__vgs", "vdd": "VDD" },
-  "elements": [
-    { "name": "ix", "kind": "I", "between": ["vdd", "x"], "value": "I_in" },
-    { "name": "iout", "kind": "I", "between": ["vdd", "out"], "value": "I_fb - I_in" }
-  ]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

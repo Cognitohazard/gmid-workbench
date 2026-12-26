@@ -1,49 +1,51 @@
 {
+  "formatVersion": 3,
   "title": "Stage-2 current-source load",
-  "description": "The second-stage current-source load, drawn as a mirror output: one device on a bias reference's gate node at a multiple of that reference's width, its drain at the output DC voltage. It is the device that sets the stage-2 current, and that current is read off the table at its own drain voltage rather than typed: the reference's current times the width ratio, scaled by what the difference between the two drain voltages does through its $g_{ds}$. Its output conductance loads the second-stage gain. A composing amplifier passes in the reference's width times its ratio, the reference's gate-source voltage and its length, maps the gate port onto the reference's gate node, and hands the current this device delivers to the second-stage device. Used alone, the sheet sizes the device at the width and gate-source voltage typed here.",
-  "polarity": "n",
+  "description": "The second-stage current-source load, drawn as a mirror output: one device on a bias reference's gate node at a multiple of that reference's width, its drain at the output DC voltage. It is the device that sets the stage-2 current, and that current is read off the table at its own drain voltage rather than typed: the reference's current times the width ratio, scaled by what the difference between the two drain voltages does through its $g_{ds}$. Its output conductance loads the second-stage gain. A composing amplifier passes in the reference's width times its ratio, the reference's gate-source voltage and its length, maps the gate port onto the reference's gate node, and hands the current this device delivers to the second-stage device. Used alone, the sheet sizes the device at the width and gate-source voltage that you type.",
   "params": [
     {
       "name": "Wx",
       "label": "width",
-      "value": 3e-6,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
-      "note": "the device's width. A composing amplifier passes the bias reference's width times the mirror ratio, which is what makes this device a mirror output of that reference; the value here is only what the sheet sizes at alone, and as a width it means a different current on every table"
+      "note": "the device's width. A composing amplifier passes the bias reference's width times the mirror ratio, which is what makes this device a mirror output of that reference. Used alone, the sheet reads the width that you type, and one width carries a different current on every table"
     },
     {
       "name": "vgsx",
       "label": "V_GS",
-      "value": 0.61,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the gate-source voltage the device sits at: the voltage of its gate node. A composing amplifier passes the bias reference's own gate-source voltage, the gate node the two share; used alone, nothing on this sheet sets the gate, so it is a bias the designer applies",
-      "class": "independent"
+      "note": "the gate-source voltage the device sits at: the voltage of its gate node. A composing amplifier passes the bias reference's own gate-source voltage, the gate node the two share; used alone, nothing on this sheet sets the gate, so it is a bias the designer applies"
     },
     {
       "name": "Lx",
       "label": "length",
-      "value": 0.5e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "the device's length; a composing amplifier passes the reference's, because a mirror copies a current density at one length"
     },
     {
       "name": "vx",
       "label": "V_DS",
-      "value": 0.9,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "output DC voltage at this load's drain; sets the load's vds. The load is a current source at a high-impedance amplifier output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it, and a parent amplifier passes its own output voltage in",
-      "class": "independent"
+      "note": "output DC voltage at this load's drain; sets the load's vds. The load is a current source at a high-impedance amplifier output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it, and a parent amplifier passes its own output voltage in"
     }
   ],
-  "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
-  "equations": [],
-  "checks": [],
-  "provides": ["id", "gds"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "vb", "s": "gnd", "b": "gnd" },
-  "levels": { "out": "vx" },
-  "ports": ["out", "vb"]
+  "ports": ["out", "vb"],
+  "imposed": { "out": "vx", "vb": "vgsx" },
+  "transistors": [
+    {
+      "name": "load",
+      "label": "Current-source load device",
+      "type": "n",
+      "d": "out",
+      "g": "vb",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "Lx",
+      "W": "Wx"
+    }
+  ],
+  "provides": ["load.id", "load.gds"]
 }

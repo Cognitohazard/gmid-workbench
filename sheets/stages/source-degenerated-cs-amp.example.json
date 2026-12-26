@@ -1,0 +1,20 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/source-degenerated-cs-amp",
+  "values": {
+    "VDD": 1.8,
+    "R_load": 1e5,
+    "Av_target": 8,
+    "vn_target": 3e-8,
+    "I_bias": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "R_s": { "value": 2000, "range": { "min": 100, "max": 5e4 } },
+    "V(out)": {
+      "value": 0.9,
+      "note": "drain DC voltage; the device vds is this minus the degenerated source voltage. Set outside this sheet, by whatever supplies I_bias at the drain and wherever R_load returns: the sheet uses R_load only as the small-signal load at the output, not as a pull-up from VDD"
+    }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.2, "max": 1.6 } } }
+}

@@ -1,309 +1,110 @@
 {
+  "formatVersion": 3,
   "title": "Cascode CS amp",
-  "description": "A telescopic (non-boosted) cascode common-source stage: a common-source input device with a cascode device stacked in series on top, driving a current-source load. The cascode raises the stage output resistance to about $A_{v0,casc}/g_{ds,in}$, so the gain is no longer limited by the input device's own output resistance but by whatever the load presents - here a plain current source, so the load's $g_{ds}$ sets the ceiling. All three devices carry the same branch current, stacked in series between the rails: the input device and the current-source load are blocks, and the cascode between them is the sheet's own device, sized at the input device's drain current. The load is in series with the stack at DC; it is only in the small-signal output resistance that its $g_{ds}$ appears in parallel with the cascoded branch. The cascode's gate is drawn with the branch that sets it: a diode-connected NMOS at a low inversion level, carrying its own programmed current, one strong-inversion $V_{GS}$ above ground. The node under the cascode is solved under that gate by a design constraint, so wherever the design is held it moves with the devices; the bias diode's inversion level is the choice that places it. The load's gate stays a port: the stage is sized from its bandwidth specification, which fixes the branch current, and a mirror bias drawn there would make that current follow the data and turn the specification into a check. The input gate is a port as well, driven by the stage before this one. Set load_sign to -1 for a signed-PMOS load table.",
-  "polarity": "n",
+  "description": "A telescopic (non-boosted) cascode common-source stage: a common-source input device with a cascode device stacked in series on top, driving a current-source load. The cascode raises the stage output resistance to about $A_{v0,casc}/g_{ds,in}$, so the gain is no longer limited by the input device's own output resistance but by whatever the load presents - here a plain current source, so the load's $g_{ds}$ sets the ceiling. All three devices carry the same branch current, stacked in series between the rails. The load is in series with the stack at DC; it is only in the small-signal output resistance that its $g_{ds}$ appears in parallel with the cascoded branch. The cascode's gate is drawn with the branch that sets it: a diode-connected NMOS at a low inversion level, carrying its own programmed current, one strong-inversion $V_{GS}$ above ground. The node under the cascode follows from that gate, so at another condition it moves with the devices; the bias diode's inversion level is the choice that places it. The load's gate stays a port: the stage is sized from its bandwidth specification, which fixes the branch current, and a mirror bias drawn there would make that current follow the data and turn the specification into a check. The input gate is a port as well, driven by the stage before this one.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.9,
-      "min": 0.3,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "output DC voltage; sets the cascode and load drain-source voltages. The cascode and the current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the stage holds it here",
-      "class": "independent"
-    },
-    {
-      "name": "V_x",
-      "label": "cascode source node",
-      "value": 0.4,
-      "min": 0.1,
-      "max": 0.85,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": { "lhs": "V_x + vgs", "rhs": "cb__vgs" },
-      "note": "cascode source (input drain) DC voltage. Solved, not set: the cascode's gate is the bias diode's, so this is the node that hangs the cascode's own gate-source voltage under it. A higher node gives the input device headroom and the cascode less; gm_id_cb is the choice that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
-    },
-    {
-      "name": "CL",
-      "label": "load capacitance",
-      "value": 2e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "load capacitance"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F", "note": "load capacitance" },
     {
       "name": "GBW_target",
       "label": "GBW",
-      "value": 10e6,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "unity-gain bandwidth target: the input device's gm over the 2 pF load; ten megahertz is the range of a single gain stage biased at tens of microamps. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target: the input device's gm over the load; ten megahertz is the range of a single gain stage biased at tens of microamps."
     },
-    {
-      "name": "Av_target",
-      "label": "gain",
-      "value": 200,
-      "unit": "V/V",
-      "displayUnit": "dB",
-      "role": "spec",
-      "note": "a cascode buys a large gain"
-    },
+    { "name": "Av_target", "label": "gain", "owner": "spec", "unit": "V/V", "displayUnit": "dB", "note": "a cascode buys a large gain" },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 20e-9,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
       "note": "input-referred thermal density budget"
     },
-    {
-      "name": "I_bias",
-      "label": "bias current",
-      "value": 20e-6,
-      "min": 2e-6,
-      "max": 200e-6,
-      "unit": "A",
-      "role": "choice",
-      "note": "branch current, shared by all three devices"
-    },
-    {
-      "name": "gm_id_in",
-      "label": "gm/ID of in",
-      "value": 12,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "input-device inversion: sets the stage gm, noise, and gain"
-    },
-    {
-      "name": "gm_id_casc",
-      "label": "gm/ID of casc",
-      "value": 10,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "cascode-device inversion: a higher gm/ID raises the cascode's gm and the output resistance with it"
-    },
-    {
-      "name": "gm_id_load",
-      "label": "gm/ID of load",
-      "value": 8,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "load inversion: a longer/lower-gm/ID load raises the load output resistance (and the gain)"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "shared by the input and cascode devices"
-    },
+    { "name": "I_bias", "label": "bias current", "owner": "choice", "unit": "A", "note": "branch current, shared by all three devices" },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "shared by the input and cascode devices" },
     {
       "name": "gm_id_cb",
       "label": "gm/ID of cb",
-      "value": 3,
-      "min": 2.5,
-      "max": 12,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "inversion level of the cascode bias diode. Its gate-source voltage is the cascode's gate, so a lower gm/ID raises the gate and the node under the cascode with it"
     },
     {
       "name": "L_cb",
       "label": "L of cb",
-      "value": 2e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "length of the cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cb",
       "label": "current of cb",
-      "value": 12e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width",
-      "class": "independent"
-    },
-    {
-      "name": "L_load",
-      "label": "L of load",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "load_sign",
-      "label": "V_DS sign of load (+1 n-style, −1 signed p)",
-      "value": 1,
-      "unit": "1",
-      "role": "spec",
-      "note": "vds sign convention of the load table: +1 for an N-style axis, -1 for a signed-PMOS axis",
-      "convention": "axis-sign"
+      "note": "the current the cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width"
     }
   ],
+  "ports": ["in", "vbp"],
+  "imposed": { "vdd": "VDD", "in": "find" },
+  "required": { "V(out)": null },
+  "feedback": { "out": "vbp" },
   "blocks": [
     {
       "name": "cb",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_cb", "L_ref": "L_cb", "gm_id_ref": "gm_id_cb" },
-      "ports": { "vdd": "vdd", "vb": "vcasc" }
-    },
+      "ports": { "vdd": "vdd", "vb": "vcasc" },
+      "params": { "VDD": "VDD", "I_ref": "I_cb", "ref.L": "L_cb", "ref.gm_id": "gm_id_cb" }
+    }
+  ],
+  "transistors": [
     {
       "name": "in",
-      "doc": {
-        "title": "Common-source input device",
-        "description": "The input device at the branch current. Its drain is the node under the cascode, V_x, which is the cascode's source; it exposes its transconductance, output conductance, drain current (carried up by the cascode), and channel-noise density.",
-        "polarity": "n",
-        "params": [
-          { "name": "I_in", "label": "input current", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "gm_id_i",
-            "label": "gm/ID of i",
-            "value": 12,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          { "name": "vds_i", "label": "V_DS of i", "value": 0.4, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "L_i",
-          "id": "I_in",
-          "gm_id": "gm_id_i",
-          "vds": "vds_i",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_i",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "gds", "id", "vdsat", "vnth_m", "cgg"]
-      },
-      "params": {
-        "I_in": "I_bias",
-        "L_i": "L",
-        "gm_id_i": "gm_id_in",
-        "vds_i": "V_x"
-      },
-      "nodes": { "d": "x", "g": "in", "s": "gnd", "b": "gnd" }
+      "label": "Common-source input device",
+      "type": "n",
+      "d": "x",
+      "g": "in",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "id": "I_bias",
+      "note": "The input device at the branch current. Its drain is the node under the cascode, V_x, which is the cascode's source."
     },
     {
       "name": "load",
-      "doc": {
-        "title": "Current-source load device",
-        "description": "One device biased as a current source at the branch current, exposing the output conductance that sets the cascode stage's gain ceiling, its transconductance (drain-noise scale), and its saturation headroom.",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "I_load",
-            "label": "load current",
-            "value": 20e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          { "name": "L_l", "label": "L of l", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_l", "label": "gm/ID of l", "value": 8, "unit": "1/V", "role": "choice" },
-          {
-            "name": "vds_l",
-            "label": "V_DS of l",
-            "value": 0.9,
-            "unit": "V",
-            "role": "spec",
-            "note": "signed to this table's axis convention"
-          }
-        ],
-        "givens": {
-          "L": "L_l",
-          "id": "I_load",
-          "gm_id": "gm_id_l",
-          "vds": "vds_l",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_l",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "gds", "vdsat", "vnth_m"]
-      },
-      "params": {
-        "I_load": "in__id",
-        "L_l": "L_load",
-        "gm_id_l": "gm_id_load",
-        "vds_l": "load_sign*(VDD - V_out)"
-      },
-      "nodes": { "d": "out", "g": "vbp", "s": "vdd", "b": "vdd" }
-    }
+      "label": "Current-source load device",
+      "type": "p",
+      "d": "out",
+      "g": "vbp",
+      "s": "vdd",
+      "b": "vdd",
+      "note": "One device biased as a current source at the branch current, exposing the output conductance that sets the cascode stage's gain ceiling, its transconductance (drain-noise scale), and its saturation headroom."
+    },
+    { "name": "casc", "label": "Cascode device", "type": "n", "d": "out", "g": "vcasc", "s": "x", "b": "gnd", "L": "L" }
   ],
-  "givens": {
-    "L": "L",
-    "id": "in__id",
-    "gm_id": "gm_id_casc",
-    "vds": "V_out - V_x",
-    "vsb": "V_x",
-    "region": "saturation"
-  },
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "equations": [
     {
       "name": "Rout_casc",
-      "expr": "(1/gds)*(1 + (gm + gmb)/in__gds) + 1/in__gds",
+      "expr": "(1/casc.gds)*(1 + (casc.gm + casc.gmb)/in.gds) + 1/in.gds",
       "unit": "ohm",
       "note": "output resistance of the cascoded branch: the cascode's ro raised to ro*(1 + (gm + gmb)*ro_in), in series with the input device's ro. The body term counts because the cascode's source moves with the current and its body does not"
     },
     {
       "name": "k_casc",
-      "expr": "(gm + gmb + gds)/(gm + gmb + gds + in__gds)",
+      "expr": "(casc.gm + casc.gmb + casc.gds)/(casc.gm + casc.gmb + casc.gds + in.gds)",
       "unit": "1",
       "note": "the share of the input device's signal current that the cascode takes at its source. The current divides between the conductance into that source, gm + gmb + gds, and the gds of the input device under it"
     },
     {
       "name": "Gm_out",
-      "expr": "k_casc*in__gm",
+      "expr": "k_casc*in.gm",
       "unit": "S",
       "note": "output transconductance: the part of the input device's signal current that reaches the output"
     },
     {
       "name": "Rout",
-      "expr": "par(Rout_casc, 1/load__gds)",
+      "expr": "par(Rout_casc, 1/load.gds)",
       "unit": "ohm",
       "note": "the cascode output in parallel with the current-source load's output resistance - the load's gds now sets the ceiling. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
     },
@@ -321,13 +122,13 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(in__vnth_m^2 + (load__vnth_m*load__gm/Gm_out)^2)",
+      "expr": "sqrt(in.vnth_m^2 + (load.vnth_m*load.gm/Gm_out)^2)",
       "unit": "V/sqrt(Hz)",
       "note": "input device plus the load's own density. The load puts its noise current straight into the output, so it is referred to the input by gm_load/Gm_out. The cascode device's own channel noise is degenerated by the input ro and neglected"
     },
     {
       "name": "cgg_in",
-      "expr": "in__cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance the input terminal presents — the input device's gate capacitance. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it, so a driving stage sees more than this. No check reads it"
     },
@@ -339,24 +140,7 @@
     }
   ],
   "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_casc",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "cascode gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -369,17 +153,12 @@
     {
       "id": "gbw-margin",
       "label": "GBW",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
       "note": "input gm over the load capacitance"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "vcasc", "s": "x", "b": "gnd" },
-  "levels": { "vdd": "VDD", "out": "V_out" },
-  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
-  "ports": ["in", "vbp"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

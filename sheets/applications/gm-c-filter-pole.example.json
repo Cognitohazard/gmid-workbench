@@ -1,0 +1,23 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "applications/gm-c-filter-pole",
+  "values": {
+    "VDD": 1.8,
+    "CM_dc": 1,
+    "f_c": 1e7,
+    "C_int": 2e-12,
+    "od_factor": { "value": 0.2, "range": { "min": 0, "max": 1 } },
+    "gm_id_in": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "vstar_floor": 0.1,
+    "fco_est": 8e6,
+    "f_lo": 1,
+    "f_hi": 1e7,
+    "vn_target": 5e-5,
+    "V_sig_pk": 0.3,
+    "DR_target": 60,
+    "ft_margin": 5
+  },
+  "metadata": { "sweeps": { "ft_margin": { "min": 2, "max": 20 } } }
+}

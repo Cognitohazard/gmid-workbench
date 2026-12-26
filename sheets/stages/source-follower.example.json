@@ -1,0 +1,16 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/source-follower",
+  "values": {
+    "VDD": 1.8,
+    "V_in": 1.2,
+    "R_L": 1e5,
+    "Av_target": 0.85,
+    "vn_target": 3e-8,
+    "I_bias": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } }
+  },
+  "metadata": { "sweeps": { "V_in": { "min": 0.6, "max": 1.7 } } }
+}

@@ -1,177 +1,125 @@
 {
+  "formatVersion": 3,
   "title": "CS amp, resistive load",
-  "description": "Common-source stage with a physical resistor as the load. $g_m$ is fixed from the bandwidth spec (with an explicit over-design factor) and $g_m/I_D$ is the efficiency choice; the load resistor $R_{load}$ sets both the gain and the DC drop that eats output headroom. This is the classic gain-vs-headroom trade made explicit: a bigger $R_{load}$ raises the gain but drops more of the supply, so the output DC voltage $V_{out}$ = VDD - $I*R_{load}$ sinks toward the device's saturation floor. The device's drain sits at that voltage, so its $V_{DS}$ is $V_{out}$ and nothing is typed for it: with $g_m$ and $g_m/I_D$ both among the givens, the current is $g_m/(g_m/I_D)$, a closed form of the params, and the givens place the drain from it. The gate is a port: the stage that drives the input supplies its signal and its DC voltage, which is the gate-source voltage the sizing lands on. Nothing is solved.",
-  "polarity": "n",
+  "description": "Common-source stage with a physical resistor as the load. $g_m$ is fixed from the bandwidth spec (with an explicit over-design factor) and $g_m/I_D$ is the efficiency choice; the load resistor $R_{load}$ sets both the gain and the DC drop that eats output headroom. This is the classic gain-vs-headroom trade made explicit: a bigger $R_{load}$ raises the gain but drops more of the supply, so the output DC voltage $V_{out}$ = VDD - $I*R_{load}$ sinks toward the device's saturation floor. The device's drain sits at that voltage, so its $V_{DS}$ is $V_{out}$. The current is $g_m/(g_m/I_D)$, and it sets the drop across $R_{load}$. The gate is a port: the stage that drives the input supplies its signal and its DC voltage, which is the gate-source voltage the sizing lands on.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "GBW_target",
       "label": "GBW",
-      "value": 10e6,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "the bandwidth the input device is sized for: its gm is set to 2*pi*GBW_target*CL times the over-design factor, so this number sets the current, and with it the drop across the load resistor. Ten megahertz into 2 pF is the range of a single gain stage biased at tens of microamps. An example, to be replaced with the design's own spec"
+      "note": "the bandwidth the input device is sized for: its gm is set to 2*pi*GBW_target*CL times the over-design factor, so this number sets the current, and with it the drop across the load resistor. Ten megahertz into 2 pF is the range of a single gain stage biased at tens of microamps."
     },
-    {
-      "name": "CL",
-      "label": "load capacitance",
-      "value": 2e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "load capacitance"
-    },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F", "note": "load capacitance" },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 15,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
-      "note": "DC gain target: 15 (about 24 dB) is the range a 50 kOhm load gives a common-source stage before its drop eats the output headroom. An example, to be replaced with the design's own spec"
+      "note": "DC gain target: 15 (about 24 dB) is about what a resistive load gives a common-source stage before its drop eats the output headroom."
     },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 20e-9,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
       "note": "input-referred thermal density budget"
     },
     {
       "name": "cdd_per_um",
       "label": "drain capacitance per width",
-      "value": 0.35e-15,
+      "owner": "spec",
       "unit": "F/um",
-      "role": "spec",
-      "note": "an estimate from simulation on sky130, 0.3 to 0.4 fF per micron of drain width; no table carries a drain capacitance column",
-      "class": "independent"
+      "note": "an estimate from simulation on sky130, 0.3 to 0.4 fF per micron of drain width; no table carries a drain capacitance column"
     },
     {
       "name": "gbw_margin",
       "label": "GBW over-design",
-      "value": 0.25,
-      "min": 0,
-      "max": 1,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
       "note": "over-design factor on gm for parasitics and PVT"
     },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "gm_id",
-      "label": "gm/ID",
-      "value": 12,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "inversion: high = efficient/slow, low = fast/thirsty"
-    },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
+    { "name": "gm_id", "label": "gm/ID", "owner": "choice", "unit": "1/V", "note": "inversion: high = efficient/slow, low = fast/thirsty" },
     {
       "name": "R_load",
       "label": "load resistor",
-      "value": 50e3,
-      "min": 1e3,
-      "max": 500e3,
+      "owner": "choice",
       "unit": "ohm",
-      "role": "choice",
-      "note": "load resistor: higher R raises the gain but drops more of the supply (less headroom)",
-      "class": "independent"
+      "note": "load resistor: higher R raises the gain but drops more of the supply (less headroom)"
     }
   ],
-  "givens": {
-    "L": "L",
-    "gm": "2*pi*GBW_target*CL*(1 + gbw_margin)",
-    "gm_id": "gm_id",
-    "vds": "VDD - 2*pi*GBW_target*CL*(1 + gbw_margin)*R_load/gm_id",
-    "region": "saturation"
-  },
+  "ports": ["in"],
+  "imposed": { "vdd": "VDD", "in": "find" },
+  "transistors": [
+    {
+      "name": "in",
+      "label": "Common-source input device",
+      "type": "n",
+      "d": "out",
+      "g": "in",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id",
+      "gm": "2*pi*GBW_target*CL*(1 + gbw_margin)"
+    }
+  ],
+  "elements": [
+    { "name": "rload", "kind": "R", "between": ["vdd", "out"], "value": "R_load" },
+    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }
+  ],
   "equations": [
     {
       "name": "Rout",
-      "expr": "par(R_load, 1/gds)",
+      "expr": "par(R_load, 1/in.gds)",
       "unit": "ohm",
       "note": "the resistance this stage presents at its output: the load resistor in parallel with the device output resistance. The load choice is already inside this equation and inside the gain, so the loading contract here is the arithmetic rather than a separate check"
     },
     {
       "name": "Av",
-      "expr": "gm*Rout",
+      "expr": "in.gm*Rout",
       "unit": "V/V",
       "note": "gm into the load resistor in parallel with the device output resistance"
     },
-    {
-      "name": "V_drop",
-      "expr": "id*R_load",
-      "unit": "V",
-      "note": "DC drop across the load resistor"
-    },
+    { "name": "V_drop", "expr": "in.id*R_load", "unit": "V", "note": "DC drop across the load resistor" },
     {
       "name": "V_out",
       "expr": "VDD - V_drop",
       "unit": "V",
-      "note": "the output DC voltage, which is also the device's drain-source voltage. The givens write the same voltage with the current expanded as gm/gm_id, because the givens are evaluated before any equation"
+      "note": "the output DC voltage, which is also the device's drain-source voltage."
     },
     {
       "name": "Cout",
-      "expr": "CL + cdd_per_um*W/1e-6",
+      "expr": "CL + cdd_per_um*in.W/1e-6",
       "unit": "F",
-      "note": "the load plus what the device adds at the output, its drain junction and gate-drain overlap, at cdd_per_um per micron of its width, so a resized device carries a proportionate estimate. The 2.5 µm device the defaults size on the sky130 tables adds 0.9 fF, simulated, and 0.88 fF by this estimate; wiring comes on top, so refine from extraction"
+      "note": "the load plus what the device adds at the output, its drain junction and gate-drain overlap, at cdd_per_um per micron of its width, so a resized device carries a proportionate estimate. The 2.5 µm device of the example on sky130 adds 0.9 fF, simulated, and 0.88 fF by this estimate; wiring comes on top, so refine from extraction"
     },
-    { "name": "GBW", "expr": "gm/(2*pi*Cout)", "unit": "Hz" },
+    { "name": "GBW", "expr": "in.gm/(2*pi*Cout)", "unit": "Hz" },
     {
       "name": "vn_in",
-      "expr": "sqrt(vnth_m^2 + 4*k*T/(R_load*gm^2))",
+      "expr": "sqrt(in.vnth_m^2 + 4*k*T/(R_load*in.gm^2))",
       "unit": "V/sqrt(Hz)",
       "note": "device channel thermal density plus the load resistor's 4kT/R_load current noise referred to the input by 1/gm"
     },
     {
       "name": "cgg_in",
-      "expr": "cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance the input terminal presents — this stage's gate capacitance and nothing else. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it, so a driving stage sees more than this. No check reads it"
     },
     {
       "name": "I_q",
-      "expr": "id",
+      "expr": "in.id",
       "unit": "A",
       "note": "estimate: quiescent supply current — the branch current, which here is an OUTPUT of the sizing rather than a setting: the bandwidth spec fixes gm, and the chosen inversion divides it down to a current. The datasheet line for comparing designs; no check reads it"
     }
   ],
   "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -184,20 +132,12 @@
     {
       "id": "gbw-margin",
       "label": "GBW",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
       "note": "actual GBW into CL plus the parasitic estimate; the over-design factor should keep this green"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" },
-  "levels": { "vdd": "VDD" },
-  "elements": [
-    { "name": "rload", "kind": "R", "between": ["vdd", "out"], "value": "R_load" },
-    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }
-  ],
-  "ports": ["in"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

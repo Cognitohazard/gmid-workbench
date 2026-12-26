@@ -1,0 +1,15 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/widlar-current-source",
+  "values": {
+    "VDD": 1.8,
+    "I_in": 2e-5,
+    "R_s": { "value": 1e4, "range": { "min": 100, "max": 2e5 } },
+    "M_ratio": { "value": 1, "range": { "min": 1, "max": 8 } },
+    "L": { "value": 1e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_r": { "value": 8, "range": { "min": 4, "max": 14 } },
+    "V(out)": { "value": 0.9, "note": "DC voltage of the node the source drives" }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.05, "max": 1.6 } } }
+}

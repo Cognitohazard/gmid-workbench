@@ -1,0 +1,28 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/rail-to-rail-input-stage",
+  "values": {
+    "VDD": 1.8,
+    "CM_dc": 0.88,
+    "gm_ratio_target": 2.5,
+    "I_n": { "value": 2e-5, "range": { "min": 4e-6, "max": 2e-4 } },
+    "I_p": { "value": 2e-5, "range": { "min": 4e-6, "max": 2e-4 } },
+    "V_fold_n": 1.5,
+    "V_fold_p": 0.3,
+    "Vtail_n": 0.2,
+    "Vtail_p": 0.2,
+    "n.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "n.gm_id": {
+      "value": 20,
+      "range": { "min": 6, "max": 22 },
+      "note": "NMOS-pair inversion. A high gm/ID lowers the gate-source voltage, so the NMOS range starts lower. On sky130 at the typical corner and 27 °C, 20 for both pairs makes their ranges meet with 7 mV to spare"
+    },
+    "p.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "p.gm_id": {
+      "value": 20,
+      "range": { "min": 6, "max": 22 },
+      "note": "PMOS-pair inversion. A high gm/ID lowers the gate-source voltage, so the PMOS range ends higher"
+    }
+  }
+}

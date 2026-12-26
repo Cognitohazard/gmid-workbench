@@ -1,573 +1,248 @@
 {
+  "formatVersion": 3,
   "title": "Fully differential telescopic OTA",
-  "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = G_{m,out} * R_{out}$, where $G_{m,out}$ is the part of $g_{m,in}$ that the NMOS cascode passes and each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope (no loop solving): it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. Entered from the COMMON MODE like its siblings: the tail node is solved by a design constraint so the input common mode it produces, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each with its own programmed current. The NMOS cascode gate is the top of a stacked replica bias: a diode on ground whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it. The PMOS cascode gate is one diode-connected PMOS at a low inversion level, one large $|V_{GS}|$ below the supply, because two stacked PMOS diodes do not fit under a 1.8 V supply at a cold corner. The nodes under the two cascodes, $V_a$ and $V_b$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do; the choices that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the voltage the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated. On the demo NMOS table every device sizes against the same data.",
-  "polarity": "n",
+  "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = G_{m,out} * R_{out}$, where $G_{m,out}$ is the part of $g_{m,in}$ that the NMOS cascode passes and each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope: it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. The tail node sits where the input common mode, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each with its own programmed current. The NMOS cascode gate is the top of a stacked replica bias: a diode on ground whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it. The PMOS cascode gate is one diode-connected PMOS at a low inversion level, one large $|V_{GS}|$ below the supply, because two stacked PMOS diodes do not fit under a 1.8 V supply at a cold corner. The nodes under the two cascodes, $V_a$ and $V_b$, sit under those gates, so wherever the design is held they move with the devices, as silicon's do; the choices that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the voltage the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 300,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
-      "note": "differential DC gain target: 300 (about 50 dB) is what one cascoded stage reaches at these lengths without gain boosting, about 8-bit static accuracy in unity feedback, the class of a switched-capacitor integrator or sample-and-hold of moderate precision. An example, to be replaced with the design's own spec"
+      "note": "differential DC gain target: 300 (about 50 dB) is what one cascoded stage reaches without gain boosting, about 8-bit static accuracy in unity feedback, the class of a switched-capacitor integrator or sample-and-hold of moderate precision."
     },
-    {
-      "name": "swing_target",
-      "label": "output swing",
-      "value": 0.5,
-      "unit": "V",
-      "role": "spec",
-      "note": "required differential peak output swing"
-    },
+    { "name": "swing_target", "label": "output swing", "owner": "spec", "unit": "V", "note": "required differential peak output swing" },
     {
       "name": "v_margin",
       "label": "output headroom margin",
-      "value": 0.3,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "headroom beyond the four stacked cascode vdsat drops (tail saturation plus safety) folded into the swing estimate"
     },
     {
       "name": "I_cmfb",
       "label": "CMFB current",
-      "value": 10e-6,
+      "owner": "spec",
       "unit": "A",
-      "role": "spec",
-      "note": "current the common-mode feedback network draws; the CMFB loop itself is out of scope (no loop solving here) — this is a supply-budget line item only"
+      "note": "current the common-mode feedback network draws; the CMFB loop itself is out of scope — this is a supply-budget line item only"
     },
     {
       "name": "I_tail",
       "label": "tail current",
-      "value": 40e-6,
-      "min": 8e-6,
-      "max": 400e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the bias reference is programmed to — the one current on this sheet that is typed. The tail device mirrors it 1:1 through the shared gate and delivers it less the mirror's drain-voltage error (the tail node sits below the reference's diode drop); each side carries half of what is delivered, and the supply current is computed from that, not from this number",
-      "class": "independent"
+      "note": "the current the bias reference is programmed to — the one current on this sheet that is typed. The tail device mirrors it 1:1 through the shared gate and delivers it less the mirror's drain-voltage error (the tail node sits below the reference's diode drop); each side carries half of what is delivered, and the supply current is computed from that, not from this number"
     },
-    {
-      "name": "gm_id_in",
-      "label": "gm/ID of in",
-      "value": 16,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "input-pair inversion (sets gm_in and input noise)"
-    },
-    {
-      "name": "gm_id_cascn",
-      "label": "gm/ID of cascn",
-      "value": 12,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "NMOS cascode inversion"
-    },
-    {
-      "name": "gm_id_cascp",
-      "label": "gm/ID of cascp",
-      "value": 12,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "PMOS cascode inversion"
-    },
-    {
-      "name": "gm_id_load",
-      "label": "gm/ID of load",
-      "value": 8,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "PMOS load inversion"
-    },
+    { "name": "gm_id_cascn", "label": "gm/ID of cascn", "owner": "choice", "unit": "1/V", "note": "NMOS cascode inversion" },
     {
       "name": "gm_id_tail",
       "label": "gm/ID of tail",
-      "value": 12,
-      "min": 4,
-      "max": 14,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "inversion level of the bias reference, which the tail device inherits through the shared gate: a higher V* costs headroom at the tail node"
     },
-    {
-      "name": "L_in",
-      "label": "L of in",
-      "value": 1e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_cascn",
-      "label": "L of cascn",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_cascp",
-      "label": "L of cascp",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_load",
-      "label": "L of load",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_tail",
-      "label": "L of tail",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
+    { "name": "L_tail", "label": "L of tail", "owner": "choice", "unit": "m" },
     {
       "name": "gm_id_cbn",
       "label": "gm/ID of cbn",
-      "value": 17.5,
-      "min": 6,
-      "max": 24,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "inversion level of the NMOS cascode bias branch's bottom diode, whose drop V_a sits near: a lower gm/ID raises V_a, which gives the input devices more drain voltage and the output less swing. The default puts V_a near 0.52 V on the demo model and 0.58 V on a sky130 tt realization"
+      "note": "inversion level of the NMOS cascode bias branch's bottom diode, whose drop V_a sits near: a lower gm/ID raises V_a, which gives the input devices more drain voltage and the output less swing. The example puts V_a near 0.58 V on sky130 at the typical corner"
     },
     {
       "name": "L_cbn",
       "label": "L of cbn",
-      "value": 2e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
-      "note": "length of both devices of the NMOS cascode bias branch. A long branch sits at a lower gate-source voltage than a half-micron one on a sky130 table, where the threshold falls with length, and a little higher on the demo model, where it rises: at 2 um the two tables place V_a within 60 mV of each other"
+      "note": "length of both devices of the NMOS cascode bias branch. A long branch sits at a lower gate-source voltage than a half-micron one on a sky130 table, where the threshold falls with length"
     },
     {
       "name": "I_cbn",
       "label": "current of cbn",
-      "value": 5e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the NMOS cascode bias branch is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only the branch's widths and its share of the bias power",
-      "class": "independent"
+      "note": "the current the NMOS cascode bias branch is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only the branch's widths and its share of the bias power"
     },
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3.5,
-      "min": 2.5,
-      "max": 10,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the PMOS cascode gate one large |V_GS| below the supply, and the load's drain, V_b, that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_b with it, which gives the loads more drain voltage and the output less swing. V_b lands near 1.42 V on the demo model and 1.41 V on a sky130 tt realization with the PMOS devices on the pfet table"
+      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the PMOS cascode gate one large |V_GS| below the supply, and the load's drain, V_b, that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_b with it, which gives the loads more drain voltage and the output less swing. The example puts V_b near 1.41 V on sky130 at the typical corner"
     },
     {
       "name": "L_cbp",
       "label": "L of cbp",
-      "value": 2e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
       "label": "current of cbp",
-      "value": 5e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the PMOS cascode bias diode is programmed to; like I_cbn it sets only the diode's width",
-      "class": "independent"
+      "note": "the current the PMOS cascode bias diode is programmed to; like I_cbn it sets only the diode's width"
     },
     {
       "name": "CM_dc",
       "label": "input CM",
-      "value": 0.95,
-      "min": 0.7,
-      "max": 1.3,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the input common mode the application presents. The engine places the tail node so the sheet sits exactly here; sweep it to trace the common-mode axis. This sheet claims no operating range: the input device's drain sits at V_a, which the NMOS cascode bias line places whatever the common mode, so a higher common mode lifts the tail node into it, and range ends would only restate that",
-      "class": "independent"
-    },
-    {
-      "name": "V_s",
-      "label": "source node",
-      "value": 0.32,
-      "min": 0.1,
-      "max": 0.45,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": { "lhs": "CM_in", "rhs": "CM_dc" },
-      "note": "the tail node (input-pair source). Solved rather than set: searched between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. The range stops below V_a, the input devices' drain, as the single-ended telescopic's does. Fixes the pair's body bias and drain-source voltage in one stroke, and it is the tail device's drain-source voltage, so it also sets the current the tail delivers"
-    },
-    {
-      "name": "V_a",
-      "label": "NMOS internal node",
-      "value": 0.55,
-      "min": 0.2,
-      "max": 0.9,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": { "lhs": "V_a + cascn__vgs", "rhs": "cbn__V_c" },
-      "note": "input-device drain / NMOS-cascode source node. Solved, not set: the cascode's gate is the NMOS cascode bias line, so this is the node that hangs the cascode's own gate-source voltage under it, near the bias branch's bottom-diode drop; gm_id_cbn is the choice that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
+      "note": "the input common mode the application presents. This sheet has no operating range, so the tool checks the design at this common mode only. The NMOS cascode bias sets V_a, the drain of the input devices, so a higher common mode leaves them less drain-source voltage"
     },
     {
       "name": "V_out",
       "label": "output voltage",
-      "value": 0.95,
-      "min": 0.6,
-      "max": 1.2,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "output common-mode DC voltage. A common-mode feedback loop, not drawn on this sheet, holds the outputs here; this is that loop's reference",
-      "class": "independent"
-    },
-    {
-      "name": "V_b",
-      "label": "PMOS internal node",
-      "value": 1.3,
-      "min": 1.0,
-      "max": 1.7,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": { "lhs": "V_b - abs(cascp__vgs)", "rhs": "cbp__V_b" },
-      "note": "PMOS-cascode source / load-drain node. Solved, not set: the cascode's gate is the PMOS cascode bias line, so this is the node that sits the cascode's own gate-source voltage above it, one bias-diode drop below the supply plus that gate-source voltage; gm_id_cbp is the choice that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
-    },
-    {
-      "name": "p_sign",
-      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
-      "value": 1,
-      "unit": "1",
-      "role": "spec",
-      "note": "vds sign of the PMOS device tables: +1 N-style, -1 signed-PMOS",
-      "convention": "axis-sign"
+      "note": "output common-mode DC voltage. A common-mode feedback loop, not drawn on this sheet, holds the outputs here; this is that loop's reference"
     }
   ],
+  "ports": ["vbp"],
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc" },
+  "required": { "(V(outn) + V(outp))/2": "V_out" },
+  "feedback": { "outn": "vbp", "outp": "vbp" },
   "blocks": [
     {
       "name": "bias",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_tail", "L_ref": "L_tail", "gm_id_ref": "gm_id_tail" },
-      "ports": { "vdd": "vdd", "vb": "vbn" }
+      "ports": { "vdd": "vdd", "vb": "vbn" },
+      "params": { "VDD": "VDD", "I_ref": "I_tail", "ref.L": "L_tail", "ref.gm_id": "gm_id_tail" }
     },
     {
       "name": "cbn",
       "ref": "mirrors-bias/nmos-cascode-bias",
+      "ports": { "vdd": "vdd", "vc": "vcn" },
       "params": {
         "VDD": "VDD",
         "I_cb": "I_cbn",
-        "gm_id_base": "gm_id_cbn",
-        "L_base": "L_cbn",
-        "gm_id_casc": "gm_id_cascn",
-        "L_casc": "L_cbn"
-      },
-      "ports": { "vdd": "vdd", "vc": "vcn" }
+        "base.gm_id": "gm_id_cbn",
+        "base.L": "L_cbn",
+        "casc.gm_id": "gm_id_cascn",
+        "casc.L": "L_cbn"
+      }
     },
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": {
-        "VDD": "VDD",
-        "I_ref": "I_cbp",
-        "L_ref": "L_cbp",
-        "gm_id_ref": "gm_id_cbp"
-      },
-      "ports": { "vdd": "vdd", "vb": "vcp" }
-    },
+      "ports": { "vdd": "vdd", "vb": "vcp" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "ref.L": "L_cbp", "ref.gm_id": "gm_id_cbp" }
+    }
+  ],
+  "transistors": [
     {
       "name": "tail",
-      "doc": {
-        "title": "Tail current source",
-        "description": "The tail device, on the bias reference's gate at the reference's width: a 1:1 mirror of the programmed current, with the tail node $V_s$ as its drain-source voltage. Its current is read off the table rather than typed — the reference sits at its own diode drop and this device at the tail node $V_s$, so it delivers the programmed current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. It has to stay saturated, and it leaves saturation when the tail node $V_s$ falls below its own $V_{dsat}$, which sets the floor under the tail node.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "W_t",
-            "label": "W of t",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the bias reference's width — a 1:1 copy"
-          },
-          {
-            "name": "vgs_t",
-            "label": "V_GS of t",
-            "value": 0.6,
-            "unit": "V",
-            "role": "spec",
-            "note": "the bias reference's gate voltage — the gate node the two share"
-          },
-          {
-            "name": "L_t",
-            "label": "L of t",
-            "value": 0.5e-6,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_t",
-            "label": "V_DS of t",
-            "value": 0.4,
-            "unit": "V",
-            "role": "spec",
-            "note": "the tail node"
-          }
-        ],
-        "givens": {
-          "L": "L_t",
-          "W": "W_t",
-          "vgs": "vgs_t",
-          "vds": "vds_t",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["id"]
-      },
-      "params": {
-        "W_t": "bias__W",
-        "vgs_t": "bias__vgs",
-        "L_t": "L_tail",
-        "vds_t": "V_s"
-      },
-      "nodes": { "d": "tail", "g": "vbn", "s": "gnd", "b": "gnd" }
+      "label": "Tail current source",
+      "type": "n",
+      "d": "tail",
+      "g": "vbn",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L_tail",
+      "W": "bias.ref.W",
+      "note": "The tail device, on the bias reference's gate at the reference's width: a 1:1 mirror of the programmed current, with the tail node $V_s$ as its drain-source voltage. Its current is read off the table rather than typed — the reference sits at its own diode drop and this device at the tail node $V_s$, so it delivers the programmed current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. It has to stay saturated, and it leaves saturation when the tail node $V_s$ falls below its own $V_{dsat}$, which sets the floor under the tail node.\nW: the bias reference's width — a 1:1 copy"
     },
     {
       "name": "in",
-      "doc": {
-        "title": "Input pair device",
-        "description": "Half-circuit input device, carrying half of what the tail delivers; its gm sets the stage transconductance and its output conductance is the bottom of the down-looking cascode branch.",
-        "polarity": "n",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "label": "V_DS", "value": 0.23, "unit": "V", "role": "spec" },
-          { "name": "vsbx", "label": "V_SB", "value": 0, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "Lx",
-          "id": "Ix",
-          "gm_id": "gx",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "ro", "vgs", "vdsat", "vnth_m", "cgg", "id"]
-      },
-      "params": {
-        "Ix": "tail__id/2",
-        "Lx": "L_in",
-        "gx": "gm_id_in",
-        "vx": "V_a - V_s",
-        "vsbx": "V_s"
-      },
-      "nodes": [
-        { "d": "an", "g": "vinp", "s": "tail", "b": "gnd" },
-        { "d": "ap", "g": "vinn", "s": "tail", "b": "gnd" }
-      ]
+      "label": "Input pair device",
+      "type": "n",
+      "d": "an",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd",
+      "note": "Half-circuit input device, carrying half of what the tail delivers; its gm sets the stage transconductance and its output conductance is the bottom of the down-looking cascode branch."
+    },
+    {
+      "name": "in_b",
+      "label": "Input pair device, second side",
+      "type": "n",
+      "d": "ap",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd",
+      "placed": "in"
     },
     {
       "name": "cascn",
-      "doc": {
-        "title": "NMOS cascode device",
-        "description": "The NMOS cascode over the input device; its gm + gmb against the input device's ro multiplies its own ro (the down-looking branch of Rout).",
-        "polarity": "n",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "label": "V_DS", "value": 0.4, "unit": "V", "role": "spec" },
-          { "name": "vsbx", "label": "V_SB", "value": 0, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "Lx",
-          "id": "Ix",
-          "gm_id": "gx",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["ro", "gm", "gmb", "vdsat", "vgs"]
-      },
-      "params": {
-        "Ix": "in__id",
-        "Lx": "L_cascn",
-        "gx": "gm_id_cascn",
-        "vx": "V_out - V_a",
-        "vsbx": "V_a"
-      },
-      "nodes": [
-        { "d": "outn", "g": "vcn", "s": "an", "b": "gnd" },
-        { "d": "outp", "g": "vcn", "s": "ap", "b": "gnd" }
-      ]
+      "label": "NMOS cascode device",
+      "type": "n",
+      "d": "outn",
+      "g": "vcn",
+      "s": "an",
+      "b": "gnd",
+      "gm_id": "gm_id_cascn",
+      "note": "The NMOS cascode over the input device; its gm + gmb against the input device's ro multiplies its own ro (the down-looking branch of Rout)."
+    },
+    {
+      "name": "cascn_b",
+      "label": "NMOS cascode device, second side",
+      "type": "n",
+      "d": "outp",
+      "g": "vcn",
+      "s": "ap",
+      "b": "gnd",
+      "placed": "cascn"
     },
     {
       "name": "cascp",
-      "doc": {
-        "title": "PMOS cascode device",
-        "description": "The PMOS cascode under the load; its gm + gmb against the load's ro multiplies its own ro (the up-looking branch of Rout).",
-        "polarity": "p",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.35,
-            "unit": "V",
-            "role": "spec",
-            "note": "signed to this table's axis convention"
-          },
-          { "name": "vsbx", "label": "V_SB", "value": 0, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "Lx",
-          "id": "Ix",
-          "gm_id": "gx",
-          "vds": "vx",
-          "vsb": "vsbx",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["ro", "gm", "gmb", "vdsat", "vgs"]
-      },
-      "params": {
-        "Ix": "in__id",
-        "Lx": "L_cascp",
-        "gx": "gm_id_cascp",
-        "vx": "p_sign*(V_b - V_out)",
-        "vsbx": "VDD - V_b"
-      },
-      "nodes": [
-        { "d": "outn", "g": "vcp", "s": "bn", "b": "vdd" },
-        { "d": "outp", "g": "vcp", "s": "bp", "b": "vdd" }
-      ]
+      "label": "PMOS cascode device",
+      "type": "p",
+      "d": "outn",
+      "g": "vcp",
+      "s": "bn",
+      "b": "vdd",
+      "note": "The PMOS cascode under the load; its gm + gmb against the load's ro multiplies its own ro (the up-looking branch of Rout)."
+    },
+    {
+      "name": "cascp_b",
+      "label": "PMOS cascode device, second side",
+      "type": "p",
+      "d": "outp",
+      "g": "vcp",
+      "s": "bp",
+      "b": "vdd",
+      "placed": "cascp"
     },
     {
       "name": "load",
-      "doc": {
-        "title": "PMOS load device",
-        "description": "The PMOS load, in the input device's branch and carrying that device's current; its output conductance is the top of the up-looking cascode branch.",
-        "polarity": "p",
-        "params": [
-          { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" },
-          {
-            "name": "vx",
-            "label": "V_DS",
-            "value": 0.5,
-            "unit": "V",
-            "role": "spec",
-            "note": "signed to this table's axis convention"
-          }
-        ],
-        "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gx",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["ro", "vdsat", "gm", "vnth_m"]
-      },
-      "params": { "Ix": "in__id", "Lx": "L_load", "gx": "gm_id_load", "vx": "p_sign*(VDD - V_b)" },
-      "nodes": [
-        { "d": "bn", "g": "vbp", "s": "vdd", "b": "vdd" },
-        { "d": "bp", "g": "vbp", "s": "vdd", "b": "vdd" }
-      ]
+      "label": "PMOS load device",
+      "type": "p",
+      "d": "bn",
+      "g": "vbp",
+      "s": "vdd",
+      "b": "vdd",
+      "note": "The PMOS load, in the input device's branch and carrying that device's current; its output conductance is the top of the up-looking cascode branch."
+    },
+    {
+      "name": "load_b",
+      "label": "PMOS load device, second side",
+      "type": "p",
+      "d": "bp",
+      "g": "vbp",
+      "s": "vdd",
+      "b": "vdd",
+      "placed": "load"
     }
   ],
   "equations": [
     {
       "name": "CM_in",
-      "expr": "V_s + in__vgs",
+      "expr": "V(tail) + in.vgs",
       "unit": "V",
-      "note": "the input common mode this bias produces — an OUTPUT here, not a setting; it rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
+      "note": "the input common mode this bias produces — a result, not a setting. It equals CM_dc, because the tail node settles where it does"
     },
-    { "name": "gm_in", "expr": "in__gm", "unit": "S", "note": "input-pair transconductance" },
+    { "name": "gm_in", "expr": "in.gm", "unit": "S", "note": "input-pair transconductance" },
     {
       "name": "k_a",
-      "expr": "(cascn__gm + cascn__gmb + 1/cascn__ro)/(cascn__gm + cascn__gmb + 1/cascn__ro + 1/in__ro)",
+      "expr": "(cascn.gm + cascn.gmb + 1/cascn.ro)/(cascn.gm + cascn.gmb + 1/cascn.ro + 1/in.ro)",
       "unit": "1",
       "note": "the share of the pair's signal current that the NMOS cascode takes at its source. The current divides between the conductance into that source, gm + gmb + 1/ro, and the gds of the input device under it"
     },
     {
       "name": "k_b",
-      "expr": "(cascp__gm + cascp__gmb + 1/cascp__ro)/(cascp__gm + cascp__gmb + 1/cascp__ro + 1/load__ro)",
+      "expr": "(cascp.gm + cascp.gmb + 1/cascp.ro)/(cascp.gm + cascp.gmb + 1/cascp.ro + 1/load.ro)",
       "unit": "1",
       "note": "the share of a load's noise current that the PMOS cascode takes at its source. The rest returns through the load's own gds"
     },
@@ -579,13 +254,13 @@
     },
     {
       "name": "Rdown",
-      "expr": "cascn__ro*(1 + (cascn__gm + cascn__gmb)*in__ro) + in__ro",
+      "expr": "cascn.ro*(1 + (cascn.gm + cascn.gmb)*in.ro) + in.ro",
       "unit": "ohm",
       "note": "down-looking branch resistance: the NMOS cascode's ro times one plus its gm + gmb times the input device's ro, plus that ro in series. A current change moves the cascode's source by ro_in, and the cascode answers through gm + gmb because its body stays at ground. Worked from the simulated devices this form gives the simulated output resistance to 0.1 %; av0_cascn*ro_in, without gmb and the series ro, read it a fifth low"
     },
     {
       "name": "Rup",
-      "expr": "cascp__ro*(1 + (cascp__gm + cascp__gmb)*load__ro) + load__ro",
+      "expr": "cascp.ro*(1 + (cascp.gm + cascp.gmb)*load.ro) + load.ro",
       "unit": "ohm",
       "note": "up-looking branch resistance, in the same form: the PMOS cascode's ro times one plus its gm + gmb times the load's ro, plus that ro. Its source sits below its bulk at VDD and moves with the current, so its body effect counts as the NMOS cascode's does"
     },
@@ -603,25 +278,25 @@
     },
     {
       "name": "swing_diff",
-      "expr": "2*(VDD - in__vdsat - cascn__vdsat - cascp__vdsat - load__vdsat - v_margin)",
+      "expr": "2*(VDD - in.vdsat - cascn.vdsat - cascp.vdsat - load.vdsat - v_margin)",
       "unit": "V",
       "note": "differential output swing = twice the single-ended range left after the four stacked cascode vdsat drops and the tail/safety margin"
     },
     {
       "name": "I_q",
-      "expr": "tail__id + I_cmfb",
+      "expr": "tail.id + I_cmfb",
       "unit": "A",
       "note": "estimate: quiescent supply current — what the tail device delivers, plus the CMFB network's budget (the CMFB loop itself is out of scope). The reference branch that programs the tail and the two cascode bias branches are shared bias infrastructure and are not counted here. The datasheet line for comparing designs; no check reads it"
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(2*(in__vnth_m^2 + (load__vnth_m*k_b*load__gm/Gm_out)^2))",
+      "expr": "sqrt(2*(in.vnth_m^2 + (load.vnth_m*k_b*load.gm/Gm_out)^2))",
       "unit": "V/sqrt(Hz)",
       "note": "thermal noise density referred to the differential input: both input devices and both PMOS load current sources. A load's noise current enters at the source of the PMOS cascode, which passes the share k_b of it to the output, so it is referred to the input by k_b times its transconductance over Gm_out, and it is small only where the load's $g_m$ is kept well below the pair's. The cascodes add little: each is degenerated by the output resistance of the device under it. The tail's noise is common to both sides and cancels at the differential output"
     },
     {
       "name": "cgg_in",
-      "expr": "in__cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance one input terminal presents — the gate capacitance of a single input device. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it, so a driving stage sees more than this. No check reads it"
     }
@@ -630,7 +305,7 @@
     {
       "id": "gain-spec",
       "label": "gain",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "Av",
       "op": ">=",
       "rhs": "Av_target",
@@ -639,21 +314,12 @@
     {
       "id": "swing-spec",
       "label": "output swing",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "swing_diff",
       "op": ">=",
       "rhs": "swing_target",
       "note": "the differential output swing meets the target"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "levels": {
-    "vdd": "VDD",
-    "vinp": "CM_dc",
-    "vinn": "CM_dc",
-    "outn": "V_out",
-    "outp": "V_out"
-  },
-  "ports": ["vbp"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

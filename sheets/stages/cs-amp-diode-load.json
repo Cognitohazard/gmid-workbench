@@ -1,267 +1,130 @@
 {
+  "formatVersion": 3,
   "title": "CS amp, diode-connected load",
-  "description": "Common-source stage with a diode-connected transistor as the load. The load's low-impedance $\\approx 1/g_m$ sets a gain that is a ratio of transconductances, $A_v = g_{m,in}/(g_{m,load} + g_{ds,in} + g_{ds,load})$, which is well-controlled across process and temperature - the classic teaching load. Both devices are blocks (pick the load's device from a table of the opposite polarity): the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once. Because the load is diode-connected, its drain-source voltage equals its own gate-source voltage, so its givens and its wiring declare the connection and the table is read along that diagonal - there is no drop to estimate, and no polarity choice to set, since the diagonal follows whichever sign convention the table itself uses. The output DC voltage sits one load $V_{GS}$ below the supply, and it is the one value the sheet solves: the input device's drain sits there, and the load's drop depends on the current the input device sets, so the engine searches for the voltage at which the two agree. The input gate is a port: the stage that drives it supplies its signal and its DC voltage, which is the gate-source voltage the sizing lands on.",
-  "polarity": "n",
+  "description": "Common-source stage with a diode-connected transistor as the load. The load's low-impedance $\\approx 1/g_m$ sets a gain that is a ratio of transconductances, $A_v = g_{m,in}/(g_{m,load} + g_{ds,in} + g_{ds,load})$, which is well-controlled across process and temperature - the classic teaching load. The input device is sized from the bandwidth spec, and the load carries the current that follows. Because the load is diode-connected, its drain-source voltage equals its own gate-source voltage. The output DC voltage sits one load $V_{GS}$ below the supply, and the input device's drain sits there too. The load's drop depends on the current that the input device sets, and the tool finds the voltage at which the two agree. The input gate is a port: the stage that drives it supplies its signal and its DC voltage, which is the gate-source voltage the sizing lands on.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "GBW_target",
       "label": "GBW",
-      "value": 10e6,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "the bandwidth the input device is sized for: its gm is set to 2*pi*GBW_target*CL times the over-design factor, so this number sets the current. Ten megahertz into 2 pF is the range of a single gain stage biased at tens of microamps. An example, to be replaced with the design's own spec"
+      "note": "the bandwidth the input device is sized for: its gm is set to 2*pi*GBW_target*CL times the over-design factor, so this number sets the current. Ten megahertz into 2 pF is the range of a single gain stage biased at tens of microamps."
     },
-    {
-      "name": "CL",
-      "label": "load capacitance",
-      "value": 2e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "load capacitance"
-    },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F", "note": "load capacitance" },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 4,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
       "note": "a diode load gives a modest, well-controlled gain"
     },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 20e-9,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
       "note": "input-referred thermal density budget"
     },
     {
       "name": "cdd_per_um",
       "label": "drain capacitance per width",
-      "value": 0.35e-15,
+      "owner": "spec",
       "unit": "F/um",
-      "role": "spec",
-      "note": "an estimate from simulation on sky130, 0.3 to 0.4 fF per micron of drain width; no table carries a drain capacitance column",
-      "class": "independent"
+      "note": "an estimate from simulation on sky130, 0.3 to 0.4 fF per micron of drain width; no table carries a drain capacitance column"
     },
     {
       "name": "gbw_margin",
       "label": "GBW over-design",
-      "value": 0.25,
-      "min": 0,
-      "max": 1,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
       "note": "over-design factor on gm for parasitics and PVT"
     },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
     {
       "name": "gm_id",
       "label": "gm/ID",
-      "value": 12,
-      "min": 6,
-      "max": 18,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "input inversion: high = efficient/slow, low = fast/thirsty"
-    },
-    {
-      "name": "L_load",
-      "label": "L of load",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "gm_id_load",
-      "label": "gm/ID of load",
-      "value": 8,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "load inversion: lower gm/ID gives a higher gain (smaller load gm) but costs the output more headroom and adds noise"
-    },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 1.13,
-      "min": 0,
-      "max": 1.8,
-      "unit": "V",
-      "role": "choice",
-      "solveFor": "VDD - abs(load__vgs)",
-      "note": "output DC voltage, one diode drop below the supply, and the one value this sheet solves. Solved, not set: the input device's drain-source voltage is this voltage, the diode load carries the current that device sets, and the load's own gate-source voltage at that current puts the output one drop below the supply. The engine searches for the voltage at which the two agree; the stored value is never read. The search range is the circuit's: the output lies between its two neighbours, ground and the 1.8 V supply, and where the supply moves the wiring reads the range from the nodes themselves (the load's source is on vdd)"
     }
   ],
-  "blocks": [
+  "ports": ["in"],
+  "imposed": { "vdd": "VDD", "in": "find" },
+  "transistors": [
     {
       "name": "in",
-      "doc": {
-        "title": "Common-source input device",
-        "description": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency choice, so the branch current follows from the two, and the diode-connected device in series reads that current. Its drain is the output, one gate-source drop of that device below the supply. It exposes its transconductance, output conductance, drain current, gate capacitance, channel-noise density and width.",
-        "polarity": "n",
-        "params": [
-          { "name": "gm_i", "label": "input gm", "value": 1.5708e-4, "unit": "S", "role": "spec" },
-          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "gm_id_i",
-            "label": "gm/ID of i",
-            "value": 12,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          { "name": "vds_i", "label": "V_DS of i", "value": 1.13, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "L_i",
-          "gm": "gm_i",
-          "gm_id": "gm_id_i",
-          "vds": "vds_i",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_i",
-            "op": "<=",
-            "rhs": "ceiling",
-            "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-          }
-        ],
-        "provides": ["gm", "gds", "id", "vnth_m", "cgg", "W"]
-      },
-      "params": {
-        "gm_i": "2*pi*GBW_target*CL*(1 + gbw_margin)",
-        "L_i": "L",
-        "gm_id_i": "gm_id",
-        "vds_i": "V_out"
-      },
-      "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" }
+      "label": "Common-source input device",
+      "type": "n",
+      "d": "out",
+      "g": "in",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id",
+      "gm": "2*pi*GBW_target*CL*(1 + gbw_margin)",
+      "note": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency choice, so the branch current follows from the two, and the diode-connected device in series reads that current. Its drain is the output, one gate-source drop of that device below the supply."
     },
     {
       "name": "load",
-      "doc": {
-        "title": "Diode-connected load device",
-        "description": "One device diode-connected (gate tied to drain), so its vds equals its vgs. Carries the stage current, exposing its transconductance (which sets the gain and the output voltage), its output conductance, its gate-source drop and its width.",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "I_load",
-            "label": "load current",
-            "value": 10e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          { "name": "L_ld", "label": "L of ld", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "gm_id_ld",
-            "label": "gm/ID of ld",
-            "value": 8,
-            "unit": "1/V",
-            "role": "choice"
-          }
-        ],
-        "givens": { "L": "L_ld", "id": "I_load", "gm_id": "gm_id_ld", "diode": true },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_ld",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "gds", "vgs", "vnth_m", "cgg", "W"]
-      },
-      "params": {
-        "I_load": "in__id",
-        "L_ld": "L_load",
-        "gm_id_ld": "gm_id_load"
-      },
-      "nodes": { "d": "out", "g": "out", "s": "vdd", "b": "vdd" }
+      "label": "Diode-connected load device",
+      "type": "p",
+      "d": "out",
+      "g": "out",
+      "s": "vdd",
+      "b": "vdd",
+      "note": "One device diode-connected (gate tied to drain), so its vds equals its vgs. Carries the stage current, exposing its transconductance (which sets the gain and the output voltage), its output conductance, its gate-source drop and its width."
     }
   ],
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "equations": [
     {
       "name": "Rout",
-      "expr": "1/(load__gm + in__gds + load__gds)",
+      "expr": "1/(load.gm + in.gds + load.gds)",
       "unit": "ohm",
       "note": "the resistance this stage presents at its output: the diode load's own transconductance dominates it — both output conductances add in parallel and move it by under a tenth. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
     },
     {
       "name": "Av",
-      "expr": "in__gm*Rout",
+      "expr": "in.gm*Rout",
       "unit": "V/V",
       "note": "input gm into the diode load conductance (~load gm) plus both output conductances"
     },
     {
       "name": "Cout",
-      "expr": "CL + load__cgg + cdd_per_um*(in__W + load__W)/1e-6",
+      "expr": "CL + load.cgg + cdd_per_um*(in.W + load.W)/1e-6",
       "unit": "F",
-      "note": "the load, the diode load's own gate capacitance, since its gate is the output node, and what the two drains add, their junctions and the input device's gate-drain overlap, at cdd_per_um per micron of their widths, so a resized device carries a proportionate estimate. At the defaults on the sky130 tables the table puts 10 fF on the load's gate and the drains add 2.2 fF by this estimate, while the devices add 8.7 fF at the output in all, simulated: the part of the gate's capacitance that is to its own drain sits across the one node and adds nothing. Wiring comes on top, so refine from extraction"
+      "note": "the load, the diode load's own gate capacitance, since its gate is the output node, and what the two drains add, their junctions and the input device's gate-drain overlap, at cdd_per_um per micron of their widths, so a resized device carries a proportionate estimate. On sky130 with the numbers of the example, the table puts 10 fF on the load's gate and the drains add 2.2 fF by this estimate, while the devices add 8.7 fF at the output in all, simulated: the part of the gate's capacitance that is to its own drain sits across the one node and adds nothing. Wiring comes on top, so refine from extraction"
     },
     {
       "name": "GBW",
-      "expr": "in__gm/(2*pi*Cout)",
+      "expr": "in.gm/(2*pi*Cout)",
       "unit": "Hz",
       "note": "the gm/ID currency, and a good estimate of the unity-gain frequency only while Av0 is comfortably above 1. A diode load is exactly the regime where it is not: a single-pole stage crosses unity at f_p*sqrt(Av0^2 - 1), so at Av0 near 1.4-1.5 the literal crossing sits 25-30% below this value. Read it as transconductance per load capacitance, not as a measured bandwidth"
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(in__vnth_m^2 + load__vnth_m^2*(load__gm/in__gm)^2)",
+      "expr": "sqrt(in.vnth_m^2 + load.vnth_m^2*(load.gm/in.gm)^2)",
       "unit": "V/sqrt(Hz)",
       "note": "the diode load's own drain noise (vnth_m_load*gm_load) referred to the input by 1/gm_in"
     },
     {
       "name": "cgg_in",
-      "expr": "in__cgg",
+      "expr": "in.cgg",
       "unit": "F",
       "note": "estimate: the capacitance the input terminal presents — this stage's gate capacitance and nothing else. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it, so a driving stage sees more than this. No check reads it"
     },
     {
       "name": "I_q",
-      "expr": "in__id",
+      "expr": "in.id",
       "unit": "A",
       "note": "estimate: quiescent supply current — the branch current, which here is an OUTPUT of the sizing rather than a setting: the bandwidth spec fixes gm, and the chosen inversion divides it down to a current. The datasheet line for comparing designs; no check reads it"
     }
   ],
   "checks": [
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -274,16 +137,12 @@
     {
       "id": "gbw-margin",
       "label": "GBW",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
       "note": "actual GBW into CL plus the parasitic estimate; the over-design factor should keep this green"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "levels": { "vdd": "VDD" },
-  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
-  "ports": ["in"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

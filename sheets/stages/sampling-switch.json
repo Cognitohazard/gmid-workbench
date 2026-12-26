@@ -1,119 +1,55 @@
 {
+  "formatVersion": 3,
   "title": "Sampling switch",
   "description": "An NMOS sampling switch, sized by its width and read for its on-resistance. The netlist holds the switch in its on state. Its gate is at VDD, its source is at the input voltage $V_{in}$, and the sampling capacitor $C_s$ on its drain is still vds_test above the input. This is one instant while $C_s$ still settles, so the current of the switch is the current that charges or discharges $C_s$. The gate drive is $V_{GS} = V_{DD} - V_{in}$, and the body of the switch is $V_{in}$ below its source. Both effects raise the on-resistance as the input rises. From the sized device the sheet reports the on-resistance $R_{on}$ = vds_test/id, the RC sampling bandwidth into $C_s$, the sampled $kT/C$ noise, and a charge-injection voltage step. The charge-injection figure is an estimate. It assumes that half of the inversion charge goes to $C_s$, but the true share depends on the switching speed and the source impedance, which a lookup table does not hold.",
-  "polarity": "n",
   "params": [
     {
       "name": "VDD",
       "label": "supply",
-      "value": 1.8,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "supply, and the gate voltage of the switch in the on state",
-      "class": "independent"
+      "note": "supply, and the gate voltage of the switch in the on state"
     },
     {
       "name": "V_in",
       "label": "input voltage",
-      "value": 0.6,
-      "min": 0,
-      "max": 1.8,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the input voltage that the switch passes. A higher input leaves less gate drive, so the on-resistance rises. A lower input leaves more channel charge, so the charge injection rises. On sky130 at the typical corner and 27 °C, the shipped switch meets both targets from about 0.4 V to 0.87 V",
-      "class": "independent"
+      "note": "the input voltage that the switch passes. A higher input leaves less gate drive, so the on-resistance rises. A lower input leaves more channel charge, so the charge injection rises. On sky130 at the typical corner and 27 °C, the switch of the example meets both targets from about 0.4 V to 0.87 V"
     },
-    {
-      "name": "C_s",
-      "label": "sampling capacitor",
-      "value": 1e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "sample capacitor"
-    },
-    {
-      "name": "Ron_target",
-      "label": "on-resistance",
-      "value": 2000.0,
-      "unit": "ohm",
-      "role": "spec",
-      "note": "on-resistance budget"
-    },
-    {
-      "name": "BW_target",
-      "label": "bandwidth",
-      "value": 100000000.0,
-      "unit": "Hz",
-      "role": "spec",
-      "note": "sampling bandwidth budget"
-    },
-    {
-      "name": "vn_target",
-      "label": "input noise",
-      "value": 0.0001,
-      "unit": "V",
-      "role": "spec",
-      "note": "sampled kT/C noise budget, RMS"
-    },
+    { "name": "C_s", "label": "sampling capacitor", "owner": "spec", "unit": "F", "note": "sample capacitor" },
+    { "name": "Ron_target", "label": "on-resistance", "owner": "spec", "unit": "ohm", "note": "on-resistance budget" },
+    { "name": "BW_target", "label": "bandwidth", "owner": "spec", "unit": "Hz", "note": "sampling bandwidth budget" },
+    { "name": "vn_target", "label": "input noise", "owner": "spec", "unit": "V", "note": "sampled kT/C noise budget, RMS" },
     {
       "name": "dv_inj_target",
       "label": "charge injection",
-      "value": 0.005,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "charge-injection voltage-step budget (estimate-grade)"
-    },
-    {
-      "name": "W_sw",
-      "label": "switch width",
-      "value": 1e-5,
-      "min": 1e-6,
-      "max": 0.0002,
-      "unit": "m",
-      "role": "choice",
-      "note": "switch width: wider lowers Ron but raises cgg (more charge injection and clock feedthrough)"
     },
     {
       "name": "vds_test",
       "label": "triode probe V_DS",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the voltage that is still across the switch, small enough for the triode on-resistance",
-      "class": "independent"
+      "note": "the voltage that is still across the switch, small enough for the triode on-resistance"
     },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 1.8e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "minimum L for the lowest Ron and least channel charge"
-    }
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "minimum L for the lowest Ron and least channel charge" }
   ],
-  "givens": {
-    "L": "L",
-    "W": "W_sw",
-    "vgs": "VDD - V_in",
-    "vds": "vds_test",
-    "vsb": "V_in",
-    "region": "triode"
-  },
+  "imposed": { "ck": "VDD", "in": "V_in", "out": "V_in + vds_test" },
+  "transistors": [
+    { "name": "sw", "label": "Sampling switch", "type": "n", "d": "out", "g": "ck", "s": "in", "b": "gnd", "region": "triode", "L": "L" }
+  ],
+  "elements": [{ "name": "Cs", "kind": "C", "between": ["out", "gnd"], "value": "C_s" }],
   "equations": [
     {
       "name": "Ron",
-      "expr": "vds_test/id",
+      "expr": "vds_test/sw.id",
       "unit": "ohm",
       "note": "triode on-resistance, the small-signal probe voltage over the drain current"
     },
-    {
-      "name": "BW",
-      "expr": "1/(2*pi*Ron*C_s)",
-      "unit": "Hz",
-      "note": "single-pole RC sampling bandwidth into C_s"
-    },
+    { "name": "BW", "expr": "1/(2*pi*Ron*C_s)", "unit": "Hz", "note": "single-pole RC sampling bandwidth into C_s" },
     {
       "name": "vn_kTC",
       "expr": "sqrt(k*T/C_s)",
@@ -122,7 +58,7 @@
     },
     {
       "name": "q_inj",
-      "expr": "cgg*(vgs - vth)/2",
+      "expr": "sw.cgg*(sw.vgs - sw.vth)/2",
       "unit": "C",
       "note": "estimate: half the inversion channel charge cgg*(vgs - vth) dumped by the switch"
     },
@@ -137,7 +73,7 @@
     {
       "id": "ron-spec",
       "label": "on-resistance",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "Ron",
       "op": "<=",
       "rhs": "Ron_target",
@@ -146,7 +82,7 @@
     {
       "id": "bw-spec",
       "label": "bandwidth",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "BW",
       "op": ">=",
       "rhs": "BW_target",
@@ -155,7 +91,7 @@
     {
       "id": "noise-spec",
       "label": "noise",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "vn_kTC",
       "op": "<=",
       "rhs": "vn_target",
@@ -164,32 +100,12 @@
     {
       "id": "charge-injection",
       "label": "charge injection",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "dv_inj",
       "op": "<=",
       "rhs": "dv_inj_target",
       "note": "estimate-grade charge-injection step; a narrower switch or dummy/bottom-plate sampling reduces it"
     }
   ],
-  "provides": ["Ron"],
-  "formatVersion": 2,
-  "nodes": {
-    "d": "out",
-    "g": "ck",
-    "s": "in",
-    "b": "gnd"
-  },
-  "levels": {
-    "ck": "VDD",
-    "in": "V_in",
-    "out": "V_in + vds_test"
-  },
-  "elements": [
-    {
-      "name": "Cs",
-      "kind": "C",
-      "between": ["out", "gnd"],
-      "value": "C_s"
-    }
-  ]
+  "provides": ["Ron"]
 }

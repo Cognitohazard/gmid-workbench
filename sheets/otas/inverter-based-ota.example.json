@@ -1,0 +1,27 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "otas/inverter-based-ota",
+  "values": {
+    "VDD": 1.8,
+    "CL": 2e-12,
+    "Av_target": 30,
+    "GBW_target": 2e7,
+    "SR_target": 8e6,
+    "vn_target": 1.2e-8,
+    "vos_target": 0.008,
+    "n_sigma": 3,
+    "V_out_dc": 0.9,
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "I_bias": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "L_n": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_p": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "n.gm_id": {
+      "value": 10,
+      "range": { "min": 6, "max": 18 },
+      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input voltage, and through it the PMOS: a higher gm/ID here lowers the input voltage and hands the PMOS more gate-source voltage, pushing it further into strong inversion"
+    }
+  },
+  "requirements": { "supply-sensitivity": 40 }
+}

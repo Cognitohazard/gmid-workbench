@@ -1,121 +1,86 @@
 {
+  "formatVersion": 3,
   "title": "Matched mirror bank (current-steering unit)",
-  "description": "A bank of identical unit current sources, the building block of a current-steering DAC or a binary/thermometer bias array. One diode-connected unit device, the library's NMOS bias reference with its programmed current delivered by an ideal source, sets the reference; the bank is $N_{legs}$ copies of it, sized width-first as unit-device multiples (bank width = $N_{legs}$ times the unit) on the unit device's own $V_{GS}$, which is the gate node every leg shares, so every leg is a faithful replica and the full-scale current is $N_{legs}$ times the unit current, give or take the channel-length-modulation gain error between the reference diode point and the shared output rail. Matching is what limits a current-steering converter's linearity: each unit element has a Pelgrom current spread, and across $N_{legs}$ elements the worst-case accumulated error grows as the square root of $N$ (a random-walk bound), which is the estimate this sheet reports and budgets. Compliance is a single saturation voltage, since the bank shares one output rail; a cascoded bank (see the cascode mirror) would trade headroom for a flatter output. The unit reference is diode-connected, so its drop is read off the table rather than estimated. Every leg's gate is on the unit reference's diode node, so no gate is a port and nothing is solved; the shared output rail is held at $V_{out}$, and the supply the reference's ideal source draws from is a port.",
-  "polarity": "n",
+  "description": "A bank of identical unit current sources, the building block of a current-steering DAC or a binary/thermometer bias array. One diode-connected unit device, the library's NMOS bias reference with its programmed current delivered by an ideal source, sets the reference; the bank is $N_{legs}$ copies of it, sized width-first as unit-device multiples (bank width = $N_{legs}$ times the unit) on the unit device's own $V_{GS}$, which is the gate node every leg shares, so every leg is a faithful replica and the full-scale current is $N_{legs}$ times the unit current, give or take the channel-length-modulation gain error between the reference diode point and the shared output rail. Matching is what limits a current-steering converter's linearity: each unit element has a Pelgrom current spread, and across $N_{legs}$ elements the worst-case accumulated error grows as the square root of $N$ (a random-walk bound), which is the estimate this sheet reports and budgets. Compliance is a single saturation voltage, since the bank shares one output rail; a cascoded bank (see the cascode mirror) would trade headroom for a flatter output. The unit reference is diode-connected, so its drop is read off the table rather than estimated. Every leg's gate is on the unit reference's diode node, so no gate is a port; the shared output rail is held at $V_{out}$, and the supply the reference's ideal source draws from is a port.",
   "params": [
-    {
-      "name": "I_unit",
-      "label": "unit current",
-      "value": 10e-6,
-      "unit": "A",
-      "role": "spec",
-      "note": "unit-element current",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "I_unit", "label": "unit current", "owner": "spec", "unit": "A", "note": "unit-element current" },
     {
       "name": "N_legs",
       "label": "unit elements",
-      "value": 8,
-      "min": 1,
-      "max": 64,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
       "note": "number of unit elements in the bank (unit-device multiple)"
     },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.9,
-      "min": 0.05,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "DC voltage of the shared output rail",
-      "class": "independent"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 2e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "longer L lowers the gain error and adds matching area"
-    },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "longer L lowers the gain error and adds matching area" },
     {
       "name": "gm_id_m",
       "label": "gm/ID of m",
-      "value": 8,
-      "min": 4,
-      "max": 14,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "unit-element inversion: lower gm/ID (higher V*) tightens matching but costs compliance headroom"
     },
     {
       "name": "avt",
       "label": "Pelgrom A_VT",
-      "value": 5e-9,
+      "owner": "spec",
       "unit": "V*m",
-      "role": "spec",
       "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
       "label": "Pelgrom A_β",
-      "value": 1e-8,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
       "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "err_target",
       "label": "current error",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the largest error of the full-scale current: the random error at the typed number of sigmas, plus the systematic error"
     },
     {
       "name": "match_target",
       "label": "accumulated mismatch",
-      "value": 0.5,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the largest accumulated mismatch across the bank at the typed number of sigmas, as a fraction of one element's current. In a converter that switches the elements one by one, one element's current is one LSB, so 0.5 allows half an LSB"
     },
     {
       "name": "n_sigma",
       "label": "mismatch sigmas",
-      "value": 3,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the number of standard deviations of the random error that the two error targets have to hold; when a check passes at 3, at least 99.7% of the banks are within its target"
     }
   ],
+  "ports": ["vsup"],
+  "imposed": { "vsup": "VDD", "out": null },
   "blocks": [
     {
       "name": "unit",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_unit", "L_ref": "L", "gm_id_ref": "gm_id_m" },
-      "ports": { "vdd": "vsup", "vb": "nref" }
+      "ports": { "vdd": "vsup", "vb": "nref" },
+      "params": { "VDD": "VDD", "I_ref": "I_unit", "ref.L": "L", "ref.gm_id": "gm_id_m" }
     }
   ],
-  "givens": {
-    "L": "L",
-    "W": "N_legs*unit__W",
-    "vgs": "unit__vgs",
-    "vds": "V_out",
-    "region": "saturation"
-  },
-  "equations": [
+  "transistors": [
     {
-      "name": "I_fs",
-      "expr": "id",
-      "unit": "A",
-      "note": "full-scale bank current at the sized width"
-    },
+      "name": "out",
+      "label": "Output device",
+      "type": "n",
+      "d": "out",
+      "g": "nref",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "W": "N_legs*unit.ref.W"
+    }
+  ],
+  "equations": [
+    { "name": "I_fs", "expr": "out.id", "unit": "A", "note": "full-scale bank current at the sized width" },
     { "name": "I_fs_target", "expr": "N_legs*I_unit", "unit": "A" },
     {
       "name": "gain_err",
@@ -125,7 +90,7 @@
     },
     {
       "name": "sigma_leg",
-      "expr": "pelgrom_irel(avt, abeta, unit__W, L, unit__gm_id)",
+      "expr": "pelgrom_irel(avt, abeta, unit.ref.W, L, unit.ref.gm_id)",
       "unit": "1",
       "note": "one unit element's 1-sigma current spread"
     },
@@ -150,18 +115,9 @@
   ],
   "checks": [
     {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_m",
-      "op": "<=",
-      "rhs": "ceiling"
-    },
-    {
       "id": "accumulated-matching",
       "label": "accumulated mismatch",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "n_sigma*sigma_bank",
       "op": "<=",
       "rhs": "match_target",
@@ -170,15 +126,11 @@
     {
       "id": "current-error",
       "label": "current error",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "err_max",
       "op": "<=",
       "rhs": "err_target",
       "note": "the systematic part follows the voltage of the output rail, because the bank has no cascode"
     }
-  ],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "nref", "s": "gnd", "b": "gnd" },
-  "levels": { "out": "V_out" },
-  "ports": ["vsup"]
+  ]
 }

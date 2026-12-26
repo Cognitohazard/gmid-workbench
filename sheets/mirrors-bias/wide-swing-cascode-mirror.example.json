@@ -1,0 +1,27 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/wide-swing-cascode-mirror",
+  "values": {
+    "I_in": 2e-5,
+    "K": { "value": 4, "range": { "min": 1, "max": 16 } },
+    "VDD": 1.8,
+    "L": { "value": 1.4e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_c": { "value": 1e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_m": { "value": 10, "range": { "min": 4, "max": 14 } },
+    "gm_id_c": { "value": 10, "range": { "min": 4, "max": 14 } },
+    "gm_id_cb": { "value": 3.7, "range": { "min": 2.5, "max": 12 } },
+    "L_cb": { "value": 2e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "I_cb": 8e-6,
+    "node_margin": 0.05,
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "err_target": 0.05,
+    "n_sigma": 3,
+    "V(out)": {
+      "value": 0.6,
+      "note": "DC voltage of the node the mirror serves, which is the output cascode's drain; the wide-swing floor lets this go low, and the output cascode's saturation region holds it above the node under the cascode plus the cascode's saturation voltage"
+    }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.05, "max": 1.6 } } }
+}
