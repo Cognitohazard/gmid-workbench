@@ -111,29 +111,44 @@ describe('a full circuit proved to have no solution', () => {
   });
 
   it('leaves out the part of the range where a transistor is outside its region', () => {
-    // On the realistic device, the follower has no size at the top end, where its drain is at its
-    // source. It is out of saturation there, so no design that satisfies the sheet has V(out) there.
-    const r = runSheet(follower(0.2), ekvTable());
+    // On the realistic device, a follower has no size at the top end, where its drain is at its source. It is out
+    // of saturation there, so no design that satisfies the sheet has V(out) there. The width of this follower
+    // comes from a table, so its currents alone show nothing with the error of the table.
+    const L = 5e-7;
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'A follower as wide as another transistor',
+      imposed: { vdd: 0.9, in: 0.2, vb: 0.7 },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in out gnd'), L, W: 'M3.W', id: 2e-5 },
+        { ...wired('M2', 'n', 'out vb gnd gnd'), L },
+        { ...wired('M3', 'n', 'r r gnd gnd'), L, gm_id: 10 },
+      ],
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'r'], value: 2e-5 }],
+    });
+    const r = runSheet(doc, ekvTable());
     expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(out)');
+    const at = [expect.closeTo(0.8864, 4), 0.9];
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, outside: [{ device: 'M1', at: [0.8982421875, 0.9] }] } },
+      data: { direction: { shown: true, outside: [{ device: 'M1', at }] } },
     });
     const lines = expectStandard(c);
     expect(lines).toContain(
-      'With V(out) from 0.898 V to 0.9 V, transistor M1 is outside its region.',
+      'With V(out) from 0.886 V to 0.9 V, transistor M1 is outside its region.',
     );
     expect(lines).toContain(
       'In the rest of the range, the difference is never zero, so no solution has every transistor in its region.',
     );
-    // A follower that may be in any region has no such part. Its width is known, so the currents alone show
-    // that no V(out) is left.
-    const free = runSheet(follower(0.2, {}, { region: 'none' }), ekvTable());
-    expect(free.verdict?.verdict).toBe('no-operating-point');
-    const { data } = searchCause(free.items, 'V(out)');
-    expect(data).toMatchObject({ direction: { shown: true } });
-    expect(data).not.toHaveProperty('direction.outside');
+    // Where the width is typed, the currents alone show that no V(out) is left in any region.
+    for (const region of ['saturation', 'none']) {
+      const typed = runSheet(follower(0.2, {}, { region }), ekvTable());
+      expect(typed.verdict?.verdict).toBe('no-operating-point');
+      const { data } = searchCause(typed.items, 'V(out)');
+      expect(data).toMatchObject({ direction: { shown: true } });
+      expect(data).not.toHaveProperty('direction.outside');
+    }
   });
 
   it('finds the operating point of a cascode whose input transistor is outside saturation', () => {

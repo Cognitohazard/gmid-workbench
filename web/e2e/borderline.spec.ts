@@ -86,13 +86,13 @@ test('borderline: a value that misses its typed range by less than the table err
   const sheet = await open(page, whole({ params, required: { 'M1.gm': 1.2e-4 } }));
   const { panel, line, field, type } = sheet;
   // At a stored length, the table shows the miss.
-  await expect(badge(sheet)).toHaveText('✗ non-compliant', { timeout: 20_000 });
+  await expect(badge(sheet)).toHaveText('✗ non-compliant');
   const miss = String.raw`gm of M1 = 120\sµS needs gm/ID of M1 = 12\.\d\s/V, but its range ends at 12\.3\s/V\.`;
   await expect(line).toHaveText(
     new RegExp(String.raw`^\s*Non-compliant at tt: ${miss}\s*(why.*)?$`),
   );
   await type('L of M1', '300n');
-  await expect(badge(sheet)).toHaveText('◐ borderline', { timeout: 20_000 });
+  await expect(badge(sheet)).toHaveText('◐ borderline');
   await expect(line).toHaveText(
     new RegExp(
       String.raw`^\s*Borderline at tt: ${miss}\s*Simulate M1 at L = 300\snm to find out\.`,
