@@ -1,7 +1,8 @@
-// What the typed values and Kirchhoff's current law alone say about the values of a sheet file. No table
-// is read and nothing is searched. In a differential pair, M1.id = 20 µA shows that the tail current is at
-// least 20 µA, whatever the other half carries, because no transistor carries a negative current. A tail
-// current that is typed at 10 µA contradicts it, because the other half would need −10 µA. Pure; zero DOM.
+// What the typed values and Kirchhoff's current law alone say about the values of a sheet file, where it is
+// known which way the current of some transistors flows (directions.ts). No table is read and nothing is
+// searched. In a differential pair, M1.id = 20 µA shows that the tail current is at least 20 µA, whatever the
+// other half carries, because that half can only add to it. A tail current that is typed at 10 µA contradicts
+// it, because the other half would need −10 µA. Pure; zero DOM.
 
 import { nodeVoltageName } from '../expr';
 import { namespaceUnit } from '../namespace';
@@ -16,8 +17,8 @@ import {
   replaced,
   type Poly,
 } from './linear';
-import { isLine, type LinedSheet } from './lines';
-import { Relations, type Relation, type Said } from './relations';
+import { isLine } from './lines';
+import type { Relation, Relations, Said } from './relations';
 import type { Range } from './span';
 import type { TypedValue } from './states';
 import { partsOf } from './meaning';
@@ -25,9 +26,12 @@ import { ELEMENT_UNITS } from './types';
 
 const ANY: Range = [-Infinity, Infinity];
 
-/** The quantities of a transistor that are never negative. The reader leaves out that a current may flow
- *  both ways, and nothing is proved of a sheet with a line left out. */
-const NEVER_NEGATIVE: ReadonlySet<string> = new Set(['id', 'gm']);
+/** Which way a current flows: 1 the way that the sheet draws its transistor, or from the first node of its
+ *  component to the second one, and -1 the other way. */
+export type Direction = 1 | -1;
+
+/** The direction of each current that is known, by its id. */
+export type Directions = ReadonlyMap<string, Direction>;
 
 /** The voltages of a transistor. A line reads one with the sign that it has in the table, and no table is
  *  read here, so nothing follows from them. */
@@ -51,14 +55,10 @@ interface Known {
 const NONE: ReadonlySet<string> = new Set();
 const UNKNOWN: Known = { range: ANY, from: [NONE, NONE] };
 const POSITIVE: Known = { ...UNKNOWN, range: [0, Infinity] };
+const NEGATIVE: Known = { ...UNKNOWN, range: [-Infinity, 0] };
 const ONE: Known = { ...UNKNOWN, range: [1, 1] };
 
-const isPositive = (id: string): boolean => {
-  const { kind, name } = partsOf(id);
-  return kind === 'device' && NEVER_NEGATIVE.has(name);
-};
-
-/** A transistor that the typed values give a negative current. */
+/** A transistor that the typed values give a current against its direction. */
 export interface Contradiction {
   /** The path of the transistor. */
   readonly path: string;
@@ -76,15 +76,38 @@ export interface Bounds {
   readonly contradiction?: Contradiction;
 }
 
-/** The bounds of the values of `sheet`. A current that others leave can be off by `rounding` [A]. */
-export function boundsOf(sheet: LinedSheet, rounding: number): Bounds {
-  const all = new Relations(sheet);
+/** The bounds of the values of a sheet. A current that others leave can be off by `rounding` [A]. With
+ *  `isWiring`, they rest on the circuit with its sources, and on no statement about a transistor. */
+export function typedBounds(
+  all: Relations,
+  {
+    rounding,
+    directions,
+    isWiring = false,
+  }: {
+    readonly rounding: number;
+    readonly directions: Directions;
+    readonly isWiring?: boolean;
+  },
+): Bounds {
   const known = new Map<string, Known>();
   for (const [id, x] of all.fixed) {
     const from = new Set([id]);
     known.set(id, { range: [x, x], from: [from, from] });
   }
-  const at = (id: string): Known => known.get(id) ?? (isPositive(id) ? POSITIVE : UNKNOWN);
+  /** The direction of a current. A transistor that conducts the way it is drawn has a positive gm too. */
+  const directionOf = (id: string): Direction | undefined => {
+    const { kind, path, name } = partsOf(id);
+    if (kind !== 'device' || name !== 'gm') return directions.get(id);
+    return directions.get(`d:${path}id`) === 1 ? 1 : undefined;
+  };
+  const BY_DIRECTION = { [1]: POSITIVE, [-1]: NEGATIVE };
+  const at = (id: string): Known => {
+    const own = known.get(id);
+    if (own) return own;
+    const direction = directionOf(id);
+    return direction ? BY_DIRECTION[direction] : UNKNOWN;
+  };
   let contradiction: Contradiction | undefined;
 
   /** Narrows the bounds of a value, and says whether that changed them. */
@@ -93,7 +116,7 @@ export function boundsOf(sheet: LinedSheet, rounding: number): Bounds {
     if (kind === 'device' && TERMINAL.has(name)) return false;
     const was = at(id);
     const [least, most] = next.range;
-    if (most < 0 && isPositive(id)) {
+    if (most < 0 && kind === 'device' && directionOf(id) === 1) {
       const typed = [...next.from[1]];
       if (name === 'id' && most < -rounding && typed.length > 1)
         contradiction ??= {
@@ -165,8 +188,9 @@ export function boundsOf(sheet: LinedSheet, rounding: number): Bounds {
   };
 
   // The relation of an empty value has no number, so it says nothing yet.
+  const statements = all.statements.filter(({ at }) => !isWiring || at?.list === 'imposed');
   const relations = [
-    ...[...all.laws, ...all.algebra, ...all.statements].filter(({ id }) => !all.absent.has(id)),
+    ...[...all.laws, ...all.algebra, ...statements].filter(({ id }) => !all.absent.has(id)),
     ...efficiencies(all),
   ];
   for (let pass = 0, moved = true; moved && pass < MAX_PASSES; pass++) {

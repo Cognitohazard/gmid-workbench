@@ -933,6 +933,7 @@ The result lists every value, transistor, search, requirement and part under `it
 | `not-supported` | The part has no table. |
 | `not-determined` | A statement is missing, or there is one too many. |
 | `outside-table` | A transistor is asked for a point that its table does not hold. |
+| `exchanged` | The current of a transistor flows against the direction that its `d` and `s` draw. `from` and `to` name the two nodes. |
 | `cannot-evaluate` | An expression gives no number. |
 | `no-solution` | It is proved that no value exists. |
 | `no-crossing` | No value was found, and nothing is proved. |
@@ -952,6 +953,14 @@ The tool does not extend a table. If a transistor needs a length, a voltage, a g
 A typing mistake is often the reason. For a length of 0.5 m, the result asks if you meant 0.5 µm.
 
 A table with only one V_SB is used at that value. A transistor with another V_SB is then outside the table.
+
+### Drain and source swapped
+
+A MOSFET conducts both ways, and a table holds only one of them. So the tool looks for a current from `d` to `s` in an NMOS transistor, and from `s` to `d` in a PMOS transistor. The circuit often shows which way a current flows, because it flows away from the highest supply and toward ground. If it flows against the drawing, the transistor is not sized, and the result says to swap its drain and source. An example is a source follower with `d` at `out` and `s` at `vdd`. The verdict is undetermined, because the same circuit can work with the other drawing.
+
+If you type the current of that transistor, you also state its direction. The circuit can't pass it that way, so the verdict is no operating point.
+
+Sometimes nothing shows the direction, for example at a switch between two inputs. If the tool finds no value there, it proves nothing, and the result names the transistor.
 
 ## The operating range
 

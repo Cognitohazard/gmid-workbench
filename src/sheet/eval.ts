@@ -43,6 +43,7 @@ import {
   type SimplificationRead,
   type SimplifiedReport,
   withDots,
+  type CurrentPath,
 } from './types';
 import { openCapacitances } from './capacitance';
 import { countedIn } from './count';
@@ -62,7 +63,8 @@ import {
 } from './circuit';
 import { devicesOf, deviceFor, tablesAsked } from './devices';
 import { fingerChoices, withFingers } from './fingers';
-import { lawIn } from './laws';
+import { lawIn, namesAt } from './laws';
+import { boundsIn } from './directions';
 import { withItems } from './report';
 import { chosenSolution, itemPath, listedIn, standingOf, withOpenMisses } from './chosen';
 import { structureGates, type StructureGates, type StructureFinding } from './gate';
@@ -386,7 +388,10 @@ function imposedWarnings(
  * top, the loops of the wiring that state a wire twice. Read once for each graph and each set of
  * imposed params, except the wiring, which the tables can change.
  */
-function gatesOf({ circuit, options }: Omit<Run, 'gates'>): StructureGates {
+function gatesOf(
+  { circuit, options }: Omit<Run, 'gates'>,
+  exchanged?: ReadonlyMap<string, CurrentPath>,
+): StructureGates {
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
@@ -398,7 +403,8 @@ function gatesOf({ circuit, options }: Omit<Run, 'gates'>): StructureGates {
   const [noTable] = [...levels].flatMap(([path, { unread }]) =>
     [...unread].flatMap(([{ name }, { device }]) => (device ? [`${path}${name}${PATH_SEP}`] : [])),
   );
-  const key = `${options.cornerCheck === true}:${imposed.join()}:${noTable ?? ''}`;
+  const others = [...(exchanged?.keys() ?? [])].join();
+  const key = `${options.cornerCheck === true}:${imposed.join()}:${noTable ?? ''}:${others}`;
   let gates = byImposed.get(key);
   if (!gates) {
     const count = file && countedIn(file, tree.columns);
@@ -413,6 +419,7 @@ function gatesOf({ circuit, options }: Omit<Run, 'gates'>): StructureGates {
         without: new Map([...(count.without ?? []), ...openCapacitances(tree.graph, tree)]),
       }),
       ...(noTable === undefined ? {} : { noTable: { level: noTable, name: '' } }),
+      ...(exchanged ? { exchanged } : {}),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
@@ -430,6 +437,25 @@ function gatesOf({ circuit, options }: Omit<Run, 'gates'>): StructureGates {
     byImposed.set(key, gates);
   }
   return gates;
+}
+
+/**
+ * Each transistor that is not sized and whose current is known to flow against its line (boundsIn), with the
+ * nodes that it flows between. A table is read only in the direction that the line draws, so nothing gives such
+ * a transistor an operating point. A line that the reader left out can say that its current flows both ways.
+ */
+function exchangedIn({ circuit }: Run, { report }: Solution): ReadonlyMap<string, CurrentPath> {
+  const { top, tree, levels } = circuit;
+  const out = new Map<string, CurrentPath>();
+  if (isLine(top.at) || top.at.leftOut) return out;
+  for (const { path, at } of levels.values()) {
+    if (!isLine(at) || report.pass.sized.get(path)?.report.ok) continue;
+    const ends = boundsIn(circuit).exchanged.get(path);
+    if (!ends) continue;
+    const { node } = namesAt(tree.levels.get(path)?.parent ?? tree.top);
+    out.set(path, { from: node(ends[0]), to: node(ends[1]) });
+  }
+  return out;
 }
 
 /** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
@@ -589,6 +615,8 @@ function evaluateNode(
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const first = solveTree(from);
+  const exchanged = opts.cornerCheck || opts.imposed ? undefined : exchangedIn(run, first);
+  if (exchanged?.size) return resultOf(solveTree({ ...from, gates: gatesOf(opened, exchanged) }));
   // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
   // hardware, except where this has several operating points.
   if (opts.imposed || opts.perturb || opts.near || opts.parts)

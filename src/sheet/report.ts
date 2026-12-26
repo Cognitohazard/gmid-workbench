@@ -32,8 +32,8 @@ import {
   type CircuitLevel,
   type UnreadMember,
 } from './circuit';
-import { boundsOf, type Bounds } from './bounds';
 import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
+import { boundsIn, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
 import { levelPrefix } from './depends';
 import { isOfPoint } from './relations';
@@ -459,7 +459,7 @@ export class Report {
   private originOfDevice(level: CircuitLevel): Origin | undefined {
     const { path } = level;
     const report = this.pass.sized.get(path)?.report;
-    if (report?.loop) return { level: path, name: OWN_DEVICE };
+    if (report?.loop || report?.exchanged) return { level: path, name: OWN_DEVICE };
     const gate = this.on.gates.withheld.get(`d:${path}W`);
     if (gate) return gate;
     if (!report || report.ok) return undefined;
@@ -1513,8 +1513,12 @@ export class Report {
         return volts === undefined ? [] : [[w, volts] as const];
       }),
     );
-    if (!nodesBeyond(flat, currentOf, known).length) return [];
-    const beyond = nodesBeyond(flat, knownCurrentOf, known);
+    const { directionOf } = this.bounds;
+    const exchanged = [...this.bounds.exchanged.keys()].find(
+      (path) => (this.value(`d:${path}id`) ?? 0) > 0,
+    );
+    if (!nodesBeyond(flat, currentOf, known, directionOf).length) return [];
+    const beyond = nodesBeyond(flat, knownCurrentOf, known, directionOf);
     for (const { wire, volts, side, limit, least, most } of beyond) {
       const isHigh = side === 'above';
       const [high, low] = isHigh ? [limit.by, [wire]] : [[wire], limit.by];
@@ -1531,6 +1535,7 @@ export class Report {
         from,
         ...(takes.length && isLower !== isHigh ? { takes } : {}),
         ...(source && !open ? { source } : {}),
+        ...(exchanged === undefined ? {} : { exchanged: exchanged.slice(0, -PATH_SEP.length) }),
       };
       const tableError = open?.error !== undefined && {
         error: open.error,
@@ -1558,15 +1563,10 @@ export class Report {
     return wire === GROUND || levels.some((l) => l.wire === wire);
   }
 
-  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. They are
-   *  the values of this sheet as its file states it, without the searches. The tree can come from another sheet
-   *  with other values (sameStructure). */
-  private get bounds(): Bounds {
-    const { at } = this.pass.of.circuit.top;
-    const rounding = CURRENT_ROUNDING * this.largestCurrent;
-    return (this.ownBounds ??= boundsOf(asStated(at as LinedSheet), rounding));
+  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. */
+  private get bounds(): SheetBounds {
+    return boundsIn(this.pass.of.circuit);
   }
-  private ownBounds?: Bounds;
 
   /** A level's result with its items, its verdict and the values that the engine
    *  found in it. Each param that the run imposes at a given value is named on it, because its relation

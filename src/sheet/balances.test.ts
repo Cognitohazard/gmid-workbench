@@ -65,7 +65,8 @@ describe('a node between the known voltages of a circuit', () => {
     { value = 1e-5, ports = [] }: { value?: number; ports?: string[] } = {},
   ): Record<string, string | undefined> => {
     const flat = flatOf(parts, ports);
-    const freeFrom = freeNodes(flat, () => (Number.isNaN(value) ? undefined : value));
+    const currentOf = (): number | undefined => (Number.isNaN(value) ? undefined : value);
+    const freeFrom = freeNodes(flat, currentOf, () => 1);
     const keeps = (w: string) => ['gnd', 'vdd', 'in'].includes(w) || undefined;
     const at = (side: 'below' | 'above'): string | undefined => {
       const x = freeFrom(wire, side, keeps);

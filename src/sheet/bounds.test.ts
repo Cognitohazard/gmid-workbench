@@ -1,13 +1,13 @@
 // What the typed values and Kirchhoff's current law alone say about the values of a sheet file.
 
 import { describe, expect, it } from 'vitest';
-import { boundsOf } from './bounds';
+import { boundsOf } from './directions';
 import { readSheet, type FileSheet } from './file';
 import { evaluateSheet } from './eval';
 import { ota, settings, sizesOf, wired } from './file/circuits.fixtures';
 import { LIBRARY, table, wholeFile } from './library.fixtures';
 
-const all = (file: FileSheet) => boundsOf(readSheet(file).lines!, 1e-14);
+const all = (file: FileSheet) => boundsOf(readSheet(file).lines!);
 const bounds = (file: FileSheet) => all(file).of;
 const find = (name: string) => ({ name, owner: 'choice', value: 'find', unit: 'A' });
 

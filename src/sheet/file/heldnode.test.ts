@@ -14,16 +14,20 @@ import type { FileElement, FileParam, FileSheet } from './form';
 const typed = (name: string, value: number | string, more: Partial<FileParam> = {}): FileParam =>
   ({ name, owner: 'spec', unit: 'V', value, ...more }) as FileParam;
 
-/** A current into the node `src`. */
-const lift = (value: number): FileElement => ({
+/** A current into the node `src`, from the node `from`. */
+const lift = (from: string, value: number): FileElement => ({
   name: 'I1',
   kind: 'I',
-  between: ['vdd', 'src'],
+  between: [from, 'src'],
   value,
 });
 
 /** A Widlar current source. Its output is held at `out`, and the node `src` above its resistor is to find. */
-const widlar = (out: number | string, params: FileParam[] = [], extra = 0): FileSheet => ({
+const widlar = (
+  out: number | string,
+  params: FileParam[] = [],
+  more: FileElement[] = [],
+): FileSheet => ({
   formatVersion: 3,
   title: 'Widlar',
   params,
@@ -35,7 +39,7 @@ const widlar = (out: number | string, params: FileParam[] = [], extra = 0): File
   elements: [
     { name: 'I0', kind: 'I', between: ['vdd', 'g'], value: 2e-5 },
     { name: 'R1', kind: 'R', between: ['src', 'gnd'], value: 1e4 },
-    ...(extra ? [lift(extra)] : []),
+    ...more,
   ],
 });
 const run = (file: FileSheet, on: DeviceTable = table): SheetResult =>
@@ -103,11 +107,13 @@ describe('a node that is held at an expression', () => {
     const byTable = [typed('V_out', 'M0.vgs - 0.4')];
     const { V_out } = run(widlar('V_out', byTable), coarse).values;
     // The current into `src` alone lifts the node above `out`, by 0.1 mV and by 10 mV.
-    const above = (by: number, params: FileParam[]) =>
-      run(widlar('V_out', params, (V_out + by) / 1e4), coarse).verdict?.verdict;
+    const above = (by: number, params: FileParam[], from = 'out') =>
+      run(widlar('V_out', params, [lift(from, (V_out + by) / 1e4)]), coarse).verdict?.verdict;
     expect(above(1e-4, [typed('V_out', V_out)])).toBe('no-operating-point');
     expect(above(1e-4, byTable)).toBe('borderline');
     expect(above(1e-2, byTable)).toBe('no-operating-point');
+    // M1 can take a current from another node to `out`, against its line, and then the node is above `out`.
+    expect(above(1e-2, byTable, 'vdd')).toBe('undetermined');
   });
 });
 

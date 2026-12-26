@@ -336,6 +336,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'not-supported': 'not supported',
   'not-determined': 'design not determined',
   'outside-table': 'outside the table',
+  exchanged: 'drain and source swapped',
   'cannot-evaluate': 'cannot be calculated',
   'no-solution': 'no solution (proved)',
   'no-crossing': 'no solution found (not proved)',
@@ -1278,6 +1279,11 @@ const hintOf = (source: ErrorSource | undefined): Line | undefined =>
  *  in a proof is not for the designer to know. */
 function openReasonLines(d: SearchData, r: ProofReason): Line[] {
   if (r.kind === 'table-error') return tableErrorLines(d, r);
+  if (r.kind === 'turned')
+    return [
+      t`The current of ${partName(r.device)} can also flow the other way.`,
+      t`The tool searched only the way that the sheet draws it.`,
+    ];
   if (r.kind !== 'free-node') return [];
   const by = r.source;
   const what =
@@ -2944,6 +2950,9 @@ function needsLines(nodes: readonly VoltageFrom[], ref?: ItemRef): Line[] {
   return all.length ? [t`${capitalized(andLines(all))}.`] : [];
 }
 
+/** The other drawing of a transistor, in which its current can flow. */
+const swapFix = (transistor: Segment): Line => t`Swap the drain and the source of ${transistor}.`;
+
 /** What makes the V_GS smaller that take a voltage too far: a larger value of what the lines of the
  *  transistors state. With a transistor between two stored lengths, a simulation of it can say more than the
  *  tables. */
@@ -2997,6 +3006,11 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return notDeterminedText(c.data, ref);
     case 'outside-table':
       return outsideTableText(c.data, ref);
+    case 'exchanged':
+      return [
+        t`The current of ${partName(ref?.path.join(PATH_SEP) ?? '')} flows from node ${nm(c.data.from)} to node ${nm(c.data.to)}.`,
+        t`The sheet draws it the other way.`,
+      ];
     case 'cannot-evaluate':
       return cannotEvaluateText(c.data, ref);
     case 'no-solution':
@@ -3074,6 +3088,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       if (d.why === 'negative')
         return t`Change one of ${d.typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`;
       const { node, tableError } = d;
+      if (node.exchanged !== undefined) return swapFix(nm(nameIn(node.exchanged, ref)));
       return tableError
         ? hintOf(tableError.source)
         : smallerGates(node.takes, [node.from], node.source, ref);
@@ -3093,6 +3108,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return notDeterminedFix(c.data, ref?.path ?? []);
     case 'outside-table':
       return outsideFix(c.data, ref);
+    case 'exchanged':
+      return swapFix(transistorOf(ref));
     case 'cannot-evaluate':
       return cannotEvaluateFix(c.data, ref);
   }
@@ -3440,6 +3457,8 @@ export function withheldClause(r: WithheldOn): Line {
       return r.kind === 'sheet' ? t`${n} is not calculated` : t`${n} gives no number`;
     case 'outside-table':
       return t`${n} is outside its table`;
+    case 'exchanged':
+      return t`the drain and the source of ${n} are swapped`;
     case 'no-solution':
       return t`${n} has no solution`;
     case 'no-crossing':

@@ -1222,6 +1222,12 @@ export const marginOf = (c: CheckMargin): CheckMargin => ({
   ...(voltsOf(c) !== undefined ? { margin: c.margin } : {}),
 });
 
+/** The nodes that a current flows between, by their names in the sheet that draws the transistor. */
+export interface CurrentPath {
+  readonly from: string;
+  readonly to: string;
+}
+
 /**
  * The headline of the sized operating point for display, or an error when the sizing
  * could not be solved (out-of-range gm/ID, missing characterization width, no device).
@@ -1275,6 +1281,9 @@ export interface SizingReport {
   /** A device that is not sized because a value its givens read follows from the device itself, and no
    *  search closes the loop: the quantities on it, by their paths. */
   loop?: readonly string[];
+  /** A device that is not read, because its current flows against the direction that its line draws: the nodes
+   *  that it flows between. */
+  exchanged?: CurrentPath;
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
