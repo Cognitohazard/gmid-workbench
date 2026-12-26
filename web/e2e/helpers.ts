@@ -367,8 +367,8 @@ export const storedRows = (page: Page, device = '') =>
  *  device's table, or its table at one condition (the label the header's chips show). */
 export async function removeTable(page: Page, device: string, condition?: string) {
   await openSettings(page, 'stored');
-  let row = storedRows(page, device);
-  if (condition !== undefined) row = row.and(page.locator(`[data-condition="${condition}"]`));
+  const rows = storedRows(page, device);
+  const row = condition === undefined ? rows : rows.filter({ hasText: condition });
   await row.first().locator('[data-delete-table]').click();
   await closeSettings(page);
 }

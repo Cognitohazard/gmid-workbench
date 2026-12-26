@@ -119,7 +119,7 @@ test('device conditions: two conditions of one device group as one entry, with a
   // Deleting the designated table does NOT quietly hand the title to the survivor: the bench
   // said which condition is nominal, and it now says that choice is unresolved.
   await selectCondition(page, 'tt');
-  await removeTable(page, 'nmos_demo', 'ss@-40');
+  await removeTable(page, 'nmos_demo', 'ss · −40 °C');
   await expect(conditionChips(page)).toHaveCount(1);
   await expect(await qaList(page)).toContainText(
     'designated nominal condition of nmos_demo is not loaded',
@@ -801,7 +801,7 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
 
   // Removing the table behind a chosen condition leaves the choice standing: it is reported as
   // a condition that was not run, and it survives a reload that way.
-  await removeTable(page, 'nmos_demo', 'ss@-40');
+  await removeTable(page, 'nmos_demo', 'ss · −40 °C');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await page.reload();
   const sp2 = page.locator('.grid .panel').last();
@@ -827,7 +827,7 @@ test('sheet panel: nominal mode refuses to substitute a condition nobody designa
   // Designate ss, then delete it: the designation is unresolved, so "nominal" names nothing.
   await designateNominal(page, 'ss@-40');
   await selectCondition(page, 'tt');
-  await removeTable(page, 'nmos_demo', 'ss@-40');
+  await removeTable(page, 'nmos_demo', 'ss · −40 °C');
 
   // The panel blocks and offers the designation, rather than evaluating at the active table and
   // calling the answer nominal.

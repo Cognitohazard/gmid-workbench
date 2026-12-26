@@ -876,7 +876,7 @@
       const d = loaded.get(tableUid(table));
       if (!d) return [];
       const { fileName, bytes, importedAt, stored, from } = d;
-      const [key, condition] = [tableUid(table), conditionLabel(table)];
+      const [key, condition] = [tableUid(table), tableConditionText(table)];
       return [{ key, fileName, condition, bytes, importedAt, stored, place: from?.place }];
     };
     const items = entries.map(({ uid, name, device, tables }) => {

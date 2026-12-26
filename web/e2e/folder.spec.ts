@@ -346,7 +346,7 @@ test('settings: a table that the browser keeps moves into a folder when it is sa
   await openSettings(page, 'stored');
   const download = page.waitForEvent('download');
   await storedRows(page, 'nmos_demo')
-    .and(page.locator('[data-condition*="tt"]'))
+    .filter({ hasText: 'tt' })
     .locator('[data-save-as="csv"]')
     .click();
   const saved = await download;

@@ -180,7 +180,6 @@
           data-stored-row={t.key}
           data-device={d.name}
           data-stored={t.stored ? 'stored' : 'session'}
-          data-condition={t.condition}
         >
           <span class="name v" title={t.fileName ?? t.key}>{rowName(t, d.tables)}</span>
           <span class="count"
