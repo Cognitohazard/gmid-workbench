@@ -9,6 +9,7 @@
 import type { ConditionKey, DeviceTable } from '../types';
 import {
   hasDesign,
+  isBelowError,
   OWN_DEVICE,
   rangeEndFinished,
   type CheckResult,
@@ -212,7 +213,7 @@ export function tableErrorMarks(
 ): TableErrorMarks {
   const lhs = tableErrorMarked(check.lhsValue, errors.lhs, unit);
   const rhs = tableErrorMarked(check.rhsValue, errors.rhs, unit);
-  const within = Math.abs(check.rawMargin) < errors.margin.error;
+  const within = isBelowError(check.rawMargin, errors.margin);
   if (!within || lhs || rhs) return { lhs, rhs, within };
   const left = errors.lhs.error >= errors.rhs.error;
   return { lhs: left, rhs: !left, within };

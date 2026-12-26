@@ -1103,14 +1103,17 @@ export function stopOf(v: Verdict | undefined): SampleStop | null {
   return hasNumbers ? null : { failed };
 }
 
+/** Whether a miss or a margin is smaller than the error of the table, so that the table cannot decide it. */
+export const isBelowError = (by: number, error: Pick<TableError, 'error'> | undefined): boolean =>
+  Math.abs(by) < (error?.error ?? 0);
+
 /** Whether a failed item misses by less than the error of the table, so that the table cannot tell whether it
  *  holds: a requirement, a choice outside its range, the voltage of a node beyond its range, or a proof that a
  *  search has no solution. Where a part of the error is not known, a number is compared with the rest, and a
  *  proof is not compared. A designer can check a number with one simulation, and no simulation checks a proof. */
 export function isWithinTableError(c: Cause): boolean {
-  if (c.kind === 'fails') return Math.abs(c.data.margin) < (c.data.tableError?.error ?? 0);
-  if (isFoundOutside(c))
-    return Math.abs(c.data.value - c.data.limit) < (c.data.tableError?.error ?? 0);
+  if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
+  if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
