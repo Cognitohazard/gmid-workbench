@@ -1,11 +1,9 @@
 // What a failed search says about its relation: that it has no root in the range of the search, or why
 // that is not shown. A reason is never evidence that there is a root. Pure; zero DOM.
 
-import type { OnePointReason } from './onepoint';
 import type { Range } from './span';
 import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
-import type { TableCheckRecord } from './tablecheck';
 import type { SourceRead } from './types';
 import type { PastEnd } from './tablespan';
 
@@ -29,9 +27,8 @@ export type ProofReason =
   | StretchReason
   /** The relation has a root in the part `at` of the range. */
   | { readonly kind: 'root'; readonly at: Range }
-  /** At fixed sizes, the circuit isn't shown to move one way with the unknown (oneWayOf). A pair is
-   *  not checked there, so it has no `why`. */
-  | { readonly kind: 'circuit'; readonly why?: OnePointReason }
+  /** Nothing shows how the relation moves with the unknown. */
+  | { readonly kind: 'circuit' }
   /** The circuit does not keep the node `wire` within the range that was searched on one side of it, so the
    *  node `name` can be beyond that range. `source` is the source that can take it there, and
    *  `part` is the part that can, which is not supported. */
@@ -64,7 +61,7 @@ export type ProofReason =
   /** The unknown is settled together with others by repetition. */
   | { readonly kind: 'group'; readonly members: readonly string[] }
   /** The relation reads `name`, an unknown found earlier whose root is not shown to be the only
-   *  one in its own range. At fixed sizes, no unknown found earlier is. */
+   *  one in its own range. */
   | { readonly kind: 'earlier'; readonly name: string }
   /** The relation reads `name`, which is found again inside its block at each trial value. */
   | { readonly kind: 'block-search'; readonly name: string }
@@ -82,8 +79,6 @@ export type ProofDirection =
       /** The transistors that go past an end of their table, where the proof takes the current or V_GS from its
        *  value at the end. */
       readonly past?: readonly PastEnd[];
-      /** At fixed sizes, the table checks that the proof rests on. */
-      readonly checks: readonly TableCheckRecord[];
       /** The sheet also declares a simplification, and this proof is about its full circuit. */
       readonly fullCircuit?: true;
       /** The search is the outer one of a pair: the proof covers every value of `inner` that

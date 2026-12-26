@@ -2,7 +2,15 @@
 
 import { nodeOfName, nodeVoltageName } from '../expr';
 import { formatQuantity, withMinus } from '../units';
-import { choosesText, notTakenClause, t, unknownName, type Line } from './describe';
+import {
+  choosesText,
+  isOtherNeeded,
+  leftClause,
+  notTakenClause,
+  t,
+  unknownName,
+  type Line,
+} from './describe';
 import { mostApartFirst } from './severalpoints';
 import {
   PATH_SEP,
@@ -40,7 +48,9 @@ export function pointsText(
 ): PointsText {
   const own = shown === undefined ? undefined : points[shown];
   const all = { points: points.length, ...standing };
-  const [first, ...others] = own ? [own, ...points.filter((p) => p !== own)] : points;
+  // Where the circuit leaves the only one that passes, the reader has to find that one in the list.
+  const first = own ?? (standing.isLeft && points.find((p) => p.misses?.length === 0)) ?? points[0];
+  const others = points.filter((p) => p !== first);
   const at = (p: ListedPoint, node: string): number => p.nodes?.[node] ?? NaN;
   const nodes = Object.keys(first.nodes ?? {}).filter((node) => {
     const far = others.map((p) => Math.abs(at(p, node) - at(first, node)));
@@ -58,7 +68,13 @@ export function pointsText(
   const named = apart.at(0);
   if (named !== undefined) others.sort((a, b) => at(a, named) - at(b, named));
   const listed = [first, ...others];
-  const reason = own ? shownSentence(standing) : choosesText(all, nameOfParam(found));
+  const reason = own
+    ? shownSentence(standing)
+    : !isOtherNeeded(all)
+      ? choosesText(all, nameOfParam(found))
+      : standing.isLeft
+        ? t`Only the 1st ${leftClause(standing)}.`
+        : t`${NONE_PASSES}.`;
   const currents = listed.map((p) => p.supplyCurrent ?? NaN);
   return {
     count: own ? others.length : points.length,
@@ -116,12 +132,13 @@ function othersClause(others: readonly ListedPoint[], node: string | undefined):
   return t`: ${nameOf(node)} = ${text}`;
 }
 
+const NONE_PASSES = 'None of them meets every requirement';
+
 /** Why the sheet shows the point that it shows. */
 const shownSentence = ({ passing, unknown }: PointsStanding): Line => {
   if (unknown)
     return t`The one that the sheet shows could not be calculated. None of the others meets every requirement.`;
-  if (!passing)
-    return t`None of them meets every requirement. The sheet shows the one that misses the least.`;
+  if (!passing) return t`${NONE_PASSES}. The sheet shows the one that misses the least.`;
   return passing.by === 'region'
     ? t`The sheet shows the one with every transistor in its stated region.`
     : t`The sheet shows the one that meets every requirement.`;

@@ -24,7 +24,7 @@ import {
   FINGER,
   fingerOn,
 } from './lines';
-import { axesOf } from './forms';
+import { axesOf, typedNumber, type Placed } from './forms';
 import { statesWiring } from './flat';
 import { docExpressions } from './sites';
 import { hasEnd } from './relations';
@@ -191,6 +191,10 @@ export interface CircuitLevel {
   readonly names?: TableNames;
   /** The scalars of the table that the level reads by their own names. */
   readonly scalars: Readonly<Record<string, number>>;
+  /** The names of its resistors of 0 Ω. */
+  readonly wires: ReadonlySet<string>;
+  /** Whether the typed values give one of its resistors less than 0 Ω. */
+  readonly isBelowZero: boolean;
 }
 
 /** What a circuit is opened from. */
@@ -252,6 +256,17 @@ const fingerScalar = (
   return width === undefined || Number.isNaN(width) ? {} : { [FINGER]: width };
 };
 
+/** The resistors of a level whose resistance follows from the typed values, by name. */
+function typedOhms(level: Placed): Map<string, number> {
+  const parts = isLine(level.at) ? [] : (level.at.elements ?? []);
+  return new Map(
+    parts.flatMap(({ name, kind, value }) => {
+      const ohms = kind === 'R' ? typedNumber(value, level) : undefined;
+      return ohms === undefined ? [] : [[name, ohms] as const];
+    }),
+  );
+}
+
 /** The levels of a tree from its top down. */
 function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> {
   const { resolveDevice, circuit } = asked;
@@ -295,10 +310,13 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
     ]);
     const below: CircuitLevel[] = [];
     const unread = new Map<Member, UnreadMember>();
+    const ohms = typedOhms({ ...from, at });
     const level: CircuitLevel = {
       ...from,
       at,
       place,
+      wires: new Set([...ohms.keys()].filter((name) => ohms.get(name) === 0)),
+      isBelowZero: [...ohms.values()].some((R) => R < 0),
       below,
       unread,
       table,
@@ -347,18 +365,21 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
 /**
  * The circuit that `asked` describes. Its graph is read once for each structure (sameStructure) and
  * each set of names that the tables give, because the typed values of a sheet and the numbers in a
- * table change nothing about what depends on what.
+ * table change nothing about what depends on what. A typed resistance of 0 Ω is the exception.
  */
 export function openCircuit(asked: Asked): Circuit {
   const levels = openLevels(asked);
   const origin = structureOrigin(asked.doc);
   let known = TREES.get(origin);
   if (!known) TREES.set(origin, (known = { refused: refusesNetlist(origin), byNames: new Map() }));
-  const { refused, byNames } = known;
+  const { byNames } = known;
+  const refused = known.refused || [...levels.levels.values()].some((lv) => lv.isBelowZero);
   const key = [
+    String(refused),
     levels.declared.map((d) => `${d.level}${d.at.join(PATH_SEP)}:${d.vds}`).join(),
     ...[...levels.levels.values()].map(
-      (lv) => `${lv.path}${lv.names ? signatureOf(lv.names) : ''}${directionsOf(lv)}`,
+      (lv) =>
+        `${lv.path}${lv.names ? signatureOf(lv.names) : ''}${directionsOf(lv)}${[...lv.wires].join()}`,
     ),
   ].join('|');
   let tree = byNames.get(key);
@@ -376,6 +397,7 @@ export function openCircuit(asked: Asked): Circuit {
       axes: (path) => axesOf(at(path)?.table),
       refused,
       isSimplified: levels.declared.length > 0,
+      wires: (path) => at(path)?.wires,
     });
     byNames.set(key, tree);
   }

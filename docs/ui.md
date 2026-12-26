@@ -983,9 +983,16 @@ A requirement does not choose a point in two cases, and this sentence is then le
 - `3 operating points, and 1 could not be calculated`
 - `81 operating points, and the tool compares at most 32`
 
-If the tool could not try every voltage, and the point that it found misses a requirement, the line says `Undetermined
-at tt · another operating point is possible`. The reason opens from `why`. It names the voltages that were not tried.
-The sheet still shows the numbers of the point that it found, with the missed requirement in red.
+If the tool could not try every voltage, the verdict is undetermined in three cases. Each point that it found misses
+a requirement, the circuit can leave the only point that it found, or the circuit can leave the only one of several
+that passes. The error of the tables is not compared for this, so the reason says `can`.
+
+- With one point found, the line says `Undetermined at tt · another operating point is possible`. The sheet still
+  shows the numbers there, with a missed requirement in red.
+- With several, it says `Undetermined at tt · 3 operating points, and another one is possible`, and the sheet shows
+  none of them. The sentence above the list is `None of them meets every requirement.` or `Only the 1st meets every
+  requirement, and the circuit can leave it.` The point that passes then stands first in the list.
+- The reason opens from `why`. It names the voltages that were not tried.
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
@@ -993,14 +1000,15 @@ shows the numbers there, because a designer sizes a latch with them. The line sa
 `Feasible at tt · the circuit leaves this operating point · 2 more: V(outn) = 684.8 mV or 1.654 V`
 
 - The words stand in the line for each verdict that has numbers, also where only this one point was found. They
-  follow a missed requirement.
+  follow a missed requirement. Where the line says that another operating point is possible, the reason under `why`
+  says it instead.
 - They have no colour, because amber means borderline and red means a miss.
 - The sentence `There, any disturbance grows.` follows above the list.
 - The screen never says that a circuit stays at a point, because [the
   calculation](sheet-format.md#several-operating-points) cannot show that.
 
-If the tool could not try every voltage, and the point that it found meets every requirement, a note under Details says
-that another operating point is possible.
+If the tool could not try every voltage, a note under Details says that another operating point is possible. It stands
+there if the shown point meets every requirement, and the calculation does not show that the circuit leaves it.
 
 ### How far a value from outside can go
 

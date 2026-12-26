@@ -280,7 +280,19 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
   });
 
   it('a set whose members read each other: the simplification that finds them apart', () => {
-    expect(fixOfItem(runSheet(grouped, low), failed('no-crossing', 'V(ar)'))).toBe(
+    // The search of the tail voltage, as a member of a set that held node an meanwhile.
+    const res = run('multistage/fd-telescopic-ota.json');
+    const { item, items } = find(res, failed('no-crossing', 'V(tail)'));
+    if (item.status !== 'failed' || item.cause.kind !== 'no-crossing') throw new Error('no search');
+    const own = item.cause.data;
+    const data = {
+      ...own,
+      set: [own, { ...own, unknown: 'V(an)' }],
+      given: [{ name: 'V(an)', value: 0.6, unit: 'V' }],
+      separatedBy: ['no-channel-length-modulation'],
+    };
+    const inSet: Item = { ...item, cause: { kind: 'no-crossing', data } };
+    expect(describeItem(inSet, [], { list: items, design: res }).fixText).toBe(
       'Ignore the drain effects of the sheet, so that the tool solves that circuit first.',
     );
   });

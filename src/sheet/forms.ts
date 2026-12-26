@@ -9,7 +9,14 @@ import { compileExpr } from '../derive';
 import { CONSTANTS } from '../constants';
 import { prefixAt } from './flat';
 import { atomPoly, normalizeSrc, parseExpr, type Poly } from './linear';
-import { FINGER, passedTo, type TransistorLine } from './lines';
+import {
+  FINGER,
+  passedTo,
+  placeOf,
+  type LinedSheet,
+  type Member,
+  type TransistorLine,
+} from './lines';
 import type { Level } from './meaning';
 import type { SheetTree } from './structure';
 import { GROUND, META_PUBLISHED } from './types';
@@ -27,6 +34,41 @@ export function valueIn(src: unknown, scope: Scope): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A sheet or a transistor in a tree, with the entry that places it in the sheet above it. */
+export interface Placed {
+  readonly at: LinedSheet | TransistorLine;
+  readonly member?: Member;
+  readonly parent?: Placed;
+}
+
+/** The number that follows from the typed values alone, for an expression that is read at `from`. Undefined
+ *  where it reads a value that the tool finds or that a table gives. */
+export function typedNumber(src: unknown, from: Placed): number | undefined {
+  const { at, member, parent } = from;
+  const { params, equations } = placeOf(at);
+  const known = new Map<string, number | undefined>();
+  const read = (expr: unknown): number | undefined => valueIn(expr, { resolve: numberOf });
+  const numberOf = (name: string): number | undefined => {
+    const set = member && passedTo(member, name);
+    const param = params.find((p) => p.name === name);
+    const equation = equations.find((q) => q.name === name);
+    if (!param && !equation) return undefined;
+    if (!known.has(name)) {
+      // An expression that reads itself has no number.
+      known.set(name, undefined);
+      if (set !== undefined) known.set(name, parent && typedNumber(set, parent));
+      else if (!param?.open)
+        known.set(name, read(param ? (param.expr ?? param.value) : equation!.expr));
+    }
+    const number = known.get(name);
+    // What reads it has no number either, also where it stands in a condition. A constant of this name does not
+    // count.
+    if (number === undefined) throw new RangeError(`${name} has no number`);
+    return number;
+  };
+  return read(src);
 }
 
 /** Each table's axis directions by axis name, worked out once per table (see axisDirection). */

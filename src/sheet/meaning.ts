@@ -124,6 +124,8 @@ export interface Level extends Place {
   member?: Member;
   parent?: Level;
   kids: Map<string, Level>;
+  /** The names of its resistors of 0 Ω, where the values of the sheet are known. Each is a wire. */
+  wires?: ReadonlySet<string>;
 }
 
 function levelsOf(top: LinedSheet): Level[] {
