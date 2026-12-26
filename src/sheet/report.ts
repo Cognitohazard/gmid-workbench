@@ -18,6 +18,7 @@ import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import {
   addedChecks,
+  CURRENT_ROUNDING,
   evalCheck,
   headroomAt,
   headroomCheck,
@@ -1867,10 +1868,6 @@ function withImposedMarks(
   });
   return { ...res, items, ...runVerdict(items) };
 }
-
-/** How far off a current can be that a balance of other currents leaves, as a fraction of the largest
- *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
-const CURRENT_ROUNDING = 1e-9;
 
 type OtherValues = Pick<SolveRange, 'others' | 'target'>;
 

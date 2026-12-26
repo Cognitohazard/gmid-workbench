@@ -10,6 +10,7 @@
 
 import { typedBounds, type Bounds, type Direction, type Directions } from './bounds';
 import { currentsAt, type DirectionOf } from './balances';
+import { CURRENT_ROUNDING } from './checks';
 import { asStated, type Circuit } from './circuit';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
@@ -29,9 +30,6 @@ export interface SheetBounds extends Bounds {
   /** The nodes that the current of a transistor flows between, as its line draws it. */
   readonly drawnBetween: (path: string) => readonly [from: string, to: string] | undefined;
 }
-
-/** The rounding of a current that others leave, as a part of the largest current of the sheet. */
-const ROUNDING = 1e-9;
 
 const KNOWN = new WeakMap<LinedSheet, Map<string, SheetBounds>>();
 
@@ -113,7 +111,7 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
   const boundsNow = (isWiring: boolean): Bounds => {
     const bounds = typedBounds(all, { rounding, directions, isWiring });
     const ends = [...places.keys()].flatMap(bounds.of).filter(Number.isFinite);
-    rounding = Math.max(rounding, ...ends.map((x) => ROUNDING * Math.abs(x)));
+    rounding = Math.max(rounding, ...ends.map((x) => CURRENT_ROUNDING * Math.abs(x)));
     return bounds;
   };
   for (const isWiring of [true, false])

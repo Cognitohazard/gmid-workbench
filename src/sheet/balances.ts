@@ -277,13 +277,12 @@ export function freeNodes(
         const source = currents.find((c) => pushes(c) && 'element' in c && !holds(c.element, w));
         if (source && 'element' in source) return asFree({ wire: w, source: source.element });
         if (free[0]) return asFree(free[0]);
-        if (rule === 'fed') return asFree({ wire: w });
+        // A part is missing at a stuck node, and it can take the node anywhere.
+        if (rule === 'fed' || rule === 'stuck') return asFree({ wire: w });
         if (rule === 'held') return asFree({ wire: start });
         for (const c of currents)
-          if (isUnknown(c)) {
-            // A part is missing at a stuck node, so its currents don't have to balance.
-            if (rule !== 'stuck') joined.add(otherEnd(c));
-          } else if ('element' in c && c.element.element.kind === 'R')
+          if (isUnknown(c)) joined.add(otherEnd(c));
+          else if ('element' in c && c.element.element.kind === 'R')
             joined.add(c.element.from === w ? c.element.to : c.element.from);
       }
       return isKept ? undefined : asFree({ wire: start });

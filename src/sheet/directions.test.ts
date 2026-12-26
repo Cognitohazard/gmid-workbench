@@ -73,6 +73,26 @@ describe('the direction of the current of a transistor', () => {
     expect(directionsIn(lifted('V', 0.5), ['M1'])).toEqual([undefined]);
   });
 
+  it('is not known behind a node where every current arrives', () => {
+    // M1 is drawn from ground into b, so b lacks a part that takes the currents. The supply through R1 can't
+    // show that the node a is above in.
+    const chain = (wires: string) => ({
+      imposed: { vdd: 1.8, in: 0.9 },
+      transistors: [
+        { ...wired('M1', 'n', wires), L: 5e-7, W: 5e-6 },
+        { ...wired('M2', 'n', 'a vdd b gnd'), L: 5e-7, W: 5e-6 },
+        { ...wired('M3', 'n', 'in vdd a gnd'), L: 5e-7, W: 5e-6 },
+      ],
+      elements: [resistor('R1', ['a', 'vdd'], 1e6)],
+    });
+    expect(directionsIn(chain('gnd vdd b gnd'), ['M1', 'M2', 'M3'])).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(directionsIn(chain('b vdd gnd gnd'), ['M3'])).toEqual([undefined]);
+  });
+
   it('is that of a current source beside it', () => {
     const beside = {
       ports: ['in', 'x'],
