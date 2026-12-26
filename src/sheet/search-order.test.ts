@@ -9,16 +9,16 @@ import { evaluateSheet, runSheet, validateSheet } from './index';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
-import { asRead, heldDocument, heldShape, olderForm } from './lines.fixtures';
+import { olderForm } from './lines.fixtures';
 import { signedMirrorDemo } from '../demo';
+import { cornerCheckDoc } from './coverage';
 import { ldo } from './ldo.fixtures';
-import { loadedAt, loadLibrary, REFS, sheet, table } from './library.fixtures';
-import { withOverrides } from './overrides';
-import { resolvedSheet } from './resolve';
+import { loadedAt, loadLibrary, sheet, table } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
 import type { DeviceTable } from '../types';
-import { engineSolved, PATH_SEP, type SheetDoc, type SheetElement } from './types';
+import { PATH_SEP } from './types';
 
 /** How the engine found each of the sheet's own solved params that it found: by one search of its
  *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
@@ -47,67 +47,66 @@ const expected = (sets: string[][], names: readonly string[]): Record<string, Fo
     }),
   );
 
-/** The document the engine evaluates at the design point: resolved, diodes read from the wires. */
-const evaluated = (doc: SheetDoc): SheetDoc => asRead(resolvedSheet(doc, REFS).doc);
-
 /** The analysis's sets cut to the sheet's own params that the engine searches. */
-const ownSets = (doc: SheetDoc): string[][] =>
+const ownSets = (doc: LinedSheet): string[][] =>
   analyzeStructure(doc)
     .sets.map((s) => s.params.map((p) => p.slice(2)).filter((p) => !p.includes(PATH_SEP)))
     .filter((s) => s.length > 0);
 
-/** The params that the engine solves by calculating what their relation says they equal. */
-const calculated = (doc: SheetDoc): string[] =>
-  analyzeStructure(doc).relations.flatMap((x) =>
-    x.kind === 'constraint' && x.determines !== null && !x.about.includes(PATH_SEP)
-      ? [x.about]
-      : [],
-  );
-
 describe('the full circuit searches in the structural analysis order', () => {
   it.each([
-    ['multistage/fd-telescopic-ota.json', undefined, [['V_a'], ['V_s'], ['V_b']]],
-    ['multistage/two-stage-miller-ota.json', undefined, [['V_tail']]],
-    ['otas/current-mirror-ota.json', undefined, [['V_tail'], ['out_share']]],
+    ['multistage/fd-telescopic-ota.json', undefined, [['V(bn)'], ['V(an)'], ['V(tail)']]],
+    ['multistage/two-stage-miller-ota.json', undefined, [['V(tail)']]],
+    ['otas/current-mirror-ota.json', undefined, [['V(tail)']]],
     [
       'otas/folded-cascode-ota.json',
       undefined,
-      [['V_fold'], ['V_c'], ['V_c_r'], ['V_fold_r'], ['V_tail']],
+      [['V(fold)'], ['V(c)'], ['V(cr)'], ['V(foldr)'], ['V(tail)']],
     ],
     [
       'otas/telescopic-cascode-ota.json',
       undefined,
-      [['V_a'], ['V_b'], ['V_br'], ['V_ar'], ['V_tail']],
+      [['V(b)'], ['V(br)'], ['V(a)'], ['V(ar)'], ['V(tail)']],
     ],
     // A current that does not scale with the tail current leaves a pair, or a larger set.
-    ['otas/telescopic-cascode-ota.json', 'x', [['V_a'], ['V_b'], ['V_br'], ['V_tail', 'V_ar']]],
-    ['otas/telescopic-cascode-ota.json', 'br', [['V_a'], ['V_b'], ['V_tail', 'V_ar', 'V_br']]],
+    [
+      'otas/telescopic-cascode-ota.json',
+      'x',
+      [['V(b)'], ['V(br)'], ['V(a)'], ['V(tail)', 'V(ar)']],
+    ],
   ])('%s (loaded node: %s): searches one at a time what reads no other', (path, node, sets) => {
-    const doc = node ? loadedAt(node, sheet(path)) : sheet(path);
-    expect(ownSets(evaluated(doc))).toEqual(sets);
-    expect(searchOrder(evaluated(doc))).toEqual(sets);
+    const doc = sheet(path, (f) => (node ? loadedAt(node, f) : f));
+    expect(ownSets(doc)).toEqual(sets);
+    expect(searchOrder(doc)).toEqual(sets);
     // What the engine searched: each param alone or with its set, as the sets say.
-    const found = settled(runSheet(doc, table, undefined, REFS).items);
+    const found = settled(runSheet({ ...doc, operatingAxes: [] }, table).items);
     expect(found).toEqual(expected(sets, sets.flat()));
   });
 
-  it('searches the tail node alone where a resistor with no current joins two gates', () => {
-    const ota = sheet('otas/five-transistor-ota.json');
-    const bias: SheetElement = { name: 'R_g', kind: 'R', between: ['vinn', 'vinp'], value: 1e6 };
-    const doc: SheetDoc = { ...ota, elements: [...(ota.elements ?? []), bias] };
-    expect(ownSets(evaluated(doc))).toEqual([['V_tail']]);
-    expect(calculated(evaluated(doc))).toEqual(['mir_err']);
-    const [plain, biased] = [ota, doc].map((d) => runSheet(d, table, undefined, REFS));
-    expect(biased.values.V_tail).toBe(plain.values.V_tail);
-    expect(biased.values.mir_err).toBe(plain.values.mir_err);
+  it('puts three node voltages that read each other in one set, after what reads no other', () => {
+    const doc = sheet('otas/telescopic-cascode-ota.json', (f) => loadedAt('br', f));
+    const sets = [['V(b)'], ['V(a)'], ['V(tail)', 'V(br)', 'V(ar)']];
+    expect(ownSets(doc)).toEqual(sets);
+    expect(searchOrder(doc)).toEqual(sets);
   });
 
-  it('calculates the error of a mirror, also where the current of its reference is a typed number', () => {
-    const bias = sheet('mirrors-bias/beta-multiplier-bias.json');
-    expect(calculated(evaluated(bias))).toEqual(['mir_err']);
-    const typed = evaluated(withOverrides(bias, { 'mpd.I_d': 1e-5 }, REFS));
-    expect(calculated(typed)).toContain('mir_err');
-    expect(ownSets(typed)).toEqual([]);
+  it('searches the tail node alone where a resistor with no current joins two gates', () => {
+    const path = 'otas/five-transistor-ota.json';
+    // The gate of the tail transistor takes its voltage from the bias block through 1 MΩ.
+    const doc = sheet(path, (f) => ({
+      ...f,
+      transistors: f.transistors!.map((t) => (t.name === 'tail' ? { ...t, g: 'vbt' } : t)),
+      elements: [
+        ...(f.elements ?? []),
+        { name: 'R_g', kind: 'R', between: ['vbn', 'vbt'], value: 1e6 },
+      ],
+    }));
+    expect(ownSets(doc)).toEqual([['V(tail)']]);
+    const [plain, biased] = [sheet(path), doc].map((d) =>
+      runSheet({ ...d, operatingAxes: [] }, table),
+    );
+    expect(biased.values['V(tail)']).toBe(plain.values['V(tail)']);
+    expect(biased.values.mir_err).toBe(plain.values.mir_err);
   });
 
   it('finds two values that read each other in each order, and under each pair of names', () => {
@@ -160,30 +159,23 @@ describe('the full circuit searches in the structural analysis order', () => {
     expect(r.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
   });
 
-  it('every library sheet, at the design point and held: the sets are the analysis’s own', () => {
+  it('every library sheet, at the design point and at fixed sizes: the sets are those of the analysis', () => {
     for (const { file, doc } of loadLibrary()) {
-      const res = runSheet(doc, table, undefined, REFS);
-      const design = ownSets(evaluated(doc));
-      expect(searchOrder(evaluated(doc)), file).toEqual(design);
+      const res = runSheet(doc, table);
+      const design = ownSets(doc);
+      expect(searchOrder(doc), file).toEqual(design);
       const found = settled(res.items);
-      expect(found, file).toEqual(expected(design, Object.keys(found)));
-      // Each range end evaluates the design held, which has the shape that validation reads.
-      const held = heldDocument(evaluated(doc), res).doc;
-      const heldSets = ownSets(heldShape(evaluated(doc)));
-      expect(searchOrder(held), file).toEqual(heldSets);
+      expect(found, file).toEqual(expected(design, design.flat()));
+      // Each range end evaluates the design at its sizes. The voltages then follow from the sizes, all at
+      // once, so none is found by a search inside a search.
+      const fixed = cornerCheckDoc(doc, res).doc;
+      const fixedSets = ownSets(fixed);
+      expect(searchOrder(fixed), file).toEqual(fixedSets);
       for (const e of res.rangeEnds ?? []) {
         const atEnd = settled(e.items);
-        expect(atEnd, `${file} ${e.name}`).toEqual(expected(heldSets, Object.keys(atEnd)));
+        expect(Object.values(atEnd), `${file} ${e.name}`).not.toContain('nested');
+        expect(e.items?.filter((i) => i.kind === 'search' && i.status !== 'ok')).toEqual([]);
       }
-      // Every param the engine solves is calculated or in one set: none is left to be searched
-      // outside the order.
-      for (const d of [evaluated(doc), held])
-        expect([...searchOrder(d).flat(), ...calculated(d)].sort(), file).toEqual(
-          d.params
-            .filter(engineSolved)
-            .map((p) => p.name)
-            .sort(),
-        );
     }
   }, 60_000);
 

@@ -24,7 +24,8 @@ vi.mock('./circuit', async (importOriginal) => {
 });
 
 import { runSheet } from './index';
-import { REFS, sheet, table, unwiredSheet } from './library.fixtures';
+import { unwiredSheet, wholeOlder } from './file/older.fixtures';
+import { table } from './library.fixtures';
 
 describe.each([
   ['the simple device', () => table],
@@ -32,22 +33,20 @@ describe.each([
 ] as const)('repetitions from the middle of each range, on %s', (device, tableOf) => {
   const REPETITIONS: Record<string, number | undefined> = {
     // Their params are searched one at a time on the full circuit: no group, nothing repeated.
-    'multistage/fd-telescopic-ota.json': undefined,
-    'multistage/two-stage-miller-ota.json': undefined,
-    'otas/current-mirror-ota.json': undefined,
+    'multistage/fd-telescopic-ota': undefined,
+    'multistage/two-stage-miller-ota': undefined,
+    'otas/current-mirror-ota': undefined,
     // A pair is a search inside a search, which repeats nothing.
-    'otas/five-transistor-ota.json': undefined,
-    'multistage/two-stage-cascode-comp-ota.json': device === 'the simple device' ? 1 : 2,
-    'otas/folded-cascode-ota.json': 3,
-    'otas/telescopic-cascode-ota.json': 3,
+    'otas/five-transistor-ota': undefined,
+    'multistage/two-stage-cascode-comp-ota': device === 'the simple device' ? 1 : 2,
+    'otas/folded-cascode-ota': 3,
+    'otas/telescopic-cascode-ota': 3,
   };
   it('are the ones the simplified start takes', () => {
     for (const [file, n] of Object.entries(REPETITIONS)) {
       const r = runSheet(
-        { ...unwiredSheet(sheet(file)), simplifications: ['no-channel-length-modulation'] },
+        { ...unwiredSheet(wholeOlder(file)), simplifications: ['no-channel-length-modulation'] },
         tableOf(),
-        undefined,
-        REFS,
       );
       expect(r.simplified?.outcome, file).toBe('not-separated');
       expect(r.simplified?.start?.from, file).toEqual([]);

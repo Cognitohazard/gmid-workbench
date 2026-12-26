@@ -4,6 +4,7 @@
   // one requirement, at first the one that the line under the title names. A narrow table gives each
   // choice three lines, with the change of the ranked requirement only.
   import {
+    addressOf,
     feasibleText,
     finds,
     lengthText,
@@ -20,7 +21,7 @@
   import { limitsOf, spokenRange } from './choicerange';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
-  import FeasibleBar from './FeasibleBar.svelte';
+  import FeasibleBar, { END_WORDS } from './FeasibleBar.svelte';
   import FileMessage from './FileMessage.svelte';
   import type { Message } from './filefields';
   import { isRatioZero, signedRatio } from './labels';
@@ -35,6 +36,7 @@
     checks,
     valueOf,
     limitOf,
+    endOf,
     whyText,
     notReady,
     undecided,
@@ -53,6 +55,8 @@
     /** A requirement that ends a range, in words. `next` is the length beyond that end, where the choice
      *  is a length. */
     limitOf: (l: Limit, next?: number) => LimitWords;
+    /** Goes to the field of an end of the range that the designer typed, where it has one. */
+    endOf?: (name: string, end: 'min' | 'max') => (() => void) | undefined;
     /** Why a choice gives no change, in the words of the sheet. */
     whyText: (why: string) => string;
     /** Why no range can be calculated now. */
@@ -96,9 +100,20 @@
   });
 </script>
 
-{#snippet limit(side: 'low' | 'high', l: Limit | undefined, range: FeasibleRange | undefined)}
-  {@const next = range?.searched?.lengths && range.ends?.[side === 'low' ? 0 : 1].fails}
-  {#if l}<LimitName words={limitOf(l, next)} {side} />{/if}
+{#snippet limit(
+  name: string,
+  side: 'low' | 'high',
+  l: Limit | undefined,
+  range: FeasibleRange | undefined,
+)}
+  {@const k = side === 'low' ? 0 : 1}
+  {@const next = range?.searched?.lengths && range.ends?.[k].fails}
+  {@const isEnd = range?.ends && host.searched?.get(name)?.ends[k] === 'range'}
+  {@const open = isEnd ? endOf?.(name, k ? 'max' : 'min') : undefined}
+  {#if l}<LimitName words={limitOf(l, next)} {side} />{:else if open}<LimitName
+      words={{ name: END_WORDS.range, title: 'Change this end of the range', open }}
+      {side}
+    />{/if}
 {/snippet}
 
 <div class="choices" data-choices>
@@ -162,7 +177,7 @@
                 ? WITHHELD_NAME
                 : ''}
           {@const note = noteOf(name)}
-          <tr data-choice={name} class:noted={note}>
+          <tr data-choice={addressOf(name)} class:noted={note}>
             <th class="l name" scope="row">{label}</th>
             <td class="value"
               ><span class="fld" class:solved={found}
@@ -184,7 +199,7 @@
                 /></span
               ></td
             >
-            <td class="low">{@render limit('low', low, range)}</td>
+            <td class="low">{@render limit(name, 'low', low, range)}</td>
             <td class="track"
               ><FeasibleBar
                 spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
@@ -196,14 +211,14 @@
                 onAsk={() => host.find([name])}
               /></td
             >
-            <td class="high">{@render limit('high', high, range)}</td>
+            <td class="high">{@render limit(name, 'high', high, range)}</td>
             <td
               class="m range"
               class:quiet={!range?.ends && range?.none?.why !== 'conflict'}
               title={range?.none?.why === 'never' || range?.none?.why === 'no-answer'
                 ? 'fails at every value tried'
                 : undefined}
-              data-range={name}>{text}</td
+              data-range={addressOf(name)}>{text}</td
             >
             {#each checks as c (c.id)}
               {@const change = changeOf(name, c.id)}

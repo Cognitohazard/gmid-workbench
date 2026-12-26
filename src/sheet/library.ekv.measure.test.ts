@@ -14,7 +14,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { whyUnmeasured } from './eval';
 import { runSheet } from './index';
-import { loadLibrary, REFS, table as demoTable } from './library.fixtures';
+import { loadLibrary, table as demoTable } from './library.fixtures';
 import { outsideIn, isHardCheck, type SheetBlockReport, type SheetResult } from './types';
 
 const MEASURE = process.env.GMID_MEASURE;
@@ -61,7 +61,7 @@ function ending(res: SheetResult | undefined, error: string | undefined): string
 
 function evaluate(doc: Parameters<typeof runSheet>[0], t: DeviceTable) {
   try {
-    return { res: runSheet(doc, t, undefined, REFS), error: undefined };
+    return { res: runSheet(doc, t), error: undefined };
   } catch (e) {
     return { res: undefined, error: e instanceof Error ? e.message : String(e) };
   }

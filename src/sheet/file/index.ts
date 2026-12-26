@@ -9,12 +9,16 @@ export {
   rename,
   replaceMissing,
   setKey,
+  setTable,
+  setNumbers,
+  takeExample,
   takeWidths,
   tieInputs,
   typeEquation,
   typeRequirement,
   typeFactor,
   typeValue,
+  typeWord,
   untie,
   untieInputs,
   type Change,
@@ -58,7 +62,10 @@ export {
   type FromNetlistOptions,
   type OtherFingers,
 } from './fromnetlist';
+export { blocksOf, movedValues, type MovedValue } from './moved';
+export { heldAt, withHeld, withRequirement } from './held';
 export { nodeOfVoltage, withJoinedNames } from './names';
+export { numberAt, numberIn } from './number';
 export { withDots } from '../types';
 export { rangeFaults, type RangeFault } from './ranges';
 export {
@@ -68,11 +75,24 @@ export {
   type OutsideWord,
   type OutsideWords,
 } from './outside';
+export type { ConversionReport, Removed, ToSet } from './convert';
+export type { Library } from './library';
+export { openSheet, type Examples, type OpenedSheet } from './open';
+export { sweepEnds } from './sweeps';
+export {
+  emptyPair,
+  filled,
+  isEmpty,
+  placeInSheet,
+  projectOf,
+  statedAt,
+  type Pair,
+  type Stated,
+} from './pair';
 export {
   pathOf,
   readProject,
   readSheet,
-  readText,
   type FileFinding,
   type FileRead,
   type ProjectRead,

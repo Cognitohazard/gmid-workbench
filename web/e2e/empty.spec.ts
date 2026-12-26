@@ -48,7 +48,7 @@ test('empty states: the bench with no tables, and a tab with no panels, each off
   await expect(example).toBeFocused();
   await example.click();
   await expect(sheets).toHaveCount(0);
-  await expect(page.locator('#pane-sheets .shead strong')).toBeVisible();
+  await expect(page.getByLabel('Title of the sheet')).toHaveValue('5T OTA');
 });
 
 test('disabled controls: one condition keeps the corner choices in place, focusable, with the reason', async ({

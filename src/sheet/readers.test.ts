@@ -9,7 +9,7 @@ import { sheetSensitivities } from './sensitivity';
 import { devicePropertySensitivities } from './properties';
 import { givesValue, unreadValues } from './items';
 import { amplifier, linesOfFile } from './file/file.fixtures';
-import { readSheet, type FileCheck, type FileSheet } from './file';
+import { readSheet, type FileCheck, type FileParam, type FileSheet } from './file';
 import type { LinedSheet } from './lines';
 import { cornerCheckDoc } from './coverage';
 import { OPEN_RULINGS, isComplete, marginReadable } from './states';
@@ -17,7 +17,7 @@ import { sizedVerdictOf, verdictOf } from './verdict';
 import { olderForm } from './lines.fixtures';
 import { incompleteText, standardProblems } from './describe';
 import { stands, withoutRange, type CheckResult, type SheetDoc, type SheetResult } from './types';
-import { loadLibrary, notACircuit, table, REFS } from './library.fixtures';
+import { loadLibrary, notACircuit, table } from './library.fixtures';
 import { withoutColumns } from '../demo';
 
 /** The gain of the stage, and its gain-bandwidth product with a load of 1 pF. */
@@ -45,6 +45,8 @@ const stageFile = (extra: Equation[] = [], checks: Requirement[] = [], gmId = 12
 };
 const stage = (...given: Parameters<typeof stageFile>): LinedSheet =>
   linesOfFile(stageFile(...given));
+/** The one value of a sheet, for a sweep whose samples the test gives. */
+const K: FileParam = { name: 'k', owner: 'choice', value: 1, range: { min: 0, max: 2 } };
 /** The stage with an equation that reads a name no entry declares, and one that reads it. */
 const ghost = stage([
   { name: 'ghost', expr: 'undeclared_name * 2' },
@@ -127,7 +129,7 @@ group('an undetermined verdict', () => {
   ])('names a failed item or an imposed value in each library sheet: $columns', (c) => {
     const t = c.gone.length ? withoutColumns(table, c.gone) : table;
     const open = loadLibrary()
-      .map(({ file, doc }) => ({ file, v: runSheet(doc, t, undefined, REFS).verdict }))
+      .map(({ file, doc }) => ({ file, v: runSheet(doc, t).verdict }))
       .filter((r) => r.v?.verdict === 'undetermined');
     if (c.some) expect(open.length).toBeGreaterThan(0);
     const silent = open.filter((r) => !r.v?.failed.length && !r.v?.imposed?.length);
@@ -275,11 +277,11 @@ group('a sweep', () => {
 
   it('leaves a gap where a value’s item is not ok, though the withheld record holds none', () => {
     // A sample whose result holds a number for a value its own item withholds.
-    const doc: SheetDoc = olderForm({
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 't',
-      params: [{ name: 'k', value: 1, min: 0, max: 2 }],
+      params: [K],
       equations: [{ name: 'y', expr: 'k * 2' }],
-      checks: [],
     });
     const res = (k: number): SheetResult => ({
       values: { k, y: 2 * k },
@@ -451,15 +453,14 @@ group('each sample of a sweep', () => {
   });
 
   // A one-param sheet whose sampler is the test's: the verdict and the items are what it says.
-  const doc: SheetDoc = olderForm({
+  const doc = linesOfFile({
+    formatVersion: 3,
     title: 't',
-    params: [{ name: 'k', value: 1, min: 0, max: 2 }],
-    equations: [],
+    params: [K, { name: 'x', owner: 'spec', value: 1, operatingRange: { min: 0, max: 2 } }],
     checks: [
-      { id: 'holds', kind: 'spec', lhs: 'k', op: '>=', rhs: '0' },
-      { id: 'stale', kind: 'spec', lhs: 'k', op: '>=', rhs: '9' },
+      { id: 'holds', kind: 'critical', lhs: 'k', op: '>=', rhs: 0 },
+      { id: 'stale', kind: 'critical', lhs: 'k', op: '>=', rhs: 9 },
     ],
-    operatingRange: [{ name: 'hi', set: { k: '2' } }],
   });
   const check = (id: string, marginPct: number): CheckResult => ({
     id,
@@ -496,7 +497,7 @@ group('each sample of a sweep', () => {
 
   it('charts a range end from the requirements whose own margin may be read', () => {
     const end = {
-      name: 'hi',
+      name: 'x=hi',
       set: {},
       checks: [check('holds', -0.5), check('stale', -0.9)],
       solved: {},
@@ -538,14 +539,20 @@ group('each sample of a sweep', () => {
       2,
       undefined,
       () => ({
-        res: { values: {}, checks: [], warnings: [], items: [], rangeEnds: [end] },
+        res: {
+          values: {},
+          checks: [],
+          warnings: [],
+          items: [],
+          rangeEnds: [{ ...end, name: 'x=lo' }, end],
+        },
         verdict: 'feasible',
         complete: true,
       }),
       undefined,
       'checked',
     );
-    expect(s.checks.find((c) => c.rangeEnd === 'hi')?.marginPct).toEqual([-0.5, -0.5]);
+    expect(s.checks.find((c) => c.rangeEnd === 'x=hi')?.marginPct).toEqual([-0.5, -0.5]);
   });
 });
 

@@ -8,7 +8,8 @@ import { MAX_BLOCK_DEPTH } from '../types';
 import { countStatements } from '../count';
 import { damage, EXAMPLES, example, numbersFrom } from './file.fixtures';
 import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
-import { pathOf, placeOf, readSheet, readText, type FileRead } from './read';
+import { pathOf, placeOf, readSheet, type FileRead } from './read';
+import { openSheet } from './open';
 import { writeSheet } from './write';
 
 /** A small sheet with one transistor of each kind of entry that a test changes. */
@@ -48,16 +49,16 @@ const linesOfSheet = (raw: unknown) => {
 
 describe('the examples', () => {
   it('reads both without a finding, and leaves nothing out of the calculation', () => {
-    const ota = readText(EXAMPLES['five-transistor-ota']);
+    const ota = readSheet(example('five-transistor-ota'));
     expect(ota.findings).toEqual([]);
     expect(ota.notYet).toEqual([]);
-    const twoStage = readText(EXAMPLES['two-stage-ota']);
+    const twoStage = readSheet(example('two-stage-ota'));
     expect(twoStage.findings).toEqual([]);
     expect(twoStage.notYet).toEqual([]);
   });
 
   it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
-    const { lines, notInFile } = readText(EXAMPLES['two-stage-ota']);
+    const { lines, notInFile } = readSheet(example('two-stage-ota'));
     expect(lines?.blocks.map((b) => [b.name, b.ref, b.at])).toEqual([
       ['bias', 'mirrors-bias/nmos-bias-reference', 0],
       ['first', 'user/first-stage', 1],
@@ -218,6 +219,14 @@ describe('the lines of a file', () => {
         { name: 'ratio', expr: 'M1.W/bias.W' },
         { name: 'twice', expr: '2*ratio' },
         { name: 'A0', expr: 'M1.gm/M1.gds' },
+        { name: 'pole', expr: '1/(2*pi*RL*CL)' },
+        { name: 'Rt', expr: '1/M1.gds' },
+        { name: 'R2', expr: '2*Rt' },
+      ],
+      elements: [
+        { name: 'RL', kind: 'R', between: ['out', 'gnd'], value: 1e5, testbench: true },
+        { name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 1e-12 },
+        { name: 'Rt', kind: 'R', between: ['out', 'gnd'], value: 1e6, testbench: true },
       ],
       checks: [
         { id: 'a', kind: 'critical', lhs: 'twice', op: '<=', rhs: 3 },
@@ -236,7 +245,8 @@ describe('the lines of a file', () => {
       ['W2', 2e-6, undefined],
     ]);
     expect(doc!.required).toBeUndefined();
-    expect(doc!.equations.map((e) => e.name)).toEqual(['A0']);
+    // An equation comes before a component of the same name.
+    expect(doc!.equations.map((e) => e.name)).toEqual(['A0', 'Rt', 'R2']);
     expect(doc!.checks.map((c) => c.id)).toEqual(['b']);
     const left = (params: object) =>
       countStatements(read(params).lines!).left.map(({ at }) => [at.list, at.name, at.key]);
@@ -629,6 +639,16 @@ describe('the check of a file', () => {
       'elements/0',
     ],
     [
+      'two requirements with one name',
+      {
+        checks: ['>=', '<='].map((op) => ({
+          ...{ id: 'current', kind: 'critical', lhs: 'M1.id', op, rhs: 1e-5 },
+        })),
+      },
+      'Entry 1 of checks and entry 2 of checks both have the name current. Rename one.',
+      'checks/1',
+    ],
+    [
       'two components with one name in a sheet that a block uses',
       {
         blocks: [{ name: 'a', ref: 'x' }],
@@ -806,7 +826,7 @@ describe('the text of a file', () => {
       '"name": "CL",',
       '"name": "CL", "name": "C2",',
     );
-    const read = readText(text);
+    const read = openSheet(text);
     expect(messages(read)).toEqual(['The key name is written twice. Keep one of the two.']);
     expect(shown(text, read.findings[0])).toBe('"name": "C2"');
   });
@@ -821,7 +841,7 @@ describe('the text of a file', () => {
     ['{ "a": 1e999 }', 'The number is too large. See line 1 of the file.'],
     ['['.repeat(1e5), 'The entries stand too deep in one another. See line 1 of the file.'],
   ])('says why %j is not a sheet', (text, message) => {
-    expect(messages(readText(text.slice(0)))).toEqual([message]);
+    expect(messages(openSheet(text.slice(0)))).toEqual([message]);
     expect(standardProblems(message)).toEqual([]);
   });
 
@@ -830,9 +850,11 @@ describe('the text of a file', () => {
       '"L": "L_in", "W": "in.W"',
       '"L": [], "W": "in.W"',
     );
-    expect(shown(wrong, readText(wrong).findings[0])).toBe('"L": []');
+    expect(shown(wrong, readSheet(JSON.parse(wrong)).findings[0])).toBe('"L": []');
     const missing = EXAMPLES['five-transistor-ota'].replace('"expr": "2*p_mir", ', '');
-    expect(shown(missing, readText(missing).findings[0])).toBe('{ "name": "z_mir", "unit": "Hz" }');
+    expect(shown(missing, readSheet(JSON.parse(missing)).findings[0])).toBe(
+      '{ "name": "z_mir", "unit": "Hz" }',
+    );
   });
 });
 
@@ -846,8 +868,8 @@ describe('a damaged file', () => {
     for (let i = 0; i < COUNT; i++) {
       const sheet = example(pick(['five-transistor-ota', 'two-stage-ota'] as const));
       damage(sheet, next);
-      const text = writeSheet(sheet);
-      const read = readText(text);
+      const text = writeSheet(JSON.parse(JSON.stringify(sheet)) as FileSheet);
+      const read = readSheet(JSON.parse(text));
       if (read.findings.length) found++;
       for (const f of read.findings) {
         expect(f.message).not.toBe('');
@@ -860,8 +882,10 @@ describe('a damaged file', () => {
         for (const at of [...places, ...noRange])
           expect(pathOf(read.file!, at), JSON.stringify(at)).toBeDefined();
       }
-      if (read.file) expect(readText(writeSheet(read.file)).file).toEqual(read.file);
-      expect(() => readSheet(sheet)).not.toThrow();
+      // The two parts of a pair are read the same way again.
+      const { pair, lines } = openSheet(text);
+      expect(!!pair).toBe(!!read.file);
+      if (pair) expect(readSheet(pair.sheet, pair.design).lines).toEqual(lines);
     }
     expect(found).toBeGreaterThan(COUNT / 2);
   });
@@ -881,15 +905,15 @@ describe('a damaged file', () => {
       try {
         value = JSON.parse(text);
       } catch {
-        const { findings, file } = readText(text);
+        const { findings, pair } = openSheet(text);
         expect(findings).toHaveLength(1);
         expect(findings[0].message).toMatch(/See line \d+ of the file\.$/);
-        expect(file).toBeUndefined();
+        expect(pair).toBeUndefined();
         continue;
       }
-      const { file, findings } = readText(text);
-      if (file) expect(file).toEqual(value);
-      else expect(findings).toHaveLength(1);
+      const { pair, findings } = openSheet(text);
+      if (pair) expect(openSheet(value).pair).toEqual(pair);
+      else expect(findings).not.toEqual([]);
     }
   });
 });

@@ -8,6 +8,7 @@ import {
   closeSettings,
   addSheet,
 } from './helpers';
+import { requirement, valueField } from './circuit';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -25,11 +26,14 @@ const NOT_SEARCHABLE = [
 ];
 const SEARCHABLE = ['stages', 'otas', 'multistage']
   .flatMap((d) => readdirSync(`../sheets/${d}`).map((f) => `${d}/${f}`))
-  .filter((f) => f.endsWith('.json') && !NOT_SEARCHABLE.includes(f)).length;
+  .filter((f) => /^[^.]+\.json$/.test(f) && !NOT_SEARCHABLE.includes(f)).length;
 
 // The first test searches the whole library on the main thread, so it spends many seconds inside
 // one click. The panel must stay responsive while that happens.
 test.describe.configure({ timeout: 180_000 });
+
+/** The title of a sheet, which a field of its panel holds. */
+const titleOf = (panel: Locator) => panel.getByLabel('Title of the sheet');
 
 const titlesOf = (t: Locator) => t.locator('tr.row td.name b').allInnerTexts();
 
@@ -47,11 +51,10 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // A sheet panel of the designer's own, to prove the picker never writes into one. Pinned by
   // INDEX, not `.last()`: locators re-resolve on every use, so `.last()` would silently become
   // the panel the picker adds later — and the assertion meant to protect this one would be
-  // aimed at that one. Asserted on `.shead strong` (the title), never on `.shead`, whose sheet
-  // <select> lists every library title and so satisfies a text match on any sheet panel.
+  // aimed at that one.
   await addSheet(page);
   const own = page.locator('.grid .panel').nth(4);
-  await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
+  await expect(titleOf(own)).toHaveValue('Single NMOS gm/ID sizing');
 
   // The evaluations end each search here, and not the clock, so the result is the same on every
   // machine.
@@ -136,8 +139,9 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
 
   // Progressive: rows land while the run is still going (the stop button is still up).
+  // The first sheet takes about 1.6 s alone, and more than 5 s beside other tests.
   const rows = pk.locator('tr.row');
-  await expect(rows.first()).toBeVisible();
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
   await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
 
   // ...and the run finishes on its own, one candidate per searchable sheet.
@@ -215,33 +219,37 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // Handing off: the row opens a NEW sheet panel carrying the knobs the search found and the
   // spec fields the sheet consumed.
   const row = pk.locator('tr.row[data-path="multistage/two-stage-miller-ota"]');
-  const knob = row.locator('code[data-knob]').first();
-  // Named rather than asserted-through: if the search ever stops moving a knob on this sheet the
-  // failure should read as "no knob was reported", not as a locator timeout on a value read.
+  // The field of each gm/ID that the search moves stands at the transistor that states it.
+  const fields: Record<string, string> = {
+    gm_id_in: 'gm/ID of ino',
+    gm_id_ld1: 'gm/ID of ld1',
+    gm_id_s2: 'gm/ID of s2',
+  };
+  const knob = row.locator('code[data-knob^="gm_id_"]').first();
   await expect(knob).toBeVisible();
-  const knobName = await knob.getAttribute('data-knob');
+  const field = fields[(await knob.getAttribute('data-knob')) ?? ''];
   const knobValue = await knob.locator('.kv').innerText();
   expect(knobValue).toBeTruthy();
 
   await row.locator('button.open').click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   const opened = page.locator('.grid .panel').nth(5);
-  await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
+  await expect(titleOf(opened)).toHaveValue('Two-stage Miller OTA');
   // The row reads the knob as the field does, through the one formatter: the same number and
   // prefix, with the unit the field's label carries. The row joins number and prefix with a
   // no-break space; a field, which never wraps, with an ordinary one.
-  const knobField = opened.locator(`.svar[data-param="${knobName}"]`);
-  const fieldValue = await knobField.locator('.num').inputValue();
+  const fieldValue = await valueField(opened, field).inputValue();
   expect(fieldValue).toBeTruthy();
   expect(knobValue.replace(/\u00a0/g, ' ').startsWith(fieldValue)).toBe(true);
-  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
-  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
+  await expect(valueField(opened, 'V(vdd) VDD')).toHaveValue('1.8');
+  await expect(valueField(opened, 'CL')).toHaveValue('2 p');
   // The gain typed in dB reaches the sheet, which shows it in the same display unit: 32 dB.
-  await expect(opened.locator('.svar[data-param="Av_target"] .num')).toHaveValue('32');
-  await expect(opened.locator('.svar[data-param="Av_target"]')).toContainText('dB');
+  const target = requirement(opened, 'gain');
+  await expect(target.getByRole('textbox', { name: 'gain' })).toHaveValue('32');
+  await expect(target).toContainText('dB');
 
   // The designer's own sheet panel is untouched — the handoff appends, it never adopts.
-  await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
+  await expect(titleOf(own)).toHaveValue('Single NMOS gm/ID sizing');
 
   // The hand-off shows the new sheet in the sheets view; the picker keeps its results in its tab.
   await expect(page.locator('[data-view="sheets"]')).toHaveAttribute('aria-selected', 'true');
@@ -347,11 +355,10 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   // not typed has no tick.
   await ota.locator('button.open').click();
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.shead strong')).toHaveText('5T OTA');
-  await expect(sp.locator('[data-critical="gbw-spec"]')).not.toBeChecked();
-  await expect(sp.locator('[data-critical="noise-spec"]')).not.toBeChecked();
-  await expect(sp.locator('[data-critical="gain-spec"]')).not.toBeChecked();
-  await expect(sp.locator('[data-critical="offset-spec"]')).toBeChecked();
+  await expect(titleOf(sp)).toHaveValue('5T OTA');
+  for (const name of ['GBW', 'noise', 'gain'])
+    await expect(sp.getByRole('checkbox', { name: `${name} is critical` })).not.toBeChecked();
+  await expect(sp.getByRole('checkbox', { name: 'offset is critical' })).toBeChecked();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
 });
 
@@ -452,7 +459,7 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   // the margin cell shows a dash, and its tooltip gives the smallest margin and its requirement.
   await expect(
     pk.locator('tr.row td.mar[title^="No critical requirement of this design fails."]').first(),
-  ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, for .+\.$/);
+  ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s(%|mV), for .+\.$/);
 
   expect(errors).toEqual([]);
 });

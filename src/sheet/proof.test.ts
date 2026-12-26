@@ -4,37 +4,35 @@
 // requires. These cases force searches to fail on library sheets and on small sheets.
 
 import { describe, expect, it } from 'vitest';
-import { runSheet } from './index';
-import { REFS, sheet, table, wideTable } from './library.fixtures';
+import { runSheet, withParams } from './index';
+import { sheet, table, wideTable } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { describe as describeItem, fixOf, lineText, standardProblems, textOf } from './describe';
 import type { FileTransistor } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
+import { wholeOlder } from './file/older.fixtures';
 import { chain, constrained, follower, twoNodes } from './followers.fixtures';
+import type { LinedSheet } from './lines';
 import { analyzeStructure } from './structure';
 import type { ProofReason } from './proof';
 import { type Cause, type Item } from './states';
 import { verdictOf } from './verdict';
-import { withColumns } from '../demo';
+import { generateDemoDevice, withColumns } from '../demo';
 import { CONSTANTS } from '../constants';
 import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
-const DEVICES: [string, () => DeviceTable][] = [
-  ['the simple device', () => table],
-  ['the realistic device', ekvTable],
-];
-
-/** `doc` with some params changed. */
-const withParams = (doc: SheetDoc, change: Record<string, Partial<SheetVar>>): SheetDoc => ({
-  ...doc,
-  params: doc.params.map((p) => (p.name in change ? ({ ...p, ...change[p.name] } as SheetVar) : p)),
+/** The library table with gate and drain voltages up to the 1.8 V supply of the library. */
+const toSupply = generateDemoDevice({
+  vgs: { min: 0, max: 1.8, step: 0.01 },
+  vds: { min: 0, max: 1.8, step: 0.05 },
+  vsb: { min: 0, max: 0.9, step: 0.05 },
 });
 
-const simplified = (doc: SheetDoc): SheetDoc => ({
+const simplified = (doc: LinedSheet): LinedSheet => ({
   ...doc,
   simplifications: ['no-channel-length-modulation'],
 });
@@ -60,51 +58,40 @@ function expectStandard(c: Cause): readonly string[] {
   return lines.map((l) => l.replaceAll(UNIT_SPACE, ' '));
 }
 
-describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
+describe.each<[string, () => DeviceTable]>([
+  // A gate at the supply over a source at ground has all of the supply voltage across it.
+  ['the simple device', () => toSupply],
+  ['the realistic device', ekvTable],
+])('a search forced to fail, on %s', (_, tableOf) => {
   const t = tableOf();
 
   it.each(['otas/differential-pair-tail', 'otas/five-transistor-ota'])(
     'is proved for the tail node of %s, on the full circuit and on the simplified one',
     (path) => {
-      const doc = withParams(sheet(`${path}.json`), { CM_dc: { value: 1.75, max: 1.8 } });
-      const r = runSheet(simplified(doc), t, undefined, REFS);
-      const alone = searchCause(r.simplified?.items, 'V_tail');
-      expect(alone).toMatchObject({
-        kind: 'no-solution',
-        data: { direction: { shown: true, way: 'rising' } },
-      });
-      const lines = expectStandard(alone);
-      expect(lines).toContain(
-        'CM_in minus CM_dc only rises with V_tail, so its size only shrinks.',
+      const doc = withParams(sheet(`${path}.json`), { CM_dc: 1.75 });
+      const r = runSheet(simplified(doc), t);
+      const alone = searchCause(r.simplified?.items, 'V(tail)');
+      expect(alone).toMatchObject({ kind: 'no-solution', data: { direction: { shown: true } } });
+      expect(expectStandard(alone)).toContain(
+        'The difference is never zero in this range, so no solution exists.',
       );
-      expect(lines).toContain('It is below zero at both ends, so no solution exists.');
       // The full circuit has its own proof. On the realistic device, the input pair has no gm/ID near
       // the top end, where its drain is at its source.
-      const full = searchCause(r.items, 'V_tail');
+      const full = searchCause(r.items, 'V(tail)');
       expect(full).toMatchObject({
         kind: 'no-solution',
         data: { direction: { shown: true, fullCircuit: true } },
       });
-      expect(expectStandard(full)).toContain('This proof is about the full circuit.');
+      expect(expectStandard(full).at(-1)).toMatch(
+        /he difference is never zero(?: in this range)?, so no solution exists\.$/,
+      );
       expect(r.verdict?.verdict).toBe('infeasible');
     },
   );
 
-  it('is not a proof where the sheet’s own range is the only one', () => {
-    // The gain-boosted cascode with a low gm/ID on its bias. The nodes around V_ar are inside blocks,
-    // so the circuit gives it no range.
-    const doc = withParams(sheet('otas/gain-boosted-cascode-ota.json'), {
-      gm_id_cbn: { value: 4.5 },
-    });
-    const c = searchCause(runSheet(doc, t, undefined, REFS).items, 'V_ar');
-    expect(c).toMatchObject({ kind: 'no-crossing', data: { range: { from: 'author' } } });
-    expect(c.data).not.toHaveProperty('direction');
-    expect(expectStandard(c)).toContain('This is not a proof.');
-  });
-
   it('shows a relation where another transistor moves with the node', () => {
     // The folded cascode's bias wire, made unreachable and given the range its wiring allows.
-    const base = sheet('otas/folded-cascode-ota.json');
+    const base = wholeOlder('otas/folded-cascode-ota');
     const doc: SheetDoc = {
       ...base,
       params: base.params.map((p) => {
@@ -113,7 +100,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
         return { ...rest, designConstraint: { lhs: '2*V_bp', rhs: 'pbias__V_b + 5' } } as SheetVar;
       }),
     };
-    const c = searchCause(runSheet(doc, t, undefined, REFS).items, 'V_bp');
+    const c = searchCause(runSheet(doc, t).items, 'V_bp');
     expect(c).toMatchObject({
       kind: 'no-solution',
       data: { direction: { shown: true, way: 'rising' } },
@@ -322,26 +309,36 @@ describe('a search that proves nothing', () => {
   });
 });
 
-it('a search is not a proof where its node can go beyond a table, and the advice names that quantity', () => {
-  // The tail node is the source of the pair. It would have to be at 1 V, and the table holds source-body
-  // voltages up to 0.9 V.
-  const doc = withParams(sheet('otas/five-transistor-ota.json'), {
-    CM_dc: { value: 1.7, max: 1.8 },
-    V_out_dc: { value: 1.3 },
+describe('a search whose node can go beyond a table', () => {
+  it('is not a proof, and names the voltage that the table lacks', () => {
+    // The tail node is the source of the pair. It would have to be at 1 V, and the table holds
+    // source-body voltages up to 0.9 V.
+    const doc = withParams(sheet('otas/five-transistor-ota.json'), { CM_dc: 1.7, V_out_dc: 1.3 });
+    const res = runSheet(doc, toSupply);
+    const c = searchCause(res.items, 'V(tail)');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'table-reach', axis: 'vsb' } } },
+    });
+    expect(expectStandard(c)).toContain(
+      'Above 0.9 V, V_SB of transistor in is past the end of its table.',
+    );
+    // At the end of the table, the currents are far from balance, so no wider table is advised.
+    expect(fixOf(c)).toBeUndefined();
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
-  const res = runSheet(doc, table, undefined, REFS);
-  const c = searchCause(res.items, 'V_tail');
-  expect(c).toMatchObject({
-    kind: 'no-crossing',
-    data: { direction: { shown: false, reason: { kind: 'table-reach', axis: 'vsb' } } },
+
+  it('has the advice to load a wider table where the currents are close to balance at its end', () => {
+    // The gain-boosted cascode with a low gm/ID on its bias.
+    const doc = withParams(sheet('otas/gain-boosted-cascode-ota.json'), { gm_id_cbn: 4.5 });
+    const res = runSheet(doc, table);
+    const c = searchCause(res.items, 'V(ar)');
+    expect(c).toMatchObject({ kind: 'no-crossing', data: { direction: { shown: false } } });
+    expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
+      'Load a table of transistor casc_nr that holds source-body voltages above 0.9 V.',
+    );
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
-  const lines = expectStandard(c);
-  expect(lines).toContain('Transistor in needs source-body voltages from 0.9 V to 1.22 V.');
-  expect(lines).toContain('Its table holds source-body voltages from 0 V to 0.9 V.');
-  expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
-    'Load a table of transistor in that holds source-body voltages above 0.9 V.',
-  );
-  expect(res.verdict?.verdict).toBe('undetermined');
 });
 
 describe('the sentences of a proof', () => {

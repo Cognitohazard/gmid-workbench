@@ -11,7 +11,7 @@ import type { EntryAbout, LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
 import { andList } from '../units';
 import { displayConversion } from '../units/display';
-import { checkUnit } from './labels';
+import { unitOfCheck } from './labels';
 import { quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 
@@ -1950,14 +1950,15 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
     else if (!axisEligible(p))
       error(
         engineSolved(p)
-          ? `the operating axis "${param}" moves a param the engine solves — the solve would discard it`
+          ? `The tool finds ${param}, so ${param} can't have an operating range.`
           : `the operating axis "${param}" moves a param that carries hold — a corner re-solves it, so the value would be discarded`,
       );
     for (const end of ['lo', 'hi'] as const) {
       const expr = a[end];
+      const its = `The ${end === 'lo' ? 'low' : 'high'} end of the operating range of ${param}`;
       const unread = endProblem(doc, expr);
       if (typeof expr !== 'string' || unread) {
-        error(`the operating axis "${param}": its ${end} end ${unread?.says}`, {
+        error(`${its} ${unread?.says}`, {
           ...{ kind: 'entry', field: end, key: param, value: expr, problem: 'syntax' },
           ...(unread?.refused ? { refused: unread.refused } : {}),
         });
@@ -1967,9 +1968,8 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
       const read = setReads(doc, expr);
       if (read.length)
         error(
-          `the operating axis "${param}" reads ${quoted(read)} at its ${end} end, which ` +
-            `${read.length > 1 ? 'are' : 'is'} not a typed value — an axis is defined by ` +
-            `numbers the designer gives: type the value`,
+          `${its} reads ${andList(read)}, which the designer does not type. ` +
+            'Type the end, or write it with typed values.',
         );
     }
   }
@@ -1977,9 +1977,8 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
   if (cycle) {
     error(
       cycle.length === 1
-        ? `the operating axis "${cycle[0]}" reads its own param at an end — type its ends`
-        : `the operating axes ${quoted(cycle)} read each other's params at their ends — ` +
-            `there is no order to set them in`,
+        ? `An end of the operating range of ${cycle[0]} reads ${cycle[0]} itself. Type both ends.`
+        : `The ends of the operating ranges of ${andList(cycle)} read each other. Type the ends of one of them.`,
     );
     return out;
   }
@@ -2234,8 +2233,9 @@ function displayUnitProblems(doc: LinedSheet): QAWarning[] {
     if (p.displayUnit && p.displayUnit !== p.unit && !displayConversion(p.unit, p.displayUnit))
       say(`param "${p.name}"`, p.displayUnit, p.unit, p.name);
   for (const c of doc.checks) {
-    const unit = checkUnit(doc, c);
-    if (c.displayUnit && c.displayUnit !== unit && !displayConversion(unit, c.displayUnit))
+    if (!c.displayUnit) continue;
+    const unit = unitOfCheck(doc, c);
+    if (c.displayUnit !== unit && !displayConversion(unit, c.displayUnit))
       say(`check "${c.id}"`, c.displayUnit, unit, c.id);
   }
   return out;

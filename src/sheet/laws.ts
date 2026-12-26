@@ -4,21 +4,23 @@
 
 import { currentsAt } from './balances';
 import { componentId } from './currents';
+import { withReads } from './file/names';
 import { flatCircuit, prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
-import { isLine } from './lines';
+import { isLine, type LinedSheet, type Member, type TransistorLine } from './lines';
 import type { Law, RelationData } from './states';
 import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
-import { GROUND, PATH_SEP, PROVIDE_SEP, withDots } from './types';
+import { GROUND, PATH_SEP, PROVIDE_SEP, isMadeName, withDots } from './types';
 import { unitOfRelation } from './units';
 import { nodeId, type VoltageStatement } from './voltages';
 
 export type LineLaw = Extract<Law, { kind: 'line' }>;
 
 /** That two expressions of the sheet at `path` are equal. The lines have `M1__gm` for what the file
- *  writes as `M1.gm`. */
+ *  writes as `M1.gm`. A number of a design keeps its name of the calculation, because its address can be the
+ *  other side, as in `M1.id` for a typed current. */
 export function lineLaw(left: string, right: string, path: string): LineLaw {
-  const [x, y] = [left, right].map(withDots);
+  const [x, y] = [left, right].map((side) => (isMadeName(side) ? side : withDots(side)));
   return { kind: 'line', left: x, right: y, path };
 }
 
@@ -138,12 +140,31 @@ export function gatesTo(
 /** The unknown of the V_GS of a transistor in a block or in the sheet. */
 const GATE = /^d:.*\.vgs$/;
 
-/** What a value of a sheet file has to meet, by the path of its sheet and its name. */
-export function lawIn(tree: SheetTree, path: string, name: string): Law | undefined {
+/** A sheet or a transistor with the numbers of this run, and what places it. */
+interface Placed {
+  readonly at: LinedSheet | TransistorLine;
+  readonly parent?: Placed;
+  readonly member?: Member;
+}
+
+/** The circuit of a run. Sheets that differ only in their numbers share the tree, so a number comes from
+ *  `levels` alone. */
+interface InRun {
+  readonly tree: SheetTree;
+  readonly levels: ReadonlyMap<string, Placed>;
+}
+
+/** What a value of a sheet file has to meet, by the path of its sheet and its name, in the names of that
+ *  sheet. */
+export const lawIn = (run: InRun, path: string, name: string): Law | undefined =>
+  seenFrom(run, path, lawAt(run, path, name));
+
+function lawAt(run: InRun, path: string, name: string): Law | undefined {
+  const { tree } = run;
   const law = tree.lawOf(`p:${path}${name}`);
   const level = tree.levels.get(path);
   if (!law || !level) return undefined;
-  if (law.kind === 'line') return withUnit(tree, law);
+  if (law.kind === 'line') return asWritten(run, law);
   const { node, part } = namesAt(level);
   if (law.kind === 'currents')
     return {
@@ -155,10 +176,28 @@ export function lawIn(tree: SheetTree, path: string, name: string): Law | undefi
   return { ...law, part: part(law.part), nodes: [high, low] };
 }
 
+/** A law in the names of the sheet at `path`. A line of a block below it reads `M1.gm`, which is `b1.M1.gm`
+ *  for that sheet. */
+function seenFrom({ tree }: InRun, path: string, law: Law | undefined): Law | undefined {
+  if (law?.kind !== 'line' || law.path === path || !law.path.startsWith(path)) return law;
+  const [from, to] = [tree.levels.get(law.path), tree.levels.get(path)];
+  if (!from || !to) return law;
+  const { node } = namesAt(to);
+  const inSheet = (side: string): string =>
+    withReads(side, (name, of) =>
+      of === 'node' ? node(wireAt(from, name)) : law.path.slice(path.length) + name,
+    );
+  return { ...law, left: inSheet(law.left), right: inSheet(law.right), path };
+}
+
 /** The line that a value of a sheet file follows from, for a message that says what to change: the one
  *  line of `required` or the one typed current behind the value, and else what the value itself has to
- *  meet. */
-export function lawBehind(tree: SheetTree, path: string, name: string): Law | undefined {
+ *  meet. Its names are those of the sheet at `path`. */
+export const lawBehind = (run: InRun, path: string, name: string): Law | undefined =>
+  seenFrom(run, path, lineBehind(run, path, name));
+
+function lineBehind(run: InRun, path: string, name: string): Law | undefined {
+  const { tree } = run;
   const value = `p:${path}${name}`;
   const by = relationsOf(tree.graph).get(value);
   const behind = by ? restsOn(tree.graph, by) : new Set();
@@ -167,8 +206,8 @@ export function lawBehind(tree: SheetTree, path: string, name: string): Law | un
   // A required gm gives the current of its transistor with its gm/ID.
   const givesCurrent = (id: string): boolean =>
     /\.gm$/.test(id) && isRead(`${id}_id`) && isRead(id.replace(/gm$/, 'id'));
-  const own = lawIn(tree, path, name);
-  if (own?.kind === 'line' && isRequired(tree, own) && own.left !== name && own.right !== name)
+  const own = lawAt(run, path, name);
+  if (own?.kind === 'line' && isRequired(run, own) && own.left !== name && own.right !== name)
     return own;
   const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }) => {
     const current = isLine(at) ? at.states.id?.written : undefined;
@@ -181,32 +220,48 @@ export function lawBehind(tree: SheetTree, path: string, name: string): Law | un
     return stated.flatMap((sides) => {
       const reads = sides.flatMap((side) => tree.reads(side, from).ids);
       const isBehind = reads.length > 0 && reads.every((x) => isRead(x) || givesCurrent(x));
-      return isBehind ? [withUnit(tree, lineLaw(...sides, from))] : [];
+      return isBehind ? [asWritten(run, lineLaw(...sides, from))] : [];
     });
   });
   return lines.length === 1 ? lines[0] : own;
 }
 
 /** Whether a line is one that its sheet requires, and no equation. */
-const isRequired = (tree: SheetTree, { left, right, path }: LineLaw): boolean => {
-  const at = tree.levels.get(path)?.at;
+const isRequired = (run: InRun, { left, right, path }: LineLaw): boolean => {
+  const at = run.tree.levels.get(path)?.at;
   return (
     !!at &&
     !isLine(at) &&
     Object.entries(at.required ?? {}).some((sides) => {
-      const law = lineLaw(...sides, path);
+      const law = asWritten(run, lineLaw(...sides, path));
       return law.left === left && law.right === right;
     })
   );
 };
 
-function withUnit(tree: SheetTree, law: LineLaw): LineLaw {
+/** The law with its unit, and with the number that a design gives in place of the name that it has in the
+ *  calculation. */
+function asWritten({ tree, levels }: InRun, law: LineLaw): LineLaw {
   const doc = tree.levels.get(law.path)?.at;
   if (!doc || isLine(doc)) return law;
   const inLines = (side: string): string =>
     side.replace(NAMES, (name) => name.replaceAll(PATH_SEP, PROVIDE_SEP));
   const unit = unitOfRelation(doc, inLines(law.left), inLines(law.right));
-  return unit === undefined ? law : { ...law, unit };
+  const [left, right] = [law.left, law.right].map((side) => {
+    const value = numberOf(levels.get(law.path), side);
+    return value === undefined ? side : String(value);
+  });
+  return { ...law, left, right, ...(unit === undefined ? {} : { unit }) };
+}
+
+/** The number of a design with this name of the calculation. A block has it from the sheet that places it. */
+function numberOf(level: Placed | undefined, name: string): number | undefined {
+  if (!level || isLine(level.at) || !isMadeName(name)) return undefined;
+  const { at, parent, member } = level;
+  const given = member && !isLine(member) ? member.params?.[name] : undefined;
+  if (given !== undefined) return typeof given === 'number' ? given : numberOf(parent, given);
+  const value = at.params.find((p) => p.name === name)?.value;
+  return Number.isFinite(value) ? value : undefined;
 }
 
 /** A name of a sheet file, such as `M1.gm`. */

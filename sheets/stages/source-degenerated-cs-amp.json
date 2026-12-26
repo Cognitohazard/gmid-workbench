@@ -1,110 +1,70 @@
 {
+  "formatVersion": 3,
   "title": "Source-degenerated CS amp",
-  "description": "A common-source stage with a source-degeneration resistor $R_s$. The degeneration lowers the effective transconductance to $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$ and raises the device output resistance by the same factor, so into an ideal load the intrinsic gain is unchanged; the payoff is linearity, since the stage transconductance is set by the (linear) resistor rather than the (nonlinear) device $g_m$. The cost is $R_s$'s own $4kT*R_s$ thermal noise, which reaches the input scaled by $(g_m + g_{mb})/g_m$, because the source drives the channel through the body as well as the gate. The device source sits $I_{bias}*R_s$ above ground, so its givens declare $V_{SB} = I_{bias}*R_s$ (body grounded) — and the resistor degenerates the source-body generator $g_{mb}$ along with $g_m$, since both currents flow through it. A table that carries no $g_{mb}$ column leaves the gain equations unresolved rather than quietly dropping the term. The gate is a port, driven by the stage before it; the drain is held at $V_{out}$, which the circuit outside the sheet sets, and $R_{load}$ is the small-signal load at the output, not a pull-up drawn from the supply. Nothing is solved. Sweep $R_s$ to trade gain and noise against linearity.",
-  "polarity": "n",
+  "description": "A common-source stage with a source-degeneration resistor $R_s$. The degeneration lowers the effective transconductance to $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$ and raises the device output resistance by the same factor, so into an ideal load the intrinsic gain is unchanged; the payoff is linearity, since the stage transconductance is set by the (linear) resistor rather than the (nonlinear) device $g_m$. The cost is $R_s$'s own $4kT*R_s$ thermal noise, which reaches the input scaled by $(g_m + g_{mb})/g_m$, because the source drives the channel through the body as well as the gate. The device source sits $I_{bias}*R_s$ above ground, so $V_{SB} = I_{bias}*R_s$ (body grounded) — and the resistor degenerates the source-body generator $g_{mb}$ along with $g_m$, since both currents flow through it. A table that carries no $g_{mb}$ column leaves the gain equations unresolved rather than quietly dropping the term. The gate is a port, driven by the stage before it; the drain is held at $V_{out}$, which the circuit outside the sheet sets, and $R_{load}$ is the small-signal load at the output, not a pull-up drawn from the supply. Sweep $R_s$ to trade gain and noise against linearity.",
   "params": [
-    { "name": "VDD", "label": "supply", "value": 1.8, "unit": "V", "role": "spec" },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.9,
-      "min": 0.2,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "drain DC voltage; the device vds is this minus the degenerated source voltage. Set outside this sheet, by whatever supplies I_bias at the drain and wherever R_load returns: the sheet uses R_load only as the small-signal load at the output, not as a pull-up from VDD",
-      "class": "independent"
-    },
-    {
-      "name": "R_load",
-      "label": "load resistor",
-      "value": 100e3,
-      "unit": "ohm",
-      "role": "spec",
-      "note": "load resistance presented to the stage output"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "R_load", "label": "load resistor", "owner": "spec", "unit": "ohm", "note": "load resistance presented to the stage output" },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 8,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
-      "note": "DC gain target: 8 (18 dB), the modest gain a degenerated stage keeps once the resistor has bought its linearity, the class of a linear front end or a variable-gain cell. An example, to be replaced with the design's own spec"
+      "note": "DC gain target: 8 (18 dB), the modest gain a degenerated stage keeps once the resistor has bought its linearity, the class of a linear front end or a variable-gain cell."
     },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 30e-9,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
       "note": "input-referred thermal density budget"
     },
-    {
-      "name": "I_bias",
-      "label": "bias current",
-      "value": 20e-6,
-      "min": 2e-6,
-      "max": 200e-6,
-      "unit": "A",
-      "role": "choice",
-      "note": "branch current budget"
-    },
-    {
-      "name": "gm_id",
-      "label": "gm/ID",
-      "value": 12,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
+    { "name": "I_bias", "label": "bias current", "owner": "choice", "unit": "A", "note": "branch current budget" },
+    { "name": "gm_id", "label": "gm/ID", "owner": "choice", "unit": "1/V" },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
     {
       "name": "R_s",
       "label": "degeneration resistor",
-      "value": 2e3,
-      "min": 100,
-      "max": 50e3,
+      "owner": "choice",
       "unit": "ohm",
-      "role": "choice",
-      "note": "degeneration resistor: larger R_s linearizes the stage (Gm -> 1/R_s) but lowers gain and adds 4kT*R_s noise",
-      "class": "independent"
+      "note": "degeneration resistor: larger R_s linearizes the stage (Gm -> 1/R_s) but lowers gain and adds 4kT*R_s noise"
     }
   ],
-  "givens": {
-    "L": "L",
-    "id": "I_bias",
-    "gm_id": "gm_id",
-    "vds": "V_out - I_bias*R_s",
-    "vsb": "I_bias*R_s",
-    "region": "saturation"
-  },
+  "ports": ["in"],
+  "imposed": { "out": null, "in": "find" },
+  "transistors": [
+    {
+      "name": "in",
+      "label": "Common-source input device, with a source resistor",
+      "type": "n",
+      "d": "out",
+      "g": "in",
+      "s": "src",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id",
+      "id": "I_bias"
+    }
+  ],
+  "elements": [{ "name": "rs", "kind": "R", "between": ["src", "gnd"], "value": "R_s" }],
   "equations": [
     {
       "name": "loop",
-      "expr": "1 + (gm + gmb)*R_s",
+      "expr": "1 + (in.gm + in.gmb)*R_s",
       "unit": "1",
-      "note": "degeneration factor: how far gm is traded for linearity and raised output resistance. The source-body generator sees the same resistor as gm, so it degenerates with it — the gmb term adds about a fifth on top of the gm term, and dropping it overstates the gain by roughly 7% on a sky130 tt realization of this stage (about 6% on the demo table)"
+      "note": "degeneration factor: how far gm is traded for linearity and raised output resistance. The source-body generator sees the same resistor as gm, so it degenerates with it — the gmb term adds about a fifth on top of the gm term, and dropping it overstates the gain by roughly 7% on a sky130 tt realization of this stage"
     },
     {
       "name": "Gm",
-      "expr": "gm/loop",
+      "expr": "in.gm/loop",
       "unit": "S",
       "note": "degenerated transconductance; approaches 1/R_s (resistor-set, linear) for (gm + gmb)*R_s >> 1"
     },
     {
       "name": "Rout_dev",
-      "expr": "(1/gds)*loop + R_s",
+      "expr": "(1/in.gds)*loop + R_s",
       "unit": "ohm",
       "note": "degeneration boosts the device output resistance by the same factor Gm is lowered"
     },
@@ -122,15 +82,15 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(vnth_m^2 + 4*k*T*R_s*((gm + gmb)/gm)^2)",
+      "expr": "sqrt(in.vnth_m^2 + 4*k*T*R_s*((in.gm + in.gmb)/in.gm)^2)",
       "unit": "V/sqrt(Hz)",
       "note": "channel noise is unchanged input-referred; the degeneration resistor's 4kT*R_s is a voltage in series with the source, and the source drives the channel through gm + gmb, so it refers to the gate through (gm + gmb)/gm, not 1. Without that factor the row read 4.5 % below the simulated density"
     },
     {
       "name": "cgg_in",
-      "expr": "cgg",
+      "expr": "in.cgg",
       "unit": "F",
-      "note": "estimate: the capacitance the input terminal presents — this stage's gate capacitance. The table carries the TOTAL gate capacitance with no gate-drain split, so nothing here can weight the two terminals by how much each one swings: the inverting drain would multiply its share, while the degenerated source follows PART of the gate swing — the fraction 1 - 1/loop, about a third at these defaults — and bootstraps that much of $C_{GS}$ away. The two corrections pull opposite ways and neither is computable from this data. No check reads it"
+      "note": "estimate: the capacitance the input terminal presents — this stage's gate capacitance. The table carries the TOTAL gate capacitance with no gate-drain split, so nothing here can weight the two terminals by how much each one swings: the inverting drain would multiply its share, while the degenerated source follows PART of the gate swing — the fraction 1 - 1/loop, about a third in the example — and bootstraps that much of $C_{GS}$ away. The two corrections pull opposite ways and neither is computable from this data. No check reads it"
     },
     {
       "name": "I_q",
@@ -140,24 +100,7 @@
     }
   ],
   "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -168,10 +111,5 @@
       "note": "thermal noise only. The check is advisory, because the value leaves out flicker noise, which can be the larger part inside the bandwidth. The thermal noise comes from the table where the table carries it, and from the γ = 1 estimate where it does not"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "in", "s": "src", "b": "gnd" },
-  "levels": { "out": "V_out" },
-  "elements": [{ "name": "rs", "kind": "R", "between": ["src", "gnd"], "value": "R_s" }],
-  "ports": ["in"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

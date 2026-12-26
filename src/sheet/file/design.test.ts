@@ -5,12 +5,15 @@ import { describe, expect, it } from 'vitest';
 import { countStatements } from '../count';
 import { lineText, placeLine, standardProblems } from '../describe';
 import { evaluateLines } from '../eval';
-import { libraryEntries, table } from '../library.fixtures';
+import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { treeOf } from '../structure';
-import { addressOf, nameAt, type SheetResult } from '../types';
-import { apart, converted, ota, settings, sizesOf, wired } from './circuits.fixtures';
+import { addressOf, isObject, nameAt, type SheetResult } from '../types';
+import { apart, ota, settings, sizesOf, wired } from './circuits.fixtures';
+import { wordsOf } from './address';
 import type { FileDesign, FileSheet, FileSized, FileTransistor } from './form';
+import { numberAt } from './number';
+import { lineReader } from './reads';
 import { readProject, readSheet, type FileFinding } from './read';
 import { split } from './split';
 
@@ -156,6 +159,51 @@ describe('a sheet with its design', () => {
     expect(sheet.params).toEqual([{ name: 'I_tail', owner: 'choice', unit: 'A' }]);
   });
 
+  it('lets an equation read a component by its name, also in the sheet of a block', () => {
+    const part = (name: string, kind: string, over = {}) => ({
+      ...{ name, kind, between: ['x', 'gnd'] },
+      ...over,
+    });
+    const filter = {
+      ...{ formatVersion: 3, title: 'filter', ports: ['x'], provides: ['R1'] },
+      elements: [part('R1', 'R')],
+    } as unknown as FileSheet;
+    const outer = {
+      ...{ formatVersion: 3, title: 'load', imposed: { x: null } },
+      elements: [part('CL', 'C', { testbench: true }), part('C2', 'C', { value: '2*CL' })],
+      blocks: [{ name: 'f', ref: 'filter', ports: { x: 'x' } }],
+      equations: [{ name: 'tau', expr: 'f.R1*(CL + C2)' }],
+      sheets: [{ name: 'filter', sheet: filter }],
+    } as unknown as FileSheet;
+    const lines = linesOf(outer, design({ 'V(x)': 1, 'CL.value': 1e-12, 'f.R1.value': 1e3 }));
+    expect(run(lines).values.tau / 3e-9).toBeCloseTo(1, 12);
+    const reader = lineReader(outer, lines);
+    expect([reader.missing, reader.unitOf('tau')]).toEqual([[], 's']);
+    expect(reader.mistakeIn('f1 = 1/(R*CL)', 'equation')).toBeUndefined();
+    expect(reader.mistakeIn('CL >= 1 pF', 'requirement')).toBeUndefined();
+  });
+
+  it('holds one node at the voltage of another one, or at a part of it', () => {
+    const { 'V(inn)': _, ...others } = values!;
+    const over = { min: 0.8, max: 1 };
+    const at = (inn: string) => {
+      const imposed = { ...sheet.imposed, inn };
+      const V_in = { value: 0.9, operatingRange: over };
+      return linesOf({ ...sheet, imposed }, { ...numbers, values: { ...others, 'V(inp)': V_in } });
+    };
+    const inputs = (inn: string) => {
+      const { nodes, rangeEnds } = evaluateLines(at(inn), table, undefined, { settings });
+      return [nodes, ...rangeEnds!.map((e) => e.nodes)].map((n) =>
+        ['inp', 'inn'].map((node) => n?.levels[node]?.level),
+      );
+    };
+    // It follows the other one to both ends of the operating range.
+    expect(inputs('V(inp)')).toEqual([0.9, 0.8, 1].map((v) => [v, v]));
+    expect(inputs('V(vdd)/2 - 5m')[0]).toEqual([0.9, 0.895]);
+    // A node that takes its own voltage has none.
+    expect(at('V(inn)').levels!.inn).toBe('V(inn)');
+  });
+
   it('can type what the tool finds, with a range, an operating range and a note', () => {
     const { lines } = readOta({
       'M1.gm_id': { value: 'find', range: { min: 5, max: 20 }, note: 'any' },
@@ -227,8 +275,8 @@ describe('a sheet with its design', () => {
     // Each gm/ID of a library sheet is left to find, and the design states the gm of its transistor.
     let found = 0;
     const missed: string[] = [];
-    for (const { path, doc } of libraryEntries()) {
-      const parts = split(converted(path, doc));
+    for (const path of LIBRARY.keys()) {
+      const parts = split(wholeFile(path));
       const base = evaluateLines(linesOf(parts.sheet, parts.design), table, undefined, {
         rangePoint: 'none',
       });
@@ -254,7 +302,7 @@ describe('a sheet with its design', () => {
       }
     }
     expect(missed).toEqual(['applications/gm-c-filter-pole in']);
-    expect(found).toBe(69);
+    expect(found).toBe(72);
   });
 });
 
@@ -284,6 +332,27 @@ describe('a design for a sheet with blocks', () => {
           expect(apart(inBlock[`${name}.${t}.${q}`], own[`${t}.${q}`])).toBeLessThan(1e-9);
     }
     expect(limitsOf(res)).toEqual({ 'a.sat': 0.05, 'b.sat': 0.1 });
+  });
+
+  it('gives each number of a result by its name in the file', () => {
+    const res = run(lined());
+    const { W, vgs } = sizesOf(res).get('a.M1')!;
+    const { values: inA = {} } = res.blocks!.find(({ name }) => name === 'a')!;
+    const names = {
+      'a.M1.W': W,
+      // The transistor is a diode.
+      'a.M1.vds': vgs,
+      'a.M1.id': inA.M1__id,
+      'V(vdd)': 1.8,
+      'a.V(d)': res.values['V(d_a)'],
+      'b.I_ref': 2e-5,
+      'b.M1.gm_id': 14,
+      'b.sat:limit': 0.1,
+    };
+    expect(Object.keys(names).map((name) => [name, numberAt(res, name)])).toEqual(
+      Object.entries(names),
+    );
+    expect(numberAt(res, 'a.M3.W')).toBeUndefined();
   });
 
   it('gives each place of a block its own table, headroom and simplifications', () => {
@@ -351,6 +420,22 @@ describe('a design for a sheet with blocks', () => {
       'error in the design at values/b.M1.L: The sheet sets L of b.M1 by a.M1.L. ' +
         "The design's value for it is not used.",
     ]);
+  });
+
+  it('names the one number of a library sheet that is left out', () => {
+    const missed = [...LIBRARY.keys()].flatMap((path) => {
+      const { sheet: circuit, design: example } = split(wholeFile(path));
+      const typed = Object.entries(example.values ?? {}).filter(([, v]) => {
+        return typeof (isObject(v) ? v.value : v) === 'number';
+      });
+      return typed.flatMap(([address]) => {
+        const { [address]: _, ...others } = example.values!;
+        const left = leftIn(readSheet(circuit, { ...example, values: others }).lines!);
+        return left.includes(wordsOf(address)) ? [] : [`${path}: ${address}`];
+      });
+    });
+    // This transistor states its gm, which reads the value to find, so its line is not without a statement.
+    expect(missed).toEqual(['applications/sc-settling-to-ota-spec: in.gm_id']);
   });
 
   it('names what is left to set by its place', () => {

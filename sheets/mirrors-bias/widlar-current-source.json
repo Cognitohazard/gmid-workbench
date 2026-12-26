@@ -1,142 +1,89 @@
 {
+  "formatVersion": 3,
   "title": "Widlar current source",
-  "description": "A Widlar source generates a small, well-defined output current from a larger reference without a large resistor. The reference device is the library's NMOS bias reference, diode-connected at $I_{in}$ delivered by an ideal source; the output device shares the gate but has a source resistor $R_s$, so its gate-source voltage is lower than the reference's by exactly the IR drop it develops: $V_{GS,ref} - V_{GS,out} = I_{out}*R_s$. That single equation sets the output current, and it is the one unknown this sheet solves: you pick the resistor $R_s$ and the width ratio, and the engine searches $I_{out}$ between its min and max for the current at which the output device, sized at that current, sits exactly $I_{out}*R_s$ below the reference's gate-source voltage. It is one named unknown searched in a stated range against the lookup tables, not a nodal solve. The fixed-point check reports the identity that search makes hold, and fails where the search does not settle. Because the output runs at a lower current density than the reference, its $V_{GS}$ sits below the reference's, so the difference is positive only when $I_{out} < I_{in}$. The output device's source sits $I_{out}*R_s$ above ground, declared as its $V_{SB}$. Both gates sit on the reference's diode node, so no gate is a port; the output node is held at $V_{out}$, the voltage of the node the source drives, and the supply the reference's ideal source draws from is a port.",
-  "polarity": "n",
+  "description": "A Widlar source generates a small, well-defined output current from a larger reference without a large resistor. The reference device is the library's NMOS bias reference, diode-connected at $I_{in}$ delivered by an ideal source; the output device shares the gate but has a source resistor $R_s$, so its gate-source voltage is lower than the reference's by exactly the IR drop it develops: $V_{GS,ref} - V_{GS,out} = I_{out}*R_s$. That single equation sets the output current, with the resistor $R_s$ and the width ratio that you choose. The tool finds the voltage of the output device's source, and the current follows from it. Because the output runs at a lower current density than the reference, its $V_{GS}$ sits below the reference's, so the difference is positive only when $I_{out} < I_{in}$. The output device's source sits $I_{out}*R_s$ above ground, which is its $V_{SB}$. Both gates sit on the reference's diode node, so no gate is a port; the output node is held at $V_{out}$, the voltage of the node the source drives, and the supply the reference's ideal source draws from is a port.",
   "params": [
-    {
-      "name": "I_in",
-      "label": "input current",
-      "value": 20e-6,
-      "unit": "A",
-      "role": "spec",
-      "note": "reference current into the diode device",
-      "class": "independent"
-    },
-    {
-      "name": "I_out",
-      "label": "output current",
-      "value": 5e-6,
-      "min": 1e-6,
-      "max": 20e-6,
-      "unit": "A",
-      "role": "choice",
-      "solveFor": "delta_vgs/R_s",
-      "note": "the output current: the current at which the gate-source step from the reference to the output device equals the drop that current develops across R_s. Solved, not set: the engine searches for it between min and max, so the stored value is never read. A positive step needs it below I_in"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "I_in", "label": "input current", "owner": "spec", "unit": "A", "note": "reference current into the diode device" },
     {
       "name": "R_s",
       "label": "degeneration resistor",
-      "value": 10000,
-      "min": 100,
-      "max": 200000,
+      "owner": "choice",
       "unit": "ohm",
-      "role": "choice",
-      "note": "output-device source resistor; sets the gate-source difference I_out*R_s",
-      "class": "independent"
+      "note": "output-device source resistor; sets the gate-source difference I_out*R_s"
     },
     {
       "name": "M_ratio",
       "label": "mirror ratio",
-      "value": 1,
-      "min": 1,
-      "max": 8,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
       "note": "output/reference width ratio (a unit-device multiple); usually 1"
     },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.9,
-      "min": 0.05,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "DC voltage of the node the source drives",
-      "class": "independent"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 1e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "gm_id_r",
-      "label": "gm/ID of r",
-      "value": 8,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "reference-device inversion"
-    }
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
+    { "name": "gm_id_r", "label": "gm/ID of r", "owner": "choice", "unit": "1/V", "note": "reference-device inversion" }
   ],
+  "ports": ["vsup"],
+  "imposed": { "vsup": "VDD", "out": null },
   "blocks": [
     {
       "name": "ref",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_in", "L_ref": "L", "gm_id_ref": "gm_id_r" },
-      "ports": { "vdd": "vsup", "vb": "ngate" }
+      "ports": { "vdd": "vsup", "vb": "ngate" },
+      "params": { "VDD": "VDD", "I_ref": "I_in", "ref.L": "L", "ref.gm_id": "gm_id_r" }
     }
   ],
-  "givens": {
-    "L": "L",
-    "W": "M_ratio*ref__W",
-    "id": "I_out",
-    "vds": "V_out - I_out*R_s",
-    "vsb": "I_out*R_s",
-    "region": "saturation"
-  },
+  "transistors": [
+    {
+      "name": "out",
+      "label": "Output device, with the resistor at its source",
+      "type": "n",
+      "d": "out",
+      "g": "ngate",
+      "s": "src",
+      "b": "gnd",
+      "L": "L",
+      "W": "M_ratio*ref.ref.W"
+    }
+  ],
+  "elements": [{ "name": "rs", "kind": "R", "between": ["src", "gnd"], "value": "R_s" }],
   "equations": [
     {
       "name": "delta_vgs",
-      "expr": "ref__vgs - vgs",
+      "expr": "ref.ref.vgs - out.vgs",
       "unit": "V",
       "note": "the actual gate-source step from the reference to the output device"
     },
-    {
-      "name": "vgs_drop",
-      "expr": "I_out*R_s",
-      "unit": "V",
-      "note": "the gate-source step the resistor develops at the output current"
-    },
+    { "name": "vgs_drop", "expr": "I_out*R_s", "unit": "V", "note": "the gate-source step the resistor develops at the output current" },
     {
       "name": "Rout",
-      "expr": "ro*(1 + (gm + gmb)*R_s) + R_s",
+      "expr": "out.ro*(1 + (out.gm + out.gmb)*R_s) + R_s",
       "unit": "ohm",
       "note": "output resistance boosted by the local series feedback of the source resistor, with the resistor's own series contribution added back. Both source-referred generators drive current through R_s, so gmb belongs inside the factor — the same form the degenerated mirror uses. This is the number a stage loading the source sees"
     },
     {
       "name": "V_out_min",
-      "expr": "I_out*R_s + vdsat",
+      "expr": "I_out*R_s + out.vdsat",
       "unit": "V",
       "note": "the output compliance floor: the output device's saturation voltage on top of the source-resistor drop. The output device's saturation region holds the output above it"
+    },
+    {
+      "name": "I_out",
+      "label": "output current",
+      "expr": "delta_vgs/R_s",
+      "unit": "A",
+      "note": "the output current: the current at which the gate-source step from the reference to the output device equals the drop that current develops across R_s. A positive step needs it below I_in"
     }
   ],
   "checks": [
     {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "the output operating point must stay within the data's weak-inversion ceiling"
-    },
-    {
       "id": "widlar-fixed-point",
       "label": "Widlar loop",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "delta_vgs",
       "op": "==",
       "rhs": "vgs_drop",
       "tolPct": 2,
-      "note": "the defining Widlar equation V_GS_ref - V_GS_out = I_out*R_s. The search on I_out makes it hold, so this check is the identity that search solves: it fails only where the search did not settle"
+      "note": "the defining Widlar equation V_GS_ref - V_GS_out = I_out*R_s. I_out is the step divided by R_s, so this always holds"
     },
     {
       "id": "widlar-steps-down",
@@ -148,10 +95,5 @@
       "note": "a Widlar source produces a fraction of the reference current; a positive gate-source step needs I_out < I_in"
     }
   ],
-  "provides": ["Rout"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "ngate", "s": "src", "b": "gnd" },
-  "levels": { "out": "V_out" },
-  "elements": [{ "name": "rs", "kind": "R", "between": ["src", "gnd"], "value": "R_s" }],
-  "ports": ["vsup"]
+  "provides": ["Rout"]
 }

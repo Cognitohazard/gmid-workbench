@@ -15,7 +15,7 @@ import { escapeHtml, qLabel } from './labels';
 import { FUNCTIONS } from './typingwords';
 import { inList } from './viewernames';
 
-const { at, entryOf, listOf, unitsIn } = sheetFile;
+const { at, entryOf, fieldAt, listOf, unitsIn } = sheetFile;
 
 /** The value of a name in the design, or what it waits for. Undefined where it is not calculated. */
 export type ValueFor = (name: string) => ShownValue | undefined;
@@ -29,7 +29,10 @@ function meaningOfValue(file: sheetFile.FileSheet, name: string): string {
     label?: string;
     expr?: string;
   };
-  const element = listOf(file, 'elements').find((e) => 'value' in e && e.value === name);
+  // A component without a name for its value is read by its own name.
+  const element = listOf(file, 'elements').find(
+    (e) => e.name === name || at(e, ['value']) === name,
+  );
   const kind = ELEMENT_WORDS.find(([key]) => key === element?.kind)?.[1];
   return entry.label ?? entry.expr ?? kind ?? 'value';
 }
@@ -46,9 +49,12 @@ export function sheetNames(
 ): TypedName[] {
   /** The number that a designer typed for a value, which needs no calculation. */
   const typedNumber = (name: string): string | undefined => {
-    const entry = at(file, entryOf(file, 'value', name) ?? []);
-    const value = at(entry, ['value']);
-    const { unit, displayUnit } = unitsIn(entry);
+    const definition = entryOf(file, 'value', name);
+    const path = [...(definition ?? entryOf(file, 'part', name) ?? []), 'value'];
+    const value = at(file, path);
+    const { unit, displayUnit } = definition
+      ? unitsIn(at(file, definition))
+      : (fieldAt(file, path) ?? {});
     return typeof value === 'number' ? valueText(value, unit, displayUnit) : undefined;
   };
   const names = reader.names(kind).map(({ name, of }): TypedName => {

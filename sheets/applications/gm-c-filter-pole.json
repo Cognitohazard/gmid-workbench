@@ -1,169 +1,97 @@
 {
+  "formatVersion": 3,
   "title": "Gm-C filter pole",
   "description": "One transconductor-capacitor integrator pole, $f_c = g_m/(2*\\pi*C_{int})$, sized from the cutoff spec. $g_m$ is fixed by $f_c$ into the integrating capacitor with an over-design factor, and $g_m/I_D$ is the efficiency choice. The netlist draws the transconductor as an NMOS differential pair with an ideal tail source, an ideal current source as each load, and $C_{int}$ on each output. It holds the balanced state with no input signal. The inputs and the outputs sit at one common mode, because each integrator of a filter drives the input of the next one. The sheet reports $V^*$ as a small-signal proxy for the linear range, checks the integrated input noise (thermal floor plus a $1/f$ tail) against a budget, and estimates the dynamic range. It assumes a single dominant pole. A simulation confirms the large-signal linearity. A filter sheet can use this pole as one of several.",
-  "polarity": "n",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "CM_dc",
       "label": "input and output CM",
-      "value": 1.0,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the common mode of the inputs and of the outputs. A common-mode loop, which is not drawn, holds the outputs there",
-      "class": "independent"
+      "note": "the common mode of the inputs and of the outputs. A common-mode loop, which is not drawn, holds the outputs there"
     },
-    {
-      "name": "f_c",
-      "label": "cutoff frequency",
-      "value": 10000000.0,
-      "unit": "Hz",
-      "role": "spec",
-      "note": "integrator cutoff frequency",
-      "class": "independent"
-    },
-    {
-      "name": "C_int",
-      "label": "integrating capacitor",
-      "value": 2e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "integrating capacitor",
-      "class": "independent"
-    },
+    { "name": "f_c", "label": "cutoff frequency", "owner": "spec", "unit": "Hz", "note": "integrator cutoff frequency" },
+    { "name": "C_int", "label": "integrating capacitor", "owner": "spec", "unit": "F", "note": "integrating capacitor" },
     {
       "name": "od_factor",
       "label": "over-design factor",
-      "value": 0.2,
-      "min": 0,
-      "max": 1,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
-      "note": "over-design factor on gm for parasitic pole loading and PVT",
-      "class": "independent"
+      "note": "over-design factor on gm for parasitic pole loading and PVT"
     },
-    {
-      "name": "gm_id_in",
-      "label": "gm/ID",
-      "value": 12,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "transconductor inversion choice",
-      "class": "independent"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 5e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "V_tail",
-      "label": "tail node",
-      "value": 0.2,
-      "min": 0.02,
-      "max": 1.0,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "CM_in",
-        "rhs": "CM_dc"
-      },
-      "note": "the tail node, which the engine finds: it searches between min and max until the pair needs exactly the input common mode CM_dc"
-    },
-    {
-      "name": "vstar_floor",
-      "label": "V* floor",
-      "value": 0.1,
-      "unit": "V",
-      "role": "spec",
-      "note": "saturation-headroom floor"
-    },
+    { "name": "gm_id_in", "label": "gm/ID", "owner": "choice", "unit": "1/V", "note": "transconductor inversion choice" },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
+    { "name": "vstar_floor", "label": "V* floor", "owner": "spec", "unit": "V", "note": "saturation-headroom floor" },
     {
       "name": "fco_est",
       "label": "flicker corner",
-      "value": 8000000.0,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "flicker corner estimate — about 8.4 MHz was measured on a sky130 typical-corner realization of this stage at the shipped operating point, so the megahertz class is the honest default rather than the tens of kilohertz an older process would suggest. It stays an estimate; read fco from the table when it carries noise PSDs. At this corner the shipped defaults overrun vn_target on purpose — the red advisory is the 1/f tail made visible. Widen the budget, shrink the band, or spend transconductance to close it"
+      "note": "flicker corner estimate — about 8.4 MHz was measured on sky130 at the typical corner, with the numbers of the example. So expect megahertz here, and not the tens of kilohertz of an older process. It stays an estimate; read fco from the table when it carries noise PSDs. The example misses vn_target because of the 1/f noise. To meet it, allow more noise, narrow the band or spend more transconductance"
     },
-    {
-      "name": "f_lo",
-      "label": "noise band from",
-      "value": 1,
-      "unit": "Hz",
-      "role": "spec",
-      "note": "noise integration band, lower limit"
-    },
+    { "name": "f_lo", "label": "noise band from", "owner": "spec", "unit": "Hz", "note": "noise integration band, lower limit" },
     {
       "name": "f_hi",
       "label": "noise band to",
-      "value": 10000000.0,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
       "note": "noise integration band, upper limit (typically the passband edge)"
     },
-    {
-      "name": "vn_target",
-      "label": "input noise",
-      "value": 5e-5,
-      "unit": "V",
-      "role": "spec",
-      "note": "integrated input-referred noise, RMS"
-    },
+    { "name": "vn_target", "label": "input noise", "owner": "spec", "unit": "V", "note": "integrated input-referred noise, RMS" },
     {
       "name": "V_sig_pk",
       "label": "peak signal",
-      "value": 0.3,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "peak input signal amplitude for the dynamic-range estimate"
     },
-    {
-      "name": "DR_target",
-      "label": "dynamic range",
-      "value": 60,
-      "unit": "dB",
-      "role": "spec",
-      "note": "dynamic-range target"
-    },
+    { "name": "DR_target", "label": "dynamic range", "owner": "spec", "unit": "dB", "note": "dynamic-range target" },
     {
       "name": "ft_margin",
       "label": "fT margin",
-      "value": 5,
-      "min": 2,
-      "max": 20,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "how many times faster than f_c the transconductor must be"
     }
   ],
-  "givens": {
-    "L": "L",
-    "id": "I_side",
-    "gm_id": "gm_id_in",
-    "vds": "CM_dc - V_tail",
-    "vsb": "V_tail",
-    "region": "saturation"
-  },
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc", "outp": "CM_dc", "outn": "CM_dc" },
+  "transistors": [
+    {
+      "name": "in",
+      "label": "Input-pair device",
+      "type": "n",
+      "d": "outn",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id_in"
+    },
+    {
+      "name": "in_b",
+      "label": "Input-pair device, second side",
+      "type": "n",
+      "d": "outp",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd",
+      "placed": "in"
+    }
+  ],
+  "elements": [
+    { "name": "itail", "kind": "I", "between": ["tail", "gnd"], "value": "2*I_side" },
+    { "name": "iload_p", "kind": "I", "between": ["vdd", "outp"], "value": "I_side" },
+    { "name": "iload_n", "kind": "I", "between": ["vdd", "outn"], "value": "I_side" },
+    { "name": "Cint_p", "kind": "C", "between": ["outp", "gnd"], "value": "C_int" },
+    { "name": "Cint_n", "kind": "C", "between": ["outn", "gnd"], "value": "C_int" }
+  ],
   "equations": [
     {
       "name": "CM_in",
-      "expr": "V_tail + vgs",
+      "expr": "V(tail) + in.vgs",
       "unit": "V",
-      "note": "the input common mode that the pair needs at this tail node. The engine moves the tail node until this equals CM_dc"
+      "note": "the input common mode that the pair needs at this tail node. It equals CM_dc, because the tail node settles where it does"
     },
     {
       "name": "I_side",
@@ -173,57 +101,37 @@
     },
     {
       "name": "V_lin",
-      "expr": "vstar",
+      "expr": "in.vstar",
       "unit": "V",
       "note": "V* as a small-signal linear-range proxy; true linearity is topology-dependent, estimate"
     },
     {
       "name": "vn_dens",
-      "expr": "vnth_m",
+      "expr": "in.vnth_m",
       "unit": "V/sqrt(Hz)",
       "note": "input-referred thermal density, read from the table's own noise where it carries it and from the γ = 1 estimate otherwise"
     },
     {
       "name": "vn_int",
-      "expr": "noise_rms(vnth_m^2, fco_est, f_lo, f_hi, 1)",
+      "expr": "noise_rms(in.vnth_m^2, fco_est, f_lo, f_hi, 1)",
       "unit": "V",
       "note": "integrated input noise over the band: thermal floor plus a 1/f tail with corner fco_est"
     },
-    {
-      "name": "V_sig_rms",
-      "expr": "V_sig_pk/sqrt(2)",
-      "unit": "V",
-      "note": "RMS of the peak sinusoid"
-    },
+    { "name": "V_sig_rms", "expr": "V_sig_pk/sqrt(2)", "unit": "V", "note": "RMS of the peak sinusoid" },
     {
       "name": "DR_dB",
       "expr": "20*log10(V_sig_rms/vn_int)",
       "unit": "dB",
       "note": "dynamic range: max signal over integrated noise; estimate, sim confirms with distortion"
     },
-    {
-      "name": "ft_dev",
-      "expr": "gm/(2*pi*cgg)",
-      "unit": "Hz",
-      "note": "transconductor transit frequency from its own gate cap"
-    }
+    { "name": "ft_dev", "expr": "in.gm/(2*pi*in.cgg)", "unit": "Hz", "note": "transconductor transit frequency from its own gate cap" }
   ],
   "checks": [
     {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_in",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
       "id": "headroom",
       "label": "headroom",
-      "kind": "physical",
-      "lhs": "vstar",
+      "kind": "critical",
+      "lhs": "in.vstar",
       "op": ">=",
       "rhs": "vstar_floor",
       "note": "transconductor stays in saturation with headroom"
@@ -249,65 +157,11 @@
     {
       "id": "device-fast-enough",
       "label": "device fT",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "ft_dev",
       "op": ">=",
       "rhs": "ft_margin*f_c",
       "note": "the transconductor's fT must clear the pole it sets with margin; estimate-grade"
-    }
-  ],
-  "formatVersion": 2,
-  "nodes": [
-    {
-      "d": "outn",
-      "g": "vinp",
-      "s": "tail",
-      "b": "gnd"
-    },
-    {
-      "d": "outp",
-      "g": "vinn",
-      "s": "tail",
-      "b": "gnd"
-    }
-  ],
-  "levels": {
-    "vdd": "VDD",
-    "vinp": "CM_dc",
-    "vinn": "CM_dc",
-    "outp": "CM_dc",
-    "outn": "CM_dc"
-  },
-  "elements": [
-    {
-      "name": "itail",
-      "kind": "I",
-      "between": ["tail", "gnd"],
-      "value": "2*I_side"
-    },
-    {
-      "name": "iload_p",
-      "kind": "I",
-      "between": ["vdd", "outp"],
-      "value": "I_side"
-    },
-    {
-      "name": "iload_n",
-      "kind": "I",
-      "between": ["vdd", "outn"],
-      "value": "I_side"
-    },
-    {
-      "name": "Cint_p",
-      "kind": "C",
-      "between": ["outp", "gnd"],
-      "value": "C_int"
-    },
-    {
-      "name": "Cint_n",
-      "kind": "C",
-      "between": ["outn", "gnd"],
-      "value": "C_int"
     }
   ]
 }

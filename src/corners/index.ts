@@ -147,6 +147,7 @@ import {
   PATH_SEP,
   blockPath,
   isHardCheck,
+  nameIn,
   rangePoints,
   type CornerKey,
   type RangePoint,
@@ -1456,11 +1457,12 @@ export interface ConditionSweep extends SheetSweep {
  * rests on an assumed level — carries no margins and no verdict; one that ran and did not complete
  * carries what it measured with `complete` false, as a plain sweep's does. Neither passes, and the
  * reason is the run's, as the condition breakdown reports it. Validation and binding collection run
- * once for the sweep, as sweepOf validates once. Pure; never throws.
+ * once for the sweep, as sweepOf validates once. `at` names the parameter as in sweepSheet. Pure; never
+ * throws.
  */
 export function sweepAtCondition(
   doc: SheetDoc | LinedSheet,
-  param: string,
+  at: string,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
@@ -1468,6 +1470,7 @@ export function sweepAtCondition(
   opts: SweepOptions & { readonly base?: ConditionKey; readonly points?: number } = {},
 ): ConditionSweep {
   const base = opts.base ?? key;
+  const param = nameIn(doc, at);
   const swept = withEnds(doc, param, opts.ends);
   const design = sameCondition(base, key) ? 'sized' : 'checked';
   const range = opts.range ?? 'not-checked';
@@ -1509,7 +1512,7 @@ export function sweepAtCondition(
     opts.windows ? sample : undefined,
     range,
   );
-  return { ...sweep, key, base, design };
+  return { ...sweep, param: at, key, base, design };
 }
 
 /** Why a condition that the engine declined has no design: the items that validation refused, else

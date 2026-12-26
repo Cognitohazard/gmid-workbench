@@ -2,12 +2,11 @@
 // not be checked. Neither changes a value or a verdict.
 
 import { describe, expect, it } from 'vitest';
-import { REFS, loadLibrary, table } from './library.fixtures';
-import { resolvedSheet, runSheet, validateSheet } from './index';
+import { loadLibrary, table } from './library.fixtures';
+import { runSheet, validateSheet } from './index';
 import { readSheet, type FileSheet } from './file';
 import { example, linesOfFile, sought } from './file/file.fixtures';
-import { linesOf, type LinedSheet } from './lines';
-import { olderForm } from './lines.fixtures';
+import type { LinedSheet } from './lines';
 import { unitsNotChecked, unitsNotCheckedText } from './units';
 import { describe as describeItem, standardProblems } from './describe';
 import type { SheetDoc } from './types';
@@ -70,8 +69,7 @@ const plain = (...equations: NonNullable<FileSheet['equations']>): FileSheet => 
 
 describe('the units of the library', () => {
   const library = loadLibrary().map(({ file, doc }) => [file, doc] as const);
-  it.each(library)('agree in every expression of %s', (_file, authored) => {
-    const lines = linesOf(resolvedSheet(authored, REFS).doc);
+  it.each(library)('agree in every expression of %s', (_file, lines) => {
     expect(unitWarnings(lines)).toEqual([]);
     expect(unitsNotChecked(lines)).toEqual([]);
   });
@@ -326,15 +324,6 @@ describe('values in parallel that are not resistances', () => {
       .map((i) => [...describeItem(i).lines]);
   };
 
-  const older = olderForm({
-    title: 'caps',
-    params: [
-      { name: 'C1', value: 1e-12, unit: 'F' },
-      { name: 'C2', value: 1e-12, unit: 'F' },
-    ],
-    equations: [],
-    checks: [],
-  });
   it.each<[string, LinedSheet | SheetDoc, string]>([
     [
       'an equation',
@@ -377,8 +366,21 @@ describe('values in parallel that are not resistances', () => {
     ],
     [
       'an end of the operating range',
-      { ...older, operatingRange: [{ name: 'hot', set: { C1: 'C1 || C2' } }] },
-      'Range end hot sets C1 to C1 || C2.',
+      linesOfFile(
+        caps({
+          params: [
+            ...caps({}).params!,
+            {
+              name: 'Cx',
+              owner: 'spec',
+              value: 1e-12,
+              unit: 'F',
+              operatingRange: { min: 1e-13, max: 'C1 || C2' },
+            },
+          ],
+        }),
+      ),
+      'The high end of Cx is C1 || C2.',
     ],
   ])('give no number in %s, and the result says what to write', (_place, doc, written) => {
     const lines = said(doc);

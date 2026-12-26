@@ -1,1167 +1,380 @@
 {
+  "formatVersion": 3,
   "title": "Gain-boosted cascode OTA",
-  "description": "A cascode OTA whose cascode devices are regulated by auxiliary 'booster' amplifiers (gain-boosting / regulated cascode). A booster senses the cascoded device's drain and drives the cascode gate to hold its source fixed, so the local feedback multiplies the cascode's own intrinsic gain by the booster gain: each side's output resistance becomes about $A_{v0,boost} * A_{v0,casc} * r_o$. The equations carry it whole: the booster turns the cascode's gate against its source, so the cascode answers through $(1 + A_{v0,boost}) g_m + g_{mb}$, and its own $r_o$ adds in series. That lifts the single-stage gain by the booster gain — often 20-40 dB — without adding a stack device or a second signal-path pole. The price is the booster's own bandwidth: it forms a pole-zero doublet that slows settling, so the closed-loop settling is estimate-grade and the sim owns sign-off. The stack is parameterized by its NODES: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$, and the output side's internal nodes $V_a$ (input drain) and $V_b$ (mirror drain) are held at the references the boosters regulate them to — every device $V_{DS}$ is a subtraction between adjacent nodes, every source-above-bulk device carries its true body bias, and the drops sum to the rail by construction. The tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and the pair shares what the tail delivers there — so the low end of the common-mode range is where the tail device runs out of drain-source voltage, and a check says so. Here one booster block models the regulation gain and is applied to both the NMOS and PMOS output cascodes. It is a stand-in, not a connected loop: its one gain device has its gate on a port and its drain on a node the sheet holds, so it supplies the gain the output-resistance equations read, and no booster loop is checked. The output-side cascode gates are therefore ports, where the boosters' outputs would connect, and the non-inverting input is held at $CM_{dc}$. A simulation of this wiring with only its ports driven therefore sees the unboosted cascode, at a small fraction of the gain the sheet reads; the boosted figure is checked by putting ideal boosters of the sheet's gain on those ports. The output is single-ended, through a current-mirror load whose two devices share a gate on the diode side's output node — where the diode side's two cascodes meet — so that node sits one mirror $V_{GS}$ below the supply while the output sits at $V_{out,dc}$, held there by the feedback the application closes around the amplifier. The diode side's output node is low-impedance, so its cascodes are biased rather than boosted: their gates are bias lines drawn with the branches that set them, each carrying its own programmed current — a stacked NMOS replica bias for the NMOS cascode, a diode on ground whose drop places the node under the cascode with a device at the cascode's inversion level stacked on it, and a diode-connected PMOS at a low inversion level for the PMOS cascode. The diode side's internal nodes, $V_{ar}$ and $V_{br}$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do, while the boosters hold the output side's at their references. The two sides of the stack therefore do not sit at the same voltages, and every device is drawn on its own side. The pair's two transistors are one width, each carrying its own share of what the tail delivers, and the mirror's output side copies its diode side's width and gate, so what it returns is read from the table at $V_b$. The share is solved so that the currents at the output node balance. The difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The bias branches' inversion levels place the diode side's nodes, and the offset is smallest where they put them at $V_a$ and $V_b$.",
-  "polarity": "n",
+  "description": "A cascode OTA whose cascode devices are regulated by auxiliary 'booster' amplifiers (gain-boosting / regulated cascode). A booster senses the cascoded device's drain and drives the cascode gate to hold its source fixed, so the local feedback multiplies the cascode's own intrinsic gain by the booster gain: each side's output resistance becomes about $A_{v0,boost} * A_{v0,casc} * r_o$. The equations carry it whole: the booster turns the cascode's gate against its source, so the cascode answers through $(1 + A_{v0,boost}) g_m + g_{mb}$, and its own $r_o$ adds in series. That lifts the single-stage gain by the booster gain — often 20-40 dB — without adding a stack device or a second signal-path pole. The price is the booster's own bandwidth: it forms a pole-zero doublet that slows settling, so the closed-loop settling is estimate-grade and the sim owns sign-off. The tail node sits where $CM_{in}$ equals $CM_{dc}$, and the output side's internal nodes $V_a$ (input drain) and $V_b$ (mirror drain) are held at the references the boosters regulate them to — every device $V_{DS}$ is a subtraction between adjacent nodes, every source-above-bulk device carries its true body bias, and the drops sum to the rail by construction. The tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and the pair shares what the tail delivers there — so the low end of the common-mode range is where the tail device runs out of drain-source voltage, and a check says so. One booster models the regulation gain and is applied to both the NMOS and PMOS output cascodes. It is a stand-in, not a connected loop: its one gain device has its gate on a port and its drain on a node the sheet holds, so it supplies the gain the output-resistance equations read, and no booster loop is checked. The output-side cascode gates are therefore ports, where the boosters' outputs would connect, and the non-inverting input is held at $CM_{dc}$. A simulation of this wiring with only its ports driven therefore sees the unboosted cascode, at a small fraction of the gain the sheet reads; the boosted figure is checked by putting ideal boosters of the sheet's gain on those ports. The output is single-ended, through a current-mirror load whose two devices share a gate on the diode side's output node — where the diode side's two cascodes meet — so that node sits one mirror $V_{GS}$ below the supply while the output sits at $V_{out,dc}$, held there by the feedback the application closes around the amplifier. The diode side's output node is low-impedance, so its cascodes are biased rather than boosted: their gates are bias lines drawn with the branches that set them, each carrying its own programmed current — a stacked NMOS replica bias for the NMOS cascode, a diode on ground whose drop places the node under the cascode with a device at the cascode's inversion level stacked on it, and a diode-connected PMOS at a low inversion level for the PMOS cascode. The diode side's internal nodes, $V_{ar}$ and $V_{br}$, sit under those gates, so wherever the design is held they move with the devices, as silicon's do, while the boosters hold the output side's at their references. The two sides of the stack therefore do not sit at the same voltages, and every device is drawn on its own side. The pair's two transistors are one width, each carrying its own share of what the tail delivers, and the mirror's output side copies its diode side's width and gate, so what it returns is read from the table at $V_b$. The two sides share the tail current so that the currents at the output node balance. The difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The bias branches' inversion levels place the diode side's nodes, and the offset is smallest where they put them at $V_a$ and $V_b$.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
-    {
-      "name": "CL",
-      "label": "load capacitance",
-      "value": 2e-12,
-      "unit": "F",
-      "role": "spec"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F" },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 10000,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
-      "note": "DC gain target: 10000 (80 dB), about 13-bit static accuracy in unity feedback, is the reason to boost a cascode, the class of a high-resolution switched-capacitor or pipeline stage. An example, to be replaced with the design's own spec"
+      "note": "DC gain target: 10000 (80 dB), about 13-bit static accuracy in unity feedback, is the reason to boost a cascode, the class of a high-resolution switched-capacitor or pipeline stage."
     },
     {
       "name": "GBW_target",
       "label": "GBW",
-      "value": 8000000.0,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "unity-gain bandwidth target into the 2 pF load; the boosters must be faster than this, which the booster-bandwidth equation reads against the same number. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target into the load; the boosters must be faster than this, which the booster-bandwidth equation reads against the same number."
     },
     {
       "name": "SR_target",
       "label": "slew rate",
-      "value": 5000000.0,
+      "owner": "spec",
       "unit": "V/s",
       "displayUnit": "V/µs",
-      "role": "spec",
-      "note": "slew-rate target: the tail current into the 2 pF load; 5 V/us moves a 0.5 V step in 100 ns, the range of a low-power single-stage OTA at a 20 uA tail. An example, to be replaced with the design's own spec"
+      "note": "slew-rate target: the tail current into the load; 5 V/us moves a 0.5 V step in 100 ns, the range of a low-power single-stage OTA at a 20 uA tail."
     },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 2.5e-8,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
-      "note": "input-referred thermal density budget; with each device's noise read from the tables, the equation lands near 27.1 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, the pair receiving less than the programmed tail current — just over this budget. No simulated floor exists for this topology"
+      "note": "input-referred thermal density budget; with each device's noise read from the tables, the equation lands near 27.1 nV/rtHz in the example on sky130 at the typical corner, just over its target. No simulated floor exists for this topology"
     },
     {
       "name": "CM_lo",
       "label": "input CM from",
-      "value": 0.9,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (the sweep put the widest closing range at 0.87-1.24 V on sky130 tt with the PMOS devices on the pfet table, at the shipped choices, the low end set by the tail device leaving saturation and the high end by the pair). The axis checks the ENDPOINT; the interior is the sweep's to show",
-      "class": "independent"
+      "note": "the lowest input common mode that the application presents. The tool checks the design there, with the sizes that it has at CM_dc. On sky130 at the typical corner and 27 °C, the design of the example meets its critical requirements from 0.87 V to 1.25 V. Below that the tail device leaves saturation, and above it the pair does"
     },
     {
       "name": "CM_hi",
       "label": "input CM to",
-      "value": 1.12,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "input CM range the application presents, high end — its ENDPOINT checked at the high end of the CM_dc operating axis the same way",
-      "class": "independent"
+      "note": "the highest input common mode that the application presents. The tool checks the design there, with the sizes that it has at CM_dc."
     },
     {
       "name": "CM_dc",
       "label": "input CM",
-      "value": 0.95,
-      "min": 0.6,
-      "max": 1.0,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the input common mode the application presents, which is the voltage of the non-inverting input vinp. The engine places the tail node so the sheet sits exactly here; sweep it to trace the common-mode axis. The slider stops where the stack does: with V_a holding the pair's drain low, the tail node cannot climb past its range and the topology genuinely cannot take a higher CM — the telescopic's known input-range ceiling",
-      "class": "independent"
+      "operatingRange": { "min": "CM_lo", "max": "CM_hi" },
+      "note": "the input common mode the application presents, which is the voltage of the non-inverting input vinp. V_a keeps the drain of the pair low, so this topology takes only a low common mode. The tool also checks the design at CM_lo and at CM_hi, with the sizes that it has here. To see what limits the range between and beyond them, sweep CM_dc"
     },
     {
       "name": "V_out_dc",
       "label": "output DC voltage",
-      "value": 0.9,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "output DC voltage; the NMOS nodes climb to it and the PMOS nodes descend to it. The two gain-boosted cascodes meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here",
-      "class": "independent"
-    },
-    {
-      "name": "V_tail",
-      "label": "tail node",
-      "value": 0.35,
-      "min": 0.1,
-      "max": 0.45,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "CM_in",
-        "rhs": "CM_dc"
-      },
-      "note": "the tail node — the pair's source and the tail device's drain. Solved rather than set: searched between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. An end of the range where the relation does not evaluate — the top end, where it leaves the pair too little room below V_a to size — is stepped inward silently, and the searched range is reported only if the search then fails; the input device declares that it must stay saturated, so its own saturation check owns that"
+      "note": "output DC voltage; the NMOS nodes climb to it and the PMOS nodes descend to it. The two gain-boosted cascodes meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here"
     },
     {
       "name": "V_a",
       "label": "NMOS internal node",
-      "value": 0.55,
-      "min": 0.2,
-      "max": 1.0,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "the output side's NMOS internal node: the output-side pair transistor's drain and its cascode's source. That transistor's vds is V_a - V_tail and its cascode's is V_out_dc - V_a, by construction. The NMOS-side booster holds this node: it is an amplifier with its own reference voltage, applied from outside this sheet, and this value is that reference",
-      "class": "independent"
+      "note": "the output side's NMOS internal node: the output-side pair transistor's drain and its cascode's source. That transistor's vds is V_a - V_tail and its cascode's is V_out_dc - V_a, by construction. The NMOS-side booster holds this node: it is an amplifier with its own reference voltage, applied from outside this sheet, and this value is that reference"
     },
     {
       "name": "V_b",
       "label": "PMOS internal node",
-      "value": 1.52,
-      "min": 0.8,
-      "max": 1.7,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "the output side's PMOS internal node: the mirror output device's drain and the output-side PMOS cascode's source. That mirror device's vds is VDD - V_b and its cascode's is V_b - V_out_dc, by construction. The diode side's node V_br has to clear the mirror's gate, one mirror V_GS below the supply, by the saturation voltage of its cascode, so both nodes sit high. The PMOS-side booster holds this node: it is an amplifier with its own reference voltage, applied from outside this sheet, and this value is that reference",
-      "class": "independent"
-    },
-    {
-      "name": "V_ar",
-      "label": "diode-side NMOS internal node",
-      "value": 0.55,
-      "min": 0.2,
-      "max": 0.9,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "V_ar + casc_nr__vgs",
-        "rhs": "cbn__V_c"
-      },
-      "note": "the diode side's NMOS internal node: the diode-side pair transistor's drain and its cascode's source. Solved, not set: that cascode's gate is the NMOS cascode bias line, so this is the node that hangs its own gate-source voltage under it, near the bias branch's bottom-diode drop. Searched between min and max; the stored value is never read"
-    },
-    {
-      "name": "V_br",
-      "label": "diode-side PMOS internal node",
-      "value": 1.52,
-      "min": 0.9,
-      "max": 1.7,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "V_br - abs(casc_pr__vgs)",
-        "rhs": "cbp__V_b"
-      },
-      "note": "the diode side's PMOS internal node: the mirror diode side's drain and the diode-side PMOS cascode's source. Solved, not set: that cascode's gate is the PMOS cascode bias line, so this is the node that sits its own gate-source voltage above it. The diode-side cascode's drain is the mirror's gate, one mirror V_GS below the supply, so the bias line sits low and this node high. Searched between min and max; the stored value is never read"
+      "note": "the output side's PMOS internal node: the mirror output device's drain and the output-side PMOS cascode's source. That mirror device's vds is VDD - V_b and its cascode's is V_b - V_out_dc, by construction. The diode side's node V_br has to clear the mirror's gate, one mirror V_GS below the supply, by the saturation voltage of its cascode, so both nodes sit high. The PMOS-side booster holds this node: it is an amplifier with its own reference voltage, applied from outside this sheet, and this value is that reference"
     },
     {
       "name": "out_share",
       "label": "output-side share",
-      "value": 0.5,
-      "min": 0.01,
-      "max": 0.99,
+      "owner": "choice",
+      "value": "find",
       "unit": "1",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "in__id",
-        "rhs": "mir__id"
-      },
-      "note": "the share of the tail current the pair's output-side transistor carries at rest — solved, not set. The output is a high-impedance node that the feedback around the amplifier holds at V_out_dc, so in the resting circuit the current that branch carries down is exactly the current the mirror's output side returns: the engine searches for the share at which the two are equal, the current law at the output node. The diode-side transistor carries the rest, so the two add up to what the tail delivers by construction. It is searched between 0.01 and 0.99; the stored value is never read"
+      "range": { "min": 0.01, "max": 0.99 },
+      "note": "the share of the tail current the pair's output-side transistor carries at rest. The output is a high-impedance node that the feedback around the amplifier holds at V_out_dc. So at rest that branch carries down exactly the current that the mirror's output side returns, which is KCL at the output node. The diode-side transistor carries the rest, so the two add up to what the tail delivers by construction."
     },
     {
       "name": "avt",
       "label": "Pelgrom A_VT",
-      "value": 5e-9,
+      "owner": "spec",
       "unit": "V*m",
-      "role": "spec",
       "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
       "label": "Pelgrom A_β",
-      "value": 1e-8,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
       "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
-    },
-    {
-      "name": "sign_p",
-      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
-      "value": 1,
-      "unit": "1",
-      "role": "spec",
-      "note": "vds sign convention of the PMOS-side tables: +1 for an N-style axis, -1 for a signed-PMOS axis",
-      "convention": "axis-sign"
     },
     {
       "name": "I_tail",
       "label": "tail current",
-      "value": 2e-5,
-      "min": 2e-6,
-      "max": 0.0002,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the bias reference is programmed to — the one tail current on this sheet that is typed. The tail device mirrors it 1:1 through the shared gate and delivers it less the mirror's drain-voltage error (the tail node normally sits below the reference's diode drop); slew rate, bandwidth and supply current are computed from what is delivered, not from this number",
-      "class": "independent"
+      "note": "the current the bias reference is programmed to — the one tail current on this sheet that is typed. The tail device mirrors it 1:1 through the shared gate and delivers it less the mirror's drain-voltage error (the tail node normally sits below the reference's diode drop); slew rate, bandwidth and supply current are computed from what is delivered, not from this number"
     },
     {
       "name": "I_boost",
       "label": "booster current",
-      "value": 5e-6,
-      "min": 1e-6,
-      "max": 5e-5,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
       "note": "booster tail current; sets the booster bandwidth (settling doublet) — spend enough to keep it faster than the main loop"
-    },
-    {
-      "name": "gm_id_in",
-      "label": "gm/ID of in",
-      "value": 14,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "input-pair inversion: sets gm per current and the input-referred noise"
     },
     {
       "name": "gm_id_casc",
       "label": "gm/ID of casc",
-      "value": 10,
-      "min": 4,
-      "max": 16,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "cascode-device inversion: sets the un-boosted cascode gain"
     },
     {
       "name": "gm_id_mir",
       "label": "gm/ID of mir",
-      "value": 13,
-      "min": 4,
-      "max": 14,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "load-mirror inversion: lower gm/ID gives higher mirror ro, but the mirror's gate is the diode side's output node, one mirror V_GS below the supply, and the diode side's NMOS cascode needs its saturation voltage between that node and V_a — at 8 a PMOS table's V_GS leaves it in triode, so the default sits at 13"
+      "note": "load-mirror inversion: lower gm/ID gives higher mirror ro, but the mirror's gate is the diode side's output node, one mirror V_GS below the supply, and the diode side's NMOS cascode needs its saturation voltage between that node and V_a — at gm/ID 8 the V_GS of a sky130 PMOS leaves it in triode, so the example uses 13"
     },
     {
       "name": "gm_id_bo",
       "label": "gm/ID of bo",
-      "value": 12,
-      "min": 6,
-      "max": 18,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "booster-device inversion: sets the booster gain that multiplies each cascode's ro"
     },
     {
       "name": "gm_id_tail",
       "label": "gm/ID of tail",
-      "value": 14,
-      "min": 4,
-      "max": 16,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "inversion level of the bias reference, which the tail device inherits through the shared gate: higher V* costs CM-low headroom. Set as weak as the pair's, because this stack's common mode sits low: at gm/ID 10 the tail device needs more drain-source voltage than the low end of the claimed range leaves it on sky130 tt"
     },
-    {
-      "name": "L_in",
-      "label": "L of in",
-      "value": 5e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_casc",
-      "label": "L of casc",
-      "value": 5e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_mir",
-      "label": "L of mir",
-      "value": 5e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_bo",
-      "label": "L of bo",
-      "value": 5e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
+    { "name": "L_in", "label": "L of in", "owner": "choice", "unit": "m" },
+    { "name": "L_casc", "label": "L of casc", "owner": "choice", "unit": "m" },
+    { "name": "L_mir", "label": "L of mir", "owner": "choice", "unit": "m" },
+    { "name": "L_bo", "label": "L of bo", "owner": "choice", "unit": "m" },
     {
       "name": "L_tail",
       "label": "L of tail",
-      "value": 5e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "length of the bias reference and of the tail device, which mirror at one length: longer shrinks the mirror's drain-voltage error"
     },
     {
       "name": "gm_id_cbn",
       "label": "gm/ID of cbn",
-      "value": 16.4,
-      "min": 6,
-      "max": 24,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
-      "note": "inversion level of the NMOS cascode bias branch's bottom diode, whose drop the diode side's NMOS internal node V_ar sits near: a lower gm/ID raises it. The closer V_ar sits to V_a, the smaller the systematic offset: the default puts it within 2 mV of V_a on the demo model and about 40 mV above it on a sky130 tt realization"
+      "note": "inversion level of the NMOS cascode bias branch's bottom diode, whose drop the diode side's NMOS internal node V_ar sits near: a lower gm/ID raises it. The closer V_ar sits to V_a, the smaller the systematic offset: the example puts it about 40 mV above V_a on sky130 at the typical corner"
     },
     {
       "name": "L_cbn",
       "label": "L of cbn",
-      "value": 2e-6,
-      "min": 1.8e-7,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
-      "note": "length of both devices of the NMOS cascode bias branch. A long branch sits at a lower gate-source voltage than a half-micron one on a sky130 table, where the threshold falls with length, and a little higher on the demo model, where it rises, so at 2 um the two tables place the node closer together"
+      "note": "length of both devices of the NMOS cascode bias branch. A long branch sits at a lower gate-source voltage than a half-micron one on a sky130 table, where the threshold falls with length"
     },
     {
       "name": "I_cbn",
       "label": "current of cbn",
-      "value": 5e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the NMOS cascode bias branch is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only the branch's widths and its share of the bias power",
-      "class": "independent"
+      "note": "the current the NMOS cascode bias branch is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only the branch's widths and its share of the bias power"
     },
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3.85,
-      "min": 2.5,
-      "max": 10,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the diode-side PMOS cascode's gate one large |V_GS| below the supply, and its source V_br that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_br with it"
     },
     {
       "name": "L_cbp",
       "label": "L of cbp",
-      "value": 1e-6,
-      "min": 1.8e-7,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
       "label": "current of cbp",
-      "value": 8e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "the current the PMOS cascode bias diode is programmed to; like I_cbn it sets only the diode's width",
-      "class": "independent"
+      "note": "the current the PMOS cascode bias diode is programmed to; like I_cbn it sets only the diode's width"
     },
     {
       "name": "vds_bo",
       "label": "V_DS of bo",
-      "value": 0.6,
-      "min": 0.1,
-      "max": 1.1,
+      "owner": "choice",
       "unit": "V",
-      "role": "choice",
-      "note": "booster output-device vds. Stated by the designer: the one booster block stands for both regulating amplifiers, NMOS side and PMOS side, and of their circuits only one stand-in gain device is on this sheet",
-      "class": "independent"
+      "note": "booster output-device vds. Stated by the designer: the one booster stands for both regulating amplifiers, NMOS side and PMOS side, and of their circuits only one stand-in gain device is on this sheet"
     }
   ],
+  "ports": ["vinp", "vinn", "vgn", "vgp", "bi"],
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc", "bo": "vds_bo", "bi": "find" },
+  "required": { "V(out)": "V_out_dc", "V(a)": "V_a", "V(b)": "V_b", "in.id": "tail.id*out_share" },
+  "feedback": { "out": "vinn", "a": "vgn", "b": "vgp" },
   "blocks": [
     {
       "name": "bias",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": {
-        "I_ref": "I_tail",
-        "L_ref": "L_tail",
-        "gm_id_ref": "gm_id_tail"
-      },
-      "ports": {
-        "vdd": "vdd",
-        "vb": "vbn"
-      }
+      "ports": { "vdd": "vdd", "vb": "vbn" },
+      "params": { "VDD": "VDD", "I_ref": "I_tail", "ref.L": "L_tail", "ref.gm_id": "gm_id_tail" }
     },
     {
       "name": "cbn",
       "ref": "mirrors-bias/nmos-cascode-bias",
+      "ports": { "vdd": "vdd", "vc": "vgnr" },
       "params": {
         "VDD": "VDD",
         "I_cb": "I_cbn",
-        "gm_id_base": "gm_id_cbn",
-        "L_base": "L_cbn",
-        "gm_id_casc": "gm_id_casc",
-        "L_casc": "L_cbn"
-      },
-      "ports": {
-        "vdd": "vdd",
-        "vc": "vgnr"
+        "base.gm_id": "gm_id_cbn",
+        "base.L": "L_cbn",
+        "casc.gm_id": "gm_id_casc",
+        "casc.L": "L_cbn"
       }
     },
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": {
-        "VDD": "VDD",
-        "I_ref": "I_cbp",
-        "L_ref": "L_cbp",
-        "gm_id_ref": "gm_id_cbp"
-      },
-      "ports": {
-        "vdd": "vdd",
-        "vb": "vgpr"
-      }
-    },
+      "ports": { "vdd": "vdd", "vb": "vgpr" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "ref.L": "L_cbp", "ref.gm_id": "gm_id_cbp" }
+    }
+  ],
+  "transistors": [
     {
       "name": "tail",
-      "doc": {
-        "title": "Tail current source",
-        "description": "The tail device, on the bias reference's gate at the reference's width: a 1:1 mirror of the programmed current, with the tail node as its drain-source voltage. Its current is read off the table rather than typed — the reference sits at its own diode drop and this device at $V_{tail}$, so it delivers the programmed current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. It leaves saturation when $V_{tail}$ falls below its own $V_{dsat}$, which is what sets the low end of the usable common-mode range.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "W_t",
-            "label": "W of t",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the bias reference's width — a 1:1 copy"
-          },
-          {
-            "name": "vgs_t",
-            "label": "V_GS of t",
-            "value": 0.6,
-            "unit": "V",
-            "role": "spec",
-            "note": "the bias reference's gate voltage — the gate node the two share"
-          },
-          {
-            "name": "L_t",
-            "label": "L of t",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_t",
-            "label": "V_DS of t",
-            "value": 0.35,
-            "unit": "V",
-            "role": "spec",
-            "note": "the tail node"
-          }
-        ],
-        "givens": {
-          "L": "L_t",
-          "W": "W_t",
-          "vgs": "vgs_t",
-          "vds": "vds_t",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["vdsat", "id"]
-      },
-      "params": {
-        "W_t": "bias__W",
-        "vgs_t": "bias__vgs",
-        "L_t": "L_tail",
-        "vds_t": "V_tail"
-      },
-      "nodes": {
-        "d": "tail",
-        "g": "vbn",
-        "s": "gnd",
-        "b": "gnd"
-      }
+      "label": "Tail current source",
+      "type": "n",
+      "d": "tail",
+      "g": "vbn",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L_tail",
+      "W": "bias.ref.W",
+      "note": "The tail device, on the bias reference's gate at the reference's width: a 1:1 mirror of the programmed current, with the tail node as its drain-source voltage. Its current is read off the table rather than typed — the reference sits at its own diode drop and this device at $V_{tail}$, so it delivers the programmed current scaled by what that difference in $V_{DS}$ does through its $g_{ds}$. It leaves saturation when $V_{tail}$ falls below its own $V_{dsat}$, which is what sets the low end of the usable common-mode range.\nW: the bias reference's width — a 1:1 copy"
     },
     {
       "name": "in",
-      "doc": {
-        "title": "Input-pair device, output side",
-        "description": "The pair transistor under the output-side cascode, sized at its share of what the tail delivers. Its source sits at the tail node (its body bias), and the NMOS-side booster holds its drain at $V_a$. Its ro is boosted by that cascode and booster. It publishes its width, which its partner on the diode side copies, and its gate-source voltage, which differs from its partner's by the input offset that holds the output where it is.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_i",
-            "label": "L of i",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gm_id_i",
-            "label": "gm/ID of i",
-            "value": 14,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_i",
-            "label": "V_DS of i",
-            "value": 0.2,
-            "unit": "V",
-            "role": "spec"
-          },
-          {
-            "name": "vsb_i",
-            "label": "V_SB of i",
-            "value": 0.35,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_i",
-          "id": "I_side",
-          "gm_id": "gm_id_i",
-          "vds": "vds_i",
-          "vsb": "vsb_i",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_i",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "ro", "vgs", "W", "id", "vnth_m", "cgg"]
-      },
-      "params": {
-        "I_side": "tail__id*out_share",
-        "L_i": "L_in",
-        "gm_id_i": "gm_id_in",
-        "vds_i": "V_a - V_tail",
-        "vsb_i": "V_tail"
-      },
-      "nodes": {
-        "d": "a",
-        "g": "vinn",
-        "s": "tail",
-        "b": "gnd"
-      }
+      "label": "Input-pair device, output side",
+      "type": "n",
+      "d": "a",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd",
+      "L": "L_in",
+      "note": "The pair transistor under the output-side cascode, sized at its share of what the tail delivers. Its source sits at the tail node (its body bias), and the NMOS-side booster holds its drain at $V_a$. Its ro is boosted by that cascode and booster. It publishes its width, which its partner on the diode side copies, and its gate-source voltage, which differs from its partner's by the input offset that holds the output where it is."
     },
     {
       "name": "inr",
-      "doc": {
-        "title": "Input-pair device, diode side",
-        "description": "The pair transistor under the diode-side cascode: the output-side transistor's width, carrying the rest of what the tail delivers. A matched pair is one width, so its width is copied, and its current is given, which makes this a width-and-current sizing: the table is inverted at that current density for the gate-source voltage it takes. Its body bias is the tail node, like its partner's, and its drain is the diode side's NMOS internal node, which follows the cascode bias line while the booster holds its partner's drain. Wherever its current or its drain differs from its partner's, so does its gate-source voltage, and that difference is the input offset the sheet reports.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "W_i",
-            "label": "W of i",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the output-side transistor's width — a matched pair"
-          },
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec",
-            "note": "what the tail delivers less the output-side transistor's share"
-          },
-          {
-            "name": "L_i",
-            "label": "L of i",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_i",
-            "label": "V_DS of i",
-            "value": 0.2,
-            "unit": "V",
-            "role": "spec",
-            "note": "from the tail node up to the diode side's NMOS internal node"
-          },
-          {
-            "name": "vsb_i",
-            "label": "V_SB of i",
-            "value": 0.35,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_i",
-          "W": "W_i",
-          "id": "I_side",
-          "vds": "vds_i",
-          "vsb": "vsb_i",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["gm", "vgs", "id", "vnth_m", "cgg"]
-      },
-      "params": {
-        "W_i": "in__W",
-        "I_side": "tail__id*(1 - out_share)",
-        "L_i": "L_in",
-        "vds_i": "V_ar - V_tail",
-        "vsb_i": "V_tail"
-      },
-      "nodes": {
-        "d": "ar",
-        "g": "vinp",
-        "s": "tail",
-        "b": "gnd"
-      }
+      "label": "Input-pair device, diode side",
+      "type": "n",
+      "d": "ar",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd",
+      "L": "L_in",
+      "W": "in.W",
+      "note": "The pair transistor under the diode-side cascode: the output-side transistor's width, carrying the rest of what the tail delivers. A matched pair is one width, so its width is copied, and its current is given, which makes this a width-and-current sizing: the table is inverted at that current density for the gate-source voltage it takes. Its body bias is the tail node, like its partner's, and its drain is the diode side's NMOS internal node, which follows the cascode bias line while the booster holds its partner's drain. Wherever its current or its drain differs from its partner's, so does its gate-source voltage, and that difference is the input offset the sheet reports.\nW: the output-side transistor's width — a matched pair"
     },
     {
       "name": "casc_n",
-      "doc": {
-        "title": "NMOS output cascode",
-        "description": "Regulated cascode over the input device; its gm, times one plus the booster gain, and its gmb, against the input device's ro, set the NMOS-side Rout.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_c",
-            "label": "L of c",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gm_id_c",
-            "label": "gm/ID of c",
-            "value": 10,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_c",
-            "label": "V_DS of c",
-            "value": 0.35,
-            "unit": "V",
-            "role": "spec"
-          },
-          {
-            "name": "vsb_c",
-            "label": "V_SB of c",
-            "value": 0.55,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_c",
-          "id": "I_side",
-          "gm_id": "gm_id_c",
-          "vds": "vds_c",
-          "vsb": "vsb_c",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_c",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["ro", "gm", "gmb", "W"]
-      },
-      "params": {
-        "I_side": "in__id",
-        "L_c": "L_casc",
-        "gm_id_c": "gm_id_casc",
-        "vds_c": "V_out_dc - V_a",
-        "vsb_c": "V_a"
-      },
-      "nodes": {
-        "d": "out",
-        "g": "vgn",
-        "s": "a",
-        "b": "gnd"
-      }
+      "label": "NMOS output cascode",
+      "type": "n",
+      "d": "out",
+      "g": "vgn",
+      "s": "a",
+      "b": "gnd",
+      "L": "L_casc",
+      "gm_id": "gm_id_casc",
+      "note": "Regulated cascode over the input device; its gm, times one plus the booster gain, and its gmb, against the input device's ro, set the NMOS-side Rout."
     },
     {
       "name": "casc_p",
-      "doc": {
-        "title": "PMOS output cascode",
-        "description": "Regulated cascode over the load mirror; its gm, times one plus the booster gain, and its gmb, against the mirror device's ro, set the PMOS-side Rout.",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_c",
-            "label": "L of c",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gm_id_c",
-            "label": "gm/ID of c",
-            "value": 10,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_c",
-            "label": "V_DS of c",
-            "value": 0.4,
-            "unit": "V",
-            "role": "spec"
-          },
-          {
-            "name": "vsb_c",
-            "label": "V_SB of c",
-            "value": 0.5,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_c",
-          "id": "I_side",
-          "gm_id": "gm_id_c",
-          "vds": "vds_c",
-          "vsb": "vsb_c",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_c",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["ro", "gm", "gmb", "W"]
-      },
-      "params": {
-        "I_side": "in__id",
-        "L_c": "L_casc",
-        "gm_id_c": "gm_id_casc",
-        "vds_c": "sign_p*(V_b - V_out_dc)",
-        "vsb_c": "VDD - V_b"
-      },
-      "nodes": {
-        "d": "out",
-        "g": "vgp",
-        "s": "b",
-        "b": "vdd"
-      }
+      "label": "PMOS output cascode",
+      "type": "p",
+      "d": "out",
+      "g": "vgp",
+      "s": "b",
+      "b": "vdd",
+      "L": "L_casc",
+      "gm_id": "gm_id_casc",
+      "note": "Regulated cascode over the load mirror; its gm, times one plus the booster gain, and its gmb, against the mirror device's ro, set the PMOS-side Rout."
     },
     {
       "name": "mirr",
-      "doc": {
-        "title": "Load mirror device, diode side",
-        "description": "The diode side of the PMOS load mirror. It carries the current of the pair transistor at the bottom of its branch — what the tail delivers less the output-side transistor's share — and its gate is the diode side's output node, the drain of the cascode above its own drain. That puts the node one $V_{GS}$ below the supply, and the mirror's shared gate there: its width and gate voltage are what the output side copies. Its drain is the diode side's PMOS internal node.",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_m",
-            "label": "L of m",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gm_id_m",
-            "label": "gm/ID of m",
-            "value": 8,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_m",
-            "label": "V_DS of m",
-            "value": 0.28,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_m",
-          "id": "I_side",
-          "gm_id": "gm_id_m",
-          "vds": "vds_m",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_m",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "vgs", "W", "id", "vnth_m"]
-      },
-      "params": {
-        "I_side": "inr__id",
-        "L_m": "L_mir",
-        "gm_id_m": "gm_id_mir",
-        "vds_m": "sign_p*(VDD - V_br)"
-      },
-      "nodes": {
-        "d": "br",
-        "g": "x",
-        "s": "vdd",
-        "b": "vdd"
-      }
+      "label": "Load mirror device, diode side",
+      "type": "p",
+      "d": "br",
+      "g": "x",
+      "s": "vdd",
+      "b": "vdd",
+      "L": "L_mir",
+      "gm_id": "gm_id_mir",
+      "note": "The diode side of the PMOS load mirror. It carries the current of the pair transistor at the bottom of its branch — what the tail delivers less the output-side transistor's share — and its gate is the diode side's output node, the drain of the cascode above its own drain. That puts the node one $V_{GS}$ below the supply, and the mirror's shared gate there: its width and gate voltage are what the output side copies. Its drain is the diode side's PMOS internal node."
     },
     {
       "name": "mir",
-      "doc": {
-        "title": "Load mirror device, output side",
-        "description": "The output side of the PMOS load mirror, on the diode side's gate at the diode side's width; its ro, cascoded and boosted, sets the PMOS-side output resistance. The PMOS-side booster holds its drain at $V_b$, so its current is read off the table at that drain voltage rather than typed: wherever $V_b$ does not sit where the diode side's drain does, it differs from the diode side's, and the share the output-side pair transistor carries follows it.",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "W_m",
-            "label": "W of m",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the diode side's width — a 1:1 copy"
-          },
-          {
-            "name": "vgs_m",
-            "label": "V_GS of m",
-            "value": 0.7,
-            "unit": "V",
-            "role": "spec",
-            "note": "the diode side's gate voltage — the gate the two share, in the sign convention of the diode side's table"
-          },
-          {
-            "name": "L_m",
-            "label": "L of m",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_m",
-            "label": "V_DS of m",
-            "value": 0.28,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_m",
-          "W": "W_m",
-          "vgs": "vgs_m",
-          "vds": "vds_m",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["gm", "ro", "vnth_m", "id"]
-      },
-      "params": {
-        "W_m": "mirr__W",
-        "vgs_m": "mirr__vgs",
-        "L_m": "L_mir",
-        "vds_m": "sign_p*(VDD - V_b)"
-      },
-      "nodes": {
-        "d": "b",
-        "g": "x",
-        "s": "vdd",
-        "b": "vdd"
-      }
+      "label": "Load mirror device, output side",
+      "type": "p",
+      "d": "b",
+      "g": "x",
+      "s": "vdd",
+      "b": "vdd",
+      "L": "L_mir",
+      "W": "mirr.W",
+      "note": "The output side of the PMOS load mirror, on the diode side's gate at the diode side's width; its ro, cascoded and boosted, sets the PMOS-side output resistance. The PMOS-side booster holds its drain at $V_b$, so its current is read off the table at that drain voltage rather than typed: wherever $V_b$ does not sit where the diode side's drain does, it differs from the diode side's, and the share the output-side pair transistor carries follows it.\nW: the diode side's width — a 1:1 copy"
     },
     {
       "name": "casc_nr",
-      "doc": {
-        "title": "NMOS cascode, diode side",
-        "description": "The diode side's NMOS cascode: the output-side cascode's width, carrying the diode-side pair transistor's current, its gate on the NMOS cascode bias line and its source on V_ar, solved under it. Its drain is the diode side's output node — the mirror's gate, one mirror $V_{GS}$ below the supply — rather than the output, so its gate-source voltage is read off the table at that drain voltage, and its saturation is checked there.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "W_c",
-            "label": "W of c",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the output-side cascode's width"
-          },
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_c",
-            "label": "L of c",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_c",
-            "label": "V_DS of c",
-            "value": 0.55,
-            "unit": "V",
-            "role": "spec"
-          },
-          {
-            "name": "vsb_c",
-            "label": "V_SB of c",
-            "value": 0.55,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_c",
-          "W": "W_c",
-          "id": "I_side",
-          "vds": "vds_c",
-          "vsb": "vsb_c",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["vgs"]
-      },
-      "params": {
-        "W_c": "casc_n__W",
-        "I_side": "inr__id",
-        "L_c": "L_casc",
-        "vds_c": "VDD - abs(mirr__vgs) - V_ar",
-        "vsb_c": "V_ar"
-      },
-      "nodes": {
-        "d": "x",
-        "g": "vgnr",
-        "s": "ar",
-        "b": "gnd"
-      }
+      "label": "NMOS cascode, diode side",
+      "type": "n",
+      "d": "x",
+      "g": "vgnr",
+      "s": "ar",
+      "b": "gnd",
+      "L": "L_casc",
+      "W": "casc_n.W",
+      "note": "The diode side's NMOS cascode: the output-side cascode's width, carrying the diode-side pair transistor's current, its gate on the NMOS cascode bias line and its source on V_ar. Its drain is the diode side's output node — the mirror's gate, one mirror $V_{GS}$ below the supply — rather than the output, so its gate-source voltage is read off the table at that drain voltage, and its saturation is checked there.\nW: the output-side cascode's width"
     },
     {
       "name": "casc_pr",
-      "doc": {
-        "title": "PMOS cascode, diode side",
-        "description": "The diode side's PMOS cascode: the output-side cascode's width, carrying the diode side's current, its gate on the PMOS cascode bias line and its source on V_br, solved under it. Its drain is the diode side's output node, which is the mirror's gate, so its drain-source voltage is what is left between V_br and one mirror $V_{GS}$ below the supply, and its saturation is checked there. Its body bias is VDD - V_br (the PMOS tables' vsb axis carries that magnitude).",
-        "polarity": "p",
-        "params": [
-          {
-            "name": "W_c",
-            "label": "W of c",
-            "value": 1e-6,
-            "unit": "m",
-            "role": "spec",
-            "note": "the output-side cascode's width"
-          },
-          {
-            "name": "I_side",
-            "label": "branch current",
-            "value": 1e-5,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_c",
-            "label": "L of c",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "vds_c",
-            "label": "V_DS of c",
-            "value": 0.2,
-            "unit": "V",
-            "role": "spec"
-          },
-          {
-            "name": "vsb_c",
-            "label": "V_SB of c",
-            "value": 0.5,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_c",
-          "W": "W_c",
-          "id": "I_side",
-          "vds": "vds_c",
-          "vsb": "vsb_c",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["vgs"]
-      },
-      "params": {
-        "W_c": "casc_p__W",
-        "I_side": "inr__id",
-        "L_c": "L_casc",
-        "vds_c": "sign_p*(V_br - (VDD - abs(mirr__vgs)))",
-        "vsb_c": "VDD - V_br"
-      },
-      "nodes": {
-        "d": "x",
-        "g": "vgpr",
-        "s": "br",
-        "b": "vdd"
-      }
+      "label": "PMOS cascode, diode side",
+      "type": "p",
+      "d": "x",
+      "g": "vgpr",
+      "s": "br",
+      "b": "vdd",
+      "L": "L_casc",
+      "W": "casc_p.W",
+      "note": "The diode side's PMOS cascode: the output-side cascode's width, carrying the diode side's current, its gate on the PMOS cascode bias line and its source on V_br. Its drain is the diode side's output node, which is the mirror's gate, so its drain-source voltage is what is left between V_br and one mirror $V_{GS}$ below the supply, and its saturation is checked there. Its body bias is VDD - V_br (the PMOS tables' vsb axis carries that magnitude).\nW: the output-side cascode's width"
     },
     {
       "name": "boost",
-      "doc": {
-        "title": "Gain-boost amplifier",
-        "description": "The regulating auxiliary amp, modelled as a single gain stage; its DC gain av0 multiplies each cascode's intrinsic gain, and its own ft (gm/2*pi*cgg) sets the settling doublet.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "I_b",
-            "label": "current of b",
-            "value": 5e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          {
-            "name": "L_b",
-            "label": "L of b",
-            "value": 5e-7,
-            "unit": "m",
-            "role": "choice"
-          },
-          {
-            "name": "gm_id_b",
-            "label": "gm/ID of b",
-            "value": 12,
-            "unit": "1/V",
-            "role": "choice"
-          },
-          {
-            "name": "vds_b",
-            "label": "V_DS of b",
-            "value": 0.6,
-            "unit": "V",
-            "role": "spec"
-          }
-        ],
-        "givens": {
-          "L": "L_b",
-          "id": "I_b",
-          "gm_id": "gm_id_b",
-          "vds": "vds_b",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_b",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["av0", "gm", "cgg"]
-      },
-      "params": {
-        "I_b": "I_boost",
-        "L_b": "L_bo",
-        "gm_id_b": "gm_id_bo",
-        "vds_b": "vds_bo"
-      },
-      "nodes": {
-        "d": "bo",
-        "g": "bi",
-        "s": "gnd",
-        "b": "gnd"
-      }
+      "label": "Gain-boost amplifier",
+      "type": "n",
+      "d": "bo",
+      "g": "bi",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L_bo",
+      "gm_id": "gm_id_bo",
+      "id": "I_boost",
+      "note": "The regulating auxiliary amp, modelled as a single gain stage; its DC gain av0 multiplies each cascode's intrinsic gain, and its own ft (gm/2*pi*cgg) sets the settling doublet."
     }
   ],
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "equations": [
     {
-      "name": "CM_in",
-      "expr": "V_tail + inr__vgs",
-      "unit": "V",
-      "note": "the input common mode that this bias produces: the tail node plus the gate-source voltage of the transistor on vinp, the non-inverting input. It is an output here, not a setting. The feedback holds the inverting input vinn at the systematic offset vos_sys from it. It rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
-    },
-    {
       "name": "gm_pair",
-      "expr": "(inr__gm*mir__gm/mirr__gm + in__gm)/2",
+      "expr": "(inr.gm*mir.gm/mirr.gm + in.gm)/2",
       "unit": "S",
       "note": "the pair's transconductance at the output. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the load mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages. The small part of the signal current that the cascode nodes lose is left out, because with ideal boosters it takes only 0.2 % off the simulated gain"
     },
     {
       "name": "Rout_n",
-      "expr": "casc_n__ro*(1 + ((1 + boost__av0)*casc_n__gm + casc_n__gmb)*in__ro) + in__ro",
+      "expr": "casc_n.ro*(1 + ((1 + boost.av0)*casc_n.gm + casc_n.gmb)*in.ro) + in.ro",
       "unit": "ohm",
       "note": "NMOS side: the cascode's ro times one plus ((1 + A_boost)*gm + gmb) times the input device's ro, plus that ro in series. The booster drives the cascode's gate against its source, so a move of the source changes the gate-source voltage by 1 + A_boost times as much, while the body sees only the source's move. It is about A_boost*av0_casc*ro_in"
     },
     {
       "name": "Rout_p",
-      "expr": "casc_p__ro*(1 + ((1 + boost__av0)*casc_p__gm + casc_p__gmb)*mir__ro) + mir__ro",
+      "expr": "casc_p.ro*(1 + ((1 + boost.av0)*casc_p.gm + casc_p.gmb)*mir.ro) + mir.ro",
       "unit": "ohm",
       "note": "PMOS side, in the same form: the cascode's ro times one plus ((1 + A_boost)*gm + gmb) times the mirror device's ro, plus that ro"
     },
@@ -1175,87 +388,62 @@
       "name": "Av",
       "expr": "gm_pair*Rout",
       "unit": "V/V",
-      "note": "gain-boosted single-stage gain gm_pair * Rout. The boosters are ports on this sheet, not drawn, so a simulation of its wiring with only the ports driven sees the unboosted cascode, simulated at a gain of 2016. With ideal boosters of gain boost__av0 on those ports the simulated gain is within 0.7 % of this figure and the output resistance within 0.4 %"
+      "note": "gain-boosted single-stage gain gm_pair * Rout. The boosters are ports on this sheet, not drawn, so a simulation of its wiring with only the ports driven sees the unboosted cascode, simulated at a gain of 2016. With ideal boosters of gain boost.av0 on those ports the simulated gain is within 0.7 % of this figure and the output resistance within 0.4 %"
     },
-    {
-      "name": "GBW",
-      "expr": "gm_pair/(2*pi*CL)",
-      "unit": "Hz"
-    },
+    { "name": "GBW", "expr": "gm_pair/(2*pi*CL)", "unit": "Hz" },
     {
       "name": "SR",
-      "expr": "tail__id/CL",
+      "expr": "tail.id/CL",
       "unit": "V/s",
       "note": "the whole tail current steered into the load — the current the tail device delivers, not the number the reference is programmed to"
     },
     {
       "name": "f_boost",
-      "expr": "boost__gm/(2*pi*boost__cgg)",
+      "expr": "boost.gm/(2*pi*boost.cgg)",
       "unit": "Hz",
       "note": "estimate: the booster's own ft, a proxy for its bandwidth; the doublet near this frequency governs settling"
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (mirr__vnth_m^2 + mir__vnth_m^2)*(mir__gm/gm_pair)^2)",
+      "expr": "sqrt(inr.vnth_m^2 + in.vnth_m^2 + (mirr.vnth_m^2 + mir.vnth_m^2)*(mir.gm/gm_pair)^2)",
       "unit": "V/sqrt(Hz)",
       "note": "both pair transistors and both mirror devices, each at its own density: a pair transistor's noise is in series with its own input, so it enters as it is, and a mirror device's is a current at the output, referred back through gm_pair. The diode side's noise current reaches the output through the load mirror, as the diode side's half of the signal does, so its gm is multiplied by the mirror's gain gm_mir/gm_mirr, which leaves gm_mir. The boosters sit outside the main signal path and add little"
     },
     {
       "name": "vos",
-      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, mirr__W, L_mir, mirr__gm/mirr__id)*mirr__gm/gm_pair)^2)",
+      "expr": "sqrt((pelgrom_vos(avt, abeta, in.W, L_in, inr.gm/inr.id)^2 + pelgrom_vos(avt, abeta, in.W, L_in, in.gm/in.id)^2)/2 + (pelgrom_vos(avt, abeta, mirr.W, L_mir, mirr.gm/mirr.id)*mirr.gm/gm_pair)^2)",
       "unit": "V",
       "note": "random offset, 1 sigma: the input pair's offset plus the mirror pair's offset, referred to the input through the pair's transconductance. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at the diode side, whose width the output side copies"
     },
     {
       "name": "vos_sys",
-      "expr": "abs(inr__vgs - in__vgs)",
+      "expr": "abs(inr.vgs - in.vgs)",
       "unit": "V",
       "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The boosters hold the output side's nodes, and the bias lines place the diode side's, so the two drains of the pair differ, and so do the two drains of the mirror. No check reads it"
     },
     {
       "name": "tail_headroom",
-      "expr": "V_tail - tail__vdsat",
+      "expr": "V(tail) - tail.vdsat",
       "unit": "V",
       "note": "how far the tail node sits above the tail device's saturation voltage — exact here, because the tail node is the variable rather than something inferred from a common mode"
     },
     {
       "name": "cgg_in",
-      "expr": "(inr__cgg + in__cgg)/2",
+      "expr": "(inr.cgg + in.cgg)/2",
       "unit": "F",
       "note": "estimate: the capacitance one input terminal presents — the gate capacitance of a single pair transistor, as the mean of the two, which differ a little because their currents do. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it, so a driving stage sees more than this. No check reads it"
     },
     {
       "name": "I_q",
-      "expr": "tail__id + 2*I_boost",
+      "expr": "tail.id + 2*I_boost",
       "unit": "A",
       "note": "estimate: quiescent supply current — the main branch at the current the tail device delivers plus one booster per cascode polarity, as these equations model them. The reference branch that programs the tail and the two cascode bias branches are shared bias infrastructure, typically one reference feeding several stages, and are not counted here. The datasheet line for comparing designs; no check reads it"
     }
   ],
   "checks": [
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
-    {
-      "id": "gbw-spec",
-      "label": "GBW",
-      "kind": "spec",
-      "lhs": "GBW",
-      "op": ">=",
-      "rhs": "GBW_target"
-    },
-    {
-      "id": "sr-spec",
-      "label": "slew rate",
-      "kind": "spec",
-      "lhs": "SR",
-      "op": ">=",
-      "rhs": "SR_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    { "id": "gbw-spec", "label": "GBW", "kind": "critical", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    { "id": "sr-spec", "label": "slew rate", "kind": "critical", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -1273,51 +461,7 @@
       "op": ">=",
       "rhs": "GBW",
       "note": "a rule of thumb: the booster must be faster than the amplifier, or its pole-zero doublet slows the settling. A simulation confirms the settling"
-    },
-    {
-      "id": "cm-not-below",
-      "label": "CM not below",
-      "kind": "physical",
-      "lhs": "CM_in",
-      "op": ">=",
-      "rhs": "CM_lo",
-      "note": "the common mode this bias produces has to sit inside the range the application presents"
-    },
-    {
-      "id": "cm-not-above",
-      "label": "CM not above",
-      "kind": "physical",
-      "lhs": "CM_hi",
-      "op": ">=",
-      "rhs": "CM_in",
-      "note": "paired with cm-not-below; the CM_dc operating axis checks the held design at the ENDS of the range, and the CM_dc sweep shows the whole landscape"
     }
   ],
-  "operatingAxes": [
-    {
-      "param": "CM_dc",
-      "lo": "CM_lo",
-      "hi": "CM_hi",
-      "note": "the claimed common-mode range, checked exactly at both ends: the whole sheet re-evaluates at CM_dc = CM_lo and at CM_dc = CM_hi on the design this run produced — its own tail-node solve over its full range, every device held at the geometry it was sized to — and every physical and spec check must hold there. The axis checks the ENDPOINTS; the CM_dc sweep remains the authority on the full landscape"
-    }
-  ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "levels": {
-    "vdd": "VDD",
-    "vinp": "CM_dc",
-    "out": "V_out_dc",
-    "a": "V_a",
-    "b": "V_b",
-    "bo": "vds_bo"
-  },
-  "elements": [
-    {
-      "name": "CL",
-      "kind": "C",
-      "between": ["out", "gnd"],
-      "value": "CL"
-    }
-  ],
-  "ports": ["vinp", "vinn", "vgn", "vgp", "bi"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

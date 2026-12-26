@@ -6,7 +6,9 @@
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
   // and columns are named as the sheet panel names them; a click shows the scripting names.
   import {
+    addressOf,
     paramLabelOf,
+    sheetFile,
     type LinedSheet,
     type SheetDoc,
     type SheetSensitivity,
@@ -25,13 +27,14 @@
     outdated?: boolean;
   } = $props();
 
-  /** The scripting names, shown in place of the sheet's labels on a click. */
+  const { withDots } = sheetFile;
+  /** The scripting names, shown in place of the sheet's labels on a click. A sheet writes `M1.gm`. */
   let showNames = $state(false);
   /** A knob as the sheet names it in the designer's words, or by the name a script reads. */
-  const knobName = (name: string): string => (showNames ? name : paramLabelOf(doc, name));
+  const knobName = (name: string): string => (showNames ? withDots(name) : paramLabelOf(doc, name));
   /** A result as its row names it, in plain text (a title or an accessible name takes no markup). */
   const resultName = (name: string): string =>
-    showNames ? name : (rowNames.get(name)?.plain ?? name);
+    showNames ? withDots(name) : (rowNames.get(name)?.plain ?? name);
   /** A knob's own label, where the sheet gives it one: shown in words, as the sheet panel shows it;
    *  a knob without one is named by its symbol. */
   const knobLabel = (name: string): string | undefined =>
@@ -60,7 +63,7 @@
       };
     return {
       text: '',
-      why: r?.why ?? k.error ?? `${name} has no value against ${knobName(k.param)}.`,
+      why: r?.why ?? k.error ?? `${resultName(name)} has no value against ${knobName(k.param)}.`,
     };
   }
 </script>
@@ -84,8 +87,8 @@
             <th></th>
             {#each rows as k}
               {@const label = knobLabel(k.param)}
-              <th data-knob={k.param}
-                >{#if showNames}<code>{k.param}</code>{:else if label}<span class="words"
+              <th data-knob={addressOf(k.param)}
+                >{#if showNames}<code>{knobName(k.param)}</code>{:else if label}<span class="words"
                     >{label}</span
                   >{:else}<span class="words">{@html qLabel(k.param)}</span>{/if}{#if k.error}<Why
                     text={k.error}
@@ -99,7 +102,7 @@
           {#each results as name}
             <tr>
               <th data-result={name}
-                >{#if showNames}<code>{name}</code>{:else}<span class="words"
+                >{#if showNames}<code>{resultName(name)}</code>{:else}<span class="words"
                     >{@html rowNames.get(name)?.html ?? qLabel(name)}</span
                   >{/if}</th
               >

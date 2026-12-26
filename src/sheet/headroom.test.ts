@@ -3,9 +3,8 @@
 // sized at, less the V_DSAT of its full operating point, never a number read back from the function
 // under test.
 
-import { olderForm } from './lines.fixtures';
 import { describe, expect, it } from 'vitest';
-import { block, REFS, regionOf, sheet, table } from './library.fixtures';
+import { block, linesWithLibrary, regionOf, sheet, table } from './library.fixtures';
 import {
   headroomOf,
   operatingPointOf,
@@ -15,11 +14,12 @@ import {
 } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { wholeOlder } from './file/older.fixtures';
 import { headroomOver } from './headroom';
 import type { LinedSheet } from './lines';
 
 const run = (doc: SheetDoc | LinedSheet): ReturnType<typeof runSheet> =>
-  runSheet(doc, table, undefined, REFS, { operatingPoint: true });
+  runSheet(doc, table, undefined, undefined, { operatingPoint: true });
 
 type Sized = Pick<SheetBlockReport, 'sizing' | 'point'>;
 
@@ -97,7 +97,7 @@ describe('the headroom of each transistor', () => {
 
   it('counts a range end where another requirement has no number', () => {
     // The square root of a negative number at the lower end, and only there.
-    const doc: SheetDoc = {
+    const doc: LinedSheet = {
       ...ota,
       equations: [...ota.equations, { name: 'root', expr: 'sqrt(CM_dc - CM_lo - 0.01)' }],
       checks: [...ota.checks, { id: 'root', kind: 'spec', lhs: 'root', op: '>=', rhs: '0' }],
@@ -110,7 +110,7 @@ describe('the headroom of each transistor', () => {
 
   it('gives none to a switch, which must be in triode', () => {
     const res = run(sheet('stages/sampling-switch.json'));
-    expect(res.checks.find((c) => c.id === 'region')?.region).toBe('triode');
+    expect(regionOf(res, 'sw').region).toBe('triode');
     expect(headroomOf(res)).toEqual([]);
   });
 
@@ -120,8 +120,8 @@ describe('the headroom of each transistor', () => {
     expect(headroomOf(res)).toEqual([]);
   });
 
-  it('names the sheet’s own transistor by an empty path', () => {
-    const res = run(sheet('stages/source-follower.json'));
+  it('names the older sheet’s own transistor by an empty path', () => {
+    const res = run(wholeOlder('stages/source-follower'));
     const [own, ...rest] = headroomOf(res);
     expect(rest).toEqual([]);
     expect([own.id, own.device]).toEqual(['region', '']);
@@ -132,12 +132,14 @@ describe('the headroom of each transistor', () => {
   });
 
   it('names a transistor in a nested block by the path of the block', () => {
-    const outer: SheetDoc = olderForm({
+    const name = 'stages/cs-amp-current-source-load';
+    const outer = linesWithLibrary({
+      formatVersion: 3,
       title: 'outer',
       params: [],
       equations: [],
       checks: [],
-      blocks: [{ name: 'stage1', doc: sheet('stages/cs-amp-current-source-load.json') }],
+      blocks: [{ name: 'stage1', ref: name, ports: { in: null, vbp: null } }],
     });
     const res = run(outer);
     const inner = run(sheet('stages/cs-amp-current-source-load.json'));

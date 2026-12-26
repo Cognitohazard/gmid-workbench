@@ -23,14 +23,13 @@ import {
   wordsOf,
 } from './address';
 import { keyOf, type Checked, type Entry, type Place } from './check';
-import { at, entryOf, readsOf } from './entries';
+import { at, entryOf, nodesOf, readsOf } from './entries';
 import { fieldAt, unitsIn } from './fields';
 import {
   FIND,
   QUANTITIES,
-  isByAddress,
-  type DesignRequirement,
   type DesignValue,
+  type Expression,
   type FileBlock,
   type FileCheck,
   type FileDesign,
@@ -38,8 +37,9 @@ import {
   type FileSheet,
   type FileSized,
 } from './form';
+import { asByAddress, asRequirement, asValue, joined } from './held';
 import { inParent } from './inparent';
-import { nodeVoltage } from './names';
+import { nodeVoltage, withVoltages } from './names';
 import type { EntryPath } from './text';
 import { quantityField, sheetFinger, type Field, type Refused } from './typed';
 
@@ -59,7 +59,15 @@ interface Level extends Joined {
   readonly sheet: FileSheet & Required<Pick<FileSheet, Held>>;
   readonly blocks: ReadonlyMap<string, Level>;
 }
-type Held = 'params' | 'transistors' | 'elements' | 'blocks' | 'checks' | 'imposed' | 'required';
+type Held =
+  | 'params'
+  | 'transistors'
+  | 'elements'
+  | 'blocks'
+  | 'equations'
+  | 'checks'
+  | 'imposed'
+  | 'required';
 
 /** What gives a value: the design at `path`, for something that is `prefix` further in than the top sheet. */
 interface Asked {
@@ -92,16 +100,6 @@ function isSized(t: FileSized): boolean {
   const stated = SIZING.filter((q) => t[q] !== undefined);
   return hasNodes(t) ? stated.some((q) => q !== 'id') : stated.length > 1;
 }
-
-const asValue = (held: number | string | DesignValue): DesignValue =>
-  isObject(held) ? held : { value: held as DesignValue['value'] };
-
-const asRequirement = (held: number | string | DesignRequirement): DesignRequirement =>
-  isObject(held)
-    ? held
-    : typeof held === 'number'
-      ? { limit: held }
-      : { kind: held as DesignRequirement['kind'] };
 
 /** A refusal in the names of the sheet of a block, with the block that `prefix` leads to. */
 const inBlock = ({ refused }: Refused, prefix: string): Refused => ({
@@ -137,6 +135,7 @@ export function join(
       transistors: twins(seen.transistors),
       elements: twins(seen.elements),
       blocks: twins(seen.blocks),
+      equations: twins(seen.equations),
       checks: twins(seen.checks),
       imposed: { ...seen.imposed },
       required: { ...seen.required },
@@ -275,7 +274,7 @@ export function join(
     if (held.operatingRange)
       if (param.owner === 'choice')
         report(place, `${says} is a choice. Give it a range in place of an operating range.`);
-      else param.operatingRange = { ...held.operatingRange, ...param.operatingRange };
+      else param.operatingRange = joined(param, held).operatingRange as typeof param.operatingRange;
     entries.set(value, { ...entryAt(value), written: { ...value } });
     mark(value, 'value', place);
   };
@@ -404,23 +403,20 @@ export function join(
       else if (to.refused) report(place, to.refused);
     }
   };
-  const byAddress = <T>(held: T | Record<string, T> | undefined): Record<string, T> =>
-    held === undefined ? {} : isByAddress(held) ? held : { '': held as T };
-
   eachPart('tables', numbers.tables ?? {}, ({ part, isBlock: isWhole }, device, place) => {
     if (isWhole || part === (sheet as unknown))
       report(place, 'Name the transistor that reads this table.');
-    else part.device = device;
+    else (part as FileSized).device = device;
   });
   eachPart(
     'headroom',
-    byAddress(numbers.headroom),
+    asByAddress(numbers.headroom),
     ({ level, part, isBlock: isIn }, held, place) => {
       const inner = isIn ? level.blocks.get(part.name) : undefined;
       if (!isIn || inner) giveOwn(inner?.sheet ?? part, 'headroom', held, place);
     },
   );
-  eachPart('simplifications', byAddress(numbers.simplifications), ({ part }, held, place) =>
+  eachPart('simplifications', asByAddress(numbers.simplifications), ({ part }, held, place) =>
     giveOwn(part, 'simplifications', held, place),
   );
   if (numbers.sigmas !== undefined) giveOwn(sheet, 'sigmas', numbers.sigmas, placeIn('sigmas'));
@@ -434,9 +430,12 @@ export function join(
     const { imposed, required, elements, checks, blocks } = level.sheet;
     const open = (address: string, path: EntryPath): void =>
       void valueAt(level, address, { path, prefix, toFind: false });
+    // A voltage at a node that no part and no expression has is not left to set, because nothing needs it.
+    const said = Object.entries(imposed).filter(([, voltage]) => voltage !== null);
+    const needed = nodesOf({ ...level.sheet, ports: [], imposed: Object.fromEntries(said) });
     for (const [node, voltage] of Object.entries(imposed)) {
       const address = nodeVoltage(node);
-      if (voltage === null) open(address, ['values', prefix + address]);
+      if (voltage === null && needed.has(node)) open(address, ['values', prefix + address]);
     }
     for (const [left, right] of Object.entries(required)) if (right === null) delete required[left];
     for (const e of elements)
@@ -463,8 +462,39 @@ export function join(
         (level === top && readsOf(level.whole, name) === 0),
     );
   };
+  /** Gives each component that an expression reads by its name an equation for its value, such as
+   *  `CL` in `gm/(2*pi*CL)`. A value with that name goes before the component. */
+  const nameComponents = ({ sheet, blocks }: Level): void => {
+    for (const e of sheet.elements) {
+      if (e.kind === 'unsupported' || entryOf(sheet, 'value', e.name)) continue;
+      if (!readsOf(sheet, e.name)) continue;
+      const equation = { name: e.name, expr: String(e.value) };
+      entries.set(equation, { ...entryAt(e), written: equation });
+      sheet.equations.push(equation);
+    }
+    for (const inner of blocks.values()) nameComponents(inner);
+  };
+  /** Writes the voltage of a held node that another held node takes, such as `V(inp)` or `V(vdd)/2`, as the
+   *  value that holds it, because a held voltage follows from typed values alone. */
+  const holdByValue = ({ sheet, blocks }: Level): void => {
+    const { imposed } = sheet;
+    const heldAt = (node: string, around: readonly string[]): string | undefined => {
+      const by = Object.hasOwn(imposed, node) && !around.includes(node) ? imposed[node] : null;
+      return by === null || by === FIND ? undefined : inValues(by, [...around, node]);
+    };
+    const inValues = (by: Expression, around: readonly string[]): string =>
+      withVoltages(String(by), (node) => heldAt(node, around));
+    const held = Object.entries(imposed).map(([node, by]) => [
+      node,
+      typeof by === 'string' && by !== FIND ? inValues(by, [node]) : by,
+    ]);
+    sheet.imposed = Object.fromEntries(held);
+    for (const inner of blocks.values()) holdByValue(inner);
+  };
   openEmpty(top, '');
   leaveOutUnread(top, () => false);
+  nameComponents(top);
+  holdByValue(top);
 
   // -------------------------------------------------------------------------------------------
   // What the values are found for

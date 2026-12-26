@@ -65,8 +65,13 @@ export function fieldText(v: number, unit?: string, display?: string): string {
 /** The unit beside a field. A text such as `2.6 mm` has its unit already. */
 export const unitBeside = (text: string, unit: string): string => (text.endsWith(unit) ? '' : unit);
 
-/** The reason shown under each field marked invalid. */
-const reasons = new WeakMap<HTMLInputElement, HTMLElement>();
+/** The attributes by which a screen reader reads that a field is wrong, and why. */
+const WRONG = ['aria-invalid', 'aria-describedby'] as const;
+/** The reason shown under each field marked invalid, and what the field had in those attributes before. */
+const reasons = new WeakMap<
+  HTMLInputElement,
+  { readonly note: HTMLElement; readonly before: readonly (string | null)[] }
+>();
 let reasonSeq = 0;
 
 /**
@@ -77,22 +82,26 @@ let reasonSeq = 0;
  */
 export function markInvalid(el: HTMLInputElement, reason: string | null): void {
   el.setCustomValidity(reason ?? '');
-  let note = reasons.get(el);
+  const marked = reasons.get(el);
   if (reason === null) {
-    el.removeAttribute('aria-invalid');
-    el.removeAttribute('aria-describedby');
-    note?.remove();
+    if (!marked) return;
+    WRONG.forEach((name, i) => {
+      const was = marked.before[i];
+      if (was === null) el.removeAttribute(name);
+      else el.setAttribute(name, was);
+    });
+    marked.note.remove();
     reasons.delete(el);
     return;
   }
-  el.setAttribute('aria-invalid', 'true');
-  if (!note) {
-    note = document.createElement('span');
+  const note = marked?.note ?? document.createElement('span');
+  if (!marked) {
     note.className = 'field-reason';
     note.id = `field-reason-${++reasonSeq}`;
     note.setAttribute('role', 'alert');
-    reasons.set(el, note);
+    reasons.set(el, { note, before: WRONG.map((name) => el.getAttribute(name)) });
   }
+  el.setAttribute('aria-invalid', 'true');
   note.textContent = reason;
   // Placed in the field's offset parent, just under the field.
   const host = el.offsetParent instanceof HTMLElement ? el.offsetParent : el.parentElement;

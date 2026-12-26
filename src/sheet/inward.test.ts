@@ -8,18 +8,20 @@ import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
 import { linesOfFile, sought } from './file/file.fixtures';
 import { runTrial as runSheet } from './trial.fixtures';
-import { REFS, sheet, table } from './library.fixtures';
+import { sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
 import type { Item } from './states';
-import type { SheetDoc, SheetResult, SheetVar } from './types';
+import type { SheetDoc, SheetResult } from './types';
 
 const NONE = 'sqrt(-1)';
 
 /** A run that may spend at most `n` evaluations on its searches. A count is the same on every
  *  machine, so it stands for the time that a search takes. */
 const within = (n: number, doc: SheetDoc | LinedSheet, t: DeviceTable = table): SheetResult =>
-  runSheet(doc, t, undefined, REFS, { settings: { ...DEFAULT_SETTINGS, solveEvaluations: n } });
+  runSheet(doc, t, undefined, undefined, {
+    settings: { ...DEFAULT_SETTINGS, solveEvaluations: n },
+  });
 
 /** Values to find with these names, each searched alone from 0 to 10 for `expr` = 0 with x as that
  *  value. */
@@ -108,22 +110,12 @@ describe.each([
   ['the simple device', () => table],
   ['the realistic device', ekvTable],
 ] as [string, () => DeviceTable][])('the evaluations that an OTA takes, on %s', (_, tableOf) => {
-  it('are few for the five-transistor OTA with its tail searched from rail to rail', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
-    const open: SheetDoc = {
-      ...doc,
-      params: doc.params.map((p): SheetVar => {
-        if (p.name !== 'V_tail') return p;
-        const { min: _min, max: _max, ...rest } = p;
-        return rest;
-      }),
-    };
-    // On the realistic device, the tail gives no number at either rail, and each trial value of the
+  it('are few for the five-transistor OTA, whose tail is searched from ground to the output', () => {
+    // On the realistic device, the tail gives no number at either end, and each trial value of the
     // tail holds a search of its own. Placing both edges exactly takes over 1000 evaluations.
-    const r = within(300, open, tableOf());
+    const r = within(300, sheet('otas/five-transistor-ota.json'), tableOf());
     expect(r.solve).toEqual({ kind: 'settled' });
-    const typed = runSheet(doc, tableOf(), undefined, REFS);
-    expect(Math.abs(r.values.V_tail - typed.values.V_tail)).toBeLessThan(1e-5);
+    expect(r.ranges).toMatchObject([{ param: 'V(tail)', from: 'wiring', range: [0, 0.9] }]);
   });
 
   it('are few for the folded cascode OTA', () => {

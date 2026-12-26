@@ -30,6 +30,7 @@ import {
 } from './types';
 import { formatDisplay } from '../units/display';
 import { millivoltText } from './quantity';
+import { unitOfRelation } from './units';
 
 /** A parameter in the designer's words, or its scripting name where the sheet gives none. */
 export const paramLabel = (p: Pick<SheetVar, 'name' | 'label'>): string => p.label ?? p.name;
@@ -48,6 +49,12 @@ export function checkUnit(
 ): string | undefined {
   return c.unit ?? unitOfSides(doc, ...sideNames(c));
 }
+
+/** The same for a check of a sheet, which also has the unit that the names in its two sides give. */
+export const unitOfCheck = (
+  sheet: SheetDoc | LinedSheet,
+  c: Pick<SheetCheck, 'lhs' | 'rhs' | 'unit'>,
+): string | undefined => checkUnit(sheet, c) ?? unitOfRelation(asLines(sheet), c.lhs, c.rhs);
 
 /** The unit a check's sides are shown in: its own `displayUnit`, else the display unit of the
  *  first side that is a parameter stating one (a gain target shown in dB shows the gain it is
@@ -95,7 +102,13 @@ function holderOf(
   sheet: SheetDoc | LinedSheet | undefined,
   key: string,
   resolve?: Resolve,
-): { at: Place | undefined; path: string[]; id: string; least: HeadroomRequirement | undefined } {
+): {
+  at: Place | undefined;
+  sheet: LinedSheet | undefined;
+  path: string[];
+  id: string;
+  least: HeadroomRequirement | undefined;
+} {
   const path = key.split(PATH_SEP);
   const id = path.pop() ?? key;
   let opened: LinedSheet | TransistorLine | undefined = sheet && asLines(sheet);
@@ -107,7 +120,13 @@ function holderOf(
     if (ref) opened = asLines(ref);
   }
   const least = opened && leastHeadroomsOf(opened).find((h) => h.id === id);
-  return { at: opened && placeOf(opened), path, id, least };
+  return {
+    at: opened && placeOf(opened),
+    sheet: opened && !isLine(opened) ? opened : undefined,
+    path,
+    id,
+    least,
+  };
 }
 
 /** Which of the checks that the engine adds this is, if any: no sheet writes those. */
@@ -155,7 +174,7 @@ export function checkUnitOf(
   id: string,
 ): string | undefined {
   const c = doc?.checks.find((q) => q.id === ownCheckId(id));
-  if (doc && c) return checkUnit(doc, c);
+  if (doc && c) return unitOfCheck(doc, c);
   const held = holderOf(doc, ownCheckId(id));
   if (held.least) return 'V';
   const added = addedCheck(held);
@@ -176,12 +195,12 @@ export function checkSideText(
   const own = ownCheckId(id);
   const written = doc?.checks.some((q) => q.id === own);
   const {
-    at,
+    sheet,
     id: last,
     least,
-  } = written ? { at: doc, id: own, least: undefined } : holderOf(doc, own);
+  } = written ? { sheet: doc, id: own, least: undefined } : holderOf(doc, own);
   if (least) return millivoltText(v);
-  const c = at?.checks.find((q) => q.id === last);
-  if (!at || !c) return formatDisplay(v, checkUnitOf(doc, id), undefined, false, true);
-  return formatDisplay(v, checkUnit(at, c), checkDisplayUnit(at, c), false, true);
+  const c = sheet?.checks.find((q) => q.id === last);
+  if (!sheet || !c) return formatDisplay(v, checkUnitOf(doc, id), undefined, false, true);
+  return formatDisplay(v, unitOfCheck(sheet, c), checkDisplayUnit(sheet, c), false, true);
 }

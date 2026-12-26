@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { differencesIn } from '../../netlist/compare';
 import { circuitOf, compareWith } from '../../netlist/compare.fixtures';
 import { runTrial as runSheet } from '../trial.fixtures';
-import { REFS, libraryEntries, table } from '../library.fixtures';
+import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import {
   sizedNetlist,
   spiceText,
@@ -15,7 +15,6 @@ import {
 } from '../spice';
 import { loopsOf } from '../spiceloops';
 import type { DeviceNodes } from '../types';
-import { convertSheet } from './convert';
 import { amplifier } from './file.fixtures';
 import type { FileSized } from './form';
 import { readSheet } from './read';
@@ -25,8 +24,8 @@ const cardsOf = (text: string): string[] =>
   text.split('\n').flatMap((l) => (/^[A-Z.]/.test(l) ? [l.replace(/ +/g, ' ')] : []));
 const said = (text: string): string => text.replace(/\n\*\s+/g, ' ');
 
-const converted = libraryEntries().flatMap(({ path, doc }) => {
-  const lines = readSheet(convertSheet(doc, { path, library: REFS }).file!).lines!;
+const looped = [...LIBRARY.keys()].flatMap((path) => {
+  const lines = readSheet(wholeFile(path)).lines!;
   return lines.feedback ? [{ path, lines }] : [];
 });
 
@@ -38,37 +37,34 @@ const RAISES: Readonly<Record<string, readonly string[]>> = {
 
 describe('the library as sheet files', () => {
   it('has 15 circuits that a feedback loop holds', () => {
-    expect(converted).toHaveLength(15);
+    expect(looped).toHaveLength(15);
   });
 
-  it.each(converted)(
-    '$path has a loop for each gate, in the right direction',
-    ({ path, lines }) => {
-      const net = sizedNetlist(lines, runSheet(lines, table));
-      const text = spiceText(net);
-      const gates = [...new Set(Object.values(lines.feedback!))];
-      const drives = cardsOf(text).filter((c) => c.startsWith('Eloop_'));
-      expect(drives.map((c) => c.split(' ')[1])).toEqual(gates);
-      for (const [i, gate] of gates.entries()) {
-        const [node] = Object.entries(lines.feedback!).find(([, g]) => g === gate)!;
-        const isRaised = RAISES[path]?.includes(gate) ?? false;
-        const sensed = isRaised ? `${node}_ref ${node}_loop` : `${node}_loop ${node}_ref`;
-        expect(drives[i]).toBe(`Eloop_${node} ${gate} ${gate}_dc ${sensed} 1k`);
-      }
-      // The gate of a loop has no source of its own, and the run starts at the voltages of the sheet.
-      for (const gate of gates) expect(text).not.toMatch(new RegExp(`^V${gate} +${gate} `, 'm'));
-      expect(cardsOf(text).filter((c) => c.startsWith('.nodeset')).length).toBeGreaterThan(1);
-      expect(text.includes('every loop is open at AC')).toBe(gates.length > 1);
+  it.each(looped)('$path has a loop for each gate, in the right direction', ({ path, lines }) => {
+    const net = sizedNetlist(lines, runSheet(lines, table));
+    const text = spiceText(net);
+    const gates = [...new Set(Object.values(lines.feedback!))];
+    const drives = cardsOf(text).filter((c) => c.startsWith('Eloop_'));
+    expect(drives.map((c) => c.split(' ')[1])).toEqual(gates);
+    for (const [i, gate] of gates.entries()) {
+      const [node] = Object.entries(lines.feedback!).find(([, g]) => g === gate)!;
+      const isRaised = RAISES[path]?.includes(gate) ?? false;
+      const sensed = isRaised ? `${node}_ref ${node}_loop` : `${node}_loop ${node}_ref`;
+      expect(drives[i]).toBe(`Eloop_${node} ${gate} ${gate}_dc ${sensed} 1k`);
+    }
+    // The gate of a loop has no source of its own, and the run starts at the voltages of the sheet.
+    for (const gate of gates) expect(text).not.toMatch(new RegExp(`^V${gate} +${gate} `, 'm'));
+    expect(cardsOf(text).filter((c) => c.startsWith('.nodeset')).length).toBeGreaterThan(1);
+    expect(text.includes('every loop is open at AC')).toBe(gates.length > 1);
 
-      // The parts of a loop stand outside the circuit, so the netlist is still the one of the sheet.
-      const r = compareWith({ doc: lines, net } as never, circuitOf(text));
-      expect(differencesIn(r) - r.sizeDifferences.length).toBe(0);
-    },
-  );
+    // The parts of a loop stand outside the circuit, so the netlist is still the one of the sheet.
+    const r = compareWith({ doc: lines, net } as never, circuitOf(text));
+    expect(differencesIn(r) - r.sizeDifferences.length).toBe(0);
+  });
 });
 
 describe('the mean of two outputs', () => {
-  const { lines } = converted.find(({ path }) => path === 'multistage/fd-telescopic-ota')!;
+  const { lines } = looped.find(({ path }) => path === 'multistage/fd-telescopic-ota')!;
   const net = sizedNetlist(lines, runSheet(lines, table));
 
   it('is held by one loop, which adds up a half of each', () => {

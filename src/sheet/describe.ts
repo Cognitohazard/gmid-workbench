@@ -47,7 +47,6 @@ import {
   withAddresses,
   type CheckOp,
   type OtherValue,
-  type SimplificationName,
   type SimplificationCost,
   type SimplificationRead,
   type SheetResult,
@@ -1158,7 +1157,8 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
 }
 
 /** What the designer can change where no value of a sheet file is found, and undefined where the reason
- *  names no one change. */
+ *  names no one change. Where the search held other voltages at trial values, these can be what took a
+ *  transistor past the end of its table, so a wider table is no advice. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
   if (d.ended.kind === 'flat' || d.ended.kind === 'hold-flat') return undefined;
   if (d.direction?.shown)
@@ -1168,6 +1168,7 @@ function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line 
     return d.ends.includes(closestPoint(law, d))
       ? t`Widen the range of ${unknownName(d)}.`
       : undefined;
+  if (d.given?.length) return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
   const out = d.ends[closestEnd(law, d)].steppedOutside;
   if (out && tableCanHelp(d, law))
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
@@ -1685,32 +1686,15 @@ function noSolutionText(c: NotFoundCause, ref?: ItemRef): Line[] {
   return [...lines, ...setLines(d, ref), ...givenLines(d), ...nestedLines(d)];
 }
 
-/** The simplifications that would separate a set, and where to declare one. None is applied. */
+/** What separates a set whose members depend on each other. The engine never applies it, so the app puts
+ *  the button for it behind this sentence. */
+export const SEPARATED_TEXT = 'With drain effects ignored, they no longer depend on each other.';
+
 const separatingLines = (names: readonly string[]): Line[] =>
-  names.length
-    ? [
-        t`${upperText(names.map(simplificationWords).join(' or '))}, the analysis finds them apart.`,
-        t`A simplification declared on the sheet solves that circuit beside this one.`,
-      ]
-    : [];
+  names.length ? [t`${SEPARATED_TEXT}`] : [];
 
 const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
-
-/** A simplification the engine names as one that would separate a set, as the opening of a
- *  sentence names it, by the label of the form the sheet declares it in: "with drain effects
- *  ignored and V_DS held at V_GS". */
-const simplificationWords = (name: string): string =>
-  SIMPLIFICATION_NAMES.includes(name as SimplificationName)
-    ? `with ${simplificationPhrase('own-gate')}`
-    : `with ${name}`;
-
-/** A simplification a fix asks the designer to declare, by the label of its default form ("drain
- *  effects ignored and V_DS held at V_GS"); a name the engine does not know stays as written. */
-const declareWords = (name: string): string =>
-  SIMPLIFICATION_NAMES.includes(name as SimplificationName)
-    ? simplificationPhrase('own-gate')
-    : name;
 
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -3946,8 +3930,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'did-not-settle': {
       const d = c.data;
       const left = undeclared(d.simplifications, d.declared, ref);
-      if (left.length)
-        return t`Declare ${left.map(declareWords).join(' or ')} on the sheet, so that the engine solves that circuit first.`;
+      if (left.length) return SEPARATE_FIX;
       if (d.why.kind === 'member') return fixOf(d.why.failure, ref);
       if (d.why.kind === 'unevaluable') return unevaluableFix(d.why.at);
       return undefined;
@@ -4064,10 +4047,9 @@ const undeclared = (
 const separateFix = (
   set: readonly unknown[] | undefined,
   by: readonly string[] | undefined,
-): Line | undefined =>
-  set && set.length > 1 && by?.length
-    ? t`Declare ${by.map(declareWords).join(' or ')} on the sheet, so that the engine solves that circuit first.`
-    : undefined;
+): Line | undefined => (set && set.length > 1 && by?.length ? SEPARATE_FIX : undefined);
+
+const SEPARATE_FIX = t`Ignore the drain effects of the sheet, so that the tool solves that circuit first.`;
 
 /** Where a relation gives no number at the points a search tried: the fix the items that gave
  *  none there name, where every such point names the same one; none where they differ, as no one
@@ -4522,6 +4504,9 @@ export function designLine(i: Item): Line {
   return t`At the design point, ${withheldClause(on)}.`;
 }
 
+/** Whether a pointer in the list of a block names an item outside it, by its name in the list around it. */
+const isNamedOutside = (r: WithheldOn): boolean => r.frame === 'parent' || r.frame === 'run';
+
 /** The lines of a range end the engine does not calculate. With the design point's list: the reason,
  *  then one line for each failed item its pointers name. Without it: one line, with no reason, as
  *  what the pointer names cannot be told from the pointer alone. */
@@ -4602,7 +4587,7 @@ export interface DescribeOptions {
 
 /** The fix of the first failed item that `on` points at and whose data name one: in the design
  *  point's list for a pointer to it, in `list` for any other. A pointer to the parent sheet names
- *  none: the parent's own list holds that item. */
+ *  none, and neither does one to an item outside the block: the list around it holds that item. */
 function rootFix(
   on: readonly WithheldOn[],
   list: readonly Item[] | undefined,
@@ -4612,7 +4597,7 @@ function rootFix(
   for (const r of on) {
     const [first] = findingsOn(r.blockers ?? []);
     if (first) return upperFirst(structureFix(first));
-    if (r.frame === 'parent') continue;
+    if (isNamedOutside(r)) continue;
     const among = r.frame === 'design' ? design : list;
     const root = among && pointedAt(r, among);
     // An item of the list read in a block is named by its path from the top, as describe names it.
@@ -4667,7 +4652,7 @@ export function describe(
               ? t`Block ${blockSegment(within)} is not calculated, because ${parentGivesNo(r.inputs)}.`
               : t`This block is not calculated, because ${parentGivesNo(r.inputs)}.`
             : upperFirst(
-                t`${itemName(rooted(item))} is not calculated, because ${withheldClause(r.frame === 'parent' ? r : rooted(r))}.`,
+                t`${itemName(rooted(item))} is not calculated, because ${withheldClause(isNamedOutside(r) ? r : rooted(r))}.`,
               ),
         )
         .filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k),

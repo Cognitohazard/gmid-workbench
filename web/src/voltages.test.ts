@@ -1,9 +1,8 @@
 // The boxes of the view Voltages: which part stands where, between which voltages, and with which headroom.
 
-import { drawCircuit, headroomOf, sheetFile, type Circuit, type SheetDoc } from '@gmid/mostab-core';
+import { drawCircuit, headroomOf, sheetFile, type Circuit } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
-import { converted } from '../../src/sheet/file/circuits.fixtures';
-import { loadLibrary, table } from '../../src/sheet/library.fixtures';
+import { libraryEntries, table, wholeFile } from '../../src/sheet/library.fixtures';
 import { canvasCircuit } from './canvas';
 import type { CircuitVoltages } from './filevalues';
 import { opened, ota, shown, wired } from './filevalues.fixtures';
@@ -48,10 +47,9 @@ const pictureOfFile = (file: FileSheet) => {
 };
 
 /** The sheets of the library as files, each at its design point only. */
-const library = loadLibrary().flatMap(({ file: path, doc }): [string, FileSheet][] => {
-  const name = path.replace(/\.json$/, '');
-  const { metadata: _, ...file } = converted(name, doc as SheetDoc);
-  return sheetFile.readSheet(file).lines ? [[name, file]] : [];
+const library = libraryEntries().map(({ path }): [string, FileSheet] => {
+  const { metadata: _, ...file } = wholeFile(path);
+  return [path, file];
 });
 
 describe('the branches of each library circuit', () => {

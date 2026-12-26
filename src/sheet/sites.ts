@@ -18,6 +18,7 @@ import {
   type LinedSheet,
   type LinedVar,
   type TransistorLine,
+  EMPTY_VOLTAGE,
   FINGER,
 } from './lines';
 import {
@@ -153,7 +154,8 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
   };
   const levels: unknown = sheet.levels;
   if (isObject(levels))
-    for (const [k, v] of Object.entries(levels)) addUnsaid(k, `node ${k}`, 'V', v);
+    for (const [k, v] of Object.entries(levels))
+      if (v !== EMPTY_VOLTAGE) addUnsaid(k, `node ${k}`, 'V', v);
   for (const e of entries(sheet.elements))
     addUnsaid(e.name, `component ${e.name}`, ELEMENT_UNITS[e.kind], e.value);
   for (const a of entries(sheet.analyses)) addUnsaid(a.name, `frequency of ${a.name}`, 'Hz', a.at);

@@ -1,161 +1,139 @@
 {
+  "formatVersion": 3,
   "title": "Preamp + latch comparator",
   "description": "A preamplifier in front of a dynamic latch, sized to trade gain against delay. The preamplifier is an NMOS differential pair with a resistor $R_L$ from the supply to each output. The netlist holds it balanced while the latch is reset, with an ideal tail source and the input capacitance of the latch on each output. The gain is $A_{pre} = g_m*(R_L \\parallel r_o)$. It divides the latch's own offset when that is referred to the input, so the total input offset is the pair's Pelgrom offset in quadrature with the referred latch offset. A larger $A_{pre}$ suppresses the latch offset, but the output pole $\\tau_{pre} = R_{out}*C_p$ slows with the same $R_{out}$, so gain costs recovery delay. Gain also costs headroom. Each output sits $I_{pre}*R_L$ below the supply, and a low output leaves the pair little $V_{DS}$ and a lower $r_o$. The latch offset and the output capacitance are estimates, and a simulation covers the dynamic latch.",
-  "polarity": "n",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "CM_dc",
       "label": "input CM",
-      "value": 0.8,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the input common mode. A higher one lifts the tail node and leaves the pair less drain-source voltage, because the load resistors fix the outputs",
-      "class": "independent"
+      "note": "the input common mode. A higher one lifts the tail node and leaves the pair less drain-source voltage, because the load resistors fix the outputs"
     },
     {
       "name": "I_pre",
       "label": "preamp current",
-      "value": 6e-5,
-      "min": 5e-6,
-      "max": 0.0005,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "note": "bias current of each side of the pair; the tail source carries twice this current",
-      "class": "independent"
+      "note": "bias current of each side of the pair; the tail source carries twice this current"
     },
     {
       "name": "gm_id_pre",
       "label": "gm/ID of pre",
-      "value": 19.5,
-      "min": 6,
-      "max": 20,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "preamp input inversion; higher gm/ID raises gain per current and lowers noise"
     },
     {
       "name": "L_pre",
       "label": "L of pre",
-      "value": 7e-7,
-      "min": 1.8e-7,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "a longer L gives the pair more gate area and a higher output resistance, so both parts of the offset fall"
-    },
-    {
-      "name": "V_tail",
-      "label": "tail node",
-      "value": 0.15,
-      "min": 0.02,
-      "max": 0.6,
-      "unit": "V",
-      "role": "choice",
-      "designConstraint": {
-        "lhs": "CM_in",
-        "rhs": "CM_dc"
-      },
-      "note": "the tail node, which the engine finds: it searches between min and max until the pair needs exactly the input common mode CM_dc"
     },
     {
       "name": "R_L",
       "label": "load resistor",
-      "value": 22000.0,
-      "min": 1000.0,
-      "max": 200000.0,
+      "owner": "choice",
       "unit": "ohm",
-      "role": "choice",
-      "note": "load resistor; a larger one raises the gain and the output time constant together, and it lowers the output voltage",
-      "class": "independent"
+      "note": "load resistor; a larger one raises the gain and the output time constant together, and it lowers the output voltage"
     },
     {
       "name": "C_p_est",
       "label": "preamp output capacitance",
-      "value": 5e-14,
+      "owner": "spec",
       "unit": "F",
-      "role": "spec",
       "note": "preamp output-node capacitance estimate (latch input + wiring); refine from extraction"
     },
     {
       "name": "vos_latch_est",
       "label": "latch offset",
-      "value": 0.03,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "standalone dynamic-latch input-referred offset, 1 sigma; from a latch characterization"
     },
     {
       "name": "avt",
       "label": "Pelgrom A_VT",
-      "value": 5e-9,
+      "owner": "spec",
       "unit": "V*m",
-      "role": "spec",
       "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
       "label": "Pelgrom A_β",
-      "value": 1e-8,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
       "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "vos_target",
       "label": "offset",
-      "value": 0.005,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
       "note": "the largest total input-referred offset, at the typed number of sigmas"
     },
     {
       "name": "n_sigma",
       "label": "offset sigmas",
-      "value": 3,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "A_pre_min",
       "label": "preamp gain",
-      "value": 5,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
       "note": "minimum preamp gain to suppress the latch offset and kickback"
     },
     {
       "name": "tau_budget",
       "label": "recovery time",
-      "value": 1e-9,
+      "owner": "spec",
       "unit": "s",
-      "role": "spec",
       "note": "preamp settling/overdrive-recovery time budget"
     }
   ],
-  "givens": {
-    "L": "L_pre",
-    "id": "I_pre",
-    "gm_id": "gm_id_pre",
-    "vds": "VDD - I_pre*R_L - V_tail",
-    "vsb": "V_tail",
-    "region": "saturation"
-  },
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc" },
+  "transistors": [
+    {
+      "name": "in",
+      "label": "Preamplifier input-pair device",
+      "type": "n",
+      "d": "outn",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd",
+      "L": "L_pre",
+      "gm_id": "gm_id_pre"
+    },
+    {
+      "name": "in_b",
+      "label": "Preamplifier input-pair device, second side",
+      "type": "n",
+      "d": "outp",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd",
+      "placed": "in"
+    }
+  ],
+  "elements": [
+    { "name": "itail", "kind": "I", "between": ["tail", "gnd"], "value": "2*I_pre" },
+    { "name": "rl_p", "kind": "R", "between": ["vdd", "outp"], "value": "R_L" },
+    { "name": "rl_n", "kind": "R", "between": ["vdd", "outn"], "value": "R_L" },
+    { "name": "Cp_p", "kind": "C", "between": ["outp", "gnd"], "value": "C_p_est" },
+    { "name": "Cp_n", "kind": "C", "between": ["outn", "gnd"], "value": "C_p_est" }
+  ],
   "equations": [
     {
       "name": "CM_in",
-      "expr": "V_tail + vgs",
+      "expr": "V(tail) + in.vgs",
       "unit": "V",
-      "note": "the input common mode that the pair needs at this tail node. The engine moves the tail node until this equals CM_dc"
+      "note": "the input common mode that the pair needs at this tail node. It equals CM_dc, because the tail node settles where it does"
     },
     {
       "name": "V_out",
@@ -163,27 +141,17 @@
       "unit": "V",
       "note": "the DC voltage of each output, one resistor drop below the supply. It is also the common mode that the latch gets"
     },
-    {
-      "name": "ro_pre",
-      "expr": "1/gds",
-      "unit": "ohm",
-      "note": "preamp intrinsic output resistance"
-    },
+    { "name": "ro_pre", "expr": "1/in.gds", "unit": "ohm", "note": "preamp intrinsic output resistance" },
     {
       "name": "Rout",
       "expr": "par(R_L, ro_pre)",
       "unit": "ohm",
       "note": "output resistance: load resistor in parallel with the device's own output resistance"
     },
-    {
-      "name": "A_pre",
-      "expr": "gm*Rout",
-      "unit": "V/V",
-      "note": "preamp gain: gain kills the referred latch offset (the win)"
-    },
+    { "name": "A_pre", "expr": "in.gm*Rout", "unit": "V/V", "note": "preamp gain: gain kills the referred latch offset (the win)" },
     {
       "name": "vos_pre",
-      "expr": "pelgrom_vos(avt, abeta, W, L_pre, gm_id)",
+      "expr": "pelgrom_vos(avt, abeta, in.W, L_pre, in.gm_id)",
       "unit": "V",
       "note": "preamp input-pair Pelgrom offset at the sized geometry"
     },
@@ -208,19 +176,9 @@
   ],
   "checks": [
     {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_pre",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
       "id": "offset-spec",
       "label": "offset",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target",
@@ -229,7 +187,7 @@
     {
       "id": "preamp-gain",
       "label": "preamp gain",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "A_pre",
       "op": ">=",
       "rhs": "A_pre_min",
@@ -238,63 +196,11 @@
     {
       "id": "recovery-delay",
       "label": "recovery delay",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "tau_pre",
       "op": "<=",
       "rhs": "tau_budget",
       "note": "the gain's cost: the output pole must still settle in the budget; estimate-grade"
-    }
-  ],
-  "formatVersion": 2,
-  "nodes": [
-    {
-      "d": "outn",
-      "g": "vinp",
-      "s": "tail",
-      "b": "gnd"
-    },
-    {
-      "d": "outp",
-      "g": "vinn",
-      "s": "tail",
-      "b": "gnd"
-    }
-  ],
-  "levels": {
-    "vdd": "VDD",
-    "vinp": "CM_dc",
-    "vinn": "CM_dc"
-  },
-  "elements": [
-    {
-      "name": "itail",
-      "kind": "I",
-      "between": ["tail", "gnd"],
-      "value": "2*I_pre"
-    },
-    {
-      "name": "rl_p",
-      "kind": "R",
-      "between": ["vdd", "outp"],
-      "value": "R_L"
-    },
-    {
-      "name": "rl_n",
-      "kind": "R",
-      "between": ["vdd", "outn"],
-      "value": "R_L"
-    },
-    {
-      "name": "Cp_p",
-      "kind": "C",
-      "between": ["outp", "gnd"],
-      "value": "C_p_est"
-    },
-    {
-      "name": "Cp_n",
-      "kind": "C",
-      "between": ["outn", "gnd"],
-      "value": "C_p_est"
     }
   ]
 }

@@ -56,14 +56,14 @@ test('the line names the other operating points, and says that the circuit leave
   // The list opens from the count.
   const list = panel.locator('[data-operating-points-list]');
   await expect(list).toHaveCount(0);
-  await others.getByRole('button').click();
+  await others.locator('[aria-expanded]').click();
   await expect(list.locator('p')).toHaveText(
     'KCL holds at each of them. The sheet shows the one with every transistor in its stated region. ' +
       'There, any disturbance grows.',
   );
   await expect(list.getByRole('columnheader')).toHaveText(['node', 'shown', '2nd', '3rd']);
   await expect(list.getByRole('rowheader')).toHaveText(['a', 'b']);
-  await others.getByRole('button').click();
+  await others.locator('[aria-expanded]').click();
   await expect(list).toHaveCount(0);
 });
 
@@ -75,7 +75,7 @@ test('where nothing chooses a point, the line says what does', async ({ page }) 
   await expect(row('node.a')).not.toContainText('V');
   await expect(panel.locator('[data-warnings]')).toHaveCount(0);
   await expect(line.locator('[data-why]')).toHaveCount(0);
-  await line.locator('[data-operating-points] button').click();
+  await line.locator('[data-operating-points] [aria-expanded]').click();
   const list = panel.locator('[data-operating-points-list]');
   await expect(list).toContainText(/Add a requirement on V\([ab]\) to choose one\./);
   await expect(list.getByRole('columnheader')).toHaveText(['node', '1st', '2nd', '3rd']);
@@ -94,7 +94,7 @@ test('each condition has its own points', async ({ page }) => {
   await design.getByRole('button', { name: /^all conditions/ }).click();
   await expect(line).toContainText('Feasible at 2 of 2 conditions');
   await expect(line).toContainText(/2 more: V\(a\) = .* at tt/);
-  await line.locator('[data-operating-points] button').click();
+  await line.locator('[data-operating-points] [aria-expanded]').click();
   await expect(panel.locator('[data-operating-points-list]')).toContainText('At tt, KCL holds');
   for (const condition of ['tt', 'ss'])
     await expect(design.locator('tr', { hasText: condition }).last()).toContainText(

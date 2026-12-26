@@ -1,14 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addSheet, loadDemoPair, pickSheet, sheetTab } from './helpers';
+import { addSheet, loadDemoPair, sheetTab } from './helpers';
 
 /** The values of the telescopic OTA, which has some of the longest equations of the library. */
 async function openValues(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, 'Telescopic');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Telescopic');
   await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();
   const equation = (name: string) => sp.locator(`[data-item="value::${name}"] .eqbox`);
@@ -77,6 +76,7 @@ test('equations: the tooltip and a copy give the equation as typed', async ({ pa
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(typed);
 
   // Over two rows, each equation is as typed, with the text around it.
+  await expect(page.locator('[data-item="value::Av"]')).not.toContainText('not calculated');
   await page.evaluate(() => {
     const row = (name: string) => document.querySelector(`[data-item="value::${name}"] .seq`)!;
     const range = document.createRange();

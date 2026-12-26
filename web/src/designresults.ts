@@ -31,6 +31,7 @@ import { limitHtml } from './differences';
 import { differenceText, rangeText } from './eng';
 import { channelOf, devicePdk } from './families';
 import {
+  countedOf,
   fileRows,
   openEntries,
   type CountedFile,
@@ -39,28 +40,25 @@ import {
   type RequirementPoint,
   type RequirementRow,
 } from './filerows';
-import { checkAt, checkOf, fileValues, numberIn, type FileValues } from './filevalues';
+import { checkAt, checkOf, fileValues, type FileValues } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
 import type { AnyVerdict } from './verdict';
 
-type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 
 // ---------------------------------------------------------------------------------------------
 // The conditions of the two designs
 // ---------------------------------------------------------------------------------------------
 
-/** The device whose conditions a sheet is calculated at. It is the active one, unless the transistors of
- *  the sheet name devices of another process only. */
+/** The device whose conditions a design is calculated at. It is the active one, unless the design names
+ *  tables of another process only. */
 export function primaryFor(
-  file: FileSheet,
+  { design }: Pair,
   active: CharacterizedDevice,
   deviceOf: DeviceLookup,
 ): CharacterizedDevice {
-  const sheets = [file, ...sheetFile.listOf(file, 'sheets').flatMap(({ sheet }) => sheet ?? [])];
-  const named = sheets
-    .flatMap((sheet) => sheetFile.listOf(sheet, 'transistors'))
-    .flatMap((t) => ('device' in t && t.device ? (deviceOf(t.device) ?? []) : []));
+  const named = Object.values(design.tables ?? {}).flatMap((table) => deviceOf(table) ?? []);
   if (!named.length || named.some((d) => devicePdk(d) === devicePdk(active))) return active;
   return named.find((d) => channelOf(d) === channelOf(active)) ?? named[0];
 }
@@ -123,14 +121,12 @@ export interface Design {
   readonly verdict?: AnyVerdict;
 }
 
-/** A sheet with its lines, its count and its rows, or undefined where the file can't be read. */
+/** A sheet and its design with the lines, the count and the rows, or undefined where they can't be read. */
 export function countedDesign(
-  file: FileSheet,
+  pair: sheetFile.Pair,
 ): { readonly counted: CountedFile; readonly rows: FileRows } | undefined {
-  const { lines, findings } = sheetFile.readSheet(file);
-  if (!lines) return undefined;
-  const counted = { file, lines, findings, count: sheetFile.countStatements(lines) };
-  return { counted, rows: fileRows(counted) };
+  const counted = countedOf(pair);
+  return counted && { counted, rows: fileRows(counted) };
 }
 
 /** The verdict of a design beside another one, whose misses are not compared with the error of the table. */
@@ -296,16 +292,13 @@ function numberRow(
 /** The range that a value outside the circuit must work over, or undefined where it has none. An end that
  *  the file leaves out is at the value of the design point. */
 function rangeCell(
-  { counted: { file }, result }: Design,
-  { range, rangePath, field }: OutsideRow,
+  { counted: { lines }, result }: Design,
+  { range, param, field }: OutsideRow,
 ): ResultCell | undefined {
-  if (!range || !rangePath) return undefined;
-  const at = (path: OutsideRow['path']): unknown => sheetFile.at(file, path);
-  const [min, max] = ['min', 'max'].map((end) =>
-    numberIn(
-      at([...rangePath, end]) ?? at([...rangePath.slice(0, -1), 'value']),
-      result?.values ?? {},
-    ),
+  if (!range) return undefined;
+  const axis = lines.operatingAxes?.find((a) => a.param === param);
+  const [min, max] = [axis?.lo, axis?.hi].map((end) =>
+    sheetFile.numberIn(end, result?.values ?? {}),
   );
   if (min === undefined || max === undefined) return { missing: 'not calculated' };
   return { html: escapeHtml(rangeText(min, max, field.units)) };

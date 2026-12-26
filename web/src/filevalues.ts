@@ -11,7 +11,6 @@ import {
   REGION_CHECK_ID,
   askedHeadrooms,
   checkMarginText,
-  createEngine,
   formatDisplay,
   headroomOfRuns,
   leastHeadroomsOf,
@@ -21,7 +20,6 @@ import {
   nodeVoltageName,
   noValueText,
   sameCondition,
-  scalarScope,
   sheetFile,
   treeCheckResults,
   waitsText,
@@ -88,6 +86,9 @@ export interface FileValues {
   /** The headroom of a transistor, by its path, such as `bias.M3`. Absent for one that need not be in
    *  saturation. */
   readonly headroomFor: (transistor: string) => TransistorHeadroom | undefined;
+  /** What a transistor misses, by its name, or what the transistors inside a block miss, by that of the
+   *  block. */
+  readonly missesOf: (part: string) => readonly TransistorMiss[];
   readonly voltages: CircuitVoltages;
   readonly leastHeadroom?: LeastHeadroom;
   readonly listOf: ListOf;
@@ -153,6 +154,20 @@ export interface TransistorHeadroom {
   readonly shortOfHtml?: string;
 }
 
+/** A transistor that leaves its region or is narrower than its table allows, at its worst point. */
+export interface TransistorMiss {
+  /** What it misses: "saturation", or "saturation of ref" for a transistor inside a block. */
+  readonly what: string;
+  readonly status: 'fail' | 'borderline';
+  /** The width and the smallest one of the table. A headroom is its own margin. */
+  readonly valueHtml?: string;
+  readonly marginHtml: string;
+  /** The error of the table, where the margin is smaller. */
+  readonly error?: string;
+  /** The point, where it is another one than the design on the screen. */
+  readonly whereHtml?: string;
+}
+
 /** The value of a field that is left to the tool. */
 export interface FoundValue {
   /** The number as the field shows it. Absent while there is none. */
@@ -171,6 +186,7 @@ export const NO_VALUES: FileValues = {
   valueIn: () => undefined,
   componentFor: () => undefined,
   headroomFor: () => ({}),
+  missesOf: () => [],
   voltages: {
     voltageOf: () => undefined,
     currentOf: () => undefined,
@@ -186,13 +202,13 @@ export const NO_VALUES: FileValues = {
  *  value it is what the value waits for. */
 export type ResultFor = (row: RequirementRow) => RequirementResult | ShownValue | undefined;
 
+const SMALLEST_WIDTH = 'smallest width';
+
 /** How far a value can be from the one that the design must reach, relative to the larger of the two. */
 const REACHED = 1e-3;
 const isClose = (value: number | undefined, asked: number): boolean =>
   value !== undefined &&
   Math.abs(value - asked) <= REACHED * Math.max(Math.abs(value), Math.abs(asked));
-
-const engine = createEngine();
 
 const resultOf = (runs: readonly ConditionRun[], key: ConditionKey): SheetResult | undefined =>
   runs.find((r) => sameCondition(r.key, key))?.result;
@@ -234,17 +250,6 @@ export function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['p
   return leastHeadroomsOf(lines).find((h) => h.of?.name === name)?.id;
 }
 
-/** The number of an expression of the file, or undefined where `values` has no number for a name in it. */
-export function numberIn(expr: unknown, values: SheetResult['values']): number | undefined {
-  if (typeof expr === 'number') return expr;
-  try {
-    const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
-    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function fileValues(calculated: CalculatedFile): FileValues {
   const { counted, rows, result, key, runs, errors, pointName } = calculated;
   const { values } = result;
@@ -263,22 +268,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
     >((at, name) => at?.blocks?.find((b) => b.name === name), result);
 
-  /** The number that an expression reads by this name, also one inside a block, such as `amp.V(tail)`,
-   *  which only the report of the block has. The voltages of a transistor that no equation can have stand
-   *  only in its report. */
-  function numberOf(name: string): number | undefined {
-    const path = name.split('.');
-    const quantity = path.pop()!;
-    const joined = sheetFile.withJoinedNames([...path.slice(-1), quantity].join('.'));
-    const v =
-      values[sheetFile.withJoinedNames(name)] ??
-      (path.length
-        ? (reportAt(path.slice(0, -1))?.values?.[joined] ??
-          reportAt(path)?.values?.[quantity] ??
-          reportAt(path)?.sizing?.bias?.[quantity])
-        : undefined);
-    return Number.isFinite(v) ? v : undefined;
-  }
+  const numberOf = (name: string): number | undefined => sheetFile.numberAt(result, name);
 
   /** The units that the value of a name is written in. */
   function unitsOf(name: string): ReturnType<typeof sheetFile.unitsIn> {
@@ -298,7 +288,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
   }
 
-  const evaluated = (expr: unknown): number | undefined => numberIn(expr, values);
+  const evaluated = (expr: unknown): number | undefined => sheetFile.numberIn(expr, values);
 
   const lesser = lesserNames(result);
   function isLesser(expr: string, at?: ConditionKey): boolean {
@@ -392,6 +382,45 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       value: { html: escapeHtml(millivoltText(here.headroom)) },
       ...(isShort ? { shortOfHtml: escapeHtml(millivoltText(least)) } : {}),
     };
+  }
+
+  /** The point where a check has its smallest margin, where that is another one than the design on the
+   *  screen. */
+  function worstElsewhere(id: string): ErrorPoint | undefined {
+    const at = worst.get(id);
+    return at && (at.rangeEnd !== undefined || !sameCondition(at.key, key)) ? at : undefined;
+  }
+
+  function missesOf(part: string): readonly TransistorMiss[] {
+    return [...checks].flatMap(([id, { region, minWidth }]): TransistorMiss[] => {
+      const path = id.split(PATH_SEP).slice(0, -1);
+      const name = region ?? (minWidth ? SMALLEST_WIDTH : undefined);
+      if (path[0] !== part || name === undefined) return [];
+      const elsewhere = worstElsewhere(id);
+      const at = elsewhere ?? { key };
+      const check = checkAt(runs, at, id);
+      if (check?.status !== 'fail') return [];
+      const inside = path.slice(1).join(PATH_SEP);
+      const what = inside ? `${name} of ${inside}` : name;
+      const { within } = errors.check(`file:${id}`, at, check, {
+        what,
+        unit: minWidth ? 'm' : 'V',
+      });
+      const width = (v: number): string => formatDisplay(v, 'm', undefined, false, true);
+      return [
+        {
+          what,
+          status: within ? 'borderline' : 'fail',
+          ...(minWidth
+            ? { valueHtml: escapeHtml(`${width(check.lhsValue)} / ${width(check.rhsValue)}`) }
+            : {}),
+          marginHtml: escapeHtml(within?.margin ?? checkMarginText(check)),
+          ...(within ? { error: within.error } : {}),
+          // A width is the same at every point.
+          ...(elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {}),
+        },
+      ];
+    });
   }
 
   function leastOf(all: readonly DeviceHeadroom<ErrorPoint>[]): LeastHeadroom | undefined {
@@ -551,13 +580,12 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return missing(on, () => check.detail);
     }
     const atDesign = pointOf(row, check, { key });
-    const tight = worst.get(check.id);
-    const isElsewhere = tight && (tight.rangeEnd !== undefined || !sameCondition(tight.key, key));
-    const there = isElsewhere ? checkAt(runs, tight, check.id) : undefined;
+    const tight = worstElsewhere(check.id);
+    const there = tight && checkAt(runs, tight, check.id);
     if (!there) return { atDesign };
     return {
       atDesign,
-      worst: { ...pointOf(row, there, tight!), whereHtml: escapeHtml(pointName(tight!)) },
+      worst: { ...pointOf(row, there, tight), whereHtml: escapeHtml(pointName(tight)) },
     };
   }
 
@@ -579,6 +607,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     valueIn,
     componentFor,
     headroomFor,
+    missesOf,
     voltages: {
       voltageOf,
       currentOf,

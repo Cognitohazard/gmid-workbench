@@ -18,7 +18,9 @@ Conventions (README "Re-verifying the library from its wiring" says why):
 * A device is the characterization device of its table (W = 1 um, nf = 1) with ``m`` equal to the
   sized width over that width, at the sized length; L and W are in microns, the model's units. Its
   four terminals are the four wires the sheet names; the body is wherever the wiring puts it. A
-  device whose sheet states polarity p is a pfet.
+  transistor of type p is a pfet.
+* A held wire is one that the sheet holds in ``imposed``, or one that a loop outside the sheet holds
+  (``feedback``). In a deck, both are at the voltage that the sheet has there.
 * ``gnd`` is node 0. A supply wire (``vdd``, ``vsup``) is an ideal source at its level: the held
   level, else the level the sheet's wiring derives, else the sheet's ``VDD``, else 1.8 V.
 * An input wire (``in``, ``vin``, ``vinp``/``vinn``, ``inp``/``inn``) is an ideal source at the
@@ -96,8 +98,8 @@ VARIANTS: dict[str, dict[str, dict]] = {
     "otas/gain-boosted-cascode-ota": {
         "boosters": {
             "boost": [
-                {"gate": "vgn", "node": "a", "gain": "boost__av0"},
-                {"gate": "vgp", "node": "b", "gain": "boost__av0"},
+                {"gate": "vgn", "node": "a", "gain": "boost.av0"},
+                {"gate": "vgp", "node": "b", "gain": "boost.av0"},
             ]
         }
     },
@@ -114,15 +116,15 @@ def num(x: float) -> str:
 
 def value_of(net: dict, name: str) -> float:
     """A param or figure of the sheet by name, ``1/name``, or a device's quantity
-    (``block__quantity``)."""
+    (``block.device.quantity``)."""
     if name.startswith("1/"):
         return 1.0 / value_of(net, name[2:])
     if name in net["params"]:
         return net["params"][name]
-    if "__" in name:
-        path, q = name.rsplit("__", 1)
+    if "." in name:
+        path, q = name.rsplit(".", 1)
         for dev in net["devices"]:
-            if dev["path"] == path.replace("__", ".") and q in dev["quantities"]:
+            if dev["path"] == path and q in dev["quantities"]:
                 return dev["quantities"][q]
     for f in net["figures"]:
         if f["name"] == name and "value" in f:
@@ -192,7 +194,8 @@ def derive_levels(net: dict, known: dict[str, float]) -> dict[str, float]:
 def plan(net: dict, variant: dict | None = None) -> dict:
     """How every wire is driven, and what the deck measures."""
     terms = touches(net)
-    held = {lv["wire"]: lv.get("value") for lv in net["levels"]}
+    held = {f["wire"]: net["wires"][f["wire"]].get("level") for f in net["feedback"]}
+    held.update({lv["wire"]: lv.get("value") for lv in net["levels"]})
     ports = {p["wire"]: p.get("level") for p in net["ports"]}
     known = {w: i["level"] for w, i in net["wires"].items() if "level" in i}
     known.update({w: v for w, v in held.items() if v is not None})
@@ -309,7 +312,7 @@ def inst(dev: dict, i: int) -> str:
 
 
 def model_of(net: dict, dev: dict) -> str:
-    return net["models"][dev["device"]] if "device" in dev else net["models"]["top"]
+    return net["models"][dev["polarity"]]
 
 
 def deck(net: dict, pl: dict) -> str:

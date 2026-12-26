@@ -1,44 +1,15 @@
-// A sized design of a sheet file at another condition and at the ends of its operating range. Each library
-// sheet gives the currents and voltages that it gives in the earlier format. The plain circuits show what
-// stays and what moves, and what the result says about it.
+// A sized design of a sheet file at another condition and at the ends of its operating range: what stays,
+// what moves, and what the result says about it.
 
 import { describe, expect, it } from 'vitest';
-import { apart, converted, ota, sizesOf, wired } from './circuits.fixtures';
+import { apart, ota, sizesOf, wired } from './circuits.fixtures';
 import type { FileSheet } from './form';
-import { device, file, ofLibrary, runs } from './sized.fixtures';
-import { libraryEntries } from '../library.fixtures';
+import { file, runs } from './sized.fixtures';
+import { wholeFile } from '../library.fixtures';
 import { quantityText } from '../quantity';
 import { readSheet } from './read';
 import { sizedDesign } from '../sized';
 import type { RangeEndReport, SheetResult } from '../types';
-
-describe('a library sheet at another condition and at its range ends', () => {
-  const sheets = libraryEntries().map(({ path, doc }) => [path, doc] as const);
-
-  it.each(sheets)('has the currents and voltages of the earlier format: %s', (path, doc) => {
-    const [was, is] = [runs(doc), ofLibrary(path, doc)];
-    const far: string[] = [];
-    const compare = (at: string, a: SheetResult | RangeEndReport, b: typeof a): void => {
-      const [old, now] = [a, b].map((r) => sizesOf(r as SheetResult));
-      for (const [name, x] of old) {
-        const y =
-          now.get(name) ??
-          [...now].find(([n]) => !old.has(n) && n.split('.').slice(0, -1).join('.') === name)?.[1];
-        for (const q of ['W', 'L', 'id', 'vgs'] as const)
-          if (!(apart(x[q], y?.[q] as number) <= 1e-5))
-            far.push(`${at} ${name}.${q}: ${x[q]} is ${y?.[q]}`);
-      }
-    };
-    was.forEach((a, i) => {
-      const at = device.keys[i].corner;
-      compare(`${at}`, a, is[i]);
-      a.rangeEnds?.forEach((end, k) => compare(`${at} ${end.name}`, end, is[i].rangeEnds![k]));
-    });
-    expect(far).toEqual([]);
-    // No result shows the names by which a sized design reads its numbers.
-    expect(JSON.stringify(is)).not.toContain('$');
-  });
-});
 
 const warningsOf = (res: Pick<SheetResult, 'warnings'>, rule: string): string[] =>
   res.warnings.filter((w) => w.rule === rule).map((w) => w.message);
@@ -134,8 +105,7 @@ describe('what stays and what moves in a sized design', () => {
 });
 
 it('calculates both range ends of an OTA whose mirror node leaks', () => {
-  const { path, doc } = libraryEntries().find((e) => e.path === 'otas/five-transistor-ota')!;
-  const f = converted(path, doc);
+  const f = wholeFile('otas/five-transistor-ota');
   const leak = { name: 'Rx', kind: 'R', between: ['mir', 'gnd'], value: 1e7 };
   const elements = [...f.elements!, leak] as FileSheet['elements'];
   for (const { rangeEnds } of file({ ...f, elements })) {

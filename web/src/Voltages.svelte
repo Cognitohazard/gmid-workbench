@@ -10,7 +10,13 @@
   // The branches of a sheet file from the supply to ground, drawn to scale. In each transistor, the filled
   // part is V_DSAT and the open part is its headroom. A click on a transistor shows the choices that move
   // its headroom, as fields.
-  import { WITHHELD_NAME, millivoltText, sheetFile, type Drawing } from '@gmid/mostab-core';
+  import {
+    WITHHELD_NAME,
+    addressOf,
+    millivoltText,
+    sheetFile,
+    type Drawing,
+  } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
   import { canvasCircuit } from './canvas';
   import type { ChoiceHost } from './choiceHost.svelte';
@@ -305,7 +311,7 @@
     <div class="move head"><span>choice</span><span></span><span>if it rises 1&nbsp;%</span></div>
     {#each shownMoves as { param, volts } (param)}
       {@const view = rows.fieldFor(param)}
-      <div class="move" data-move={param}>
+      <div class="move" data-move={addressOf(param)}>
         <span>{@html view?.labelHtml ?? qLabel(param)}</span>
         <span
           >{#if view}{@render field(view, { hasUnit: view.path.at(-1) !== GM_ID })}{/if}</span

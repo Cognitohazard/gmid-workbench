@@ -1,50 +1,20 @@
 {
+  "formatVersion": 3,
   "title": "NMOS bias reference",
-  "description": "The bias reference a current mirror copies, drawn as a circuit: a diode-connected NMOS with its programmed current delivered by an ideal current source from the supply port. The programmed current is the one current typed here. The device's drain is its gate, so its $V_{DS}$ is its own $V_{GS}$ and the table is read along that diagonal with nothing estimated. It publishes its width, its gate-source voltage and its current: a mirror output on the gate node at K times this width and at this length copies the current density, and so carries K times the programmed current less its drain-voltage error. The ideal source stands for whatever generates the reference current, which this sheet does not draw. A composing sheet maps the supply port to its supply, or to the supply port it exposes itself, maps the gate port to the gate node its mirror outputs share, and passes in its own programmed current, length and inversion level. Used alone, the sheet sizes the reference at the values typed here.",
-  "polarity": "n",
+  "description": "The bias reference a current mirror copies, drawn as a circuit: a diode-connected NMOS with its programmed current delivered by an ideal current source from the supply port. The programmed current is the one current that you type. The device's drain is its gate, so its $V_{DS}$ is its own $V_{GS}$ and the table is read along that diagonal with nothing estimated. It publishes its width, its gate-source voltage and its current: a mirror output on the gate node at K times this width and at this length copies the current density, and so carries K times the programmed current less its drain-voltage error. The ideal source stands for whatever generates the reference current, which this sheet does not draw. A composing sheet maps the supply port to its supply, or to the supply port it exposes itself, maps the gate port to the gate node its mirror outputs share, and passes in its own programmed current, length and inversion level. Used alone, the sheet sizes the reference at the values that you type.",
   "params": [
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "I_ref",
       "label": "reference current",
-      "value": 20e-6,
+      "owner": "spec",
       "unit": "A",
-      "role": "spec",
-      "note": "the programmed reference current, delivered by the ideal source into the diode. A composing sheet passes the current its mirror tree is programmed to",
-      "class": "independent"
-    },
-    {
-      "name": "L_ref",
-      "label": "L of ref",
-      "value": 0.5e-6,
-      "unit": "m",
-      "role": "choice",
-      "note": "the reference's length. A mirror copies a current density at one length, so a composing sheet gives its mirror outputs the same one"
-    },
-    {
-      "name": "gm_id_ref",
-      "label": "gm/ID of ref",
-      "value": 10,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "inversion level of the reference, which every mirror output on its gate inherits: a higher V* costs headroom at each output's drain and buys matching"
+      "note": "the programmed reference current, delivered by the ideal source into the diode. A composing sheet passes the current its mirror tree is programmed to"
     }
   ],
-  "givens": { "L": "L_ref", "id": "I_ref", "gm_id": "gm_id_ref" },
-  "equations": [],
-  "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_ref",
-      "op": "<=",
-      "rhs": "ceiling"
-    }
-  ],
-  "provides": ["W", "vgs", "id", "gm_id"],
-  "formatVersion": 2,
-  "nodes": { "d": "vb", "g": "vb", "s": "gnd", "b": "gnd" },
+  "ports": ["vdd", "vb"],
+  "imposed": { "vdd": "VDD" },
+  "transistors": [{ "name": "ref", "label": "Reference diode", "type": "n", "d": "vb", "g": "vb", "s": "gnd", "b": "gnd" }],
   "elements": [{ "name": "iref", "kind": "I", "between": ["vdd", "vb"], "value": "I_ref" }],
-  "ports": ["vdd", "vb"]
+  "provides": ["ref.W", "ref.vgs", "ref.id", "ref.gm_id"]
 }

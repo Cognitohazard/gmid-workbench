@@ -1,266 +1,132 @@
 {
+  "formatVersion": 3,
   "title": "CMOS inverter amplifier",
-  "description": "A CMOS inverter used as an analog amplifier: the input drives both an NMOS and a PMOS gate, and the two devices share one drain current stacked between the rails (current reuse). Because both transconductances act on the same input, the stage transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$, so the inverter gives roughly twice the $g_m$ of a single device at the same current - the reason it is the workhorse gain cell for low-voltage, power-efficient design. The gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one shared gate carrying one shared current leaves a single degree of freedom between the two inversion levels, so one is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input voltage $V_{in}$; the PMOS carries the NMOS's current at the gate-source voltage the supply leaves above $V_{in}$, and its width and inversion level are whatever that takes. An inverting amplifier biased by its own feedback sits at its trip point, where its input and output voltages coincide, so an advisory check compares the input voltage the NMOS sets against the stated output voltage; bringing the two together is the design work this sheet exists to show. The shared gate is a port: whatever drives the input has to sit at the voltage the NMOS sets, and the output is held at $V_{out}$ by the feedback that biases the inverter. Where the design is held at another condition, a hold on $I_{bias}$, the balance of the two devices' currents, keeps the supply: the PMOS keeps its width and the gate voltage the supply leaves it, and the shared current is solved again so that the two devices carry one current. Both devices are blocks; pick the PMOS block's device from a p-polarity table and set p_sign to -1 for a signed-PMOS axis.",
-  "polarity": "n",
+  "description": "A CMOS inverter used as an analog amplifier: the input drives both an NMOS and a PMOS gate, and the two devices share one drain current stacked between the rails (current reuse). Because both transconductances act on the same input, the stage transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$, so the inverter gives roughly twice the $g_m$ of a single device at the same current - the reason it is the workhorse gain cell for low-voltage, power-efficient design. The gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one shared gate carrying one shared current leaves a single degree of freedom between the two inversion levels, so one is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input voltage $V_{in}$; the PMOS carries the NMOS's current at the gate-source voltage the supply leaves above $V_{in}$, and its width and inversion level are whatever that takes. An inverting amplifier biased by its own feedback sits at its trip point, where its input and output voltages coincide, so an advisory check compares the input voltage the NMOS sets against the stated output voltage; bringing the two together is the design work this sheet exists to show. The shared gate is a port: whatever drives the input has to sit at the voltage the NMOS sets, and the output is held at $V_{out}$ by the feedback that biases the inverter. At another condition each device keeps its width and the supply stays. The shared current then follows, because both devices carry one current at the one gate voltage.",
   "params": [
-    {
-      "name": "VDD",
-      "label": "supply",
-      "value": 1.8,
-      "unit": "V",
-      "role": "spec",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
     {
       "name": "V_out",
       "label": "output voltage",
-      "value": 0.9,
-      "min": 0.3,
-      "max": 1.5,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "output DC voltage; sets both devices' drain-source voltages (ideally near mid-supply). The two drains meet at a high-impedance output that nothing on this sheet holds; the feedback that biases the inverter at its trip point holds it (a resistor from output to input, or an outer loop), and with that self-bias it equals V_in",
-      "class": "independent"
+      "note": "output DC voltage; sets both devices' drain-source voltages (ideally near mid-supply). The two drains meet at a high-impedance output that nothing on this sheet holds; the feedback that biases the inverter at its trip point holds it (a resistor from output to input, or an outer loop), and with that self-bias it equals V_in"
     },
-    {
-      "name": "CL",
-      "label": "load capacitance",
-      "value": 2e-12,
-      "unit": "F",
-      "role": "spec",
-      "note": "load capacitance"
-    },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "unit": "F", "note": "load capacitance" },
     {
       "name": "GBW_target",
       "label": "GBW",
-      "value": 10e6,
+      "owner": "spec",
       "unit": "Hz",
-      "role": "spec",
-      "note": "unity-gain bandwidth target: the combined gm over the total output capacitance; ten megahertz is a modest figure for an inverter stage, whose current reuse buys roughly twice a single device's gm. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target: the combined gm over the total output capacitance; ten megahertz is a modest figure for an inverter stage, whose current reuse buys roughly twice a single device's gm."
     },
     {
       "name": "Av_target",
       "label": "gain",
-      "value": 20,
+      "owner": "spec",
       "unit": "V/V",
       "displayUnit": "dB",
-      "role": "spec",
-      "note": "DC gain target: 20 (26 dB) is the range of a half-micron inverter stage, whose two output conductances in parallel set it, the class of an inverter-based integrator or a comparator preamplifier. An example, to be replaced with the design's own spec"
+      "note": "DC gain target: 20 (26 dB) is the range of a half-micron inverter stage, whose two output conductances in parallel set it, the class of an inverter-based integrator or a comparator preamplifier."
     },
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 15e-9,
+      "owner": "spec",
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
-      "role": "spec",
       "note": "input-referred thermal density budget"
     },
     {
       "name": "cdd_per_um",
       "label": "drain capacitance per width",
-      "value": 0.35e-15,
+      "owner": "spec",
       "unit": "F/um",
-      "role": "spec",
-      "note": "an estimate from simulation on sky130, 0.3 to 0.4 fF per micron of drain width; no table carries a drain capacitance column",
-      "class": "independent"
+      "note": "an estimate from simulation on sky130, 0.3 to 0.4 fF per micron of drain width; no table carries a drain capacitance column"
     },
     {
       "name": "I_bias",
       "label": "bias current",
-      "value": 20e-6,
-      "min": 2e-6,
-      "max": 200e-6,
+      "owner": "choice",
       "unit": "A",
-      "role": "choice",
-      "hold": "I_bias - p__id",
-      "note": "the single current both devices carry (current reuse), typed into the NMOS at the design point; the PMOS reads the NMOS's current. Where the design is held at another condition the supply stays and this current is solved again, between min and max, so that the two devices carry one current at the gate voltage the supply leaves them"
-    },
-    {
-      "name": "gm_id_n",
-      "label": "gm/ID of n",
-      "value": 7,
-      "min": 6,
-      "max": 18,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input voltage, and through it the PMOS: a higher gm/ID here lowers the input voltage and hands the PMOS more gate-source voltage, pushing it further into strong inversion. The default puts the input voltage at the mid-supply output voltage, the trip point, on a sky130 typical-corner table; on a process with lower thresholds the same inversion level puts the input lower and leaves the PMOS deeper in strong inversion"
-    },
-    {
-      "name": "L_n",
-      "label": "L of n",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "L_p",
-      "label": "L of p",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "p_sign",
-      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
-      "value": 1,
-      "unit": "1",
-      "role": "spec",
-      "note": "sign convention of the PMOS table's voltage axes: +1 for an N-style axis, -1 for a signed-PMOS axis. The PMOS's drain-source and gate-source voltages are both passed in it",
-      "convention": "axis-sign"
+      "note": "the single current both devices carry (current reuse). You type it at the design point. At another condition the widths and the supply stay, and this current follows from them"
     }
   ],
-  "blocks": [
+  "ports": ["in"],
+  "imposed": { "vdd": "VDD" },
+  "required": { "V(out)": "V_out" },
+  "feedback": { "out": "in" },
+  "transistors": [
     {
       "name": "n",
-      "doc": {
-        "title": "NMOS device",
-        "description": "The pull-down device at the shared current, drain at the output. Its current is the one this sheet types, and its inversion level is the one it chooses; its source is at ground, so its gate-source voltage is the input voltage. Exposes its transconductance, output conductance, saturation voltage, current, gate-source voltage, channel-noise density and width.",
-        "polarity": "n",
-        "params": [
-          { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_d", "label": "L of d", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_d", "label": "gm/ID of d", "value": 7, "unit": "1/V", "role": "choice" },
-          { "name": "vds_d", "label": "V_DS of d", "value": 0.9, "unit": "V", "role": "spec" }
-        ],
-        "givens": {
-          "L": "L_d",
-          "id": "I_d",
-          "gm_id": "gm_id_d",
-          "vds": "vds_d",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["gm", "gds", "vdsat", "id", "vgs", "vnth_m", "cgg", "W"]
-      },
-      "params": {
-        "I_d": "I_bias",
-        "L_d": "L_n",
-        "gm_id_d": "gm_id_n",
-        "vds_d": "V_out"
-      },
-      "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" }
+      "label": "NMOS device",
+      "type": "n",
+      "d": "out",
+      "g": "in",
+      "s": "gnd",
+      "b": "gnd",
+      "id": "I_bias",
+      "note": "The pull-down device at the shared current, drain at the output. Its current is the one this sheet types, and its inversion level is the one it chooses; its source is at ground, so its gate-source voltage is the input voltage."
     },
     {
       "name": "p",
-      "doc": {
-        "title": "PMOS device",
-        "description": "The pull-up device at the shared current, source at VDD, drain at the output. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input voltage and its width is what carries that current there. Its inversion level is read off the table, not chosen. Exposes its transconductance, output conductance, saturation voltage, current, gate-source voltage, inversion level and width.",
-        "polarity": "p",
-        "params": [
-          { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_d", "label": "L of d", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          {
-            "name": "vgs_d",
-            "label": "V_GS of d",
-            "value": 0.9,
-            "unit": "V",
-            "role": "spec",
-            "note": "the supply down to the shared gate, signed to this table's axis convention"
-          },
-          {
-            "name": "vds_d",
-            "label": "V_DS of d",
-            "value": 0.9,
-            "unit": "V",
-            "role": "spec",
-            "note": "source-to-drain headroom, signed to this table's axis convention"
-          }
-        ],
-        "givens": {
-          "L": "L_d",
-          "id": "I_d",
-          "vgs": "vgs_d",
-          "vds": "vds_d",
-          "region": "saturation"
-        },
-        "equations": [],
-        "checks": [],
-        "provides": ["gm", "gds", "vdsat", "id", "vgs", "vnth_m", "cgg", "gm_id", "W"]
-      },
-      "params": {
-        "I_d": "n__id",
-        "L_d": "L_p",
-        "vgs_d": "p_sign*(VDD - n__vgs)",
-        "vds_d": "p_sign*(VDD - V_out)"
-      },
-      "nodes": { "d": "out", "g": "in", "s": "vdd", "b": "vdd" }
+      "label": "PMOS device",
+      "type": "p",
+      "d": "out",
+      "g": "in",
+      "s": "vdd",
+      "b": "vdd",
+      "note": "The pull-up device at the shared current, source at VDD, drain at the output. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input voltage and its width is what carries that current there. Its inversion level is read off the table, not chosen."
     }
   ],
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "equations": [
     {
       "name": "V_in",
-      "expr": "n__vgs",
+      "expr": "n.vgs",
       "unit": "V",
       "note": "the input voltage this design sits at — the voltage on the gate the two devices share. The NMOS's source is at ground, so it is the NMOS's gate-source voltage, and the PMOS is sized at what the supply leaves above it. An OUTPUT of the NMOS's sizing, not a setting: whatever drives the input has to sit here"
     },
     {
       "name": "V_in_p",
-      "expr": "VDD - abs(p__vgs)",
+      "expr": "VDD - abs(p.vgs)",
       "unit": "V",
-      "note": "where the PMOS puts the same gate: its source is at VDD, so the gate sits one PMOS gate-source voltage below the supply — the gate-source voltage it was read at. abs() because a signed-PMOS table keeps that axis negative"
+      "note": "where the PMOS puts the same gate: its source is at VDD, so the gate sits one PMOS gate-source voltage below the supply — the gate-source voltage it was read at."
     },
     {
       "name": "gm_tot",
-      "expr": "n__gm + p__gm",
+      "expr": "n.gm + p.gm",
       "unit": "S",
       "note": "current reuse: both devices' transconductances act on the same input and add"
     },
-    {
-      "name": "gout",
-      "expr": "n__gds + p__gds",
-      "unit": "S",
-      "note": "both output conductances load the node"
-    },
+    { "name": "gout", "expr": "n.gds + p.gds", "unit": "S", "note": "both output conductances load the node" },
     {
       "name": "Rout",
       "expr": "1/gout",
       "unit": "ohm",
       "note": "the resistance this stage presents at its output — both devices' output conductances in parallel. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
     },
-    {
-      "name": "Av",
-      "expr": "gm_tot*Rout",
-      "unit": "V/V",
-      "note": "combined transconductance into the combined output conductance"
-    },
+    { "name": "Av", "expr": "gm_tot*Rout", "unit": "V/V", "note": "combined transconductance into the combined output conductance" },
     {
       "name": "Cout",
-      "expr": "CL + cdd_per_um*(n__W + p__W)/1e-6",
+      "expr": "CL + cdd_per_um*(n.W + p.W)/1e-6",
       "unit": "F",
-      "note": "the load plus what the two devices add at the output, their drain junctions and gate-drain overlaps, at cdd_per_um per micron of their widths, so a resized device carries a proportionate estimate. The 1.2 µm NMOS and the 94 µm PMOS the defaults size on the sky130 tables add 21.5 fF, simulated, nearly all of it the PMOS, and 33 fF by this estimate: the wide PMOS adds about 0.23 fF per micron, under the narrower devices' 0.3 to 0.4. Wiring comes on top, so refine from extraction"
+      "note": "the load plus what the two devices add at the output, their drain junctions and gate-drain overlaps, at cdd_per_um per micron of their widths, so a resized device carries a proportionate estimate. The 1.2 µm NMOS and the 94 µm PMOS of the example on sky130 add 21.5 fF, simulated, nearly all of it the PMOS, and 33 fF by this estimate: the wide PMOS adds about 0.23 fF per micron, under the narrower devices' 0.3 to 0.4. Wiring comes on top, so refine from extraction"
     },
     { "name": "GBW", "expr": "gm_tot/(2*pi*Cout)", "unit": "Hz" },
     {
       "name": "vn_in",
-      "expr": "sqrt(n__vnth_m^2*(n__gm/gm_tot)^2 + p__vnth_m^2*(p__gm/gm_tot)^2)",
+      "expr": "sqrt(n.vnth_m^2*(n.gm/gm_tot)^2 + p.vnth_m^2*(p.gm/gm_tot)^2)",
       "unit": "V/sqrt(Hz)",
       "note": "both channel-noise currents (each device's own vnth_m*gm) sum and refer to the input by gm_tot"
     },
     {
       "name": "cgg_in",
-      "expr": "n__cgg + p__cgg",
+      "expr": "n.cgg + p.cgg",
       "unit": "F",
       "note": "estimate: the capacitance the input terminal presents. Both gates are driven together, so both gate capacitances load the driver. Gate capacitance only, because the Miller term needs the gate-drain fraction and these tables do not carry it — and here the drain swings against the gate, so that omission is at its worst. No check reads it"
     },
     {
       "name": "I_q",
-      "expr": "I_bias",
+      "expr": "n.id",
       "unit": "A",
       "note": "estimate: quiescent supply current — the single inverting branch, with both devices stacked on the one current. The datasheet line for comparing designs; no check reads it"
     }
@@ -274,7 +140,7 @@
       "op": "==",
       "rhs": "V_out",
       "tolPct": 1,
-      "note": "the trip point: an inverting amplifier biased by its own feedback (a resistor from output to input) sits where its input and output voltages coincide. The input voltage is the NMOS's gate-source voltage, set by its inversion level and length, and the output voltage is stated, so this compares the two, within one percent of the stated output voltage. Tune gm_id_n or L_n until they agree, or state the output voltage an outer loop holds instead"
+      "note": "the trip point: an inverting amplifier biased by its own feedback (a resistor from output to input) sits where its input and output voltages coincide. The input voltage is the NMOS's gate-source voltage, set by its inversion level and length, and the output voltage is stated, so this compares the two, within one percent of the stated output voltage. Change the gm/ID or the length of n until they agree, or state the output voltage an outer loop holds instead"
     },
     {
       "id": "input-consistent-p",
@@ -286,14 +152,7 @@
       "tolPct": 1,
       "note": "an assertion on the gate tie: the PMOS's gate, one PMOS gate-source voltage below the supply, is the input voltage the NMOS sets. The PMOS is handed exactly that gate-source voltage, so this holds wherever it is read there, and trips only where the two are read apart — a PMOS gate-source voltage past the table's edge, clamped to it, or a run that reads the two devices separately. Within one percent of the input voltage"
     },
-    {
-      "id": "gain-spec",
-      "label": "gain",
-      "kind": "spec",
-      "lhs": "Av",
-      "op": ">=",
-      "rhs": "Av_target"
-    },
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {
       "id": "noise-spec",
       "label": "noise",
@@ -306,16 +165,12 @@
     {
       "id": "gbw-margin",
       "label": "GBW",
-      "kind": "spec",
+      "kind": "critical",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
       "note": "combined gm over the total output capacitance"
     }
   ],
-  "provides": ["Rout", "cgg_in", "I_q"],
-  "formatVersion": 2,
-  "levels": { "vdd": "VDD", "out": "V_out" },
-  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
-  "ports": ["in"]
+  "provides": ["Rout", "cgg_in", "I_q"]
 }

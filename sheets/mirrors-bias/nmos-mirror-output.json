@@ -1,62 +1,48 @@
 {
+  "formatVersion": 3,
   "title": "NMOS mirror output",
-  "description": "One NMOS on a bias reference's gate node at a multiple of that reference's width and at its length, its source on ground. It copies the reference's current density, so it carries the reference's current times the width ratio, scaled by what the difference between its own drain voltage and the reference's does through its $g_{DS}$: its current is read off the table at its own drain voltage rather than typed. It declares that it must stay saturated. A composing sheet passes in the reference's width, its gate-source voltage and its length, the width ratio, and the drain voltage, maps the gate port onto the reference's gate node and the drain port onto the node the current is delivered from, and reads the current it delivers. The drain node is a port and nothing here holds it, so the composing sheet states or solves its voltage: a tail node, an output held by feedback, or the gate node of a PMOS diode whose current this device sinks. Used alone, the sheet sizes the device at the width, gate-source voltage and drain voltage typed here.",
-  "polarity": "n",
+  "description": "One NMOS on a bias reference's gate node at a multiple of that reference's width and at its length, its source on ground. It copies the reference's current density, so it carries the reference's current times the width ratio, scaled by what the difference between its own drain voltage and the reference's does through its $g_{DS}$: its current is read off the table at its own drain voltage rather than typed. It declares that it must stay saturated. A composing sheet passes in the reference's width, its gate-source voltage and its length, the width ratio, and the drain voltage, maps the gate port onto the reference's gate node and the drain port onto the node the current is delivered from, and reads the current it delivers. The drain node is a port and nothing here holds it, so the sheet around it sets its voltage: a tail node, an output held by feedback, or the gate node of a PMOS diode whose current this device sinks. Used alone, the sheet sizes the device at the width, gate-source voltage and drain voltage that you type.",
   "params": [
     {
       "name": "K",
       "label": "mirror ratio",
-      "value": 1,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
       "note": "the width ratio to the reference: the current ratio, less the drain-voltage error"
     },
     {
       "name": "W_ref",
       "label": "W of ref",
-      "value": 1e-6,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
-      "note": "the reference's width. A composing sheet passes its reference's own; the value here is only what the sheet sizes at alone, and as a width it means a different current on every table"
+      "note": "the reference's width. A composing sheet passes its reference's own. Used alone, the sheet reads the width that you type, and one width carries a different current on every table"
     },
     {
       "name": "vgs_ref",
       "label": "V_GS of ref",
-      "value": 0.61,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the reference's gate-source voltage: the voltage of the gate node the two share. Used alone, nothing on this sheet sets the gate, so it is a bias the designer applies",
-      "class": "independent"
+      "note": "the reference's gate-source voltage: the voltage of the gate node the two share. Used alone, nothing on this sheet sets the gate, so it is a bias the designer applies"
     },
     {
       "name": "L_ref",
       "label": "L of ref",
-      "value": 0.5e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "the reference's length, which this device shares: a mirror copies a current density at one length"
     },
     {
       "name": "vds",
       "label": "V_DS",
-      "value": 0.9,
+      "owner": "spec",
       "unit": "V",
-      "role": "spec",
-      "note": "the drain voltage. A composing sheet passes the voltage of the node the drain sits on, which it states or solves",
-      "class": "independent"
+      "note": "the drain voltage. A composing sheet passes the voltage of the node the drain sits on"
     }
   ],
-  "givens": {
-    "L": "L_ref",
-    "W": "K*W_ref",
-    "vgs": "vgs_ref",
-    "vds": "vds",
-    "region": "saturation"
-  },
-  "equations": [],
-  "checks": [],
-  "provides": ["id", "gds", "W"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "vb", "s": "gnd", "b": "gnd" },
-  "ports": ["out", "vb"]
+  "ports": ["out", "vb"],
+  "imposed": { "vb": "vgs_ref", "out": "vds" },
+  "transistors": [
+    { "name": "out", "label": "Output device", "type": "n", "d": "out", "g": "vb", "s": "gnd", "b": "gnd", "L": "L_ref", "W": "K*W_ref" }
+  ],
+  "provides": ["out.id", "out.gds", "out.W"]
 }

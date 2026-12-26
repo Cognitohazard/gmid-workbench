@@ -1,0 +1,16 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "examples/nmos-cascode",
+  "values": {
+    "I_bias": 2e-5,
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "CL": 2e-12,
+    "GBW_target": 1e7,
+    "Av_target": 600,
+    "vstar_floor": 0.12,
+    "V_x": { "value": 0.3, "range": { "min": 0.1, "max": 0.8 } },
+    "V(out)": { "value": 1.2, "note": "output DC voltage, stated: whatever loads the cascode sets it, and that is not on this sheet" }
+  }
+}

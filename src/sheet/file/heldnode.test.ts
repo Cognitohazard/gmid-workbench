@@ -4,9 +4,9 @@ import { SLOW, TYPICAL, deviceOf, devices } from '../../corners/conditions.fixtu
 import { runConditions } from '../../corners';
 import { generateDemoDevice } from '../../demo';
 import type { DeviceTable } from '../../types';
-import { libraryEntries, table } from '../library.fixtures';
+import { libraryEntries, withSheets, table } from '../library.fixtures';
 import type { SheetResult } from '../types';
-import { converted, wired } from './circuits.fixtures';
+import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
 import type { FileElement, FileParam, FileSheet } from './form';
 
@@ -120,7 +120,7 @@ describe('a node that is held at an expression', () => {
 
 describe('a port that a feedback loop outside the sheet drives', () => {
   const entry = 'otas/five-transistor-ota';
-  const ota = converted(entry, libraryEntries().find(({ path }) => path === entry)!.doc);
+  const ota = withSheets(libraryEntries().find(({ path }) => path === entry)!.doc);
   const alone = run(ota);
   const resistor = (from: string, to: string): FileElement => ({
     name: 'Rx',

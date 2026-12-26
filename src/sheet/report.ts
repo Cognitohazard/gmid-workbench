@@ -1428,7 +1428,7 @@ export class Report {
   private othersOf(path: string, { p, lhs, rhs }: Solved): OtherValues {
     const others = this.on.others.get(path + p.name);
     if (!others?.length) return {};
-    const target = lawBehind(this.pass.of.circuit.tree, path, p.name) ?? ([lhs, rhs] as const);
+    const target = lawBehind(this.pass.of.circuit, path, p.name) ?? ([lhs, rhs] as const);
     return { others: [...others], target };
   }
 
@@ -1483,7 +1483,7 @@ export class Report {
       const end = x === undefined ? undefined : missed(x);
       if (!end) return [];
       const limit = range[end] as number;
-      const law = lawBehind(circuit.tree, path, name);
+      const law = lawBehind(circuit, path, name);
       const ref: ItemRef = { kind: paramKind(p), path: [], name };
       const data = { value, unit, end, limit, law, proved };
       return [{ ref, cause: { kind: 'outside-range', data } }];

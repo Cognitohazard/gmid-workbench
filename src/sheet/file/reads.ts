@@ -142,7 +142,11 @@ export function lineReader(
       return name === undefined ? [] : [[name, quantityAt(file, path)]];
     }),
   );
-  const values = namesIn(file, 'value').filter((n) => typeof n === 'string');
+  // A component has the name of its value too, where no other value has that name.
+  const components = listOf(file, 'elements').filter((e) => e.kind !== 'unsupported');
+  const values = [...new Set([...namesIn(file, 'value'), ...components.map((e) => e.name)])].filter(
+    (n) => typeof n === 'string',
+  );
   const parts = new Set(namesIn(file, 'part'));
   const nodes = lines ? nodesIn(lines) : new Set<string>();
   const transistors = listOf(file, 'transistors').map((t) => String(t.name));
@@ -249,13 +253,23 @@ export function lineReader(
     const first = places.indexOf(Math.min(...here));
     return here.length ? [[...loop.slice(first), ...loop.slice(0, first)]] : [];
   });
-  /** The mistake of an equation as the sheet has it, where it reads itself through others. */
+  /** What the sheet says of a value or of a component with that name. */
+  const saidOf = (name: string): unknown => {
+    const place = entryOf(file, 'value', name);
+    return place
+      ? at(file, [...place, 'expr'])
+      : at(
+          components.find((e) => e.name === name),
+          ['value'],
+        );
+  };
+  /** The mistake of an equation as the sheet has it, or of the value of a component, where it reads itself
+   *  through others. */
   function mistakeOfLoop(line: string): Mistake | undefined {
     const read = readEquation(line);
     if ('refused' in read) return undefined;
     const loop = loops.find((names) => names.includes(read.name));
-    const place = entryOf(file, 'value', read.name);
-    if (!loop || !place || at(file, [...place, 'expr']) !== read.expr) return undefined;
+    if (!loop || saidOf(read.name) !== read.expr) return undefined;
     const names = andList(loop.map((name) => own.get(name) ?? withDots(name)));
     const says = loop.length > 1 ? `${names} read each other` : `${names} reads itself`;
     return { kind: 'loop', at: [], word: loop[0] === read.name ? says : '', fixes: [] };
@@ -295,7 +309,9 @@ export function lineReader(
     if (calculated) return { kind: 'not-typed', at: [], word: calculated, fixes: [] };
     if (isOther) return undefined;
     const names = [...known].filter((name) => name !== quantity);
-    return mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`);
+    // An expression alone in the field of a component is the one of the component.
+    const name = entryOf(file, 'value', said) ? String(said) : quantity;
+    return mistakeOfText(text, names) ?? mistakeOfLoop(`${name} = ${text}`);
   }
 
   /** The first name in an expression whose value is not typed. One that nothing defines is still to set. */

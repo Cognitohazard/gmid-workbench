@@ -14,11 +14,9 @@ import { inputRanges, inputVoltage, type InputEnd, type InputRange } from './inp
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { treeCheckResults, type SheetDoc } from '../sheet';
 import {
-  REFS,
   VA_PER_L,
   VGS_GMID10_L05,
   VGS_GMID12_L05,
-  loadLibrary,
   sourceNodeUnder,
   table,
   vdsatDemo,
@@ -105,7 +103,7 @@ const pair = (typed: Partial<typeof TYPED> = {}, more: Partial<SheetDoc> = {}): 
   } satisfies SheetDoc as SheetDoc);
 
 const rangesOf = (doc: SheetDoc, device = demo, deviceOf = none): InputRange[] =>
-  inputRanges(doc, device, TT, deviceOf, REFS);
+  inputRanges(doc, device, TT, deviceOf);
 const rangeOf = (doc: SheetDoc, device = demo): InputRange => {
   const ranges = rangesOf(doc, device);
   expect(ranges).toHaveLength(1);
@@ -157,7 +155,7 @@ function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
   const params = doc.params.map((p) =>
     p.designConstraint?.rhs === input ? { ...p, max: 0.9 } : p,
   );
-  const [run] = runConditions({ ...doc, params, operatingRange }, demo, [TT], none, REFS);
+  const [run] = runConditions({ ...doc, params, operatingRange }, demo, [TT], none);
   const verdicts = new Map(run.result!.rangeEnds!.map((e) => [e.name, e.verdict?.verdict]));
   const outAt = (point: string): string[] => {
     expect(verdicts.get(point)).toMatch(/^(non-)?compliant$/);
@@ -526,10 +524,8 @@ describe('a sheet without an answer', () => {
       ports: ['vdd'],
     };
     expect(rangesOf(ideal)).toEqual([]);
-    expect(inputVoltage(ideal, REFS)).toBeUndefined();
-    expect(runConditions(ideal, demo, [TT], none, REFS)[0].result?.verdict?.verdict).toBe(
-      'feasible',
-    );
+    expect(inputVoltage(ideal)).toBeUndefined();
+    expect(runConditions(ideal, demo, [TT], none)[0].result?.verdict?.verdict).toBe('feasible');
   });
 
   it('says what failed where the sheet has no sized design', () => {
@@ -538,61 +534,4 @@ describe('a sheet without an answer', () => {
     expect(r.low).toMatchObject({ why: { kind: 'no-answer', stop: { failed: [{}] } } });
     expect(r).not.toHaveProperty('status');
   });
-});
-
-describe('the library', () => {
-  const sheets = loadLibrary();
-  const ranged = sheets.filter(
-    ({ doc }) =>
-      doc.params.some((p) => p.name === 'CM_dc') && !doc.elements?.some((e) => e.kind === 'I'),
-  );
-
-  it('has an input range on each amplifier with a tail transistor, and on no other sheet', () => {
-    const files = ranged.map((s) => s.file);
-    const found = sheets.filter(({ doc }) => rangesOf(doc).length > 0);
-    expect(found.map((s) => s.file)).toEqual(files);
-    const stated = sheets.filter(({ doc }) => inputVoltage(doc, REFS)?.name === 'CM_dc');
-    expect(stated.map((s) => s.file)).toEqual(files);
-    expect(files.length).toBeGreaterThan(8);
-  });
-
-  it('names the checks that compare the input voltage with the asked range', () => {
-    for (const { doc } of ranged)
-      expect(inputVoltage(doc, REFS)!.checks).toEqual(
-        doc.operatingAxes ? ['cm-not-below', 'cm-not-above'] : [],
-      );
-  });
-
-  it('finds an end between two input voltages where the other searches of the sheet fail', () => {
-    const { doc } = ranged.find(({ file }) => file.includes('two-stage-cascode-comp'))!;
-    const params = doc.params.map((p) => (p.name === 'CM_dc' ? { ...p, value: 0.9 } : p));
-    const lower = { ...doc, params };
-    const r = rangeOf(lower);
-    expect(deviceAt(r.high)).toBe('casc');
-    expect(aroundEnds(lower, r)[1]).toEqual({
-      device: 'casc',
-      inside: [],
-      outside: ['casc'],
-    });
-  });
-
-  it.each(ranged.map((s) => [s.file, s.doc] as const))(
-    '%s: the saturation checks flip at each end, and agree with the asked range',
-    (_, doc) => {
-      const r = rangeOf(doc);
-      const probed = aroundEnds(doc, r);
-      expect(probed.length).toBeGreaterThan(0);
-      for (const end of probed) {
-        expect(end.inside).toEqual([]);
-        expect(end.outside).toContain(end.device);
-      }
-      if (!r.asked) return;
-      const [run] = runConditions(doc, demo, [TT], none, REFS);
-      const asked = [...treeCheckResults(run.result!)].filter(
-        ([id]) => id.startsWith('CM_dc=') && id.endsWith('.region'),
-      );
-      expect(asked.length).toBeGreaterThan(0);
-      expect(r.status).toBe(asked.some(([, c]) => c.margin < 0) ? 'fail' : 'pass');
-    },
-  );
 });

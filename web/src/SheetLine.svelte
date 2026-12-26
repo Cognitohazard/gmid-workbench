@@ -1,13 +1,13 @@
 <script lang="ts">
-  // A requirement or an equation of a sheet file as the text that the designer types. The file keeps a
-  // line with a mistake, and only what reads that line waits for it. A line that the file can't have,
+  // A requirement or an equation of a sheet as the text that the designer types. The sheet keeps a line
+  // with a mistake, and only what reads that line waits for it. A line that the sheet can't have,
   // such as a second equation for one name, stays in the field with the reason.
   import { sheetFile } from '@gmid/mostab-core';
   import ExpressionField, { type TypedName } from './ExpressionField.svelte';
   import { mistakeWords, refusedWords, type MistakeWords } from './typingwords';
 
   let {
-    file,
+    pair,
     reader,
     kind,
     text = '',
@@ -21,11 +21,11 @@
     onAccepted,
     onLeave,
   }: {
-    file: sheetFile.FileSheet;
+    pair: sheetFile.Pair;
     reader: sheetFile.LineReader;
     kind: sheetFile.LineKind;
     text?: string;
-    /** The entry of the file that the line states. Absent for a line that is new. */
+    /** The entry of the sheet that the line states. Absent for a line that is new. */
     row?: sheetFile.EntryPath;
     /** The id of the line, for a link to it. */
     id?: string;
@@ -45,10 +45,10 @@
 
   const changeTo = (line: string): sheetFile.Change =>
     kind === 'equation'
-      ? sheetFile.typeEquation(file, line, row)
-      : sheetFile.typeRequirement(file, line, row);
+      ? sheetFile.typeEquation(pair, line, row)
+      : sheetFile.typeRequirement(pair, line, row);
 
-  /** Why the file can't have a line, with what it can have in its place. */
+  /** Why the sheet can't have a line, with what it can have in its place. */
   function refusal(change: sheetFile.Change): MistakeWords | undefined {
     if (!('refused' in change)) return undefined;
     const fixes = change.fixes ?? [];
@@ -78,7 +78,7 @@
   }
 
   function remove(): void {
-    if (row) onChange(sheetFile.remove(file, row));
+    if (row) onChange(sheetFile.remove(pair, row));
     onLeave?.();
     onAccepted?.(undefined);
   }

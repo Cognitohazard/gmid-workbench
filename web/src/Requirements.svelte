@@ -9,27 +9,31 @@
   import {
     MARKS,
     lineValue,
+    type CountedFile,
     type FileRows,
     type RequirementPoint,
     type RequirementResult,
     type RequirementRow,
   } from './filerows';
+  import { notesText } from './rownotes';
   import type { ResultFor } from './filevalues';
+  import { htmlPlain } from './labels';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type NumberFor } from './sheetnames';
 
   let {
-    file,
+    counted,
     rows,
     field,
     under,
     below,
+    authorNotes,
     numberFor,
     resultFor,
     onChange,
     onGo,
   }: {
-    file: sheetFile.FileSheet;
+    counted: CountedFile;
     rows: FileRows;
     /** Shows a field of the file. */
     field: Snippet<[FieldView]>;
@@ -37,6 +41,8 @@
     under: Snippet<[FieldView]>;
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
+    /** Shows what the author of the sheet wrote about a row, by its id. */
+    authorNotes: Snippet<[string]>;
     numberFor: NumberFor;
     resultFor: ResultFor;
     /** Makes a change, or gives the reason why it is refused. */
@@ -46,7 +52,7 @@
   } = $props();
 
   const NEW = 'new.requirement';
-  const names = $derived(sheetNames(file, rows.reader, 'requirement', numberFor));
+  const names = $derived(sheetNames(counted.file, rows.reader, 'requirement', numberFor));
   let root = $state<HTMLElement>();
   /** The id of the row whose text is open. */
   let open = $state<string>();
@@ -87,7 +93,7 @@
     {#if row.line !== undefined && (row.isWrong || open === lineId(row))}
       <div class="row" data-row={id}>
         <SheetLine
-          {file}
+          pair={counted.pair}
           reader={rows.reader}
           kind="requirement"
           text={row.line}
@@ -101,23 +107,26 @@
           onAccepted={(line) => goOn(lineId(row), line)}
         />
         {@render below(id)}
+        {@render authorNotes(id)}
       </div>
     {:else}
       {@const given = resultFor(row)}
       {@const result = given && 'atDesign' in given ? given : undefined}
       {@const value = given && !('atDesign' in given) ? given : undefined}
       {@const shown = result && shownPoint(result)}
+      {@const note = notesText(rows.authorNotes.get(id))}
+      {@const word = htmlPlain(row.nameHtml)}
       <div class="row requirement" data-row={id}>
         {#if shown}
           {@const [look, glyph, words] = MARKS[shown.point.status]}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
           >{/if}
-        <span class="name"
+        <span class="name" title={note}
           >{#if row.givenBy}<button
               type="button"
               class="link"
-              title="Go to what gives {row.of}"
+              title={note ?? `Go to what gives ${row.of}`}
               onclick={() => onGo(row.givenBy!)}>{@html row.nameHtml}</button
             >{:else}{@html row.nameHtml}{/if}</span
         >
@@ -126,8 +135,8 @@
               type="button"
               class="link sign"
               data-field={lineId(row)}
-              title="change {row.of}"
-              aria-label="change {row.of}"
+              title="change {word}"
+              aria-label="change {word}"
               onclick={() => (open = lineId(row))}>{row.op}</button
             >{:else}<span class="sign">{row.op}</span>{/if}
           {@render field(row.field)}
@@ -152,10 +161,14 @@
             ><input
               type="checkbox"
               checked={isCritical}
-              aria-label="{row.of} is critical"
+              aria-label="{word} is critical"
               onchange={(e) =>
                 onChange(
-                  sheetFile.setKey(file, path, e.currentTarget.checked ? 'critical' : 'advisory'),
+                  sheetFile.setKey(
+                    counted.pair,
+                    path,
+                    e.currentTarget.checked ? 'critical' : 'advisory',
+                  ),
                 )}
             /></label
           >
@@ -191,7 +204,7 @@
   {/each}
   <div class="new">
     <SheetLine
-      {file}
+      pair={counted.pair}
       reader={rows.reader}
       kind="requirement"
       id={NEW}
@@ -307,7 +320,7 @@
   /* On a phone the result and its margin stand under the name and the limit. */
   @container (width < 30rem) {
     .requirement {
-      grid-template-columns: 1rem minmax(0, 1fr) auto 1.5rem;
+      grid-template-columns: 1rem minmax(0, 1fr) auto 2.5rem;
     }
     .limit {
       grid-template-columns: auto auto;
@@ -319,8 +332,12 @@
     .requirement .margin {
       grid-area: 2 / 3;
     }
+    /* A finger needs room around the box, or it hits the field beside it. */
     .requirement .critical {
       grid-area: 1 / 4;
+      justify-self: stretch;
+      padding: var(--s-2) 0;
+      text-align: right;
     }
     .requirement .note {
       grid-column: 2 / 4;

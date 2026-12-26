@@ -11,7 +11,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { gapGroups, lineText, outsideMessage, stopClause, stopLines } from './describe';
 import { whyUnmeasured } from './eval';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
-import { sheet, REFS, shortTable } from './library.fixtures';
+import { sheet, shortTable } from './library.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import type { FileSheet } from './file';
 import type { LinedSheet } from './lines';
@@ -194,13 +194,13 @@ describe('a search one end of whose range is beyond the table', () => {
     // and finds no crossing in what is left — not shown to be the design's failure, so undetermined.
     // The full-range device reads that stretch and gives the design's own verdict.
     const doc = withParams(sheet('otas/folded-cascode-ota.json'), { CM_dc: 0.7 });
-    const short = runSheet(doc, shortTable, undefined, REFS);
+    const short = runSheet(doc, shortTable);
     expect(short.verdict?.verdict).toBe('undetermined');
     expect(short.solve).toMatchObject({ kind: 'no-solution', endsRead: false });
     expect(whyUnmeasured(short)).toMatch(
-      /Load a table of transistor in that holds drain-source voltages above 1\.2\u00a0V\.$/,
+      /, V_DS of transistor in is above 1\.2\u00a0V, and its table ends there\./,
     );
-    const full = runSheet(doc, ekvTable(), undefined, REFS);
+    const full = runSheet(doc, ekvTable());
     expect(full.solve).toEqual({ kind: 'settled' });
     expect(outsideIn(full)).toEqual([]);
     expect(full.verdict?.verdict).toBe('non-compliant');

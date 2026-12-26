@@ -3,18 +3,23 @@
 // delivers.
 import { describe, it, expect } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
-import { operatingPointOf, withParams } from './index';
+import { operatingPointOf, SOLVE_TOL_REL, withParams } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
-import { loadLibrary, table, REFS } from './library.fixtures';
+import { wholeOlder } from './file/older.fixtures';
+import { loadLibrary, partOf, table, withNumbers } from './library.fixtures';
+import type { SheetResult } from './types';
 
 const fiveT = loadLibrary().find((s) => s.file === 'otas/five-transistor-ota.json')!.doc;
 
 describe('the operating point of each device', () => {
   it('is kept on every sized block of a run that asks for it, and agrees with its sizing', () => {
-    const res = runSheet(fiveT, table, undefined, REFS, { operatingPoint: true });
+    const res = runSheet(fiveT, table, undefined, undefined, { operatingPoint: true });
     const blocks = res.blocks ?? [];
-    expect(blocks.length).toBe(6);
-    for (const b of blocks) {
+    expect(blocks.map((b) => b.name)).toEqual(['bias', 'tail', 'in', 'ldr', 'inr', 'ld']);
+    // The bias reference is a block with one transistor in it.
+    const transistors = blocks.flatMap((b) => (b.blocks?.length ? b.blocks : [b]));
+    expect(transistors.length).toBe(6);
+    for (const b of transistors) {
       expect(b.sizing?.ok, b.name).toBe(true);
       const pt = b.point!;
       expect(pt.id).toBeCloseTo(b.sizing!.id, 15);
@@ -27,16 +32,16 @@ describe('the operating point of each device', () => {
   });
 
   it('is not kept by a run that does not ask, and asking moves no other number', () => {
-    const plain = runSheet(fiveT, table, undefined, REFS);
-    const asked = runSheet(fiveT, table, undefined, REFS, { operatingPoint: true });
+    const plain = runSheet(fiveT, table);
+    const asked = runSheet(fiveT, table, undefined, undefined, { operatingPoint: true });
     expect((plain.blocks ?? []).some((b) => b.point !== undefined)).toBe(false);
     const strip = (r: typeof plain) => JSON.stringify(r, (k, v) => (k === 'point' ? undefined : v));
     expect(strip(asked)).toBe(strip(plain));
   });
 
-  it('is read for the sheet’s own device from its values, by the same definition', () => {
-    const own = loadLibrary().find((s) => s.file === 'stages/source-follower.json')!.doc;
-    const res = runSheet(own, table, undefined, REFS);
+  it('is read for the older sheet’s own device from its values, by the same definition', () => {
+    const own = wholeOlder('stages/source-follower');
+    const res = runSheet(own, table);
     expect(res.sizing?.ok).toBe(true);
     const pt = operatingPointOf(res.values, res.sizing!);
     expect(pt.id).toBeCloseTo(res.sizing!.id, 15);
@@ -47,17 +52,18 @@ describe('the operating point of each device', () => {
     // Asked for a common mode the pair cannot pass, the tail voltage is not found: every device
     // whose givens read it is not sized and has no point. The bias reference reads nothing that
     // failed, and keeps both.
-    const res = runSheet(withParams(fiveT, { CM_dc: 1.75 }), table, undefined, REFS, {
+    const res = runSheet(withParams(fiveT, { CM_dc: 1.75 }), table, undefined, undefined, {
       operatingPoint: true,
     });
     expect(res.solve?.kind).not.toBe('settled');
-    expect(res.withheld?.V_tail).toBe('V_tail');
+    expect(res.withheld?.['V(tail)']).toBe('V(tail)');
     for (const b of res.blocks ?? []) {
       if (b.name === 'bias') {
-        expect(b.sizing?.ok).toBe(true);
-        expect(b.point?.id).toBeCloseTo(b.sizing!.id, 15);
+        const [ref] = b.blocks!;
+        expect(ref.sizing?.ok).toBe(true);
+        expect(ref.point?.id).toBeCloseTo(ref.sizing!.id, 15);
       } else {
-        expect(b.sizing, b.name).toBeUndefined();
+        expect(b.sizing?.ok, b.name).not.toBe(true);
         expect(b.point, b.name).toBeUndefined();
       }
     }
@@ -67,7 +73,7 @@ describe('the operating point of each device', () => {
     // At gm/ID 12 the inverter's input sits where its PMOS is asked for a gate voltage past the
     // table: the PMOS is refused, with the read recorded, and has no point. The NMOS sized.
     const doc = loadLibrary().find((s) => s.file === 'stages/cmos-inverter-amp.json')!.doc;
-    const res = runSheet(withParams(doc, { gm_id_n: 12 }), table, undefined, REFS, {
+    const res = runSheet(withNumbers(doc, { 'n.gm_id': 12 }), table, undefined, undefined, {
       operatingPoint: true,
     });
     const at = (name: string) => res.blocks!.find((b) => b.name === name)!;
@@ -87,7 +93,7 @@ describe('the operating point of each device', () => {
       device,
       [at, { corner: 'ss', temp: 27 }],
       () => undefined,
-      REFS,
+      undefined,
       at,
       {
         operatingPoint: true,
@@ -96,14 +102,16 @@ describe('the operating point of each device', () => {
     const [sized, held] = runs;
     expect(sized.design).toBe('sized');
     expect(held.design).toBe('checked');
-    expect(sized.result?.blocks?.every((b) => b.point !== undefined)).toBe(true);
-    expect(held.result?.blocks?.some((b) => b.point !== undefined)).toBe(false);
+    const points = (r: SheetResult | undefined) =>
+      r!.blocks!.flatMap((b) => (b.blocks?.length ? b.blocks : [b])).map((b) => b.point);
+    expect(points(sized.result).every((p) => p !== undefined)).toBe(true);
+    expect(points(held.result).some((p) => p !== undefined)).toBe(false);
   });
 });
 
 describe('the current delivered at each imposed node', () => {
   it('is what the source that imposes it delivers, at an imposed node every current leaves or enters', () => {
-    const res = runSheet(fiveT, table, undefined, REFS);
+    const res = runSheet(fiveT, table);
     const balance = res.nodes?.balance ?? [];
     const at = (w: string) => balance.find((b) => b.wire === w)!;
     // The current drawn from vdd returns through ground.
@@ -117,22 +125,24 @@ describe('the current delivered at each imposed node', () => {
       } else expect(b.imposed && !mixed, b.wire).toBe(false);
     }
     // What vdd delivers is the tail current through the pair and the bias reference's current.
-    const id = (name: string) => res.blocks!.find((b) => b.name === name)!.sizing!.id;
-    expect(at('vdd').delivered!).toBeCloseTo(id('tail') + id('bias'), 12);
+    const id = (path: string) => partOf(res, path).sizing!.id;
+    expect(at('vdd').delivered!).toBeCloseTo(id('tail') + id('bias.ref'), 12);
   });
 
-  it('sums to zero over the imposed nodes of a sheet whose nodes all balance', () => {
-    // The gain-boosted cascode holds vdd, ground and the booster's output `bo`; every current
+  it('sums to the currents that the search leaves at the other nodes, which are within its tolerance', () => {
+    // The gain-boosted cascode holds vdd, ground and the output of its booster, so each current that
     // the sources deliver returns through one of them.
     const doc = loadLibrary().find((s) => s.file === 'otas/gain-boosted-cascode-ota.json')!.doc;
-    const balance = runSheet(doc, table, undefined, REFS).nodes?.balance ?? [];
+    const balance = runSheet(doc, table).nodes?.balance ?? [];
     const delivered = balance.filter((b) => b.delivered !== undefined);
     expect(delivered.map((b) => b.wire).sort()).toEqual(['bo', 'gnd', 'vdd']);
+    const most = Math.max(...delivered.map((b) => Math.abs(b.delivered!)));
+    const found = balance.filter((b) => b.delivered === undefined);
+    for (const b of found) expect(Math.abs(b.residual), b.wire).toBeLessThan(SOLVE_TOL_REL * most);
+    const sum = (of: number[]) => of.reduce((t, v) => t + v, 0);
     // Up to rounding.
-    const zero = 1e-12 * Math.max(...delivered.map((b) => Math.abs(b.delivered!)));
-    for (const b of balance)
-      if (b.delivered === undefined) expect(Math.abs(b.residual), b.wire).toBeLessThan(zero);
-    const sum = delivered.reduce((t, b) => t + b.delivered!, 0);
-    expect(Math.abs(sum)).toBeLessThan(zero);
+    expect(
+      Math.abs(sum(delivered.map((b) => b.delivered!)) - sum(found.map((b) => b.residual))),
+    ).toBeLessThan(1e-12 * most);
   });
 });

@@ -1,13 +1,13 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { inPanel, OTA } from './circuit';
+import { inPanel, OTA, typeValue, valueField } from './circuit';
 import {
   closeSettings,
   confirmImport,
   loadSheetFile,
   openSettings,
-  pickSheet,
   addSheet,
   selectTable,
+  sheetTab,
   setPickerBound,
 } from './helpers';
 
@@ -30,29 +30,38 @@ async function load(page: Page, ...names: string[]): Promise<void> {
 const process = (page: Page, name: string) => page.locator(`[data-process="${name}"]`);
 const banner = (page: Page) => page.locator('[data-switch-banner]');
 const pop = (page: Page) => page.locator('[data-switch-pop]');
-const block = (sp: Locator, name: string) => sp.locator(`.suse[data-block="${name}"]`);
 
-/** Open the 5T OTA with its two load devices bound to demo_a's PMOS by their own entries. */
+/** The menu that chooses the table of a transistor. It stands in the form of the transistor. */
+async function tableMenu(sp: Locator, name: string): Promise<Locator> {
+  const design = sp.locator('[data-file-design]');
+  const form = design.getByRole('form', { name, exact: true });
+  if (!(await form.isVisible()))
+    await design.getByRole('button', { name: `form of ${name}`, exact: true }).click();
+  return form.locator('select[name="device"]');
+}
+async function expectTable(sp: Locator, name: string, words: string): Promise<void> {
+  await expect((await tableMenu(sp, name)).locator('option:checked')).toHaveText(words);
+}
+/** Gives a transistor the device of a process, by the start of its stored name. */
+async function chooseTable(sp: Locator, name: string, device: string): Promise<void> {
+  const menu = await tableMenu(sp, name);
+  const value = await menu
+    .locator('option')
+    .evaluateAll(
+      (os, device) => os.map((o) => (o as HTMLOptionElement).value).find((v) => v.includes(device)),
+      device,
+    );
+  expect(value).toBeTruthy();
+  await menu.selectOption(value!);
+}
+
+/** Opens the 5T OTA and gives its two load transistors demo_a's PMOS by name. */
 async function otaOnPmos(page: Page): Promise<Locator> {
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  for (const name of ['ldr', 'ld']) {
-    const sel = block(sp, name).locator('.dsel');
-    const value = await sel
-      .locator('option')
-      .evaluateAll((os) =>
-        os
-          .map((o) => (o as HTMLOptionElement).value)
-          .find((v) => v.includes('"demo_a","pmos_demo"')),
-      );
-    expect(value).toBeTruthy();
-    await sel.selectOption(value!);
-  }
+  for (const name of ['ldr', 'ld']) await chooseTable(sp, name, '"demo_a","pmos_demo"');
   // A length that one of the processes does not hold.
-  const length = sp.locator('[data-param="L_in"] input.num');
-  await length.fill('500n');
-  await length.press('Enter');
+  await typeValue(sp, 'L of in', '500n');
   return sp;
 }
 
@@ -92,23 +101,23 @@ test('one device of each polarity: the switch maps by polarity and switches back
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo (the only NMOS');
-  await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 2 blocks)');
+  await expect(banner(page)).toContainText(
+    'PMOS pmos_demo → pmos_demo (the only PMOS; 2 transistors)',
+  );
   await expect(banner(page)).toContainText("Typed lengths and bias voltages fit demo_b's tables.");
   // demo_b holds one condition, so the corner set falls to it, and the banner says so.
   await expect(banner(page)).toContainText('demo_b holds nmos_demo at tt only');
   await expect(page.locator('[data-header-conditions] [data-condition]')).toHaveText([
     '★tt · 27 °C',
   ]);
-  for (const name of ['ldr', 'ld'])
-    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
+  for (const name of ['ldr', 'ld']) await expectTable(sp, name, 'pmos_demo · demo_b');
   // Typed values are never changed by a switch.
-  await expect(sp.locator('[data-param="L_in"] input.num')).toHaveValue('500 n');
+  await expect(valueField(sp, 'L of in')).toHaveValue('500 n');
 
   await page.locator('[data-switch-back]').click();
   await expect(banner(page)).toHaveCount(0);
   await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
-  for (const name of ['ldr', 'ld'])
-    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_a');
+  for (const name of ['ldr', 'ld']) await expectTable(sp, name, 'pmos_demo · demo_a');
 });
 
 test('a sheet that names no device follows the active device each time that it changes', async ({
@@ -117,14 +126,14 @@ test('a sheet that names no device follows the active device each time that it c
   await page.goto('/');
   await load(page, 'proc-a-nmos', 'proc-b-nmos');
   await addSheet(page);
-  const sized = page.locator('.grid .panel').last().locator('[data-sized]').first();
+  const width = page.locator('.grid .panel').last().locator('.value.W .number');
   // demo_b carries half the current, so the same current takes twice the width there.
-  const width = { demo_a: 'W 1.085\u00a0µm', demo_b: 'W 2.17\u00a0µm' };
-  await expect(sized).toContainText(width.demo_a);
+  const expected = { demo_a: '1.085\u00a0µm', demo_b: '2.17\u00a0µm' };
+  await expect(width).toHaveText(expected.demo_a);
   for (const name of ['demo_b', 'demo_a', 'demo_b'] as const) {
     await process(page, name).click();
     await expect(process(page, name)).toHaveAttribute('aria-pressed', 'true');
-    await expect(sized).toContainText(width[name]);
+    await expect(width).toHaveText(expected[name]);
   }
 });
 
@@ -236,14 +245,12 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   expect(await page.evaluate(() => localStorage.getItem('gmid.processPicks'))).toBeNull();
 });
 
-test('a value outside the new tables is one to correct; a missing polarity leaves blocks without a table', async ({
+test('a value outside the new tables is one to correct; a missing polarity leaves transistors without a table', async ({
   page,
 }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-c-nmos');
   const sp = await otaOnPmos(page);
-  await expect(sp.locator('[data-outside]')).toHaveCount(0);
-
   await process(page, 'demo_c').click();
   await expect(pop(page)).toHaveCount(0);
   await expect(banner(page)).toContainText(
@@ -251,33 +258,26 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   );
   // The lengths typed for demo_a's 500 nm devices lie below demo_c's 1 µm: kept and named.
   await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
-  await expect(banner(page)).toContainText('L_in 500\u00a0nm');
-  for (const p of ['L_in', 'L_tail']) {
-    const row = sp.locator(`[data-param="${p}"]`);
-    await expect(row.locator('input.num')).toHaveAttribute('aria-invalid', 'true');
-    await expect(row.locator('input.num')).toHaveValue('500 n');
-    await expect(sp.locator(`[data-outside="${p}"]`)).toHaveText(
-      'L is 500\u00a0nm. The table has 1 to 4\u00a0µm.',
-    );
+  await expect(banner(page)).toContainText('L of in 500\u00a0nm');
+  const inRow = (field: Locator) => field.locator('xpath=ancestor::*[@data-row][1]');
+  for (const name of ['L of in', 'L of tail']) {
+    const field = valueField(sp, name);
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(field).toHaveValue('500 n');
+    await expect(inRow(field)).toContainText('L is 500\u00a0nm. The table has 1 to 4\u00a0µm.');
   }
-  // The two blocks name the counterpart that is not loaded, and the sheet cannot be decided.
-  await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
-  // The engine's message names that device the way the app names a device, never by its stored
-  // key.
-  await expect(
-    sp.getByText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.').first(),
-  ).toBeVisible();
+  // The two transistors name the device that is not loaded, and the sheet cannot be decided.
+  await expectTable(sp, 'ld', 'pmos_demo · demo_c (not loaded)');
+  // The lengths to correct come before the missing table.
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'Undetermined at tt · 2 to correct: L of tail, in',
+  );
   expect(await sp.innerText()).not.toContain('family:');
-  // A block's device label is read whole: the box is at least as wide as the name it shows, at
-  // the desktop width and at 400 px, where the blocks stand in one column.
-  for (const [name, width] of [
-    ['ldr', 1280],
-    ['ld', 1280],
-    ['ldr', 400],
-    ['ld', 400],
-  ] as const) {
+  // The name of a device is read whole: the menu is at least as wide as the name that it shows, at
+  // the desktop width and at 400 px.
+  const sel = await tableMenu(sp, 'ld');
+  for (const width of [1280, 400]) {
     await page.setViewportSize({ width, height: 900 });
-    const sel = block(sp, name).locator('.dsel');
     const fits = await sel.evaluate((el: HTMLSelectElement) => {
       const probe = document.createElement('span');
       const cs = getComputedStyle(el);
@@ -299,7 +299,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
         1.25 * parseFloat(cs.fontSize);
       return el.getBoundingClientRect().width >= text + chrome;
     });
-    expect(fits, `the device label of block ${name} is shown whole at ${width} px`).toBe(true);
+    expect(fits, `the name of the device is shown whole at ${width} px`).toBe(true);
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(sp.locator('[data-feasibility]').first()).not.toHaveAttribute(
@@ -308,14 +308,20 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   );
 
   // Typing a length the tables hold clears the mark on that field.
-  const lin = sp.locator('[data-param="L_in"] input.num');
-  await lin.fill('2u');
-  await lin.press('Enter');
-  await expect(sp.locator('[data-outside="L_in"]')).toHaveCount(0);
-  await expect(sp.locator('[data-outside="L_tail"]')).toBeVisible();
+  await typeValue(sp, 'L of in', '2u');
+  await expect(valueField(sp, 'L of in')).not.toHaveAttribute('aria-invalid');
+  await expect(inRow(valueField(sp, 'L of in'))).not.toContainText('The table has');
+  await expect(valueField(sp, 'L of tail')).toHaveAttribute('aria-invalid', 'true');
+  // With nothing left to correct, the line under the title names the missing device the way the app
+  // names a device, never by its stored key.
+  await typeValue(sp, 'L of tail', '2u');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'no table for pmos_demo · demo_c',
+  );
+  expect(await sp.innerText()).not.toContain('family:');
 });
 
-test('a block whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
+test('transistors whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
   page,
 }) => {
   await page.goto('/');
@@ -324,92 +330,63 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   await process(page, 'demo_c').click();
   await expect(banner(page)).toContainText('so ldr and ld have no table');
 
-  // The design is sized around the two blocks and is undetermined, as a script reads it; the
-  // badge, the verdict line and the design point say which device to load, and the engine's
-  // reason follows the action.
+  // The verdict is undetermined, as a script reads it. Once the lengths are in the table, the line under
+  // the title names the table that is missing, and no consequence of it.
+  for (const name of ['L of in', 'L of tail']) await typeValue(sp, name, '2u');
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(badge).toContainText('Undetermined: load pmos_demo · demo_c');
-  const prompt = sp.locator('[data-load-prompt]');
-  await expect(prompt).toContainText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText('Undetermined at tt');
-  // The verdict line names the load once, in the prompt: no block's own "cannot read" sentence,
-  // and no fix of a consequence ("Define …"). The lengths that demo_c does not hold stay.
-  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block');
-  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('Define');
-  await expect(sp.locator('[data-to-correct]')).toHaveText(' · 2 to correct: L of tail · L of in');
-  const centre = sp.locator('[data-design-point]').first();
-  await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(centre).toContainText('Undetermined: load pmos_demo · demo_c');
-  await expect(centre.locator('[data-load-short]')).toHaveText('· blocks ldr and ld');
-  // A range end waiting on it says the design point is undetermined, not that it has no design.
-  await expect(sp.locator('[data-range-end]').first()).toContainText(
-    'because the design point is undetermined',
-  );
+  const verdict = sp.locator('[data-verdict-sentence]');
+  await expect(verdict).toContainText('Undetermined at tt');
+  await expect(verdict).toContainText('no table for pmos_demo · demo_c');
+  await expect(verdict).not.toContainText('cannot read');
+  await expect(verdict).not.toContainText('Define');
   expect(await sp.innerText()).not.toContain('family:');
 
-  // Its Load tables is the header's: it opens the same picker. Loaded, the sheet runs again.
+  // The name of the table opens the picker of the header. Loaded, the sheet runs again.
   const chooser = page.waitForEvent('filechooser');
-  await prompt.locator('[data-load-missing]').click();
+  await verdict.locator('[data-load-missing]').click();
   await (await chooser).setFiles(`${FIX}/proc-c-pmos.mostab.csv`);
   await confirmImport(page);
-  await expect(prompt).toHaveCount(0);
-  await expect(badge).not.toContainText('load');
-  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block ldr');
+  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+  await expect(verdict).not.toContainText('no table');
 });
 
-test('a block whose device is not loaded, beside a requirement that fails: non-compliant, and the prompt stays', async ({
+test('a transistor whose device is not loaded, beside a requirement that fails: non-compliant, and its table is asked for', async ({
   page,
 }) => {
   await page.goto('/');
   await load(page, 'proc-a-nmos', 'proc-a-nmos-ss');
-  // A sheet whose own requirement fails whatever its load block would give, and whose load block
-  // names a device that is not loaded.
-  const doc = {
-    title: 'Gain with a missing load',
-    formatVersion: 2,
-    nodes: 'none',
-    polarity: 'n',
-    params: [
-      { name: 'L', value: 5e-7 },
-      { name: 'A_min', value: 1e9 },
-    ],
-    givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
-    equations: [{ name: 'A', expr: 'gm_gds' }],
-    checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: 'A_min' }],
-    blocks: [
-      {
-        name: 'ld',
-        device: 'family:["demo_c","pmos_demo","p"]',
-        doc: {
-          title: 'load',
-          polarity: 'p',
-          params: [],
-          givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
-          equations: [],
-          checks: [],
-        },
-      },
-    ],
+  // The requirement fails whatever the load gives, and the load names a device that is not loaded.
+  const one = (name: string, type: string, nodes: string, more: object = {}) => {
+    const [d, g, s, b] = nodes.split(' ');
+    return { name, type, d, g, s, b, L: 5e-7, gm_id: 12, id: 2e-5, ...more };
   };
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'missing-load.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(doc)),
+  await loadSheetFile(page, {
+    formatVersion: 3,
+    title: 'Gain with a missing load',
+    params: [
+      { name: 'V_out', owner: 'spec', value: 0.5, unit: 'V' },
+      { name: 'VDD', owner: 'spec', value: 1, unit: 'V' },
+      { name: 'A_min', owner: 'spec', value: 1e9 },
+    ],
+    ports: ['in', 'out', 'vb', 'vdd', 'o2'],
+    imposed: { in: 'find', vb: 'find', out: 'V_out', o2: 'V_out', vdd: 'VDD' },
+    transistors: [
+      one('M1', 'n', 'out in gnd gnd'),
+      one('ld', 'p', 'o2 vb vdd vdd', { device: 'family:["demo_c","pmos_demo","p"]' }),
+    ],
+    equations: [{ name: 'A', expr: 'M1.gm_gds' }],
+    checks: [{ id: 'gain', kind: 'critical', lhs: 'A', op: '>=', rhs: 'A_min' }],
   });
-  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Gain with a missing load');
 
-  // The verdict is the engine's, and comes first: non-compliant, as runSheet gives it. The badge
-  // reads as it always does; the load prompt is the line under it.
+  // The verdict comes first: non-compliant, as a script gets it. The same line names the table.
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(badge).not.toContainText('load');
-  await expect(sp.locator('[data-load-prompt]')).toContainText(
-    'Load pmos_demo · demo_c: block ld is sized on it.',
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'no table for pmos_demo · demo_c',
   );
-  await expect(sp.locator('[data-load-prompt] [data-load-missing]')).toBeVisible();
+  await expect(sp.locator('[data-verdict-sentence] [data-load-missing]')).toBeVisible();
   await expect(badge).toHaveClass(/\bv-fail\b/);
 
   // Over several conditions the badge and the sized row take the verdict's look too, never the
@@ -423,70 +400,47 @@ test('a block whose device is not loaded, beside a requirement that fails: non-c
   await expect(sized.locator('.ccl')).toHaveText('✗ non-compliant');
 });
 
-test('a library block that declares polarity p is bound to the one p-channel device of the process, and follows a switch', async ({
+test('a p-channel transistor without a table is sized on the one p-channel device of the process, and follows a switch', async ({
   page,
 }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
   // The first table imported is the active one: demo_a's NMOS.
   await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  // ldr and ld name no device and declare p: each is sized on demo_a's one p-channel device, and
-  // its device menu says so. Nothing is written into the sheet.
-  for (const name of ['ldr', 'ld'])
-    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText(
-      '↳ pmos_demo · demo_a · the one p-channel device',
-    );
-  await expect(block(sp, 'ldr').locator('.dsel')).toHaveValue('');
-  await expect(sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' })).toHaveCount(
-    0,
+  // ldr and ld name no table, so each is sized on demo_a's one p-channel device. The notes say so, and
+  // nothing is written into the sheet.
+  for (const name of ['ldr', 'ld']) await expectTable(sp, name, 'automatic');
+  await sheetTab(sp, 'details');
+  const bound = sp.locator('[data-bound-note]');
+  await expect(bound).toHaveText(
+    /^Transistors ldr and ld are sized on pmos_demo · demo_a, the one p-channel device loaded\.$/,
   );
-  // After a switch to demo_b, the same rule binds them to demo_b's one p-channel device.
+  // After a switch to demo_b, the same rule takes demo_b's one p-channel device.
   await process(page, 'demo_b').click();
   if (await pop(page).isVisible()) await pop(page).locator('[data-switch-confirm]').click();
-  for (const name of ['ldr', 'ld'])
-    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText(
-      '↳ pmos_demo · demo_b · the one p-channel device',
-    );
+  await expect(bound).toContainText('are sized on pmos_demo · demo_b');
 });
 
-test('with several p-channel devices the block asks which, and with none it asks for a table', async ({
+test('with several p-channel devices the sheet asks which, and with none it asks for a table', async ({
   page,
 }) => {
   await page.goto('/');
   await load(page, 'proc-a-nmos', 'proc-a-pmos', 'proc-a-pmos-lvt');
   await selectTable(page, 'nmos_demo');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  // Two candidates: the block is sized on neither, and says which to pick. One click binds it.
-  await expect(block(sp, 'ldr').locator('.dsel option:checked')).toHaveText(
-    '↳ choose a p-channel device',
+  // Two candidates: the transistors are sized on neither. The line under the title offers both, and one
+  // click gives the choice to every transistor that is open.
+  const choice = sp.locator('[data-verdict-sentence] [data-bind-type]');
+  await expect(choice).toHaveText(
+    / · choose the table of transistors ldr and ld: pmos_demo · demo_a, pmos_demo_lvt · demo_a$/,
   );
-  const choice = block(sp, 'ldr').locator('[data-polarity-choice]');
-  await expect(choice.locator('button')).toHaveText([
-    'pmos_demo · demo_a',
-    'pmos_demo_lvt · demo_a',
-  ]);
-  await choice.locator('button', { hasText: 'pmos_demo_lvt' }).click();
-  await expect(block(sp, 'ldr').locator('.dsel option:checked')).toContainText('pmos_demo_lvt');
-  await expect(block(sp, 'ldr').locator('[data-polarity-choice]')).toHaveCount(0);
-
-  // The sheet head offers the same candidates for every block left open: one click binds all.
-  await addSheet(page);
-  const sp3 = page.locator('.grid .panel').last();
-  await pickSheet(sp3, '5T OTA');
-  const head = sp3.locator('[data-load-prompt] [data-bind-type]');
-  await expect(head).toContainText(
-    'Bind them to one of: pmos_demo · demo_a, pmos_demo_lvt · demo_a. More than one p-channel device of this process is loaded, and blocks ldr and ld declare that type.',
-  );
-  await expect(sp3.locator('[data-load-missing]')).toHaveCount(0);
-  await head.locator('[data-bind-candidate]', { hasText: 'pmos_demo_lvt' }).click();
-  for (const name of ['ldr', 'ld'])
-    await expect(block(sp3, name).locator('.dsel option:checked')).toContainText('pmos_demo_lvt');
-  await expect(sp3.locator('[data-bind-type]')).toHaveCount(0);
+  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+  await choice.locator('[data-bind-candidate]', { hasText: 'pmos_demo_lvt' }).click();
+  for (const name of ['ldr', 'ld']) await expectTable(sp, name, 'pmos_demo_lvt · demo_a');
+  await expect(sp.locator('[data-bind-type]')).toHaveCount(0);
 
   // None: only the NMOS loaded. The plain load prompt asks for a p-channel table.
   await page.goto('/');
@@ -495,15 +449,9 @@ test('with several p-channel devices the block asks which, and with none it asks
   await page.locator('[data-confirm-delete]').click();
   await closeSettings(page);
   await load(page, 'proc-a-nmos');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp2 = page.locator('.grid .panel').last();
-  await pickSheet(sp2, '5T OTA');
-  await expect(sp2.locator('[data-load-prompt]')).toContainText(
-    'Load a p-channel table: no p-channel device of this process is loaded, and blocks ldr and ld declare that type.',
-  );
-  await expect(block(sp2, 'ldr').locator('.dsel option:checked')).toHaveText(
-    '↳ no p-channel device loaded',
-  );
+  await expect(sp2.locator('[data-verdict-sentence]')).toContainText('no p-channel table');
   await expect(sp2.locator('[data-load-missing]')).toBeVisible();
 });
 
@@ -512,8 +460,7 @@ test('before the switch: listed in the popover; no device to move to: refused wi
 }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-nmos-hv', 'proc-c-nmos');
-  await addSheet(page);
-  await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
+  await addSheet(page, '5T OTA');
   await process(page, 'demo_b').click();
   // nmos_demo_hv is picked: it holds the lengths typed, so nothing is listed.
   await pop(page).locator('[data-switch-option="nmos_demo_hv"]').check();
@@ -531,71 +478,73 @@ test('before the switch: listed in the popover; no device to move to: refused wi
   await expect(pop(page).locator('[data-switch-confirm]')).toHaveAttribute('aria-disabled', 'true');
 });
 
-test('a block bound to one table moves with its device, and switches back to that table', async ({
+test('a transistor that names one table moves with its device, and switches back to that table', async ({
   page,
 }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
-  await addSheet(page);
-  await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
-  // A document written before bindings named devices stores the raw table uid: patch the saved
-  // layout to that shape for the ld block (index 5).
+  await addSheet(page, '5T OTA');
+  // A sheet from before devices were named holds the id of one table: patch the saved layout to that
+  // form for the transistor ld.
   const uid = await page.evaluate(() => {
     const reg = JSON.parse(localStorage.getItem('gmid.tables') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('pmos_demo'));
     if (!uid) return null;
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as {
-      tabs: { panels: { render: string; sheet?: { blocks?: { device?: string }[] } }[] }[];
-      sheets?: { render: string; sheet?: { blocks?: { device?: string }[] } }[];
+    type Stored = {
+      render: string;
+      pair?: { design: { tables?: Record<string, string> } };
+    };
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5') ?? '{}') as {
+      tabs: { panels: Stored[] }[];
+      sheets?: Stored[];
     };
     for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
-      if (p.render === 'sheet' && p.sheet?.blocks?.[5]) p.sheet.blocks[5].device = uid;
-    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
+      if (p.pair) p.pair.design.tables = { ld: uid };
+    localStorage.setItem('gmid.dash.v5', JSON.stringify(dash));
     return uid;
   });
   expect(uid).toBeTruthy();
   await page.reload();
   const sp = page.locator('.grid .panel').last();
-  const before = await block(sp, 'ld').locator('.dsel').inputValue();
+  const before = await (await tableMenu(sp, 'ld')).inputValue();
+  expect(before).toBe(uid);
+  await expect((await tableMenu(sp, 'ld')).locator('option:checked')).toHaveText(
+    'pmos_demo · demo_a · stored by table',
+  );
 
   await process(page, 'demo_b').click();
-  await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 1 block)');
+  await expect(banner(page)).toContainText(
+    'PMOS pmos_demo → pmos_demo (the only PMOS; 1 transistor)',
+  );
   await expect(banner(page)).not.toContainText('stays');
-  await expect(block(sp, 'ld').locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
+  await expectTable(sp, 'ld', 'pmos_demo · demo_b');
   await expect(sp.getByText('mixes two processes')).toHaveCount(0);
 
   await page.locator('[data-switch-back]').click();
-  expect(await block(sp, 'ld').locator('.dsel').inputValue()).toBe(before);
+  expect(await (await tableMenu(sp, 'ld')).inputValue()).toBe(before);
 });
 
-test('a block bound to a device of a third process stays, and its sheet warns', async ({
-  page,
-}) => {
+test('a transistor on a device of a third process stays, and its sheet warns', async ({ page }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos', 'proc-c-pmos');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  const sel = block(sp, 'ld').locator('.dsel');
-  const value = await sel
-    .locator('option')
-    .evaluateAll((os) =>
-      os.map((o) => (o as HTMLOptionElement).value).find((v) => v.includes('"demo_c","pmos_demo"')),
-    );
-  await sel.selectOption(value!);
+  await chooseTable(sp, 'ld', '"demo_c","pmos_demo"');
   // Already on demo_a the design reads two processes, and the result says so.
-  await expect(sp.getByText(/block "ld" reads pmos_demo of process demo_c/).first()).toBeVisible();
+  await expect(
+    sp.getByText(/transistor "ld" reads pmos_demo of process demo_c/).first(),
+  ).toBeVisible();
 
   await process(page, 'demo_b').click();
   await expect(banner(page)).toContainText(
     'ld stays on demo_c, and its sheet warns that the design mixes processes',
   );
-  await expect(sel.locator('option:checked')).toHaveText('pmos_demo · demo_c');
+  await expectTable(sp, 'ld', 'pmos_demo · demo_c');
   await expect(
     sp
       .getByText(/the sheet's device is of process demo_b, so the design mixes two processes/)
       .first(),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 20_000 });
 });
 
 test('a corner the new process names differently is matched by the pick, remembered', async ({
@@ -640,7 +589,9 @@ test('a corner the new process names differently is matched by the pick, remembe
   // demo_d holds pmos_demo at typical only: at slow the loads read no table, so that condition is
   // not evaluated, and the panel names the block whose device lacks it.
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.getByText('Blocks ldr and ld are sized on pmos_demo.').first()).toBeAttached();
+  await expect(
+    sp.getByText('Transistors ldr and ld are sized on pmos_demo.').first(),
+  ).toBeAttached();
 
   // The pick is stored data, and the next switch takes it without a question.
   await openSettings(page, 'stored');

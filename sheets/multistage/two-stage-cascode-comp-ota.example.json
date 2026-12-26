@@ -1,0 +1,42 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/two-stage-cascode-comp-ota",
+  "values": {
+    "VDD": 1.8,
+    "CL": 5e-12,
+    "Av_target": 100,
+    "GBW_target": 5e6,
+    "PM_target": 60,
+    "GM_target": 6,
+    "SR_target": 5e6,
+    "C1_est": 5e-13,
+    "CM_dc": 1,
+    "Cc": { "value": 3e-12, "range": { "min": 5e-13, "max": 2e-11 } },
+    "I1": { "value": 2e-5, "range": { "min": 4e-6, "max": 2e-4 } },
+    "K2": { "value": 3, "range": { "min": 1, "max": 16 } },
+    "gm_id_tail": { "value": 14, "range": { "min": 4, "max": 16 } },
+    "L_tail": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_in": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "L_in": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_ld1": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_casc": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "V_out2": { "value": 0.9, "range": { "min": 0.6, "max": 1.2 } },
+    "V_casc": { "value": 0.25, "range": { "min": 0.1, "max": 0.6 } },
+    "vos_sys_target": 0.001,
+    "ld1.gm_id": {
+      "value": 8,
+      "range": { "min": 4, "max": 14 },
+      "note": "stage-1 mirror-load inversion, set on the diode side and inherited by the output side through the shared gate"
+    },
+    "s2.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "s2.gm_id": { "value": 12, "range": { "min": 6, "max": 18 }, "note": "stage-2 device inversion" },
+    "casc.gm_id": {
+      "value": 10,
+      "range": { "min": 4, "max": 16 },
+      "note": "cascode device inversion, set on the diode-side cascode; the output-side cascode takes its width and its gate"
+    }
+  },
+  "requirements": { "loop-gain-peak": 1, "input-sat-margin": 0.1 },
+  "metadata": { "sweeps": { "CM_dc": { "min": 0.7, "max": 1.3 } } }
+}

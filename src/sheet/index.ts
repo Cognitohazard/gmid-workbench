@@ -12,6 +12,7 @@ import {
   indexTreeResults,
   isHardCheck,
   marginOf,
+  nameIn,
   outsideIn,
   noSweepOf,
   sweepable,
@@ -90,7 +91,6 @@ export * from './types';
 export * from './settings';
 export * from './legacy';
 export * from './load';
-export * from './overrides';
 export * from './labels';
 export * from './headroom';
 // Named rather than `export *`: these modules, and structure.ts below, also export what only the engine
@@ -770,17 +770,19 @@ function windowsOf(
  * Trace a leaf sheet across one parameter's slider range: at each of `n` evenly spaced samples,
  * override that parameter, evaluate — the design sized afresh at that value — and collect every
  * check's relative margin plus its verdict (see sweepOf). A choice that is a finger width takes only
- * the loaded ones (loadedFingers). Pure; never throws.
+ * the loaded ones (loadedFingers). `at` is the name of the parameter, or its address in the design, such as
+ * `M1.gm_id`, and the result has it as `param`. Pure; never throws.
  */
 export function sweepSheet(
   doc: SheetDoc | LinedSheet,
-  param: string,
+  at: string,
   table?: DeviceTable,
   n = SWEEP_POINTS,
   resolveDevice?: DeviceResolver,
   refs?: SheetRefIndex,
   opts: SweepOptions = {},
 ): SheetSweep {
+  const param = nameIn(doc, at);
   // Not checked, the sweep never sees the operating range: each sample, its window and its
   // validation are the design point's alone.
   const range = opts.range ?? 'not-checked';
@@ -798,7 +800,8 @@ export function sweepSheet(
     };
   };
   const samples = loadedFingers(doc, param, table, resolveDevice) ?? n;
-  return sweepOf(swept, param, samples, refs, sample, opts.windows ? sample : undefined, range);
+  const windows = opts.windows ? sample : undefined;
+  return { ...sweepOf(swept, param, samples, refs, sample, windows, range), param: at };
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.

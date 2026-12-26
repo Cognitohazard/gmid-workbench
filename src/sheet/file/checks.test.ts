@@ -137,7 +137,7 @@ describe('the checks of a sheet file', () => {
       'an end of a range that a transistor sets',
       (d) => Object.assign(d, { operatingAxes: [{ param: 'V_out', lo: '0.5', hi: 'M1__vgs' }] }),
       (d) => Object.assign(d.params[3], { operatingRange: { min: 0.5, max: 'M1.vgs' } }),
-      'operatingAxes: the operating axis "V_out" reads "M1__vgs" at its hi end, which is not a typed value — an axis is defined by numbers the designer gives: type the value',
+      'operatingAxes: The high end of the operating range of V_out reads M1__vgs, which the designer does not type. Type the end, or write it with typed values.',
     ],
     [
       'a noise that leaves out the body effect',

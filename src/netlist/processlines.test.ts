@@ -2,8 +2,8 @@
 // models at another corner, and the netlist that the export writes by them.
 
 import { describe, expect, it } from 'vitest';
-import { resolveSheetRefs, runSheet } from '../sheet';
-import { REFS, atHalfMicron, wideTable } from '../sheet/library.fixtures';
+import { runSheet } from '../sheet';
+import { atHalfMicron, wideTable } from '../sheet/library.fixtures';
 import { SIMULATORS, type Simulator } from '../sheet/simulators';
 import { sizedNetlist, spiceText, type SpiceTextOptions } from '../sheet/spice';
 import {
@@ -334,7 +334,7 @@ it('names the file and the section that a line loads', () => {
 
 describe('the netlist written by these lines', () => {
   const table = wideTable();
-  const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+  const doc = atHalfMicron('otas/five-transistor-ota.json');
   const net = sizedNetlist(doc, runSheet(doc, table));
   const written = (
     simulator: Simulator,
@@ -365,7 +365,7 @@ describe('the netlist written by these lines', () => {
       SPECTRE[2],
       'set1 options temp=27',
       ...[
-        String.raw`Mbias \(vbn vbn 0 0\) nmos_lv_ckt`,
+        String.raw`Mbias_ref \(vbn vbn 0 0\) nmos_lv_ckt`,
         String.raw`Mtail \(tail vbn 0 0\) nmos_lv_ckt`,
         String.raw`Min \(out vinn tail 0\) nmos_lv_ckt`,
         String.raw`Mldr \(mir mir vdd vdd\) pmos_lv_ckt`,

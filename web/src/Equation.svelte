@@ -6,6 +6,7 @@
   // A name with a list (`listOf`) has a dotted underline. The focus opens its list, and so does the
   // pointer after a moment on the name. It closes when they leave. A click or a tap keeps it open until
   // the next press or Escape.
+  import { sheetFile } from '@gmid/mostab-core';
   import { flushSync } from 'svelte';
   import type { ListOf } from './filevalues';
   import { equationHtml } from './mathml';
@@ -13,7 +14,7 @@
 
   let {
     expr,
-    title = expr,
+    title = sheetFile.withDots(expr),
     listOf,
   }: {
     expr: string;

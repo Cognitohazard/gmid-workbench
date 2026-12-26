@@ -11,7 +11,7 @@ import { createEngine } from '../../expr';
 import { FINGERS, namespaceUnit } from '../../namespace';
 import { lineText, placeLine } from '../describe';
 import { FINGER } from '../lines';
-import { BIAS_AXES, GIVENS_KEYS, GROUND, TERMINALS, nameAt } from '../types';
+import { BIAS_AXES, GIVENS_KEYS, GROUND, PATH_SEP, TERMINALS, nameAt } from '../types';
 import { at, entryOf, listOf, nodesOf, sheetOf } from './entries';
 import { QUANTITIES, type FileSheet, type FileTransistor } from './form';
 import { inParent } from './inparent';
@@ -111,6 +111,27 @@ export function targetIn(sheet: FileSheet, address: string, isBlock = false): Ta
     ? entryOf(sheet, 'requirement', address.slice(0, -LIMIT.length))
     : undefined;
   return check && { path: [...check, 'rhs'] };
+}
+
+/** The path of the field that shows the number at an address, or undefined where the sheet has none. */
+export function fieldPath(
+  sheet: FileSheet,
+  address: string,
+  isBlock = false,
+): EntryPath | undefined {
+  const to = targetIn(sheet, address, isBlock);
+  if (!to || 'refused' in to) return undefined;
+  return 'block' in to ? ['blocks', to.block, 'params', to.rest] : to.path;
+}
+
+/** The address of the number in a field, which has the path of its key in the sheet. The number of a value
+ *  has the name of the value. */
+export function addressAt(sheet: FileSheet, [list, i, key, name]: EntryPath): string {
+  if (list === 'imposed') return nodeVoltage(String(i));
+  if (list === 'required' || list === FINGER) return String(i ?? list);
+  const of = String(at(sheet, [list, i, list === 'checks' ? 'id' : 'name']));
+  if (list === 'params') return of;
+  return list === 'checks' ? limitOf(of) : `${of}${PATH_SEP}${String(name ?? key)}`;
 }
 
 /** An address as a sentence names it, such as "gm/ID of bias.ref" for `bias.ref.gm_id`. The value of a

@@ -10,25 +10,29 @@ import {
   plottableQuantities,
   metaScalars,
   fixTable,
-  sheetFormat,
   type AnyTable,
   type DeviceTable,
-  type SheetDoc,
   conditionKeyId,
   sanitizeConditionKey,
   conditionOf,
   conditionPart,
   conditionPartText,
   CONDITION_SEP,
-  DESCRIPTIVE_KEYS,
   conditionText,
   pdkOf,
   type ConditionKey,
   type CornerSelection,
-  sanitizeSheet as loadSheet,
   sheetFile,
   tableContentHash,
 } from '@gmid/mostab-core';
+import {
+  opened,
+  sourceOf,
+  storedReport,
+  type SheetReport,
+  type Shelf,
+  type StoredSheet,
+} from './opensheet';
 
 // Canonical axis names the core's import seam guarantees (the `axis: true` base
 // quantities in src/namespace.ts: vgs/l/vds/vsb). The gm/ID methodology sweeps VGS and
@@ -228,12 +232,12 @@ export function sanitizeConditionKeys(v: unknown): ConditionKey[] {
   return out;
 }
 
-/** A design that the designer kept: the sheet as it was, with the copies of its blocks. It has no
- *  results, because these come from the tables that are loaded when it is compared. */
+/** A design that the designer kept, with the sheet as it was. It has no results, because these come from the
+ *  tables that are loaded when it is compared. */
 export interface KeptDesign {
   /** When it was kept, in ms. No two of one sheet have the same time, so it is also its name. */
   readonly at: number;
-  readonly file: sheetFile.FileSheet;
+  readonly pair: sheetFile.Pair;
 }
 
 /** Every curve of a family in one chart, on the colour scale. A family of up to LARGE_FAMILY values is
@@ -255,20 +259,16 @@ export interface Panel {
   // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
   // four values spread over the family (openingFamily). Lengths are chosen for the whole tab (Tab.lengths).
   slots?: (number | null)[];
-  sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
-  // render === 'sheet': a sheet file (format version 3) in place of `sheet`. A panel has one of the two.
-  file?: sheetFile.FileSheet;
-  // The designs of `file` that the designer kept to compare with, in the order of their times.
+  // render === 'sheet': the sheet that it shows, with the design that holds the numbers
+  pair?: sheetFile.Pair;
+  // What the conversion of the sheet from an earlier format changed, until the designer removes it.
+  report?: SheetReport;
+  // The designs of the sheet that the designer kept to compare with, in the order of their times.
   kept?: KeptDesign[];
-  sheetSweep?: string; // render === 'sheet': the param the feasibility view sweeps; '' = card only
-  sheetSweep2?: string; // render === 'sheet': the second (×) param; with sheetSweep set ⇒ a 2-D map
-  // render === 'sheet', restored from storage with a loss: the document exactly as it was stored,
-  // and what the restore could not carry into `sheet` (sanitizeSheet's `lost` paths, or the
-  // reason nothing could be read). Until the user edits the sheet, the stored copy is what is
-  // persisted (persistedDashboard), so a restore never writes its loss over the user's document.
-  // Absent when the restore lost nothing. Bench state, never written into `sheet`.
-  sheetStored?: unknown;
-  sheetLost?: string[];
+  // render === 'sheet': what the Sweep tab varies, by the name of a param or by its address in the design;
+  // '' = nothing
+  sheetSweep?: string;
+  sheetSweep2?: string; // render === 'sheet': the second value that it varies, which gives a map
   // render === 'sheet', on a bench stored before the bench held one corner selection: what this
   // panel ran then, so the panel can say what it runs now where the two differ, until the user
   // dismisses it. Bench state, never written into `sheet`.
@@ -277,15 +277,16 @@ export interface Panel {
   // user-authored; absent on every panel the user adds, so user work survives a device swap.
 }
 
-/** A sheet file with nothing in it, to start from. */
-export const EMPTY_FILE: sheetFile.FileSheet = {
+const UNTITLED = 'untitled sheet';
+
+/** A sheet with nothing in it, to start from. */
+export const EMPTY_SHEET: sheetFile.Pair = sheetFile.emptyPair({
   formatVersion: sheetFile.FILE_VERSION,
-  title: 'untitled sheet',
-};
+  title: UNTITLED,
+});
 
 /** The title of the sheet in a panel. */
-export const sheetTitle = ({ file, sheet }: Panel): string =>
-  (file ?? sheet)?.title || 'untitled sheet';
+export const sheetTitle = ({ pair }: Panel): string => pair?.sheet.title || UNTITLED;
 
 /** A named starting point for a panel, so the user picks a canonical plot instead of
  *  typing expressions. `family` absent ⇒ the device's default family (L when present). */
@@ -423,6 +424,8 @@ export interface RestoreContext {
   active?: ConditionKey;
   nominal?: ConditionKey;
   loaded?: readonly ConditionKey[];
+  /** The sheets that a block of a stored sheet can use. */
+  shelf?: Shelf;
 }
 
 function cornersBeforeOf(p: Record<string, unknown>, active?: ConditionKey): CornersBefore {
@@ -545,14 +548,6 @@ const sanitizeLegend = (v: unknown): Legend | undefined =>
     : undefined;
 
 /**
- * The core's sheet loader (see sanitizeSheet in the core), naming a check written without an id
- * with a fresh unique one, as the app always has.
- */
-export function sanitizeSheet(v: unknown, lost?: string[]): SheetDoc | undefined {
-  return loadSheet(v, 0, lost, uid);
-}
-
-/**
  * The default "Overview" tab for a freshly loaded device: one panel per canonical gm/ID
  * design chart the table can actually compute (filtered by plottableQuantities, with the
  * metadata width scalar so id/w counts), family = L when the table sweeps length.
@@ -597,8 +592,11 @@ export function presetDashboard(dev: AnyTable): Dashboard {
  * respected).
  */
 export function reseatDashboard(dash: Dashboard, dev: AnyTable): Dashboard {
-  const san = sanitizeDashboard(dash);
+  const san = sanitizeDashboard({ ...dash, sheets: [] });
   if (!san) return presetDashboard(dev);
+  // A sheet doesn't depend on the device, so each stays as it is.
+  san.sheets = dash.sheets;
+  san.activeSheet = dash.activeSheet;
   const fresh = presetTab(dev).panels;
   san.tabs = san.tabs.map((t) =>
     t.auto ? { ...t, panels: [...fresh, ...t.panels.filter((p) => !p.auto)] } : t,
@@ -606,126 +604,55 @@ export function reseatDashboard(dash: Dashboard, dev: AnyTable): Dashboard {
   return san;
 }
 
-/** The kept designs of a sheet with `file` as one more. Nothing is added where one of them is the same. */
+/** The kept designs of a sheet with `pair` as one more. Nothing is added where one of them is the same. */
 export function withKept(
   kept: readonly KeptDesign[],
-  file: sheetFile.FileSheet,
+  pair: sheetFile.Pair,
   now: number,
 ): readonly KeptDesign[] {
-  if (keptAs(kept, file)) return kept;
-  return [...kept, { at: Math.max(now, (kept.at(-1)?.at ?? 0) + 1), file }];
+  if (keptAs(kept, pair)) return kept;
+  return [...kept, { at: Math.max(now, (kept.at(-1)?.at ?? 0) + 1), pair }];
 }
 
-/** The kept design that is the same as `file`. */
-export function keptAs(
-  kept: readonly KeptDesign[],
-  file: sheetFile.FileSheet,
-): KeptDesign | undefined {
-  const text = JSON.stringify(file);
-  return kept.find((design) => JSON.stringify(design.file) === text);
+/** The kept design that is the same as `pair`. */
+export function keptAs(kept: readonly KeptDesign[], pair: sheetFile.Pair): KeptDesign | undefined {
+  const text = JSON.stringify(pair);
+  return kept.find((design) => JSON.stringify(design.pair) === text);
 }
 
 /** The kept designs of a stored sheet. One that can't be read is recorded in `lost`. */
-function sanitizeKept(v: unknown, at: string, lost?: string[]): KeptDesign[] {
+function sanitizeKept(v: unknown, shelf: Shelf, at: string, lost?: string[]): KeptDesign[] {
   if (v === undefined) return [];
   if (!Array.isArray(v)) {
     lost?.push(at);
     return [];
   }
-  return v.flatMap((stored: Partial<KeptDesign> | null, i): KeptDesign[] => {
-    if (typeof stored?.at === 'number' && isSheetFile(stored.file))
-      return [{ at: stored.at, file: stored.file }];
+  return v.flatMap((stored: ({ at?: unknown } & StoredSheet) | null, i): KeptDesign[] => {
+    const design = stored && opened(sourceOf(stored), shelf);
+    if (typeof stored?.at === 'number' && design && 'pair' in design)
+      return [{ at: stored.at, pair: design.pair }];
     lost?.push(`${at}[${i}]`);
     return [];
   });
 }
 
-/** Whether a stored value is a sheet file. What is wrong inside it is said on the screen of the sheet. */
-const isSheetFile = (stored: unknown): stored is sheetFile.FileSheet =>
-  sheetFile.readSheet(stored).file !== undefined;
-
-/**
- * A sheet panel's document restored from what was stored, with what the restore lost. The stored
- * copy is the panel's own while it carries one (a live panel re-validated on a device swap), so
- * the loss is always measured against what the user saved, not against a copy already restored.
- * A document that cannot be read at all is NOT replaced by another: the panel keeps the stored
- * copy, opens refused with the reason and evaluates nothing, as it does for a document in a
- * format this app does not read — which is kept whole by sanitizeSheet and refused by its own
- * reason, so it records no loss here.
- */
-function restoredSheet(pp: Record<string, unknown>): {
-  sheet?: SheetDoc;
-  sheetStored?: unknown;
-  sheetLost?: string[];
-} {
-  const stored = 'sheetStored' in pp ? pp.sheetStored : pp.sheet;
-  const lost: string[] = [];
-  const sheet = sanitizeSheet(stored, lost);
-  if (sheet && sheetFormat(sheet).format === 'unknown') return { sheet };
-  if (sheet && !lost.length) return { sheet };
-  return {
-    ...(sheet ? { sheet } : {}),
-    sheetStored: stored,
-    sheetLost: lost.length ? lost : ['the stored sheet is not a sheet document'],
-  };
-}
-
-/**
- * The paths of `lost` (sanitizeSheet's record) that can change what an evaluation of the sheet
- * reports: everything but a descriptive key (DESCRIPTIVE_KEYS). A check, a given, a parameter or
- * any of its fields, a range end, a block, a wiring key, the polarity, and a key this build does
- * not know at all are all in it: a dropped one can turn a verdict around, so the panel declines
- * to give one until the user evaluates without them.
- */
-export function verdictLoss(lost: readonly string[]): string[] {
-  return lost.filter((path) => !DESCRIPTIVE_KEYS.has(path.slice(path.lastIndexOf('.') + 1)));
-}
-
-/** What a sheet panel whose stored document could not be restored holds in its place: nothing to
- *  read or evaluate. The panel opens refused with the reason (Panel.sheetLost). */
-export const UNRESTORED_SHEET: SheetDoc = {
-  title: '',
-  polarity: 'n',
-  params: [],
-  equations: [],
-  checks: [],
+/** The title of a stored sheet, as a text names the sheet. */
+const titleIn = ({ pair, file, sheet }: StoredSheet): string | undefined => {
+  const stored = (pair as Partial<sheetFile.Pair> | undefined)?.sheet ?? file ?? sheet;
+  const title = (stored as { title?: unknown } | undefined)?.title;
+  return typeof title === 'string' && title ? `the sheet ${title}` : undefined;
 };
 
-/** The dashboard as it is written to storage: a sheet panel restored with a loss writes back the
- *  document as it was stored (Panel.sheetStored), not the restored copy, until the user edits it.
- *  The sheet files are not in it, because a build that doesn't know them would save the layout back
- *  without them. They are stored by themselves (persistedFiles). */
-export function persistedDashboard(d: Dashboard): Dashboard {
-  const asStored = (p: Panel): Panel => {
-    if (!p.sheetLost) return p;
-    const { sheetStored, sheetLost: _lost, ...rest } = p;
-    return { ...rest, sheet: sheetStored as SheetDoc };
-  };
-  const documents = d.sheets.filter((p) => !p.file);
-  return {
-    ...d,
-    tabs: d.tabs.map((t) => ({ ...t, panels: t.panels.map(asStored) })),
-    sheets: documents.map(asStored),
-    activeSheet: Math.max(0, documents.indexOf(d.sheets[d.activeSheet])),
-  };
-}
-
-/** A sheet file as it is stored: its panel, its place among the sheets, and whether it is the one that
- *  is shown. */
+/** A sheet file as an earlier version of the app stored it, apart from the layout: its panel, its place
+ *  among the sheets, and whether it is the one that is shown. */
 interface StoredFile {
   readonly at: number;
   readonly isShown: boolean;
   readonly panel: Panel;
 }
 
-/** The sheet files of the dashboard as they are written to storage. */
-export const persistedFiles = (d: Dashboard): StoredFile[] =>
-  d.sheets.flatMap((panel, at) =>
-    panel.file ? [{ at, isShown: at === d.activeSheet, panel }] : [],
-  );
-
-/** A stored layout with the stored sheet files in their places. Neither is checked here: the whole
- *  goes through sanitizeDashboard. */
+/** A layout of an earlier version of the app with its sheet files in their places. Neither is checked
+ *  here: the whole goes through sanitizeDashboard. */
 export function withStoredFiles(layout: unknown, files: unknown): unknown {
   if (!layout || typeof layout !== 'object' || !Array.isArray(files)) return layout;
   const { sheets: documents, activeSheet } = layout as { sheets?: unknown; activeSheet?: unknown };
@@ -746,10 +673,9 @@ export function withStoredFiles(layout: unknown, files: unknown): unknown {
  * swap does not erase the choice. Cols clamp to 1..4; ids/render/activeTab are normalized.
  * Expressions are kept verbatim — an unresolvable one surfaces as a per-panel error, never a
  * silent drop of the user's work.
- * Every tab and panel this pass cannot carry, a render it does not know and any part of the corner
- * selection it cannot read are recorded in `lost` (a sheet's own losses stay on its panel, see
- * restoredSheet), so a restore that loses them can keep the stored layout instead of saving
- * over it.
+ * Every tab and panel this pass cannot carry, a render it does not know, a sheet that can't be read and
+ * any part of the corner selection it cannot read are recorded in `lost`, so a restore that loses them
+ * can keep the stored layout instead of saving over it.
  */
 export function sanitizeDashboard(
   d: unknown,
@@ -762,6 +688,7 @@ export function sanitizeDashboard(
     lost?.push('tabs');
     return null;
   }
+  const { shelf = { library: new Map() } } = context;
   const str = (v: unknown, fallback: string) => (typeof v === 'string' && v ? v : fallback);
   const tabs: Tab[] = [];
   const migrating = o.corners === undefined;
@@ -784,15 +711,14 @@ export function sanitizeDashboard(
     const legend = sanitizeLegend(pp.legend);
     const slots = sanitizeSlots(pp.slots);
     const render = pp.render === 'table' ? 'table' : pp.render === 'sheet' ? 'sheet' : 'chart';
-    if (pp.file !== undefined && !isSheetFile(pp.file)) {
-      lost?.push(`${at}.file`);
+    const sheet = render === 'sheet' ? opened(sourceOf(pp), shelf) : undefined;
+    if (sheet && 'refused' in sheet) {
+      lost?.push(titleIn(pp) ?? at);
       return undefined;
     }
-    const file = render === 'sheet' ? pp.file : undefined;
-    const kept = file ? sanitizeKept(pp.kept, `${at}.kept`, lost) : [];
-    const restored: ReturnType<typeof restoredSheet> =
-      render === 'sheet' && !file ? restoredSheet(pp) : {};
-    const { sheet, sheetStored, sheetLost } = restored;
+    const pair = sheet?.pair;
+    const report = sheet?.report ?? storedReport(pp.report);
+    const kept = pair ? sanitizeKept(pp.kept, shelf, `${at}.kept`, lost) : [];
     const sheetSweep =
       render === 'sheet' && typeof pp.sheetSweep === 'string' ? pp.sheetSweep : undefined;
     const sheetSweep2 =
@@ -819,10 +745,9 @@ export function sanitizeDashboard(
       ...(pp.yScale === 'log' || pp.yScale === 'lin' ? { yScale: pp.yScale } : {}),
       ...(legend ? { legend } : {}),
       ...(slots ? { slots } : {}),
-      ...(file ? { file } : {}),
+      ...(pair ? { pair } : {}),
+      ...(pair && report ? { report } : {}),
       ...(kept.length ? { kept } : {}),
-      ...(sheet ? { sheet } : {}),
-      ...(sheetLost ? { sheetStored, sheetLost } : {}),
       ...(sheetSweep ? { sheetSweep } : {}),
       ...(sheetSweep2 ? { sheetSweep2 } : {}),
       ...(cornersBefore ? { cornersBefore } : {}),

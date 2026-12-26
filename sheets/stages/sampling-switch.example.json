@@ -1,0 +1,22 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/sampling-switch",
+  "values": {
+    "VDD": 1.8,
+    "V_in": 0.6,
+    "C_s": 1e-12,
+    "Ron_target": 2000,
+    "BW_target": 1e8,
+    "vn_target": 1e-4,
+    "dv_inj_target": 0.005,
+    "vds_test": 0.05,
+    "L": { "value": 1.8e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "sw.W": {
+      "value": 1e-5,
+      "range": { "min": 1e-6, "max": 2e-4 },
+      "note": "switch width: wider lowers Ron but raises cgg (more charge injection and clock feedthrough)"
+    }
+  },
+  "metadata": { "sweeps": { "V_in": { "min": 0, "max": 1.8 } } }
+}
