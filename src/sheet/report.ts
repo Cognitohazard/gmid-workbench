@@ -1606,13 +1606,13 @@ export class Report {
     return held.length ? withImposedMarks(at, { ...out, imposed: held }, held) : out;
   }
 
-  /** How each number in `values` of a level and each of its checks was calculated. */
+  /** How each of the checks of a level was calculated, and each number in `values`. */
   private calculatedOf(
     { path }: CircuitLevel,
     { checks }: Pick<SheetResult, 'checks'>,
-    values: Readonly<Record<string, number>>,
+    values?: Readonly<Record<string, number>>,
   ): Pick<SheetResult, 'calculated' | 'checks'> {
-    const own = calculatedAt(this.pass, path, values);
+    const own = values ? calculatedAt(this.pass, path, values) : [];
     return {
       ...(own.length ? { calculated: own } : {}),
       checks: checks.map((c) => {
@@ -1632,18 +1632,20 @@ export class Report {
    * unwalkedReport). A block's findings are attributed to its path and follow the circuit's own warnings.
    * Each one also fails an item of the block, which every block above it lists. `keep` asks for the full
    * operating point of each sized transistor (SheetBlockReport.point), and for how each value was calculated
-   * (SheetResult.calculated).
+   * (EvaluateOptions.calculated).
    */
   withWiring(
     res: SheetResult,
     sized: boolean,
     settings: Settings,
-    keep: { readonly operatingPoint?: boolean; readonly calculated?: boolean } = {},
+    keep: { readonly operatingPoint?: boolean; readonly calculated?: boolean | 'checks' } = {},
   ): SheetResult {
     const { top } = this.pass.of.circuit;
     const own = (r: SheetResult): SheetResult =>
       sized ? withWiring(this.pass, top, r, settings) : withoutWiring(top, r);
-    if (keep.calculated) res = { ...res, ...this.calculatedOf(top, res, res.values) };
+    const ofValues = keep.calculated === true;
+    if (keep.calculated)
+      res = { ...res, ...this.calculatedOf(top, res, ofValues ? res.values : undefined) };
     if (!res.blocks?.length) return own(res);
     const extra: QAWarning[] = [];
     const visit = (
@@ -1661,7 +1663,7 @@ export class Report {
         const at = level && this.reportOf(level);
         if (keep.operatingPoint && at && out.sizing?.ok)
           out = { ...out, point: operatingPointOf(at.res.values, out.sizing) };
-        if (keep.calculated && at && level)
+        if (ofValues && at && level)
           out = { ...out, ...this.calculatedOf(level, out, at.res.values) };
         // The report the check would have written, saying it did not run: none where the parent's
         // walk covers the block, or where the block is read only for its device point.

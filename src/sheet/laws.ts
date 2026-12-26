@@ -57,7 +57,7 @@ const partOf = (id: string): string =>
   id.startsWith('d:') ? id.slice(2, id.lastIndexOf(PATH_SEP)) : id.slice(2);
 
 /** Whether an unknown belongs to a transistor or a component. */
-export const isOfPart = (id: string): boolean => id.startsWith('d:') || id.startsWith('i:');
+const isOfPart = (id: string): boolean => id.startsWith('d:') || id.startsWith('i:');
 
 /** Gives what a balance of currents says, from the unknowns that it reads and one on its left side (`over`).
  *  In a circuit with two equal halves, `same` has the part that takes the place of another. */
@@ -74,13 +74,25 @@ export function balanceLaws(
       node,
       into: new Map(all.map(({ id, into }) => [partOf(same?.get(id)?.id ?? id), into])),
       parts: [...new Set(all.map(({ id }) => partOf(id)))],
+      sources: new Set(
+        currents.flatMap((c) =>
+          'element' in c && c.element.element.kind === 'I' ? partOf(componentId(c.element)) : [],
+        ),
+      ),
     };
   });
   return (reads, over) => {
     const parts = [...new Set(reads.filter(isOfPart).map(partOf))];
-    const found = nodes.filter(
-      ({ into }) => into.size === parts.length && parts.every((p) => into.has(p)),
-    );
+    const having = nodes.filter(({ into }) => parts.every((p) => into.has(p)));
+    const exact = having.filter(({ into }) => into.size === parts.length);
+    // A balance reads the value of a current source, and not its current.
+    const readsValue = !reads.every(isOfPart);
+    const found =
+      exact.length || !readsValue
+        ? exact
+        : having.filter(({ into, sources }) =>
+            [...into.keys()].every((p) => parts.includes(p) || sources.has(p)),
+          );
     // Where another part takes the place of one, two nodes can have the same currents.
     const own = found.find((n) => n.parts.every((p) => parts.includes(p)));
     const at = found.length === 1 ? found[0] : own;

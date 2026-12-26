@@ -18,8 +18,10 @@ import {
 import { capacitancesIn } from './capacitance';
 import { sidesOf } from './checks';
 import type { CircuitLevel } from './circuit';
+import { REF } from './flat';
 import { FINGER } from './lines';
 import { idOf, nameInFile, partsOf, widthInvariant } from './meaning';
+import type { SheetTree } from './structure';
 import { placedBy } from './transistor';
 import {
   PATH_SEP,
@@ -145,7 +147,33 @@ function howOf(pass: Pass, id: string): How | undefined {
   if (kind === 'device') return ofTransistor(pass, circuit.levels.get(path)!, name);
   const step = order.givenBy.get(order.cell.get(id) as number);
   if (step?.kind !== 'expression') return undefined;
+  const stated = kind === 'node' ? statedVoltage(circuit.tree, name) : undefined;
+  if (stated) return { kind: 'expression', ...asWritten(pass, stated.path, stated.expr) };
   return byReading(pass, id, step.reading, lawOf(pass, id));
+}
+
+/** The expression that the sheet gives for the voltage of a node, and where it stands. The calculation has it
+ *  as a sum with a number before each term, so `V(vdd)/3` would read as `0.3333333333333333*V(vdd)`.
+ *  Undefined where the sheet gives one name or one number, which the calculation has as it is. */
+function statedVoltage(tree: SheetTree, node: string): { expr: string; path: string } | undefined {
+  const by = tree.nodes?.givers.get(node)?.by;
+  if (by?.kind !== STATEMENT_KINDS.anchor || by.a !== node || by.b !== REF || !by.expr)
+    return undefined;
+  const { src, at } = by.expr;
+  // A value that takes the place of the voltage of a node has brackets around it.
+  const expr = src.replace(/(?<![\w.])\(([\w.]+|V\(\w+\))\)/g, '$1');
+  return /^\s*([\w.]+|V\(\w+\))\s*$/.test(expr) ? undefined : { expr, path: at.path };
+}
+
+/** An expression in the words of the sheet at `path`, with its parts. */
+function asWritten(pass: Pass, path: string, expr: string): ReturnType<typeof written> {
+  const parts = new Map(
+    [...pass.of.circuit.tree.meanings(expr, path)].flatMap(([name, m]) => {
+      const read = m.kind === 'value' ? scalarOf(pass, m.at.path, m.name) : partOf(pass, idOf(m));
+      return read ? [[name, read] as const] : [];
+    }),
+  );
+  return written(expr, parts);
 }
 
 /** How a reading gave the value of `id`. A value that only has the number of another one by the same name,
@@ -327,14 +355,8 @@ function sideOf(
   }
   const unit = unitAt(tree, expr, path);
   const part = { name: as, ...(unit === undefined ? {} : { unit }), value };
-  const parts = new Map(
-    [...names].flatMap(([name, m]) => {
-      const read = m.kind === 'value' ? scalarOf(pass, m.at.path, m.name) : partOf(pass, idOf(m));
-      return read ? [[name, read] as const] : [];
-    }),
-  );
   if (!names.size || (first && expr.trim() === first[0])) return { part };
-  const how = written(expr, parts);
+  const how = asWritten(pass, path, expr);
   return {
     part: { ...part, expr: how.equation },
     value: { ...part, kind: 'expression', ...how },
