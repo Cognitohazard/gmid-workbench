@@ -7,12 +7,14 @@ import { lengthOf, type Column } from './column';
 
 export * from './column';
 export {
-  blockInMemory,
   blockOf,
   bytesOfBlock,
+  inMemory,
   isBlockList,
+  isIntact,
   type Block,
   type BlockList,
+  type BlockSource,
 } from './block';
 export { bytesKept, Held, keepAtMost } from './held';
 

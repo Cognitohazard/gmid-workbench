@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { contentText, headerOf, tableContentHash, textHash } from './content';
+import { contentText, tableContentHash, textHash } from './content';
 import { valuesOf } from './corners';
 import { generateDemoDevice } from './demo';
 import { bytesOfBlock, numbersOf, sourceOf } from './grid';
 import { importMostab } from './import';
 import { plottableQuantities } from './series';
 import { tableFallbacks } from './derive';
+import { headerOf } from './lookup';
 import type { AnyTable, DeviceTable } from './types';
 
 describe('textHash', () => {

@@ -45,6 +45,6 @@ export * from './corners/lengths';
 export * from './corners/selection';
 export * from './corners/table';
 export * from './corners/tableerror';
-export { headerOf, tableContentHash } from './content';
+export { tableContentHash } from './content';
 export * from './find';
 export * from './find/describe';

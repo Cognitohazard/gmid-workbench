@@ -6,9 +6,18 @@
 
 import { derive } from '../derive';
 import { ContentHash } from '../hash';
-import { lengthOf, makeGrid, numbersOf, sourceOf, strides, valueAt } from '../grid';
+import {
+  gridIn,
+  lengthOf,
+  makeGrid,
+  numbersOf,
+  sourceOf,
+  strides,
+  valueAt,
+  type BlockSource,
+} from '../grid';
 import { columnOf, stepFromZero, storedReads } from '../read';
-import type { DeviceTable, Grid, GridFacts } from '../types';
+import type { AnyTable, DeviceTable, Grid, GridFacts, TableHeader } from '../types';
 
 /** The derived quantities that a transistor can be placed by and whose range follows from gm/ID. */
 export type Inversion = 'gm_id' | 'vstar';
@@ -102,6 +111,11 @@ export function valuesHash(grid: Grid): string {
   return hash.toString();
 }
 
+/** The number of the rules that give the facts. A build whose rules give another fact for some table raises it
+ *  (facts.test.ts), so that no calculation reads a fact of an earlier build. */
+const VERSION = 1;
+export const hasCurrentFacts = ({ facts }: TableHeader): boolean => facts.version === VERSION;
+
 /** The facts of a table, from all its values. */
 export function factsOf(table: DeviceTable): GridFacts {
   const { grid } = table;
@@ -109,6 +123,7 @@ export function factsOf(table: DeviceTable): GridFacts {
   if (known) return known;
   const byLength = lengthsOf(table);
   return {
+    version: VERSION,
     storedReads: byLength.map((t) => storedReads(t.grid)),
     gdsFits: byLength.map((t) => stepFromZero(t.grid) !== undefined),
     endsWeak: byLength.map(endsInWeakInversion),
@@ -118,6 +133,32 @@ export function factsOf(table: DeviceTable): GridFacts {
     },
     strongFirst: strongFirst(grid),
     valuesHash: valuesHash(grid),
+  };
+}
+
+/** What `t` says of itself, without its values. */
+export function headerOf(t: AnyTable): TableHeader {
+  if (t.facts) return t;
+  const { axes, shape, quantities } = t.grid;
+  const block = sourceOf(t.grid)?.block;
+  return {
+    ...t,
+    grid: { axes, shape, quantities: new Set(quantities.keys()) },
+    facts: factsOf(t),
+    ...(block ? { parts: { starts: block.starts, sums: block.sums } } : {}),
+  };
+}
+
+/** The table that says `header` of itself, with the values that `source` reads. */
+export function tableIn(
+  { facts, parts, ...header }: TableHeader,
+  source: BlockSource,
+): DeviceTable {
+  if (!parts) throw new Error(`The values of ${header.id.device} are in no block.`);
+  const { axes, quantities } = header.grid;
+  return {
+    ...header,
+    grid: gridIn(axes, quantities.keys(), { block: { ...parts, ...source }, facts }),
   };
 }
 

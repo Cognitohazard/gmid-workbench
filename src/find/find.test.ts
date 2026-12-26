@@ -6,7 +6,7 @@
 // and fail is known exactly.
 
 import { describe, expect, it } from 'vitest';
-import { headerOf } from '../content';
+import { headerOf } from '../lookup';
 import { conditionLabelIn, groupDevices, runConditions, valuesOf } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';

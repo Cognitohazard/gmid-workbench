@@ -37,7 +37,7 @@ import {
   type SheetDoc,
   type SheetRefIndex,
 } from '@gmid/mostab-core';
-import { tableUid } from './dashboard';
+import { formerUid, tableUid } from './dashboard';
 import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
 
 /**
@@ -135,6 +135,9 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
     byDevice.set(f.deviceUid, f);
     for (const t of f.conditions) {
       byTable.set(tableUid(t), f);
+      // A sheet that was saved with an earlier build names the table by the uid of that build.
+      const former = formerUid(t);
+      if (former) byTable.set(former, f);
       // Each member's OWN identity aliases to its device too: a binding stored before an
       // under-declared member merged into a declared sibling names the pre-merge identity,
       // and the device it means is still loaded. Safe — identical own-identities always land

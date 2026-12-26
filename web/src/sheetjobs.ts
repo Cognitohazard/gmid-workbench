@@ -10,7 +10,11 @@ import {
   devicePropertySensitivities,
   feasibleRange,
   foundFor,
+  headerOf,
+  inBlock,
+  inMemory,
   inputRanges,
+  keepAtMost,
   projectingResolver,
   runConditions,
   searchedRanges,
@@ -22,11 +26,13 @@ import {
   preflightCondition,
   tableErrorDevice,
   tableErrors,
-  readsBack,
+  tableIn,
   validate,
+  validateFile,
   valuesOf,
   worksOver,
   type AnyTable,
+  type BlockSource,
   type CharacterizedDevice,
   type ChoiceMap,
   type ConditionKey,
@@ -54,12 +60,17 @@ import {
   type WorksOver,
 } from '@gmid/mostab-core';
 import { describeBinding } from './families';
+import { broughtUpToDate } from './earliertables';
 import {
   checkedEntry,
+  partReader,
   readFile,
+  readTable,
   type CheckedEntry,
   type FileOrder,
   type FileReply,
+  type ReadTable,
+  type Values,
 } from './filereading';
 
 /** A job at every condition of a run. */
@@ -348,12 +359,16 @@ export function runJob(
 
 /** What the page sends. Before a job come the tables that the worker is to `keep`, which drops every
  *  other one, and then each table that the job evaluates and the worker does not hold, one to a
- *  message. `check` asks for what an entry says of a stored table (TableEntry), and `file` for the table
- *  of a file (filereading.ts). */
+ *  message. `check` asks for what an entry says of a table (TableEntry), `renew` for the present form of a
+ *  table that an earlier build stored, and `file` for the table of a file (filereading.ts). */
 export type ToWorker =
+  /** How much the worker keeps of what it reads from the tables [bytes]. */
+  | { limit: number }
   | { keep: string[] }
-  | { table: [uid: string, table: DeviceTable] }
-  | { check: DeviceTable }
+  | { table: [uid: string, table: TableHeader, values: Values] }
+  /** `name` is the file of the table, for the findings that name it. */
+  | { check: [table: TableHeader, values: Values, name?: string] }
+  | { renew: DeviceTable }
   | { file: FileOrder }
   | JobRequest;
 
@@ -389,7 +404,10 @@ export interface JobRequest {
 }
 
 export type JobReply =
-  { id: number; ok: true; result: JobResults[JobKind] } | { id: number; ok: false; error: string };
+  | { id: number; ok: true; result: JobResults[JobKind] }
+  /** `unread` is a table whose values could not be read. The calculation gives no result then, because it can
+   *  have gone on without a value that is there. */
+  | { id: number; ok: false; error: string; unread?: string };
 
 /** What the worker says while job `id` runs, before its reply. */
 export interface JobProgress {
@@ -410,16 +428,47 @@ export function jobReply(id: number, run: () => JobResults[JobKind]): JobReply {
 /** What the worker says once, as soon as it has loaded: from then on it can run jobs here. */
 export interface WorkerReady {
   ready: true;
+  /** It can read a part of a file. Where it can't, the page gives it whole tables. */
+  readsFiles: boolean;
 }
 
-/** The answer to `check`: what the entry of the table says now, or `changed` where its values do not come
- *  back as they were stored. */
+/** The answer to `check`: what the entry of the table says now, or `unread` where its values are not the ones
+ *  that were stored. */
 export interface Checked {
-  checked: CheckedEntry | 'changed';
+  checked: CheckedEntry | 'unread';
+}
+
+/** The answer to `renew`. */
+export interface Renewed {
+  renewed: ReadTable;
 }
 
 /** Every answer to a message of the page. */
-export type FromWorker = JobReply | JobProgress | Checked | FileReply;
+export type FromWorker = JobReply | JobProgress | Checked | Renewed | FileReply;
+
+/** The block that `values` hold. */
+function sourceIn(values: Values): BlockSource {
+  if (values instanceof Uint8Array) return inMemory(values);
+  const readPart = partReader()!;
+  return { read: (from, to) => readPart(values, from, to), isInMemory: false };
+}
+
+/** What the entry of a table says, from its values alone. */
+function checkedAgain(table: DeviceTable, name?: string): Checked['checked'] {
+  try {
+    // The import gave the table what a calculation has to know of all its values. A copy of the grid is
+    // without it, so an earlier build's answers don't come back.
+    const bare = { ...table, grid: { ...table.grid } };
+    const { facts } = headerOf(bare);
+    const { formerHash } = headerOf(table).facts;
+    return {
+      table: { ...headerOf(table), facts: { ...facts, formerHash } },
+      warnings: validateFile(bare, name),
+    };
+  } catch {
+    return 'unread';
+  }
+}
 
 /** What answers the messages of the page. It holds the tables it was sent, by id, so a request carries
  *  only the sheet and an outline of the bench. `post` can hand arrays over in place of copying them. */
@@ -428,24 +477,51 @@ export function jobRunner(
 ): (m: ToWorker) => void {
   const tables = new Map<string, DeviceTable>();
   let refs: SheetRefIndex = new Map();
+  /** The table of which a part could not be read. */
+  let unread: string | undefined;
+  /** A table that is read until a part of any table can't be. */
+  const tableWith = (uid: string, header: TableHeader, values: Values): DeviceTable => {
+    const source = sourceIn(values);
+    return tableIn(header, {
+      ...source,
+      read: (from, to) => {
+        if (unread !== undefined) throw new Error('The calculation is stopped.');
+        return source.read(from, to);
+      },
+      failed: () => (unread ??= uid),
+    });
+  };
+  const run = (m: JobRequest): JobReply => {
+    const reply = jobReply(m.id, () =>
+      runJob(m.job, benchOf(m, tables, refs), (progress) => {
+        if (unread === undefined) post({ id: m.id, progress });
+      }),
+    );
+    if (unread === undefined) return reply;
+    // What was calculated since then can rest on a value that is missing, also what the search keeps.
+    searched = undefined;
+    tables.clear();
+    const failed = { id: m.id, ok: false, error: 'a table could not be read', unread } as const;
+    unread = undefined;
+    return failed;
+  };
   return (m) => {
-    if ('keep' in m) {
+    if ('limit' in m) keepAtMost(m.limit);
+    else if ('keep' in m) {
       const keep = new Set(m.keep);
       for (const uid of [...tables.keys()]) if (!keep.has(uid)) tables.delete(uid);
-    } else if ('table' in m) tables.set(...m.table);
+    } else if ('table' in m) tables.set(m.table[0], tableWith(...m.table));
     else if ('check' in m) {
-      const isIntact = [...m.check.grid.quantities.values()].every(readsBack);
-      post({
-        checked: isIntact ? checkedEntry(m.check, validate(m.check)) : 'changed',
-      });
+      const [header, values, name] = m.check;
+      post({ checked: checkedAgain(tableIn(header, sourceIn(values)), name) });
+    } else if ('renew' in m) {
+      const table = broughtUpToDate(m.renew);
+      const renewed = readTable(inBlock(table), validate(table));
+      post({ renewed }, [renewed.values.buffer]);
     } else if ('file' in m) readFile(m.file, post);
     else {
       if (m.refs) refs = new Map(m.refs);
-      post(
-        jobReply(m.id, () =>
-          runJob(m.job, benchOf(m, tables, refs), (progress) => post({ id: m.id, progress })),
-        ),
-      );
+      post(run(m));
     }
   };
 }

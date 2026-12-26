@@ -3,9 +3,9 @@
 //
 // Pure; zero DOM.
 
-import type { AnyTable, TableHeader } from './types';
+import type { AnyTable } from './types';
 import { conditionOf } from './condition';
-import { factsOf, valuesHash } from './lookup';
+import { valuesHash } from './lookup';
 import { DESCRIPTIVE_KEYS, isObject } from './sheet/types';
 
 /**
@@ -65,15 +65,4 @@ export function tableContentHash(t: AnyTable): string {
   const out = textHash(contentText([t.id.device, conditionOf(t.id), meta, values]));
   MEMO.set(t, out);
   return out;
-}
-
-/** What `t` says of itself, without its values. */
-export function headerOf(t: AnyTable): TableHeader {
-  if (t.facts) return t;
-  const { axes, shape, quantities } = t.grid;
-  return {
-    ...t,
-    grid: { axes, shape, quantities: new Set(quantities.keys()) },
-    facts: factsOf(t),
-  };
 }

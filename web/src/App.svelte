@@ -16,12 +16,10 @@
     tableFallbacks,
     noiseSource,
     readsGamma,
-    withGateCapacitance,
+    hasCurrentFacts,
     unreadHeader,
     formatQuantity,
     temperatureText,
-    validate,
-    validateFile,
     validateDevices,
     validateDeviceConditions,
     conditionLabel,
@@ -77,6 +75,7 @@
     partsBoundTo,
     followCornerKeys,
     notImported,
+    plural,
     rowOf,
     withDimensions,
     sentence,
@@ -129,6 +128,8 @@
     tableNames,
     type TableName,
     tableConditionText,
+    formerUid,
+    tableName,
     tableUid,
     defaultBias,
     TEMPLATES,
@@ -142,27 +143,26 @@
   import {
     clearTables,
     deleteTable,
-    entryOf,
-    tableBytes,
     loadEntries,
     loadTable,
     moveTable,
     putEntry,
     putTable,
     savesPending,
-    saneTable,
-    withRecordedFill,
     type TableEntry,
   } from './devstore';
+  import { earlierTable, saneTable, type EarlierRecord } from './earliertables';
   import {
+    UNREAD,
+    blockBytes,
     clearValues,
     dropValues,
     keepValues,
-    readValues,
+    plainHeader,
     shownTables,
     unread,
   } from './tablevalues.svelte';
-  import { checkTable } from './sheetEvaluator.svelte';
+  import { checkTable, renewTable } from './sheetEvaluator.svelte';
   import {
     benchDevices,
     provenanceOf,
@@ -298,7 +298,12 @@
       const kept = tables.filter((d) => d.stored);
       saveJSON(REG_KEY, {
         v: REGISTRY_VERSION,
-        order: kept.map((d) => tableUid(d.table)),
+        // A table that is not restored yet, or that could not be, stays in the list, because the next start
+        // deletes every record that is not in it.
+        order: [
+          ...kept.map((d) => tableUid(d.table)),
+          ...(isRestored ? storeSkipped.map((s) => s.key) : (bootReg?.order ?? [])),
+        ],
         active: Math.max(0, kept.indexOf(tables[activeIdx])),
         nominalByFamily,
         dimensions,
@@ -413,10 +418,16 @@
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
   // select/overlay/remove still address the flat list.
   const indexOfUid = $derived(new Map(tables.map((d, i) => [tableUid(d.table), i])));
+  /** How many stored tables are made again at this start, and how many of them are done. */
+  let renewing = $state.raw({ done: 0, of: 0 });
+  /** How many tables are read whole at one time. */
+  const AT_ONCE = 4;
+  /** Every stored table is on the bench. */
+  let isRestored = $state(false);
   void loadEntries().then(async (held) => {
     const skipped: StoreSkip[] = [];
     /** A record that cannot come back is kept as stored and said, never dropped unseen. */
-    const skip = (key: string, raw: unknown, why: string, importedAt?: number): void => {
+    const skip = (key: string, raw: unknown, why: string, importedAt?: number): undefined => {
       const device = (raw as { id?: { device?: unknown } } | undefined)?.id?.device;
       skipped.push({
         key,
@@ -425,33 +436,60 @@
         importedAt,
       });
     };
-    const stored: { key: string; entry: TableEntry; made?: boolean }[] = [];
-    for (const { key, entry } of held ?? []) {
-      if (entry) {
-        stored.push({ key, entry });
-        continue;
-      }
-      // A table that an earlier build stored has no entry yet. It is made here from the values, for one
-      // table after another, because each one is read whole.
-      let raw: Awaited<ReturnType<typeof loadTable>>;
+    /** The entry of a table without a sound one of this form. An earlier build stored such a table in another
+     *  form, and it is stored again here. */
+    const renewed = async (key: string): Promise<TableEntry | undefined> => {
+      const record = await loadTable(key).catch(() => undefined);
+      const { table, importedAt }: EarlierRecord =
+        record && 'earlier' in record ? earlierTable(record.earlier) : { table: undefined };
+      // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
+      // line under the header and in Stored data.
+      if (!saneTable(table)) return skip(key, table, 'not a readable table', importedAt);
       try {
-        raw = await loadTable(key);
-        // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
-        // line under the header and in Stored data.
-        if (!saneTable(raw?.table)) {
-          skip(key, raw?.table, 'not a readable table', raw?.importedAt);
-          continue;
-        }
-        // A table stored before the importer recorded what it filled in, or what its gate
-        // capacitance columns hold, says what it can.
-        const { table, importedAt, axisBytes } = raw!;
-        const dt = withGateCapacitance(withRecordedFill(table));
-        const made = entryOf(dt, validate(dt), CHECKS_BUILD, importedAt);
-        stored.push({ key, entry: { ...made, bytes: made.bytes + axisBytes }, made: true });
+        const { entry, values } = await renewTable(table);
+        const made: TableEntry = {
+          ...entry,
+          ...{ bytes: values.byteLength, checkedBy: CHECKS_BUILD, importedAt },
+        };
+        if (await putTable(tableUid(made.table), values, made, key)) return made;
+        skip(
+          key,
+          table,
+          'this browser has no room to store it again in a smaller form',
+          importedAt,
+        );
       } catch {
-        skip(key, raw?.table, 'it no longer validates', raw?.importedAt);
+        skip(key, table, 'it no longer validates', importedAt);
       }
-    }
+    };
+    /** An entry whose answers about the values an earlier build gave, with those of this build. */
+    const corrected = async (key: string, entry: TableEntry): Promise<TableEntry | undefined> => {
+      const checked = await checkTable(entry.table).catch(() => 'unread' as const);
+      if (checked === 'unread') return skip(key, entry.table, UNREAD, entry.importedAt);
+      const made = { ...entry, ...checked, checkedBy: CHECKS_BUILD };
+      const uid = tableUid(made.table);
+      void (uid === key ? putEntry(uid, made) : moveTable(key, uid, made));
+      return made;
+    };
+    const found = held ?? [];
+    const late = found.filter(({ entry }) => !entry || !hasCurrentFacts(entry.table));
+    renewing = { done: 0, of: late.length };
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
+    const made = new Map<string, TableEntry | undefined>();
+    // Each of these tables is read whole, so only as many at a time as the computer has room for.
+    const next = late.values();
+    const oneAfterAnother = async (): Promise<void> => {
+      for (const { key, entry } of next) {
+        made.set(key, await (entry ? corrected(key, entry) : renewed(key)));
+        renewing = { ...renewing, done: made.size };
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, oneAfterAnother));
+    renewing = { done: 0, of: 0 };
+    const stored = found.flatMap(({ key, entry: held }) => {
+      const entry = made.has(key) ? made.get(key) : held;
+      return entry ? [{ key, entry }] : [];
+    });
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
     // Each stored table by its uid, and by the key it was stored under where the current algorithm
     // computes another uid: an earlier build stored a designation by either (nominalsOf).
@@ -461,39 +499,46 @@
     // treated as unlisted leftovers; restored tables append behind them, ordered by
     // the STORED key's registry slot (a recomputed uid may not match what the
     // registry recorded; without a registry every rank ties and order is kept).
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
     const have = new Set(tables.map((d) => tableUid(d.table)));
     const restored: { item: Loaded; rank: number }[] = [];
     // Every key the store holds, and the uid of each readable record under it: a registry entry
     // matched by neither is a table whose save did not finish.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
-    const found = new Set([...have, ...(held ?? []).map((h) => h.key)]);
-    for (const { key, entry, made } of stored) {
+    const known = new Set([...have, ...found.map((h) => h.key)]);
+    for (const { key, entry } of stored) {
       const uid = tableUid(entry.table);
-      found.add(uid);
-      byUid.set(uid, entry.table).set(key, entry.table);
+      // The key of the record, or the one that it had before it was stored again. A page that closed before
+      // the registry took the new one leaves the earlier one there.
+      const names = [key, uid, formerUid(entry.table) ?? uid];
+      for (const name of names) {
+        known.add(name);
+        byUid.set(name, entry.table);
+      }
       if (have.has(uid)) {
         // A fresh import superseded this record; drop a stale-keyed copy. A copy under the current
         // key is the import's to keep or delete (session only), which it has already asked for.
         if (key !== uid) void deleteTable(key);
         continue;
       }
+      have.add(uid);
       // The registry recorded the key the table was STORED under; match and delete
       // by that key, never only by the recomputed uid — when the uid algorithm
       // changes, matching on the recomputation would silently drop the whole bench
       // and deleting by it would strand every record under its old key.
-      if (ownReg && !pos.has(key) && !pos.has(uid)) {
+      const rank = names.map((name) => pos.get(name)).find((at) => at !== undefined);
+      if (ownReg && rank === undefined) {
         void deleteTable(key);
+        if (key !== uid) void deleteTable(uid);
         continue;
       }
-      if (key !== uid) {
-        // Self-migration: the uid algorithm changed since this was stored — re-key
-        // the record; the registry effect below then records the new uids. Only a stored
-        // record is ever re-keyed: a session-only table has no record to come back from.
-        void moveTable(key, uid, entry);
-      } else if (made) void putEntry(uid, entry);
+      // Self-migration: the uid algorithm changed since this was stored — re-key the record; the registry
+      // effect above then records the new uids. Only a stored record is ever re-keyed: a session-only
+      // table has no record to come back from.
+      if (key !== uid && !made.has(key)) void moveTable(key, uid, entry);
       restored.push({
         item: { ...entry, stored: true },
-        rank: pos.get(key) ?? pos.get(uid) ?? Number.MAX_SAFE_INTEGER,
+        rank: rank ?? Number.MAX_SAFE_INTEGER,
       });
     }
     storeSkipped = skipped;
@@ -502,12 +547,13 @@
     // not be read at all, so nothing is said then.
     if (held && bootReg) {
       storeUnsaved = bootReg.order
-        .filter((u) => !found.has(u))
+        .filter((u) => !known.has(u))
         .map((uid) => ({ uid, name: bootReg.names?.[uid] ?? uid }));
     }
     // In the same breath as the tables themselves: the save effect fires as soon as `tables`
     // changes below, and it writes only designated conditions.
     nominalByFamily = { ...nominalsOf(bootReg?.nominalTables ?? {}, byUid), ...nominalByFamily };
+    isRestored = true;
     if (!restored.length) return;
     restored.sort((a, b) => a.rank - b.rank);
     const wasEmpty = tables.length === 0;
@@ -524,7 +570,7 @@
       const i = tables.findIndex((d) => tableUid(d.table) === uid);
       if (!checked || i < 0) continue;
       // This build does not read the stored values as the earlier one wrote them, so none of them is used.
-      if (checked === 'changed') {
+      if (checked === 'unread') {
         unread.add(uid);
         continue;
       }
@@ -739,10 +785,10 @@
     const latest = (): boolean => lastRetention.get(uid) === seq;
     const write = async (): Promise<boolean> => {
       // The values are in memory until the store holds them, and again before it loses them.
-      const { table: full } = await readValues(table);
+      const values = await blockBytes(table);
       if (!latest()) return false;
-      keepValues(uid, full);
-      return stored ? putTable(uid, full, entryIn(d)) : deleteTable(uid);
+      keepValues(uid, values);
+      return stored ? putTable(uid, values, entryIn(d)) : deleteTable(uid);
     };
     const op = write().catch(() => false);
     return op.then((ok) => {
@@ -1157,7 +1203,7 @@
     keepValues(uid, values);
     const added: Loaded = {
       ...entry,
-      ...{ bytes: tableBytes(values), checkedBy: CHECKS_BUILD, importedAt: Date.now(), stored },
+      ...{ bytes: values.byteLength, checkedBy: CHECKS_BUILD, importedAt: Date.now(), stored },
     };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
     // refreshes it without moving its chip). It takes the retention chosen for this import, like every
@@ -1205,7 +1251,7 @@
       return stored;
     }
     if (!stored || !(await moveTable(old, uid, to))) {
-      keepValues(uid, (await readValues(from)).table);
+      keepValues(uid, await blockBytes(from));
       if (stored) notStored(to.table);
       stored = false;
     }
@@ -1249,8 +1295,10 @@
       if (same(identities[i]) === same(from)) continue;
       const importedAt = tables[placeOf(from)]?.importedAt;
       try {
-        const to = { ...(await readValues(from)).table, ...identities[i] };
-        const entry = entryOf(to, validateFile(to, name), CHECKS_BUILD, importedAt);
+        const checked = await checkTable({ ...plainHeader(from), ...identities[i] }, from, name);
+        if (checked === 'unread') throw new Error(`${UNREAD} ${tableName(from)}`);
+        const { bytes } = tables[placeOf(from)] ?? { bytes: 0 };
+        const entry = { ...checked, bytes, checkedBy: CHECKS_BUILD, importedAt };
         plan.push({ row: i, from, to: entry.table, entry });
       } catch (e) {
         refused[i] = (e as Error).message;
@@ -3178,19 +3226,26 @@
     <!-- The empty bench says what is missing and offers the one action that fills it. -->
     <div class="welcome">
       <div class="empty-state" data-empty="no-tables">
-        <h2>No tables loaded</h2>
-        <p>
-          Drop mostab <code>.csv</code> files here, or load them from disk. Nothing leaves this machine.
-        </p>
-        <div class="acts">
-          <button class="btn primary" onclick={() => fileInput?.click()} data-empty-load
-            >Load tables</button
-          >
-        </div>
-        <p class="hint">
-          The app ships with no built-in data. Load your team's characterization tables, or generate
-          open-PDK ones (sky130, gf180mcu) with the repository's generator script.
-        </p>
+        {#if renewing.of}
+          <h2>Your tables are stored again in a smaller form</h2>
+          <p role="status" data-store-renewing>
+            {renewing.done} of {plural(renewing.of, 'table is', 'tables are')} done. This happens once.
+          </p>
+        {:else}
+          <h2>No tables loaded</h2>
+          <p>
+            Drop mostab <code>.csv</code> files here, or load them from disk. Nothing leaves this machine.
+          </p>
+          <div class="acts">
+            <button class="btn primary" onclick={() => fileInput?.click()} data-empty-load
+              >Load tables</button
+            >
+          </div>
+          <p class="hint">
+            The app ships with no built-in data. Load your team's characterization tables, or
+            generate open-PDK ones (sky130, gf180mcu) with the repository's generator script.
+          </p>
+        {/if}
       </div>
     </div>
   {/if}

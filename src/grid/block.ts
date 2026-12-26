@@ -24,8 +24,8 @@ export interface BlockList {
   readonly sums: Uint32Array;
 }
 
-/** The values of a table in one block of bytes. */
-export interface Block extends BlockList {
+/** Where the bytes of a block come from. */
+export interface BlockSource {
   /** The bytes [from, to) of the block, at a multiple of 8 bytes of their buffer. */
   readonly read: (from: number, to: number) => Uint8Array<ArrayBuffer>;
   /** The whole block is in memory, so a part of it takes no more. */
@@ -34,13 +34,11 @@ export interface Block extends BlockList {
   readonly failed?: (why: unknown) => void;
 }
 
-/** A block whose bytes are all in memory. */
-export const blockInMemory = (
-  { starts, sums }: BlockList,
-  bytes: Uint8Array<ArrayBuffer>,
-): Block => ({
-  starts,
-  sums,
+/** The values of a table in one block of bytes. */
+export interface Block extends BlockList, BlockSource {}
+
+/** The source of a block whose bytes are all in memory. */
+export const inMemory = (bytes: Uint8Array<ArrayBuffer>): BlockSource => ({
   read: (from, to) => bytes.subarray(from, to),
   isInMemory: true,
 });
@@ -89,7 +87,7 @@ export function blockOf(
     writePart(part, own);
     return sumOf(own);
   });
-  return blockInMemory({ starts, sums }, bytes);
+  return { starts, sums, ...inMemory(bytes) };
 }
 
 const arraysOf = ({ full, sums, from, units }: Part) => [full, sums, from, units] as const;
@@ -113,11 +111,21 @@ function writePart(part: Part, out: Uint8Array): void {
 }
 
 /** The bytes of part `i`. Throws where they are not the ones that were stored. */
-export function bytesOfPartAt({ starts, sums, read }: Block, i: number): Uint8Array<ArrayBuffer> {
+function bytesOfPartAt({ starts, sums, read }: Block, i: number): Uint8Array<ArrayBuffer> {
   const [from, to] = [starts[i], starts[i + 1]];
   const bytes = read(from, to);
   if (bytes.byteLength !== to - from || sumOf(bytes) !== sums[i]) throw damaged();
   return bytes;
+}
+
+/** Whether every part of a block has the bytes that were stored. */
+export function isIntact(block: Block): boolean {
+  try {
+    for (let i = 0; i < block.sums.length; i++) bytesOfPartAt(block, i);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const damaged = (): Error =>

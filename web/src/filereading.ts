@@ -6,11 +6,12 @@
 // No Svelte and no page: the worker bundle imports this file.
 
 import {
-  arraysOf,
+  bytesOfBlock,
   dimensionName,
   headerOf,
   importMostab,
-  type Bytes,
+  sourceOf,
+  type Bytes as FileBytes,
   type ConditionDimension,
   type DeviceTable,
   type QAWarning,
@@ -32,6 +33,10 @@ export interface FileOrder {
   readonly set: Pick<ImportRow, 'cells' | 'declared'>;
 }
 
+export type Bytes = Uint8Array<ArrayBuffer>;
+/** The values of a table as one block: a file of the browser's store, or its bytes. */
+export type Values = Blob | Bytes;
+
 /** What the entry of a table says of its values. */
 export type CheckedEntry = Pick<TableEntry, 'table' | 'warnings'>;
 
@@ -41,11 +46,17 @@ export const checkedEntry = (table: DeviceTable, warnings: readonly QAWarning[])
   warnings,
 });
 
-/** A table that was read, with its values. */
+/** A table that was read, with its values as one block. */
 export interface ReadTable {
-  readonly values: DeviceTable;
+  readonly values: Bytes;
   readonly entry: CheckedEntry;
 }
+
+/** What the page gets of a table that a worker made. */
+export const readTable = (table: DeviceTable, warnings: readonly QAWarning[]): ReadTable => ({
+  values: bytesOfBlock(sourceOf(table.grid)!.block),
+  entry: checkedEntry(table, warnings),
+});
 
 /** What the reader of a file says: which share of the work is done, and then one of the others. */
 export type FileReply =
@@ -65,12 +76,17 @@ interface FileReader {
 }
 declare const FileReaderSync: (new () => FileReader) | undefined;
 
-/** What reads files here, or undefined. WebKit gives a worker of a page that was opened from a file a
- *  reader that reads nothing. */
-function fileReader(): FileReader | undefined {
+/** Reads the bytes [from, to) of a file. */
+export type ReadPart = (file: Blob, from: number, to: number) => Bytes;
+
+/** What reads files here, or undefined. The page can't wait for a file, and WebKit gives a worker of a page
+ *  that was opened from a file a reader that reads nothing. */
+export function partReader(): ReadPart | undefined {
   try {
     const reader = new FileReaderSync!();
-    return reader.readAsArrayBuffer(new Blob(['x'])).byteLength === 1 ? reader : undefined;
+    const read: ReadPart = (file, from, to) =>
+      new Uint8Array(reader.readAsArrayBuffer(file.slice(from, to)));
+    return read(new Blob(['x']), 0, 1).length === 1 ? read : undefined;
   } catch {
     return undefined;
   }
@@ -82,26 +98,21 @@ export function readFile(
   post: (m: FileReply, handedOver?: Transferable[]) => void,
 ): void {
   const { source } = order;
-  const reader = source instanceof ArrayBuffer ? undefined : fileReader();
-  if (!(source instanceof ArrayBuffer) && !reader) return post({ needsBytes: true });
+  const readPart = source instanceof ArrayBuffer ? undefined : partReader();
+  if (!(source instanceof ArrayBuffer) && !readPart) return post({ needsBytes: true });
   const bytes = source instanceof ArrayBuffer ? new Uint8Array(source) : undefined;
   const size = source instanceof ArrayBuffer ? source.byteLength : source.size;
-  const input: Bytes = {
+  const input: FileBytes = {
     length: size,
     subarray: (from, to) => {
       post({ share: (from / size) * READING });
-      return (
-        bytes?.subarray(from, to) ??
-        new Uint8Array(reader!.readAsArrayBuffer((source as Blob).slice(from, to)))
-      );
+      return bytes?.subarray(from, to) ?? readPart!(source as Blob, from, to);
     },
   };
   try {
     const result = tableOf(order, input, (share) => post({ share }));
     if ('refused' in result) return post(result);
-    const columns = [...result.read.values.grid.quantities.values()];
-    const buffers = columns.flatMap((c) => arraysOf(c).map((a) => a.buffer as ArrayBuffer));
-    post(result, [...new Set(buffers)]);
+    post(result, [result.read.values.buffer]);
   } catch (e) {
     post({ refused: whyUnread(e) });
   }
@@ -121,7 +132,7 @@ export const MOVED =
 
 function tableOf(
   { name, startedWith, dimensions, set }: FileOrder,
-  input: Bytes,
+  input: FileBytes,
   onShare: (share: number) => void,
 ): { refused: string } | { read: ReadTable } {
   const live = new Set(dimensions.map((d) => dimensionName(d.name)));
@@ -141,5 +152,5 @@ function tableOf(
   );
   if (!result.ok) return { refused: result.errors.map((e) => e.message).join(' ') };
   const { tables, warnings } = result.dataset;
-  return { read: { values: tables[0], entry: checkedEntry(tables[0], warnings) } };
+  return { read: readTable(tables[0], warnings) };
 }

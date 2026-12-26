@@ -260,7 +260,7 @@
     const readFor = async (doc: SheetDoc): Promise<void> => {
       for (const at of tablesRead(doc, device, [key], deviceOf, { refs: index })) {
         const uid = tableUid(at);
-        if (!read.has(uid)) read.set(uid, (await readValues(at)).table);
+        if (!read.has(uid)) read.set(uid, await readValues(at));
       }
     };
     /** A device with the values of its tables that are read. */

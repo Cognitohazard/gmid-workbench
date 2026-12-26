@@ -46,7 +46,16 @@ import {
 } from '../derive';
 import { heldByLength, strongFirst, type Inversion } from './facts';
 
-export { endsInWeakInversion, factsOf, strongFirst, valuesHash, type Inversion } from './facts';
+export {
+  endsInWeakInversion,
+  factsOf,
+  hasCurrentFacts,
+  headerOf,
+  strongFirst,
+  tableIn,
+  valuesHash,
+  type Inversion,
+} from './facts';
 
 // The Map is authoritative (shared with derive); a module-level key array keeps the per-lookup
 // default-keys walk allocation-free.

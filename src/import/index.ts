@@ -117,14 +117,17 @@ export function importMostab(
     ...parsed.dataset.warnings,
     ...tables.flatMap((t) => validateFile(t, hints?.filename)),
   ];
-  // The checks and the facts read every value, so the columns are packed after them.
-  const kept = tables.map((t) => {
-    const { axes, quantities } = t.grid;
-    const facts = { ...factsOf(t), formerHash: formerHash(t) };
-    const block = blockOf(axes, quantities.values(), (n) => onPacked?.(n / quantities.size));
-    return { ...t, grid: gridIn(axes, quantities.keys(), { block, facts }) };
-  });
-  return { ok: true, dataset: { tables: kept, warnings } };
+  // The checks read every value, so the columns are packed after them.
+  return { ok: true, dataset: { tables: tables.map((t) => inBlock(t, onPacked)), warnings } };
+}
+
+/** The same table with its columns in one block (blockOf), and with what a calculation has to know of all its
+ *  values. `onPacked` hears which share of the columns is packed. */
+export function inBlock(t: DeviceTable, onPacked?: (share: number) => void): DeviceTable {
+  const { axes, quantities } = t.grid;
+  const facts = { ...factsOf(t), formerHash: formerHash(t) };
+  const block = blockOf(axes, quantities.values(), (n) => onPacked?.(n / quantities.size));
+  return { ...t, grid: gridIn(axes, quantities.keys(), { block, facts }) };
 }
 
 /**

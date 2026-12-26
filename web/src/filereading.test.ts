@@ -2,6 +2,8 @@ import {
   DEFAULT_DIMENSIONS,
   columnOf,
   conditionOf,
+  inMemory,
+  tableIn,
   type ConditionDimension,
 } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
@@ -41,7 +43,8 @@ function tableOf(text: string, more?: Partial<FileOrder>) {
 describe('readFile', () => {
   it('gives the table with its values, its findings and its header', () => {
     const { values, entry } = tableOf(FILE);
-    expect([...columnOf(values.grid, 'gm')!]).toEqual([2e-6, 1e-5, 5e-5]);
+    const { grid } = tableIn(entry.table, inMemory(values));
+    expect([...columnOf(grid, 'gm')!]).toEqual([2e-6, 1e-5, 5e-5]);
     expect(conditionOf(entry.table.id)).toEqual({ corner: 'tt', temp: 27 });
     expect(entry.warnings.map((w) => w.rule)).toContain('vgs-step');
   });

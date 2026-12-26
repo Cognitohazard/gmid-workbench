@@ -1,6 +1,6 @@
-// The values of the loaded tables. The bench holds what each table says of itself (TableEntry), and
-// the browser's store holds the values, up to 50 MB for each table. What needs the values reads them
-// here when it needs them, so the page holds only the tables that it draws or sizes on.
+// Where the values of the loaded tables are. The bench holds what each table says of itself (TableEntry), and the
+// browser's store holds the values as one block for each table. A worker reads the parts of a block that a
+// calculation needs. The page reads whole blocks, for the tables that it draws or sizes on.
 //
 // A table that the store does not hold stays in memory: one for this session only, and one whose save
 // has not ended.
@@ -9,51 +9,76 @@
    that is rendered reads it. */
 
 import { SvelteSet } from 'svelte/reactivity';
-import type { AnyTable, DeviceTable } from '@gmid/mostab-core';
-import { loadTable, saneTable } from './devstore';
+import {
+  headerOf,
+  inMemory,
+  isIntact,
+  sourceOf,
+  tableIn,
+  type AnyTable,
+  type DeviceTable,
+  type TableHeader,
+} from '@gmid/mostab-core';
+import { loadTable } from './devstore';
 import { tableName, tableUid } from './dashboard';
+import type { Bytes, Values } from './filereading';
 
 /** Why a table is not used, for a table in `unread`. */
 export const UNREAD = 'this browser could not read the stored values of the table';
 
-const inMemory = new Map<string, DeviceTable>();
+const kept = new Map<string, Bytes>();
 
 /** The tables whose values could not be read, by uid, until they are read or loaded again. The bench
  *  leaves them out of every calculation, and names them. */
 export const unread = new SvelteSet<string>();
 
 /** Keep the values of a table in memory. */
-export function keepValues(uid: string, table: DeviceTable): void {
-  inMemory.set(uid, table);
+export function keepValues(uid: string, values: Bytes): void {
+  kept.set(uid, values);
   unread.delete(uid);
 }
 
 /** Let the values of a table go: the store holds them, or the table has left the bench. */
-export const dropValues = (uid: string): boolean => inMemory.delete(uid);
+export const dropValues = (uid: string): boolean => kept.delete(uid);
 
-export const clearValues = (): void => inMemory.clear();
+export const clearValues = (): void => kept.clear();
 
-/**
- * `t` with its values. With `kept`, memory holds these arrays too, so they cannot be handed to a worker
- * without a copy. Throws when the values cannot be read, for example because another tab deleted the
- * table, and lists it in `unread`.
- */
-export async function readValues(t: AnyTable): Promise<{ table: DeviceTable; kept: boolean }> {
+/** The values of `t` where they are. Memory keeps the ones that it holds, so they cannot be handed over to a
+ *  worker without a copy. Throws when the store does not give them, for example because another tab
+ *  deleted the table, and lists the table in `unread`. */
+export async function storedValues(t: AnyTable): Promise<Values> {
   const uid = tableUid(t);
-  const memory = inMemory.get(uid);
-  const held = memory ?? (await loadTable(uid).catch(() => undefined))?.table;
-  const { grid, ...rest } = $state.snapshot(t) as AnyTable;
-  const table = {
-    ...rest,
-    grid: { axes: grid.axes, shape: grid.shape, quantities: held?.grid?.quantities },
-    facts: undefined,
-  } as DeviceTable;
-  if (!saneTable(table)) {
-    unread.add(uid);
-    throw new Error(`${UNREAD} ${tableName(t)}`);
+  const found = kept.get(uid) ?? (await loadTable(uid).catch(() => undefined));
+  if (found instanceof Uint8Array || found instanceof Blob) return found;
+  throw notRead(t);
+}
+
+function notRead(t: AnyTable): Error {
+  unread.add(tableUid(t));
+  return new Error(`${UNREAD} ${tableName(t)}`);
+}
+
+/** The bytes of the values of `t`. Throws as `storedValues`. */
+export async function blockBytes(t: AnyTable): Promise<Bytes> {
+  const values = await storedValues(t);
+  if (values instanceof Uint8Array) return values;
+  try {
+    return new Uint8Array(await values.arrayBuffer());
+  } catch {
+    throw notRead(t);
   }
-  unread.delete(uid);
-  return { table, kept: memory !== undefined };
+}
+
+/** What `t` says of itself, as an object that a worker can get. */
+export const plainHeader = (t: AnyTable): TableHeader =>
+  $state.snapshot(headerOf(t)) as TableHeader;
+
+/** `t` with its values in memory. Throws as `storedValues`, and where the values are damaged. */
+export async function readValues(t: AnyTable): Promise<DeviceTable> {
+  const table = tableIn(plainHeader(t), inMemory(await blockBytes(t)));
+  if (!isIntact(sourceOf(table.grid)!.block)) throw notRead(t);
+  unread.delete(tableUid(t));
+  return table;
 }
 
 /**
@@ -78,7 +103,7 @@ export function shownTables(
     if (!next) return;
     let wanted = true;
     readValues(next).then(
-      ({ table }) => {
+      (table) => {
         if (wanted) held = new Map([...held, [next, table]]);
       },
       () => {}, // `unread` names it

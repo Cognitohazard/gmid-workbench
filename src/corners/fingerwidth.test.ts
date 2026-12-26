@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { conditionKeyOf, sameCondition } from '../condition';
-import { headerOf } from '../content';
+import { headerOf } from '../lookup';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { sizeDevice } from '../device';
 import { validateDeviceConditions } from '../qa';

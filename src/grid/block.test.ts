@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Axis } from '../types';
-import { blockInMemory, blockOf, bytesOfBlock, columnsOf, isBlockList, type Block } from './block';
+import { blockOf, bytesOfBlock, columnsOf, inMemory, isBlockList, type Block } from './block';
 import { numbersOf, valueAt } from './column';
 import { bytesKept, keepAtMost } from './held';
 
@@ -47,7 +47,7 @@ describe('a table as one block of bytes', () => {
     // As a file gives them, at another place of its buffer.
     const moved = new Uint8Array(bytes.length + 24);
     moved.set(bytes, 16);
-    for (const from of [block, blockInMemory(block, moved.subarray(16, 16 + bytes.length))])
+    for (const from of [block, { ...block, ...inMemory(moved.subarray(16, 16 + bytes.length)) }])
       for (const [name, column] of columnsOf(AXES, COLUMNS.keys(), from))
         expect(numbersOf(column)).toEqual(COLUMNS.get(name));
     expect(isBlockList(block, AXES, 2)).toBe(true);

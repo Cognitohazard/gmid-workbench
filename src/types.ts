@@ -1,5 +1,6 @@
 // The shared spine: canonical types every module builds against. Zero DOM imports.
 
+import type { BlockList } from './grid/block';
 import type { Column } from './grid/column';
 
 /** A scalar or a flat numeric column (one value per grid sample). */
@@ -29,6 +30,8 @@ export interface Grid {
  * known is read whole where one of these answers is needed.
  */
 export interface GridFacts {
+  /** The number of the rules that found them (hasCurrentFacts). */
+  readonly version: number;
   /** The quantities that are drawn through their own columns (storedReads). */
   readonly storedReads: readonly (readonly StoredRead[])[];
   /** Whether each gds at vds = 0 fits the current at the next vds (stepFromZero). */
@@ -196,6 +199,8 @@ export interface DeviceTable extends TableIdentity {
 /** A table without its values (headerOf). */
 export interface TableHeader extends TableIdentity {
   readonly facts: GridFacts;
+  /** Where its values stand in their block (tableIn). Absent for a table whose values are in none. */
+  readonly parts?: BlockList;
 }
 
 /** A table with or without its values. A function that reads no value takes this type, so the
