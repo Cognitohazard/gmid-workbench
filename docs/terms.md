@@ -314,6 +314,12 @@ lists what differs. The result never changes the verdict of the sheet. The scree
 `a netlist…`, in the list of `Compare`. See
 [The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
 
+## Newer version
+
+A newer version of a sheet is its form after a change of an equation, a tie or a name in one of its designs. The
+other designs keep the earlier version until you update them. The mark `newer version` stands at the title of
+such a design. See [A newer version of the sheet](ui.md#a-newer-version-of-the-sheet).
+
 ## No operating point
 
 No operating point is a [verdict](#verdict) of a design. The tool proved that no voltages and currents

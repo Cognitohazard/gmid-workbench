@@ -18,6 +18,7 @@ import {
   sameCondition,
   tableErrorMarked,
   tableErrorMarks,
+  treeCheckResults,
   type CharacterizedDevice,
   type CheckResult,
   type ConditionKey,
@@ -56,6 +57,9 @@ export interface ErrorHostOpts {
   paused: () => boolean;
   /** A point of a run as the panel names it. */
   pointName: (key: ConditionKey, rangeEnd: string | undefined) => string;
+  /** Leaves out each point that meets all its requirements. For a design whose numbers have no mark, which
+   *  only says if it misses a requirement by less than the error. */
+  missesOnly?: boolean;
 }
 
 /** A point of a run: a condition, and the end of the operating range where it is one. */
@@ -174,9 +178,13 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     const isFirst = (r: ConditionRun): boolean => !!first && sameCondition(r.key, first);
     const runs = q.runs.filter((r) => r.result);
     return [...runs.filter(isFirst), ...runs.filter((r) => !isFirst(r))].flatMap((r) => {
+      const isMissed = ({ rangeEnd }: ConditionRun['points'][number]): boolean => {
+        const at = rangeEnd ? r.result?.rangeEnds?.find((e) => e.name === rangeEnd) : r.result;
+        return !!at && [...treeCheckResults(at).values()].some(({ status }) => status === 'fail');
+      };
       // Without a whole design, only a point whose verdict waits for its errors has some.
       const isAsked = (p: ConditionRun['points'][number]): boolean =>
-        isWhole || p.verdict?.notCompared === true;
+        p.verdict?.notCompared === true || (isWhole && (!o.missesOnly || isMissed(p)));
       const [centre, ...ends] = r.points;
       return [
         ...(isAsked(centre) ? (['centre'] as const) : []),

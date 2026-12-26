@@ -7,8 +7,11 @@ import {
   EXAMPLE,
   examplePair,
   isKept,
+  isOlder,
+  newestVersion,
   openChanged,
   openDesign,
+  openMark,
   openPair,
   ownDesigns,
   pairOf,
@@ -17,6 +20,7 @@ import {
   withCopy,
   withEmpty,
   withOpen,
+  withOwnVersion,
   withPair,
   withReport,
   withTitle,
@@ -82,6 +86,19 @@ describe('a sheet of the library', () => {
     const named = { sheet: sheet('OTA'), design: { ...design, title: 'ADC buffer' } };
     expect(titles(designsOf({ pair: named }, none))).toEqual(['ADC buffer']);
     expect(titles(designsOf({ pair: EXAMPLE_PAIR }, none))).toEqual(['design 1']);
+  });
+
+  it('has an example only where that differs from the design it opens with', () => {
+    const titlesOf = (pair: Pair): string[] => titles(designsOf({ pair }, exampleOf));
+    const { design } = EXAMPLE_PAIR;
+    const named = { ...design, title: 'ADC buffer' };
+    expect(titlesOf({ sheet: sheet('OTA'), design: named })).toEqual(['ADC buffer']);
+    const other = { ...named, values: { I_ref: 2e-5 } };
+    expect(titlesOf({ sheet: sheet('OTA'), design: other })).toEqual(['ADC buffer', 'example']);
+    const equations = [{ name: 'I', expr: 'I_ref', unit: 'A' }];
+    expect(titlesOf({ sheet: sheet('OTA', { equations }), design: named })).toEqual([
+      ...['ADC buffer', 'example'],
+    ]);
   });
 });
 
@@ -250,6 +267,47 @@ describe('a design that is deleted', () => {
   });
 });
 
+describe('a design with an earlier version of the sheet', () => {
+  /** `design 1` keeps the first version, and `design 2` has a changed equation. */
+  const both = (): DesignList => changed(withEmpty(typed(start(), 2e-5)), 'I_ref * 2');
+  const opened = (designs: DesignList, title: string): DesignList =>
+    withOpen(designs, idOf(designs, title));
+
+  it('has a mark while it is open, and the example has none', () => {
+    const designs = both();
+    expect(designs.list.map((d) => isOlder(designs, d))).toEqual([true, false, false]);
+    expect(openMark(designs)).toBeUndefined();
+    expect(openMark(opened(designs, 'design 1'))).toBe('newer version');
+    expect(openMark(withOpen(designs, EXAMPLE))).toBeUndefined();
+  });
+
+  it('keeps its own version until the sheet changes again', () => {
+    const own = withOwnVersion(opened(both(), 'design 1'));
+    expect(openMark(own)).toBe('own version');
+    expect(isOlder(own, openDesign(own))).toBe(true);
+    const numbers = typed(own, 3e-5);
+    expect(openMark(numbers)).toBe('own version');
+
+    const next = changed(opened(numbers, 'design 2'), 'I_ref * 3');
+    expect(openMark(opened(next, 'design 1'))).toBe('newer version');
+    // A change of its own sheet makes that one the newest.
+    expect(openMark(changed(numbers, 'I_ref * 4'))).toBeUndefined();
+  });
+
+  it('has its mark again after an undo of the update', () => {
+    const own = withOwnVersion(opened(both(), 'design 1'));
+    const updated = withPair(own, {
+      sheet: newestVersion(own).sheet,
+      design: openPair(own).design,
+    });
+    expect(openMark(updated)).toBeUndefined();
+    expect(updated.versions).toHaveLength(2);
+    const back = takenBack(updated, own);
+    expect(openMark(back)).toBe('own version');
+    expect(back.list).toEqual(own.list);
+  });
+});
+
 describe('the stored designs', () => {
   const context = { shelf: { library: new Map() }, exampleOf };
   const reloaded = (designs: unknown, lost?: string[]) =>
@@ -266,12 +324,16 @@ describe('the stored designs', () => {
   it('get the labels that their versions have now', () => {
     const designs = changed(withEmpty(start()), 'I_ref * 2');
     const old = (version: string): string => `old ${version}`;
-    const stored = {
+    const newest = newestVersion(designs).version;
+    const stored = (keptAgainst: string) => ({
       versions: designs.versions.map((v) => ({ ...v, version: old(v.version) })),
-      list: designs.list.map((d) => ({ ...d, version: old(d.version) })),
+      list: designs.list.map((d) => ({ ...d, version: old(d.version), keptAgainst })),
       open: designs.open,
-    };
-    expect(reloaded(stored)).toEqual(designs);
+    });
+    const list = designs.list.map((d) => ({ ...d, keptAgainst: newest }));
+    expect(reloaded(stored(old(newest)))).toEqual({ ...designs, list });
+    // A declined version that no design has any more says nothing.
+    expect(reloaded(stored('gone'))).toEqual(designs);
   });
 
   it('have one entry for two versions that have one label by now, the one that changed last', () => {

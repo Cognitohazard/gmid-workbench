@@ -55,6 +55,12 @@ export interface DifferenceRow extends Omit<Item, 'to'> {
   readonly inside?: readonly DifferenceRow[];
 }
 
+/** Rows that stand under one heading. */
+export interface DifferenceGroup {
+  readonly title: string;
+  readonly rows: readonly DifferenceRow[];
+}
+
 /** Whether the calculation differs by this row, and not only what the designer chose for it. */
 export const isEvaluatedDifferently = ({ kind }: DifferenceRow): boolean =>
   kind === 'equation' || kind === 'connection' || kind === 'block';
@@ -678,7 +684,13 @@ export function differenceRows(one: Pair, other: Pair): DifferenceRow[] {
   return joined(rows).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
 }
 
-/** What differs between two sheets. Empty where the two have one version. */
+/** Whether only a length or a width of a transistor differs. Two ways to write one tie, such as a shared name
+ *  and `M3.L`, read the same on the screen. */
+const isSize = ({ part, keys }: Difference): boolean =>
+  part === 'transistors' && keys.every(([key]) => key === 'L' || key === 'W');
+
+/** What differs between two sheets. Empty where the two have one version. A size that both sheets show with
+ *  the same words has a row only where nothing else differs. */
 function sheetRows(one: FileSheet, other: FileSheet): DifferenceRow[] {
   const differences = sheetFile.differencesOf(one, other);
   const rows = new Rows(one, other);
@@ -686,17 +698,22 @@ function sheetRows(one: FileSheet, other: FileSheet): DifferenceRow[] {
   const refs = differences.flatMap((d) =>
     d.part === 'blocks' ? [d.one?.ref, d.other?.ref].filter(Boolean) : [],
   );
-  const found = differences
-    .filter((d) => !(d.part === 'sheets' && !d.inside && refs.includes(d.name)))
-    .flatMap((d) => {
+  const rowsOf = (some: readonly Difference[]): DifferenceRow[] =>
+    some.flatMap((d) => {
       const shown = rows.of(d);
       const rest = d.keys.filter(([key]) => key !== undefined && !isShown(d.part, String(key)));
       return [...shown, ...rows.asWritten(shown.length ? { ...d, keys: rest } : d)];
     });
-  return joined(found).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+  const all = differences.filter(
+    (d) => !(d.part === 'sheets' && !d.inside && refs.includes(d.name)),
+  );
+  const visible = all.filter((d) => !isSize(d) || rows.of(d).length);
+  return joined(rowsOf(visible.length ? visible : all)).sort(
+    (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind),
+  );
 }
 
-/** The most choices that `choicesHtml` names. */
+/** The most choices that a line of a list names. */
 const MOST_CHOICES = 3;
 
 /** How a design differs from the present one, as a list of designs says it. Every number differs from an
@@ -708,11 +725,11 @@ export function differsHtml(pair: Pair, present: Pair): string | undefined {
 }
 
 /** The choices of the first sheet that differ, in one line: "gm/ID of MP 10, of M1 15". Without one, it
- *  is what else differs. */
-export function choicesHtml(rows: readonly DifferenceRow[]): string {
+ *  is what else differs. After `most` of them it says how many more there are. */
+export function choicesHtml(rows: readonly DifferenceRow[], most = MOST_CHOICES): string {
   const choices = rows.filter((row) => !isEvaluatedDifferently(row));
   const named = choices.length ? choices : rows;
-  const words = named.slice(0, MOST_CHOICES).map(({ quantityHtml, nameHtml, one }, i) => {
+  const words = named.slice(0, most).map(({ quantityHtml, nameHtml, one }, i) => {
     const isRepeated =
       i > 0 && quantityHtml !== undefined && named[i - 1].quantityHtml === quantityHtml;
     const value = choices.length && one && 'html' in one ? ` ${one.html}` : '';

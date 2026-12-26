@@ -54,3 +54,16 @@ export const NOT_CALCULATED_LOOK = { cls: 'v-none', glyph: '—' } as const;
 /** The look of a verdict, or the not-calculated look where there is none. */
 export const lookOf = (v: ShownVerdict | null | undefined): { cls: string; glyph: string } =>
   !v || v === 'calculating' || v === 'not-calculated' ? NOT_CALCULATED_LOOK : LOOK[v];
+
+const WORD_CLASS: Readonly<Record<string, string>> = {
+  'v-ok': 'ok',
+  'v-fail': 'fail',
+  'v-proved': 'proved',
+  'v-near': 'near',
+  'v-open': 'und',
+  'v-none': 'no',
+};
+
+/** The status colour of a verdict as a word or as a glyph in a text: one of the classes of a status glyph. A
+ *  proof has no colour, so its word is in ink. */
+export const wordClass = (v: ShownVerdict | undefined): string => WORD_CLASS[lookOf(v).cls];

@@ -85,8 +85,9 @@ test('the comparison starts with the design before the last change where the des
   const { type } = await open(page, whole());
   const { bar, panel, row, list } = comparison(page);
   await bar('Compare').click();
-  await expect(list).toContainText('example · no difference');
-  await expect(panel).toContainText('no difference');
+  await expect(panel).toContainText(
+    'The sheet has no other design, and no change to compare with.',
+  );
   await type('gm/ID of M3', '7');
   await expect(list).toContainText('before the last change · gm/ID of M3 8');
   await expect(row('gm/ID of M3')).toContainText(/8\s+7/, SHOWN);
@@ -97,7 +98,7 @@ test('a kept design gives the same results after a reload, and it is deleted aft
   page,
 }) => {
   const { type } = await open(page, whole());
-  const { bar, panel, row, list } = comparison(page);
+  const { bar, panel, row } = comparison(page);
   await bar('Keep').click();
   await type('gm/ID of M1', '15');
   await bar('Compare').click();
@@ -121,7 +122,7 @@ test('a kept design gives the same results after a reload, and it is deleted aft
   await expect(remove).toBeFocused();
   await remove.click();
   await question.getByRole('button', { name: 'Delete' }).click();
-  await expect(list).toContainText('example');
+  await expect(panel).toContainText('The sheet has no other design');
   await expect(bar('Keep')).toHaveAttribute('aria-disabled', 'false');
   await expect(bar('Compare')).toBeFocused();
 });

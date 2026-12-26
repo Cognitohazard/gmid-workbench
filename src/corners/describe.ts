@@ -182,7 +182,7 @@ const POINT_ORDER: readonly DesignVerdict[] = [
 ];
 
 /** A verdict as a clause of the design: "is compliant", "has no operating point". */
-const verdictClause = (v: DesignVerdict): { verb: 'is' | 'has'; word: string } =>
+export const verdictClause = (v: DesignVerdict): { verb: 'is' | 'has'; word: string } =>
   v === 'no-operating-point'
     ? { verb: 'has', word: VERDICT_WORDS[v] }
     : { verb: 'is', word: VERDICT_WORDS[v] };

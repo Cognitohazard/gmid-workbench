@@ -1,13 +1,3 @@
-<script lang="ts" module>
-  import type { DifferenceRow } from './differences';
-
-  /** Rows that stand under one heading. */
-  export interface DifferenceGroup {
-    readonly title: string;
-    readonly rows: readonly DifferenceRow[];
-  }
-</script>
-
 <script lang="ts">
   // What differs between two sheets, in groups. The table around it gives the columns in
   // `--two-columns` and the space between them in `--two-gap`, so its own rows line up with these. An
@@ -15,15 +5,18 @@
   // each with the head of its column.
   import Equation from './Equation.svelte';
   import { inWords } from './filerows';
-  import type { Form } from './differences';
+  import type { DifferenceGroup, DifferenceRow, Form } from './differences';
 
   let {
     groups,
     heads,
+    hasDifference = true,
   }: {
     groups: readonly DifferenceGroup[];
     /** The heads of the two columns. */
     heads: readonly [string, string];
+    /** Whether the table has a column that says how far two numbers are apart. */
+    hasDifference?: boolean;
   } = $props();
 </script>
 
@@ -48,7 +41,7 @@
         <span class="name" role="rowheader">{@html inWords({ ...row, to: '' })}</span>
         {@render form(row.one, heads[0])}
         {@render form(row.other, heads[1])}
-        <span class="difference" role="cell">{row.difference ?? ''}</span>
+        {#if hasDifference}<span class="difference" role="cell">{row.difference ?? ''}</span>{/if}
       </div>
     {/if}
   {/each}
