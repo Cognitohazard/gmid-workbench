@@ -542,12 +542,12 @@ describe('what the reader says about a design that does not fit its sheet', () =
   it('a range that does not fit, and a table for more than a transistor', () => {
     const range = { min: 1e-6, max: 1e-4 };
     expect(inOta({ I_tail: { value: 2e-5, operatingRange: range } })).toEqual([
-      'error in the design at values/I_tail: I_tail is a choice. ' +
+      'error in the design at values/I_tail/operatingRange: I_tail is a choice. ' +
         'Give it a range in place of an operating range.',
     ]);
     const target = { params: [...sheet.params!, { name: 'Av_min', owner: 'spec' }] };
     expect(inOta({ Av_min: { value: 20, range } }, {}, target)).toEqual([
-      'error in the design at values/Av_min: Av_min comes from outside. ' +
+      'error in the design at values/Av_min/range: Av_min comes from outside. ' +
         'Give it an operating range in place of a range.',
     ]);
     expect(inOta({ Wf: 1e-6 })).toEqual([

@@ -139,6 +139,7 @@
     lookOf,
     NEAR_MISS,
     shownAs,
+    wordClass,
     wordOf,
     type AnyVerdict,
     type CheckMark,
@@ -190,6 +191,7 @@
   import KeepAndCompare from './KeepAndCompare.svelte';
   import AskInPlace from './AskInPlace.svelte';
   import DesignPicker from './DesignPicker.svelte';
+  import DesignVersion from './DesignVersion.svelte';
   import SheetPicker from './SheetPicker.svelte';
   import {
     designsOf,
@@ -198,8 +200,10 @@
     openDesign,
     openPair,
     ownDesigns,
+    shownTitle,
     withEmpty,
     withOpen,
+    withOwnVersion,
     withPair,
     withReport,
     withTitle,
@@ -1166,16 +1170,6 @@
     if (first?.kind !== 'text' || !first.text) return l;
     return [{ ...first, text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...rest];
   };
-  /** The status colour of a verdict word: the shared glyph classes. */
-  const WORD_CLASS: Record<string, string> = {
-    'v-ok': 'ok',
-    'v-fail': 'fail',
-    'v-proved': 'fail',
-    'v-near': 'near',
-    'v-open': 'und',
-    'v-none': 'no',
-  };
-  const wordClass = (v: ShownVerdict | undefined): string => WORD_CLASS[lookOf(v).cls];
   /** The values the run imposed instead of solving, each in the core's words. */
   const imposedLines = $derived(
     distinct(
@@ -2075,6 +2069,15 @@
     else open.onNew(sheet);
   }
 
+  /** The open design with its last calculation, for a panel that shows another one beside it. */
+  const presentDesign = $derived({
+    counted: host.counted,
+    rows: host.rows,
+    runs: answeredRun ? runs : [],
+    isCalculating: !answeredRun && evaluator.busy('run'),
+    bench,
+  });
+
   // ── Closing. A sheet with several designs of the designer asks first, because no `Undo` brings them back.
   const written = $derived(
     ownDesigns(list).filter(({ design }) => !sheetFile.isEmpty(design)).length,
@@ -2252,9 +2255,14 @@
   /** The sheet without numbers, for another design of the same circuit. */
   const exportSheet = (): void =>
     saveJson(`${pair.sheet.title} sheet`, sheetFile.writeSheet(pair.sheet));
-  /** The design in one file with its sheet, so it opens where the sheet is not in a library. */
-  const exportDesign = (): void =>
-    saveJson(pair.sheet.title, sheetFile.writeProject(sheetFile.projectOf(pair)));
+  /** The design in one file with its sheet, so it opens where the sheet is not in a library. The name of the
+   *  file has the one of the design, unless it is the only design of the designer. */
+  function exportDesign(): void {
+    const { title } = pair.sheet;
+    const isOnly = ownDesigns(list).every(({ id }) => id === list.open);
+    const name = isOnly ? title : `${title} ${shownTitle(pair.design.title)}`;
+    saveJson(name, sheetFile.writeProject(sheetFile.projectOf(pair)));
+  }
 
   /** The example of the sheet, while the design has no numbers. */
   const example = $derived(sheetFile.isEmpty(pair.design) ? examplePair(list) : undefined);
@@ -2262,6 +2270,10 @@
     if (host.make(sheetFile.takeExample(pair, example!)) !== undefined) return;
     // The values that a conversion moved are those of the design with these numbers.
     if (report) onReport({ ...report, moved: undefined });
+    await focusUndo();
+  }
+  /** Gives the keyboard focus to `Undo` after a button whose change removes the button itself. */
+  async function focusUndo(): Promise<void> {
     await tick();
     inSheet('data-file-undo', '')?.focus({ preventScroll: true });
   }
@@ -3041,15 +3053,12 @@
 <!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
 {#snippet keepAndCompare()}
   <KeepAndCompare
-    counted={host.counted}
-    rows={rows!}
-    runs={answeredRun?.runs ?? []}
-    isCalculating={!answeredRun && evaluator.busy('run')}
+    {...presentDesign}
+    {errors}
     before={host.before}
     designs={list}
     {onDesigns}
     sheets={open?.sheets ?? []}
-    {bench}
     {netlist}
     isCircuit={!!wiring}
   />
@@ -3333,6 +3342,17 @@
           onNew={() => onDesigns(withEmpty(list))}
           onRename={(title) => host.make({ pair: withTitle(list, title), path: [] })}
         />
+        {#key list.open}
+          <DesignVersion
+            {...presentDesign}
+            designs={list}
+            onUpdate={(pair) => {
+              if (host.make({ pair, path: [] }) === undefined) void focusUndo();
+            }}
+            onKeep={() => onDesigns(withOwnVersion(list))}
+            onGo={goToField}
+          />
+        {/key}
         <!-- The verdict of the sheet over every point that is checked, then the count of the points
          that comply, with the ones that could not be answered and the ones never run counted apart. -->
         {#if firstRun}

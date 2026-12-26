@@ -510,8 +510,10 @@ narrower one. So each number that a failing requirement compares shows the wider
 in the line, in the row of its equation and in a copied result. Where a part of the estimate gave no result,
 the reason says that the error is `at least` so large.
 
-The sweep, the map, the Picker and two designs side by side don't calculate the error of each point. So a
-point there never reads borderline, and its number decides.
+The sweep, the map and the Picker don't calculate the error of each point. So a point there never reads
+borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
+[a newer version of the sheet](#a-newer-version-of-the-sheet) compare each requirement that a design misses with
+its error, so the verdict there can be borderline.
 
 The marks come after the numbers, because an estimate can take seconds. It runs in the second worker
 of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
@@ -594,7 +596,9 @@ or save stands under `My library`, with its numbers as its example. In `Save to 
 present numbers become the example. It has no tick at first.
 
 The Export menu has an entry for each: `design, with its sheet` and `sheet, without numbers`. The first one
-is a single file, so it opens where the library does not have the sheet.
+is a single file, so it opens where the library does not have the sheet. The file has the name of the sheet, as in
+`5t-ota.json`. The name of the design follows where the sheet has more than one of yours, as in
+`5t-ota-kept-14-20.json`. The name of a file keeps the letters and digits of every script (`fileNameOf`).
 
 ### The designs of a sheet
 
@@ -606,7 +610,8 @@ panel is about that one. A click on another one opens it. The rules about the li
   that has one in its library, and `+ design` below a line.
 - **What differs.** The choices in which a design differs from the open one stand at the right of its line, as
   in [the list of `Compare`](#two-designs-side-by-side). A design without numbers says `empty` there.
-  While the open design has no numbers, nothing stands there, because every number differs.
+  While the open design has no numbers, nothing stands there, because every number differs. `older version`
+  follows at each design whose sheet [is not the newest version](#a-newer-version-of-the-sheet).
 - **Names.** A new design is `design 1`, `design 2` and so on. The line of the open design has `rename` at its
   right. A click on that line, or Enter, turns the button into a text field. Enter keeps the name, and so does
   leaving the field. Escape or an empty text keeps the earlier one. A name that another design has gets a number
@@ -614,12 +619,14 @@ panel is about that one. A click on another one opens it. The rules about the li
 - **`+ design`** opens a design without numbers. It keeps the tables of the transistors, because a new design
   is usually for the same process.
 - **`example`** has the numbers of the library, and it never changes. When you change something while it is open,
-  the change goes into a new design of yours.
+  the change goes into a new design of yours. A file with the same numbers opens without `example`, because the
+  list would have them two times.
 - **A changed equation, tie or name** belongs to the sheet. The open design gets it, and the other designs keep
   the sheet that they had, so no result changes without you. The title and the notes are the same for all of them.
 - **`Undo`** takes back a change of the open design. Each design has its own changes, so `Undo` never opens
   another design.
-- **Another process** moves the tables of the open design only.
+- **Another process** moves the tables of the open design only. `Change mapping` and `Switch back` act on that
+  design, also while another one is open.
 
 `delete` stands in the panel of `Compare`, where you see what goes. It asks in its place, as in
 `Delete ADC buffer?`. Close asks too where two or more designs of yours have numbers, as in
@@ -630,6 +637,33 @@ The list of the sheets, at the left of the title, is the same control (`SheetPic
 this kind, the letters that you type go to the entry that starts with them (`QuantityPicker.svelte`). In a window
 of 640 px or less, the two lists of the head row span the panel. What is too long for its line then goes on below
 the name.
+
+### A newer version of the sheet
+
+A design keeps the sheet that it had when you change an equation, a tie or a name in another design. When you
+open it, the mark `newer version` stands after the list of designs (`DesignVersion.svelte`). A click opens a panel
+below the mark, over the views. It shows what differs between the two versions of the sheet
+(`VersionPanel.svelte`). Escape closes it, and the cursor returns to the mark.
+
+- **The columns** are `this design` and `newer version`. Below the second one stand the designs that use the newer
+  version. It names two of them, then `and 2 more`.
+- **The rows** have one heading for each kind of difference, namely equations, connections, blocks, transistors,
+  outside the circuit, components, values and requirements. Only what differs has a row. The two forms of a wide equation stand one
+  below the other.
+- **No result stands in the panel**, because a version of a sheet is another way to calculate the same circuit. One
+  line below the rows tells when the verdict changes, as in `With the newer version, bias loop is non-compliant:
+  A_v`. The two verdicts are those after the comparison with the table error, as on the screen, so a design can
+  also be borderline there. Until that is calculated, the line says `calculating bias loop`. The name of the
+  requirement closes the panel and leads to its field. Where the newer version gives no answer, the line has the
+  reason instead, as in `bias loop is undetermined: Av gives no number.`
+- **`Update`** puts the open design on the newer version, with its own numbers. The sheet can set a quantity that
+  the design has as a number, or it can have no such part. A line above the buttons then names the number, as in
+  `Update takes out L of M5 500 nm.`, and `Undo` brings it back.
+- **`Keep own version`** turns the mark into the grey `own version`. Its panel has one button, `Use the newer
+  version`. The blue mark returns when the sheet changes again.
+
+The example has no mark, because it belongs to the sheet in the library. The rules about the versions are in
+`designs.ts` and `newerversion.ts`.
 
 ### The Design tab of a sheet with a circuit
 
@@ -2042,11 +2076,13 @@ The columns of the table are the other design, `now` and `difference`. The rows 
 - `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
   the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
   Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
-- `Verdict` has the word of each design in its colour. It says `calculating` while that design is
-  calculated.
-- `results, each at its worst point` has each requirement with its mark. Its value is the one at the worst
-  point that is checked, and pointing at the value names the point. The supply current and the gate area
-  stand at the design point. `widths` opens the width of each transistor.
+- `Verdict` has the word of each design in its colour, and it is the verdict that the design has when it is open.
+  It says `calculating` while that design is calculated, and while the verdict
+  [waits for the table error](#the-checks-and-the-verdict).
+- `results, each at its worst point` has each requirement with its mark. A miss that is smaller than the table
+  error has ◐ in place of ✗. The value is the one at the worst point that is checked, and pointing at the value
+  names the point. The supply current and the gate area stand at the design point. `widths` opens the width of
+  each transistor.
 
 These rules hold for the results (`designresults.ts`):
 

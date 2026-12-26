@@ -3,6 +3,7 @@ import { inPanel, OTA, typeValue, valueField } from './circuit';
 import {
   closeSettings,
   confirmImport,
+  designList,
   loadSheetFile,
   openSettings,
   addSheet,
@@ -700,6 +701,43 @@ test('the transistors of a sheet file move to the other process and back', async
   await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
   for (const [i, id] of ['transistors.0', 'transistors.2'].entries())
     await expect(width(id)).toHaveText(before[i]);
+});
+
+test('a changed mapping moves the design that was open at the switch, and no other one', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-nmos-hv', 'proc-b-pmos');
+  await loadSheetFile(page, FILE_OTA);
+  const sheet = page.locator('.sheet:visible');
+  const pick = async (name: string | RegExp): Promise<void> => {
+    await designList(sheet).locator('.qtrigger').click();
+    await designList(sheet).getByRole('option', { name }).click();
+  };
+  await sheet.getByRole('button', { name: 'Keep', exact: true }).click();
+
+  await process(page, 'demo_b').click();
+  await pop(page).locator('[data-switch-option="nmos_demo_hv"]').check();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_b');
+  await pick(/^kept /);
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_a');
+
+  await page.locator('[data-switch-change]').click();
+  await expect(pop(page)).toContainText('2 transistors');
+  await pop(page).locator('[data-switch-option="nmos_demo"]').check();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expect(banner(page)).toContainText('nmos_demo → nmos_demo (your pick of 2');
+  await expect(banner(page)).toContainText('(the only PMOS; 2 transistors)');
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_a');
+  await pick(/^design 1/);
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_b');
+
+  // The switch goes back in the same design.
+  await pick(/^kept /);
+  await page.locator('[data-switch-back]').click();
+  await pick(/^design 1/);
+  await expectTable(sheet, 'M3', 'pmos_demo · demo_a');
 });
 
 test('the lengths and the transistors of a sheet file that the other process has no table for', async ({

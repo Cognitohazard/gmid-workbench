@@ -12,6 +12,8 @@ import {
   formatDisplay,
   gateArea,
   isPureNumberUnit,
+  lineText,
+  pointReason,
   rangeEndNames,
   sameCondition,
   sizedDevices,
@@ -25,11 +27,11 @@ import {
   type SheetResult,
   type SizedTransistor,
   sheetFile,
-  trialVerdict,
 } from '@gmid/mostab-core';
 import { limitHtml } from './differences';
 import { differenceText, rangeText } from './eng';
-import { channelOf, devicePdk } from './families';
+import type { ErrorHost } from './errorHost.svelte';
+import { channelOf, describeBinding, devicePdk } from './families';
 import {
   countedOf,
   fileRows,
@@ -43,7 +45,7 @@ import {
 import { checkAt, checkOf, fileValues, type FileValues } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
-import type { AnyVerdict } from './verdict';
+import { shownAs, type ShownVerdict } from './verdict';
 
 type Pair = sheetFile.Pair;
 
@@ -117,8 +119,8 @@ export interface Design {
   readonly result?: SheetResult;
   readonly runs: readonly ConditionRun[];
   readonly values?: FileValues;
-  /** Undetermined while something in the sheet is left open. Absent before the calculation. */
-  readonly verdict?: AnyVerdict;
+  /** The verdict that the design has on the screen. Undetermined while something in the sheet is left open. */
+  readonly verdict: ShownVerdict;
 }
 
 /** A sheet and its design with the lines, the count and the rows. */
@@ -127,38 +129,53 @@ export function countedDesign(pair: sheetFile.Pair): Pick<Design, 'counted' | 'r
   return { counted, rows: fileRows(counted) };
 }
 
-/** The verdict of a design beside another one, whose misses are not compared with the error of the table. */
-function verdictOf(runs: readonly ConditionRun[]): Design['verdict'] {
-  const v = aggregateConditionRuns(runs).verdict?.verdict;
-  return v && trialVerdict(v);
+/** The name of a checked point as a value shows it, such as "ss 125 °C, VDD = 1.62 V". */
+function pointNames(
+  { counted: { lines } }: Pick<Design, 'counted'>,
+  runs: readonly ConditionRun[],
+  primary: CharacterizedDevice | undefined,
+): (point: { readonly key: ConditionKey; readonly rangeEnd?: string }) => string {
+  const calculated = runs.find(({ result }) => result?.rangeEnds)?.result;
+  const ends = rangeEndNames(lines, calculated?.rangeEnds ?? []);
+  return ({ key, rangeEnd }) =>
+    [
+      ...(runs.length > 1 ? [conditionTextIn(primary, key)] : []),
+      ...(rangeEnd !== undefined
+        ? [ends.get(rangeEnd) ?? rangeEnd]
+        : runs.length > 1
+          ? []
+          : ['the design point']),
+    ].join(', ');
 }
 
-/** A design with what its calculation gives. `primary` is the device that names the conditions. */
+/** A design with what its calculation gives. `primary` is the device that names the conditions. The runs have
+ *  their verdicts after the comparison with the errors of the table, and `errors` gives a miss that is smaller
+ *  than its error. */
 export function calculatedDesign(
   { counted, rows }: Pick<Design, 'counted' | 'rows'>,
   runs: readonly ConditionRun[],
   primary: CharacterizedDevice | undefined,
+  errors?: Pick<ErrorHost, 'check'>,
 ): Design {
   const run = runs.find((r) => r.design === 'sized') ?? runs[0];
   const result = run?.result;
-  const verdict = openEntries(rows) ? 'undetermined' : runs.length ? verdictOf(runs) : undefined;
+  const verdict = openEntries(rows)
+    ? 'undetermined'
+    : shownAs(aggregateConditionRuns(runs).verdict);
   if (!result) return { counted, rows, runs, verdict };
-  const ends = rangeEndNames(counted.lines, result.rangeEnds ?? []);
   return {
     ...{ counted, rows, runs, result, verdict },
     values: fileValues({
       ...{ counted, rows, runs, result, key: run.key },
-      // The table errors are calculated for the design on the screen only, so no number here has one.
-      errors: { value: () => undefined, check: () => ({}) },
-      pointName: ({ key, rangeEnd }) =>
-        [
-          ...(runs.length > 1 ? [conditionTextIn(primary, key)] : []),
-          ...(rangeEnd === undefined
-            ? runs.length > 1
-              ? []
-              : ['the design point']
-            : [ends.get(rangeEnd) ?? rangeEnd]),
-        ].join(', '),
+      errors: {
+        // A number beside that of another design has no error of its own.
+        value: () => undefined,
+        check: (place, point, check, as, worst) =>
+          errors && (worst?.check ?? check).status === 'fail'
+            ? { within: errors.check(place, point, check, as, worst).within }
+            : {},
+      },
+      pointName: pointNames({ counted }, runs, primary),
     }),
   };
 }
@@ -216,6 +233,40 @@ function worstOf({ values, runs, counted }: Design, row: RequirementRow): Valued
   const { value, valueHtml: html, status } = worst ?? atDesign;
   const at = worst ? htmlPlain(worst.whereHtml) : 'the design point';
   return { value, cell: { html, status, at } };
+}
+
+/** The critical requirements that decide a non-compliant or a borderline design. */
+export const missedIn = (design: Design): readonly RequirementRow[] =>
+  design.rows.requirements.filter((row) => {
+    const { cell } = worstOf(design, row);
+    const status = design.verdict === 'borderline' ? 'borderline' : 'fail';
+    return row.kind?.isCritical !== false && 'status' in cell && cell.status === status;
+  });
+
+/** Why a design has no answer or no operating point, in one sentence. It is the reason of the first point that
+ *  decides the verdict. `at` names that point, where it is not the one that the design is sized at. Undefined
+ *  where each point has its answer. */
+export function whyNot(
+  { counted, runs }: Design,
+  primary: CharacterizedDevice | undefined,
+): { readonly at?: string; readonly text: string } | undefined {
+  const sized = runs.find((r) => r.design === 'sized');
+  const nameOf = pointNames({ counted }, runs, primary);
+  const deciding = aggregateConditionRuns(runs).verdict?.decidedBy ?? [];
+  for (const run of runs)
+    for (const [index, { verdict, rangeEnd }] of run.points.entries()) {
+      if (verdict?.verdict === 'non-compliant') continue;
+      if (!deciding.some((d) => sameCondition(d.key, run.key) && d.rangeEnd === rangeEnd)) continue;
+      const [line] = pointReason({
+        ...{ run, index, base: sized?.result, device: primary, doc: counted.lines },
+        nameBinding: describeBinding,
+      }).lines;
+      if (!line) continue;
+      const isBase = run === sized && rangeEnd === undefined;
+      const at = isBase ? undefined : nameOf({ key: run.key, rangeEnd });
+      return { at, text: lineText(line) };
+    }
+  return undefined;
 }
 
 const isHeadroom = ({ path }: RequirementRow): boolean => path.includes('headroom');
