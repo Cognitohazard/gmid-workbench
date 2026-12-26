@@ -265,6 +265,11 @@ describe('a five-transistor OTA with its bias block', () => {
     expect(left.map((item) => htmlPlain(inWords(item)))).toContain('gm/ID of unit.ref');
   });
 
+  it('keeps a number and an expression in a sentence as they are', () => {
+    const texts = ['0.44 V', '1.5e-5', '0.5*in.gm', 'in.gm/in.id'];
+    expect(texts.map((text) => rows.wordsFor(text))).toEqual(texts.map(() => undefined));
+  });
+
   it('names a value and a voltage as their rows do', () => {
     const named = ['gm_id_in', 'in.gm_id', 'V(tail)'].map((name) => rows.itemFor(name));
     expect(named.map((item) => [inWords(item), item.to])).toEqual([
