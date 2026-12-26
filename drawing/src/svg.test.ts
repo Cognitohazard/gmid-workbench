@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { drawCircuit, svgOf, type Part } from '.';
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
+import type { Transistor } from './parts';
 import { touching } from './readback';
 
 const count = (s: string, what: RegExp): number => [...s.matchAll(what)].length;
@@ -36,6 +37,27 @@ describe('the picture', () => {
     };
     expect(turned('out gnd')).toBe(false);
     expect(turned('gnd out')).toBe(true);
+  });
+
+  it('has the body and the size of a transistor that lies down on the line of its name', () => {
+    const { parts, ports } = CIRCUITS['a latch with a reset switch'];
+    const latch = circuitOf(parts, ports);
+    const sized = latch.parts.map((p): Part =>
+      p.name === 'M6' ? { ...(p as Transistor), b: 'well', value: '2/0.18', room: 5 } : p,
+    );
+    const svg = svgOf(drawCircuit({ ...latch, parts: sized }));
+    const [, own] = svg.split('<g data-part="M6">');
+    expect(own.split('</text>')[0]).toMatch(
+      />M6<tspan [^>]*>b: well<\/tspan><tspan [^>]*data-value=""[^>]*>2\/0\.18<\/tspan>$/,
+    );
+  });
+
+  it('has all words of a name on one line over a part that lies down', () => {
+    const { parts, ports } = CIRCUITS['a latch with a reset switch'];
+    const latch = circuitOf(parts, ports);
+    const named = latch.parts.map((p) => (p.name === 'M6' ? { ...p, label: 'reset switch' } : p));
+    const svg = svgOf(drawCircuit({ ...latch, parts: named }));
+    expect(svg).toContain('>reset switch</text>');
   });
 
   it('names the group of each node, and leaves a place for each value', () => {
