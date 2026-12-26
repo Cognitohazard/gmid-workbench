@@ -2162,16 +2162,23 @@
         .join(', '),
     })),
   );
-  /** Every sheet on the bench with its open design. */
-  const sheetPanels = (): { id: string; pair: sheetFile.Pair }[] =>
-    (dashboard?.sheets ?? []).flatMap(({ id, designs }) =>
-      designs ? [{ id, pair: openPair(designs) }] : [],
-    );
+  /** The id of the design that a switch moved, by the id of its panel. */
+  type SwitchedDesigns = Readonly<Record<string, string>>;
+  /** Every sheet on the bench with its open design, or with the design that a switch moved. A sheet whose
+   *  design was deleted after the switch is left out. */
+  const sheetPanels = (
+    at: SwitchedDesigns = {},
+  ): { id: string; design: string; pair: sheetFile.Pair }[] =>
+    (dashboard?.sheets ?? []).flatMap(({ id, designs }) => {
+      const listed = designs?.list.find((d) => d.id === (at[id] ?? designs.open));
+      return listed ? [{ id, design: listed.id, pair: pairOf(designs!, listed) }] : [];
+    });
   let switchPlan = $state.raw<Plan | null>(null);
-  /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
-   *  first, cancelling it leaves the switch as it is. */
-  let switchChanging = false;
-  type Write = { panelId: string; design: string; path: PartPath; before: string; after: string };
+  /** The designs of the last switch, where the open plan asks its picks again ("change mapping"). Another
+   *  design can be open since. Confirming the plan undoes that switch first, and cancelling it leaves the
+   *  switch as it is. */
+  let switchedAgain: SwitchedDesigns | undefined;
+  type Write = { panelId: string; path: PartPath; before: string; after: string };
   type SwitchRecord = {
     from: Process;
     to: Process;
@@ -2180,8 +2187,10 @@
     /** Some device had several candidates, or some condition a text value to match, so there is
      *  a mapping to change. */
     asked: boolean;
-    /** Each part that got another table, in the design that was open. */
+    /** Each part that got another table. */
     writes: Write[];
+    /** The design of each sheet that was open. */
+    designs: SwitchedDesigns;
     /** The bench's corner selection as it was, when the switch narrowed it to the conditions the
      *  new process holds, and the conditions it dropped. */
     corners: { before: CornerSelection; dropped: string[] } | undefined;
@@ -2210,7 +2219,7 @@
   }
   function planTo(to: Process, prefer?: Record<string, string>): Plan | undefined {
     if (!primaryDevice || !activeProcess) return undefined;
-    const slots = sheetPanels().flatMap(({ id, pair }) => slotsOf(id, pair));
+    const slots = sheetPanels(switchedAgain).flatMap(({ id, pair }) => slotsOf(id, pair));
     const remembered = prefer ?? picks[pairKey(activeProcess.key, to.key)] ?? {};
     return planSwitch(
       devices,
@@ -2224,9 +2233,9 @@
     );
   }
   function pickProcess(to: Process): void {
+    switchedAgain = undefined;
     const plan = planTo(to);
     if (!plan) return;
-    switchChanging = false;
     if (asks(plan) || refusal(plan)) switchPlan = plan;
     else
       applySwitch(
@@ -2280,15 +2289,16 @@
     conditions: Picks,
   ) {
     const { target, tableFor } = readerUnder(plan, chosen, conditions);
-    return outsideIn(target, tableFor);
+    return outsideIn(target, tableFor, switchedAgain);
   }
   /** The typed values of every open sheet that lie outside the tables reading them, where `active` is
-   *  the active device. */
+   *  the active device. `at` names the designs of a switch. */
   function outsideIn(
     active: CharacterizedDevice | undefined,
     tableFor: Parameters<typeof outsideValues>[1],
+    at?: SwitchedDesigns,
   ) {
-    return sheetPanels().flatMap(({ pair }) => {
+    return sheetPanels(at).flatMap(({ pair }) => {
       const doc = sheetFile.readSheet(pair.sheet, pair.design).lines;
       if (!doc || !active) return [];
       return outsideValues(boundForRun(doc, active, deviceOf), tableFor).map((o) => ({
@@ -2356,8 +2366,7 @@
   ): void {
     const open = switchPlan;
     if (!open) return;
-    if (switchChanging) switchBack();
-    switchChanging = false;
+    if (switchedAgain) switchBack();
     const uid = new Map([...picked].map(([k, v]) => [k, v?.deviceUid]));
     const fresh = planTo(
       open.to,
@@ -2383,23 +2392,21 @@
     applySwitch(fresh, chosen, conditions, remember, true);
   }
 
-  /** The id of the open design of a panel. */
-  const openIn = (panelId: string): string =>
-    dashboard?.sheets.find((p) => p.id === panelId)?.designs?.open ?? '';
-  /** Moves each part that is still on its device `before` to `after`. */
-  function moveParts(writes: readonly Write[]): void {
+  /** Moves each part that is still on its device `before` to `after`, in the open designs or in the
+   *  designs `at` of a switch. */
+  function moveParts(writes: readonly Write[], at?: SwitchedDesigns): void {
     const moved = (pair: sheetFile.Pair, mine: readonly Write[]): sheetFile.Pair =>
       mine.reduce((now, { path, before, after }) => {
         const part = devicesNamed(now).find((x) => x.path.join() === path.join());
         return part?.device === before ? withDevice(now, path, after) : now;
       }, pair);
-    for (const p of dashboard?.sheets ?? []) {
-      const mine = writes.filter((w) => w.panelId === p.id);
-      if (!p.designs || !mine.length) continue;
-      const designs = $state.snapshot(p.designs) as DesignList;
-      // Every write of one switch is in one design. It can have been deleted since.
-      const of = designs.list.find(({ id }) => id === mine[0].design);
-      if (of) p.designs = withPair(designs, moved(pairOf(designs, of), mine), { of: of.id });
+    for (const { id, design } of sheetPanels(at)) {
+      const mine = writes.filter((w) => w.panelId === id);
+      const panel = dashboard?.sheets.find((p) => p.id === id);
+      if (!panel || !mine.length) continue;
+      const designs = $state.snapshot(panel.designs) as DesignList;
+      const of = designs.list.find((d) => d.id === design)!;
+      panel.designs = withPair(designs, moved(pairOf(designs, of), mine), { of: design });
     }
   }
   function applySwitch(
@@ -2414,19 +2421,21 @@
     const key = conditionKeyOf(device.id);
     const match = (k: ConditionKey): ConditionKey | undefined =>
       target && matchCondition(k, target, conditions);
-    const planned: Write[] = [];
+    const writes: Write[] = [];
     for (const r of plan.rows)
       for (const s of r.slots)
-        planned.push({
+        writes.push({
           panelId: s.panelId,
-          design: openIn(s.panelId),
           path: s.path,
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
-    moveParts(planned);
-    // The example gives a new design, which has the tables of the switch.
-    const writes = planned.map((w) => ({ ...w, design: openIn(w.panelId) }));
+    moveParts(writes, switchedAgain);
+    // The example gives a new design, which is open now and has the tables of the switch.
+    const designs = Object.fromEntries(
+      sheetPanels(switchedAgain).map(({ id, design }) => [id, design]),
+    );
+    switchedAgain = undefined;
     // Each condition the bench chose moves to its match on the device it moves to. One with no
     // match leaves the selection, and a base with none gives way to that device's nominal; the
     // banner names what was dropped, and switch back restores the selection as it was.
@@ -2522,6 +2531,7 @@
       remembered: askedAny && picks[pair] && (asked ? remember : allRemembered) ? pair : undefined,
       asked: askedAny,
       writes,
+      designs,
       corners,
       activeBefore,
       unmatched: landed?.missed && { at: conditionText(key), two: landed.missed === 'two' },
@@ -2548,7 +2558,10 @@
   function switchBack(): void {
     const rec = lastSwitch;
     if (!rec || !dashboard) return;
-    moveParts(rec.writes.map((w) => ({ ...w, before: w.after, after: w.before })));
+    moveParts(
+      rec.writes.map((w) => ({ ...w, before: w.after, after: w.before })),
+      rec.designs,
+    );
     if (rec.corners) dashboard.corners = rec.corners.before;
     const i = indexOfUid.get(rec.activeBefore);
     if (i !== undefined) select(i);
@@ -2556,25 +2569,22 @@
   }
   /** Ask the last switch's picks again. Nothing moves until the designer confirms; cancelling
    *  leaves the switch as it is. The plan is the one the switch was made from: the bindings as
-   *  they were before it, from the active device it left. */
+   *  they were before it in the designs it moved, from the active device it left. */
   function changeMapping(): void {
     const rec = lastSwitch;
     const from = rec && deviceOf(rec.activeBefore);
     if (!rec || !from) return;
-    const slots = sheetPanels()
+    const slots = sheetPanels(rec.designs)
       .flatMap(({ id, pair }) => slotsOf(id, pair))
       .map((s) => {
         const w = rec.writes.find(
           (x) =>
-            x.panelId === s.panelId &&
-            x.design === openIn(s.panelId) &&
-            x.after === s.binding &&
-            x.path.join() === s.path.join(),
+            x.panelId === s.panelId && x.after === s.binding && x.path.join() === s.path.join(),
         );
         return w ? { ...s, binding: w.before } : s;
       });
     const plan = planSwitch(devices, deviceOf, from, slots, rec.from, rec.to, rec.chosen, rec.keys);
-    switchChanging = true;
+    switchedAgain = rec.designs;
     // Asked again whatever is remembered: the designer asked to change it.
     switchPlan = { ...plan, rows: plan.rows.map((r) => ({ ...r, remembered: false })) };
   }
@@ -2654,7 +2664,7 @@
       onconfirm={confirmSwitch}
       oncancel={() => {
         switchPlan = null;
-        switchChanging = false;
+        switchedAgain = undefined;
       }}
     />
     <!-- The chips of the devices and of the conditions: one line with the rest at a laptop width,
