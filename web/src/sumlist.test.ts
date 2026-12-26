@@ -1,0 +1,372 @@
+// What the list of a number says of its calculation, on a five-transistor OTA with the demo table.
+
+import type { LengthFound } from '@gmid/mostab-core';
+import { describe, expect, it } from 'vitest';
+import { withoutColumns } from '../../src/demo';
+import { linesOf, ota, shown, table } from './filevalues.fixtures';
+import { foundList, waitingList, type FoundWords } from './sumlist';
+
+type Shown = ReturnType<typeof shown>;
+
+const complete = shown(ota());
+
+function listOf(name: string, { values }: Shown = complete): string[] | undefined {
+  const value = values.valueFor(name);
+  const list = value && 'html' in value ? value.list?.() : undefined;
+  return list && linesOf(list);
+}
+/** The lists of the value and of the margin of a requirement, at one of its points. */
+function listsOf(
+  of: string,
+  { rows, values }: Shown = complete,
+  at: 'atDesign' | 'worst' = 'atDesign',
+): (string[] | undefined)[] {
+  const result = values.resultFor(rows.requirements.find((r) => r.of === of)!);
+  const point = result && 'atDesign' in result ? result[at] : undefined;
+  return [point?.valueList, point?.marginList].map((list) => list && linesOf(list()));
+}
+
+describe('the list of a transistor', () => {
+  it('has the relation of the size, with the point of the table in the row of what it read', () => {
+    expect(listOf('M1.W')).toMatchInlineSnapshot(`
+      [
+        "W | of M1 | 1.587 µm",
+        "id/id_w",
+        "ID | KCL at node tail | 10 µA",
+        "ID/W | table at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV | 6.3 µA/µm",
+      ]
+    `);
+    expect(listOf('M2.id')).toMatchInlineSnapshot(`
+      [
+        "ID | of M2 | 10 µA",
+        "W*id_w",
+        "W | WM1 | 1.587 µm",
+        "ID/W | table at VGS 613.7 mV, L 500 nm, VDS 692.6 mV, VSB 486.3 mV | 6.3 µA/µm",
+      ]
+    `);
+  });
+
+  it('has the balance of the currents for a current that KCL gives', () => {
+    expect(listOf('M1.id')).toMatchInlineSnapshot(`
+      [
+        "ID | of M1 | 10 µA",
+        "M1__id_w*M5__id/(M1__id_w + M2__id_w)",
+        "ID/W of M1 | 6.3 µA/µm",
+        "ID of M5 | 20 µA",
+        "ID/W of M2 | 6.3 µA/µm",
+        "KCL at node tail sets it.",
+      ]
+    `);
+    expect(listOf('M3.id')).toMatchInlineSnapshot(`
+      [
+        "ID | of M3 | 10 µA",
+        "ID of M1 | 10 µA",
+        "KCL at node x sets it.",
+      ]
+    `);
+  });
+
+  it('has no equation for a read of the table, but the point of the read', () => {
+    expect(listOf('M1.vgs')).toMatchInlineSnapshot(`
+      [
+        "VGS | of M1 | 613.7 mV",
+        "gm/ID | 15",
+        "L | 500 nm",
+        "VDS | 692.6 mV",
+        "VSB | 486.3 mV",
+        "Read from the table of nmos_demo at this point.",
+      ]
+    `);
+    expect(listOf('M3.vgs')).toMatchInlineSnapshot(`
+      [
+        "VGS | of M3 | 621.1 mV",
+        "gm/ID | 10",
+        "L | 1 µm",
+        "VSB | 0 V",
+        "Read from the table of nmos_demo at this point.",
+        "The drain is on the gate, so VDS is VGS.",
+      ]
+    `);
+  });
+
+  it('has the voltages of the nodes for a voltage between two of them', () => {
+    expect(listOf('M1.vsb')).toMatchInlineSnapshot(`
+      [
+        "VSB | of M1 | 486.3 mV",
+        "V(tail) | 486.3 mV",
+      ]
+    `);
+    expect(listOf('M5.vsb')).toMatchInlineSnapshot(`
+      [
+        "VSB | of M5 | 0 V",
+        "The source and the body are on one node.",
+      ]
+    `);
+  });
+
+  it('is not there for a number that the designer typed', () => {
+    for (const name of ['CL', 'M1.gm_id', 'V(inp)']) expect(listOf(name)).toBeUndefined();
+  });
+
+  it('says what stands in the place of a column that the table does not have', () => {
+    const now = shown(ota(), withoutColumns(table, ['gmb']));
+    expect(listOf('M1.vnth_m', now)).toMatchInlineSnapshot(`
+      [
+        "vn,th | of M1 | 10.51 nV/√Hz",
+        "gm/ID | 15",
+        "L | 500 nm",
+        "VDS | 692.6 mV",
+        "VSB | 486.3 mV",
+        "W | 1.587 µm",
+        "Read from the table of nmos_demo at this point.",
+        "≈ The table has no gmb, so vn,th is 4k·T·γgm.",
+      ]
+    `);
+  });
+});
+
+describe('the list of a node', () => {
+  it('has the two sides that the search made equal, and what the voltage is', () => {
+    expect(listOf('V(tail)')).toMatchInlineSnapshot(`
+      [
+        "V(tail) |  | 486.3 mV",
+        "V(inp) - V(tail) == M1__vgs",
+        "V(inp) | 1.1 V",
+        "V(tail) | 486.3 mV",
+        "VGS of M1 | 613.7 mV",
+        "V(tail) is the voltage where both sides are equal.",
+      ]
+    `);
+    expect(listOf('V(out)')).toMatchInlineSnapshot(`
+      [
+        "V(out) |  | 1.179 V",
+        "M1__id_w*M4__id_w/(M2__id_w*M3__id_w) == 1",
+        "ID/W of M1 | 6.3 µA/µm",
+        "ID/W of M4 | 8.764 µA/µm",
+        "ID/W of M2 | 6.3 µA/µm",
+        "ID/W of M3 | 8.764 µA/µm",
+        "V(out) is the voltage where KCL holds.",
+      ]
+    `);
+  });
+
+  it('has the sum of the voltages on the way to it', () => {
+    expect(listOf('V(x)')).toMatchInlineSnapshot(`
+      [
+        "V(x) |  | 1.179 V",
+        "VDD - M3__vgs",
+        "VDD | 1.8 V",
+        "VGS of M3 | 621.1 mV",
+      ]
+    `);
+  });
+});
+
+describe('the list of an equation and of a requirement', () => {
+  it('has the number of each name', () => {
+    expect(listOf('Rout')).toMatchInlineSnapshot(`
+      [
+        "Rout |  | 203.6 kΩ",
+        "M2__ro || M4__ro",
+        "ro of M2 | 319.3 kΩ",
+        "ro of M4 | 562.1 kΩ",
+      ]
+    `);
+  });
+
+  it('has a gain in dB beside the ratio that the equation gives', () => {
+    const inDb = shown(
+      ota({
+        equations: [
+          { name: 'Rout', expr: 'M2.ro || M4.ro' },
+          { name: 'gain', expr: 'M1.gm*Rout', unit: 'V/V', displayUnit: 'dB' },
+        ],
+      }),
+    );
+    expect(listOf('gain', inDb)).toMatchInlineSnapshot(`
+      [
+        "gain | = 30.54 | 29.7 dB",
+        "M1__gm*Rout",
+        "gm of M1 | 150 µS",
+        "Rout | 203.6 kΩ",
+      ]
+    `);
+  });
+
+  it('has the target in the margin', () => {
+    expect(listsOf('gain')).toMatchInlineSnapshot(`
+      [
+        [
+          "gain |  | 30.54",
+          "M1__gm*Rout",
+          "gm of M1 | 150 µS",
+          "Rout | 203.6 kΩ",
+        ],
+        [
+          "margin | of gain | +53 %",
+          "(gain - limit)/limit",
+          "gain | 30.54",
+          "limit | 20",
+        ],
+      ]
+    `);
+  });
+
+  it('has the headroom of a transistor, which is its own margin', () => {
+    const { rows } = complete;
+    const { of } = rows.requirements.find(({ path }) => path[0] === 'headroom')!;
+    expect(listsOf(of)).toMatchInlineSnapshot(`
+      [
+        [
+          "headroom |  | 294 mV",
+          "M5__vds - M5__vdsat",
+          "VDS of M5 | 486.3 mV",
+          "Vdsat of M5 | 192.2 mV",
+        ],
+        [
+          "margin | of headroom | +244 mV",
+          "M5__headroom - limit",
+          "headroom of M5 | 294.1 mV",
+          "limit | 50 mV",
+        ],
+      ]
+    `);
+  });
+
+  it('is of the worst point where that one is shown, and says which it is', () => {
+    const file = ota({
+      params: [
+        ...ota().params!.slice(1),
+        {
+          name: 'VDD',
+          owner: 'spec',
+          value: 1.8,
+          unit: 'V',
+          operatingRange: { min: 1.7, max: 1.9 },
+        },
+      ],
+      checks: [{ id: 'swing', kind: 'critical', lhs: 'V(vdd) - V(tail)', op: '<=', rhs: 1.5 }],
+    });
+    const now = shown(file);
+    expect(listsOf('V(vdd) - V(tail)', now)).toMatchInlineSnapshot(`
+      [
+        [
+          "V(vdd) - V(tail) |  | 1.314 V",
+          "V(vdd) - V(tail)",
+          "V(vdd) | 1.8 V",
+          "V(tail) | 486.3 mV",
+        ],
+        [
+          "margin | of V(vdd) - V(tail) | +12 %",
+          "(limit - value)/limit",
+          "value | V(vdd)−V(tail) | 1.314 V",
+          "limit |  | 1.5 V",
+        ],
+      ]
+    `);
+    expect(listsOf('V(vdd) - V(tail)', now, 'worst')).toMatchInlineSnapshot(`
+      [
+        [
+          "V(vdd) - V(tail) | at VDD=hi | 1.412 V",
+          "V(vdd) - V(tail)",
+          "V(vdd) | 1.9 V",
+          "V(tail) | 487.9 mV",
+        ],
+        [
+          "margin | of V(vdd) - V(tail) at VDD=hi | +6 %",
+          "(limit - value)/limit",
+          "value | V(vdd)−V(tail) | 1.412 V",
+          "limit |  | 1.5 V",
+        ],
+      ]
+    `);
+  });
+});
+
+describe('the list of a hatched cell', () => {
+  it('says in one sentence why there is no number', () => {
+    expect(linesOf(waitingList('W', 'waits for gm/ID of M1'))).toEqual([
+      'W |  | ',
+      'This waits for gm/ID of M1.',
+    ]);
+    expect(linesOf(waitingList('W', 'not calculated'))).toEqual(['W |  | ', 'Not calculated.']);
+  });
+});
+
+describe('the list of a length that the search found', () => {
+  const read = (lhsValue: number, margin: number) =>
+    ({ op: '<=', lhsValue, rhsValue: 10e-3, margin, marginPct: margin / 10e-3 }) as const;
+  const found: LengthFound = {
+    ...{ name: 'M3.L', prefer: 'min', value: 1e-6, tried: [], count: 5, unmoved: [] },
+    by: { id: 'offset', at: { key: { corner: 'ss', temp: 27 } } } as LengthFound['by'],
+    compared: [
+      { length: 1e-6, read: read(9.211e-3, 0.789e-3) },
+      { length: 7e-7, read: read(10.23e-3, -0.23e-3) },
+    ] as unknown as LengthFound['compared'],
+  };
+  const words = (over: Partial<FoundWords> = {}): FoundWords => ({
+    nameHtml: 'L of M3',
+    find: { doc: complete.counted.lines, keys: [{ corner: 'ss', temp: 27 }] },
+    compared: (_check, { lhsValue }) => `${(lhsValue * 1e3).toPrecision(4)} mV ≤ 10 mV`,
+    openCheck: () => () => {},
+    ...over,
+  });
+  const lines = (over: Partial<LengthFound> = {}, w = words()) =>
+    linesOf(foundList({ ...found, ...over }, w)!);
+
+  it('compares the requirement at the found length and at the next one', () => {
+    expect(lines()).toMatchInlineSnapshot(`
+      [
+        "L of M3 | the shortest that passes | 1 µm",
+        "1 µm | [offset] 9.211 mV ≤ 10 mV | +8 %",
+        "700 nm | [offset] 10.23 mV ≤ 10 mV | −2 %",
+      ]
+    `);
+  });
+
+  it('names the condition where several are checked', () => {
+    const keys = [
+      { corner: 'ss', temp: 27 },
+      { corner: 'tt', temp: 27 },
+    ];
+    expect(lines({}, words({ find: { ...words().find, keys } }))).toMatchInlineSnapshot(`
+      [
+        "L of M3 | the shortest that passes | 1 µm",
+        "1 µm | [offset] 9.211 mV ≤ 10 mV at ss · 27 °C | +8 %",
+        "700 nm | [offset] 10.23 mV ≤ 10 mV at ss · 27 °C | −2 %",
+      ]
+    `);
+  });
+
+  it('has one row where no requirement limits the length', () => {
+    const range = { stored: [5e-7, 1e-6], table: [1.5e-7, 2e-6] } as const;
+    expect(lines({ by: undefined, compared: undefined })).toMatchInlineSnapshot(`
+      [
+        "L of M3 | the shortest that passes | 1 µm",
+        "1 µm | the shortest in the table | ",
+      ]
+    `);
+    expect(lines({ by: undefined, compared: undefined, prefer: 'max', range }))
+      .toMatchInlineSnapshot(`
+      [
+        "L of M3 | the longest that passes | 1 µm",
+        "1 µm | the end of your range | ",
+      ]
+    `);
+  });
+
+  it('has no numbers where the design has no answer at the next length', () => {
+    expect(lines({ by: undefined, compared: [{ length: 1e-6 }, { length: 7e-7 }] }))
+      .toMatchInlineSnapshot(`
+      [
+        "L of M3 | the shortest that passes | 1 µm",
+        "1 µm | passes | ",
+        "700 nm | The design has no answer. | ",
+      ]
+    `);
+  });
+
+  it('is not there where the search found no length', () => {
+    expect(foundList({ ...found, value: undefined }, words())).toBeUndefined();
+  });
+});

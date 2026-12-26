@@ -22,6 +22,9 @@
   import Equation from './Equation.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
+  import { hasList } from './filerows';
+  import type { FileValues } from './filevalues';
+  import FileValue from './FileValue.svelte';
   import { CONTROL_HELP } from './help';
   import { escapeHtml, mathText, qLabel } from './labels';
 
@@ -29,11 +32,13 @@
     calculation,
     doc,
     unitOf,
+    howFor,
     itemKey,
     errorLine,
     clamp,
   }: {
     calculation: Calculation;
+    howFor: FileValues['howFor'];
     /** The sheet as the designer wrote it. */
     doc: LinedSheet;
     /** The unit that a value of the sheet is calculated in, by its name. */
@@ -79,11 +84,8 @@
   const pointRows = (pt: Record<string, number>): [string, string][] =>
     Object.entries(pt)
       .filter(([k]) => !POINT_HIDDEN.has(k))
-      .map(([k, v]) => {
-        // A ratio reads as a plain number: an SI prefix on one (`200m`) reads as a length.
-        const unit = QUANTITY_UNIT.get(k);
-        return [k, formatQuantity(v, unit)];
-      });
+      // A ratio reads as a plain number: an SI prefix on one (`200m`) reads as a length.
+      .map(([k, v]) => [k, formatQuantity(v, QUANTITY_UNIT.get(k))]);
 
   /** The operating point of each block, nested blocks included, for the Details tab. */
   const blockPoints = $derived.by(() => {
@@ -102,20 +104,21 @@
 
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
 {#snippet opPoint(pt: Record<string, number>, name: string)}
-  {@const rows = pointRows(pt).map(([k, v]) => ({
-    k,
-    v,
-    mark: errors.value(`point:${name}.${k}`, shownPoint, `${name}.${k}`, pt[k], {
-      what: `${qLabel(k)} of ${escapeHtml(name)}`,
-      unit: QUANTITY_UNIT.get(k),
-    }),
-  }))}
+  {@const rows = pointRows(pt).map(([k, v]) => {
+    const what = `${qLabel(k)} of ${escapeHtml(name)}`;
+    const of = `${name}.${k}`;
+    const html = escapeHtml(v);
+    const unit = QUANTITY_UNIT.get(k);
+    const mark = errors.value(`point:${of}`, shownPoint, of, pt[k], { what, unit });
+    return { k, what, value: { html, mark, list: howFor(of, html) } };
+  })}
+  {@const first = rows.find(({ value }) => hasList(value))?.k}
   <details class="sop" data-op-point={name}>
     <summary title={CONTROL_HELP.operatingPoint}>{name}</summary>
     <div class="sopgrid">
-      {#each rows as { k, v, mark } (k)}<span class="sopq">{@html qLabel(k)}</span><span
-          class="sopv">{v}<ErrorMark {mark} about={k} /></span
-        ><ErrorReason {mark} />{/each}
+      {#each rows as { k, what, value } (k)}<span class="sopq">{@html qLabel(k)}</span><span
+          class="sopv"><FileValue {what} {value} isNext={k !== first} isInText /></span
+        ><ErrorReason mark={value.mark} />{/each}
     </div>
   </details>
 {/snippet}

@@ -759,9 +759,10 @@ One length can be left to the requirements. [The search](#a-length-found-from-th
 shortest length at which they pass, or the longest where the design has the goal `{ "max": "L_in" }`. It
 starts by itself, and these rules hold:
 
-- Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
-  its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
-  again`. After a reload it reads `found`, because the design holds the length and not its reason.
+- Under the field stands the requirement that sets the length, for example `Av sets it`. A press on these
+  words opens [the reason](#a-length-found-from-the-requirements). While the search runs, the line reads
+  `6 tried · stop`, and after a stop `out of date · find again`. After a reload it reads `found`, because the
+  design holds the length and not its reason.
 - A grey line under the row can say that a length between two of the table could pass too, for example
   `A length near 850 nm could pass too. Simulate it to find out.` Nothing is wrong there, so it has no
   warning colour. It has no button, because a simulator makes the table. Where a length of another
@@ -827,22 +828,59 @@ V_GS and V_DS, `Nodes` has the voltages, and a requirement has its value and its
 hold:
 
 - A value that the tool finds stands on the sunk ground of its field, in place of `find`.
-- A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
-  it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
-  and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
-  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Where the entry
-  of a part has a mistake, it names the part, as in `waits for M1`. Without a
-  table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
-  it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
-  there`.
+- A number that is not calculated is a hatch. A press on it opens a list with one sentence, which says what it
+  waits for, for example `This waits for gm/ID of M1.` A screen reader reads the same words. With more than
+  two reasons, it gives the first two and a count, such as `and 2 more`. Where a search finds no solution, it
+  names the node, as in `This waits for V(tail).` Where nothing defines a name, it names it, as in `This waits
+  for nope.` Where the entry of a part has a mistake, it names the part, as in `This waits for M1.` Without a
+  table it says `Not calculated, because transistor M3 has no table.` Where currents only leave a node, it
+  says `Not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it there.`
 - A number of the design has its address as its name, such as `M1.gm_id`. The Sensitivity tab and the Sweep
   tab say `gm/ID of M1`.
 - A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
   the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V, but its range ends at
   0.5 V.` A copied result has no rows, so it keeps the name of the file.
 
-**The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
-(`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:
+**A press on a calculated number opens how it was calculated** (`FileValue.svelte`, `sumlist.ts`). The list
+stands just below the number (`SumList.svelte`). W of `M1`, for example, reads:
+
+| W of M1 | | 1.587 µm |
+|-|-|-|
+| I<sub>D</sub> / (I<sub>D</sub>/W) | | |
+| I<sub>D</sub> | KCL at node tail | 10 µA |
+| I<sub>D</sub>/W | table at gm/ID 15, L 500 nm, V<sub>DS</sub> 692.6 mV, V<sub>SB</sub> 486.3 mV | 6.3 µA/µm |
+
+These rules hold:
+
+- **The list shows the calculation that gave the number.** Its equation and its parts come
+  [with the result](sheet-format.md#the-calculation-of-a-number), and the screen never writes an equation of
+  its own. Otherwise a list could show a correct equation that the tool did not use.
+- **A new calculated number comes with its list.** These have one now: W, I_D, V_GS and V_DS of a transistor,
+  the voltage of a node, the value and the margin of a requirement, the result of an equation, and each number
+  of an operating point under `Details`. A number that you typed has none.
+- The head has the name and the number as the row shows it. A gain in dB also has its ratio, for example
+  `= 30.54`, because the equation reads the ratio.
+- Each part has one row with its name and its number. A transistor in the head is not named again in the rows,
+  as long as every part belongs to it.
+- A sentence below the rows says what the equation does not say: `KCL at node tail sets it.`, `V(out) is the
+  voltage where KCL holds.` or `Read from the table of nch at this point.` The list of a read of the table has
+  no equation. Its rows are the point of the read.
+- The list of a requirement is about the point that the row shows, and the head names that point where it is not
+  the design on the screen, for example `at ss · −40 °C`. Numbers of two points never stand in one list.
+- Only a press opens the list of a number, because the numbers of a row stand close together and the pointer
+  crosses many of them. A number has no mark at rest. A dotted underline shows under the pointer and with the
+  focus.
+- A second press, a press elsewhere and Escape close the list. The focus then stays on the number. Only one
+  list is open at a time.
+- The Tab key goes to the first number of a row, and the left and right arrow keys go to the others. A sheet
+  has many numbers, and the Tab key would otherwise stop at each one.
+- The last line of the list of a node is `type a value` where the node takes one. It opens the field.
+- The list stays inside the window. Its words wrap, and its numbers do not.
+- ± and its reason stay a press of their own beside the number (`ErrorReason.svelte`), because they say how
+  exact the number is and not where it comes from.
+
+**The capacitance of a node in an equation opens the list of its parts.** `C(mir)` has a dotted underline
+there (`Equation.svelte`), because nothing else on the screen has its number. These rules hold:
 
 - The focus opens the list, and so does the pointer after 150 ms on the name. So the list stays closed
   while the pointer only crosses the name. It closes when they leave. A click or a tap keeps it open
@@ -865,9 +903,6 @@ hold:
   the reason names the part or the column.
 - A part below 1 fF still reads in femtofarads, for example `0.6102 fF`, because the formatter has no
   smaller prefix.
-
-The list takes its columns as data (`sumlist.ts`), so another list of what makes up a number uses the same
-component.
 
 **The line under the title always says what stops the numbers.** It gives the first of these that the sheet
 has, and each name leads to its field or its row:
@@ -1132,6 +1167,23 @@ A found length on its limit takes no warning colour, because the preferred end p
 range sets the length, the line under the field reads `your range sets it`. When the table ends first, it
 reads `no requirement limits it`. The texts never say that a length is the shortest possible, because one
 between two lengths of the table could pass.
+
+**A press on that line opens why the search took this length** (`foundList` in `sumlist.ts`). The field takes
+the press on the number itself, because you can type there. The list compares two lengths of the table by the
+one requirement that decided:
+
+| L of ldr, the shortest that passes | | 1 µm |
+|-|-|-|
+| 1 µm | offset 9.211 mV ≤ 10 mV | +8 % |
+| 700 nm | offset 10.23 mV ≤ 10 mV | −2 % |
+
+- The first row is the found length, and the second one is the next length toward the shortest, or toward the
+  longest where the design asks for that. The numbers are those of the search, so the list starts no
+  calculation.
+- The name of the requirement leads to its row. Where several conditions are checked, the row also names the one
+  that decided.
+- Where no requirement limits the length, one row reads `the shortest in the table` or `the end of your range`.
+  Where the design has no answer at the next length, that row gives the reason in place of the numbers.
 
 **The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
 It starts when you finish an edit, and when the tables or the checked conditions change. A new edit cancels
@@ -1421,7 +1473,10 @@ device has several. The device that the header selects stays as it is, because a
 the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
-names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
+names what sets it, for example `KCL at node tail sets it.` or `The table at gm/ID, L, VDS and VSB sets it.`
+A click on it leads there in the sheet. The sentence comes from the same record as
+[the list of the number](#the-design-tab-of-a-sheet-with-a-circuit), so the two always name one source. A
+length or a width that follows another transistor names that one. The
 fields are those of the sheet, so they take the same expressions and give the same messages. A text with a
 mistake stays in its field, in red. An equation such as `M3.gm_id` takes the field away, because the value
 is then no choice.

@@ -8,7 +8,9 @@
 import {
   GROUND,
   andList,
+  kclLine,
   lengthText,
+  lineText,
   nodeVoltageName,
   placeWords,
   sheetFile,
@@ -40,6 +42,7 @@ import {
 } from './rownotes';
 import { heldPathOf, statedPlaces, type CoveredPlace } from './simplifications';
 import { mistakeWords } from './typingwords';
+import type { SumList } from './sumlist';
 import { NEAR_MISS, type CheckMark } from './verdict';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, statedAt } =
@@ -202,16 +205,21 @@ export interface EquationRow {
   readonly waitsFor: readonly string[];
 }
 
-/** What stands at the place of a number: the number with its unit and its table error, the names of what it
- *  waits for as safe HTML, or why it has none. */
+/** What stands at the place of a number: the number with its unit, its table error and the list of how it was
+ *  calculated, the names of what it waits for as safe HTML, or why it has none. A number that the designer
+ *  typed has no list. */
 export type ShownValue =
-  | { readonly html: string; readonly mark?: ErrorMark }
+  | { readonly html: string; readonly mark?: ErrorMark; readonly list?: () => SumList }
   | { readonly waitsFor: readonly string[] }
   | { readonly why: string };
 
 /** The table error that a number shows. */
 export const markOf = (value: ShownValue | undefined): ErrorMark | undefined =>
   value && 'html' in value ? value.mark : undefined;
+
+/** Whether a press on what stands at the place of a number opens a list. A place without a number says why. */
+export const hasList = (value: ShownValue | undefined): boolean =>
+  !value || !('html' in value) || value.list !== undefined;
 
 /** The most names that the text of a hatched cell gives. */
 const MOST_NAMES = 2;
@@ -230,6 +238,9 @@ export interface RequirementPoint {
   readonly value: number;
   readonly valueHtml: string;
   readonly marginHtml: string;
+  /** How the value and the margin were calculated at this point. */
+  readonly valueList?: () => SumList;
+  readonly marginList?: () => SumList;
   readonly status: Exclude<CheckMark, 'na'>;
   readonly mark?: ErrorMark;
   /** Set where the margin is smaller than its table error, so the table can't decide. */
@@ -1222,9 +1233,10 @@ function lengthNotes(
 /** Why a statement is one too many. The current balance of a node gives the value, or the other
  *  statements do. */
 function givenBy(what: string, balances: readonly string[], others: readonly string[]): string {
-  if (balances.length === 1)
-    return `KCL at ${escapeHtml(nodeName(balances[0]))} already gives ${what}.`;
-  if (balances.length || !others.length) return `KCL already gives ${what}.`;
+  if (balances.length || !others.length) {
+    const law = kclLine(balances.length === 1 ? nodeName(balances[0]) : undefined);
+    return `${escapeHtml(lineText(law))} already gives ${what}.`;
+  }
   const by = others.length > 3 ? [...others.slice(0, 2), `${others.length - 2} more`] : others;
   return `${andList(by)} already ${by.length > 1 ? 'give' : 'gives'} ${what}.`;
 }
@@ -1399,10 +1411,6 @@ function conflictWith(
       .tooMany.find(({ statements: [first] }) => first.name === name && first.key === q)
   );
 }
-
-/** The nodes whose current balance gives the drain current of a transistor that states none. */
-export const balancesOfCurrent = (pair: Pair, row: TransistorRow): readonly string[] =>
-  conflictWith(pair, row, 'id')?.balances ?? [];
 
 /** The quantities that can take the place of `quantity` in the row of a transistor, with the reason for
  *  each one that the sheet gives already. */

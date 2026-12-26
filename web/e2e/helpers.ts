@@ -569,6 +569,10 @@ export async function loadSheetFile(page: Page, doc: object): Promise<void> {
   });
 }
 
+/** The list that a name or a number opened. Only one is open at a time. */
+export const openList = (page: Page): Locator =>
+  page.locator('[popover][role="group"]:popover-open');
+
 /** Opens a sheet file beside its tables. */
 export async function open(
   page: Page,

@@ -6,9 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
 import { inWords, type RequirementResult } from './filerows';
-import { ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
-import { nameHtml } from './filevalues';
-import { htmlPlain } from './labels';
+import { linesOf, ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
+import { htmlPlain, nameHtml } from './labels';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -284,16 +283,9 @@ describe('the list of the parts of the capacitance of a node', () => {
   });
   const W = table.meta.W as number;
   const drain = { cdd: 1e-9 * W, cgd: 3e-10 * W };
-  const plain = (html: string): string => withSpaces(htmlPlain(html));
   const listed = ({ values }: ReturnType<typeof shown>, name: string): string[] | undefined => {
     const list = values.listOf(name);
-    return (
-      list && [
-        [list.nameHtml, list.wordsHtml, list.totalHtml].map(plain).join(' | '),
-        ...list.rows.map((cells) => cells.map(plain).join(' | ')),
-        ...list.notes.map(plain),
-      ]
-    );
+    return list && linesOf(list);
   };
 
   it('has each transistor and capacitor on the node, the largest first', () => {

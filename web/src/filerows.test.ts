@@ -206,7 +206,7 @@ describe('a statement that is one too many', () => {
     const id = typed(complete, [['transistors', 0, 'id'], '5u']);
     const { messages } = rowsOf(id, {}, { sheet: '', list: 'transistors', name: 'M0', key: 'id' });
     expect(htmlPlain(messages.get('transistors.0.id')!.html)).toBe(
-      'KCL at IB already gives ID of M0.',
+      'KCL at node IB already gives ID of M0.',
     );
   });
 });
@@ -223,7 +223,7 @@ it('gives the reason for each quantity that the sheet has already', () => {
     'id',
   ]);
   expect(options.flatMap(({ givenHtml }) => (givenHtml ? [htmlPlain(givenHtml)] : []))).toEqual([
-    'KCL at IB already gives ID.',
+    'KCL at node IB already gives ID.',
   ]);
 });
 
