@@ -129,7 +129,9 @@ interface Running extends Pending {
 }
 
 /** What takes the messages of the page: a worker, or the page itself (pagePort). */
-export interface Port extends Pick<Worker, 'postMessage' | 'terminate'> {
+export interface Port {
+  postMessage(message: ToWorker, handedOver?: Transferable[]): void;
+  terminate(): void;
   /** Whether it can read parts of a file, known once it has loaded. */
   readonly readsFiles: Promise<boolean>;
 }
@@ -170,7 +172,7 @@ function startWorker(
   };
   w.onerror = (e) => ended(e, hasLoaded);
   return {
-    postMessage: w.postMessage.bind(w) as Port['postMessage'],
+    postMessage: (message, handedOver = []) => w.postMessage(message, handedOver),
     terminate: () => w.terminate(),
     readsFiles: promise,
   };
@@ -207,7 +209,7 @@ export const checkValues = (t: AnyTable, values: Values): Promise<Checked['check
   askOnce(
     async (port) => {
       const check = [plainHeader(t), await readableBy(port, values)] as [TableHeader, Values];
-      port.postMessage({ check } satisfies ToWorker);
+      port.postMessage({ check });
     },
     (m) => ('checked' in m ? m.checked : undefined),
   );
@@ -221,7 +223,7 @@ export async function checkTable(t: AnyTable, at: AnyTable = t): Promise<Checked
 /** The present form of a table that an earlier build stored, made off the page's thread. */
 export const renewTable = (renew: DeviceTable): Promise<ReadTable> =>
   askOnce(
-    async (port) => port.postMessage({ renew } satisfies ToWorker),
+    async (port) => port.postMessage({ renew }),
     (m) => ('renewed' in m ? m.renewed : undefined),
   );
 
@@ -237,7 +239,7 @@ function shareLimit(change: () => void): void {
   change();
   const limit = LIMIT / (calculating.size + 1);
   keepAtMost(limit);
-  for (const port of calculating) port.postMessage({ limit } satisfies ToWorker);
+  for (const port of calculating) port.postMessage({ limit });
 }
 
 function plainRefs(refs: SheetRefIndex): [string, SheetRefHit][] {
@@ -541,7 +543,7 @@ export class SheetEvaluator {
     // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
     // of what it evaluates rather than of the whole bench.
     for (const uid of [...this.#given.keys()]) if (!keep.has(uid)) this.#given.delete(uid);
-    port.postMessage({ keep: [...keep] } satisfies ToWorker);
+    port.postMessage({ keep: [...keep] });
     try {
       for (const t of evaluated) {
         await this.#give(port, t);
@@ -567,7 +569,7 @@ export class SheetEvaluator {
       const give = async (): Promise<void> => {
         const { table, values } = await heldTable(t);
         const readable = port.readsFiles.then((can) => (can ? values : blockBytes(t)));
-        port.postMessage({ table: [uid, table, await readable] } satisfies ToWorker);
+        port.postMessage({ table: [uid, table, await readable] });
       };
       giving = give();
       giving.catch(() => given.delete(uid));

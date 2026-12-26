@@ -232,7 +232,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
   await selectCondition(page, 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -262,7 +262,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // One chosen condition, not held: the design was sized there.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss] });
   await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
   let sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
@@ -270,14 +270,14 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // The same, held: the nominal design held at ss.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss], sheetCornerHold: true });
   await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
 
   // Every condition.
   await rewrite({ sheetCornerMode: 'all', sheetCornerKeys: undefined, sheetCornerHold: undefined });
   await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -288,7 +288,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // Following the clicked table, which nothing stored: the nominal alone.
   await rewrite({ sheetCornerMode: 'active' });
   await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -325,7 +325,7 @@ const sheetPanels = (page: Page) =>
 /** Two tables loaded (tt and ss) and `n` sheet panels added at tt. */
 async function benchWithSheets(page: Page, n: number) {
   await page.goto('/');
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
   await selectCondition(page, 'tt');
   for (let i = 0; i < n; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(n);
@@ -334,7 +334,7 @@ async function benchWithSheets(page: Page, n: number) {
 
 const reloadBench = async (page: Page) => {
   await page.reload();
-  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo-coarse.mostab.csv', 'demo-ss-coarse.mostab.csv');
 };
 
 test('a stored bench whose panels chose differently runs every condition any of them ran, and says so', async ({
