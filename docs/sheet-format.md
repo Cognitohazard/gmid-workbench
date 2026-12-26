@@ -991,11 +991,11 @@ An end of an operating range that is an expression is calculated once, at the ba
 
 A transistor is usually read between the points that its table stores. The curve between them is not exact. The tool estimates this error by leaving out a stored point and reading it back from its neighbours. It then calculates the design on tables that are shifted by this error, and the change of a result is its table error.
 
-The error along each axis adds to the others. It is zero at a stored point, so a stored length removes the largest part of it. It is an estimate from the table alone, so the real error can be larger or smaller. The app marks a number whose error is above 1 %, or above 0.086 dB for a value in dB.
+The error along each axis adds to the others. Transistors with the same length and the same table are shifted together, so errors that cancel in a matched pair cancel here too. The errors at two lengths are not alike, so they add. A stored point has no error, so a stored length removes the largest part of it. It is an estimate from the table alone, so the real error can be larger or smaller. The app marks a number whose error is above 1 %, or above 0.086 dB for a value in dB.
 
 A critical requirement that misses by less than its table error makes the verdict `borderline`. Take a gain of 23.69 dB with a limit of 23.75 dB and a table error of 0.44 dB. The table can't tell this miss from a pass. The result says what to simulate, for example one transistor at its length.
 
-A proof that no design exists must also hold with the table error. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
+A proof that no design exists must also hold with the table error. It adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
 
 ## Sweeps
 

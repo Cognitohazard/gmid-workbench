@@ -21,7 +21,7 @@ vi.mock('./proofmargin', async (original) => {
   const withinTableError: typeof Margin.withinTableError = (miss, devices, again) => {
     if (devices.length) {
       const shift = { axis: 'none', by: 'near' } as const;
-      repeats.push({ miss, again: again({ table: devices[0].table, shift }) });
+      repeats.push({ miss, again: again({ shift, devices: devices.map((d) => d.device) }) });
     }
     return own.withinTableError(miss, devices, again);
   };
