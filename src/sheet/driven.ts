@@ -43,20 +43,8 @@ interface Question {
   readonly about?: ReadonlySet<string>;
   /** What a table gives without a searched value is a number, for example the width of a bias transistor with a
    *  typed gm/ID. Without it, all that a table gives moves. */
-  readonly hasNumbers?: true;
+  readonly hasNumbers?: boolean;
 }
-
-/** Whether a sheet with fixed sizes has at most one operating point. */
-export function onePointOf(circuit: Circuit): OnePoint {
-  let known = ANSWERS.get(circuit);
-  if (!known) {
-    const all = searchedIn(circuit);
-    known = atMostOnePoint(circuitFor(circuit, { free: all, stay: [], hold: all }));
-    ANSWERS.set(circuit, known);
-  }
-  return known;
-}
-const ANSWERS = new WeakMap<Circuit, OnePoint>();
 
 /** Two values that read each other move together, so nothing is said about one of them alone. */
 const UNSHOWN: OnePoint = { shown: false, reason: { kind: 'open', nodes: [] } };
@@ -109,10 +97,16 @@ export function oneWayOf(circuit: Circuit, x: string): OneWay {
 }
 
 /** A sheet as the circuit in which the searched voltages `names` are to be found. What waits for another
- *  searched value is left out. */
-export const circuitOfVoltages = (circuit: Circuit, names: readonly string[]): AskedCircuit => {
+ *  searched value is left out. A proof takes no number from a table (`hasNumbers`), because the table can be
+ *  off there. A voltage that a table gives is then found with the others, and a width that a table gives is not
+ *  known. */
+export const circuitOfVoltages = (
+  circuit: Circuit,
+  names: readonly string[],
+  hasNumbers: boolean,
+): AskedCircuit => {
   const ids = names.map((name) => `p:${name}`);
-  return circuitFor(circuit, { free: ids, stay: [], hold: ids, hasNumbers: true });
+  return circuitFor(circuit, { free: ids, stay: [], hold: ids, hasNumbers });
 };
 
 /** The unknowns that the searches of a circuit find. */

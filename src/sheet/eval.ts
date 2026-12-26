@@ -119,7 +119,6 @@ import {
 } from './lines';
 import { formatProblems } from './nodes';
 import { openedSheet } from './resolve';
-import { rangesOfTree } from './ranges';
 import { expressionProblem, unitOfRelation } from './units';
 import { repeatedStatements, unwalkedReport } from './wiring';
 import type {
@@ -454,7 +453,7 @@ function imposedWarnings(
  * top, the loops of the wiring that state a wire twice. Read once for each graph and each set of
  * imposed params, except the wiring, which the tables can change.
  */
-function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): StructureGates {
+function gatesOf({ asked, circuit, options }: Omit<Run, 'gates'>): StructureGates {
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
@@ -711,7 +710,6 @@ function evaluateNode(
   const run: Run = {
     ...opened,
     gates: gatesOf(opened),
-    ranges: rangesOfTree(opened.circuit, opts.imposed),
   };
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
   // beside the result (simplifiedReport); never where the run holds hardware or solved values.
@@ -842,7 +840,6 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
   const doc = withSearches({ ...simple, doc: stated });
   const asked: Asked = { ...simple, doc };
   const circuit = openCircuit(asked);
-  const ranges = doc === full.asked.doc ? full.ranges : rangesOfTree(circuit);
   // The sheet's own solved params in the order the structural analysis gives under the
   // simplification covering the sheet. A group they leave together is not searched here. A param
   // whose relation does not read it is refused by the full circuit's solve, once; here it is held
@@ -861,7 +858,6 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
     circuit,
     settings,
     gates,
-    ranges,
     options: Object.keys(held).length ? { imposed: held } : {},
   };
   const own = doc.params
@@ -920,7 +916,7 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
     if (!p || (i && a?.kind !== 'search')) return v;
     const [lo, hi] = a?.kind === 'search' ? a.range.range : [p.min ?? 0, p.max ?? 0];
     const tol = i
-      ? tolAt(unknownOf(doc, '', p, ranges), 0, settings.solveTolRel)
+      ? tolAt(unknownOf(doc, '', p, solution.ranges), 0, settings.solveTolRel)
       : settings.solveTolRel * (hi - lo);
     return lo < 0 && 0 < hi && Math.abs(v) < tol ? 0 : v;
   };
@@ -1055,7 +1051,7 @@ function withFullCircuit(
   { report, solution: simplified, values }: Simplified,
   full: Solution,
 ): SimplifiedReport {
-  const { asked, settings, ranges } = run;
+  const { asked, settings } = run;
   const { doc } = asked;
   const { sides } = full.report.pass.of.order;
   const isCalculated = (n: string): boolean => sides.get(n)?.calculated === true;
@@ -1096,7 +1092,7 @@ function withFullCircuit(
   const cost: SimplificationCost[] = [];
   for (const p of doc.params) {
     if (!solvedRelation(p) || !(p.name in values) || !(p.name in slope)) continue;
-    const u = unknownOf(doc, '', p, ranges);
+    const u = unknownOf(doc, '', p, full.ranges);
     const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
     const law = lawIn(run.circuit.tree, '', p.name);

@@ -109,22 +109,29 @@ export const withColumn = (column: string, value: number) => (text: string) => {
     .join('\n');
 };
 
-/** The table at another condition, with 1.5 times the output conductance. */
-export const slow = (text: string): string => {
-  let gds = -1;
+/** A table with other values in one column. */
+export const changed = (column: string, change: (value: number) => number) => (text: string) => {
+  let at = -1;
   return text
     .split('\n')
     .map((line) => {
-      if (line.startsWith('# corner')) return '# corner: ss';
-      if (line.startsWith('# temp')) return '# temp: -40';
       if (!line || line.startsWith('#')) return line;
       const cells = line.split(',');
-      if (gds < 0) gds = cells.indexOf('GDS');
-      else cells[gds] = String(1.5 * Number(cells[gds]));
+      if (at < 0) at = cells.indexOf(column);
+      else cells[at] = String(change(Number(cells[at])));
       return cells.join(',');
     })
     .join('\n');
 };
+
+/** The table at another condition, with 1.5 times the output conductance. */
+export const slow = (text: string): string =>
+  changed(
+    'GDS',
+    (gds) => 1.5 * gds,
+  )(text)
+    .replace(/^# corner.*$/m, '# corner: ss')
+    .replace(/^# temp.*$/m, '# temp: -40');
 
 /** The OTA with every value, a gain and a requirement on it. */
 export const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {

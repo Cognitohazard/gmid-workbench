@@ -2002,17 +2002,34 @@
       : undefined;
   };
   /** The first corner where the sized design has no operating point. The line names it where no
-   *  requirement fails with a value. */
-  const noPointAt = $derived.by((): { where: string; lines: readonly Line[] } | undefined => {
-    for (const r of runs)
-      for (const pt of r.points)
-        if (verdictOf(pt) === 'no-operating-point')
-          return {
-            where: several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? ''),
-            lines: pointLines(r, pt),
-          };
-    return undefined;
+   *  requirement fails with a value. Where the circuit has to hold a voltage, `text` gives it. */
+  const noPointAt = $derived.by(
+    (): { where: string; text?: Line; lines: readonly Line[] } | undefined => {
+      for (const r of runs)
+        for (const pt of r.points)
+          if (fails(pt) && stopOf(pt.verdict))
+            return {
+              where: several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? ''),
+              text: noPointLine(pt.verdict!),
+              lines: pointLines(r, pt),
+            };
+      return undefined;
+    },
+  );
+  /** What else can give such a corner an operating point, in a sheet file. The input that has to hold a voltage
+   *  can't, so another one is named. */
+  const mayGiveOne = $derived.by((): Line | undefined => {
+    if (!noPointAt || !rows || sheetVerdict !== 'non-compliant' || byValues) return undefined;
+    const text = (text: string) => ({ kind: 'text', text }) as const;
+    // The other input of a differential pair has a name that says enough. Other voltages have none.
+    const [input, ...others] = rows.outside.filter((row) => row.use === 'input' && row.nodes);
+    if (!noPointAt.text || !input || others.length)
+      return [text('Another supply or input voltage may give one.')];
+    const name = { kind: 'name', text: nodeVoltageName(input.nodes![0]) } as const;
+    return [text('Another supply or '), name, text(' may give one.')];
   });
+  /** Whether `Find how far each can go` has a value to change. It changes only a value with a name. */
+  const canFindReach = $derived(!!rows?.outside.some((row) => row.param !== undefined));
   /** The first point that is borderline because no search finds a result, although the table error allows one.
    *  A borderline requirement has a design, so the line gives its values instead. */
   const nearProof = $derived.by((): { text: Line; lines: readonly Line[] } | undefined => {
@@ -2026,7 +2043,8 @@
         const none = pt.verdict?.failed.find((f) => f.cause.kind !== 'fails');
         const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
         const text: Line =
-          isSized && none
+          (isSized && noPointLine(pt.verdict!)) ||
+          (isSized && none
             ? [
                 { kind: 'text', text: 'no ' },
                 { kind: 'name', text: none.name, ref: none },
@@ -2037,7 +2055,7 @@
                   kind: 'text',
                   text: `${VERDICT_WORDS['no-operating-point']} found at ${where}${allows}`,
                 },
-              ];
+              ]);
         return { text, lines };
       }
     return undefined;
@@ -2143,7 +2161,11 @@
    *  another condition, named by where it was sized. */
   const sizedWords = (r: ConditionRun): string =>
     r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condText(baseKey)}`;
-  const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
+  /** A checked point can have a verdict where some of its numbers are missing. It has its sizes too. */
+  const designCell = (r: ConditionRun): string =>
+    r.state === 'evaluated' || (r.design === 'checked' && !noAnswer(r.points[0]))
+      ? sizedWords(r)
+      : '';
   /** A condition's verdict: the worst of its own points (conditionVerdict). */
   const rowVerdict = (r: ConditionRun): ShownVerdict => shownAs(conditionVerdict(r));
   /** How many of the row's corners comply — the design point and each range end, the same
@@ -2182,7 +2204,7 @@
   };
   /** Whether a row's own point has no margin to report, so that the row gives the reason. */
   const unread = (r: ConditionRun): boolean => !passes(r.points[0]) && !pointCheck(r, 0);
-  /** That a circuit with fixed sizes has no operating point at a condition. */
+  /** That no operating point of a circuit with fixed sizes was found at a condition. */
   const noPointIn = ({ points: [{ verdict }] }: ConditionRun): Line | undefined =>
     verdict && noPointLine(verdict);
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
@@ -2465,7 +2487,9 @@
   const openVerdict = $derived(
     !rows || sheetVerdict !== 'undetermined' || openItems || isStopped
       ? undefined
-      : (openPoints[0]?.verdict ?? shownVerdict),
+      : openPoints.length
+        ? openPoints[0].verdict
+        : shownVerdict,
   );
   /** That a circuit with fixed sizes has no operating point, where only this keeps the verdict undetermined. */
   const noPoint = $derived(openVerdict && noPointLine(openVerdict));
@@ -3372,6 +3396,8 @@
     if (evaluator.busy('run'))
       return refused('The sheet is being evaluated; the netlist is written once it is done.');
     if (!result) return refused('The sheet was not evaluated at this condition.');
+    const none = stopOf(own) && noPointLine(own!);
+    if (none && own!.verdict === 'non-compliant') return refused(`${capital(lineText(none))}.`);
     if (own?.verdict === 'no-operating-point')
       return refused(
         `The design ${holding ? `has ${VERDICT_WORDS[own.verdict]} here` : `is ${VERDICT_WORDS.infeasible}`}.`,
@@ -4530,7 +4556,9 @@
             >
             <span class="lv" data-no-operating-point
               ><span class="g fail" aria-hidden="true">{CHIP.fail}</span>
-              {VERDICT_WORDS['no-operating-point']} at {noPointAt.where}</span
+              {#if noPointAt.text}{@render line(noPointAt.text)}{:else}{VERDICT_WORDS[
+                  'no-operating-point'
+                ]}{/if} at {noPointAt.where}</span
             >{:else if nearProof}<span class="lv">{@render word()}</span>
             <span class="lv" data-near-proof
               ><span class="g near" aria-hidden="true">{CHIP.borderline}</span>
@@ -4546,6 +4574,18 @@
         {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
             {mark}
           />{/each}
+        {#if mayGiveOne}
+          <p class="shint" data-may-give-one>
+            {@render line(mayGiveOne)}
+            {#if canFindReach}<button
+                type="button"
+                class="lact"
+                onclick={() =>
+                  showRow(root?.querySelector<HTMLElement>('[data-find-reach], [data-works-over]'))}
+                >Find how far each can go</button
+              > looks for it.{/if}
+          </p>
+        {/if}
         {#if shownVerdict?.circuit}
           <!-- What the core says of such a verdict (simplifiedHint), with a link to the setting. -->
           <p class="shint" data-simplified-hint>

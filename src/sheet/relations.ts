@@ -280,11 +280,14 @@ export class Relations {
   }
 
   /** The value or the equation that an expression is a name of, through the sheets around it. Undefined
-   *  for an expression that is more than a name. */
+   *  for an expression that is more than a name, and for names that lead back to themselves. */
   namedBy({ expr, binds }: Pick<Said, 'expr' | 'binds'>): string | undefined {
+    const passed = new Set<string>();
     let id: string | undefined;
     let next: string | undefined = binds[expr.trim()];
     while (next !== undefined && this.given.has(next)) {
+      if (passed.has(next)) return undefined;
+      passed.add(next);
       id = next;
       const [said]: readonly Said[] = this.given.get(id)?.said ?? [];
       next = said?.binds[said.expr.trim()];
@@ -646,6 +649,8 @@ export class Relations {
       const id = nodeId(w);
       if (kind === 'balanced' || !read.has(id) || this.toFind.has(w) || this.ofCopies.has(w))
         continue;
+      // The voltage of a port that a feedback loop drives follows from the node that the loop holds.
+      if (this.driven.has(w)) continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
       const stuck = this.stuck.get(w);
@@ -657,8 +662,7 @@ export class Relations {
         if (stuck && stuck.about.devices!.length > 1) this.oneWay.set(`s:${w}`, stuck.about);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.set(`s:${w}`, at);
-      } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w) && !isCoupled)
-        this.empty.set(w, at);
+      } else if (kind !== 'part' && !stated.has(id) && !isCoupled) this.empty.set(w, at);
     }
   }
 

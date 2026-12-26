@@ -6,10 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import { Calculation } from '../sheet/calculate';
 import { openCircuit, type Circuit } from '../sheet/circuit';
-import { onePointOf } from '../sheet/driven';
 import { channelLookup } from '../sheet/eval';
 import { REFS, loadLibrary } from '../sheet/library.fixtures';
 import { linesOf, type LinedSheet } from '../sheet/lines';
+import { onePointOf } from '../sheet/lines.fixtures';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import { resolveSheetRefs } from '../sheet/resolve';
 import { rootParts } from '../sheet/stretches';

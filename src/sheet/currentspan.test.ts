@@ -6,8 +6,15 @@ import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import { makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
-import { currentLimits, dropLengths, type Range, type SizedTransistor } from './currentspan';
+import {
+  currentLimits,
+  dropLengths,
+  type LimitsBy,
+  type Range,
+  type SizedTransistor,
+} from './currentspan';
 import { numbersFrom } from './file/file.fixtures';
+import { shifted, shiftsAnywhere } from './tableshift';
 
 const [L, W] = [5e-7, 1e-5];
 const n = generateDemoDevice({
@@ -46,13 +53,24 @@ const joined = ([d, g, s, b]: readonly number[], pins: Pins): number[] => [
 
 /** Compares the limits over random ranges with the current at points in them. Returns the number of points
  *  that lie outside, how many of the points have a transistor that conducts backward, and how many have no
- *  current. */
-function compared(table: DeviceTable, polarity: 'n' | 'p', pins: Pins, onlyInTable = false) {
+ *  current. The points are read from the table `real`. */
+function compared(
+  table: DeviceTable,
+  polarity: 'n' | 'p',
+  pins: Pins,
+  { real = table, limitsBy, ...at }: { real?: DeviceTable; limitsBy?: LimitsBy; L?: number } = {},
+) {
   const highest = 1.8;
-  const limits = currentLimits({ polarity, table, W, L, ...pins, onlyInTable })!;
+  const sized = { polarity, W, L, ...at, ...pins };
+  const limits = currentLimits({ ...sized, table, limitsBy })!;
+  const exact = currentLimits({
+    ...sized,
+    table: real,
+    limitsBy: limitsBy === 'with-error' ? 'table' : limitsBy,
+  })!;
   const next = numbersFrom(11);
   const between = ({ low, high }: Range): number => low + (high - low) * next();
-  const [out, at] = [
+  const [out, point] = [
     { low: 0, high: 0 },
     { low: 0, high: 0 },
   ];
@@ -68,14 +86,14 @@ function compared(table: DeviceTable, polarity: 'n' | 'p', pins: Pins, onlyInTab
     for (let k = 0; k < 10; k++) {
       const v = joined(ranges.map(between), pins);
       const [vd, vg, vs, vb] = v.map((x): Range => ({ low: x, high: x }));
-      limits(vd, vg, vs, vb, at);
+      exact(vd, vg, vs, vb, point);
       if (v[0] < v[2] !== (polarity === 'p')) turned++;
-      if (at.low > at.high) {
+      if (point.low > point.high) {
         none++;
         continue;
       }
       const slack = 1e-9 * Math.max(Math.abs(out.low), Math.abs(out.high));
-      if (!(at.low >= out.low - slack && at.high <= out.high + slack)) outside++;
+      if (!(point.low >= out.low - slack && point.high <= out.high + slack)) outside++;
     }
   }
   return { outside, turned, none };
@@ -118,10 +136,31 @@ describe('the limits of a current', () => {
       for (const [, own] of pins) expect(compared(noisy(n, share), 'n', own).outside).toBe(0);
   });
 
+  it('hold every point of the tables that the error allows, where they take it in', () => {
+    // This length is between two of the table, and the first step of V_DS has no estimate of its error.
+    const between = 4.2e-7;
+    for (const [table, polarity] of [
+      [n, 'n'],
+      [signedMirrorDemo(n), 'p'],
+    ] as const) {
+      const shifts = shiftsAnywhere(table, between)!.flat();
+      expect(new Set(shifts.map(({ axis }) => axis))).toEqual(new Set(['l', 'vds', 'vsb']));
+      for (const own of [APART, { ...APART, isDiode: true }]) {
+        const outside = (limitsBy: LimitsBy): number[] =>
+          shifts.map((by) => {
+            const real = shifted(table, by);
+            return compared(table, polarity, own, { real, limitsBy, L: between }).outside;
+          });
+        expect(outside('with-error')).toEqual(shifts.map(() => 0));
+        expect(Math.max(...outside('table'))).toBeGreaterThan(100);
+      }
+    }
+  });
+
   it('hold the points inside a table alone, where only these count', () => {
     // With its body on its drain, V_SB is never above 0 V.
     for (const own of pins.map(([, p]) => p).filter((p) => !p.bodyOnDrain)) {
-      const { outside, none } = compared(n, 'n', own, true);
+      const { outside, none } = compared(n, 'n', own, { limitsBy: 'in-table' });
       expect(outside).toBe(0);
       // The other points have a transistor that conducts backward, or a V_SB outside the table.
       expect(none).toBeGreaterThan(1000);
@@ -129,7 +168,7 @@ describe('the limits of a current', () => {
     }
     const none = { low: 0, high: 0 };
     const [low, high] = [0, 1.8].map((x): Range => ({ low: x, high: x }));
-    currentLimits({ polarity: 'n', table: n, W, L, ...APART, onlyInTable: true })!(
+    currentLimits({ polarity: 'n', table: n, W, L, ...APART, limitsBy: 'in-table' })!(
       low,
       high,
       high,
@@ -140,7 +179,7 @@ describe('the limits of a current', () => {
     // The current of this table falls with V_DS in saturation.
     const [id, vds] = ['id', 'vds'].map((name) => n.grid.quantities.get(name)!);
     const table = withColumns(n, { id: id.map((i, k) => i * (2 - vds[k] / 1.8)) });
-    const limits = currentLimits({ polarity: 'n', table, W, L, ...APART, onlyInTable: true })!;
+    const limits = currentLimits({ polarity: 'n', table, W, L, ...APART, limitsBy: 'in-table' })!;
     const to = (low: number, high = low): Range => ({ low, high });
     const [first, last, all] = [to(1), to(1.4), to(1, 1.4)].map((d) => {
       const out = to(0);

@@ -131,6 +131,17 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
   return { found, isAll, parts };
 }
 
+/** Whether some part of the ranges can't be removed. This shows less than a solution, because the limits of the
+ *  terms can be wider than what they stand for. Undefined where the search came to its limit before it knew. */
+export function isSomeLeft(
+  problem: Problem,
+  { narrow, most }: Pick<CutOptions, 'narrow' | 'most'>,
+): boolean | undefined {
+  const cutter = new Cutter(problem);
+  const { left, isAll } = cutter.search(cutter.whole(), narrow, most, 1);
+  return left.length ? true : isAll ? false : undefined;
+}
+
 /** The solutions of one problem while its ranges shrink. */
 class Cutter {
   readonly #problem: Problem;
@@ -204,16 +215,17 @@ class Cutter {
     return { values, error, width };
   }
 
-  /** Cuts a box until each range in what is left is at most `width` wide. */
+  /** Cuts a box until each range in what is left is at most `width` wide, or until `enough` boxes are left. */
   search(
     box: Box,
     width: number,
     most: number,
+    enough = Infinity,
   ): { readonly left: readonly Box[]; readonly isAll: boolean; readonly parts: number } {
     const left: Box[] = [];
     const open = [box];
     let parts = 0;
-    while (open.length && parts < most) {
+    while (open.length && parts < most && left.length < enough) {
       parts++;
       const { low, high } = open.pop()!;
       const [lo, hi] = [low.slice(), high.slice()];

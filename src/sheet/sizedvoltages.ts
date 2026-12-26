@@ -7,7 +7,7 @@
 
 import type { Circuit } from './circuit';
 import { circuitOfVoltages, type FromNode } from './driven';
-import type { Range } from './currentspan';
+import { lackingAxis, type LimitsBy, type Range } from './currentspan';
 import {
   openVoltages,
   type CircuitPart,
@@ -15,7 +15,12 @@ import {
   type OperatingPoints,
   type PointVoltage,
 } from './operatingpoints';
+import type { SizedCircuit } from './onepoint';
+import type { ProofGap } from './proof';
+import type { NoPointDirection, OpenLoop } from './states';
+import { sourceNodes } from './sources';
 import { solvedReadBy } from './structure';
+import { shiftsOfSized } from './tableshift';
 
 /** The operating points of a sheet with the searched voltages that they give. */
 export interface SizedVoltages extends Pick<OperatingPoints, 'isAll'> {
@@ -31,29 +36,42 @@ export const onlyPoint = (
   found?.isAll && found.points.length === 1 ? found.points[0] : undefined;
 
 /** Every operating point as far as the searched values `among` need it, or undefined where none of them is a
- *  voltage that follows from known sizes. With `isBeyond`, they are the points with a node beyond the sources too
- *  (see openVoltages). */
+ *  voltage that follows from known sizes. */
 export function sizedVoltages(
   circuit: Circuit,
   among: readonly string[],
-  isBeyond = false,
 ): SizedVoltages | undefined {
-  const of = openedFor(circuit, among, isBeyond);
+  const of = openedFor(circuit, among);
   if (!of) return undefined;
   const { points, isAll } = of.open.pointsFor([...of.ways.values()].map(({ node }) => node));
   return { isAll, points: points.map((point) => valuesAt(of.ways, point)) };
+}
+
+/** The only operating point where a node can lie beyond the sources too, and an ideal current source that would have
+ *  less than 0 V across it there. */
+export function pointBeyond(circuit: Circuit, among: readonly string[]) {
+  const of = openedFor(circuit, among, 'in-table');
+  const nodes = [...(of?.ways.values() ?? [])].map(({ node }) => node);
+  const point = onlyPoint(of?.open.pointsFor(nodes));
+  if (!of || !point) return undefined;
+  const { flat, currentOf } = of.sized;
+  const voltageOf = (w: string): number | undefined => point.get(w)?.at;
+  const source = flat.elements.find((e) => {
+    if (e.element.kind !== 'I') return false;
+    const ends = sourceNodes(flat, e, currentOf(e), voltageOf) ?? [];
+    const [high = NaN, low = NaN] = ends.map(voltageOf);
+    return high < low;
+  });
+  return { values: valuesAt(of.ways, point), source };
 }
 
 /** The parts of a circuit that has no operating point, each by itself. */
 export interface SizedParts {
   /** The values that have exactly one solution without the others. */
   readonly found: ReadonlyMap<string, PointVoltage>;
-  /** The values of each part that has no solution, although every part that it depends on has one, and the nodes
-   *  at its transistors. */
-  readonly none: readonly {
-    readonly names: readonly string[];
-    readonly nodes: ReadonlySet<string>;
-  }[];
+  /** Each part that has no solution, although every part that it depends on has one, with the names of its
+   *  values. */
+  readonly none: readonly (CircuitPart & { readonly names: readonly string[] })[];
   /** The range that every voltage was looked for in. */
   readonly range: Range;
 }
@@ -83,8 +101,109 @@ export function sizedParts(circuit: Circuit, among: readonly string[]): SizedPar
   return { found, none, range: open.range };
 }
 
+/** A part of a circuit that has no operating point. */
+type NonePart = SizedParts['none'][number];
+
+/**
+ * What the error of the tables says of a part that has no operating point on the tables as they are (sizedParts):
+ * it still has none with the error, or the error can give it one.
+ */
+export function noneWithError(
+  circuit: Circuit,
+  among: readonly string[],
+  { names, devices }: NonePart,
+): NoPointDirection {
+  const of = openedFor(circuit, among, 'with-error');
+  const nodes = names.flatMap((name) => of?.ways.get(name)?.node ?? []);
+  const isKnown = of !== undefined && nodes.length === names.length;
+  const { reads, gaps } = shiftsOfSized(devices);
+  const [gap = isKnown ? gapIn(of, devices) : widthOfTable(circuit, names)] = gaps.verdict;
+  const allows = isKnown && !gap ? of.open.canHaveOne(nodes) : undefined;
+  if (allows === false) return { shown: true, checks: [] };
+  // A design can be simulated where no search is left for a size.
+  const isSized = among.every((name) => of?.ways.has(name));
+  return {
+    shown: false,
+    reason: {
+      kind: 'table-error',
+      lengths: reads.filter(({ axis }) => axis === 'l'),
+      ...(allows === undefined ? { gap: gap ?? { why: 'limit' } } : {}),
+      ...(allows && isSized ? { source: { simulate: 'design' } } : {}),
+    },
+  };
+}
+
+/** Why a circuit of known sizes can't be compared with the error of its tables. */
+function gapIn({ open }: Opened, devices: NonePart['devices']): ProofGap | undefined {
+  for (const { device, table, bodyOnSource } of devices) {
+    const axis = lackingAxis({ table, bodyOnSource });
+    if (axis) return { why: 'no-axis', axis, device };
+  }
+  return open.isOpen ? { why: 'supply' } : undefined;
+}
+
+/** The transistor whose width follows from a table, where this keeps a voltage from being found with the error of
+ *  the tables. */
+function widthOfTable(circuit: Circuit, names: readonly string[]): ProofGap {
+  const [asIs, withError] = [true, false].map((has) => circuitOfVoltages(circuit, names, has));
+  const by = asIs.flat.devices.find(
+    (device) => asIs.sizedOn(device).W !== undefined && withError.sizedOn(device).W === undefined,
+  );
+  return by ? { why: 'size', device: by.name } : { why: 'no-answer' };
+}
+
+/** A circuit without what a sheet requires of the voltages of the nodes `outputs`. */
+const withoutRequired = (sized: SizedCircuit, outputs: ReadonlySet<string>): SizedCircuit => ({
+  ...sized,
+  lines: sized.lines.filter((line) => [...line.keys()].some((x) => x && !outputs.has(x))),
+  reach: (w) => (outputs.has(w) ? undefined : sized.reach(w)),
+});
+
+/** Whether a part that has no operating point (sizedParts) can have one with other voltages at the nodes `outputs`,
+ *  which the sheet requires. An ideal current source can ask for more current than the part carries at any
+ *  voltage. */
+export function canHaveOther(
+  circuit: Circuit,
+  among: readonly string[],
+  { names }: Pick<NonePart, 'names'>,
+  outputs: ReadonlySet<string>,
+): boolean {
+  const of = openedFor(circuit, among, 'with-error');
+  if (!of) return true;
+  const nodes = names.flatMap((name) => of.ways.get(name)?.node ?? []);
+  const open = openVoltages(withoutRequired(of.sized, outputs), 'with-error');
+  return open?.canHaveOne([...nodes, ...outputs]) !== false;
+}
+
+/** The node `output` with the node `input` at the lowest and at the highest voltage of the sources. Undefined where
+ *  the circuit does not have exactly one operating point at each, and where the voltage to hold lies between the
+ *  two, because they then don't show why the input can't give it. */
+export function outputAtEnds(
+  circuit: Circuit,
+  among: readonly string[],
+  {
+    output,
+    input,
+    value,
+  }: { readonly output: string; readonly input: string; readonly value: number },
+): readonly [OpenLoop, OpenLoop] | undefined {
+  const of = openedFor(circuit, among);
+  if (!of) return undefined;
+  // Without the loop, nothing says what the output is.
+  const sized = withoutRequired(of.sized, new Set([output]));
+  const at = (v: number): OpenLoop[] => {
+    const open = openVoltages({ ...sized, reach: (w) => (w === input ? [v, v] : sized.reach(w)) });
+    const point = open?.given.has(output) ? onlyPoint(open.pointsFor([output])) : undefined;
+    return point ? [{ input: v, output: point.get(output)!.at }] : [];
+  };
+  const [low, high] = [of.open.range.low, of.open.range.high].flatMap(at);
+  if (!low || !high || (value - low.output) * (value - high.output) <= 0) return undefined;
+  return [low, high];
+}
+
 /** The circuit in which the searched voltages `among` are to be found, with the node that gives each of them. */
 interface Opened {
+  readonly sized: SizedCircuit;
   readonly open: OpenVoltages;
   readonly ways: ReadonlyMap<string, FromNode>;
 }
@@ -92,22 +211,22 @@ interface Opened {
 function openedFor(
   circuit: Circuit,
   among: readonly string[],
-  isBeyond = false,
+  limitsBy: LimitsBy = 'table',
 ): Opened | undefined {
   if ([...circuit.levels.values()].some((level) => level.bySimplification)) return undefined;
   const waitsFor = (name: string, left: readonly string[]): boolean =>
     solvedReadBy(circuit.graph, name).some((x) => among.includes(x) && !left.includes(x));
   let names = among;
   while (names.length) {
-    const sized = circuitOfVoltages(circuit, names);
+    const sized = circuitOfVoltages(circuit, names, limitsBy !== 'with-error');
     const ways = new Map(names.map((name) => [name, sized.fromNode(`p:${name}`)]));
-    const open = openVoltages(sized, isBeyond);
+    const open = openVoltages(sized, limitsBy);
     const given = names.filter((name) => {
       const way = ways.get(name);
       return way && !waitsFor(name, names) && open?.given.has(way.node);
     });
     if (open && given.length === names.length)
-      return { open, ways: ways as ReadonlyMap<string, FromNode> };
+      return { sized, open, ways: ways as ReadonlyMap<string, FromNode> };
     // What waits for a value that is left out is left out too.
     names = given;
   }

@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { N, OTA, P, slow, table, whole, withColumn } from './circuit';
+import { N, OTA, P, changed, slow, table, whole, withColumn } from './circuit';
 import { confirmImport, open, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
@@ -305,10 +305,10 @@ test('a search without a result names the voltage that has no value', async ({ p
   await expect(row('node.tail')).toBeInViewport();
 });
 
-test('a circuit without an operating point says so, and names its voltages', async ({ page }) => {
-  // Two small transistors in series cannot carry 1 mA at any voltage.
-  const [M1, M2] = OTA.transistors.map((t) => ({ ...t, L: 5e-7, W: 1e-6, gm_id: undefined }));
-  const stack = {
+/** Two transistors in series at a current, with typed sizes. */
+const stack = (I: number, L = 5e-7) => {
+  const [M1, M2] = OTA.transistors.map((t) => ({ ...t, L, W: 1e-6, gm_id: undefined }));
+  return {
     ...{ formatVersion: 3, title: 'Two in series', params: [] },
     ports: ['vdd', 'vin', 'vb', 'out'],
     imposed: { vdd: 1.8, vin: 0.7, vb: 1.2 },
@@ -316,18 +316,74 @@ test('a circuit without an operating point says so, and names its voltages', asy
       { ...M1, d: 'x', g: 'vin', s: 'gnd' },
       { ...M2, d: 'out', g: 'vb', s: 'x' },
     ],
-    elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-3 }],
+    elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: I }],
   };
-  const tables = [table(N), table(N, slow), table(P), table(P, slow)];
-  const { line, panel, design } = await open(page, stack, tables);
-  await expect(line).toContainText('Undetermined at tt · no operating point found');
+};
+
+test('a circuit without an operating point says so, and names its voltages', async ({ page }) => {
+  // These two cannot carry 1 mA at any voltage.
+  const { line, panel, design } = await open(page, stack(1e-3), [table(N), table(N, slow)]);
+  const reason = 'KCL has no solution for V(x) and V(out) together.';
+  await expect(line).toContainText(`Infeasible at tt: ${reason}`);
   await panel.getByText('why', { exact: true }).first().click();
-  await expect(panel).toContainText('KCL has no solution for V(x) and V(out) together.');
   await expect(panel).toContainText('The tool went through every value from 0 V to 1.8 V.');
 
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  const corner = design.locator('table').getByRole('row').nth(1);
-  await expect(corner).toContainText('no operating point found');
+  await expect(design.locator('table').getByRole('row').nth(1)).toContainText(reason);
+});
+
+test('a circuit that only the table error gives an operating point is borderline', async ({
+  page,
+}) => {
+  // At a length between two stored ones, the error of the table is larger.
+  const { line, panel, design } = await open(page, stack(4e-5, 7e-7), [table(N), table(N, slow)]);
+  const reason = 'no operating point found, but the table error allows one';
+  await expect(line).toContainText('Borderline at tt');
+  await expect(line).toContainText(`${reason} simulate the design to find out`);
+  await panel.getByText('why', { exact: true }).first().click();
+  await expect(panel).toContainText('The error of the tables allows a solution.');
+
+  // The other condition is not calculated then, and the line names it with its own reason.
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  await expect(design.locator('table').getByRole('row').nth(1)).toContainText(reason);
+  await expect(line).toContainText('Undetermined at ss, −40 °C The design point is borderline.');
+});
+
+test('a design without an operating point at a corner is non-compliant there', async ({ page }) => {
+  // The transistors carry less there.
+  const weak = (text: string): string => changed('ID', (id) => 0.7 * id)(slow(text));
+  const { line, design } = await open(page, stack(3.9e-5), [table(N), table(N, weak)]);
+  await expect(line).toContainText('Feasible at tt');
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
+  await expect(line).toContainText('✗ no operating point at ss, −40 °C');
+});
+
+test('the line names the voltage that can no longer hold the output at a corner', async ({
+  page,
+}) => {
+  // The first transistor carries the current there only with more V_DS than this output voltage leaves.
+  const weak = (text: string): string => changed('ID', (id) => 0.9 * id)(slow(text));
+  const { imposed, transistors, ...rest } = stack(4e-5);
+  const held = {
+    imposed: { vdd: imposed.vdd, vin: imposed.vin },
+    transistors: transistors.map((t) => ({ ...t, region: 'none' })),
+    ...{ required: { 'V(out)': 0.8 }, feedback: { out: 'vb' } },
+  };
+  const { line, panel, design } = await open(page, { ...rest, ...held }, [
+    table(N),
+    table(N, weak),
+  ]);
+  await expect(line).toContainText('Feasible at tt');
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  await expect(line).toContainText('✗ no V(vb) gives V(out) = 0.8 V at ss, −40 °C');
+  // The circuit has an operating point there, but not with this output voltage.
+  const row = design.locator('table').getByRole('row').nth(2);
+  await expect(row).toContainText(/sized at tt.*non-compliant/);
+  // No value of this sheet has a name, so the tool can't look for how far one of them can go.
+  await expect(panel.locator('[data-may-give-one]')).toHaveText(
+    /^\s*Another supply or input voltage may give one\.\s*$/,
+  );
 });
 
 test('the corners of a range stand below the equations, with the voltages found there', async ({
