@@ -2,7 +2,7 @@
 // set. Pure; zero DOM.
 
 import type { Edge } from './board';
-import { REACH, extentOf, nameBox, terminalsOf, type PlacedPart } from './symbols';
+import { REACH, areaOf, extentOf, meets, nameBox, terminalsOf, type PlacedPart } from './symbols';
 
 /** The room beside the outer columns for the ports, and over the first and under the last row. */
 export const MARGIN = 8;
@@ -17,17 +17,17 @@ export interface Placed {
   readonly height: number;
 }
 
+/** How far apart two ports on one edge stand. */
+export const PORT_GAP = 2;
 /** The room over and under a port, for its name and for the rail. */
 const PORT_ROOM = 2;
 
-/** The parts with the edges around them, and with room for a port at each of `rows`. The left and the
- *  upper edge are 0 unless a part or a port lies beyond, and the others are at least at `right` and
- *  `lower`. */
+/** The parts with the edges around them, and with room for a port at each of `rows`. The drawing is at
+ *  least as large as `least`. */
 export function framed(
   parts: readonly PlacedPart[],
-  right = 0,
-  lower = 0,
-  rows: readonly number[] = [],
+  least: Omit<Placed, 'parts'>,
+  rows: readonly number[],
 ): Placed {
   const over = (p: PlacedPart): number => extentOf(p)[1] + (p.turned ? 0 : EDGE - REACH);
   /** How far to each side there is room for the lines around a part, and for its name. */
@@ -35,10 +35,14 @@ export function framed(
     const [out, { x1, x2 }] = [extentOf(p)[0] + MARGIN - REACH, nameBox(p)];
     return [Math.min(p.x - out, Math.floor(x1)), Math.max(p.x + out, Math.ceil(x2))];
   };
-  const left = Math.min(0, ...parts.map((p) => beside(p)[0]));
-  const top = Math.min(0, ...parts.map((p) => p.y - over(p)), ...rows.map((y) => y - PORT_ROOM));
+  const left = Math.min(least.left, ...parts.map((p) => beside(p)[0]));
+  const top = Math.min(
+    least.top,
+    ...parts.map((p) => p.y - over(p)),
+    ...rows.map((y) => y - PORT_ROOM),
+  );
   const bottom = Math.max(
-    lower - 1,
+    least.top + least.height - 1,
     ...parts.map((p) => p.y + over(p)),
     ...rows.map((y) => y + PORT_ROOM),
   );
@@ -46,7 +50,7 @@ export function framed(
     parts,
     left,
     top,
-    width: Math.max(right, ...parts.map((p) => beside(p)[1] + 1)) - left,
+    width: Math.max(least.left + least.width, ...parts.map((p) => beside(p)[1] + 1)) - left,
     height: bottom + 1 - top,
   };
 }
@@ -119,8 +123,7 @@ export function keepPlaces(l: Placed, { parts: kept, ports }: Kept): Placed {
   );
   return framed(
     all,
-    l.left + l.width,
-    l.top + l.height,
+    l,
     [...(ports?.values() ?? [])].map((p) => p.y),
   );
 }
@@ -132,7 +135,8 @@ export function apart(set: readonly PlacedPart[], more: readonly PlacedPart[]): 
   return all;
 }
 
-/** The place nearest to `p` that has room on all sides. */
+/** The place nearest to `p` that has room on all sides, and where no name stands on a part or on another
+ *  name. */
 function nearestFree(p: PlacedPart, others: readonly PlacedPart[]): PlacedPart {
   for (let far = 1; ; far++)
     for (let dx = -far; dx <= far; dx++)
@@ -140,7 +144,8 @@ function nearestFree(p: PlacedPart, others: readonly PlacedPart[]): PlacedPart {
         const at = { ...p, x: p.x + dx, y: p.y + dy };
         const free = (q: PlacedPart): boolean => {
           const [w, h] = roomOf(p, q);
-          return Math.abs(q.x - at.x) >= w + ROOM || Math.abs(q.y - at.y) >= h + ROOM;
+          if (Math.abs(q.x - at.x) < w + ROOM && Math.abs(q.y - at.y) < h + ROOM) return false;
+          return !meets(areaOf(at), areaOf(q));
         };
         if (others.every(free)) return at;
       }
