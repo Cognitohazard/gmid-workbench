@@ -17,6 +17,7 @@ import {
   normalize,
   normalizeSrc,
   parseExpr,
+  picked,
   scale,
   selectorRoot,
   type Poly,
@@ -259,8 +260,6 @@ export function formsOf(
         [symbol, total],
       ]),
     );
-    const left = p.get('');
-    if (left !== undefined && Math.abs(left) <= 1e-12 * Math.abs(total)) p.delete('');
     return p;
   };
   /** `p` with its constant term read as a decision of its own, written at `place` (see
@@ -271,10 +270,7 @@ export function formsOf(
     if (!literals || place === undefined || c === undefined) return p;
     let atom = literals.get(place);
     if (atom === undefined) literals.set(place, (atom = `lit__${literals.size}`));
-    const out = new Map(p);
-    out.delete('');
-    out.set(atom, c);
-    return out;
+    return picked(p, (m) => m || atom);
   };
   /** `post` says whether the level's transistor is sized where the expression is read. */
   const srcIn = (src: string, at: Level, place?: string, post = true): Poly => {

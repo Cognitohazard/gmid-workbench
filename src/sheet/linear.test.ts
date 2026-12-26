@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  add,
   atomPoly,
   canon,
   isLinear,
@@ -10,8 +11,11 @@ import {
   mul,
   normalizeSrc,
   parseExpr,
+  picked,
   rankOf,
   reducedBy,
+  replaced,
+  scale,
   selectorRoot,
   type Poly,
 } from './linear';
@@ -111,6 +115,49 @@ describe('the product of two forms', () => {
     expect(canon(mul(a, b)!)).toBe('1*x * x + -1*y * y');
     expect(mul(a, b, 2)).toBeDefined();
     expect(mul(a, b, 1)).toBeUndefined();
+  });
+});
+
+describe('a sum of which only rounding is left', () => {
+  // 1/6800 has no exact value in a computer, and 6800 times it is a little off 1.
+  const ohms = 6800;
+  const current = scale(poly({ vdd: 1, a: -1 }), 1 / ohms);
+
+  it('has no term, whatever the size of its parts', () => {
+    expect(ohms * (1 / ohms)).not.toBe(1);
+    expect(add(poly({ vdd: 1, a: -1 }), current, -ohms).size).toBe(0);
+    for (const size of [1e-12, 1, 1e12]) {
+      const parts = poly({ x: 0.1 * size });
+      expect(add(add(parts, poly({ x: 0.2 * size })), poly({ x: 0.3 * size }), -1).size).toBe(0);
+    }
+  });
+
+  it('keeps a small number that is not rounding', () => {
+    // A current through 1 GΩ beside one through 1 Ω.
+    expect(add(poly({ a: 1 }), poly({ b: 1e-15 }))).toEqual(poly({ a: 1, b: 1e-15 }));
+    expect(add(poly({ a: 1 }), poly({ a: -1 + 1e-9 })).get('a')).toBeCloseTo(1e-9, 14);
+  });
+
+  it('is compared with the largest number that went into it, also after more steps', () => {
+    // 1e6 + 1/3 - 1e6 leaves an error of about 1e-11 in the third.
+    const third = add(add(poly({ x: 1e6 }), poly({ x: 1 / 3 })), poly({ x: 1e6 }), -1);
+    expect(third.get('x')).not.toBe(1 / 3);
+    const left = [
+      add(third, poly({ x: 1 / 3 }), -1),
+      add(scale(third, 3), poly({ x: 1 }), -1),
+      add(mul(third, poly({ y: 1 }))!, mul(poly({ x: 1 / 3 }), poly({ y: 1 }))!, -1),
+      add(
+        replaced(poly({ z: 1 }), () => third),
+        poly({ x: 1 / 3 }),
+        -1,
+      ),
+      add(
+        picked(third, () => 'z'),
+        poly({ z: 1 / 3 }),
+        -1,
+      ),
+    ];
+    expect(left.map((form) => form.size)).toEqual([0, 0, 0, 0, 0]);
   });
 });
 
