@@ -35,7 +35,7 @@ import {
   type TableRead,
 } from './types';
 import { unitAt } from './units';
-import { capacitanceId } from './voltages';
+import { STATEMENT_KINDS, capacitanceId } from './voltages';
 
 /** How a value was calculated, without its name and its number. */
 type How = CalculatedBy & Pick<CalculatedValue, 'parts' | 'fallbacks'>;
@@ -176,8 +176,8 @@ function lawOf(pass: Pass, id: string): CircuitLaw | undefined {
     const giver = tree.nodes?.givers.get(name);
     if (!giver) return undefined;
     if (!giver.by) return { law: 'equal-halves' };
-    const { gate, through, terminal } = giver.by;
-    return gate || terminal || through !== undefined ? { law: 'KVL' } : undefined;
+    const { kind: by } = giver.by;
+    return by === STATEMENT_KINDS.placement || by === STATEMENT_KINDS.element ? KVL : undefined;
   }
   const law = tree.lawOf(id);
   if (!law || law.kind === 'line') return undefined;

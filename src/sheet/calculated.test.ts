@@ -162,6 +162,32 @@ describe('the record of a value', () => {
     expect(at('ldr.vds')).toMatchObject({ kind: 'law', law: 'KVL', equation: 'ldr.vgs' });
   });
 
+  it('names Kirchhoff’s voltage law for a node that a resistor or a voltage source sets', () => {
+    const { lines, findings } = readSheet({
+      formatVersion: 3,
+      title: 'a stack on a diode',
+      ports: ['vdd'],
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'b b gnd gnd'), L: 1e-6, gm_id: 10 },
+        { ...wired('M2', 'n', 'vdd c gnd gnd'), L: 1e-6, W: 1e-6 },
+      ],
+      elements: [
+        { name: 'I1', kind: 'I', between: ['vdd', 'a'], value: 1e-5 },
+        { name: 'R1', kind: 'R', between: ['a', 'b'], value: 1e4 },
+        { name: 'V1', kind: 'V', between: ['c', 'b'], value: 0.1 },
+      ],
+    } as unknown as FileSheet);
+    expect(findings).toEqual([]);
+    const res = evaluateSheet(lines!, table, undefined, asked);
+    const law = { kind: 'law', law: 'KVL' };
+    expect(recordOf(res, 'V(a)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
+    expect(recordOf(res, 'V(c)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
+    // A voltage that the sheet states follows from no law.
+    expect(recordOf(res, 'V(vdd)')).toBeUndefined();
+    expect(wrongIn(recordsOf(res))).toEqual([]);
+  });
+
   it('is the read of the table with the point, which is on the diagonal for a diode', () => {
     const width = at('in.W')!.value;
     const { vds, vsb } = res.blocks!.find((b) => b.name === 'in')!.point!;
