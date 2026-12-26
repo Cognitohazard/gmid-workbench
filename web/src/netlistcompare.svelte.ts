@@ -57,6 +57,10 @@ export class NetlistCompare {
   #ports = $state.raw<readonly Pair[]>([]);
   /** What the designer says of two device names. It holds for every file, and the dialog shows it. */
   #devices = $state.raw<readonly (readonly [string, string, boolean])[]>([]);
+  /** Whether its dialog is open. */
+  isShown = $state(false);
+  /** The button that opened the dialog, which gets the cursor back. */
+  #opener: HTMLElement | undefined;
   /** The connections of the sheet when the file was opened. */
   #connections = '';
   readonly #sheet: () => SheetSide | undefined;
@@ -96,6 +100,15 @@ export class NetlistCompare {
   readonly stale = $derived.by(
     () => !!this.file && !!this.sheet && connectionsOf(this.sheet) !== this.#connections,
   );
+
+  show(from: HTMLElement | undefined): void {
+    this.#opener = from;
+    this.isShown = true;
+  }
+  hide(): void {
+    this.isShown = false;
+    this.#opener?.focus();
+  }
 
   #read(said: (model: string) => SpiceModelFacts | undefined): SpiceCircuit | undefined {
     return (

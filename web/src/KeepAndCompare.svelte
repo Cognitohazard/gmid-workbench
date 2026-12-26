@@ -1,27 +1,36 @@
 <script lang="ts">
   // The two buttons that store the present design and that compare it with another one. The comparison
-  // stands under the bar over the rows, and stays there while the designer changes a row beside it.
+  // stands under the bar over the rows, and stays there while the designer changes a row beside it. Its
+  // list also opens the comparison with a netlist.
   import { tick, type ComponentProps } from 'svelte';
   import type { sheetFile } from '@gmid/mostab-core';
   import Compare from './Compare.svelte';
+  import NetlistDialog from './NetlistDialog.svelte';
+  import type { NetlistCompare } from './netlistcompare.svelte';
   import { keptAs, withKept, type KeptDesign } from './dashboard';
 
   let {
     onKept,
-    onNetlist,
+    netlist,
+    isCircuit,
     onUse,
     ...comparison
   }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onUse' | 'onNetlist'> & {
     onKept: (kept: readonly KeptDesign[]) => void;
     onUse: (pair: sheetFile.Pair) => void;
-    /** Opens the comparison with a netlist, and gives the cursor back to `opener` when it closes. */
-    onNetlist?: (opener: HTMLElement | undefined) => void;
+    netlist: NetlistCompare;
+    /** Whether the sheet has a circuit to compare with a netlist. */
+    isCircuit: boolean;
   } = $props();
 
   const { counted, kept } = $derived(comparison);
   const isKept = $derived(keptAs(kept, counted.pair) !== undefined);
   let isOpen = $state(false);
   let opener = $state<HTMLElement>();
+
+  $effect(() => {
+    if (netlist.stale) netlist.close();
+  });
 
   async function close(): Promise<void> {
     isOpen = false;
@@ -76,13 +85,17 @@
         onKept(kept.filter((k) => k.at !== design.at));
         void withCursor();
       }}
-      onNetlist={onNetlist &&
-        (() => {
-          isOpen = false;
-          onNetlist(opener);
-        })}
+      onNetlist={isCircuit
+        ? () => {
+            isOpen = false;
+            netlist.show(opener);
+          }
+        : undefined}
     />
   </div>
+{/if}
+{#if netlist.isShown}
+  <NetlistDialog compare={netlist} onclose={() => netlist.hide()} />
 {/if}
 
 <style>
