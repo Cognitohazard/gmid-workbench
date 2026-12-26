@@ -25,7 +25,7 @@ import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { sizeDevice } from '../device';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { fixTable } from '../series';
-import { treeCheckResults, type SheetDoc } from '../sheet';
+import { treeCheckResults, type SheetDoc, type SheetResult } from '../sheet';
 import type { FileSheet } from '../sheet/file';
 import { apart, settings } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
@@ -196,6 +196,32 @@ describe('the table error of a value', () => {
     expect(at.values.M1__id.error).toBeGreaterThan(0);
   });
 
+  it('adds the errors at two lengths, and lets those at one length cancel', () => {
+    // The voltages are stored ones, so each current has the error of its length alone.
+    const part = deviceFile({ VD: 0.4, VB: 0.3 }, { provides: ['M1.id'] });
+    const pair = (Lb: number, limit = 0): LinedSheet =>
+      several(
+        'Two currents',
+        part,
+        { a: { L: 7e-7 }, b: { L: Lb } },
+        {
+          equations: [{ name: 'out', expr: 'a.M1.id - b.M1.id' }],
+          checks: [{ id: 'some', kind: 'critical', lhs: 'out', op: '>=', rhs: limit }],
+        },
+      );
+    const { values } = errorsOf(pair(1.4e-6));
+    const [a, b] = ['a.M1.id', 'b.M1.id'].map((name) => values[name].error);
+    expect(values.out.error / (a + b)).toBeCloseTo(1, 9);
+    expect(errorsOf(pair(7e-7)).values.out.error).toBe(0);
+    // A miss is compared with the same sum.
+    const run = (limit: number): SheetResult =>
+      runConditions(pair(1.4e-6, limit), deviceOn(coarse), [TT], none)[0].result!;
+    const { out } = run(0).values;
+    const { error } = errorsOf(pair(1.4e-6, out * 1.001)).checks.some.margin;
+    expect(run(out + 0.95 * error).verdict!.verdict).toBe('borderline');
+    expect(run(out + 1.05 * error).verdict!.verdict).toBe('non-compliant');
+  });
+
   it('covers a design under an assumed voltage, which no corner check holds', () => {
     const assumed = older({ operatingRange: [{ name: 'low', set: { VG: '0.55' } }] });
     assumed.params = assumed.params.map((p) =>
@@ -203,7 +229,9 @@ describe('the table error of a value', () => {
     );
     const [centre, low] = tableErrors(assumed, deviceOn(coarse), TT, none);
     const { error, most } = errorsOf(device()).values.M1__id;
-    expect(centre.values.id).toEqual({ error, most: { ...most, devices: ['givens'] } });
+    const devices = ['givens'];
+    const moved = { ...most, devices, mostly: { ...most!.mostly, devices } };
+    expect(centre.values.id).toEqual({ error, most: moved });
     expect(centre.gaps).toEqual([]);
     expect(low.gaps).toEqual([{ why: 'no-answer' }]);
   });

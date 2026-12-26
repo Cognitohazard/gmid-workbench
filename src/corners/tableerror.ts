@@ -102,12 +102,12 @@ function pointOf({ result }: ConditionRun, rangeEnd: string | undefined): PointR
 }
 
 /**
- * The device that causes most of one table error: the only one read between stored points of the
- * axis that gives most of it, or the one without which the least of the error remains, where that is
- * less than half. Undefined where there is no such device, for example where the errors of a matched pair cancel.
+ * The device that causes most of one table error, along the axis that gives most of it. Where several devices
+ * that move together cause it, it is the one without which the least of the error remains, where that is less
+ * than half. Undefined where there is no such device, for example where the errors of a matched pair cancel.
  *
- * It shifts one device at a time, so it costs one evaluation of the sized design for each device
- * read between stored points of the axis. `errors` is what tableErrors returned for the point.
+ * It shifts one of these devices at a time, so it costs one evaluation of the sized design for each of them.
+ * `errors` is what tableErrors returned for the point.
  */
 export function tableErrorDevice(
   doc: SheetDoc | LinedSheet,
@@ -121,8 +121,9 @@ export function tableErrorDevice(
   options: TableErrorOptions = {},
 ): ReadBetween | undefined {
   const { most } = errorOf(errors, of);
-  if (!most) return undefined;
-  const reads = errors.reads.filter((r) => r.axis === most.axis && most.devices.includes(r.device));
+  if (!most?.mostly) return undefined;
+  const { axis, mostly } = most;
+  const reads = errors.reads.filter((r) => r.axis === axis && mostly.devices.includes(r.device));
   if (reads.length === 1) return reads[0];
   const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, {
     ...options,
@@ -130,8 +131,8 @@ export function tableErrorDevice(
   });
   const point = pointOf(run, errors.rangeEnd);
   if (!design || !point) return undefined;
-  const change = changeWith(design, point, of, most);
-  return causeOf(change(most.devices), reads, ({ device }) => change([device]));
+  const change = changeWith(design, point, of, { axis, by: mostly.by });
+  return causeOf(change(mostly.devices), reads, ({ device }) => change([device]));
 }
 
 /**
@@ -164,7 +165,8 @@ export function sizingTableErrors(
     axis === 'l' ? L : axis === 'vgs' ? stored.vgs : bias[axis];
   const device: DeviceSpan = { device: OWN_DEVICE, table, closest: at, other: at };
   const { axes, reads, gaps } = shiftsOf([device], false);
-  const runs = axes.map(({ axis, marks, devices }) => ({
+  const runs = axes.map(({ table: of, axis, marks, devices }) => ({
+    table: of,
     axis,
     devices,
     runs: [...marks].map((by) => ({ by, numbers: size(shifted(table, { axis, by }))?.values })),

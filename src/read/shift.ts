@@ -2,9 +2,10 @@
 //
 // Leave a stored point out, read it back from the points around it, and compare with what the table
 // holds there: the difference is the miss of that point. The read between two stored points spans a
-// shorter gap than the one the missing point left, so its error is taken as a share of the miss. A
-// shifted read moves every curve along one axis by that share of its own miss, and by nothing at a
-// stored point. The change of a design evaluated on the shifted table estimates the error of its
+// shorter gap than the one the missing point left, so its error is taken as a share of the miss. Along a
+// voltage, a point near one end of its gap misses by little, because a read is exact at both ends, so the
+// share is larger there. A shifted read moves every curve along one axis by that share of its own miss, and
+// by nothing at a stored point. The change of a design evaluated on the shifted table estimates the error of its
 // results. It is an estimate and not a bound: the error can be larger.
 //
 // That says how smooth a curve is at the stored points. Along the length, a compact model can have a
@@ -55,6 +56,10 @@ export interface LeftOut {
   readonly share: number;
 }
 
+/** The error of a read a part `t` of the way from one stored point to the next one, as a part of the error in the
+ *  middle. It is zero at both points. */
+export const acrossGap = (t: number): number => 4 * t * (1 - t);
+
 /** Whether the interval from stored point `i` has vds = 0 at one end. The current falls to zero there.
  *  Where the table has nothing to start its curve from (`fromZero`, see zerovds.ts), the miss of the
  *  other end says little about the read. */
@@ -85,10 +90,12 @@ export function leftOut(
   // In the first and the last interval the curve has a neighbour on one side only, and is less
   // accurate there.
   const inside = i > 0 && i + 1 < last;
+  const t = (values[j] - values[j - 1]) / w;
+  const isSmooth = SMOOTH.has(name);
   return {
     j,
-    read: axisRead(others, j - 1, (values[j] - values[j - 1]) / w),
-    share: SMOOTH.has(name) && inside ? (h / w) ** 2 : h / w,
+    read: axisRead(others, j - 1, t),
+    share: (isSmooth && inside ? (h / w) ** 2 : h / w) / (isSmooth ? acrossGap(t) : 1),
   };
 }
 
