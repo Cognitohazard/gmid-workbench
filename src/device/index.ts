@@ -101,6 +101,10 @@ export interface SizeResult {
    * unknowable) and remain at w0.
    */
   quantities: Record<string, number>;
+  /** What the derived quantities were calculated from: the base quantities that the table gives at the
+   *  point, rescaled to W, and the numbers of its header. The bound gm/ID, gm and ID stand in `quantities`
+   *  and not here, so the two can differ in the fourth digit. */
+  bases: Readonly<Record<string, number>>;
   /** The keys of `quantities` read from pass-through columns (see isPassthroughKey), each under the
    *  name it is read by (passthroughName: `table__k` for a column called `k`). */
   passthrough: string[];
@@ -671,6 +675,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     floor,
     ceiling,
     quantities,
+    bases,
     passthrough: Object.keys(passthrough),
     warnings,
     unavailable,

@@ -2,7 +2,7 @@
 // Kirchhoff's current law at a node, or a line of the sheet file. The reason for a value that was not found
 // names it, because the expressions of the calculation have names that no designer wrote. Pure; zero DOM.
 
-import { currentsAt } from './balances';
+import { nodeRules } from './balances';
 import { componentId } from './currents';
 import { withReads } from './file/names';
 import { flatCircuit, prefixAt, REF, wireAt, type FlatCircuit } from './flat';
@@ -60,12 +60,14 @@ const partOf = (id: string): string =>
 const isOfPart = (id: string): boolean => id.startsWith('d:') || id.startsWith('i:');
 
 /** Gives what a balance of currents says, from the unknowns that it reads and one on its left side (`over`).
- *  In a circuit with two equal halves, `same` has the part that takes the place of another. */
+ *  Only a node whose currents balance can say it, so ground and the nodes that a source holds say nothing. In a
+ *  circuit with two equal halves, `same` has the part that takes the place of another. */
 export function balanceLaws(
   flat: FlatCircuit,
   same: ReadonlyMap<string, Same> | undefined,
 ): (reads: readonly string[], over?: string) => Law {
-  const nodes = [...currentsAt(flat)].map(([node, currents]) => {
+  const balanced = [...nodeRules(flat, () => 1)].filter(([, { rule }]) => rule === 'balanced');
+  const nodes = balanced.map(([node, { currents }]) => {
     const all = currents.map((c) => ({
       id: 'device' in c ? `d:${c.device.at.path}id` : componentId(c.element),
       into: c.into,

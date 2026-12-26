@@ -1106,7 +1106,7 @@ result.calculated.find((c) => c.name === 'GBW');
 | `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL` or `equal-halves`, and `node` names the node of the currents. |
 | `size` | by the relation between a current, a width and the current density, such as `M1.id/M1.id_w` |
 | `search` | by a search for the value at which the two `sides` are equal |
-| `table` | as a read of the table at the point in `read.at` |
+| `table` | as a read of the table at the point in `read.at`. A quantity that no column holds, such as f_T, also has its definition as the `equation`, by the names of the table. Its `parts` are the numbers of the table that went into it, for the width of the transistor. For gm/ID and I_D/W they are for the width of the table, in `read.width`. |
 | `sum` | as the sum of the capacitances on a node |
 | `margin` | as the distance from the limit of a requirement |
 

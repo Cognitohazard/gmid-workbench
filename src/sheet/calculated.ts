@@ -2,9 +2,11 @@
 // number of each part. The equations are those of the order of calculation, so the one in a result is the
 // one that was evaluated, and only its names are those of a sheet file. Pure; zero DOM.
 
-import { derivedFrom, type FallbackNote } from '../derive';
+import { definitionAt, derivedFrom, fallbacksWhereRead, type FallbackNote } from '../derive';
 import { sizingEquations } from '../device';
 import { CONSTANT_UNITS } from '../constants';
+import { parse } from '../expr';
+import { readUnit, statedUnit, unitSpelling } from '../expr/units';
 import { FINGERS, SIZING_SCALARS, namespaceUnit } from '../namespace';
 import {
   valueOf,
@@ -22,7 +24,7 @@ import { REF } from './flat';
 import { FINGER } from './lines';
 import { idOf, nameInFile, partsOf, widthInvariant } from './meaning';
 import type { SheetTree } from './structure';
-import { placedBy } from './transistor';
+import { placedBy, type Sized } from './transistor';
 import {
   PATH_SEP,
   PROVIDE_SEP,
@@ -221,8 +223,15 @@ function searchOf(
 ): How {
   const [left, right] = [lhs, rhs].map((side) => {
     const value = valueOf(side, pass);
-    const { equation: expr, parts } = equationOf(pass, side);
-    return { side: { expr, ...(value === undefined ? {} : { value }) }, parts };
+    const { equation: expr, parts, unit } = equationOf(pass, side);
+    return {
+      side: {
+        expr,
+        ...(unit === undefined ? {} : { unit }),
+        ...(value === undefined ? {} : { value }),
+      },
+      parts,
+    };
   });
   return {
     kind: 'search',
@@ -264,6 +273,29 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
 const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
 const KVL: CircuitLaw = { law: 'KVL' };
 
+/** What the size of a transistor follows from. */
+const BEFORE_SIZE: ReadonlySet<string> = new Set(['gm_id', 'id_w']);
+
+/** The definition of a quantity that no column of the table holds, with the numbers that went into it.
+ *  Undefined for one that a column gives. */
+function definitionOf(
+  name: string,
+  { bases, quantities: { W, w0 } = {} }: Sized,
+): (Pick<TableRead, 'width'> & ReturnType<typeof written>) | undefined {
+  const definition = bases && definitionAt(bases, name);
+  if (!definition) return undefined;
+  const isOfTable = BEFORE_SIZE.has(name);
+  const parts = Object.entries(definition.reads).map(([n, value]): CalculatedPart => {
+    const unit = namespaceUnit(n) ?? CONSTANT_UNITS[n];
+    return {
+      name: n,
+      ...(unit === undefined ? {} : { unit }),
+      value: isOfTable && !widthInvariant(n) ? (value * w0) / W : value,
+    };
+  });
+  return { equation: definition.expr, parts, ...(isOfTable ? { width: w0 } : {}) };
+}
+
 /** The read of the table that gave a quantity. */
 function readOf(
   pass: Pass,
@@ -272,8 +304,9 @@ function readOf(
   name: string,
 ): How | undefined {
   const by = placedBy({ states });
-  if (!by || !table) return undefined;
-  const { bias, fallbacks: all = [] } = pass.sized.get(path)?.report ?? {};
+  const sized = pass.sized.get(path);
+  if (!by || !table || !sized) return undefined;
+  const { bias, fallbacks: all = [] } = sized.report;
   // A simplified circuit reads another V_DS than that of the transistor.
   const values = { ...valuesAt(pass, path), ...bias };
   // No name stands for the gm of a metre of width.
@@ -284,9 +317,17 @@ function readOf(
   const at = Object.fromEntries(
     place.flatMap((k) => (values[k] === undefined ? [] : [[k, values[k]]])),
   );
-  const fallbacks = all.filter((f) => derivedFrom([f.quantity])(name));
-  const read: TableRead = { table: table.id.device, at, ...(isDiode ? { isDiode } : {}) };
-  return { kind: 'table', read, parts: [], ...(fallbacks.length ? { fallbacks } : {}) };
+  const { width, ...definition } = definitionOf(name, sized) ?? { parts: [] };
+  const read: TableRead = {
+    table: table.id.device,
+    at,
+    ...(isDiode ? { isDiode } : {}),
+    ...(width === undefined ? {} : { width }),
+  };
+  const { bases } = sized;
+  const lesser = [...all, ...(bases ? fallbacksWhereRead((n) => Object.hasOwn(bases, n)) : [])];
+  const fallbacks = lesser.filter((f) => derivedFrom([f.quantity])(name));
+  return { kind: 'table', read, ...definition, ...(fallbacks.length ? { fallbacks } : {}) };
 }
 
 // A requirement --------------------------------------------------------------------------------------
@@ -415,8 +456,12 @@ function unitOf(pass: Pass, id: string): { unit?: string } {
   return unit === undefined ? {} : { unit };
 }
 
-/** An expression of the calculation as a sheet file writes it, with its parts. */
-function equationOf(pass: Pass, reading: Reading): ReturnType<typeof written> {
+/** An expression of the calculation as a sheet file writes it, with its parts, and with its unit where each
+ *  part states one. */
+function equationOf(
+  pass: Pass,
+  reading: Reading,
+): ReturnType<typeof written> & { readonly unit?: string } {
   const { ids } = indexOf(pass.of.order);
   const parts = new Map<string, CalculatedPart>();
   for (const [name, cell] of reading.cells) parts.set(name, partOf(pass, ids[cell]));
@@ -424,7 +469,14 @@ function equationOf(pass: Pass, reading: Reading): ReturnType<typeof written> {
     const part = scalarOf(pass, at.level, at.name);
     if (part) parts.set(name, part);
   }
-  return written(reading.src, parts);
+  const { unit } = readUnit(parse(reading.src), (name) => {
+    const part = parts.get(name);
+    return part && statedUnit(name, part.unit);
+  });
+  return {
+    ...written(reading.src, parts),
+    ...(unit && !unit.unstated.length ? { unit: unitSpelling(unit) } : {}),
+  };
 }
 
 /** An expression with the name of its part in place of each name that has one. */

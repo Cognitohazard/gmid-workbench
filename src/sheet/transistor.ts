@@ -403,6 +403,8 @@ export interface Sized {
   readonly point: RegionPoint;
   /** Every quantity at its point and size, each by the name the sheet reads it by. */
   readonly quantities?: Readonly<Record<string, number>>;
+  /** What its derived quantities were calculated from (SizeResult.bases). */
+  readonly bases?: SizeResult['bases'];
   /** The sizer's own notes about this device, where it is sized. */
   readonly notes?: readonly string[];
 }
@@ -581,6 +583,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
       ceiling: res.ceiling,
       feasible: res.feasible ? 1 : 0,
     },
+    bases: res.bases,
     point: regionPoint(line, input, read),
     notes: res.warnings.filter((m) => !fellBack.has(m)),
   };

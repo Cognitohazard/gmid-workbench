@@ -1663,8 +1663,8 @@ export class Report {
         const at = level && this.reportOf(level);
         if (keep.operatingPoint && at && out.sizing?.ok)
           out = { ...out, point: operatingPointOf(at.res.values, out.sizing) };
-        if (ofValues && at && level)
-          out = { ...out, ...this.calculatedOf(level, out, at.res.values) };
+        if (keep.calculated && at && level)
+          out = { ...out, ...this.calculatedOf(level, out, ofValues ? at.res.values : undefined) };
         // The report the check would have written, saying it did not run: none where the parent's
         // walk covers the block, or where the block is read only for its device point.
         if (level && !sized) out = withoutWiring(level, out);

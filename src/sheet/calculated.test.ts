@@ -77,6 +77,9 @@ function wrongIn(records: ReturnType<typeof recordsOf>): string[] {
         ...off(apart(a.value!, b.value!), 10 * SOLVE_TOL_REL),
       ];
     }
+    // A definition has the numbers of the table that went into it.
+    if (c.kind === 'table' && c.equation !== undefined)
+      return off(apart(numberOf(c.equation, c), c.value!), 1e-9);
     const again =
       c.kind === 'table'
         ? readAgain(c.name, c.read)
@@ -116,6 +119,7 @@ describe.each(loadLibrary())('$file', ({ doc, design }) => {
 });
 
 const OTA = 'otas/five-transistor-ota.json';
+const partOf = ({ name, unit, value }: CalculatedValue) => ({ name, unit, value });
 const partsIn = (c: CalculatedValue | undefined): Record<string, number | undefined> =>
   Object.fromEntries(c!.parts.map((p) => [p.name, p.value]));
 
@@ -135,6 +139,35 @@ describe('the record of a value', () => {
       node: 'vbn',
       equation: 'I_tail',
     });
+  });
+
+  it('names no node that a source holds, because the source takes what is left over there', () => {
+    const lawOf = (path: string, name: string) =>
+      calculatedAs(evaluateSheet(sheet(path), table, undefined, asked), name);
+    const law = { kind: 'law', law: 'KCL' };
+    // The diode is on ground too.
+    expect(lawOf('mirrors-bias/nmos-bias-reference.json', 'ref.id')).toMatchObject({
+      ...law,
+      node: 'vb',
+    });
+    // Both ends of the pair are held, and the tail source is at the third node.
+    expect(lawOf('applications/strongarm-comparator.json', 'in.id')).toMatchObject({
+      ...law,
+      node: 'tail',
+    });
+    // The current of the other transistor is typed, and no source is at the output.
+    const load = lawOf('stages/cmos-inverter-amp.json', 'p.id');
+    expect(load).toMatchObject(law);
+    expect(load).not.toHaveProperty('node');
+  });
+
+  it('has the unit of each side that a search makes equal', () => {
+    const folded = evaluateSheet(sheet('otas/folded-cascode-ota.json'), table, undefined, asked);
+    const fold = calculatedAs(folded, 'V(fold)')!;
+    expect(fold.kind === 'search' && fold.sides).toMatchObject([
+      { expr: 'V(vcp) - V(fold)', unit: 'V' },
+      { expr: '-(pcasc.vgs)', unit: 'V' },
+    ]);
   });
 
   it('has both sides of the relation that a search meets, and the node has that of the found value', () => {
@@ -191,6 +224,19 @@ describe('the record of a value', () => {
     const diode = at('ldr.vgs')!;
     expect(diode).toMatchObject({ kind: 'table', read: { isDiode: true } });
     expect(diode.kind === 'table' && Object.keys(diode.read.at)).toEqual(['gm_id', 'L', 'vsb']);
+  });
+
+  it('is the definition of a quantity that no column holds, with the numbers of the table', () => {
+    const ft = at('in.ft')!;
+    expect(ft).toMatchObject({ kind: 'table', equation: 'gm/(2*pi*cgg)' });
+    expect(partsIn(ft).cgg).toBe(at('in.cgg')!.value);
+    expect(at('in.ro')).toMatchObject({ equation: '1/gds', parts: [at('in.gds')!].map(partOf) });
+    expect(Object.keys(partsIn(at('in.vnth_m')))).toEqual(['T', 'gamma', 'gm', 'gmb']);
+    // The width follows from the current density, so that one has the numbers of the transistor in the table.
+    const { W } = table.meta;
+    expect(at('in.id_w')).toMatchObject({ equation: 'id/w', read: { width: W } });
+    expect(partsIn(at('in.id_w')).w).toBeCloseTo(W!, 18);
+    expect(partsIn(at('in.id_w')).id).toBeCloseTo(at('in.id_w')!.value! * W!, 18);
   });
 
   it('is there for a number inside a block, with names from the sheet at the top', () => {
@@ -254,6 +300,10 @@ describe('the record of a value', () => {
     expect(ends.map((c) => partsIn(c.calculated?.value)['V(vdd)'])).toEqual([1.7, 1.9]);
     expect(ends.map((c) => c.calculated?.margin?.value)).toEqual(ends.map((c) => c.marginPct));
     for (const end of res.rangeEnds!) expect(end).not.toHaveProperty('calculated');
+    // The region of a transistor is a requirement too.
+    const regions = res.rangeEnds!.flatMap(({ blocks = [] }) => blocks.flatMap((b) => b.checks));
+    expect(regions.length).toBeGreaterThan(0);
+    for (const c of regions) expect(c.calculated?.margin).toMatchObject({ unit: 'V' });
     const plain = evaluateSheet(lines!, table).rangeEnds!;
     for (const c of plain.flatMap(({ checks }) => checks))
       expect(c).not.toHaveProperty('calculated');
