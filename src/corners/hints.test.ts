@@ -113,6 +113,13 @@ describe('the hints about a node that only output resistances hold', () => {
     };
     expect(fixesOf(openStage())).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
     expect(fixesOf(sheet(STAGE)).fixes).not.toContainEqual(ADD_FEEDBACK);
+    // In a cascode stage, the voltages of two nodes have no solution together.
+    const cascode = 'stages/cascode-cs-amp.json';
+    const open = sheet(cascode, ({ feedback, imposed, ...file }: FileSheet) => ({
+      ...file,
+      imposed: { ...imposed, [feedback!.out]: 'find' },
+    }));
+    expect(fixesOf(open)).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
   });
 });
 

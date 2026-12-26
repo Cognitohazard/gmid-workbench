@@ -115,6 +115,16 @@ describe('the feedback loop around a node', () => {
     expect(again).toMatchObject({ pair: closed });
   });
 
+  it('drives a gate that the sheet does not list as a port, which then becomes one', () => {
+    const { ports: _, feedback: __, imposed, ...sheet } = source;
+    const open: Pair = { sheet: { ...sheet, imposed: { ...imposed, in: 'find' } }, design };
+    expect(feedbackOf(open, 'out')).toEqual({ ports: ['vbp', 'in'], isRequired: true });
+    const change = setFeedback(open, 'out', 'in');
+    if (!('pair' in change)) throw new Error(change.refused);
+    expect(change.pair.sheet).toMatchObject({ ports: ['in'], feedback: { out: 'in' } });
+    expect(run(change.pair).designPoint!.verdict).toBe('compliant');
+  });
+
   it('is one for the two outputs whose mean the sheet requires', () => {
     const fd = loadLibrary().find(({ file }) => file === 'multistage/fd-two-stage-ota.json')!;
     const open = setFeedback({ sheet: fd.source, design: fd.design }, 'outp');

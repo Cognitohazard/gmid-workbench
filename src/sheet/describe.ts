@@ -3122,7 +3122,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
-      const { direction, outside } = c.data;
+      const { members, direction, outside } = c.data;
+      if (members.some(({ needsFeedback }) => needsFeedback)) return ADD_FEEDBACK;
       if (outside) {
         const { device, quantity, held, asked } = outside;
         const isBelow = asked < held[0];

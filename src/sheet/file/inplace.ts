@@ -4,8 +4,10 @@
 // Pure; zero DOM.
 
 import { countStatements } from '../count';
+import { flatCircuit, nodesIn } from '../flat';
 import type { LinedSheet } from '../lines';
 import { treeOf } from '../structure';
+import { GROUND } from '../types';
 import { fieldPath, numberOf } from './address';
 import { changed, setKey, typeValue, type Change } from './change';
 import { at, keysOf, listOf } from './entries';
@@ -112,11 +114,24 @@ function heldTogether(lines: LinedSheet, node: string): readonly string[] {
   return read.find((nodes) => nodes.includes(node)) ?? [];
 }
 
+/** The nodes of a sheet that a loop can drive: its ports, and each other node that only gates connect to. */
+function inputsOf(lines: LinedSheet): readonly string[] {
+  const { devices, elements } = flatCircuit(treeOf(lines).levels.values());
+  const fed = new Set([
+    GROUND,
+    ...devices.flatMap(({ on: { d, s } }) => [d, s]),
+    ...elements.flatMap(({ element, from, to }) => (element.kind === 'C' ? [] : [from, to])),
+  ]);
+  const gates = new Set(devices.map(({ on: { g } }) => g).filter((node) => !fed.has(node)));
+  const own = [...nodesIn(lines)].filter((node) => gates.has(node));
+  return [...new Set([...(lines.ports ?? []), ...own])];
+}
+
 /** What a sheet says of the feedback around one of its nodes. */
 export interface FeedbackField {
   /** The port that the loop drives. */
   readonly port?: string;
-  /** Each port that it can drive: one whose voltage nobody typed and that no other loop drives. */
+  /** Each input that it can drive: one whose voltage nobody typed and that no other loop drives. */
   readonly ports: readonly string[];
   /** Whether the sheet requires a voltage of the node. A loop needs one. */
   readonly isRequired: boolean;
@@ -136,7 +151,7 @@ export function feedbackOf(pair: Pair, node: string): FeedbackField | undefined 
     const { value } = statedAt(pair, ['imposed', port]);
     return !Object.hasOwn(imposed, port) || value === undefined || value === FIND;
   };
-  const ports = (lines.ports ?? []).filter(
+  const ports = inputsOf(lines).filter(
     (port) => port !== node && !byOthers.has(port) && isFree(port),
   );
   return {
@@ -149,7 +164,8 @@ export function feedbackOf(pair: Pair, node: string): FeedbackField | undefined 
 /**
  * Says that a feedback loop outside the sheet holds a node and drives `port`, or without `port` that none does. The
  * voltage of the port then follows from the node, so the tool no longer looks for it. Without the loop, the tool
- * finds it again. Nodes that one required line reads together have one loop.
+ * finds it again. Nodes that one required line reads together have one loop. An input that the sheet does not list
+ * as a port becomes one, because a loop outside the sheet drives it.
  */
 export function setFeedback(pair: Pair, node: string, port?: string): Change {
   const lines = linesOf(pair);
@@ -163,6 +179,12 @@ export function setFeedback(pair: Pair, node: string, port?: string): Change {
   const said = setKey(pair, ['feedback'], now.length ? Object.fromEntries(now) : undefined);
   if ('refused' in said) return said;
   let next = said.pair;
+  const { ports = [] } = pair.sheet;
+  if (port && !ports.includes(port)) {
+    const listed = setKey(next, ['ports'], [...ports, port]);
+    if ('refused' in listed) return listed;
+    next = listed.pair;
+  }
   if (was !== undefined && was !== port) {
     const found = typeValue(next, ['imposed', was], FIND);
     // A voltage that the application gives, such as a reference, is left to the designer.
