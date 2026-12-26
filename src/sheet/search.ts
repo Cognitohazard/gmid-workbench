@@ -1335,7 +1335,8 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  *    bracket (a jump fails this: beside a step the relation barely moves, so the slope there
  *    leaves no room for the step's height); or an end of the range reads within its tolerance of
  *    zero by the slope there, and is the root. Where the relation does not hold there, the search
- *    runs again and takes an end only within FINEST of its root;
+ *    runs again and takes an end only within FINEST of its root. It looks between that end and the edge of
+ *    the range first, and covers the whole range only if it finds nothing there;
  *  - no solution found in the range: the relation does not change sign across what was searched
  *    and neither end is within its tolerance of zero (none, or an even number, of roots:
  *    `no-crossing`), jumps across the target (`step`), does not appear to depend on the param at
