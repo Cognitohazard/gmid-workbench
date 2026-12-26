@@ -44,15 +44,15 @@ describe.each(circuits)('$name', ({ circuit }) => {
     expect(drawCircuit(circuit)).toEqual(drawing);
   });
 
-  it('keeps each part at its place where one of them gets another name', () => {
+  it('keeps each part at its place where one of them gets another name that is as wide', () => {
     const [first, ...others] = circuit.parts;
-    const parts = [{ ...first, name: 'z'.repeat(first.name.length) }, ...others];
+    const parts = [{ ...first, name: [...first.name].reverse().join('') }, ...others];
     const places = (d: Drawing): unknown[] => d.parts.map(({ x, y, side }) => [x, y, side]);
     expect(places(drawCircuit({ ...circuit, parts }))).toEqual(places(drawing));
   });
 });
 
-// Parts that find no row in their gap go to a free place, and long names have no room of their own there.
+// Parts that find no row in their gap go to a free place, and a long name of a node has no room there.
 const { 'more parts between two nodes than there are rows': _full, ...roomy } = CIRCUITS;
 it.each(Object.entries(roomy))('%s has room for long names', (_, { parts, ports }) => {
   const long = (w: string): string => (w === 'gnd' ? w : `${w}_node`);
@@ -87,6 +87,38 @@ it.each(Object.entries(roomy))('%s has room for values', (_, { parts, ports }) =
     expect(nameBox(p).x1).toBeGreaterThanOrEqual(d.left);
     expect(nameBox(p).x2).toBeLessThanOrEqual(d.left + d.width - 1);
   }
+});
+
+it('has room for the name of a part that goes to a free place', () => {
+  const circuit = circuitOf({
+    M1: 'p b a c vdd',
+    R1: 'R b c',
+    MLOAD: 'p b c vdd vdd',
+    R2: 'R b a',
+    M2: 'n a c gnd gnd',
+  });
+  const d = drawCircuit(circuit);
+  expect(touching(d)).toEqual([]);
+  expectShows(d, circuit);
+});
+
+it('has room for the names of three grounds under one box', () => {
+  const ports = ['VDDA', 'GNDA', 'GNDD', 'VSUB'];
+  const X1 = 'box adc VDDA:s1:top GNDA:s3:bottom GNDD:s4:bottom VSUB:s5:bottom';
+  const circuit = circuitOf({ X1 }, ports);
+  const d = drawCircuit(circuit);
+  expect(touching(d)).toEqual([]);
+  expectShows(d, circuit);
+});
+
+it('stands further apart for wide letters than for narrow ones', () => {
+  const widthWith = (letter: string): number => {
+    const name = (i: number): string => letter.repeat(16) + i;
+    const parts = { [name(1)]: 'n a a gnd gnd', [name(2)]: 'n b a gnd gnd', R1: 'R vdd a' };
+    return drawCircuit(circuitOf(parts, ['vdd', 'b'])).width;
+  };
+  expect(widthWith('W')).toBeGreaterThan(widthWith('0'));
+  expect(widthWith('0')).toBeGreaterThan(widthWith('l'));
 });
 
 describe('the places', () => {

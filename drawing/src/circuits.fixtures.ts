@@ -310,4 +310,54 @@ export const CIRCUITS: Record<string, TestCircuit> = {
       C1: 'C g gnd',
     },
   },
+  // Sixteen ports on one edge are higher than one row of parts.
+  'sixteen switches side by side': {
+    ports: ['vdd', 'out', ...Array.from({ length: 16 }, (_, i) => `en${i}`)],
+    parts: Object.fromEntries(
+      Array.from({ length: 16 }, (_, i) => [`M${i}`, `p out en${i} vdd vdd`]),
+    ),
+  },
+  // A line of the clock would run straight down through the name of an input transistor.
+  'a double-tail comparator': {
+    ports: ['vdd', 'CLK', 'CLKB', 'INP', 'INN', 'OUTP', 'OUTN', 'x', 'y'],
+    parts: {
+      MTAIL_N1: 'n com CLK gnd gnd',
+      MTAIL_N2: 'n com CLK gnd gnd',
+      MIN_L: 'n x INP com gnd',
+      MIN_R: 'n y INN com gnd',
+      MPRE_L: 'p x CLK vdd vdd',
+      MPRE_R: 'p y CLK vdd vdd',
+      MTAIL_P1: 'p top CLKB vdd vdd',
+      MTAIL_P2: 'p top CLKB vdd vdd',
+      MREG_PL: 'p OUTN OUTP top vdd',
+      MREG_PR: 'p OUTP OUTN top vdd',
+      MREG_NL: 'n OUTN OUTP gnd gnd',
+      MREG_NR: 'n OUTP OUTN gnd gnd',
+      MRST_L: 'n OUTN x gnd gnd',
+      MRST_R: 'n OUTP y gnd gnd',
+    },
+  },
+  // The resistor stands beside the column of the two transistors, and its name before theirs.
+  'a resistor around two transistors': {
+    ports: ['vdd', 'out'],
+    parts: {
+      RFEEDBACK: 'R a c',
+      MSWITCH1: 'p c c a vdd',
+      MSWITCH2: 'n b b a gnd',
+      R1: 'R vdd c',
+      R2: 'R vdd out',
+      M3: 'n out a gnd gnd',
+    },
+  },
+  // The lines that the drawing gets run elsewhere than the first ones, and bring a port near the rail for
+  // ground. The gaps then need more room.
+  'a load on a gate with a long name': {
+    ports: ['CLKB_LONG1', 'CLKB_LONG4'],
+    parts: {
+      MWIDE: 'n CLKB_LONG1 CLKB_LONG4 gnd gnd',
+      RFEEDBACK: 'R CLKB_LONG2 vdd',
+      MTAIL_N: 'n CLKB_LONG2 x3 gnd gnd',
+      CLOAD: 'C CLKB_LONG2 CLKB_LONG4',
+    },
+  },
 };

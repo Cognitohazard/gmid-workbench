@@ -35,6 +35,8 @@ describe('a library sheet at another condition and at its range ends', () => {
       a.rangeEnds?.forEach((end, k) => compare(`${at} ${end.name}`, end, is[i].rangeEnds![k]));
     });
     expect(far).toEqual([]);
+    // No result shows the names by which a sized design reads its numbers.
+    expect(JSON.stringify(is)).not.toContain('$');
   });
 });
 
@@ -242,9 +244,11 @@ describe('a load that moves over its range', () => {
     expectNear(atEnds(tt, 'slew'), [4e7, 1e7]);
     expect(tt.verdict?.verdict).toBe('non-compliant');
 
-    const [load, ...inside] = sizedDesign(lines!, tt).doc.elements!.map((e) => e.value);
+    const { elements, params } = sizedDesign(lines!, tt).doc;
+    const [load, ...inside] = elements!.map((e) => e.value);
     expect(load).toBe('2*CL');
-    expectNear(inside.map(Number), [3e-13, 1e-13]);
+    const numbers = inside.map((name) => params.find((p) => p.name === name)!.value);
+    expectNear(numbers, [3e-13, 1e-13]);
   });
 
   it('leaves them where the current is typed as a part of another one', () => {

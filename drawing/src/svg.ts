@@ -4,12 +4,9 @@
 import type { Drawing } from '.';
 import type { Line } from './route';
 import { SHAPES, transformOf } from './shapes';
-import { SPACE, areaOf, isTied, longOf, textsOf, type Area, type PlacedPart } from './symbols';
+import { SPACE, areaOf, isTied, nodeLong, textsOf, type Area, type PlacedPart } from './symbols';
+import { HEIGHT, widthOf } from './text';
 
-/** The height of the letters, and of the smaller ones for the model and the nodes of a box and for the body
- *  of a transistor, in steps of the grid. */
-const TEXT = 1.35;
-const SMALL = 1.25;
 /** How wide the jump of one line over another is, to each side. */
 const JUMP = 0.5;
 
@@ -30,7 +27,7 @@ const VALUE = ' data-value=""';
 type Anchor = 'start' | 'middle' | 'end';
 /** A text whose letters stand around the height `y`. The name of a part is bold, and a small text is
  *  grey. A value is a small text that a page can fill. It has a line of its own, or stands after the name
- *  as `value`. */
+ *  as `value`. Any text without a value has the width of its room, whatever font shows it. */
 function text(
   x: number,
   y: number,
@@ -39,14 +36,22 @@ function text(
   as?: keyof typeof LOOK | 'value',
   value?: string,
 ): string {
-  const size = as === 'small' || as === 'value' ? SMALL : TEXT;
+  const writing = as === 'value' ? 'small' : (as ?? 'node');
+  const size = HEIGHT[writing];
   const at = `x="${round(x)}" y="${round(y + size * 0.35)}"`;
   const look = as === 'value' ? LOOK.small + VALUE : as ? LOOK[as] : '';
   const after =
     value !== undefined
-      ? `<tspan dx="${SPACE}" font-size="${SMALL}" font-weight="400"${LOOK.small}${VALUE}>${escaped(value)}</tspan>`
+      ? `<tspan dx="${SPACE}" font-size="${HEIGHT.small}" font-weight="400"${LOOK.small}${VALUE}>${escaped(value)}</tspan>`
       : '';
-  return `<text ${at} font-size="${size}" text-anchor="${anchor}" ${FILLED}${look}>${escaped(s)}${after}</text>`;
+  const long =
+    s && value === undefined
+      ? ` textLength="${round(widthOf(s, writing))}" lengthAdjust="spacingAndGlyphs"`
+      : '';
+  return (
+    `<text ${at} font-size="${size}" text-anchor="${anchor}"${long} ${FILLED}${look}>` +
+    `${escaped(s)}${after}</text>`
+  );
 }
 const round = (x: number): number => Math.round(x * 100) / 100;
 const disc = (x: number, y: number): string => `<circle cx="${x}" cy="${y}" r=".28" ${FILLED}/>`;
@@ -140,8 +145,8 @@ export function svgOf(d: Drawing, { step = 10, page = false }: PictureOptions = 
   const nodes = new Set([...d.lines, ...d.rails].map(({ node }) => node));
   /** The name of a node, in a group that names it. */
   const label = (node: string, x: number, y: number, anchor: Anchor, room = 0): string => {
-    const x1 = anchor === 'start' ? x : x - longOf(node, room);
-    const x2 = x1 + longOf(node, room);
+    const x1 = anchor === 'start' ? x : x - nodeLong(node, room);
+    const x2 = x1 + nodeLong(node, room);
     const around = area({ x1: x1 - 0.4, x2: x2 + 0.4, y1: y - 0.8, y2: y + 0.8 });
     const name = text(x, y, node, anchor, undefined, room ? '' : undefined);
     return `<g data-node="${escaped(node)}">${around}${name}</g>`;
@@ -160,7 +165,7 @@ export function svgOf(d: Drawing, { step = 10, page = false }: PictureOptions = 
     }),
   ];
   // The name of a rail can be longer than a small drawing is wide.
-  const ends = d.rails.map(({ node, x1 }) => x1 + longOf(node, roomOf(node)) - d.left);
+  const ends = d.rails.map(({ node, x1 }) => x1 + nodeLong(node, roomOf(node)) - d.left);
   const [w, h] = [Math.ceil(Math.max(d.width, ...ends)) + 2, d.height + 4];
   const [x, y] = [d.left - 1, d.top - 2];
   return (

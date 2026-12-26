@@ -768,10 +768,10 @@ describe('something in a file that its lines leave out', () => {
 
   /** Expects the numbers of the whole sheet where the current of a part at the output changes nothing, and
    *  none for what follows from that current. */
-  const expectWithheld = (file: FileSheet, message: string): void => {
+  const expectWithheld = (file: FileSheet, ...messages: string[]): void => {
     const [whole, res] = [calculated(ota()), calculated(file)];
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(verdictReason(res.verdict!, res.items).map(lineText)).toEqual([message]);
+    expect(verdictReason(res.verdict!, res.items).map(lineText)).toEqual(messages);
     for (const v of ['V(tail)', 'V(x)', 'V(vb)'])
       expect(res.values[v]).toBeCloseTo(whole.values[v], 9);
     const [sizes, all] = [res, whole].map(sizesOf);
@@ -795,7 +795,6 @@ describe('something in a file that its lines leave out', () => {
       { name: 'R-1' },
       "R-1 can't be a name, because a dash is not allowed in one. Write R_1, for example.",
     ],
-    ['no value', { value: undefined }, 'component R1 needs the key value.'],
     [
       'an empty value',
       { value: '' },
@@ -818,6 +817,18 @@ describe('something in a file that its lines leave out', () => {
     expectWithheld(JSON.parse(JSON.stringify(file)) as FileSheet, message);
   });
 
+  /** What a sheet says where the component `name` has no value. */
+  const leftToSet = (name: string): string[] => [
+    'The statements of the sheet do not determine one design.',
+    `${name} is left to set.`,
+    'Give it a value.',
+  ];
+  it('can be the value of a resistor, whose current is not known', () => {
+    const { value: _, ...open } = R1;
+    const file = { ...ota(gain(20)), elements: [open] } as FileSheet;
+    expectWithheld(file, ...leftToSet('R1'));
+  });
+
   it('can be a transistor that the sheet reads', () => {
     const f = ota({ checks: [{ id: 'c', kind: 'critical', lhs: 'M4.gds', op: '<=', rhs: 1 }] });
     const transistors = f.transistors!.map((t) => (t.name === 'M4' ? { ...t, type: 'q' } : t));
@@ -829,14 +840,12 @@ describe('something in a file that its lines leave out', () => {
     expect(res.values).not.toHaveProperty(['V(out)']);
   });
 
-  it('can be a capacitor, which carries no direct current', () => {
+  it('can be the value of a capacitor, which carries no direct current', () => {
     const Rz = { name: 'Rz', kind: 'R', between: ['out', 'z'], value: 1e3 };
     const Cz = { name: 'Cz', kind: 'C', between: ['z', 'x'] };
     const f = { ...ota(gain(20)), elements: [Rz, Cz] } as unknown as FileSheet;
     const { verdict, items, values } = calculated(f);
-    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
-      'component Cz needs the key value.',
-    ]);
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual(leftToSet('Cz'));
     expect(values).toMatchObject(calculated(ota(gain(20))).values);
   });
 });

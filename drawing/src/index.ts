@@ -32,7 +32,8 @@ export interface Drawing extends Routed {
   readonly rooms?: Circuit['rooms'];
   /** As it was asked for. */
   readonly style?: Style;
-  /** The left and the upper edge. Both are 0 unless a part lies beyond. */
+  /** The left and the upper edge. Both are 0 unless a part lies beyond, or more ports stand at one edge than
+   *  the rows of parts have room for. */
   readonly left: number;
   readonly top: number;
   readonly width: number;
@@ -112,15 +113,16 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}, style?: Style): D
   // Which nodes show a name is known only now, so a gap grows where one has too little room.
   // A line can keep its distance to a part, and a wider gap then gives the name no more room.
   const missing = (r: Routed): number => sum(r.tight.map((t) => t.by));
-  const withRoom = (l: Layout): Layout => {
-    let [wider, roomy] = [l, l];
-    let found = finish(l, PRICE.sides);
+  const withRoom = (l: Layout, price: Price): { places: Layout; found: Routed } => {
+    let wider = l;
+    let found = finish(l, price);
+    let roomy = { places: l, found };
     let short = missing(found);
     for (let i = 0; found.tight.length && i < WIDER; i++) {
       wider = layouts.wider(wider, found.tight);
-      found = finish(wider, PRICE.sides);
+      found = finish(wider, price);
       if (missing(found) >= short) continue;
-      roomy = wider;
+      roomy = { places: wider, found };
       short = missing(found);
     }
     return roomy;
@@ -128,8 +130,9 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}, style?: Style): D
   // The two gates of a differential pair turn together, so that they stay mirror images. The side search
   // turns one gate at a time, so it does not find this. The finished drawing with the lower cost stays.
   const finished = (l: Layout): { best: Layout; places: Layout; cost: number } => {
-    const places = withRoom(l);
-    const found = finish(places, PRICE.lines);
+    // The first lines cross a name rather than another line, so they show which gaps are narrow. The lines
+    // that the drawing gets run elsewhere, and can come to another name.
+    const { places, found } = withRoom(withRoom(l, PRICE.sides).places, PRICE.lines);
     return { best: l, places, cost: places.cost + found.cost + TURNED_NAME * found.names.length };
   };
   let chosen = finished(best);
