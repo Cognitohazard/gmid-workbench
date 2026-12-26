@@ -32,7 +32,6 @@
     stopOf,
     PREFERRED,
     type FindWords,
-    gateArea,
     conditionWords,
     treeCheckResults,
     rangeEndNames,
@@ -197,10 +196,8 @@
   import {
     gapSentences,
     hatchedSentences,
-    keptSentence,
     whyLines,
     windowSentences,
-    type KeptLength,
     type Sentence,
   } from './sweepwords';
   import { valueText } from './eng';
@@ -2223,38 +2220,21 @@
     (active && sweepable2.find((p) => addressOf(p.name) === sweep2)?.name) || '',
   );
   const twoD = $derived(active2 !== ''); // active2 is only ever set while `active` is
-  /** Why no map can be drawn: the design has no verdict, and not only because no length was found that
-   *  the map moves itself. */
-  const unmapped = $derived.by(() => {
-    if (!undecided) return false;
-    const missing = search.found?.none && search.open;
-    return !missing || (missing !== active && missing !== active2);
-  });
   const map = mapHost({
-    question: () => (result && !waiting && !unmapped ? answeredRun : undefined),
-    inputs: () => calculation.inputs,
+    calculation,
     axes: () => (twoD ? [active, active2] : undefined),
     sheet: () => cfg,
     write: typeValues,
-    failed,
-    answered,
   });
-  /** What colours the map: the gate area, or a named result of the sheet. */
-  let mapColour = $state('');
+  /** What the words of a limit name their items from, with the checks of the design. */
   const mapWords = $derived({
     ...findWords,
     checks: result ? treeCheckResults(result) : new Map<string, CheckResult>(),
   });
-  /** The design on the sheet, for its mark on the map and its row beside it. */
-  const mapDesign = $derived.by(() => {
-    const sized = runs.find((r) => r.design === 'sized')?.result;
+  /** The first critical requirement that is missed, as the map names it. */
+  const missedLabel = $derived.by(() => {
     const miss = missed.find((m) => m.critical);
-    return {
-      x: shownParam(active)?.value ?? NaN,
-      y: shownParam(active2)?.value ?? NaN,
-      ...(sized && answeredRun ? { area: gateArea(shownSheet, sized) } : {}),
-      ...(miss ? { misses: checkLabelOf(shownSheet, keyOf(miss.ref)) } : {}),
-    };
+    return miss && checkLabelOf(shownSheet, keyOf(miss.ref));
   });
 
   // One line per requirement and advisory check, margin as a percentage, styled by the check's kind
@@ -2502,25 +2482,7 @@
     }
     return out;
   };
-  /** The found length that every sample of a sweep and every design of a map keeps, because the search does
-   *  not run again at each value, and what is said of it. It is read from the sheet that the sweep or the
-   *  map was made from. */
-  const keptBy = (
-    job: { doc: Pick<LinedSheet, 'params'>; param: string; param2?: string } | undefined,
-  ): { length?: KeptLength; note: string } => {
-    const { open } = search;
-    const p = job?.doc.params.find((q) => q.name === open);
-    const value = p && (finds(p) ? p.found?.value : p.value);
-    if (!open || open === job?.param || open === job?.param2 || !Number.isFinite(value))
-      return { note: '' };
-    const length = { name: paramLabelOf(cfg, open), value: value! };
-    const isCurrent = search.state === 'found' && length.value === shownParam(open)?.value;
-    return { length, note: keptSentence(length, isCurrent) };
-  };
-  const sweepKept = $derived(keptBy(sweptAnswer?.answered.job));
-  const mapKept = $derived(
-    keptBy(map.doc && { doc: map.doc, param: active, param2: active2 }).note,
-  );
+  const sweepKept = $derived(calculation.keptBy(sweptAnswer?.answered.job));
   /** How the sentences under the chart name what the sweep holds. */
   const sweepNames = $derived({
     param: activeLabel,
@@ -4262,7 +4224,6 @@
         {#if twoD}
           <MapControls
             host={map}
-            bind:colour={mapColour}
             results={resultNames}
             at={multi
               ? `${keys.length} conditions`
@@ -4270,25 +4231,18 @@
                 ? lineText(conditionWords(primary, single))
                 : ''}
             onAt={openCheckAt}
-            notReady={unmapped ? CONTROL_HELP.analysisUndetermined : NOT_YET}
           />
         {/if}
       </span>
     </div>
     {#if tab === 'sweep'}
       {#if twoD}
-        {#if unmapped}
-          <p class="feas" data-no-map>{CONTROL_HELP.analysisUndetermined}</p>
-        {/if}
-        {#if mapKept}
-          <div class="scap" data-kept-lengths>{mapKept}</div>
-        {/if}
         <ChoiceMap
+          {calculation}
           host={map}
           words={mapWords}
           params={[sweptParam, cfg.params.find((p) => p.name === active2)]}
-          design={mapDesign}
-          colour={mapColour}
+          misses={missedLabel}
           onOpen={openLimit}
           {styleVersion}
         />
@@ -5480,12 +5434,6 @@
   .sedge i {
     font-style: normal;
   }
-  .sdelivered,
-  .scap {
-    color: var(--muted);
-  }
-
-  .scap,
   .sdelivered {
     font-size: calc(0.76rem * var(--text-scale));
     color: var(--muted);
@@ -5586,12 +5534,6 @@
   }
   .stopwhy p {
     padding-left: var(--s-4);
-  }
-  .feas {
-    margin: 0;
-    font-family: var(--sans);
-    font-size: calc(0.78rem * var(--text-scale));
-    color: var(--muted);
   }
 
   /* ---------- Errors, warnings and notes */

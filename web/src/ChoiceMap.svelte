@@ -5,12 +5,14 @@
   import {
     GOAL,
     choiceText,
+    gateArea,
     paramLabelOf,
     roomAt,
     UNIT_SPACE,
     type Limit,
     type SheetVar,
   } from '@gmid/mostab-core';
+  import type { Calculation } from './calculationHost.svelte';
   import { CONTROL_HELP } from './help';
   import { resultText } from './labels';
   import MapMark from './MapMark.svelte';
@@ -36,32 +38,33 @@
   import { viridisGradient, viridisSpan } from './colormap';
 
   let {
+    calculation,
     host,
     words,
     params,
-    design,
-    colour,
+    misses,
     onOpen,
     styleVersion,
   }: {
+    calculation: Calculation;
     host: MapHost;
     words: MapWords;
     /** The two choices, the one across first. */
     params: readonly [SheetVar | undefined, SheetVar | undefined];
-    /** The design on the sheet: its two values, its gate area [m²], and the requirement that it misses. */
-    design: {
-      readonly x: number;
-      readonly y: number;
-      readonly area?: number;
-      readonly misses?: string;
-    };
-    /** What colours the clear part: a result of the sheet by its name, the gate area, or '' for nothing. */
-    colour: string;
+    /** The critical requirement that the design on the sheet misses. */
+    misses: string | undefined;
     onOpen: (l: Limit) => ((e: MouseEvent) => void) | undefined;
     styleVersion: number;
   } = $props();
 
+  const { shownSheet, shownParam, runs, answeredRun } = $derived(calculation);
   const map = $derived(host.map);
+  const colour = $derived(host.colour);
+  const kept = $derived.by(() => {
+    const { doc } = host;
+    const [param = '', param2 = ''] = params.map((p) => p?.name);
+    return calculation.keptBy(doc && { doc, param, param2 }).note;
+  });
   const names = $derived(params.map((p) => (p ? paramLabelOf(words.doc, p.name) : '')));
 
   /** The width of the panel, and the width below which the table stands under the map. */
@@ -75,6 +78,18 @@
 
   // -- the designs --
 
+  /** The design on the sheet: its two values, its gate area [m²], and the requirement that it misses. */
+  const design = $derived.by(() => {
+    const sized = runs.find((r) => r.design === 'sized')?.result;
+    const valueOf = (p: SheetVar | undefined): number => (p && shownParam(p.name)?.value) ?? NaN;
+    return {
+      x: valueOf(params[0]),
+      y: valueOf(params[1]),
+      ...(sized && answeredRun ? { area: gateArea(shownSheet, sized) } : {}),
+      misses,
+    };
+  });
+
   interface Row extends MarkedDesign {
     readonly name: string;
     readonly help?: string;
@@ -84,7 +99,7 @@
   }
   const rows = $derived.by((): Row[] => {
     if (!map) return [];
-    const { x, y, area, misses } = design;
+    const { x, y, area } = design;
     const room = map.rowsLeft || misses !== undefined ? undefined : roomAt(map, x, y);
     return [
       { kind: 'yours', name: 'your design', x, y, area, room, misses },
@@ -177,6 +192,12 @@
   </div>
 {/snippet}
 
+{#if host.unmapped}
+  <p class="feas" data-no-map>{CONTROL_HELP.analysisUndetermined}</p>
+{/if}
+{#if kept}
+  <div class="scap" data-kept-lengths>{kept}</div>
+{/if}
 <div class="map" bind:clientWidth={panel} data-choice-map>
   {#if map}
     {@const none = noneText(map, words)}

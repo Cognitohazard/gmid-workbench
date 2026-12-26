@@ -342,6 +342,17 @@ input[aria-invalid='true'] {
   border-color: var(--fail);
   background: var(--fail-tint);
 }
+/* ---------- What a sheet says about a chart or a map: a caption, and a sentence on its own. */
+.scap {
+  font-size: calc(0.76rem * var(--text-scale));
+  color: var(--muted);
+}
+.feas {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: calc(0.78rem * var(--text-scale));
+  color: var(--muted);
+}
 /* ---------- A note that opens on a click: the reason a value is missing, or the detail behind a
    cell. A disclosure (details/summary), so it is reached by keyboard and touch, never only under
    the pointer. .cwhy sits inline in a row or cell until it is opened. */

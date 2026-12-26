@@ -12,48 +12,35 @@
 import {
   finds,
   withParams,
-  type CharacterizedDevice,
   type ChoiceMap,
-  type ConditionKey,
   type ConditionRun,
-  type Settings,
   type LinedSheet,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
+import type { CalculationHost, RunInputs } from './calculationHost.svelte';
 import type { ErrorQuestion } from './errorHost.svelte';
 import { SheetEvaluator } from './sheetEvaluator.svelte';
 
 /** The names of the two choices, the one across first. */
 export type MapAxes = readonly [string, string];
 
-/** What a run of the sheet reads. */
-interface Inputs {
-  readonly doc: LinedSheet;
-  readonly keys: readonly ConditionKey[];
-  readonly base: ConditionKey | undefined;
-  readonly settings: Settings;
-  readonly primary: CharacterizedDevice | undefined;
-  /** The revision of the tables on the bench. */
-  readonly tables: string;
-}
-
 export interface MapHostOpts {
-  /** The answered run of the design. Undefined while there is none for the inputs as they are now, or
-   *  none whose verdict is decided. */
-  readonly question: () => ErrorQuestion | undefined;
-  readonly inputs: () => Inputs;
+  readonly calculation: CalculationHost;
   readonly axes: () => MapAxes | undefined;
   /** The sheet as the designer wrote it. */
   readonly sheet: () => LinedSheet;
   /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
   readonly write: (values: Readonly<Record<string, number>>) => () => void;
-  readonly failed: (kind: 'map' | 'place', error: string) => void;
-  readonly answered: (kind: 'map' | 'place') => void;
 }
 
 export interface MapHost {
   /** Whether a map can be calculated now. */
   readonly ready: boolean;
+  /** Whether no map can be drawn because the design has no verdict. A map can still be drawn where only
+   *  the length that was not found is missing, and the map moves that length. */
+  readonly unmapped: boolean;
+  /** The result that colours the map, the gate area, or '' for nothing. */
+  colour: string;
   /** The map as far as it is calculated. */
   readonly map: ChoiceMap | undefined;
   /** The sheet that it was calculated for. */
@@ -82,7 +69,7 @@ interface Subject {
   readonly on: readonly unknown[];
 }
 
-function subjectOf({ doc, keys, base, settings, primary, tables }: Inputs, axes: MapAxes) {
+function subjectOf({ doc, keys, base, settings, primary, tables }: RunInputs, axes: MapAxes) {
   const values = Object.fromEntries([
     ...doc.params.filter(finds).map((p) => [p.name, p.found?.value ?? p.value] as const),
     ...axes.map((name) => [name, 0] as const),
@@ -115,9 +102,20 @@ export function mapHost(o: MapHostOpts): MapHost {
   const evaluator = new SheetEvaluator('job');
   $effect(() => () => evaluator.dispose());
 
-  const question = $derived(o.question());
+  const { failed, answered } = o.calculation;
   const axes = $derived(o.axes());
-  const subject = $derived(axes && subjectOf(o.inputs(), axes));
+  const unmapped = $derived.by(() => {
+    const { undecided, search } = o.calculation;
+    if (!undecided) return false;
+    const missing = search.found?.none && search.open;
+    return !missing || !axes?.includes(missing);
+  });
+  const question = $derived.by(() => {
+    const { result, waiting, answeredRun } = o.calculation;
+    return result && !waiting && !unmapped ? answeredRun : undefined;
+  });
+  const subject = $derived(axes && subjectOf(o.calculation.inputs, axes));
+  let colour = $state('');
 
   let drawn = $state.raw<Drawn>();
   let map = $state.raw<ChoiceMap>();
@@ -138,7 +136,7 @@ export function mapHost(o: MapHostOpts): MapHost {
 
   const stop = (): void => {
     evaluator.cancel('map');
-    o.answered('map');
+    answered('map');
     running = false;
   };
   $effect(() => {
@@ -156,6 +154,15 @@ export function mapHost(o: MapHostOpts): MapHost {
     get ready() {
       return question !== undefined && axes !== undefined;
     },
+    get unmapped() {
+      return unmapped;
+    },
+    get colour() {
+      return colour;
+    },
+    set colour(name) {
+      colour = name;
+    },
     get map() {
       return holds ? map : undefined;
     },
@@ -171,7 +178,7 @@ export function mapHost(o: MapHostOpts): MapHost {
       drawn = { subject, question, axes };
       map = last = next = undefined;
       running = true;
-      o.answered('map');
+      answered('map');
       evaluator.request<'map'>(
         { ...job, kind: 'map', param: axes[0], param2: axes[1] },
         { bench, primary, onProgress: (m) => (map = m) },
@@ -181,7 +188,7 @@ export function mapHost(o: MapHostOpts): MapHost {
         },
         (e) => {
           running = false;
-          o.failed('map', e);
+          failed('map', e);
         },
       );
     },
@@ -203,14 +210,14 @@ export function mapHost(o: MapHostOpts): MapHost {
         },
         { bench: q.bench, primary: q.primary },
         (runs) => {
-          o.answered('place');
+          answered('place');
           last = { x, y, runs };
           if (next === place) next = undefined;
           place.done?.();
         },
         (e) => {
           if (next === place) next = undefined;
-          o.failed('place', e);
+          failed('place', e);
         },
       );
     },
