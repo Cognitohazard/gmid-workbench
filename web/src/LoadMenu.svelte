@@ -61,11 +61,12 @@
     </div>
   </div>
 </Menu>
+<!-- No `accept`: a browser that goes by the file types of the system, such as WebKit on Linux, then hides every
+     .gmid file. A file that the app does not open gets a line that says why. -->
 <input
   bind:this={input}
   type="file"
   multiple
-  accept=".gmid,.csv,.txt,text/csv,.json,application/json"
   aria-label="device tables or a design-sheet .json"
   tabindex="-1"
   onchange={(e) => onFiles(Promise.resolve(chosenFiles(e.currentTarget.files ?? [])))}

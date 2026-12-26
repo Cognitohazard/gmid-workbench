@@ -159,9 +159,9 @@ const damaged = (page: Page, key: string): Promise<void> =>
     const done = <T>(r: IDBRequest<T>) =>
       new Promise<T>((resolve) => (r.onsuccess = () => resolve(r.result)));
     const record = await done(tables('readonly').get(k));
-    const bytes = new Uint8Array(await record.file.arrayBuffer());
-    for (let i = record.at; i < bytes.length; i += 64) bytes[i] ^= 1;
-    await done(tables('readwrite').put({ ...record, file: new Blob([bytes]) }, k));
+    const bytes = new Uint8Array(await record.values.arrayBuffer());
+    for (let i = 0; i < bytes.length; i += 64) bytes[i] ^= 1;
+    await done(tables('readwrite').put({ ...record, values: new Blob([bytes]) }, k));
     db.close();
   }, key);
 

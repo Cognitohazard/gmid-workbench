@@ -3,9 +3,9 @@
 // clone stores Maps and typed arrays natively. Client-only like everything else: the
 // data never leaves the machine. Only a table the user chose to keep across reloads is
 // written here; a session-only table lives in memory and is never passed to putTable.
-// A table is stored as its own file (tablefile in the core), which the browser gives back without reading it.
-// So a calculation can read a part of its values without the rest. A second, small record holds what the bench
-// says of the table, so the app starts without opening a file (TableEntry). Both are written and deleted
+// The values of a table are stored as a file, which the browser gives back without reading it. So a calculation
+// can read a part of them without the rest. A second, small record holds everything else that the bench says of
+// the table, so the app starts without opening a file (TableEntry). Both are written and deleted
 // together. A table that the app reads from a file of the designer has only the small record, and a third one
 // holds the folder or the file (places.ts).
 // Every stored table is listed in Settings > Stored data (marked stored, with its size and
@@ -16,11 +16,11 @@
 // contexts) degrades to in-memory only, and the write and delete calls report whether they
 // took effect so the page can say so instead of showing a table as stored when it is not.
 
-import { isBlockList, tableFileHead, type AnyTable, type TableHeader } from '@gmid/mostab-core';
+import { isBlockList, type AnyTable, type TableHeader } from '@gmid/mostab-core';
 import type { Place } from './places';
 
 const DB = 'gmid';
-/** The file of each table. */
+/** The values of each table. */
 const TABLES = 'tables';
 /** What the app keeps of each table without its values (TableEntry), under the same key. */
 const ENTRIES = 'entries';
@@ -66,12 +66,10 @@ export interface LoadedTable extends TableEntry {
 }
 
 /** What one record of TABLES holds. The records of earlier builds hold the whole table (earliertables.ts). */
-interface StoredFile {
+interface StoredValues {
   v: 2;
-  /** The table file, as it was when it was stored. A change of the condition changes only the entry. */
-  file: Blob;
-  /** Where its values start. */
-  at: number;
+  /** One block. It never stands on a file of the designer (putTable). */
+  values: Blob;
 }
 
 interface StoredEntry {
@@ -145,11 +143,16 @@ function inOrder(op: () => Promise<boolean>): Promise<boolean> {
   return next;
 }
 
-/** Run a write; true when it committed, false when storage refused or is unavailable. */
-const attempt = (run: (...stores: Stores) => Promise<unknown>): Promise<boolean> =>
+/** Run a write; true when it committed, false when storage refused or is unavailable. `run` gets what `first`
+ *  gives, which runs when it is the turn of the write. */
+const attempt = <T = void>(
+  run: (stores: Stores, given: T) => Promise<unknown>,
+  first?: () => Promise<T>,
+): Promise<boolean> =>
   inOrder(async () => {
     try {
-      await txn('readwrite', run);
+      const given = (await first?.()) as T;
+      await txn('readwrite', (...stores) => run(stores, given));
       return true;
     } catch {
       return false;
@@ -169,17 +172,21 @@ export function putTable(
   before = uid,
 ): Promise<boolean> {
   savesRunning++;
-  const head = tableFileHead(entry.table);
-  const record: StoredFile = { v: 2, file: new Blob([head, values]), at: head.length };
-  return attempt(async (...stores) => {
-    const [tables, entries] = stores;
-    await Promise.all([
-      req(tables.put(record, uid)),
-      putIn(entries, uid, entry),
-      ...(before === uid ? [] : [tables, entries].map((s) => req(s.delete(before)))),
-    ]);
-    await forgetPlaces(stores);
-  }).finally(() => savesRunning--);
+  return attempt(
+    async (stores, bytes) => {
+      const [tables, entries] = stores;
+      const record: StoredValues = { v: 2, values: new Blob([bytes]) };
+      await Promise.all([
+        req(tables.put(record, uid)),
+        putIn(entries, uid, entry),
+        ...(before === uid ? [] : [tables, entries].map((s) => req(s.delete(before)))),
+      ]);
+      await forgetPlaces(stores);
+    },
+    // WebKit stores the whole file where it is asked to store a part of a file of the designer. So the part is
+    // read first, for one table at a time.
+    async () => (values instanceof Blob ? values.arrayBuffer() : values),
+  ).finally(() => savesRunning--);
 }
 
 const putIn = (entries: IDBObjectStore, uid: string, entry: TableEntry): Promise<unknown> =>
@@ -187,7 +194,7 @@ const putIn = (entries: IDBObjectStore, uid: string, entry: TableEntry): Promise
 
 /** Store a new entry of a table. A table that is no longer stored gets none. */
 export function putEntry(uid: string, entry: TableEntry): Promise<boolean> {
-  return attempt(async (_, entries) => {
+  return attempt(async ([, entries]) => {
     if (await req(entries.count(uid))) await putIn(entries, uid, entry);
   });
 }
@@ -200,7 +207,7 @@ export function putFileEntry(
   place: Place,
   before = uid,
 ): Promise<boolean> {
-  return attempt(async (...stores) => {
+  return attempt(async (stores) => {
     const [tables, entries, places] = stores;
     await Promise.all([
       req(places.put(place, place.id)),
@@ -214,7 +221,7 @@ export function putFileEntry(
 
 /** Store what changed of a place. A place that no entry names is not stored. */
 export function putPlace(place: Place): Promise<boolean> {
-  return attempt(async (_, _entries, places) => {
+  return attempt(async ([, , places]) => {
     if (await req(places.count(place.id))) await req(places.put(place, place.id));
   });
 }
@@ -235,7 +242,7 @@ export const savesPending = (): boolean => savesRunning > 0;
 /** Store a table under another uid with its new entry, and delete the record under the old one. A write
  *  that does not commit leaves the table stored as it was, and resolves false. */
 export function moveTable(from: string, uid: string, entry: TableEntry): Promise<boolean> {
-  return attempt(async (tables, entries) => {
+  return attempt(async ([tables, entries]) => {
     const record: unknown = await req(tables.get(from));
     if (record === undefined) throw new Error('no stored table to move');
     await Promise.all([
@@ -249,7 +256,7 @@ export function moveTable(from: string, uid: string, entry: TableEntry): Promise
 
 /** Delete one stored table; resolves false when the delete did not commit. */
 export function deleteTable(uid: string): Promise<boolean> {
-  return attempt(async (...stores) => {
+  return attempt(async (stores) => {
     const [tables, entries] = stores;
     await Promise.all([tables, entries].map((s) => req(s.delete(uid))));
     await forgetPlaces(stores);
@@ -257,7 +264,7 @@ export function deleteTable(uid: string): Promise<boolean> {
 }
 
 export function clearTables(): Promise<boolean> {
-  return attempt((...stores) => Promise.all(stores.map((s) => req(s.clear()))));
+  return attempt((stores) => Promise.all(stores.map((s) => req(s.clear()))));
 }
 
 /** What the browser holds at the start of the app. */
@@ -305,8 +312,8 @@ export async function loadTable(key: string): Promise<Blob | { earlier: unknown 
   await writes;
   const raw = await txn('readonly', (tables) => req<unknown>(tables.get(key)));
   if (raw === undefined) return undefined;
-  const { v, file, at } = raw as Partial<StoredFile>;
-  return v === 2 && file instanceof Blob ? file.slice(at) : { earlier: raw };
+  const { v, values } = raw as Partial<StoredValues>;
+  return v === 2 && values instanceof Blob ? values : { earlier: raw };
 }
 
 /** Whether a stored entry is sound. IndexedDB contents are untrusted input, so a corrupt or hand-edited record

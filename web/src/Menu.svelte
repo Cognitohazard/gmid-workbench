@@ -1,6 +1,7 @@
 <script lang="ts">
   // A button with a menu below it. The arrow keys, Home and End move in it. Escape, a press outside it and a move
-  // of the focus out of it close it. Its entries are buttons with the class `entry` and the role `menuitem`, in
+  // of the focus out of it close it. The button shows its tooltip only while the menu is closed, because it would
+  // cover the entries. Its entries are buttons with the class `entry` and the role `menuitem`, in
   // blocks with the class `group`.
   import { tick, type Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
@@ -8,6 +9,7 @@
   let {
     label,
     name,
+    title,
     onOpen,
     button,
     children,
@@ -90,6 +92,7 @@
     type="button"
     class="btn"
     {...rest}
+    title={isOpen ? undefined : title}
     aria-haspopup="menu"
     aria-expanded={isOpen}
     aria-controls={isOpen ? id : undefined}
