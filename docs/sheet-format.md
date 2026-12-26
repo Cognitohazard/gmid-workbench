@@ -995,6 +995,8 @@ The error along each axis adds to the others. Transistors with the same length a
 
 A critical requirement that misses by less than its table error makes the verdict `borderline`. Take a gain of 23.69 dB with a limit of 23.75 dB and a table error of 0.44 dB. The table can't tell this miss from a pass. The result says what to simulate, for example one transistor at its length.
 
+A requirement that fails takes a wider estimate between two stored lengths, and so does a proof. A real device can change its behaviour between two lengths, and the stored curves do not show it. So the error of the same number can be larger where its requirement fails.
+
 A proof that no design exists must also hold with the table error. It adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
 
 ## Sweeps
