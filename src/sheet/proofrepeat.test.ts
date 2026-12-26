@@ -33,7 +33,7 @@ vi.mock('./proofmargin', async (original) => {
 beforeEach(() => void repeats.splice(0));
 
 /** The five-transistor OTA with a resistor as its tail and typed voltages, so the resistor gives the current
- *  of both sides, and M1.id [µA] takes its part of the 10 µA. */
+ *  of both sides, and M1.id [µA] takes its part of the 10 µA. The table holds each V_DS up to its supply. */
 const withResistor = (id: number): SheetResult => {
   const file = ota({
     params: [],
@@ -43,7 +43,7 @@ const withResistor = (id: number): SheetResult => {
       return t.name === 'M5' ? [] : [t.name === 'M1' || t.name === 'M2' ? rest : t];
     }),
     ports: ['vdd', 'inp', 'inn'],
-    imposed: { vdd: 1.8, inp: 0.9, inn: 0.9 },
+    imposed: { vdd: 1.5, inp: 0.9, inn: 0.9 },
     elements: [{ name: 'R_t', kind: 'R', between: ['tail', 'gnd'], value: 2e4 }],
   });
   return evaluateSheet(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
