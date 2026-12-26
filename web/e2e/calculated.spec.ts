@@ -125,6 +125,14 @@ test('each number of an operating point has its list under Details', async ({ pa
   await point.getByRole('button', { name: /^gm of M1/ }).click();
   await expect(lines(page).first()).toContainText('gm of M1');
   await expect(openList(page).locator('.eqn')).toHaveAttribute('data-typed', 'gm_id*id');
+  // No column of the table holds f_T, so its definition gives it.
+  await page.keyboard.press('Escape');
+  await point.getByRole('button', { name: /^fT of M1/ }).click();
+  await expect(openList(page).locator('.eqn')).toHaveAttribute('data-typed', 'gm/(2*pi*cgg)');
+  await expect(lines(page).last()).toContainText(
+    'Its parts are read from the table of nmos_demo at',
+  );
+  await expect(point.getByRole('button', { name: /^ID\/W of M1/ })).toContainText('µA/µm');
 });
 
 test.describe('on a phone', () => {

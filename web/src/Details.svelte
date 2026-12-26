@@ -8,7 +8,6 @@
     describe as describeItem,
     findingLines,
     formatDisplay,
-    formatQuantity,
     hasNumber,
     isPureNumberUnit,
     lineText,
@@ -27,6 +26,7 @@
   import FileValue from './FileValue.svelte';
   import { CONTROL_HELP } from './help';
   import { escapeHtml, mathText, qLabel } from './labels';
+  import { numberText } from './sumlist';
 
   let {
     calculation,
@@ -85,7 +85,7 @@
     Object.entries(pt)
       .filter(([k]) => !POINT_HIDDEN.has(k))
       // A ratio reads as a plain number: an SI prefix on one (`200m`) reads as a length.
-      .map(([k, v]) => [k, formatQuantity(v, QUANTITY_UNIT.get(k))]);
+      .map(([k, v]) => [k, numberText(v, QUANTITY_UNIT.get(k))]);
 
   /** The operating point of each block, nested blocks included, for the Details tab. */
   const blockPoints = $derived.by(() => {

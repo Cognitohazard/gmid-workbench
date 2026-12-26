@@ -4,7 +4,7 @@ import type { LengthFound } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withoutColumns } from '../../src/demo';
 import { linesOf, ota, shown, table } from './filevalues.fixtures';
-import { foundList, waitingList, type FoundWords } from './sumlist';
+import { calculatedList, foundList, numberText, waitingList, type FoundWords } from './sumlist';
 
 type Shown = ReturnType<typeof shown>;
 
@@ -89,6 +89,78 @@ describe('the list of a transistor', () => {
     `);
   });
 
+  it('has the definition of a quantity that no column holds, with the numbers of the table', () => {
+    expect(listOf('M1.ft')).toMatchInlineSnapshot(`
+      [
+        "fT | of M1 | 3.007 GHz",
+        "gm/(2*pi*cgg)",
+        "gm | 150 µS",
+        "Cgg | 7.936 fF",
+        "Its parts are read from the table of nmos_demo at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV.",
+      ]
+    `);
+    expect(listOf('M1.ro')).toMatchInlineSnapshot(`
+      [
+        "ro | of M1 | 319.3 kΩ",
+        "1/gds",
+        "gds | 3.132 µS",
+        "Its parts are read from the table of nmos_demo at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV, W 1.587 µm.",
+      ]
+    `);
+    expect(listOf('M3.vnth_m')).toMatchInlineSnapshot(`
+      [
+        "vn,th | of M3 | 14.1 nV/√Hz",
+        "sqrt(4*k*T*gamma*(gm+gmb))/gm",
+        "T | 300.2 K",
+        "γ | 1",
+        "gm | 99.98 µS",
+        "gmb | 20 µS",
+        "Its parts are read from the table of nmos_demo at gm/ID 10, L 1 µm, VSB 0 V, W 1.141 µm.",
+        "The drain is on the gate, so VDS is VGS.",
+      ]
+    `);
+  });
+
+  it('has the numbers of the transistor in the table where the width follows from them', () => {
+    expect(listOf('M1.id_w')).toMatchInlineSnapshot(`
+      [
+        "ID/W | of M1 | 6.3 A/m",
+        "id/w",
+        "ID | 3.15 µA",
+        "W | 500 nm",
+        "Its parts are read from the table of nmos_demo at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV.",
+        "The transistor in the table is 500 nm wide.",
+      ]
+    `);
+  });
+
+  it('says that the slope of the flicker noise is a stand-in where the table states none', () => {
+    expect(listOf('M1.ef')).toMatchInlineSnapshot(`
+      [
+        "EF | of M1 | 1",
+        "The header of the table of nmos_demo gives it.",
+      ]
+    `);
+    const now = shown(ota(), { ...table, meta: { ...table.meta, EF: undefined } });
+    expect(listOf('M1.ef', now)).toMatchInlineSnapshot(`
+      [
+        "EF | of M1 | 1",
+        "≈ The table has no EF, so EF is 1.",
+      ]
+    `);
+    expect(listOf('M1.fco', now)).toMatchInlineSnapshot(`
+      [
+        "fco | of M1 | 285.2 kHz",
+        "(sfl/sth)^(1/ef)",
+        "Sfl | 850.6e-21 A²/Hz",
+        "Sth | 2.983e-24 A²/Hz",
+        "EF | 1",
+        "Its parts are read from the table of nmos_demo at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV.",
+        "≈ The table has no EF, so EF is 1.",
+      ]
+    `);
+  });
+
   it('has the voltages of the nodes for a voltage between two of them', () => {
     expect(listOf('M1.vsb')).toMatchInlineSnapshot(`
       [
@@ -113,12 +185,11 @@ describe('the list of a transistor', () => {
     expect(listOf('M1.vnth_m', now)).toMatchInlineSnapshot(`
       [
         "vn,th | of M1 | 10.51 nV/√Hz",
-        "gm/ID | 15",
-        "L | 500 nm",
-        "VDS | 692.6 mV",
-        "VSB | 486.3 mV",
-        "W | 1.587 µm",
-        "Read from the table of nmos_demo at this point.",
+        "sqrt(4*k*T*gamma/gm)",
+        "T | 300.2 K",
+        "γ | 1",
+        "gm | 150 µS",
+        "Its parts are read from the table of nmos_demo at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV, W 1.587 µm.",
         "≈ The table has no gmb, so vn,th is 4k·T·γgm.",
       ]
     `);
@@ -146,6 +217,33 @@ describe('the list of a node', () => {
         "ID/W of M2 | 6.3 µA/µm",
         "ID/W of M3 | 8.764 µA/µm",
         "V(out) is the voltage where KCL holds.",
+      ]
+    `);
+  });
+
+  it('has the unit of the two sides where each is more than one name', () => {
+    const list = calculatedList(
+      {
+        name: 'V(fold)',
+        unit: 'V',
+        value: 1.4,
+        kind: 'search',
+        law: 'KVL',
+        sides: [
+          { expr: 'V(vcp) - V(fold)', unit: 'V', value: -0.6844 },
+          { expr: '-(M1.vgs)', unit: 'V', value: -0.6844 },
+        ],
+        parts: [],
+      },
+      { nameHtml: 'V(fold)' },
+      { numberOf: ({ value, unit }) => numberText(value!, unit), howOf: () => undefined },
+    );
+    expect(linesOf(list)).toMatchInlineSnapshot(`
+      [
+        "V(fold) |  | ",
+        "V(vcp) - V(fold) == -(M1__vgs)",
+        "V(fold) is the voltage where both sides are equal.",
+        "Each side is −684.4 mV.",
       ]
     `);
   });

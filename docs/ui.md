@@ -865,6 +865,12 @@ These rules hold:
 - A sentence below the rows says what the equation does not say: `KCL at node tail sets it.`, `V(out) is the
   voltage where KCL holds.` or `Read from the table of nch at this point.` The list of a read of the table has
   no equation. Its rows are the point of the read.
+- A quantity that no column of the table holds, such as f_T or r_o, shows its definition as the equation, in the
+  form that the tool used. The sentence then gives the point, for example `Its parts are read from the table of
+  nch at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV.` The gm there can differ from that of the row in the
+  fourth digit, because the row has gm/ID × I<sub>D</sub>. I<sub>D</sub>/W shows I<sub>D</sub> and W of the
+  transistor in the table, because the width of the design follows from it.
+- A current density reads in µA/µm, in a list and under `Details`.
 - The list of a requirement is about the point that the row shows, and the head names that point where it is not
   the design on the screen, for example `at ss · −40 °C`. Numbers of two points never stand in one list.
 - Only a press opens the list of a number, because the numbers of a row stand close together and the pointer

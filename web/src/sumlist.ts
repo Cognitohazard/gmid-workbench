@@ -81,7 +81,7 @@ export const numberText = (v: number, unit: string | undefined, display?: string
 export function calculatedList(c: CalculatedValue, head: ListHead, words: ListWords): SumList {
   if (c.kind === 'sum') return capacitanceList(c);
   const { of, ...own } = head;
-  const parts = c.kind === 'table' ? pointParts(c.read.at) : c.parts;
+  const parts = c.kind === 'table' ? partsOfRead(c) : c.parts;
   const isOf = ({ name }: CalculatedPart): boolean =>
     !name.includes('.') || name.slice(0, name.lastIndexOf('.')) === of;
   const ownName = ofTransistor(parts.every(isOf) ? of : undefined);
@@ -152,18 +152,25 @@ function ofTransistor(of: string | undefined): (text: string) => string {
 /** The equation of a value. One name alone is not one, because its row says the same, and neither is the
  *  number 0. */
 function equationOf(c: CalculatedValue): string | undefined {
-  if (c.kind === 'table') return undefined;
   if (c.kind === 'search') return c.sides.map(({ expr }) => expr).join(' == ');
-  return isPlain(c.equation) ? undefined : c.equation;
+  return c.equation === undefined || isPlain(c.equation) ? undefined : c.equation;
 }
 
 /** Whether an expression is one name or one number. */
 const isPlain = (expr: string): boolean =>
   /^\s*[\w.]+\s*$/.test(expr) || nodeOfName(expr.trim()) !== undefined;
 
+/** The rows of a read of the table: the numbers that a definition has, or the point of the read. */
+const partsOfRead = ({ equation, parts, read }: CalculatedValue & { readonly kind: 'table' }) =>
+  equation === undefined ? pointParts(read.at) : isPlain(equation) ? [] : parts;
 /** The point at which the table was read, as the parts of a list. */
 const pointParts = (at: Readonly<Record<string, number>>): CalculatedPart[] =>
   Object.entries(at).map(([name, value]) => ({ name, value, unit: namespaceUnit(name) }));
+/** The same point in the words of one line: "gm/ID 16, L 1 µm, VDS 540.3 mV". */
+const pointHtml = (at: Readonly<Record<string, number>>, { numberOf }: ListWords): string =>
+  pointParts(at)
+    .map((p) => `${qLabel(p.name)}${UNIT_SPACE}${numberOf(p)}`)
+    .join(', ');
 
 /** What gave a part of a size, in the words of one line. */
 function sourceHtml(
@@ -174,9 +181,7 @@ function sourceHtml(
   if (!how) return '';
   switch (how.kind) {
     case 'table':
-      return `table at ${pointParts(how.read.at)
-        .map((p) => `${qLabel(p.name)}${UNIT_SPACE}${words.numberOf(p)}`)
-        .join(', ')}`;
+      return `table at ${pointHtml(how.read.at, words)}`;
     case 'law':
     case 'search':
       if (how.law === 'KCL') return kclHtml(how.node);
@@ -194,13 +199,7 @@ const shortHtml = (expr: string): string =>
 /** What the equation of a list doesn't say: which law gives it, and what a search looked for. */
 function sentences(c: CalculatedValue, words: ListWords): string[] {
   const name = nameHtml(c.name);
-  if (c.kind === 'table')
-    return [
-      `Read from the table of ${escapeHtml(c.read.table)} at this point.`,
-      ...(c.read.isDiode
-        ? [`The drain is on the gate, so ${qLabel('vds')} is ${qLabel('vgs')}.`]
-        : []),
-    ];
+  if (c.kind === 'table') return readSentences(c, words);
   if (c.kind === 'law') {
     if (c.law === 'KCL') return [`${kclHtml(c.node)} sets it.`];
     if (c.law === 'equal-halves') return ['The two halves of the circuit are equal.'];
@@ -208,14 +207,33 @@ function sentences(c: CalculatedValue, words: ListWords): string[] {
   }
   if (c.kind !== 'search') return [];
   const [left, right] = c.sides;
-  const each = isPlain(left.expr) || isPlain(right.expr) ? undefined : left.value;
+  const each = isPlain(left.expr) || isPlain(right.expr) ? undefined : left;
   const { unit } = c;
   const what = `${name} is the ${VALUE_WORDS[unit ?? ''] ?? 'value'} where`;
   const isOwnNode = c.law === 'KCL' && c.node === nodeOfName(c.name);
   const holds =
     c.law === 'KCL' ? `${kclHtml(isOwnNode ? undefined : c.node)} holds` : 'both sides are equal';
-  const number = each === undefined ? '' : words.numberOf({ name: '', value: each });
+  const number = each && words.numberOf({ name: '', unit: each.unit, value: each.value });
   return [`${what} ${holds}.`, ...(number ? [`Each side is ${number}.`] : [])];
+}
+
+/** Where the numbers of a read of the table are from. */
+function readSentences(
+  { equation, parts, read }: CalculatedValue & { readonly kind: 'table' },
+  words: ListWords,
+): string[] {
+  const { at, table, width, isDiode } = read;
+  const from = `the table of ${escapeHtml(table)}`;
+  // A number of the header has no point, and a stand-in for one that the table doesn't have is no read of it.
+  if (equation !== undefined && isPlain(equation))
+    return parts.length ? [`The header of ${from} gives it.`] : [];
+  return [
+    equation === undefined
+      ? `Read from ${from} at this point.`
+      : `Its parts are read from ${from} at ${pointHtml(at, words)}.`,
+    ...(width === undefined ? [] : [`The transistor in the table is ${lengthText(width)} wide.`]),
+    ...(isDiode ? [`The drain is on the gate, so ${qLabel('vds')} is ${qLabel('vgs')}.`] : []),
+  ];
 }
 
 /** What a value that a search finds is called, by its unit. */

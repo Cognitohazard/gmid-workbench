@@ -97,7 +97,8 @@ describe('a value', () => {
         if (field || (quantity === 'W' && ['M2', 'M4', 'M5'].includes(name))) continue;
         const list = listOf(`${name}.${quantity}`);
         const of = `${name}.${quantity}: ${setBy}`;
-        if (setBy!.startsWith('The table')) expect(list, of).toMatch(/^Read from the table/m);
+        if (setBy!.startsWith('The table'))
+          expect(list, of).toMatch(/^(Read|Its parts are read) from the table/m);
         else if (/^KCL|node\.$/.test(setBy!)) expect(list, of).toContain(setBy);
         else
           for (const part of setBy!.replace(/ sets? it\.$/, '').split(/, | and /))
