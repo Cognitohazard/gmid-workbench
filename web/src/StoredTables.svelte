@@ -47,6 +47,8 @@
   const kept = $derived(
     keptBytes(groups.filter((g) => g.kind === 'browser').flatMap((g) => tablesOf(g))),
   );
+  /** Parts of a text that a narrow panel leaves out. A string keeps its spaces at the edge of an element. */
+  const [AFTER, AS, SEP] = [' after reload', ' as', ' · '];
   const LIMIT_TEXT = $derived(sizeText(limit));
   /** Why these tables can't be kept in this browser, where they are not. */
   const tooLarge = (tables: readonly TableItem[], kind: TableGroup['kind']): string | null => {
@@ -92,7 +94,7 @@
       onchange={(e) => onKeep(keysOf(tables), e.currentTarget.checked)}
       data-keep-table
     /><span
-      >keep{#if !isOne}<span class="wide">{' after reload'}</span>{/if}</span
+      >keep{#if !isOne}<span class="wide">{AFTER}</span>{/if}</span
     ></label
   >
 {/snippet}
@@ -110,7 +112,7 @@
       aria-busy={saving.has(row)}
       onclick={() => save(row, tables, as)}
       data-save-as={as}
-      ><span>Save<span class="wide">{' as'}</span> {as === 'gmid' ? '.gmid' : 'CSV'}</span></button
+      ><span>Save<span class="wide">{AS}</span> {as === 'gmid' ? '.gmid' : 'CSV'}</span></button
     >
     {#if kind !== 'folder'}
       {@const isOwn = kind === 'browser' && tables.some((t) => t.stored)}
@@ -182,7 +184,7 @@
           <span class="name v" title={t.fileName ?? t.key}>{t.condition}</span>
           <span class="count"
             ><span data-stored-size>{itemText(t, g.kind)}</span>{#if t.stored}<span class="wide"
-                >{' · '}<span data-stored-date>{stamp(t.importedAt)}</span></span
+                >{SEP}<span data-stored-date>{stamp(t.importedAt)}</span></span
               >{/if}</span
           >
           {@render controls(t.key, [t], g.kind, true)}

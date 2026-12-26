@@ -24,7 +24,7 @@
   import StoredTables from './StoredTables.svelte';
   import { plural } from './importscreen';
   import { keptBytes, tablesOf, type TableGroup } from './tablelist';
-  import { keptNames, stampText } from './clock';
+  import { keptNames } from './clock';
   import { CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
@@ -138,9 +138,6 @@
     'keep the restored layout first (the line above the dashboard): until then the stored copy keeps this design';
   const size = (b: number | undefined): string =>
     b === undefined ? 'size unknown' : formatQuantity(b, 'B');
-  /** An import date as local `YYYY-MM-DD hh:mm`. */
-  const stamp = (ms: number | undefined): string =>
-    ms === undefined ? 'import date not recorded' : stampText(ms);
 
   /** Move keyboard focus to the element `sel` names once the DOM has caught up. */
   const focusSoon = (sel: string): void => {

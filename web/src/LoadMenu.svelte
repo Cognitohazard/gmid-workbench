@@ -18,6 +18,8 @@
   let menu = $state<Menu>();
   let input = $state<HTMLInputElement>();
   const hasFolders = canRemember();
+  /** A string keeps its space at the edge of an element. */
+  const TABLES = ' tables';
 
   export const open = (): void => menu?.open();
   /** Asks for a folder. */
@@ -50,7 +52,7 @@
   title="load device tables: .gmid files of this app or mostab .csv files, one for each corner. Files also takes a design-sheet .json"
   {...rest}
 >
-  {#snippet button()}<span>Load<span class:wide={!isMain}>{' tables'}</span></span>▾{/snippet}
+  {#snippet button()}<span>Load<span class:wide={!isMain}>{TABLES}</span></span>▾{/snippet}
   <div class="group">
     {#if hasFolders}{@render entry('Folder', folder)}{/if}
     {@render entry('Files', files)}

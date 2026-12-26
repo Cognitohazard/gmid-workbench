@@ -73,11 +73,11 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   template: 'Add a panel pre-set to a canonical plot — no expression typing.',
   // where a loaded table lives: stored in this browser, or held for this session only
   newTables:
-    'Whether newly imported device tables are kept after a reload (a copy stored in this browser) or used for this session only (never written to browser storage). Each table can be switched later in the list below.',
+    'Whether new device tables are kept after a reload or used for this session only. Of a .gmid file that the browser can find again, it keeps only the place. Of any other table, it keeps a copy. Each table can be switched later in the list below.',
   storedTable:
-    'Stored in this browser, so a reload restores it. Untick to use it for this session only: the stored copy is deleted now, and the table is gone after a reload.',
+    'Kept, so a reload brings it back. Untick to use it for this session only: this browser then deletes what it keeps of the table, and your own files stay as they are.',
   sessionTable:
-    'Session only: held in memory and never written to browser storage — it will be gone after a reload. Tick to keep it after a reload, which stores a copy in this browser.',
+    'For this session only: this browser stores nothing of it, and it is gone after a reload. Tick to keep it after a reload.',
   // characterized devices: one logical device characterized at several (corner, temperature)
   // conditions
   deviceConditions:

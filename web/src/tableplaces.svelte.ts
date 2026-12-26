@@ -191,22 +191,22 @@ export class TablePlaces {
   /** Finds the tables of a place in its files, and gives the files with tables that the bench does not hold. */
   #match(place: Place, opened: readonly TableFile[], refused: readonly RefusedFile[]): TableFile[] {
     const own = this.#in(place.id);
-    const known = new Set(this.#tables().map(keyIn));
-    const replacing = new Set<TableFile>();
+    const known = this.#tables().map(keyIn);
+    const replacing: TableFile[] = [];
     for (const d of own) {
       const { key, path } = d.from;
       const isThere = ({ found }: TableFile | RefusedFile): boolean => found.path === path;
       const same = opened.filter((f) => f.key === key);
       const file = same.find(isThere) ?? same[0];
-      const other = opened.find((f) => isThere(f) && !known.has(f.key));
+      const other = opened.find((f) => isThere(f) && !known.includes(f.key));
       if (file) this.#take(d, file, place);
       else if (other) {
-        replacing.add(other);
+        replacing.push(other);
         this.#close(d, 'replaced');
         this.#others.set(spotOf(d.from), other);
       } else this.#close(d, refused.some(isThere) ? 'damaged' : 'missing');
     }
-    return opened.filter((f) => !known.has(f.key) && !replacing.has(f));
+    return opened.filter((f) => !known.includes(f.key) && !replacing.includes(f));
   }
 
   #tables(): readonly LoadedTable[] {
@@ -308,7 +308,8 @@ export class TablePlaces {
       (place: Place) =>
       ({ found }: TableFile | RefusedFile): boolean =>
         found.place === place;
-    for (const place of new Set(files.map((f) => f.place))) {
+    const places = files.map((f) => f.place);
+    for (const place of places.filter((p, i) => places.indexOf(p) === i)) {
       const listed = files.filter((f) => f.place === place);
       const own = opened.filter(isAt(place));
       if (!place.isFolder) {

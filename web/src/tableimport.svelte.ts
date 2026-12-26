@@ -19,7 +19,7 @@ import {
   type TableStart,
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
-import { MOVED, type FileOrder, type FileReply, type Values } from './filereading';
+import { MOVED, type FileOrder, type Values } from './filereading';
 import {
   notImported,
   polarityLabel,
