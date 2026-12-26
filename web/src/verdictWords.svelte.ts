@@ -1,0 +1,457 @@
+// What the line under the title of a sheet panel says of the verdict: where it holds, the values that decide it or
+// the reason, and what settles it. The words are those of the core (verdictText, describe).
+//
+// Call once during component init (it registers $effect).
+
+import {
+  sameCondition,
+  lengthText,
+  claimLines,
+  openLength,
+  nodeVoltageName,
+  simulateClause,
+  simulateHint,
+  isWithinTableError,
+  sourceOfMiss,
+  stopOf,
+  PREFERRED,
+  noPointLine,
+  VERDICT_WORDS,
+  paramLabel,
+  lineText,
+  nearProofLine,
+  type ConditionRun,
+  type MissedCheck,
+  type CompliancePoint,
+  type ItemRef,
+  type Line,
+} from '@gmid/mostab-core';
+import type { Calculation } from './calculationHost.svelte';
+import { closedIn } from './designresults';
+import type { CheckMarks, ErrorPoint } from './errorHost.svelte';
+import type { Bench } from './families';
+import type { FileHost } from './fileHost.svelte';
+import type { OpenEntries } from './filerows';
+import { pointsShown } from './operatingpoints';
+import {
+  detailOf,
+  unnamedEnd,
+  keyOf,
+  inLine,
+  notOpen,
+  devicesOf,
+  type ReasonLine,
+  type ResultWords,
+  type MarkedLine,
+} from './resultWords.svelte';
+import type { SheetTables } from './sheetTables.svelte';
+import { passes, fails, isNear, noAnswer } from './verdict';
+import { andWords, capital } from './words';
+
+/** The longest opening of a reason, about two lines of text. */
+const LEAD_CHARS = 200;
+
+/** The verdict sentence's opening: how many of the reason's first lines read as one
+ *  sentence (LEAD_CHARS), stopping before a finding's detail; the rest follow
+ *  under it in the row size. */
+const leadCount = (lines: readonly ReasonLine[]): number => {
+  let n = 0;
+  let i = 0;
+  for (; i < lines.length; i++) {
+    const len = lineText(lines[i].line).length;
+    if (i > 0 && (n + len > LEAD_CHARS || lines[i].isDetail)) break;
+    n += len;
+  }
+  return i;
+};
+
+/** How long the last verdict stays as it is after a change. A result that arrives sooner replaces it
+ *  directly, so the badge doesn't flicker while a number is typed or dragged. */
+const OLD_VERDICT_MS = 200;
+
+export type VerdictWords = ReturnType<typeof verdictWords>;
+
+export function verdictWords(o: {
+  readonly bench: () => Bench;
+  /** The open sheet. */
+  readonly files: FileHost;
+  readonly calculation: Calculation;
+  readonly tables: SheetTables;
+  readonly words: ResultWords;
+}) {
+  const bench = $derived(o.bench());
+  const { files, tables, words } = o;
+  const { search, condText } = o.calculation;
+  const { waiting, runs, several, homeRun, refRun, keys, baseKey } = $derived(o.calculation);
+  const { agg, openItems, isClosed, isOld, lastAnswer: runsAnswer } = $derived(o.calculation);
+  const { sheetVerdict, shownVerdict } = $derived(o.calculation);
+  const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
+  const { missed, headrooms, findWords, unfound, unfoundText } = $derived(words);
+  const { endName, worstAt, pointLines, reasonOf, untoldAtField, markLine } = words;
+  const { missMarks, sharedRowOf } = words;
+
+  /** The operating points that the line under the title speaks of. */
+  const points = $derived(pointsShown(waiting ? [] : runs));
+  /** Whether the line gives the values: what decides the verdict is a check that has a number. Every
+   *  other verdict keeps its reason in words, such as a value outside its typed range. */
+  const byValues = $derived.by(() => {
+    if (sheetVerdict === 'compliant') return true;
+    const [miss] = missed;
+    if (!miss?.critical || !miss.fails) return false;
+    const isNearMiss = isWithinTableError({ kind: 'fails', data: miss.fails });
+    return sheetVerdict === 'borderline' || (sheetVerdict === 'non-compliant' && !isNearMiss);
+  });
+  /** Whether a check that is missed has a row on this sheet. The line names the first one, and its
+   *  count leads to the others, so no reason repeats them. */
+  const saidByLine = (f: ItemRef): boolean => {
+    const id = keyOf(f);
+    return (
+      f.kind === 'requirement' &&
+      missed.some((m) => keyOf(m.ref) === id) &&
+      (!f.path.length || sharedRowOf(id) !== undefined)
+    );
+  };
+  const reasonLines = $derived.by((): readonly ReasonLine[] => {
+    if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined') {
+      const simulate = simulateClause(unfound);
+      const lead = simulate ? `${unfoundText} · ${lineText(simulate)}` : `${unfoundText}.`;
+      return [
+        { line: [{ kind: 'text', text: lead }] },
+        ...claimLines(unfound, findWords).map(detailOf),
+      ];
+    }
+    const { items, rangeEnds } = homeRun?.result ?? {};
+    return reasonOf(
+      untoldAtField(tables.promptedVerdict(shownVerdict)),
+      items,
+      rangeEnds,
+      byValues ? saidByLine : undefined,
+    );
+  });
+  /** The run on screen when it started and did not complete: its values are partial. */
+  const partialRun = $derived(
+    refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
+  );
+  /** The corners with no answer, where they leave the verdict undetermined although the design has
+   *  its answer where it is sized. The ones of a condition that share a reason are said once, and by
+   *  the condition alone where every point of it does. */
+  const openPoints = $derived.by(
+    (): {
+      where: string;
+      at: ErrorPoint;
+      lines: readonly Line[];
+      verdict: CompliancePoint['verdict'];
+    }[] => {
+      if (sheetVerdict !== 'undetermined' || !homeRun || noAnswer(homeRun.points[0])) return [];
+      return runs.flatMap((r) => {
+        const place = ({ rangeEnd }: CompliancePoint): string =>
+          several ? inLine(worstAt(r.key, rangeEnd)) : endName(rangeEnd ?? '');
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+        const groups = new Map<string, { pts: CompliancePoint[]; lines: readonly Line[] }>();
+        for (const pt of r.points.filter(noAnswer)) {
+          const [first = [], ...rest] = pointLines(r, pt);
+          // The place is said beside the reason.
+          const lead = pt.rangeEnd === undefined ? first : unnamedEnd(first, pt.rangeEnd);
+          const g = groups.get(lineText(lead)) ?? { pts: [], lines: [lead, ...rest] };
+          g.pts.push(pt);
+          groups.set(lineText(lead), g);
+        }
+        const absent = absentTables(r);
+        return [...groups.values()].map(({ pts, lines }) => ({
+          where:
+            pts.length === r.points.length ? inLine(condText(r.key)) : andWords(pts.map(place)),
+          at: {
+            key: r.key,
+            ...(pts[0].rangeEnd === undefined ? {} : { rangeEnd: pts[0].rangeEnd }),
+          },
+          lines: absent ? [absent, ...lines] : lines,
+          verdict: absent ? undefined : pts[0].verdict,
+        }));
+      });
+    },
+  );
+  /** The devices that have no table at a condition, in a few words that follow its name. */
+  const absentTables = (r: ConditionRun): Line | undefined => {
+    const absent = (r.state === 'not-evaluated' ? r.issues : []).filter(
+      (i) => i.kind === 'absent-condition' && i.missing === 'condition',
+    );
+    if (!absent.length) return undefined;
+    const closed = closedIn(r, bench.isClosed);
+    const text =
+      closed.length === absent.length
+        ? `${notOpen(closed)} there`
+        : `no table of ${devicesOf(absent.filter((i) => !closed.includes(i)))} there`;
+    return [{ kind: 'text', text }];
+  };
+  /** The first point where it is proved that the design has no operating point, or none with a voltage that the
+   *  sheet requires, which `text` then gives. The line names it where no requirement fails with a value. */
+  const noPointAt = $derived.by(
+    (): { at: ErrorPoint; text?: Line; lines: readonly Line[] } | undefined => {
+      for (const r of runs)
+        for (const pt of r.points) {
+          if (!fails(pt) || !stopOf(pt.verdict)) continue;
+          const text = noPointLine(pt.verdict!);
+          if (text || pt.verdict?.verdict === 'no-operating-point')
+            return { at: { key: r.key, rangeEnd: pt.rangeEnd }, text, lines: pointLines(r, pt) };
+        }
+      return undefined;
+    },
+  );
+  /** What else can give such a corner an operating point, in a sheet file. The input that has to hold a voltage
+   *  can't, so another one is named. */
+  const mayGiveOne = $derived.by((): Line | undefined => {
+    if (!noPointAt || sheetVerdict !== 'non-compliant' || byValues) return undefined;
+    const text = (text: string) => ({ kind: 'text', text }) as const;
+    // The other input of a differential pair has a name that says enough. Other voltages have none.
+    const [input, ...others] = files.rows.outside.filter((row) => row.use === 'input' && row.nodes);
+    if (!noPointAt.text || !input || others.length)
+      return [text('Another supply or input voltage may give one.')];
+    const name = { kind: 'name', text: nodeVoltageName(input.nodes![0]) } as const;
+    return [text('Another supply or '), name, text(' may give one.')];
+  });
+  /** Whether `Find how far each can go` has a value to change. It changes only a value with a name. */
+  const canFindReach = $derived(!!files.rows.outside.some((row) => row.param !== undefined));
+  /** The first point that is borderline because no search finds a result, although the table error allows one.
+   *  Any other borderline point has a design, so the line gives its values instead. */
+  const nearProof = $derived.by((): { text: Line; lines: readonly Line[] } | undefined => {
+    if (sheetVerdict !== 'borderline' || byValues) return undefined;
+    for (const r of runs)
+      for (const pt of r.points) {
+        if (!isNear(pt) || !stopOf(pt.verdict)) continue;
+        const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
+        const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
+        return {
+          text: nearProofLine(pt.verdict!, isSized ? undefined : where),
+          lines: pointLines(r, pt),
+        };
+      }
+    return undefined;
+  });
+  /** What settles a borderline verdict: a transistor to simulate at its length, the whole design, or a point
+   *  that the table needs. */
+  const nearHint = $derived.by((): { text: string; isDesign: boolean } | undefined => {
+    if (sheetVerdict !== 'borderline') return undefined;
+    const at = byValues ? missed[0].at : undefined;
+    const points = runs.flatMap((r) =>
+      r.points.filter(
+        (pt) =>
+          isNear(pt) && (!at || (sameCondition(r.key, at.key) && pt.rangeEnd === at.rangeEnd)),
+      ),
+    );
+    const source = points.map((pt) => sourceOfMiss(pt.verdict!)).find((x) => x);
+    return (
+      source && { text: lineText(simulateHint(source)), isDesign: source.simulate === 'design' }
+    );
+  });
+  /** Where the verdict was asked, after its word: at how many of several conditions, else the one
+   *  condition, or the corners that leave it open. */
+  const verdictPlace = $derived.by((): string => {
+    const count = (of: (r: ConditionRun) => boolean): string =>
+      ` at ${runs.filter(of).length} of ${runs.length} conditions`;
+    if (openPoints.length) return ` at ${openPoints[0].where}`;
+    if (several && sheetVerdict === 'compliant') return count((r) => r.points.every(passes));
+    if (several && sheetVerdict === 'non-compliant') return count((r) => r.points.some(fails));
+    if (several && sheetVerdict === 'borderline') return count((r) => r.points.some(isNear));
+    const at = agg.base ?? homeRun?.key ?? baseKey ?? keys[0];
+    return at ? ` at ${inLine(condText(at))}` : '';
+  });
+  /** Whether a table that is not there or a part without a law keeps numbers of a sheet file away. */
+  const isStopped = $derived(
+    isClosed ||
+      missingDevices.length +
+        missingTypes.length +
+        unchosenTypes.length +
+        files.rows.unsupported.length >
+        0,
+  );
+  /** The verdict that the line under the title gives the reason of, in a sheet file that nothing else stops. */
+  const openVerdict = $derived(
+    sheetVerdict !== 'undetermined' || openItems || isStopped
+      ? undefined
+      : openPoints.length
+        ? openPoints[0].verdict
+        : shownVerdict,
+  );
+  /** That a circuit with fixed sizes has no operating point, where only this keeps the verdict undetermined. */
+  const noPoint = $derived(openVerdict && noPointLine(openVerdict));
+  /** The values of a sheet file for which no search has a result, where only they keep the verdict
+   *  undetermined. One that was found outside its range has a number, and the reason names both. */
+  const noValueFor = $derived.by((): OpenEntries['items'] => {
+    if (noPoint) return [];
+    const failed = openVerdict?.failed ?? [];
+    const isMissing = ({ kind, path, cause }: (typeof failed)[number]): boolean =>
+      kind === 'search' && !path.length && cause.kind !== 'outside-range';
+    if (!failed.every(isMissing)) return [];
+    return failed.map(({ name }) => files.rows.itemFor(name));
+  });
+  /** What the line says in words after the verdict and its place, and what opens from its "why". */
+  const verdictParts = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
+    const marked = (lines: readonly Line[], at: ErrorPoint | undefined, place: string) =>
+      lines.map((l, k) => markLine(l, at, `verdict:${place}.${k}`));
+    const home = homeRun && { key: homeRun.key };
+    if (byValues || isStopped)
+      return {
+        lead: [],
+        rest: marked(
+          reasonLines.map(({ line }) => line),
+          home,
+          '1',
+        ),
+      };
+    if (noPointAt && sheetVerdict === 'non-compliant') return { lead: [], rest: noPointAt.lines };
+    if (nearProof) return { lead: [], rest: nearProof.lines };
+    const [first, ...others] = openPoints;
+    // The list of the operating points says what the reason would.
+    if (
+      openVerdict?.failed.every((f) => f.cause.kind === 'several-points' && !f.cause.data.untried)
+    )
+      return { lead: [], rest: [] };
+    const nLead = noPoint || noValueFor.length ? 0 : 1;
+    if (first)
+      return {
+        lead: marked(first.lines.slice(0, nLead), first.at, '0'),
+        rest: [
+          ...marked(first.lines.slice(nLead), first.at, '1'),
+          ...others.map(({ where, lines }): Line => [
+            { kind: 'text', text: `At ${where}, the result is ${VERDICT_WORDS.undetermined}. ` },
+            ...(lines[0] ?? []),
+          ]),
+        ],
+      };
+    // The values to correct take the place of the reason in the line.
+    const isNamed = toCorrect.length > 0 || !!noPoint || noValueFor.length > 0;
+    // The line itself says what to simulate.
+    const told = nearHint && `${capital(nearHint.text)}.`;
+    const reasons = reasonLines.filter(({ line }) => lineText(line) !== told);
+    const n = isNamed ? 0 : leadCount(reasons);
+    const lines = reasons.map(({ line }) => line);
+    return {
+      lead: marked(lines.slice(0, n), home, '0'),
+      rest: marked(lines.slice(n), home, '1'),
+    };
+  });
+  /** The requirement that is closest to its limit, and the least headroom, over every corner
+   *  measured. The line gives them where nothing is missed. */
+  const tightest = $derived(agg.tightest);
+  const leastHeadroom = $derived(headrooms.find((d) => d.worst));
+  /** The marks of the miss in the line, whose reasons open under it: only where the table error is
+   *  larger than the margin. */
+  const lineMarks = (m: MissedCheck | undefined): CheckMarks => {
+    const marks = m ? missMarks(m, 'verdict') : {};
+    return marks.within ? marks : {};
+  };
+  const lineReasons = $derived.by(() => {
+    const { lhs, rhs } = lineMarks(missed[0]);
+    return [lhs, rhs];
+  });
+  /** The open length as prose names it, "the shortest L of ld", and the one on the screen while it is not
+   *  known: "505 nm, the length before your edit". */
+  const wanted = $derived.by(() => {
+    const p = openLength(files.counted.lines);
+    return {
+      length: p ? `the ${PREFERRED[p.prefer]} ${paramLabel(p)}` : '',
+      earlier: `${lengthText(search.before ?? NaN)}, the length ${p?.found ? 'before your edit' : 'you typed'}`,
+    };
+  });
+  /** The sentence in the verdict's place while the numbers wait for a length. */
+  const waitingText = $derived(
+    search.state === 'found'
+      ? `Calculating the design at ${wanted.length}.`
+      : `Finding ${wanted.length}. The numbers below are at ${wanted.earlier}.`,
+  );
+  /** The sentence after the verdict where the designer stopped the search. */
+  const outdatedText = $derived(
+    search.state === 'stopped'
+      ? `${capital(wanted.length)} was not found, because the search stopped. The design is at ${wanted.earlier}.`
+      : undefined,
+  );
+
+  let isLate = $state(false);
+  $effect(() => {
+    if (!isOld) {
+      isLate = false;
+      return;
+    }
+    // Each answer is of newer values than the one before it, so the time starts again.
+    void runsAnswer;
+    const timer = setTimeout(() => (isLate = true), OLD_VERDICT_MS);
+    return () => clearTimeout(timer);
+  });
+  /** Whether the badge says that the verdict of the present values is being calculated. */
+  const isUpdating = $derived(isOld && isLate && o.calculation.busy('run'));
+  /** Whether the list of the operating points is open. */
+  let isPointsOpen = $state(false);
+
+  return {
+    lineMarks,
+    get points() {
+      return points;
+    },
+    get byValues() {
+      return byValues;
+    },
+    get reasonLines() {
+      return reasonLines;
+    },
+    get partialRun() {
+      return partialRun;
+    },
+    get openPoints() {
+      return openPoints;
+    },
+    get noPointAt() {
+      return noPointAt;
+    },
+    get mayGiveOne() {
+      return mayGiveOne;
+    },
+    get canFindReach() {
+      return canFindReach;
+    },
+    get nearProof() {
+      return nearProof;
+    },
+    get nearHint() {
+      return nearHint;
+    },
+    get verdictPlace() {
+      return verdictPlace;
+    },
+    get isStopped() {
+      return isStopped;
+    },
+    get noPoint() {
+      return noPoint;
+    },
+    get noValueFor() {
+      return noValueFor;
+    },
+    get verdictParts() {
+      return verdictParts;
+    },
+    get tightest() {
+      return tightest;
+    },
+    get leastHeadroom() {
+      return leastHeadroom;
+    },
+    get lineReasons() {
+      return lineReasons;
+    },
+    get waitingText() {
+      return waitingText;
+    },
+    get outdatedText() {
+      return outdatedText;
+    },
+    get isUpdating() {
+      return isUpdating;
+    },
+    get isPointsOpen() {
+      return isPointsOpen;
+    },
+    set isPointsOpen(isOpen) {
+      isPointsOpen = isOpen;
+    },
+  };
+}

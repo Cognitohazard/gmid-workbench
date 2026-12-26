@@ -71,6 +71,7 @@ Open each sheet with `sheetFile.openSheet`, or with `sheetFile.readSheet` where 
 | `runSheet(sheet, table, resolve, refs, options)` | `runSheet(lines, table, resolve, options)` |
 | `runConditions(sheet, device, keys, deviceOf, refs, base)` | `runConditions(lines, device, keys, deviceOf, base)` |
 | `withOverrides(sheet, { L_in: 1e-6 })` | a design with another number in `values`, read again |
+| `boundForRun(sheet, device, deviceOf)` | `boundForRun(lines, device, deviceOf).doc` |
 | `inputRanges(sheet, device, key, deviceOf)` | `worksOver('CM', lines, device, keys, deviceOf)` |
 | `result.values.M1__W` | `sheetFile.numberAt(result, 'M1.W')` |
 

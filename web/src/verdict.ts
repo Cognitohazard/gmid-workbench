@@ -5,6 +5,7 @@ import {
   VERDICT_WORDS,
   type CheckStatus,
   type Compared,
+  type CompliancePoint,
   type DesignVerdict,
 } from '@gmid/mostab-core';
 
@@ -20,10 +21,17 @@ export const shownAs = (
 /** The word of a verdict. */
 export const wordOf = (v: ShownVerdict): string => (v === 'calculating' ? v : VERDICT_WORDS[v]);
 
-/** The look of one verdict: its CSS class, and the glyph shown before its word. */
+/** The look of one verdict. */
 export interface VerdictLook {
+  /** The class of its badge. */
   readonly cls: string;
+  /** The glyph shown before its word. */
   readonly glyph: string;
+  /** The status colour of its word, or of its glyph in a text: one of the classes of a status glyph. A
+   *  proof has no colour, so its word is in ink. */
+  readonly word: string;
+  /** The class of a corner's row in the table of conditions. */
+  readonly row: 'ok' | 'no' | 'near' | 'skip';
 }
 
 /** The mark of a miss that is smaller than the error of the table. */
@@ -41,29 +49,35 @@ export function checkMark(status: CheckStatus, isWithin: boolean): CheckMark {
 
 /** The five looks. */
 export const LOOK: Readonly<Record<DesignVerdict, VerdictLook>> = {
-  compliant: { cls: 'v-ok', glyph: '✓' },
-  'non-compliant': { cls: 'v-fail', glyph: '✗' },
-  'no-operating-point': { cls: 'v-proved', glyph: '⊘' },
-  borderline: { cls: 'v-near', glyph: NEAR_MISS },
-  undetermined: { cls: 'v-open', glyph: '?' },
+  compliant: { cls: 'v-ok', glyph: '✓', word: 'ok', row: 'ok' },
+  'non-compliant': { cls: 'v-fail', glyph: '✗', word: 'fail', row: 'no' },
+  'no-operating-point': { cls: 'v-proved', glyph: '⊘', word: 'proved', row: 'no' },
+  borderline: { cls: 'v-near', glyph: NEAR_MISS, word: 'near', row: 'near' },
+  undetermined: { cls: 'v-open', glyph: '?', word: 'und', row: 'skip' },
 };
 
 /** The look of a value or a point that was not calculated, or not yet: no verdict, an em dash, dimmed. */
-export const NOT_CALCULATED_LOOK = { cls: 'v-none', glyph: '—' } as const;
-
-/** The look of a verdict, or the not-calculated look where there is none. */
-export const lookOf = (v: ShownVerdict | null | undefined): { cls: string; glyph: string } =>
-  !v || v === 'calculating' || v === 'not-calculated' ? NOT_CALCULATED_LOOK : LOOK[v];
-
-const WORD_CLASS: Readonly<Record<string, string>> = {
-  'v-ok': 'ok',
-  'v-fail': 'fail',
-  'v-proved': 'proved',
-  'v-near': 'near',
-  'v-open': 'und',
-  'v-none': 'no',
+export const NOT_CALCULATED_LOOK: VerdictLook = {
+  cls: 'v-none',
+  glyph: '—',
+  word: 'no',
+  row: 'skip',
 };
 
-/** The status colour of a verdict as a word or as a glyph in a text: one of the classes of a status glyph. A
- *  proof has no colour, so its word is in ink. */
-export const wordClass = (v: ShownVerdict | undefined): string => WORD_CLASS[lookOf(v).cls];
+/** The look of a verdict, or the not-calculated look where there is none. */
+export const lookOf = (v: ShownVerdict | null | undefined): VerdictLook =>
+  !v || v === 'calculating' || v === 'not-calculated' ? NOT_CALCULATED_LOOK : LOOK[v];
+
+/** One checked point of a run. A miss counts as one before it is compared with its table error. */
+type Point = Pick<CompliancePoint, 'verdict'>;
+export const passes = ({ verdict }: Point): boolean => verdict?.verdict === 'compliant';
+export const fails = ({ verdict }: Point): boolean =>
+  verdict?.verdict === 'non-compliant' || verdict?.verdict === 'no-operating-point';
+/** Whether a point misses by less than the table error. */
+export const isNear = ({ verdict }: Point): boolean => verdict?.verdict === 'borderline';
+export const misses = (pt: Point): boolean => fails(pt) || isNear(pt);
+/** Whether the engine has no answer at a point: undetermined, or not calculated. */
+export const noAnswer = ({ verdict }: Point): boolean =>
+  !verdict || verdict.verdict === 'undetermined';
+/** The verdict of a point in words. */
+export const pointWord = (pt: Point): string => wordOf(shownAs(pt.verdict));

@@ -329,7 +329,7 @@ corner. These rules hold:
 Every other text that gives the margin of a saturation check also gives it in millivolts
 (`checkMarginText` in `src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share
 one axis. A corner names what fails there. Where nothing but a width fails, it reads `smallest width of
-cbp, the same at every corner` (`cornerMiss` in `SheetPanel.svelte`).
+cbp, the same at every corner` (`cornerMiss` in `Corners.svelte`).
 
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
@@ -367,7 +367,7 @@ The badge, the first word of the line, the header of the netlist export and the 
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
 corner, so its header says that it fails.
 
-The line gives the verdict as values (`.sverdict` in `SheetPanel.svelte`). It starts with the verdict
+The line gives the verdict as values (`.sverdict` in `VerdictLine.svelte`). It starts with the verdict
 word and the condition where the engine checked the design. Then it gives one or two values, each
 after a dot. Each name in the line opens its row.
 
@@ -1177,9 +1177,9 @@ check fails, the reason has the form of the line under the title, for example
 `slew rate 9.04 V/µs / 50 V/µs −82 %`. For every other corner, it is the first line of `pointReason`
 in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
-`SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
+`Corners.svelte`). A corner where a requirement fails is non-compliant, although other values
 there are unknown. The chips, the count and the corner table all read the verdict of the point
-(`verdictOf` in `SheetPanel.svelte`).
+(`shownAs` in `verdict.ts`).
 
 A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
 of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
@@ -1188,14 +1188,14 @@ that needs a fix stands out.
 
 An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
 says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
-`SheetPanel.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
+`Corners.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
 panel checks several corners, the checks table gives the worst margin of each check across them. A
 requirement that fails at any corner then shows the ✗, and its worst margin is red.
 
 The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
 (`.sscroll`). In a narrow panel, each row puts its detail on a second line. The column heads hide
 there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (`.caxes`). Each
-table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
+table declares its ARIA roles (`ROLE` in `Corners.svelte`), so a screen reader still reads a
 restyled table as a table.
 
 The verdict of a condition has its own cell, so the detail never repeats the verdict word. It is the
@@ -1418,8 +1418,7 @@ the sheet, and the charts are held there. The point then lies on the curve, beca
 the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
 name of the table stands beside the list, with its one condition, and with its finger width where the
 device has several. The device that the header selects stays as it is, because a change of it would change
-the sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
-`SheetPanel.svelte`), so you see what a change does to the requirements.
+the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
 names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
@@ -2015,7 +2014,7 @@ whose value is outside the tables of the new process reads as any other value to
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
 `Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a
 block that this line names goes to the notes, because the line already says what to load
-(`isPrompted` in `SheetPanel.svelte`).
+(`isPrompted` in `resultNotes.svelte.ts`).
 
 A block can declare its channel type and name no device. Where the tables declare a process, the
 bench counts only the devices of the active process. If exactly one loaded device has that type, the
@@ -2545,7 +2544,7 @@ requirements and transistors wait on it, and each of these says what it waits on
 sentence starts from the item that the others follow from.
 
 The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
-in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by the text of the failed item
+in full (`toldFindings` in `resultNotes.svelte.ts`). It matches a finding by the text of the failed item
 and not by its rule, because one rule can carry several findings (`tellsFinding` in
 `src/sheet/items.ts`). When the panel checks several conditions, the
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
