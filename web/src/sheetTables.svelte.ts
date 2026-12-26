@@ -4,15 +4,13 @@
 // Call once during component init.
 
 import {
-  bindDeclaredPolarity,
+  boundForRun,
   lengthsBetween,
   namesOnTable,
-  pdkOf,
   typedOutside,
   unloadedDevice,
   unresolvedDevice,
   type AnyTable,
-  type CharacterizedDevice,
   type LinedSheet,
   type Verdict,
 } from '@gmid/mostab-core';
@@ -40,21 +38,10 @@ export function sheetTables(o: {
   const { files } = o;
   const { condText } = o.calculation;
   const { shownSheet, keys, holding, runs, homeRun, refKey, result } = $derived(o.calculation);
-  /** The blocks the core binds by their declared channel type (bindDeclaredPolarity), and the
-   *  ones the loaded devices of the primary's process do not settle: the same call the run makes,
-   *  so the panel names exactly the bindings the result was evaluated with. */
-  const boundBy = (doc: LinedSheet) => {
-    const first = primary?.conditions[0];
-    const byType = bench.deviceOf.byPolarity;
-    if (!primary || !first || !byType) return { doc, bound: [], open: [] };
-    const process = pdkOf(first);
-    const channel = (f: CharacterizedDevice | undefined) =>
-      f?.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
-    return bindDeclaredPolarity(doc, channel(primary), {
-      byPolarity: (p) => byType(p, process),
-      nameOf: describeBinding,
-    });
-  };
+  /** A sheet with the devices that the run binds its transistors to, with the lists of those that it bound
+   *  and of those that it leaves open. */
+  const boundBy = (doc: LinedSheet): ReturnType<typeof boundForRun> =>
+    primary ? boundForRun(doc, primary, bench.deviceOf) : { doc, bound: [], open: [] };
   const polar = $derived(boundBy(shownSheet));
   /** A block the run on screen bound by its type: named only where that run's result says so. */
   const boundAt = (path: string) =>
