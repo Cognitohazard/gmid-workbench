@@ -2775,7 +2775,7 @@ export function placeWords({ sheet, list, name, key }: StatementPlace): {
   /** The words for a value that can be the number at an address, such as `ref.L`. */
   const ofAddress = (value: string, whose: readonly string[]) => {
     const address = addressOf(value);
-    if (address === value) return words(value, whose);
+    if (nodeOfName(address) !== undefined) return words(address, whose);
     const [, part, own = address] = /^(.+)[.:]([^.:]+)$/.exec(address) ?? [];
     const of = part === undefined ? whose : [...whose, part];
     // A component has one number, so its name says which one it is.

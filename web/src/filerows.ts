@@ -515,7 +515,10 @@ export function fileRows(
         .flatMap(([port, node]) => (node === null ? [] : [`${port} to ${nodeName(node)}`]))
         .join(', '),
       fields: [...new Set(names)].map((param) =>
-        fields.add([...path, 'params', param], `${qLabel(param)} of ${escapeHtml(name)}`),
+        fields.add(
+          [...path, 'params', param],
+          inWords(itemNamed({ sheet: '', list: 'blocks', name, key: param }, '')),
+        ),
       ),
       tables: tablesIn(lines.blocks.find((line) => line.name === name)),
     };
@@ -1068,6 +1071,10 @@ function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
 /** An item in words, such as "gm/ID of M1". */
 export const inWords = ({ quantityHtml, nameHtml }: Item): string =>
   quantityHtml ? `${quantityHtml} of ${nameHtml}` : nameHtml;
+
+/** The name of a value that a block passes to its sheet, such as "gm/ID of ref". */
+export const passedHtml = (param: string): string =>
+  inWords(itemNamed({ sheet: '', list: 'params', name: param }, ''));
 
 /** What is wrong with the sheet: an item for each place, and the message that stands there. */
 function corrections(

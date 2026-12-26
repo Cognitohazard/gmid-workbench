@@ -239,7 +239,8 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
 - A value has four significant figures and an SI prefix on its unit, for example `750 mV` or
   `3.168 MHz`.
 - A no-break space (`UNIT_SPACE`) joins a number to its unit, so a line never breaks between `20`
-  and `mV`. A field uses an ordinary space, because you type and copy its text.
+  and `mV`. A field uses an ordinary space, because you type and copy its text. A unit never breaks
+  either, also after the slash in `nV/√Hz`.
 - A negative number on the screen uses the true minus sign U+2212 (`MINUS`). A netlist or an export
   uses the ASCII hyphen, because a program reads it.
 - A pure number has no prefix, so it reads `0.5179` and not `517.9 m`. A prefix with no unit after
@@ -596,7 +597,9 @@ these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
-  `current mirror` or the like. A row then says `as M1` in place of a field, also while the length of M1
+  `current mirror` or the like. Where the connections show neither, the words are `same size`, or
+  `tied widths` where one width is a multiple of another. The column of the names is as wide as the
+  longest one, up to 6.5rem, so a name stays on one line. A row then says `as M1` in place of a field, also while the length of M1
   is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
   circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
   rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
@@ -611,7 +614,8 @@ these groups:
   `untie` gives the second input a value of its own, with the same number. In the row of the second
   input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
-- `Blocks` has the values that the sheet gives to each block. A value has one field, so the row of a block
+- `Blocks` has the values that the sheet gives to each block, by the name of the quantity, as in
+  `gm/ID of ref`. A value has one field, so the row of a block
   leaves out each one that has its field elsewhere, such as the supply.
 
 Below the equations, the left column can also ignore the drain effects of the transistors and show the

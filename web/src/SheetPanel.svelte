@@ -4526,8 +4526,11 @@
           {#if openItems}{@render word()}<OpenItems
               {...openItems}
               onGo={clickField}
-            />{#if example}<button type="button" class="btn" onclick={useExample} data-use-example
-                >Use the example's numbers</button
+            />{#if example}<button
+                type="button"
+                class="btn example"
+                onclick={useExample}
+                data-use-example>Use the example's numbers</button
               >{/if}{:else if noPoint}{@render word()}
             {#if points.several && !points.several.isShown}{@render pointsClause(
                 points.several,
@@ -7372,6 +7375,9 @@
     margin: 0;
     font-size: calc(1rem * var(--text-scale));
     line-height: 1.4375;
+  }
+  .example {
+    margin-left: var(--s-2);
   }
   .vw {
     font-weight: 650;

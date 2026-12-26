@@ -90,6 +90,19 @@ describe('the ties of a sheet', () => {
     expect(tiedGroups(loose)).toEqual([{ members: [0, 1], kind: 'same size' }]);
   });
 
+  it('says that the widths are tied where one has a factor and the connections show no reason', () => {
+    // The two gates are apart, as for the cascodes of a mirror that is biased from two sides.
+    const cascodes = (W: string) =>
+      tiedGroups(
+        sheet(
+          n('ref_casc', 'in', 'vc1', 'x', { L: 'L_c', W: 2e-6 }),
+          n('out_casc', 'out', 'vc2', 'y', { L: 'L_c', W }),
+        ),
+      );
+    expect(cascodes('4*ref_casc.W')).toEqual([{ members: [0, 1], kind: 'tied widths' }]);
+    expect(cascodes('1*ref_casc.W')).toEqual([{ members: [0, 1], kind: 'same size' }]);
+  });
+
   it('ends at transistors that take their widths from each other', () => {
     const round = sheet(
       n('M1', 'a', 'a', 'gnd', { L: 1e-6, W: '2*M2.W' }),

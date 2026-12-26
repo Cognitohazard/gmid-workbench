@@ -14,6 +14,7 @@ import {
   type FileRows,
   type Item,
   type Opened,
+  passedHtml,
 } from './filerows';
 import { made, pairOf } from './pairs.fixtures';
 
@@ -250,6 +251,20 @@ describe('a five-transistor OTA with its bias block', () => {
     expect(rows.values).toEqual([]);
   });
 
+  it('names a value of a transistor in the block by its quantity', () => {
+    const file = fileOf('mirrors-bias/matched-mirror-bank.json');
+    const [{ fields }] = rowsOf(pairOf(file)).blocks;
+    const names = fields.map((f) => String(f.path[3]));
+    expect(names).toContain('ref.gm_id');
+    expect(htmlPlain(passedHtml('ref.gm_id'))).toBe('gm/ID of ref');
+    expect(htmlPlain(passedHtml('ref.L'))).toBe('L of ref');
+    expect(htmlPlain(passedHtml('I_ref'))).toBe('Iref');
+    expect(fields.map((f) => htmlPlain(f.labelHtml))).toContain('gm/ID of unit.ref');
+    // The line under the title names it in the same way while it is empty.
+    const left = rowsOf({ sheet: file, design: {} as never }).left;
+    expect(left.map((item) => htmlPlain(inWords(item)))).toContain('gm/ID of unit.ref');
+  });
+
   it('names a value and a voltage as their rows do', () => {
     const named = ['gm_id_in', 'in.gm_id', 'V(tail)'].map((name) => rows.itemFor(name));
     expect(named.map((item) => [inWords(item), item.to])).toEqual([
@@ -257,8 +272,9 @@ describe('a five-transistor OTA with its bias block', () => {
       ['gm/ID of in', 'transistors.1.gm_id'],
       ['V(tail)', 'node.tail'],
     ]);
-    // Nothing is typed for its gm.
-    expect(rows.itemFor('in.gm').quantityHtml).toBeUndefined();
+    // Nothing is typed for its gm, so no field has it.
+    const { to, ...gm } = rows.itemFor('in.gm');
+    expect([htmlPlain(inWords({ ...gm, to })), to]).toEqual(['gm of in', '']);
   });
 
   it('lists a value that only equations read', () => {

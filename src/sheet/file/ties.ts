@@ -1,5 +1,5 @@
 // Which transistors of a sheet take their sizes from another one, and why they do: the outputs of a
-// current mirror, the two sides of a matched pair, or only the same size.
+// current mirror, the two sides of a matched pair, or only a tie of the widths.
 //
 // A tie is what the file states: a width such as `4*M0.W`, a length that another transistor states, or a
 // second placement. Pure; zero DOM.
@@ -105,8 +105,9 @@ export function withLengthsTied(file: FileSheet, index: number): FileSheet {
   return next;
 }
 
-/** Why some transistors have one size. */
-export type TiedKind = 'current mirror' | 'matched pair' | 'current mirrors, matched' | 'same size';
+/** Why some transistors stand together. Those with `tied widths` have widths in a ratio. */
+export type TiedKind =
+  'current mirror' | 'matched pair' | 'current mirrors, matched' | 'same size' | 'tied widths';
 
 /** Transistors that stand together, by their index in the list: one that states the sizes, and then each
  *  that takes its width from it. A transistor alone has no `kind`. */
@@ -115,7 +116,7 @@ export interface TiedGroup {
   readonly kind?: TiedKind;
 }
 
-/** The transistors of a sheet in groups with one size, in the order of the list. */
+/** The transistors of a sheet in groups with tied widths, in the order of the list. */
 export function tiedGroups(file: FileSheet): TiedGroup[] {
   const all = transistorsOf(file);
   const ties = all.map((_, i) => widthTie(file, i));
@@ -142,7 +143,8 @@ function kindOf(
       ? [{ polarity: t.type, nodes: { d: t.d!, g: t.g!, s: t.s!, b: t.b! } }]
       : [];
   const wired = all.flatMap(placed);
-  if (members.some((i) => !placed(all[i]).length)) return 'same size';
+  const tied = members.some((i) => ties[i]?.times !== undefined) ? 'tied widths' : 'same size';
+  if (members.some((i) => !placed(all[i]).length)) return tied;
 
   /** The width of a member over the width of the first one, as far as the factors are numbers. */
   const widthOf = (i: number, seen: readonly number[] = []): number => {
@@ -158,7 +160,7 @@ function kindOf(
     (a, b) => widths[b] / widths[a],
   );
   const mirrors = matches.filter(({ kind }) => kind === 'mirror');
-  if (!mirrors.length) return matches.length ? 'matched pair' : 'same size';
+  if (!mirrors.length) return matches.length ? 'matched pair' : tied;
   const { find, union } = unionFind();
   for (const { a, b } of mirrors) union(String(a), String(b));
   return new Set(members.map((_, i) => find(String(i)))).size === 1
