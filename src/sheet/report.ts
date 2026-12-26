@@ -1139,7 +1139,11 @@ export class Report {
       ...(calculated.length ? { calculated } : {}),
       ...this.requiredAt(level),
     };
-    const out = { pass, at, res: this.withReport(level, at, this.withOutcome(level, pass)) };
+    const res = this.withReport(level, at, this.withOutcome(level, pass));
+    // The numbers of a sized design are read until here, and they are no values of its result.
+    const numbers = new Set(place.params.flatMap((p) => (p.isNumber ? [p.name] : [])));
+    const values = Object.entries(res.values).filter(([name]) => !numbers.has(name));
+    const out = { pass, at, res: { ...res, values: Object.fromEntries(values) } };
     this.levels.set(path, out);
     return out;
   }

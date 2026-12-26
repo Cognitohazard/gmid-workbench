@@ -303,7 +303,8 @@ export const outsideOrigin = (origin: Origin | undefined): { readonly from?: str
  * already wrote (`res.items`) are kept; every solved param they do not name is a search that landed.
  */
 export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
-  const { params, equations, checks, line } = placeOf(at);
+  const { params: all, equations, checks, line } = placeOf(at);
+  const params = all.filter((p) => !p.isNumber);
   const problemOf = (expr: string): ExpressionProblem | undefined => problemIn(at, expr, place);
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);
