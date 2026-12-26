@@ -453,6 +453,18 @@ export function endMissed(
  * calls the param.
  */
 export function searchRangeOf(p: SheetVar, what: string, read: FoundRange | undefined): SolveRange {
+  return rangeWithEnds(withBothEnds(p, read), what, read);
+}
+
+/** The param with a range of two ends where its author gives one: the range that is read has the other one.
+ *  An end beyond all of that range leaves nothing to search, so the param stays as it is. */
+function withBothEnds(p: SheetVar, read: FoundRange | undefined): SheetVar {
+  if (ranged(p) || (p.min ?? p.max) === undefined || !read || !('range' in read)) return p;
+  const [min, max] = [p.min ?? read.range[0], p.max ?? read.range[1]];
+  return min < max ? { ...p, min, max } : p;
+}
+
+function rangeWithEnds(p: SheetVar, what: string, read: FoundRange | undefined): SolveRange {
   const param = p.name;
   const span = ([lo, hi]: readonly [number, number]): string => rangeText(lo, hi, p.unit);
   const on = (read?.wires ?? []).map(wireName).join(' and ');

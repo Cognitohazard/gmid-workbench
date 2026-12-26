@@ -119,7 +119,7 @@ import { strongestPairs } from './pairs';
 import { ranksOf } from './place';
 import { productOf } from './products';
 import { finest } from './ratios';
-import { hasRange, Relations } from './relations';
+import { Relations } from './relations';
 import type { Law } from './states';
 import {
   STATEMENT_KINDS,
@@ -1262,10 +1262,11 @@ function openOf(
     ids.set(share.term, share.id);
     return share;
   };
-  const finds = shared.open.map(({ id, p, lv }) => {
+  const finds = shared.open.map((x) => {
+    const { id, p, lv } = x;
     const term = `${prefixAt(lv)}${p.name}`;
     ids.set(term, id);
-    return { id, term, hasRange: hasRange(p) };
+    return { id, term, hasRange: shared.isRanged(x) };
   });
   const read = new Set(shared.laws.flatMap((law) => law.reads));
   const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));
@@ -1280,10 +1281,11 @@ function openOf(
 /** What two unknowns of a sheet file, or two relations, are compared by: the place of the node or of the
  *  part that they are about. `values` has the node of each value that a search gives one. */
 function placesIn(
-  { statements, open }: Relations,
+  relations: Relations,
   flat: FlatCircuit,
   values: ReadonlyMap<string, string>,
 ): (id: string) => string {
+  const { statements, open } = relations;
   /** The transistors with the width and the length of each one: itself, and those in second copies. */
   const ofSize = new Map<string, string[]>();
   for (const { at } of flat.devices) {
@@ -1298,7 +1300,7 @@ function placesIn(
   };
   const ranks = ranksOf([
     { says: 'ground', of: [nodeId(GROUND)] },
-    ...open.map(({ id, p }) => ({ says: hasRange(p) ? 'range' : 'find', of: [id] })),
+    ...open.map((x) => ({ says: relations.isRanged(x) ? 'range' : 'find', of: [x.id] })),
     ...flat.devices.flatMap(({ at, line, wires }) =>
       wires.map(({ g, s, d, b }) => ({
         says: `transistor ${line.polarity}`,

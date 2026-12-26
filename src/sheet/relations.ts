@@ -573,6 +573,11 @@ export class Relations {
     }
   }
 
+  /** Whether a value to find has a range of its own that a search can run over. */
+  isRanged({ id, p }: { readonly id: string; readonly p: LinedVar }): boolean {
+    return this.points.has(id) ? hasEnd(p) : hasRange(p);
+  }
+
   /** Each value and each node voltage that the tool finds, as a relation that gives it. A value needs a
    *  range or has to be an operating point. */
   finds(): Relation[] {
@@ -828,9 +833,16 @@ function oneWayAt(wire: string, currents: readonly NodeCurrent[]): NetlistAbout 
   };
 }
 
-/** Whether a value to find has a range to search. A range has both of its ends. */
-export const hasRange = ({
-  range,
-}: {
+/** A value to find, with the range that its author gives. */
+interface Ranged {
   readonly range?: { readonly min?: unknown; readonly max?: unknown };
-}): boolean => range?.min !== undefined && range.max !== undefined;
+}
+
+/** Whether a value to find has a range to search. A range has both of its ends. */
+export const hasRange = ({ range }: Ranged): boolean =>
+  range?.min !== undefined && range.max !== undefined;
+
+/** Whether the range of a value has an end. For an operating point, the circuit or the table gives the other
+ *  one (searchRangeOf). */
+export const hasEnd = ({ range }: Ranged): boolean =>
+  range?.min !== undefined || range?.max !== undefined;

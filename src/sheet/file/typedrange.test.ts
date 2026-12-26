@@ -131,6 +131,63 @@ const loaded = (P1: number, m1: object = {}): FileSheet => ({
   required: { P1 },
 });
 
+describe('a typed range with one end', () => {
+  // The gate is above each source of the circuit, so only the gm/ID of the table limits it. The table has
+  // gm/IDs on both sides of 8 and 16, and lengths on both sides of 0.6 µm.
+  const amplifier = (name: string, unit: string, range: object, over: object): FileSheet => ({
+    formatVersion: 3,
+    title: 'one transistor',
+    params: [{ name, owner: 'choice', value: 'find', unit, range }],
+    imposed: { out: 0.4, in: 'find' },
+    transistors: [
+      {
+        ...wired('M1', 'n', 'out in gnd gnd'),
+        L: 5e-7,
+        id: 1e-5,
+        gm_id: 12,
+        [unit === 'm' ? 'L' : 'gm_id']: name,
+      },
+    ],
+    ...over,
+  });
+  const twice = (range: object): SheetResult =>
+    run(amplifier('g', '1/V', range, { required: { '(M1.gm/M1.id - 8)*(M1.gm/M1.id - 16)': 0 } }));
+
+  it.each([
+    [{ max: 12 }, 8],
+    [{ min: 12 }, 16],
+    [{ min: 5, max: 12 }, 8],
+  ])('holds the values that the designer accepts: %j', (range, found) => {
+    const res = twice(range);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.g).toBeCloseTo(found, 4);
+  });
+
+  it('goes on across the table where it holds no solution, and names the end that the value misses', () => {
+    const res = twice({ min: 18 });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(reason(res)[0]).toMatch(/needs g = 16\s\/V, but its range starts at 18\s\/V\.$/);
+    const long = run(amplifier('L1', 'm', { min: 1.5e-6 }, { required: { 'L1*L1': 3.6e-13 } }));
+    expect(long.values.L1).toBeCloseTo(6e-7, 12);
+    expect(reason(long)[0]).toMatch(/needs L1 = 600\snm, but its range starts at 1\.5\sµm\.$/);
+  });
+
+  it('needs its other end where no table and no circuit gives it', () => {
+    const res = run(
+      amplifier(
+        'W1',
+        'm',
+        { max: 1e-5 },
+        {
+          required: { 'M1.gm': 1e-4 },
+          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, id: 1e-5, W: 'W1' }],
+        },
+      ),
+    );
+    expect(reason(res)[0]).toMatch(/W1 has no range to search/);
+  });
+});
+
 describe('a current that a target meets twice', () => {
   // I1*(1.8 V - 50 kΩ*I1) = P1
   const currents = (P1: number): number[] =>

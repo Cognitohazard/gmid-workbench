@@ -1043,7 +1043,14 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
     const first = searchAround(ctx, u, near, how);
     if (first?.ok || (first && outOfBudget(first.failure))) return first;
   }
-  if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
+  if (u.range.from !== 'wiring') {
+    const first = searchTyped(ctx, u, how);
+    const [lo, hi] = u.range.range;
+    // The range that is typed has one end, and the table has more values beyond it.
+    const isPart = u.range.from === 'table' && (lo < u.lo || hi > u.hi);
+    if (first.ok || !isPart || outOfBudget(first.failure)) return first;
+    return searchTyped(ctx, { ...u, lo, hi }, how);
+  }
   if (u.range.author) {
     const first = search(ctx, u, how);
     const [wlo, whi] = u.range.range;

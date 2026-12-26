@@ -29,7 +29,7 @@ import { axesOf, axisDirection } from './forms';
 import { statesWiring } from './flat';
 import { formatProblems, selectorReads } from './nodes';
 import { docExpressions } from './sites';
-import { hasRange } from './relations';
+import { hasEnd } from './relations';
 import {
   type CircuitGraph,
   isSetByGm,
@@ -560,7 +560,7 @@ export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = [])
       const quantity = Object.keys(line.states).find(
         (q) =>
           line.states[q]?.written.trim() === name &&
-          (q === 'id' || !hasRange({ range })) &&
+          (q === 'id' || !hasEnd({ range })) &&
           gives(line, q, name),
       );
       if (quantity && !from.has(name)) from.set(name, { line: line.name, quantity });
