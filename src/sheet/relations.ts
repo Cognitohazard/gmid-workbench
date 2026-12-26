@@ -280,11 +280,14 @@ export class Relations {
   }
 
   /** The value or the equation that an expression is a name of, through the sheets around it. Undefined
-   *  for an expression that is more than a name. */
+   *  for an expression that is more than a name, and for names that lead back to themselves. */
   namedBy({ expr, binds }: Pick<Said, 'expr' | 'binds'>): string | undefined {
+    const passed = new Set<string>();
     let id: string | undefined;
     let next: string | undefined = binds[expr.trim()];
     while (next !== undefined && this.given.has(next)) {
+      if (passed.has(next)) return undefined;
+      passed.add(next);
       id = next;
       const [said]: readonly Said[] = this.given.get(id)?.said ?? [];
       next = said?.binds[said.expr.trim()];

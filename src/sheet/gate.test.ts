@@ -10,7 +10,7 @@ import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { structureGates } from './gate';
 import type { FileParam, FileSheet } from './file';
-import { linesOfFile, oneTransistor, sought } from './file/file.fixtures';
+import { amplifier, linesOfFile, oneTransistor, sought } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { analyzeStructure, treeOf } from './structure';
 import { heldDocument, heldShape, olderForm } from './lines.fixtures';
@@ -233,6 +233,33 @@ describe('the structure gate', () => {
     expect(res.warnings.find((w) => w.rule === 'sheet-structure')?.message).toBe(
       'p and q are defined in terms of each other. Give p or q a value, or let a constraint solve one of them.',
     );
+  });
+
+  it.each<[string, string, Equations]>([
+    [
+      'the other',
+      'q',
+      [
+        { name: 'p', expr: 'q' },
+        { name: 'q', expr: 'p' },
+      ],
+    ],
+    ['itself', 'p', [{ name: 'p', expr: 'p' }]],
+    [
+      'one that is the name of itself',
+      'q',
+      [
+        { name: 'p', expr: 'q' },
+        { name: 'q', expr: 'q' },
+      ],
+    ],
+  ])('withholds a requirement on an equation that is only the name of %s', (_, last, equations) => {
+    // A circuit with a range end, because a sized design follows the names in a requirement.
+    const checks = [{ id: 'least', kind: 'critical', lhs: 'p', op: '>=', rhs: 1 }];
+    const res = runSheet(linesOfFile(amplifier({ equations, checks })), table);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(item(res, last)?.status).toBe('failed');
+    expect(item(res, 'least')?.status).toBe('withheld');
   });
 
   it('withholds a solved param whose relation reads a name nothing defines, before any search', () => {
