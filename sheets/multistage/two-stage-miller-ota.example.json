@@ -9,7 +9,6 @@
     "GBW_target": 5e6,
     "PM_target": 45,
     "SR_target": 5e6,
-    "C1_est": 5e-13,
     "CM_dc": 1,
     "Cc": { "value": 3e-12, "range": { "min": 5e-13, "max": 2e-11 } },
     "I1": { "value": 2e-5, "range": { "min": 4e-6, "max": 2e-4 } },

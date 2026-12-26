@@ -25,7 +25,7 @@
 //     (the ratio minus one) and hold to about 1e-2 of it.
 
 import { describe, it, expect } from 'vitest';
-import { BODY_FACTOR, scaleQuantities } from '../demo';
+import { BODY_FACTOR, DRAIN_SHARES, scaleQuantities } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { bindingCheck, runSheet } from './index';
@@ -48,6 +48,10 @@ import {
   vgsForCurrentRatio,
   gmIdDemo,
   cggOf,
+  cddOf,
+  diodeCapOf,
+  unityCrossing,
+  lagAt,
   par,
   cascodeRout,
   cascodeShare,
@@ -75,7 +79,7 @@ const statusOf = (r: SheetResult, id: string): string | undefined =>
 
 // --- Closed forms shared by the two-stage goldens ---
 // Every default length is 0.5 µm, so VA = 2.5 V throughout, and all three sheets default to
-// I1 20 µA, Cc 3 pF, CL 5 pF, C1_est 0.5 pF, CM_dc 1.0 V, VDD 1.8 V, V_out2 0.9 V. All three set
+// I1 20 µA, Cc 3 pF, CL 5 pF, CM_dc 1.0 V, VDD 1.8 V, V_out2 0.9 V. All three set
 // their second stage with a mirror output of the bias reference at K2 = 3 times its width
 // (stage2Current), the fully differential sheet once per side.
 const L05 = 0.5e-6;
@@ -107,23 +111,37 @@ const R_LD = (VA05 + VGS_GMID12_L05) / (VA05 + VGS_GMID8_L05);
  *  that saturation current density K2 times over at vds = 0.9 V:
  *  K2·I1·(VA + 0.9)/(VA + vgsRef). The second-stage device is handed exactly this current. */
 const stage2Current = (vgsRef: number): number => (K2 * I1 * (VA05 + 0.9)) / (VA05 + vgsRef);
-/** The gain-bandwidth every two-stage sheet shares, in rad/s: the DC gain times the dominant pole.
- *  The pole's time constant is each capacitor times the resistance across it: C1_est on the stage-1
- *  output resistance `r1`, Cc on that resistance times 1 + Av2 and on the output resistance, and CL
- *  on the output resistance. The second stage and its load carry `i2` at one |vds| of 0.9 V. With
- *  cascode compensation, Cc returns through a cascode that passes the share `kc` of its current, so
- *  Cc sees kc·Av2 in place of 1 + Av2. */
-const wcOf = (gm1: number, r1: number, i2: number, kc?: number): number => {
+/** The poles of a second stage with Cc across it, in Hz. The stage-1 output has the resistance `r1` and
+ *  the capacitance `c1` to ground, the output has `r2` and `c2`, and `cf` joins them. The two node
+ *  equations give the denominator 1 + a1·s + a2·s². Its poles are far apart, so they are 1/a1 and a1/a2.
+ *  The nulling resistor 1/gm2 adds a third pole with c1, Cc and c2 in series. */
+const millerPoles = (
+  gm2: number,
+  [r1, c1]: readonly [number, number],
+  [r2, c2]: readonly [number, number],
+  cf: number,
+) => {
+  const a1 = r1 * c1 + r2 * c2 + cf * (r1 + r2 + gm2 * r1 * r2);
+  const a2 = r1 * r2 * (c1 * c2 + cf * (c1 + c2));
+  const series = 1 / (1 / c1 + 1 / CC + 1 / c2);
+  return {
+    p1: 1 / (2 * Math.PI * a1),
+    p2: a1 / a2 / (2 * Math.PI),
+    p3: gm2 / series / (2 * Math.PI),
+  };
+};
+/** The part of a second-stage device's gate capacitance that is between its gate and its drain. */
+const cgdOf = (W: number): number => Math.abs(DRAIN_SHARES.cgd) * cggOf(W, L05);
+/** The gain-bandwidth of the OTA with cascode compensation, in rad/s: the DC gain times the dominant pole.
+ *  The pole's time constant is each capacitor times the resistance across it: C1_est, which is 0.5 pF, on
+ *  the stage-1 output resistance `r1`, and CL and Cc on the output resistance. Cc returns through a cascode
+ *  that passes the share `kc` of its current, so on `r1` it counts kc·Av2 times. The second stage and its
+ *  load carry `i2` at one |vds| of 0.9 V. */
+const wcOf = (gm1: number, r1: number, i2: number, kc: number): number => {
   const r2 = stage2Rout(i2, L05, 0.9);
   const av2 = 12 * i2 * r2;
-  const onStage1 = 0.5e-12 + CC * (kc === undefined ? 1 + av2 : kc * av2);
-  return (gm1 * r1 * av2) / (r1 * onStage1 + r2 * (C_LOAD + CC));
+  return (gm1 * r1 * av2) / (r1 * (0.5e-12 + CC * kc * av2) + r2 * (C_LOAD + CC));
 };
-/** The phase-margin estimate the two Miller-compensated sheets share: the second pole alone, read
- *  at the crossover `wc`. The second stage runs at gm/ID 12 on every sheet, so its transconductance
- *  is 12 times the current its load delivers. */
-const pmOf = (wc: number, gm2: number): number =>
-  90 - (Math.atan(wc / (gm2 / (C_LOAD + 0.5e-12))) * 180) / Math.PI;
 
 /** The cascode-compensated OTA's margins from its closed forms, at C1_est 0.5 pF and the shared Cc
  *  and CL: the left-half-plane zero wz = 2·gm_c/Cc, the non-dominant pair wn =
@@ -217,6 +235,28 @@ const sizedAndChecked = (doc: LinedSheet): [SheetResult, SheetResult] => {
     throw new Error('a condition was not evaluated');
   return [sized.result, held.result];
 };
+
+describe('tier4: the phase margin of the Miller OTAs where gm2 is not at its design value', () => {
+  it.each(['two-stage-miller-ota', 'fd-two-stage-ota'])(
+    '%s: the resistor keeps its value, and the zero that is left adds its lag',
+    (file) => {
+      const [design, held] = sizedAndChecked(sheet(file)).map((r) => r.values);
+      expect(relErr(held.Rz, 1 / design.gm2)).toBeLessThan(1e-9);
+      // The second stage has about half its gm at the second condition, so the zero is at a finite
+      // frequency in the right half plane, where it takes phase.
+      const zero = 1 / (2 * Math.PI * held.Cc * (1 / held.gm2 - held.Rz));
+      expect(zero).toBeGreaterThan(0);
+      const mirror = held.p_mir;
+      const lags =
+        lagAt(held.fu, held.p2) +
+        lagAt(held.fu, held.p3) +
+        (mirror === undefined ? 0 : lagAt(held.fu, mirror) - lagAt(held.fu, 2 * mirror)) +
+        lagAt(held.fu, zero);
+      expect(relErr(held.PM, 90 - lags)).toBeLessThan(1e-9);
+      expect(lagAt(held.fu, zero)).toBeGreaterThan(1);
+    },
+  );
+});
 
 describe('tier4: which devices each multistage sheet needs saturated', () => {
   // Written down from each schematic: every device the design needs in saturation, and none of
@@ -339,7 +379,14 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   // side's I_r over (VA + vgs(8)) — the drain voltage it sits at cancels.
   const rout1 =
     1 / ((gdsOf(iOut, L05, V_1 - vTail) * (1 + ai)) / 2 + gdsOf(iIn, L05, VGS_GMID8_L05));
-  const wc = wcOf(gm1, rout1, i2);
+  const rout = stage2Rout(i2, L05, 0.9);
+  // The capacitances, at the widths that the sizing gives. The stage-1 output has the second stage's gate
+  // and the drains of the mirror and of the pair. The output has the load and the second stage's drains.
+  const [wIn, wLd1, wS2] = [v.ino__W, v.ld1__W, v.s2__W];
+  const cgd = cgdOf(wS2);
+  const c1 = cggOf(wS2, L05) - cgd + cddOf(wLd1, L05) + cddOf(wIn, L05);
+  const c2 = C_LOAD + cddOf(wS2, L05) - cgd + cddOf(v.ld2__load__W, L05);
+  const cMir = diodeCapOf(wLd1, L05) + cggOf(wLd1, L05) + cddOf(wIn, L05);
 
   it('one current is typed, the pair is one width, and each mirror is one gate node', () => {
     // The programmed current goes into the bias reference and nowhere else: both sides of the
@@ -440,19 +487,23 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(bindingCheck(res)?.id).toBe('systematic-offset');
     // With the second stage at the mirror's diode drop the two sides sit at one set of levels and
-    // carry one current, and the check passes.
-    const matched = runSheet(withNumbers(doc, { 's2.gm_id': 8 }), table);
+    // carry one current, and the check passes. The second stage then has a lower gm, so fu is 4.94 MHz,
+    // under the target of 5 MHz. With a target of 4.9 MHz the design is compliant.
+    const matched = runSheet(withNumbers(doc, { 's2.gm_id': 8, GBW_target: 4.9e6 }), table);
     expect(matched.values.vos_sys).toBeLessThan(v.vos_sys / 100);
     expect(statusOf(matched, 'systematic-offset')).toBe('pass');
     expect(matched.verdict?.verdict).toBe('compliant');
   });
 
   it('bandwidth and slew follow what the first stage delivers; the RHP zero is the second stage’s', () => {
-    // (11.73 × 9.348 µA × 0.898 + 12 × 9.050 µA)/2 = 103.5 µS. The bandwidth is 5.11 MHz, against
-    // the 5.49 MHz that gm1/(2π·Cc) gives, because the second stage's gain is only 20.
+    // (11.73 × 9.348 µA × 0.898 + 12 × 9.050 µA)/2 = 103.5 µS. The gain times the dominant pole is less
+    // than the 5.49 MHz that gm1/(2π·Cc) gives, because the second stage's gain is only 20.
     expect(relErr(v.gm1, gm1)).toBeLessThan(1e-3);
     expect(relErr(v.Ai, ai)).toBeLessThan(1e-3);
-    expect(relErr(v.wc, wc)).toBeLessThan(1e-3);
+    const { p1 } = millerPoles(gm2, [rout1, c1], [rout, c2], CC + cgd);
+    expect(relErr(v.p1, p1)).toBeLessThan(1e-3);
+    expect(relErr(v.GBW, gm1 * rout1 * gm2 * rout * p1)).toBeLessThan(1e-3);
+    expect(v.GBW).toBeLessThan(gm1 / (2 * Math.PI * CC));
     // The stage-1 limit binds: 18.40 µA into 3 pF is slower than 65.59 µA into 5 pF.
     expect(relErr(v.SR, Math.min(iTail / CC, i2 / C_LOAD))).toBeLessThan(1e-3);
     expect(relErr(v.z_rhp, gm2 / CC)).toBeLessThan(1e-3);
@@ -462,9 +513,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(relErr(v.gm1, (v.in__gm * v.Ai + v.ino__gm) / 2)).toBeLessThan(1e-12);
     expect(relErr(v.Ai, v.ld1o__gm / (v.ld1__gm + v.ld1__gds + v.in__gds))).toBeLessThan(1e-12);
     expect(relErr(v.GBW, v.Av * v.p1)).toBeLessThan(1e-12);
-    expect(relErr(v.wc, 2 * Math.PI * v.GBW)).toBeLessThan(1e-12);
-    const tau = v.Rout1 * (0.5e-12 + CC * (1 + v.Av2)) + v.Rout * (C_LOAD + CC);
-    expect(relErr(v.p1, 1 / (2 * Math.PI * tau))).toBeLessThan(1e-12);
+    expect(relErr(v.wc, 2 * Math.PI * v.fu)).toBeLessThan(1e-12);
     expect(relErr(v.SR, v.tail__id / CC)).toBeLessThan(1e-12);
   });
 
@@ -484,11 +533,23 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(relErr(v.Av2, av2)).toBeLessThan(1e-9);
   });
 
-  it('phase-margin estimate is the second pole alone, the nulling resistor having removed the zero', () => {
-    // The sheet supplies Rz = 1/gm2, which moves the RHP zero to infinity — so the estimate
-    // carries no zero term. Keeping one double-charged the design for a zero it had cancelled.
-    expect(relErr(v.PM, pmOf(wc, gm2))).toBeLessThan(1e-3);
-    expect(relErr(v.PM, pmOf(v.wc, v.gm2))).toBeLessThan(1e-9);
+  it('fu and the phase margin count the second pole, the pole of the resistor and the mirror', () => {
+    // Rz is 1/gm2 at the design point, so the zero of the second stage is at infinity and adds no lag.
+    // Half of the pair's current passes the mirror, so its node adds a pole and a zero at twice the
+    // frequency of that pole.
+    const { p2, p3 } = millerPoles(v.gm2, [v.Rout1, c1], [v.Rout, c2], CC + cgd);
+    expect(relErr(v.p2, p2)).toBeLessThan(1e-9);
+    expect(relErr(v.p3, p3)).toBeLessThan(1e-9);
+    expect(relErr(v.p_mir, v.ld1__gm / (2 * Math.PI * cMir))).toBeLessThan(1e-9);
+    // The sheet takes the gain above the dominant pole as GBW/f, which reads high by the part
+    // 1/(2·Av²), 1e-5 here.
+    expect(relErr(v.fu, unityCrossing(v.Av, [v.p1, v.p2, v.p_mir], [2 * v.p_mir]))).toBeLessThan(
+      1e-4,
+    );
+    expect(res.checks.find((c) => c.id === 'gbw-spec')?.lhsValue).toBe(v.fu);
+    const lags =
+      lagAt(v.fu, p2) + lagAt(v.fu, p3) + lagAt(v.fu, v.p_mir) - lagAt(v.fu, 2 * v.p_mir);
+    expect(relErr(v.PM, 90 - lags)).toBeLessThan(1e-9);
   });
 
   it('every device the design needs saturated says so, and a common mode that starves the tail is refused', () => {
@@ -797,7 +858,8 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // The zero gives back most of what the pair takes, so the margin reads far above the two-pole
     // figure; at the -180° crossing the loop gain sits near its level above the zero, wc/wz, which
     // sets the gain margin.
-    expect(v.PM - pmOf(v.wc, v.gm2)).toBeGreaterThan(30);
+    const twoPole = 90 - lagAt(v.wc, v.gm2 / (C_LOAD + 0.5e-12));
+    expect(v.PM - twoPole).toBeGreaterThan(30);
     expect(Math.abs(v.gain_margin + 20 * Math.log10(v.wc / v.wz))).toBeLessThan(1);
     // 6.45 dB against the 6 dB target.
     expect(statusOf(res, 'gain-margin')).toBe('pass');
@@ -1388,7 +1450,12 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
   const gm2 = 12 * i2;
   /** The stage-1 output: the input device and its current-source load, both at that current. */
   const rout1 = 1 / (gdsOf(iHalf, L05, V_1 - V_TAIL) + gdsOf(iHalf, L05, 1.8 - V_1));
-  const wc = wcOf(gm1, rout1, i2);
+  const rout = stage2Rout(i2, L05, 0.9);
+  // The capacitances of one side, at the widths that the sizing gives. The stage-1 output has the second
+  // stage's gate and two drains. The output has the load and the second stage's two drains.
+  const cgd = cgdOf(v.s2__W);
+  const c1 = cggOf(v.s2__W, L05) - cgd + cddOf(v.ld1__W, L05) + cddOf(v.in__W, L05);
+  const c2 = C_LOAD + cddOf(v.s2__W, L05) - cgd + cddOf(v.ld2__W, L05);
 
   it('one current is typed, the tail is one gate node, and each stage-2 load is a third device on it', () => {
     // The programmed current goes into the bias reference and nowhere else: the stage-1 load and
@@ -1433,14 +1500,14 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
 
   it('bandwidth and slew follow what the tail delivers; the RHP zero is the second stage’s', () => {
     // The input device's gm is (gm/ID)·id with both given, and its id is half of 18.40 µA. The
-    // bandwidth is 5.44 MHz, against the 5.86 MHz that gm1/(2π·Cc) gives, because the second
+    // gain times the dominant pole is less than the 5.86 MHz that gm1/(2π·Cc) gives, because the second
     // stage's gain is only 20.
     expect(relErr(v.gm1, 12 * block(res, 'in').id)).toBeLessThan(1e-9);
-    expect(relErr(v.wc, wc)).toBeLessThan(1e-3);
-    expect(relErr(v.wc, 2 * Math.PI * v.GBW)).toBeLessThan(1e-12);
+    const { p1 } = millerPoles(gm2, [rout1, c1], [rout, c2], CC + cgd);
+    expect(relErr(v.p1, p1)).toBeLessThan(1e-3);
+    expect(relErr(v.GBW, gm1 * rout1 * gm2 * rout * p1)).toBeLessThan(1e-3);
+    expect(v.GBW).toBeLessThan(gm1 / (2 * Math.PI * CC));
     expect(relErr(v.GBW, v.Av * v.p1)).toBeLessThan(1e-12);
-    const tau = v.Rout1 * (0.5e-12 + CC * (1 + v.Av2)) + v.Rout * (C_LOAD + CC);
-    expect(relErr(v.p1, 1 / (2 * Math.PI * tau))).toBeLessThan(1e-12);
     expect(relErr(v.z_rhp, gm2 / CC)).toBeLessThan(1e-3);
     // The second stage is sized at gm/ID 12 on the current its load hands it, so its gm is exact.
     expect(relErr(v.z_rhp, (12 * v.ld2__id) / CC)).toBeLessThan(1e-9);
@@ -1449,11 +1516,16 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     expect(relErr(v.SR, v.tail__id / CC)).toBeLessThan(1e-12);
   });
 
-  it('the phase margin costs the second pole only — the nulling resistor removes the zero', () => {
-    // Rz = 1/gm2 moves the RHP zero to infinity, so the estimate carries no zero term; z_rhp
-    // stays as the uncompensated reference point asserted above.
-    expect(relErr(v.PM, pmOf(wc, gm2))).toBeLessThan(1e-3);
-    expect(relErr(v.PM, pmOf(v.wc, v.gm2))).toBeLessThan(1e-9);
+  it('fu and the phase margin count the second pole and the pole of the resistor', () => {
+    // Rz is 1/gm2 at the design point, so the RHP zero is at infinity and adds no lag; z_rhp stays as the
+    // uncompensated reference point asserted above. The sheet takes the gain above the dominant pole as
+    // GBW/f, which reads high by the part 1/(2·Av²), 1e-5 here.
+    const { p2, p3 } = millerPoles(v.gm2, [v.Rout1, c1], [v.Rout, c2], CC + cgd);
+    expect(relErr(v.p2, p2)).toBeLessThan(1e-9);
+    expect(relErr(v.p3, p3)).toBeLessThan(1e-9);
+    expect(relErr(v.fu, unityCrossing(v.Av, [v.p1, v.p2]))).toBeLessThan(1e-4);
+    expect(res.checks.find((c) => c.id === 'gbw-spec')?.lhsValue).toBe(v.fu);
+    expect(relErr(v.PM, 90 - lagAt(v.fu, p2) - lagAt(v.fu, p3))).toBeLessThan(1e-9);
   });
 
   it('the stage-1 output level is what the stage-2 gate needs, not a typed number', () => {

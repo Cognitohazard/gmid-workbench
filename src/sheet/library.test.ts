@@ -58,6 +58,10 @@ import {
   vgsForCurrentRatio,
   gmIdDemo,
   cggOf,
+  cddOf,
+  diodeCapOf,
+  unityCrossing,
+  lagAt,
   gdsOf,
   mirrorGain,
   roMirrored,
@@ -1143,6 +1147,12 @@ describe('exemplar goldens: 5T OTA', () => {
   };
   const rest = atRest(0.9);
   const { vTail, iTail, iOut, iDiode, gmPair } = rest;
+  // The capacitance of two nodes, at the widths that the sizing gives. The output has the load and the
+  // drains of the mirror and of the pair. The mirror node has the diode device, the gate of its partner
+  // and the drain of the pair.
+  const [wIn, wLd] = [res.values.in__W, res.values.ldr__W];
+  const cOut = CL + cddOf(wLd, L) + cddOf(wIn, L);
+  const cMir = diodeCapOf(wLd, L) + cggOf(wLd, L) + cddOf(wIn, L);
 
   it('the tail node carries one current and each mirror is one gate node', () => {
     // Only the reference is handed the programmed number. The pair's two transistors are handed
@@ -1289,11 +1299,11 @@ describe('exemplar goldens: 5T OTA', () => {
   it('slew rate, GBW and supply current follow from the current the tail delivers', () => {
     // 20 µA × 0.949838 = 18.997 µA — not the 20 µA the reference is programmed to.
     expect(relErr(res.values.SR, iTail / CL)).toBeLessThan(1e-3);
-    expect(relErr(res.values.GBW, gmPair / (2 * Math.PI * CL))).toBeLessThan(1e-3);
+    expect(relErr(res.values.GBW, gmPair / (2 * Math.PI * cOut))).toBeLessThan(1e-3);
     // Which quantity each equation reads, exactly: the tail's own current, and the pair's
-    // transconductance row.
+    // transconductance row over the capacitance of the output.
     expect(relErr(res.values.SR, res.values.tail__id / CL)).toBeLessThan(1e-12);
-    expect(relErr(res.values.GBW, res.values.gm_pair / (2 * Math.PI * CL))).toBeLessThan(1e-12);
+    expect(relErr(res.values.GBW, res.values.gm_pair / (2 * Math.PI * cOut))).toBeLessThan(1e-9);
     // The reference branch is shared bias and is not counted.
     expect(res.values.I_q).toBe(res.values.tail__id);
   });
@@ -1440,18 +1450,30 @@ describe('exemplar goldens: 5T OTA', () => {
     expect(margin(raised)).toBeLessThan(1.3 - v['V(tail)'] - v.in__vdsat);
   });
 
-  it('the mirror-node pole is the diode side gm over both mirror gates', () => {
-    // gm_ldr = 8 × the 9.163 µA the diode side carries; the two mirror devices are one width
-    // and one length, so the node carries twice one gate's W·L·Cox.
-    const pMir = (8 * iDiode) / (2 * Math.PI * 2 * cggOf(res.values.ldr__W, L));
+  it('the mirror-node pole is the diode side gm over the capacitance of the node', () => {
+    // gm_ldr = 8 × the 9.163 µA the diode side carries.
+    const pMir = (8 * iDiode) / (2 * Math.PI * cMir);
     expect(relErr(res.values.p_mir, pMir)).toBeLessThan(1e-3);
     expect(res.values.z_mir).toBe(2 * res.values.p_mir);
   });
 
-  it('the output pole is R_out against the load, and GBW is the gain times it', () => {
+  it('the output pole is R_out against the capacitance of the output, and GBW is the gain times it', () => {
     const v = res.values;
-    expect(relErr(v.p_out, 1 / (2 * Math.PI * v.Rout * 2e-12))).toBeLessThan(1e-12);
-    expect(relErr(v.GBW, v.gm_pair / (2 * Math.PI * 2e-12))).toBeLessThan(1e-12);
+    expect(relErr(v.p_out, 1 / (2 * Math.PI * v.Rout * cOut))).toBeLessThan(1e-9);
+    expect(relErr(v.GBW, v.Av * v.p_out)).toBeLessThan(1e-12);
+  });
+
+  it('fu is where the gain falls to 1, and it decides the bandwidth', () => {
+    // The sheet takes the gain above the output pole as GBW/f, which reads (1/Av)²/2 = 0.14 % high at a
+    // gain of 18.7. A slow mirror moves fu far below GBW: at gm/ID 22, a length of 2 µm and a load of
+    // 0.5 pF, the pole of the mirror node lies below GBW.
+    const v = res.values;
+    expect(relErr(v.fu, unityCrossing(v.Av, [v.p_out, v.p_mir], [v.z_mir]))).toBeLessThan(2e-3);
+    expect(res.checks.find((c) => c.id === 'gbw-spec')?.lhsValue).toBe(v.fu);
+    const s = runSheet(withParams(doc, { gm_id_ld: 22, L_ld: 2e-6, CL: 5e-13 }), table).values;
+    expect(s.p_mir).toBeLessThan(s.GBW);
+    expect(s.fu).toBeLessThan(0.9 * s.GBW);
+    expect(relErr(s.fu, unityCrossing(s.Av, [s.p_out, s.p_mir], [s.z_mir]))).toBeLessThan(2e-3);
   });
 
   it('the design constraint lands the common mode exactly where the spec asked', () => {
@@ -1485,10 +1507,10 @@ describe('exemplar goldens: 5T OTA', () => {
   it('PM pays the output pole and the mirror node as a pole-zero DOUBLET, not a lone pole', () => {
     // A structure golden: the output pole's own phase and the doublet's zero (at twice the
     // mirror pole) must both be OBSERVABLE, so deleting either cannot pass. Reconstructed from
-    // the sheet's own GBW and poles to isolate the PM algebra — the value goldens above own the
+    // the sheet's own fu and poles to isolate the PM algebra — the value goldens above own the
     // underlying quantities.
     const v = res.values;
-    const lag = (f: number): number => (Math.atan(v.GBW / f) * 180) / Math.PI;
+    const lag = (corner: number): number => lagAt(v.fu, corner);
     const doublet = 180 - (lag(v.p_out) + lag(v.p_mir) - lag(2 * v.p_mir));
     expect(relErr(v.PM, doublet)).toBeLessThan(1e-9);
     const lonePole = 180 - (lag(v.p_out) + lag(v.p_mir));

@@ -450,7 +450,8 @@ describe('a node without a number', () => {
   });
 
   it('names the table and the column that it lacks', () => {
-    const bare = run(reading('C(mir)'), table);
+    const gatesOnly = withShares({});
+    const bare = run(reading('C(mir)'), gatesOnly);
     expect(messagesOf(bare)).toEqual([
       'c gives no number. The table of transistor M3 holds no column for cdd. Load a table that ' +
         'holds a column for cdd.',
@@ -461,7 +462,7 @@ describe('a node without a number', () => {
     // A table without that column still gives a node with gates alone.
     expect(m4.value).toBeGreaterThan(0);
     const gate = { ...block, equations: [equation('c', 'C(in)')] } as unknown as FileSheet;
-    const res = run(gate, table);
+    const res = run(gate, gatesOnly);
     expect(quantity(res, 'c')).toBe(quantity(res, 'M1__cgg'));
   });
 
