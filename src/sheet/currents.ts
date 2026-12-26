@@ -73,6 +73,8 @@ export interface SizedLine {
   readonly placed: 'size' | 'point' | 'open';
   /** Whether the circuit gives its current, because its line leaves that out. */
   readonly isAsked?: boolean;
+  /** Whether its current can have either sign (flowsEitherWay). */
+  readonly isEitherWay?: boolean;
   /** Whether its line states its width, or another quantity that scales with it, and no current. */
   readonly isScaled?: boolean;
 }

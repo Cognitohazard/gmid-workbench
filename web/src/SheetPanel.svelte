@@ -57,6 +57,7 @@
   import Details from './Details.svelte';
   import EarlierCorners from './EarlierCorners.svelte';
   import type { ErrorPoint } from './errorHost.svelte';
+  import { typeset } from './errortext';
   import { deviceOfModel, devicePdk, modelFactsOf, type Bench } from './families';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
@@ -838,7 +839,7 @@
     <div class="banner warn swarns" data-warnings>
       <span class="g near" aria-hidden="true">!</span>
       <div class="swarnlist">
-        {#each shownWarnings as w}<p class="pwarn" title={w}>{w}</p>{/each}
+        {#each shownWarnings as w}<p class="pwarn" title={w}>{@html typeset(w)}</p>{/each}
         {#each listedUnitLines as w}<p class="pwarn" title={w} data-units>
             {@html markNames(w, unitNames, [])}
           </p>{/each}

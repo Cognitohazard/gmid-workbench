@@ -2,14 +2,7 @@
 // expected rows are worked by hand from Kirchhoff's current law.
 
 import { describe, expect, it } from 'vitest';
-import {
-  balanceChanges,
-  currentsAt,
-  freeNodes,
-  nodeRules,
-  nodesWithoutCurrent,
-  type SlopeName,
-} from './balances';
+import { balanceChanges, currentsAt, freeNodes, nodeRules, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import type { FlatCircuit } from './flat';
 import { atomPoly, canon, normalizeSrc, type Poly } from './linear';
@@ -60,25 +53,6 @@ describe('the currents at each node', () => {
         .get('t')!
         .map((c) => c.terminal),
     ).toEqual(['Ma.s', 'Mb.s']);
-  });
-});
-
-describe('the nodes without a direct current', () => {
-  const without = (parts: Record<string, string>, ports?: string[]): string[] =>
-    [...nodesWithoutCurrent(flatOf({ m: 'n d g gnd gnd', rl: 'R vdd d', ...parts }, ports))].sort();
-
-  it('are those that resistors join to the circuit at one node, behind a gate', () => {
-    expect(without({ r1: 'R g d' })).toEqual(['g']);
-    expect(without({ r1: 'R g d', r2: 'R d g' })).toEqual(['g']);
-    expect(without({ r1: 'R g x', r2: 'R x d' })).toEqual(['g', 'x']);
-  });
-
-  it('are none where a current passes the resistors', () => {
-    expect(without({ r1: 'R g d', r2: 'R g gnd' })).toEqual([]);
-    // A current runs from the drain to ground past x, and none runs from x to the gate.
-    expect(without({ r1: 'R g x', r2: 'R x d', r3: 'R x gnd' })).toEqual(['g']);
-    expect(without({ r1: 'R g d', i: 'I g gnd' })).toEqual([]);
-    expect(without({ r1: 'R g d', x: 'X g' })).toEqual([]);
   });
 });
 

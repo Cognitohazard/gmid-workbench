@@ -3,11 +3,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import { bytesKept, keepAtMost, makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
 import {
   currentLimits,
+  farthestOutside,
   movesOneWay,
   type LimitsBy,
   type Range,
@@ -192,6 +194,35 @@ describe('the limits of a current', () => {
     expect(all.low / last.low).toBeCloseTo(1, 9);
   });
 
+  it('hold the current at the end of the table for a switch that is off below it', () => {
+    const table = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+    const sized = { polarity: 'n', table, W, L, ...APART, limitsBy: 'in-table' } as const;
+    const to = (low: number, high = low): Range => ({ low, high });
+    const limitsOf = (triode: boolean, [d, g, s]: readonly Range[]): Range => {
+      const out = to(0);
+      const on = triode ? { switch: { region: 'triode' } as const } : {};
+      currentLimits({ ...sized, ...on })!(d, g, s, to(0), out);
+      return out;
+    };
+    const atEnd = (vds: number, vsb: number): number =>
+      (lookup(table, { l: L, vgs: 0, vds, vsb }, ['id']).values.id * W) / table.meta.W!;
+    // It can leak either way, and the end at the lower voltage counts as its source.
+    for (const [d, s, times] of [
+      [1, 0.4, 1],
+      [0.4, 1, -1],
+    ]) {
+      const { low, high } = limitsOf(true, [to(d), to(0.2), to(s)]);
+      expect(low / (times * atEnd(0.6, 0.4))).toBeCloseTo(1, 3);
+      expect(high / low).toBeCloseTo(1, 9);
+      const other = limitsOf(false, [to(d), to(0.2), to(s)]);
+      expect(other.low).toBeGreaterThan(other.high);
+    }
+    // Over a range of its source, the limits hold both ways and the points inside the table.
+    const all = limitsOf(true, [to(0.4), to(0.2), to(0, 1)]);
+    expect(all.low).toBeLessThanOrEqual(-atEnd(0.6, 0.4) * 0.999);
+    expect(all.high).toBeGreaterThan(atEnd(0.4, 0));
+  });
+
   it('stay the same when the numbers of a length leave the memory', () => {
     const out = { low: 0, high: 0 };
     const at = (length: number, points: number): (() => number[]) => {
@@ -253,6 +284,23 @@ describe('the limits of a current', () => {
     const id = columnOf(n.grid, 'id')!;
     const leaking = withColumns(n, { id: id.map((i) => (i ? i + (3 * last * n.meta.W!) / W : 0)) });
     expect(most(leaking, to(-0.5))).toBe(Infinity);
+  });
+});
+
+describe('the voltage of a transistor that is outside its table', () => {
+  const table = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+  const sized = { polarity: 'n', table, W, L } as const;
+  const above = (s: number) => ({ d: 1.8, g: 0, s, b: 0 });
+
+  it('is the one that is the farthest outside', () => {
+    expect(farthestOutside(sized, above(0.3))).toMatchObject({ quantity: 'vgs', asked: -0.3 });
+    expect(farthestOutside(sized, { ...above(1), g: 1.8 })).toMatchObject({ quantity: 'vsb' });
+  });
+
+  it('is not the gate voltage of a switch that is off', () => {
+    const off = { ...sized, switch: { region: 'triode' } } as const;
+    expect(farthestOutside(off, above(0.3))).toBeUndefined();
+    expect(farthestOutside(off, above(1))).toMatchObject({ quantity: 'vsb', asked: 1 });
   });
 });
 

@@ -47,6 +47,7 @@ function readAgain(
     W,
     ...first,
     ...(id_w ? { id: id_w * W } : {}),
+    isAtRest: vds === 0,
   }).quantities[name.split('.').at(-1)!];
 }
 
@@ -185,6 +186,31 @@ describe('the record of a value', () => {
     expect(recordOf(res, 'V(c)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
     // A voltage that the sheet states follows from no law.
     expect(recordOf(res, 'V(vdd)')).toBeUndefined();
+    expect(wrongIn(recordsOf(res))).toEqual([]);
+  });
+
+  it('says that no current flows, for the nodes behind a closed switch and for its gm', () => {
+    const size = { L: 1e-6, W: 1e-6 };
+    const { lines, findings } = readSheet({
+      formatVersion: 3,
+      title: 'a closed switch',
+      ports: ['in', 'ck'],
+      imposed: { in: 0.6, ck: 1.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'in ck x gnd'), ...size, region: 'triode' },
+        { ...wired('MC', 'n', 'gnd out gnd gnd'), ...size, region: 'none' },
+      ],
+      elements: [{ name: 'R1', kind: 'R', between: ['x', 'out'], value: 1e4 }],
+    } as unknown as FileSheet);
+    expect(findings).toEqual([]);
+    const res = evaluateSheet(lines!, table, undefined, asked);
+    const law = { kind: 'law', law: 'no-current' };
+    for (const node of ['x', 'out'])
+      expect(recordOf(res, `V(${node})`)).toMatchObject({ ...law, value: 0.6 });
+    for (const quantity of ['id', 'gm', 'gmb'])
+      expect(recordOf(res, `M1.${quantity}`)).toMatchObject({ ...law, value: 0, equation: '0' });
+    expect(recordOf(res, 'M1.gds')).toMatchObject({ kind: 'table', read: { at: { vds: 0 } } });
+    expect(recordOf(res, 'MC.cgg')).toMatchObject({ kind: 'table' });
     expect(wrongIn(recordsOf(res))).toEqual([]);
   });
 

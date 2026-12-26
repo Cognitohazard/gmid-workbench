@@ -841,6 +841,26 @@ hold:
   the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V, but its range ends at
   0.5 V.` A copied result has no rows, so it keeps the name of the file.
 
+**A switch and the node behind it say why there is no current.** [Switches](sheet-format.md#switches) gives
+the rules of the calculation. These rules hold on the screen:
+
+- In `Nodes`, the voltage of a node that no current flows into has the word `V(in), no current` beside it.
+  It is grey and stands where an input has its word. Its tooltip is `No current flows into V(out), so V(out)
+  = V(in).` A node behind a resistor without a current has the same word.
+- A transistor that has to be in saturation needs a load. Under its row stands in red `M1 carries no current.
+  Connect a load to V(out), or set the region of M1 to triode.` The line under the title reads
+  `Non-compliant at tt · M1 carries no current`.
+- A gm or a gm/ID that is typed for a transistor without a current is to correct. The message at the field is
+  `M1 carries no current, so gm can't set W. Type W.`
+- If a switch is off, the voltage of the node behind it is left to set. Its empty field stands under
+  `Outside the circuit`, with a grey line under the row, for example `M1 is off (1.6 TΩ), so V(out) holds its
+  charge. Type its voltage.` The line has no resistance where the gate voltage is below the table.
+- A switch that is off has a grey `off` under its row. The row of a block says `M1 is off`.
+- A warning stands under the tabs if leakage that the calculation leaves out can move a node by more than
+  1 mV: `M1 is off with V_GS below its table, so its leakage is left out. It is at most 483 pA from drain to
+  source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
+  down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
+
 **The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
 (`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:
 
@@ -993,6 +1013,7 @@ boxes with a headroom stand out:
 - A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
   than the sheet requires, only its number is red.
 - A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
+- A switch that is off is an open box with `off`. It is never red, because its voltage can have either sign.
 - A part with unknown currents, such as a part that is not supported and has three terminals, stands in no
   branch. A line under the picture names it.
 - Parts at a node whose voltage is not known are one hatched box, between the next two voltages that are known. A

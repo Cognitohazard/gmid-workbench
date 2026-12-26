@@ -30,6 +30,9 @@ import {
   calculationOf,
   evaluate,
   failAll,
+  isOneValue,
+  agreesAt,
+  isWithoutCurrent,
   largestIn,
   namesIn,
   readsSome,
@@ -119,7 +122,12 @@ export function findFromSizes(
  *  search of one of them could only end at a voltage that is no operating point. */
 function landAt(ctx: SolveContext, names: readonly string[], point: PointVoltages): boolean {
   if (landTogether(ctx, point)) return true;
-  const past = outsideAtPoint(ctx.run.circuit, names, point);
+  const { circuit } = ctx.run;
+  // The current of a switch that is off is known past the end of its table too, so its voltages are exact in there.
+  const inside = sizedVoltages(circuit, names, 'in-table')!.points;
+  const exact = inside.find((other) => !apartAt([other, point]).length);
+  if (exact && landTogether(ctx, exact)) return true;
+  const past = outsideAtPoint(circuit, names, point);
   if (!past) return false;
   const { names: of, outside, range } = past;
   const others = new Map([...point].filter(([name]) => !of.includes(name)));
@@ -175,9 +183,14 @@ function partsFromSizes(
  *  relation that reads a param which is still to be found says nothing yet. */
 function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
   const { solveTolRel } = ctx.settings;
-  const at = Object.fromEntries([...values].map(([name, { at }]) => [name, at]));
-  const pass = evaluate(ctx, { ...ctx.at, ...at });
   const all = [...values.keys()].map((name) => ctx.unknowns.get(name)!);
+  const at = Object.fromEntries(
+    all.map((u) => {
+      const { at: x } = values.get(u.id)!;
+      return [u.id, isOneValue(u) && Math.abs(x - u.lo) <= FOUND_TO ? u.lo : x];
+    }),
+  );
+  const pass = evaluate(ctx, { ...ctx.at, ...at });
   let beside: Pass[][] | undefined;
   /** Whether the two sides of a relation are as close as the rounding of these voltages lets them be. */
   const isRounding = (u: Unknown): boolean => {
@@ -195,11 +208,11 @@ function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
   };
   const open = [...ctx.unknowns.keys()].filter((id) => !values.has(id) && !ctx.fromSizes.has(id));
   const tolerances = all.map((u) => {
+    if (isWithoutCurrent(pass, u)) return 0;
     // The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead.
-    const least = solveTolRel * largestIn(pass, u);
-    const miss = Math.abs(relationAt(pass, u) ?? Infinity);
-    if (miss <= least || readsSome(ctx, u.id, open)) return least;
-    return isRounding(u) ? 2 * miss : undefined;
+    if (agreesAt(pass, u, solveTolRel) || readsSome(ctx, u.id, open))
+      return solveTolRel * largestIn(pass, u);
+    return isRounding(u) ? 2 * Math.abs(relationAt(pass, u)!) : undefined;
   });
   if (tolerances.includes(undefined)) return false;
   Object.assign(ctx.at, at);

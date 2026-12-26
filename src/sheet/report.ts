@@ -9,7 +9,13 @@ import { idOf, partsOf, sheetOf, type Level } from './meaning';
 import { relationsOf } from './graph';
 import { type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
-import { flatCircuit, nodesIn, statedAt as firstPlaced, type FlatElement } from './flat';
+import {
+  flatCircuit,
+  nodeWithoutLoad,
+  nodesIn,
+  statedAt as firstPlaced,
+  type FlatElement,
+} from './flat';
 import { componentId } from './currents';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { QAWarning } from '../types';
@@ -677,7 +683,11 @@ export class Report {
           : evalCheck(c, values, scope, warn, nearMiss);
         if (result) checks.push(result);
       }
-    if (place.line) checks.push(...addedChecks(place.line, table, this.placedAt(path), nearMiss));
+    if (place.line) {
+      const flat = flatCircuit(this.pass.of.circuit.tree.levels.values());
+      const loadless = nodeWithoutLoad(flat, path);
+      checks.push(...addedChecks(place.line, table, this.placedAt(path), nearMiss, loadless));
+    }
     for (const least of leastHeadroomsOf(at)) {
       const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
         device,

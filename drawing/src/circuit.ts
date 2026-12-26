@@ -7,12 +7,13 @@ import { halvesOf, type Halves } from './halves';
 import {
   GROUND,
   currentInto,
-  idleResistors,
+  idleParts,
   isSupply,
   isTransistor,
   terminalsIn,
   type Box,
   type Circuit,
+  type Component,
   type Part,
   type Side,
   type Transistor,
@@ -310,11 +311,16 @@ const isBeside = (p: Part): p is Box =>
  *  series with one. The boxes beside the columns are in neither, because nothing is known of their
  *  currents. */
 export function partsIn({ parts, ports }: Circuit): { passed: DrawnPart[]; idle: DrawnPart[] } {
-  const components = parts.filter((p) => 'between' in p);
-  const joined = parts.flatMap((p) =>
-    'between' in p ? [] : terminalsIn(p).map(([, node]) => node),
+  const isResistor = ({ kind }: Part): boolean => kind === 'R' || kind === 'L';
+  const nodesOf = (isIn: (p: Part) => boolean): string[] =>
+    parts.filter(isIn).flatMap((p) => terminalsIn(p).map(([, node]) => node));
+  // Each transistor keeps its place in a column, also a switch that carries no current.
+  const feeds = nodesOf((p) => !isResistor(p) && p.kind !== 'C');
+  const resistors = idleParts(
+    parts.filter((p): p is Component => 'between' in p && isResistor(p)),
+    new Set([GROUND, ...ports, ...feeds]),
+    new Set(nodesOf((p) => p.kind === 'C')),
   );
-  const resistors = idleResistors(components, new Set([GROUND, ...ports, ...joined]));
   const isIdle = (p: Part): boolean => 'between' in p && (p.kind === 'C' || resistors.has(p));
   const drawn = parts.map(currentPart);
   return {

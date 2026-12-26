@@ -326,6 +326,24 @@ export function largestIn(pass: Pass, u: Pick<Unknown, 'id'>): number {
   return Math.max(...[lhs, rhs, ...terms].map(Math.abs));
 }
 
+/** Whether the two sides of an unknown's relation agree, up to the part `tolRel` of the largest thing in it. */
+export function agreesAt(pass: Pass, u: Pick<Unknown, 'id'>, tolRel: number): boolean {
+  const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
+  return Math.abs(lhs - rhs) <= tolRel * largestIn(pass, u);
+}
+
+/** Whether the range of an unknown is a single value: the voltage of a node between two others at one voltage. */
+export const isOneValue = ({ lo, hi }: Pick<Unknown, 'lo' | 'hi'>): boolean => lo === hi;
+
+/** Whether a relation compares currents that are all zero, at the node between transistors that all have V_DS = 0.
+ *  Examples are two closed switches between sources at one voltage. The balance of a node is a ratio of currents
+ *  (balanceOf in plan.ts), which has no value there. It holds all the same, but a search can't come near it from a
+ *  side. A node that no current can reach needs no search, because it is `idle` (nodeRules). */
+export function isWithoutCurrent(pass: Pass, { id }: Pick<Unknown, 'id'>): boolean {
+  const { lhs } = pass.of.order.sides.get(id) ?? {};
+  return !!lhs && Number.isNaN(valueOf(lhs, pass));
+}
+
 /** Every param that some steps find, with those found inside them. */
 export const namesIn = (steps: readonly SearchStep[]): Set<string> =>
   new Set(steps.flatMap((s) => [...s.names, ...(s.inside ? namesIn(s.inside.steps) : [])]));

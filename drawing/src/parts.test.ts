@@ -1,7 +1,7 @@
 // What the connections tell about a part and a node.
 
 import { describe, expect, it } from 'vitest';
-import { idleResistors, isSupply, type Component } from './parts';
+import { idleParts, isSupply } from './parts';
 
 describe('the supply test', () => {
   const on = [
@@ -23,31 +23,51 @@ describe('the supply test', () => {
   });
 });
 
-describe('the resistors without direct current', () => {
-  const part = (name: string, kind: Component['kind'], a: string, z: string): Component => ({
-    ...{ name, kind },
-    between: [a, z],
-  });
-  const names = (components: Component[], joined: string[]): string[] =>
-    [...idleResistors(components, new Set(joined))].map((p) => p.name);
-  const nulling = [part('Rz', 'R', 'z', 'x'), part('Cc', 'C', 'out', 'z')];
+describe('the parts without direct current', () => {
+  type Between = readonly [name: string, a: string, z: string];
+  const names = (parts: Between[], feeds: string[], others: string[] = []): string[] => {
+    const all = parts.map(([name, ...between]) => ({ name, between }));
+    return [...idleParts(all, new Set(feeds), new Set(others))].map((p) => p.name);
+  };
 
   it('are those in series with only capacitors', () => {
-    expect(names(nulling, ['x', 'out'])).toEqual(['Rz']);
-    expect(names([...nulling, part('C2', 'C', 'z', 'gnd')], ['x', 'out'])).toEqual(['Rz']);
+    expect(names([['Rz', 'z', 'x']], ['x'], ['z'])).toEqual(['Rz']);
   });
 
-  it('are inductors too', () => {
-    expect(names([part('L1', 'L', 'x', 'z'), part('C1', 'C', 'z', 'gnd')], ['x'])).toEqual(['L1']);
+  it('are all of them behind one node', () => {
+    const chain: Between[] = [
+      ['M1', 'in', 'a'],
+      ['R1', 'a', 'b'],
+      ['M2', 'b', 'out'],
+      ['M3', 'b', 'out'],
+    ];
+    expect(names(chain, ['in'], ['out'])).toEqual(['M1', 'R1', 'M2', 'M3']);
+    expect(names([...chain, ['R2', 'a', 'gnd']], ['in', 'gnd'], ['out'])).toEqual([
+      'R1',
+      'M2',
+      'M3',
+    ]);
   });
 
-  it('are none where something else joins the node between them', () => {
-    expect(names(nulling, ['x', 'out', 'z'])).toEqual([]);
-    expect(names([...nulling, part('R2', 'R', 'z', 'gnd')], ['x', 'out'])).toEqual([]);
+  it('are none between two nodes that can bring a current, on any way', () => {
+    const bridge: Between[] = [
+      ['R1', 'in', 'a'],
+      ['R2', 'in', 'b'],
+      ['R3', 'a', 'b'],
+      ['R4', 'b', 'gnd'],
+    ];
+    expect(names(bridge, ['in', 'gnd'], ['a'])).toEqual([]);
   });
 
-  it('are none where nothing or the resistor itself is at that node', () => {
-    expect(names([part('R1', 'R', 'x', 'open')], ['x'])).toEqual([]);
-    expect(names([part('R1', 'R', 'x', 'x'), part('C1', 'C', 'x', 'gnd')], [])).toEqual([]);
+  it('are none where nothing else is at the open end, because a supply can be missing there', () => {
+    expect(names([['R1', 'x', 'open']], ['x'])).toEqual([]);
+  });
+
+  it('are none with both ends on one node', () => {
+    expect(names([['R1', 'x', 'x']], [], ['x'])).toEqual([]);
+  });
+
+  it('are all of them where nothing brings a current at all', () => {
+    expect(names([['R1', 'a', 'b']], [], ['a', 'b'])).toEqual(['R1']);
   });
 });

@@ -4,7 +4,8 @@
 // they agree on which node is which. It holds names and expressions, and no values. Pure; zero DOM.
 
 import {
-  idleResistors,
+  idleParts,
+  isSupply,
   type Circuit,
   type Part,
   type PlacedTransistor,
@@ -12,7 +13,9 @@ import {
 } from '@gmid/circuit-drawing';
 import { boxOf, otherPart } from '../netlist/otherpart';
 import {
+  canRest,
   isLine,
+  isSwitch,
   membersOf,
   type LinedSheet,
   type PartEntry,
@@ -28,6 +31,7 @@ import {
   TERMINALS,
   blockPath,
   childPath,
+  nodesOn,
   type DeviceNodes,
   type SheetElement,
 } from './types';
@@ -159,6 +163,9 @@ export interface FlatDevice {
   readonly on: DeviceNodes;
   /** The path of the sheet that declares its nodes. */
   readonly inst: string;
+  /** Whether it carries no direct current because of how the circuit is connected (partsAtRest). Its drain
+   *  is then at the voltage of its source. */
+  readonly idle: boolean;
 }
 
 /** The channel type of a transistor. */
@@ -183,7 +190,7 @@ export interface FlatElement {
   readonly element: SheetElement;
   readonly from: string;
   readonly to: string;
-  /** A resistor with no DC current (resistorsWithoutDcCurrent). */
+  /** A resistor that carries no direct current because of how the circuit is connected (partsAtRest). */
   readonly idle: boolean;
 }
 
@@ -222,6 +229,12 @@ export interface FlatCircuit {
   readonly toFind: readonly FlatNode[];
   readonly elements: readonly FlatElement[];
   readonly unsupported: readonly FlatUnknown[];
+  /** The nodes that something outside the parts can bring a current to. In a part of the circuit without
+   *  such a node, it is the one whose voltage gives the others, because no current flows between them. */
+  readonly feeds: ReadonlySet<string>;
+  /** Behind switches that are off, the nodes whose voltage has to be set. No other part holds them, so they keep
+   *  the charge that they had. */
+  readonly unheld: ReadonlySet<string>;
 }
 
 /** Whether a transistor or a component of the circuit names a node. */
@@ -341,7 +354,7 @@ function read(all: readonly Level[]): FlatCircuit {
       continue;
     }
     const [d, g, s, b] = TERMINALS.map((t) => sheet.rename(nodes[t]));
-    devices.push({ name, line, at, on: { d, g, s, b }, inst: placedIn });
+    devices.push({ name, line, at, on: { d, g, s, b }, inst: placedIn, idle: false });
   }
 
   const levels: FlatLevel[] = [];
@@ -355,20 +368,10 @@ function read(all: readonly Level[]): FlatCircuit {
     for (const w of doc.toFind ?? [])
       if (wireOk(w) && rename(w) === `${prefixAt(at)}${w}`)
         toFind.push({ sheet, written: w, wire: rename(w) });
-    const idle = resistorsWithoutDcCurrent(doc);
     for (const element of doc.elements ?? []) {
       const [a, b] = element.between;
-      if (!wireOk(a) || !wireOk(b)) continue;
-      const isIdle = element.kind === 'R' && idle.has(element.name);
-      elements.push({
-        sheet,
-        // Ohm's law gives no current for 0 Ω, so the current follows from the nodes, as in a source of 0 V.
-        element:
-          !isIdle && at.wires?.has(element.name) ? { ...element, kind: 'V', value: 0 } : element,
-        from: rename(a),
-        to: rename(b),
-        idle: isIdle,
-      });
+      if (wireOk(a) && wireOk(b))
+        elements.push({ sheet, element, from: rename(a), to: rename(b), idle: false });
     }
     for (const part of doc.unsupported ?? []) {
       const { name, leftOut } = part;
@@ -387,11 +390,242 @@ function read(all: readonly Level[]): FlatCircuit {
       });
     }
   }
-  return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
+  const flat = { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
+  const { idle, feeds, unheld } = partsAtRest(flat, all);
+  return {
+    ...flat,
+    devices: devices.map((d) => (idle.has(d) ? { ...d, idle: true } : d)),
+    elements: elements.map((e) => {
+      if (idle.has(e)) return { ...e, idle: true };
+      // Ohm's law gives no current for 0 Ω, so the current follows from the nodes, as in a source of 0 V.
+      const isWire = e.element.kind === 'R' && e.sheet.at.wires?.has(e.element.name);
+      return isWire ? { ...e, element: { ...e.element, kind: 'V', value: 0 } } : e;
+    }),
+    feeds,
+    unheld,
+  };
+}
+
+/** The ports of the top sheet that a feedback loop outside the sheet drives. */
+export const drivenPorts = ({ sheets }: Pick<FlatCircuit, 'sheets'>): ReadonlySet<string> =>
+  new Set(Object.values(sheets[0].doc.feedback ?? {}));
+
+/** A part that direct current can pass between two nodes. */
+interface Way<P = FlatDevice | FlatElement> {
+  readonly part: P;
+  readonly between: readonly [string, string];
+}
+
+/** The two nodes of each part. */
+export const nodesOf = (ways: readonly Way[]): string[] => ways.flatMap(({ between }) => between);
+
+/** Every node that some parts join to a node, with that node. */
+function joinedTo(w: string, ways: readonly Way[]): ReadonlySet<string> {
+  const joined = new Set([w]);
+  // A set gives what is added to it while it is read.
+  for (const x of joined)
+    for (const { between } of ways) if (between.includes(x)) for (const y of between) joined.add(y);
+  return joined;
+}
+
+/** The parts that a direct current can pass: each resistor, and each transistor that is no capacitor and no
+ *  open switch. */
+const waysIn = ({ devices, elements }: Pick<FlatCircuit, 'devices' | 'elements'>): Way[] => [
+  ...elements.flatMap((part): Way[] =>
+    part.element.kind === 'R' ? [{ part, between: [part.from, part.to] }] : [],
+  ),
+  ...channelsIn(devices),
+];
+
+/** Those of some parts that can hold a node at a voltage, so each one but a switch that is off. */
+const holding = (ways: readonly Way[]): Way[] =>
+  ways.filter(({ part }) => !('line' in part && part.line.off));
+
+const channelsIn = (devices: readonly FlatDevice[]): Way<FlatDevice>[] =>
+  devices.flatMap((part): Way<FlatDevice>[] =>
+    part.line.capacitor || part.line.off?.isOpen ? [] : [{ part, between: [part.on.d, part.on.s] }],
+  );
+
+/** The switches that are off and that the node `w` is behind: resistors and other transistors join it to one of
+ *  their two ends. */
+export function openSwitchesAt(flat: FlatCircuit, w: string): FlatDevice[] {
+  const joined = joinedTo(w, holding(waysIn(flat)));
+  return flat.devices.filter(
+    ({ line, on }) => line.off && on.d !== on.s && (joined.has(on.d) || joined.has(on.s)),
+  );
+}
+
+/** The switches that count as off although their gate is on a node that holds its charge. Its voltage is still to
+ *  be set, so nothing tells yet whether they are off. */
+export function switchesInDoubt(flat: FlatCircuit): FlatDevice[] {
+  const held = holding(waysIn(flat));
+  return flat.devices.filter(
+    ({ line, on }) => line.off && [...joinedTo(on.g, held)].some((w) => flat.unheld.has(w)),
+  );
+}
+
+/** The node where the circuit has no load for the transistor at `path`, which is the end of the parts that carry
+ *  no current with it. Undefined where it has a current. */
+export function nodeWithoutLoad(flat: FlatCircuit, path: string): string | undefined {
+  const device = flat.devices.find((d) => d.at.path === path);
+  if (!device?.idle || device.line.capacitor) return undefined;
+  const others = waysIn(flat).filter(({ part }) => part.idle && part !== device);
+  const { d, s } = device.on;
+  const isFed = (w: string): boolean => [...joinedTo(w, others)].some((x) => flat.feeds.has(x));
+  const open = [s, d].find((w) => !isFed(w)) ?? d;
+  // The last node that the walk reaches is the farthest one.
+  return [...joinedTo(open, others)].pop();
+}
+
+/** The parts that put two nodes at one voltage, because they carry no current. A part that closes a loop of them
+ *  says nothing new, so it is left out. */
+export function voltagesJoined({
+  devices,
+  elements,
+}: Pick<FlatCircuit, 'devices' | 'elements'>): Way[] {
+  const out: Way[] = [];
+  for (const { part, between } of [
+    ...devices.map((part): Way => ({ part, between: [part.on.d, part.on.s] })),
+    ...elements.map((part): Way => ({ part, between: [part.from, part.to] })),
+  ])
+    if (part.idle && !joinedTo(between[0], out).has(between[1])) out.push({ part, between });
+  return out;
+}
+
+/** The node that gives its voltage to each node which no current flows into, by that node. The parts between the two
+ *  carry no current, and the giving one has a source or a part that conducts on it. */
+export function voltageGivers(flat: FlatCircuit): ReadonlyMap<string, string> {
+  const joined = voltagesJoined(flat);
+  const conducting = new Set([
+    ...flat.feeds,
+    ...nodesOf(waysIn(flat).filter(({ part }) => !part.idle)),
+  ]);
+  return new Map(
+    nodesOf(joined).flatMap((w): [string, string][] => {
+      if (conducting.has(w)) return [];
+      const giver = [...joinedTo(w, joined)].find((x) => conducting.has(x));
+      return giver === undefined ? [] : [[w, giver]];
+    }),
+  );
+}
+
+/**
+ * The nodes that only something outside can feed, among those of transistors that have to conduct. They are
+ * the supply on their bodies and the node that only their load resistors join. The source of a follower is
+ * none, because a load is missing there.
+ */
+function suppliesOf(
+  { levels }: Pick<FlatCircuit, 'levels'>,
+  conducting: readonly Way<FlatDevice>[],
+  resistors: readonly Way[],
+  taken: ReadonlySet<string>,
+): string[] {
+  const held = new Set([GROUND, ...levels.map(({ wire }) => wire)]);
+  const on = transistorsOf({ devices: conducting.map(({ part }) => part) });
+  const nodes = [...new Set(nodesOf(conducting))];
+  const isLoad = (w: string): boolean => {
+    const ends = resistors.filter(({ between }) => between.includes(w)).flatMap((r) => r.between);
+    return ends.length > 2 && ends.every((x) => x === w || nodes.includes(x));
+  };
+  return [
+    ...nodes.filter(
+      (w) => isSupply(w, on) && on.some(({ nodes: x }) => x.s === w && !held.has(x.d)),
+    ),
+    ...nodesOf(resistors).filter((w) => !taken.has(w) && isLoad(w)),
+  ];
+}
+
+/**
+ * The resistors and the transistors of a circuit that carry no direct current because of how they are
+ * connected (idleParts), whatever their values are, and the nodes that can bring a current.
+ *
+ * A node can bring one where a source, a part with unknown currents or something outside is on it, and
+ * where a transistor is on it that can't stand without a current (canRest). A port counts as open, and
+ * brings none, where the circuit reaches it only through a switch and a capacitor or another switch stands
+ * on it.
+ */
+function partsAtRest(
+  flat: Omit<FlatCircuit, 'feeds' | 'unheld'>,
+  all: readonly Level[],
+): Pick<FlatCircuit, 'feeds' | 'unheld'> & {
+  readonly idle: ReadonlySet<FlatDevice | FlatElement>;
+} {
+  const { sheets, devices, elements, unsupported } = flat;
+  const ofKind = (...kinds: SheetElement['kind'][]): Way<FlatElement>[] =>
+    elements.flatMap((part) =>
+      kinds.includes(part.element.kind) ? [{ part, between: [part.from, part.to] }] : [],
+    );
+  const channels = channelsIn(devices);
+  const resistors = ofKind('R');
+  const resting = channels.filter(({ part }) => canRest(part.line));
+  const switches = resting.filter(({ part }) => isSwitch(part.line));
+  const saturated = resting.filter((way) => !switches.includes(way));
+  const ways = [...resistors, ...resting];
+
+  const feeds = new Set([
+    ...[GROUND, ...flat.levels.map(({ wire }) => wire), ...flat.toFind.map(({ wire }) => wire)],
+    ...drivenPorts(flat),
+    ...nodesOf(ofKind('V', 'I')),
+    ...unsupported.flatMap(({ currentAt }) => currentAt),
+    ...blocksWithoutSheet(all).flatMap(({ nodes }) => nodes),
+    ...nodesOf(channels.filter((way) => !resting.includes(way))),
+  ]);
+  const capacitors = new Set([
+    ...nodesOf(ofKind('C')),
+    ...devices.flatMap(({ line, on }) => (line.capacitor ? nodesOn(on) : [])),
+    ...unsupported.flatMap(({ leftOut, nodes }) => (leftOut === 'capacitor' ? nodes : [])),
+  ]);
+  const gates = new Set(devices.map(({ on }) => on.g));
+  const behindOff = new Set(devices.flatMap(({ on, line }) => (line.off ? [on.d, on.s] : [])));
+  const others = new Set([...capacitors, ...gates, ...behindOff]);
+  const taken = new Set([...feeds, ...others]);
+  for (const w of suppliesOf(flat, saturated, resistors, taken)) feeds.add(w);
+
+  const ports = portsOf(sheets[0]);
+  const isOn = (of: readonly Way[], w: string): boolean => nodesOf(of).includes(w);
+  const canBeOpen = (w: string): boolean =>
+    !isOn(saturated, w) &&
+    (capacitors.has(w) ||
+      (isOn(switches, w) && ways.filter(({ between }) => between.includes(w)).length > 1));
+  for (const w of ports) if (!canBeOpen(w)) feeds.add(w);
+  for (const w of ports) {
+    // Without the switches, nothing brings a current to an open port.
+    const joined = [...joinedTo(w, [...resistors, ...saturated])];
+    if (joined.some((x) => feeds.has(x)) || !joined.some((x) => isOn(switches, x))) feeds.add(w);
+  }
+
+  /** The node of a part of the circuit whose voltage gives the others there, where nothing brings a current to it.
+   *  Where the part holds its charge, it is the node of a capacitor. Else it is an input. */
+  const firstOf = (w: string, among: readonly Way[], holdsCharge: boolean): string[] => {
+    const joined = [...joinedTo(w, among)];
+    if (joined.some((x) => feeds.has(x))) return [];
+    const rank = (x: string): number =>
+      4 * Number(ports.includes(x)) +
+      2 * Number(capacitors.has(x) === holdsCharge) +
+      Number(!gates.has(x));
+    return joined.sort((a, b) => rank(b) - rank(a)).slice(0, 1);
+  };
+  const unheld = new Set<string>();
+  for (const w of behindOff)
+    for (const x of firstOf(w, holding(ways), true)) {
+      unheld.add(x);
+      feeds.add(x);
+    }
+  const idle = idleParts(ways, feeds, others);
+  for (const w of new Set(nodesOf([...idle])))
+    for (const x of firstOf(w, ways, false)) feeds.add(x);
+  return {
+    idle: new Set([
+      ...[...idle].map(({ part }) => part),
+      ...devices.filter((d) => d.line.capacitor),
+    ]),
+    feeds,
+    unheld,
+  };
 }
 
 /** The transistors of a circuit whose type is known. */
-export const transistorsOf = ({ devices }: FlatCircuit): PlacedTransistor[] =>
+export const transistorsOf = ({ devices }: Pick<FlatCircuit, 'devices'>): PlacedTransistor[] =>
   devices.flatMap(({ line: { polarity }, on }) => (polarity ? [{ polarity, nodes: on }] : []));
 
 /** Whether a level is a second placement of another member of its sheet. A line in the second copy of a
@@ -414,34 +648,6 @@ export function firstPlacementsFirst(flat: FlatCircuit): FlatCircuit {
     devices: inOrder(flat.devices, ({ at }) => at),
     elements: inOrder(flat.elements, ({ sheet }) => sheet.at),
   };
-}
-
-/**
- * The names of the resistors of `doc` that carry no DC current because of how they are wired, such as
- * a nulling resistor in series with a compensation capacitor (idleResistors). The node between the two is
- * no port, has no imposed voltage, and touches no transistor, no block and no part that is not supported.
- */
-export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
-  const out = new Set<string>();
-  const { elements = [] } = doc;
-  if (!elements.some((e) => e.kind === 'R')) return out;
-  const parts = doc.unsupported ?? [];
-  const isCapacitor = ({ leftOut }: UnsupportedPart): boolean => leftOut === 'capacitor';
-  const outside = new Set<unknown>([
-    ...[GROUND, ...(doc.ports ?? []), ...outsideIn(doc)],
-    ...doc.transistors.flatMap((m) => Object.values(m.nodes ?? {})),
-    ...doc.blocks.flatMap((b) => Object.values(b.ports ?? {})),
-  ]);
-  for (const part of parts)
-    if (!isCapacitor(part)) for (const { node } of nodesOfPart(doc, part)) outside.add(node);
-  // One entry for each node, because such a capacitor can name one node, or none.
-  const capacitors = parts.filter(isCapacitor).flatMap((part) =>
-    nodesOfPart(doc, part).map(({ node }) => {
-      return { name: part.name, kind: 'C' as const, between: [node, node] as const };
-    }),
-  );
-  for (const { name } of idleResistors([...elements, ...capacitors], outside)) out.add(name);
-  return out;
 }
 
 /** A flat circuit as the plain list that a drawing is made from. */

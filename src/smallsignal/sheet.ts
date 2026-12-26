@@ -32,8 +32,12 @@ export type NoCircuit =
   | { readonly kind: 'no-value'; readonly part: string; readonly quantity: string };
 
 /** The small-signal circuit of a sheet at a calculated point. A value that was not found has no number
- *  there, so what follows from it leaves the sheet without a circuit. */
-export function circuitOfSheet(pass: Pass): SheetCircuit | NoCircuit {
+ *  there, so what follows from it leaves the sheet without a circuit. `without` has the paths of the transistors
+ *  that count as open circuits. */
+export function circuitOfSheet(
+  pass: Pass,
+  without: ReadonlySet<string> = new Set(),
+): SheetCircuit | NoCircuit {
   const { tree } = pass.of.circuit;
   if (!tree.nodes) return { kind: 'no-wiring' };
   const flat = flatCircuit(tree.levels.values());
@@ -55,7 +59,7 @@ export function circuitOfSheet(pass: Pass): SheetCircuit | NoCircuit {
   const terms: Term[] = [];
   const uncharged: { part: string; quantity: string }[] = [];
   const assumed = new Map<string, readonly Optional[]>();
-  for (const device of flat.devices) {
+  for (const device of flat.devices.filter(({ name }) => !without.has(name))) {
     const quantities = pass.sized.get(device.at.path)?.quantities;
     if (!quantities) return { kind: 'no-result', part: device.name };
     const caps = capacitancesOf(quantities);

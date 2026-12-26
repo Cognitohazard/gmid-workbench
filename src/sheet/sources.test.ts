@@ -583,8 +583,10 @@ describe('a node whose voltage follows from other values', () => {
         { name: 'R4', kind: 'R', between: ['d', 'a'], value: 1.8 },
         { name: 'R5', kind: 'R', between: ['b', 'c'], value: 5e10 },
         { name: 'R6', kind: 'R', between: ['d', 'gnd'], value: 3.4e3 },
+        // Without it, no current would reach the gates.
+        { name: 'R7', kind: 'R', between: ['b', 'gnd'], value: 1e11 },
       ],
-      required: { 'V(d)': 1e-6 },
+      required: { 'V(d)': 1e-7 },
     });
     expect(res.values['V(b)']).toBeLessThan(-1e-5);
     expect(res.items!.some((i) => i.name === 'V(b)' && i.status === 'failed')).toBe(false);
