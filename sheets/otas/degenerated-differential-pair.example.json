@@ -1,0 +1,35 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "otas/degenerated-differential-pair",
+  "values": {
+    "VDD": 1.8,
+    "CL": 2e-12,
+    "Av_target": 10,
+    "GBW_target": 3.5e6,
+    "SR_target": 5e6,
+    "linrange_target": 0.25,
+    "vn_target": 3.5e-8,
+    "vos_target": 0.003,
+    "n_sigma": 3,
+    "gds_load_est": 3e-6,
+    "CM_lo": 1.05,
+    "CM_hi": 1.25,
+    "CM_dc": 1.15,
+    "V_out_dc": 0.9,
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "I_tail": { "value": 2.2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "R_s": { "value": 12000, "range": { "min": 0, "max": 5e4 } },
+    "gm_id_tail": { "value": 14, "range": { "min": 4, "max": 16 } },
+    "L_in": { "value": 2e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_tail": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "in.gm_id": {
+      "value": 14.5,
+      "range": { "min": 6, "max": 18 },
+      "note": "input-pair inversion; high gm/ID makes degeneration more effective (larger (gm + gmb)*R_s). A higher gm/ID also widens the pair, which lowers its offset, and it takes some of the linear range"
+    }
+  },
+  "requirements": { "input-sat-margin": 0.1 },
+  "metadata": { "sweeps": { "CM_dc": { "min": 0.7, "max": 1.3 } } }
+}

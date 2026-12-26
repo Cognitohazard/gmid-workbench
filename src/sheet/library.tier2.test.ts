@@ -28,10 +28,15 @@ import { describe, it, expect } from 'vitest';
 import { UT } from '../constants';
 import { BODY_FACTOR } from '../demo';
 import { runSheet, withParams, SOLVE_TOL_REL } from './index';
-import type { SheetDoc, SheetResult } from './types';
+import type { SheetResult } from './types';
 import {
   table,
   relErr,
+  block,
+  regionOf,
+  regionsIn,
+  partOf,
+  seriesTol,
   va,
   gdsOf,
   VA_PER_L,
@@ -42,7 +47,7 @@ import {
   vgsForCurrentRatio,
   vgsAtGmId,
   sheet as libSheet,
-  REFS,
+  withNumbers,
 } from './library.fixtures';
 
 const sheet = (file: string) => libSheet(`mirrors-bias/${file}`);
@@ -53,9 +58,8 @@ describe('tier-2 goldens: cascode current mirror', () => {
   });
   const res = runSheet(doc, table);
   // I_in 20 µA, K = 4, gm/ID 8 on both reference devices, L = L_c = 1 µm, output at
-  // 1.1 V. The sheet's own device is the output cascode; the block `out` is the mirror device
-  // under it, and the node between the two is solved, as a multiple of the reference device's
-  // diode drop.
+  // 1.1 V. `out_casc` is the output cascode, `out` is the mirror device
+  // under it, and the node between the two is solved.
   const K = 4;
   const I_IN = 20e-6;
   const V_OUT = 1.1;
@@ -65,9 +69,9 @@ describe('tier-2 goldens: cascode current mirror', () => {
    *  devices as sized, the node between them, and the two diode drops of the reference stack —
    *  read from the result, as every mirror golden reads a diode's own drop. */
   const branch = (r: SheetResult) => ({
-    mirror: r.blocks!.find((b) => b.name === 'out')!.sizing!,
-    casc: r.sizing!,
-    node: r.values.V_x,
+    mirror: block(r, 'out'),
+    casc: block(r, 'out_casc'),
+    node: r.values['V(x)'],
     vRef: r.values.ref__vgs,
     vCasc: r.values.ref_casc__vgs,
   });
@@ -79,17 +83,18 @@ describe('tier-2 goldens: cascode current mirror', () => {
     // here from the sized voltages rather than read from the sheet's own equation for it, so an
     // equation that stopped saying this fails.
     expect(relErr(node, vRef + vCasc - casc.vgs)).toBeLessThan(1e-6);
-    // What is solved is that node as a multiple of the reference device's diode drop, so that its
-    // range of 0 to 2 follows the device; the node in volts is that multiple of the drop.
-    expect(relErr(node, res.values.k_x * vRef)).toBeLessThan(1e-12);
+    // The sheet reports that node, and what it is as a multiple of the diode drop.
+    expect(relErr(res.values.V_x, node)).toBeLessThan(1e-6);
+    expect(relErr(res.values.V_x, res.values.k_x * vRef)).toBeLessThan(1e-12);
     // The solve lands, so it has nothing to report.
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
   });
 
   it('the two output devices are in series: one current, and one node between them', () => {
-    // The cascode is given the current the mirror device delivers, and that is the output current.
-    expect(relErr(casc.id, mirror.id)).toBeLessThan(1e-12);
-    expect(relErr(res.values.I_out, mirror.id)).toBeLessThan(1e-12);
+    // The node is where the cascode carries the current that the mirror device delivers, and that is
+    // the output current.
+    expect(relErr(casc.id, mirror.id)).toBeLessThan(seriesTol(8));
+    expect(res.values.I_out).toBe(casc.id);
     // The node is the mirror device's drain, and the cascode's source: its body bias, and what
     // is left of the output level is its drain-source voltage.
     expect(mirror.bias?.vds).toBeCloseTo(node, 12);
@@ -101,9 +106,9 @@ describe('tier-2 goldens: cascode current mirror', () => {
   });
 
   it('sizes each output device at exactly K times the matching reference width', () => {
-    expect(res.sizing?.ok).toBe(true);
+    expect(block(res, 'out_casc').ok).toBe(true);
     expect(relErr(res.values.out__W / res.values.ref__W, K)).toBeLessThan(1e-9);
-    expect(relErr(res.values.W / res.values.ref_casc__W, K)).toBeLessThan(1e-9);
+    expect(relErr(res.values.out_casc__W / res.values.ref_casc__W, K)).toBeLessThan(1e-9);
   });
 
   it('with the output level with the top of the reference stack, the output branch copies the reference branch', () => {
@@ -183,7 +188,7 @@ describe('tier-2 goldens: cascode current mirror', () => {
     const roCasc = 1 / gdsOf(id, 1e-6, V_OUT - node);
     // The cascode is given a width and a current, so its gm is what the table gives at the
     // density that lands — read back, as it is for any device given that way.
-    const gm = res.values.gm;
+    const gm = res.values.out_casc__gm;
     expect(relErr(res.values.Rout, roCasc * (1 + (gm + gmbOf(gm)) * ro) + ro)).toBeLessThan(1e-4);
     // What the model does fix is the range that gm is read in. The cascode runs the reference
     // cascode's saturation current density times
@@ -193,8 +198,8 @@ describe('tier-2 goldens: cascode current mirror', () => {
     // square-law factor 1/sqrt(r).
     const r = ((VA + node) * (VA + vCasc)) / ((VA + vRef) * (VA + V_OUT - node));
     expect(r).toBeGreaterThan(1.05);
-    expect(res.values.gm_id).toBeGreaterThan(8 / Math.sqrt(r));
-    expect(res.values.gm_id).toBeLessThan(8);
+    expect(res.values.out_casc__gm_id).toBeGreaterThan(8 / Math.sqrt(r));
+    expect(res.values.out_casc__gm_id).toBeLessThan(8);
     // The whole point of the cascode: two orders of magnitude over the bare mirror.
     expect(res.values.Rout / ro).toBeGreaterThan(50);
   });
@@ -204,7 +209,7 @@ describe('tier-2 goldens: cascode current mirror', () => {
     // voltage — the same gate over a lower source — and that much less body bias. Its saturation
     // voltage is therefore the reference cascode's plus (1 + BODY_FACTOR) times that difference.
     const vdsat = res.values.ref_casc__vdsat + (1 + BODY_FACTOR) * (vRef - node);
-    expect(Math.abs(res.values.vdsat - vdsat)).toBeLessThan(1e-6);
+    expect(Math.abs(res.values.out_casc__vdsat - vdsat)).toBeLessThan(1e-6);
     const floor = res.checks.find((c) => c.id === 'compliance')!;
     expect(floor.lhsValue).toBe(V_OUT);
     expect(Math.abs(floor.rhsValue - (node + vdsat + res.values.v_margin))).toBeLessThan(1e-6);
@@ -220,10 +225,10 @@ describe('tier-2 goldens: cascode current mirror', () => {
     expect(b.mirror.L).toBe(1e-6);
     expect(b.casc.L).toBe(over.L_c);
     expect(relErr(off.values.out__W / off.values.ref__W, over.K)).toBeLessThan(1e-9);
-    expect(relErr(off.values.W / off.values.ref_casc__W, over.K)).toBeLessThan(1e-9);
+    expect(relErr(off.values.out_casc__W / off.values.ref_casc__W, over.K)).toBeLessThan(1e-9);
     // The same node identity and the same series connection.
     expect(relErr(b.node, b.vRef + b.vCasc - b.casc.vgs)).toBeLessThan(1e-6);
-    expect(relErr(b.casc.id, b.mirror.id)).toBeLessThan(1e-12);
+    expect(relErr(b.casc.id, b.mirror.id)).toBeLessThan(seriesTol(10));
     expect(b.mirror.bias?.vds).toBeCloseTo(b.node, 12);
     expect(b.casc.bias?.vsb).toBeCloseTo(b.node, 12);
     expect(b.casc.bias?.vds).toBeCloseTo(over.V_out - b.node, 12);
@@ -231,24 +236,24 @@ describe('tier-2 goldens: cascode current mirror', () => {
     // its own, and the floor from the node.
     const id = (over.K * I_IN * (VA + b.node)) / (VA + b.vRef);
     expect(relErr(off.values.I_out, id)).toBeLessThan(5e-5);
-    expect(relErr(off.values.gds, gdsOf(id, over.L_c, over.V_out - b.node))).toBeLessThan(1e-4);
+    expect(relErr(off.values.out_casc__gds, gdsOf(id, over.L_c, over.V_out - b.node))).toBeLessThan(
+      1e-4,
+    );
     const vdsat = off.values.ref_casc__vdsat + (1 + BODY_FACTOR) * (b.vRef - b.node);
     const floor = off.checks.find((c) => c.id === 'compliance')!;
     expect(Math.abs(floor.rhsValue - (b.node + vdsat + off.values.v_margin))).toBeLessThan(1e-6);
-    // The level the sheet's own check holds against the ceiling is the cascode's.
-    expect(off.checks.find((c) => c.id === 'feasible-inversion')!.lhsValue).toBe(over.gm_id_c);
   });
 });
 
 describe('tier-2 goldens: wide-swing cascode mirror', () => {
   const doc = withParams(sheet('wide-swing-cascode-mirror.json'), { L: 1e-6 });
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   // I_in 20 µA, K = 4, gm/ID 10 on the reference device and the reference cascode,
   // L = L_c = 1 µm, output at 0.6 V, node_margin 50 mV. The cascode gate bias is drawn: a diode
   // at gm/ID 3.7 and 2 µm, carrying 8 µA of its own, and the reference node is
-  // solved under it, one reference-cascode gate-source voltage below. The sheet's own device is
-  // the output cascode; the block `out` is the output mirror device under it, and the node between
-  // the two is solved, as a fraction of the cascode gate bias.
+  // solved under it, one reference-cascode gate-source voltage below. `out_casc` is
+  // the output cascode, `out` is the output mirror device under it, and the node between the two is
+  // solved.
   const K = 4;
   const I_IN = 20e-6;
   const V_OUT = 0.6;
@@ -258,11 +263,11 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
    *  as sized, the node between them, the reference node and the reference device's gate, and the
    *  cascode gate bias — read from the result, as every mirror golden reads a solved node. */
   const branch = (r: SheetResult) => ({
-    mirror: r.blocks!.find((b) => b.name === 'out')!.sizing!,
-    refCasc: r.blocks!.find((b) => b.name === 'ref_casc')!.sizing!,
-    casc: r.sizing!,
-    node: r.values.V_x,
-    lo: r.values.vds_lo,
+    mirror: block(r, 'out'),
+    refCasc: block(r, 'ref_casc'),
+    casc: block(r, 'out_casc'),
+    node: r.values['V(x)'],
+    lo: r.values['V(nref)'],
     vRef: r.values.ref__vgs,
     bias: r.values.V_bias,
   });
@@ -273,12 +278,12 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // table's diagonal to about 1e-3; that is the cascode gate bias. The reference cascode at
     // gm/ID 10, its source on the reference node, needs vgs(10) at 1 µm plus BODY_FACTOR times
     // the node, so the node is (V_bias - vgs(10))/1.2, 0.3076 V. The solve closes the relation to
-    // its own tolerance, SOLVE_TOL_REL of the 0.6 V range the node is searched in; the authored 0.3
-    // is never read.
+    // its own tolerance, SOLVE_TOL_REL of the range the node is searched in, which is at most the 1.8 V
+    // supply.
     const gate = vgsAtGmId(3.7, 2e-6);
     expect(relErr(bias, gate)).toBeLessThan(1e-3);
-    expect(bias).toBe(res.values.cb__vgs);
-    expect(Math.abs(lo + refCasc.vgs - bias)).toBeLessThanOrEqual(SOLVE_TOL_REL * 0.6 * 2);
+    expect(bias).toBe(res.values.cb__ref__vgs);
+    expect(Math.abs(lo + refCasc.vgs - bias)).toBeLessThanOrEqual(SOLVE_TOL_REL * 1.8);
     const vgs10 = vgsAtGmId(10, 1e-6);
     expect(Math.abs(lo - (bias - vgs10) / (1 + BODY_FACTOR))).toBeLessThan(2e-4);
     // The node lands about 72 mV above the reference device's knee, 2·UT plus the 0.183481 V
@@ -293,9 +298,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
       res.values.node_headroom,
       0.05,
     ]);
-    const refRegion = res
-      .blocks!.find((b) => b.name === 'ref')!
-      .checks.find((c) => c.id === 'region')!;
+    const refRegion = regionOf(res, 'ref');
     expect(refRegion.status).toBe('pass');
     expect(
       Math.abs(refRegion.lhsValue - refRegion.rhsValue - res.values.node_headroom),
@@ -318,7 +321,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     expect(Math.abs(refCasc.vgs - vgsAtBody(vRef, lo))).toBeLessThan(2e-4);
     // The cascode gate bias is that gate-source voltage above the reference node, to the solve's
     // tolerance: the bias diode produces it, so no check asks whether the supply can.
-    expect(Math.abs(bias - (refCasc.vgs + lo))).toBeLessThanOrEqual(SOLVE_TOL_REL * 0.6 * 2);
+    expect(Math.abs(bias - (refCasc.vgs + lo))).toBeLessThanOrEqual(SOLVE_TOL_REL * 1.8);
     expect(res.checks.map((c) => c.id)).not.toContain('vbias-realizable');
   });
 
@@ -327,15 +330,15 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // that bias less the gate-source voltage the cascode needs for its current. Formed here from
     // the sized voltages rather than read from the sheet's own equation for it.
     expect(relErr(node, bias - casc.vgs)).toBeLessThan(1e-6);
-    // What is solved is that node as a fraction of the bias, so that its range of 0 to 1 is
-    // ground to the cascode gate whatever the table; the node in volts is that fraction of it.
-    expect(relErr(node, res.values.k_x * bias)).toBeLessThan(1e-12);
+    // The sheet reports that node, and what it is as a fraction of the bias.
+    expect(relErr(res.values.V_x, node)).toBeLessThan(1e-6);
+    expect(relErr(res.values.V_x, res.values.k_x * bias)).toBeLessThan(1e-12);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
   });
 
   it('the two output devices are in series: one current, and one node between them', () => {
-    expect(relErr(casc.id, mirror.id)).toBeLessThan(1e-12);
-    expect(relErr(res.values.I_out, mirror.id)).toBeLessThan(1e-12);
+    expect(relErr(casc.id, mirror.id)).toBeLessThan(seriesTol(10));
+    expect(res.values.I_out).toBe(casc.id);
     // The node is the mirror device's drain and the cascode's source: its body bias, and what is
     // left of the output level is its drain-source voltage.
     expect(mirror.bias?.vds).toBeCloseTo(node, 12);
@@ -347,9 +350,9 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
   });
 
   it('sizes each output device at exactly K times the matching reference width', () => {
-    expect(res.sizing?.ok).toBe(true);
+    expect(block(res, 'out_casc').ok).toBe(true);
     expect(relErr(res.values.out__W / res.values.ref__W, K)).toBeLessThan(1e-9);
-    expect(relErr(res.values.W / res.values.ref_casc__W, K)).toBeLessThan(1e-9);
+    expect(relErr(res.values.out_casc__W / res.values.ref_casc__W, K)).toBeLessThan(1e-9);
   });
 
   it('with the output level with the reference cascode drain, the output branch copies the reference branch', () => {
@@ -357,7 +360,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // each output device is K reference devices side by side, so the node is the reference node,
     // the cascode sits at the reference cascode's gate-source voltage and the current is K times
     // the reference current — the one point where the solve has an exact answer for any device.
-    const level = runSheet(withParams(doc, { V_out: vRef }), table, undefined, REFS);
+    const level = runSheet(withNumbers(doc, { 'V(out)': vRef }), table);
     const b = branch(level);
     expect(Math.abs(b.node - b.lo)).toBeLessThan(1e-6);
     expect(Math.abs(b.casc.vgs - b.refCasc.vgs)).toBeLessThan(1e-6);
@@ -382,7 +385,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // between K*I_in over the most drain-source voltage it has and a*K*I_in over none; the mirror
     // device's gds does not move. K*I_in cancels throughout.
     const vOut = 1.2;
-    const up = runSheet(withParams(doc, { V_out: vOut }), table, undefined, REFS);
+    const up = runSheet(withNumbers(doc, { 'V(out)': vOut }), table);
     const b = branch(up);
     const a = (VA + vOut - b.lo) / (VA + b.vRef - b.lo);
     const least = (1 + BODY_FACTOR) * 10 + 1 / (VA + vOut - b.lo) + 1 / (VA + b.lo);
@@ -404,8 +407,8 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // model their currents are then in the ratio (VA + node)/(VA + lo), and both drain voltages
     // are read on slices of the table along which its current is exactly linear, so the error is
     // that ratio less one to about 1e-10, how far the read's extra points lie from the line.
-    expect(Math.abs(res.values.sys_err - (node - lo) / (VA + lo))).toBeLessThan(1e-9);
-    expect(relErr(res.values.I_out, (K * I_IN * (VA + node)) / (VA + lo))).toBeLessThan(1e-9);
+    expect(relErr(mirror.id, (K * I_IN * (VA + node)) / (VA + lo))).toBeLessThan(1e-9);
+    expect(Math.abs(res.values.sys_err - (node - lo) / (VA + lo))).toBeLessThan(seriesTol(10));
     // The output sits under the level, so the output branch delivers a little under K*I_in.
     expect(res.values.sys_err).toBeLessThan(0);
   });
@@ -431,7 +434,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     const roCasc = 1 / gdsOf(id, 1e-6, V_OUT - node);
     // The cascode is given a width and a current, so its gm is what the table gives at the
     // density that lands — read back, as it is for any device given that way.
-    const gm = res.values.gm;
+    const gm = res.values.out_casc__gm;
     expect(relErr(res.values.Rout, roCasc * (1 + (gm + gmbOf(gm)) * ro) + ro)).toBeLessThan(1e-4);
     expect(res.values.Rout / ro).toBeGreaterThan(50);
   });
@@ -442,19 +445,19 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // is therefore the reference cascode's plus (1 + BODY_FACTOR) times that difference, and the
     // floor is the node plus it: two stacked saturation voltages and the node margin.
     const vdsat = res.values.ref_casc__vdsat + (1 + BODY_FACTOR) * (lo - node);
-    expect(Math.abs(res.values.vdsat - vdsat)).toBeLessThan(1e-6);
+    expect(Math.abs(res.values.out_casc__vdsat - vdsat)).toBeLessThan(1e-6);
     expect(Math.abs(res.values.V_out_min - (node + vdsat))).toBeLessThan(1e-6);
-    // The region the output cascode declares is that floor: its drain-source voltage, the output
+    // The region check of the output cascode is that floor: its drain-source voltage, the output
     // less the node, against its saturation voltage.
-    const region = res.checks.find((c) => c.id === 'region')!;
+    const region = regionOf(res, 'out_casc');
     expect([region.kind, region.status]).toEqual(['physical', 'pass']);
     expect(region.lhsValue).toBeCloseTo(V_OUT - node, 12);
-    expect(region.rhsValue).toBe(res.values.vdsat);
+    expect(region.rhsValue).toBe(res.values.out_casc__vdsat);
     expect(res.checks.map((c) => c.id)).not.toContain('compliance');
     // An output under the floor puts the cascode out of saturation, and the design fails there.
-    const low = runSheet(withParams(doc, { V_out: 0.45 }), table, undefined, REFS);
+    const low = runSheet(withNumbers(doc, { 'V(out)': 0.45 }), table);
     expect(low.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(low.checks.find((c) => c.id === 'region')!.status).toBe('fail');
+    expect(regionOf(low, 'out_casc').status).toBe('fail');
     expect(low.verdict?.verdict).toBe('non-compliant');
   });
 });
@@ -509,8 +512,8 @@ describe('tier-2 goldens: degenerated current mirror', () => {
 
   it("solves the output device's source to where its own current through R_s/K puts it", () => {
     expect(relErr(res.values.V_s, res.values.I_out * res.values.R_s_out)).toBeLessThan(1e-5);
-    // The node is solved as a multiple of the reference leg's drop, and the current through R_s/K
-    // over that drop is the current over its target — so the multiple is one plus the error.
+    // As a multiple of the reference leg's drop, the node is the output current over its target, so the
+    // multiple is one plus the error.
     expect(relErr(res.values.k_s, 1 + res.values.sys_err)).toBeLessThan(1e-5);
     expect(relErr(res.values.V_s, res.values.k_s * V_DEG)).toBeLessThan(1e-12);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
@@ -518,17 +521,19 @@ describe('tier-2 goldens: degenerated current mirror', () => {
 
   it("the output device is on the reference's gate: its gate-source voltage is that gate less its source", () => {
     // The shared gate sits at the reference's diode drop above the reference's own lifted source.
-    const out = res.sizing!;
-    expect(out.vgs).toBeCloseTo(res.values.ref__vgs + V_DEG - res.values.V_s, 12);
-    expect(out.bias?.vsb).toBeCloseTo(res.values.V_s, 12);
-    expect(out.bias?.vds).toBeCloseTo(0.9 - res.values.V_s, 12);
+    const out = block(res, 'out');
+    const source = res.values['V(sout)'];
+    expect(relErr(source, res.values.V_s)).toBeLessThan(1e-5);
+    expect(out.vgs).toBeCloseTo(res.values.ref__vgs + V_DEG - source, 12);
+    expect(out.bias?.vsb).toBeCloseTo(source, 12);
+    expect(out.bias?.vds).toBeCloseTo(0.9 - source, 12);
     // Its saturation region is the compliance floor: the output must clear the resistor drop and
     // the device's own saturation voltage.
-    const region = res.checks.find((c) => c.id === 'region')!;
+    const region = regionOf(res, 'out');
     expect([region.kind, region.status]).toEqual(['physical', 'pass']);
-    expect(region.lhsValue).toBeCloseTo(0.9 - res.values.V_s, 12);
-    expect(region.rhsValue).toBe(res.values.vdsat);
-    expect(res.values.V_out_min).toBeCloseTo(res.values.V_s + res.values.vdsat, 12);
+    expect(region.lhsValue).toBeCloseTo(0.9 - source, 12);
+    expect(region.rhsValue).toBe(res.values.out__vdsat);
+    expect(res.values.V_out_min).toBeCloseTo(res.values.V_s + res.values.out__vdsat, 12);
     expect(res.checks.map((c) => c.id)).not.toContain('compliance');
   });
 
@@ -547,7 +552,7 @@ describe('tier-2 goldens: degenerated current mirror', () => {
   it('holds under the level and with a larger resistor, where the feedback divides more', () => {
     // An output at 0.5 V sits under the reference's drain, so the output leg carries less, and its
     // source settles under the reference's; the error changes sign and keeps its closed form.
-    const low = runSheet(withParams(doc, { V_out: 0.5 }), table);
+    const low = runSheet(withNumbers(doc, { 'V(out)': 0.5 }), table);
     expect(low.values.sys_err).toBeLessThan(0);
     expect(low.values.V_s).toBeLessThan(V_DEG);
     expect(relErr(low.values.sys_err, closedForm(low, 0.5, V_DEG, 8))).toBeLessThan(2e-2);
@@ -558,15 +563,15 @@ describe('tier-2 goldens: degenerated current mirror', () => {
   });
 
   it('sizes the output device width-first at K times the reference width', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.W / res.values.ref__W, 1)).toBeLessThan(1e-9);
+    expect(block(res, 'out').ok).toBe(true);
+    expect(relErr(res.values.out__W / res.values.ref__W, 1)).toBeLessThan(1e-9);
   });
 
   it('output resistance is boosted by the local-feedback factor (1 + (gm + gmb)·R_s_out)', () => {
     // (Rout − R_s_out)·gds should equal 1 + (gm + gmb)·(R_s/K); R_s/K = 5 kΩ at K = 1. Both
     // source-referred generators feed back through the resistor.
-    const boost = 1 + (res.values.gm + gmbOf(res.values.gm)) * 5000;
-    expect(relErr((res.values.Rout - 5000) * res.values.gds, boost)).toBeLessThan(1e-3);
+    const boost = 1 + (res.values.out__gm + gmbOf(res.values.out__gm)) * 5000;
+    expect(relErr((res.values.Rout - 5000) * res.values.out__gds, boost)).toBeLessThan(1e-3);
   });
 });
 
@@ -583,9 +588,9 @@ const rootOf = (f: (x: number) => number, lo: number, hi: number): number => {
 
 describe('tier-2 goldens: Widlar current source', () => {
   // The reference is the library's NMOS bias reference, composed by reference.
-  const res = runSheet(sheet('widlar-current-source.json'), table, undefined, REFS);
+  const res = runSheet(sheet('widlar-current-source.json'), table);
   // Defaults: I_in 20 µA, R_s 10 kΩ, M_ratio 1, L = 1 µm, gm/ID 8 on the reference, V_out 0.9 V.
-  // The output current is solved: it is the current at which the output device, the reference's
+  // The source of the output device is solved: its current is the one at which the output device, the reference's
   // width on the reference's gate, sits exactly I_out*R_s below the reference's gate-source
   // voltage. On the demo model that fixed point is closed form apart from one root:
   //   reference   vgs_ref = vgs at gm/ID 8 (L 1 µm), a diode, so vds_ref = vgs_ref
@@ -605,9 +610,11 @@ describe('tier-2 goldens: Widlar current source', () => {
 
   it('solves the output current at the Widlar fixed point', () => {
     // 8.04 µA here: the reference's 20 µA stepped down by the gate-source difference R_s develops.
-    expect(res.sizing?.ok).toBe(true);
+    expect(block(res, 'out').ok).toBe(true);
     expect(relErr(res.values.I_out, I_OUT)).toBeLessThan(1e-3);
-    expect(res.values.id).toBe(res.values.I_out);
+    // The output device carries the current that the resistor turns its voltage into.
+    const { out__id, I_out, R_s } = res.values;
+    expect(Math.abs((out__id - I_out) * R_s)).toBeLessThan(1e-6);
     // The identity the search makes hold, to the search's own tolerance, and the check reading it.
     expect(Math.abs(res.values.delta_vgs - res.values.vgs_drop)).toBeLessThan(1e-6);
     expect(res.checks.find((c) => c.id === 'widlar-fixed-point')!.status).toBe('pass');
@@ -615,13 +622,13 @@ describe('tier-2 goldens: Widlar current source', () => {
   });
 
   it('sizes the output device at M_ratio times the reference width', () => {
-    expect(relErr(res.values.W / res.values.ref__W, 1)).toBeLessThan(1e-9);
+    expect(relErr(res.values.out__W / res.values.ref__ref__W, 1)).toBeLessThan(1e-9);
   });
 
   it('the output device steps down: its vgs sits below the reference vgs by the IR drop', () => {
     // Same width, less than half the current ⇒ lower density ⇒ lower vgs ⇒ positive step.
-    expect(relErr(res.values.ref__vgs, vgsRef)).toBeLessThan(1e-3);
-    expect(relErr(res.values.vgs, vgsOut(I_OUT))).toBeLessThan(1e-3);
+    expect(relErr(res.values.ref__ref__vgs, vgsRef)).toBeLessThan(1e-3);
+    expect(relErr(res.values.out__vgs, vgsOut(I_OUT))).toBeLessThan(1e-3);
     expect(res.values.delta_vgs).toBeGreaterThan(0);
     expect(res.values.I_out).toBeLessThan(res.values.I_in);
   });
@@ -634,7 +641,7 @@ describe('tier-2 goldens: Widlar current source', () => {
     // own series contribution is added back.
     const I = res.values.I_out;
     const ro = (VA + (0.9 - I * 10000)) / I;
-    const boost = 1 + (res.values.gm + gmbOf(res.values.gm)) * 10000;
+    const boost = 1 + (res.values.out__gm + gmbOf(res.values.out__gm)) * 10000;
     expect(relErr(res.values.Rout, ro * boost + 10000)).toBeLessThan(1e-3);
   });
 });
@@ -674,8 +681,8 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
   });
 
   it('sizes the resistor-side device at K_bm times the diode-device width', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.W / res.values.m1__W, 4)).toBeLessThan(1e-9);
+    expect(block(res, 'm2').ok).toBe(true);
+    expect(relErr(res.values.m2__W / res.values.m1__W, 4)).toBeLessThan(1e-9);
   });
 
   it('solves the mirror error from channel-length modulation, and the leg currents differ by it', () => {
@@ -683,11 +690,12 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
     expect(relErr(res.values.mir_err, ERR)).toBeLessThan(1e-3);
     expect(relErr(res.values.m1__id, res.values.I_bias * (1 + ERR))).toBeLessThan(1e-3);
     // The balance of the gate node gives the current of the output device. The sheet states that current
-    // from the mirror error too, so the error is calculated from it and only I_bias is searched.
+    // from the mirror error too, so the error is calculated from it and only the source of the
+    // resistor-side device is searched for.
     expect(res.values.mpm__id).toBe(res.values.m1__id);
     expect(res.values.mir_err).toBeCloseTo(res.values.mpm__id! / res.values.mpd__id! - 1, 14);
     const searched = res.items!.filter((i) => 'attributes' in i && i.attributes?.kind === 'search');
-    expect(searched.map((i) => i.name)).toEqual(['I_bias']);
+    expect(searched.map((i) => i.name)).toEqual(['V(src)']);
     // The mirror's V_GS is read off the table at gm/ID 8, so it carries the interpolation error.
     expect(relErr(res.values.V_dm2, 1.8 - vgs1)).toBeLessThan(1e-4);
   });
@@ -698,7 +706,8 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
     // error in the two gate-source voltages over R·(1 + BODY_FACTOR) — about 0.2 mV over the
     // 0.12 V the loop drops here, so it is held to 2e-3, not to the 1e-3 a sized current gets.
     expect(relErr(res.values.I_bias, I_BIAS)).toBeLessThan(2e-3);
-    expect(res.values.id).toBe(res.values.I_bias);
+    const { m2__id, I_bias, R_bias } = res.values;
+    expect(Math.abs((m2__id - I_bias) * R_bias)).toBeLessThan(1e-6);
     expect(Math.abs(res.values.delta_vgs - res.values.vgs_drop)).toBeLessThan(1e-6);
     expect(relErr(res.values.m1__gm, 8 * res.values.m1__id)).toBeLessThan(1e-9);
     expect(res.checks.find((c) => c.id === 'gm-identity')!.status).toBe('pass');
@@ -708,13 +717,13 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
 
 describe('tier-2 goldens: matched mirror bank', () => {
   const doc = withParams(sheet('matched-mirror-bank.json'), { L: 1e-6 });
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   // I_unit 10 µA, N_legs = 8, L = 1 µm, gm/ID 8, unit diode at 0.7 V,
   // output rail at 0.9 V. VA = 5 V.
 
   it('sizes the bank at exactly N_legs unit widths', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.W / res.values.unit__W, 8)).toBeLessThan(1e-9);
+    expect(block(res, 'out').ok).toBe(true);
+    expect(relErr(res.values.out__W / res.values.unit__ref__W, 8)).toBeLessThan(1e-9);
   });
 
   it('full-scale current is N_legs·I_unit scaled by the demo CLM ratio', () => {
@@ -748,7 +757,7 @@ describe('tier-2 goldens: the current error of a mirror', () => {
     '%s: is the random error at the typed number of sigmas plus the size of the systematic error',
     (file, sigma, systematic) => {
       for (const n of [3, 6]) {
-        const res = runSheet(withParams(sheet(file), { n_sigma: n }), table, undefined, REFS);
+        const res = runSheet(withParams(sheet(file), { n_sigma: n }), table);
         const check = res.checks.find((c) => c.id === 'current-error')!;
         const want = n * res.values[sigma] + Math.abs(res.values[systematic]);
         expect(relErr(check.lhsValue!, want)).toBeLessThan(1e-12);
@@ -759,57 +768,42 @@ describe('tier-2 goldens: the current error of a mirror', () => {
   );
 });
 
-// Each mirror and bias device the design needs saturated states it, and nothing is declared on a
-// diode-connected device, whose drain is its gate. The engine then holds each declared device to it
-// with a physical check of its own, `region`, comparing the drain-source voltage the givens state
-// against the device's saturation voltage. A compliance floor that is that comparison with no
-// margin is therefore not written as a check of its own; the cascode mirror's carries a design
-// margin, so it is.
-describe('tier-2: the regions the mirror and bias devices declare', () => {
-  /** The region each device of a sheet declares, keyed by block name ('' for the sheet's own). */
-  const declared = (doc: SheetDoc): Record<string, string> => {
-    const out: Record<string, string> = {};
-    if (doc.givens?.region) out[''] = doc.givens.region;
-    for (const b of doc.blocks ?? []) if (b.doc?.givens?.region) out[b.name] = b.doc.givens.region;
-    return out;
-  };
-  /** The engine's region check on one device of a run, and the saturation voltage it read. */
-  const regionOf = (r: SheetResult, device: string) => {
-    const b = device ? r.blocks!.find((u) => u.name === device)! : undefined;
-    const vdsat = b ? b.provides.vdsat : r.values.vdsat;
-    return { check: (b ? b.checks : r.checks).find((c) => c.id === 'region')!, vdsat };
-  };
-
-  // Per sheet: each declaring device and the drain-source voltage its region compares, written
-  // from the schematic and read back from the run; then the hand-written checks it replaced.
+// The engine holds each transistor to saturation with a physical check of its own, `region`, which compares
+// its drain-source voltage with its saturation voltage. A diode-connected transistor has none, because its
+// drain is its gate. A compliance floor that is that comparison with no margin is therefore not written as
+// a check of its own; the cascode mirror's carries a design margin, so it is.
+describe('tier-2: the regions the mirror and bias devices are held to', () => {
+  // Per sheet: each device that is held to saturation and the drain-source voltage that is compared, written
+  // from the schematic and read back from the run; then the ids of the checks that would say the same
+  // again.
   const CASES: Record<string, [Record<string, (r: SheetResult) => number>, string[]]> = {
-    'simple-mirror.json': [{ '': (r) => r.values.V_out }, ['compliance']],
-    'matched-mirror-bank.json': [{ '': (r) => r.values.V_out }, ['compliance']],
+    'simple-mirror.json': [{ out: (r) => r.values['V(out)'] }, ['compliance']],
+    'matched-mirror-bank.json': [{ out: (r) => r.values['V(out)'] }, ['compliance']],
     'widlar-current-source.json': [
-      { '': (r) => r.values.V_out - r.values.I_out * r.values.R_s },
+      { out: (r) => r.values['V(out)'] - r.values['V(src)'] },
       ['compliance'],
     ],
     'beta-multiplier-bias.json': [
       {
-        '': (r) => r.values.V_dm2 - r.values.I_bias * r.values.R_bias,
+        m2: (r) => r.values.V_dm2 - r.values['V(src)'],
         mpm: (r) => r.values.VDD - r.values.m1__vgs,
       },
       [],
     ],
     'degenerated-current-mirror.json': [
-      { '': (r) => r.values.V_out - r.values.V_s },
+      { out: (r) => r.values['V(out)'] - r.values['V(sout)'] },
       ['compliance'],
     ],
     'cascode-current-mirror.json': [
-      { out: (r) => r.values.V_x, '': (r) => r.values.V_out - r.values.V_x },
+      { out: (r) => r.values['V(x)'], out_casc: (r) => r.values.V_out - r.values['V(x)'] },
       [],
     ],
     'wide-swing-cascode-mirror.json': [
       {
-        ref: (r) => r.values.vds_lo,
-        ref_casc: (r) => r.values.ref__vgs - r.values.vds_lo,
-        out: (r) => r.values.V_x,
-        '': (r) => r.values.V_out - r.values.V_x,
+        ref: (r) => r.values['V(nref)'],
+        ref_casc: (r) => r.values.ref__vgs - r.values['V(nref)'],
+        out: (r) => r.values['V(x)'],
+        out_casc: (r) => r.values['V(out)'] - r.values['V(x)'],
       },
       ['compliance'],
     ],
@@ -818,13 +812,13 @@ describe('tier-2: the regions the mirror and bias devices declare', () => {
   it.each(Object.keys(CASES))('%s', (file) => {
     const [devices, replaced] = CASES[file];
     const doc = sheet(file);
-    expect(declared(doc)).toEqual(
+    expect(regionsIn(doc)).toEqual(
       Object.fromEntries(Object.keys(devices).map((d) => [d, 'saturation'])),
     );
     for (const id of replaced) expect(doc.checks.map((c) => c.id)).not.toContain(id);
-    const res = runSheet(doc, table, undefined, REFS);
+    const res = runSheet(doc, table);
     for (const [device, vds] of Object.entries(devices)) {
-      const { check, vdsat } = regionOf(res, device);
+      const check = regionOf(res, device);
       expect([device, check.kind, check.op, check.status]).toEqual([
         device,
         'physical',
@@ -832,7 +826,7 @@ describe('tier-2: the regions the mirror and bias devices declare', () => {
         'pass',
       ]);
       expect([device, relErr(check.lhsValue, Math.abs(vds(res))) < 1e-9]).toEqual([device, true]);
-      if (vdsat !== undefined) expect(check.rhsValue).toBe(vdsat);
+      expect(check.rhsValue).toBe(partOf(res, device).provides.vdsat);
     }
   });
 
@@ -841,7 +835,7 @@ describe('tier-2: the regions the mirror and bias devices declare', () => {
     // so it is the stricter of the two and fails first; the region is the bare saturation edge.
     const res = runSheet(sheet('cascode-current-mirror.json'), table);
     const floor = res.checks.find((c) => c.id === 'compliance')!;
-    const region = res.checks.find((c) => c.id === 'region')!;
+    const region = regionOf(res, 'out_casc');
     expect(floor.lhsValue - floor.rhsValue).toBeCloseTo(
       region.lhsValue - region.rhsValue - res.values.v_margin,
       12,

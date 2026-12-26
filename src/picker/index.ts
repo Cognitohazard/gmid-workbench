@@ -37,6 +37,8 @@ import {
   noiseSourcesIn,
   outsideIn,
   PATH_SEP,
+  addressOf,
+  isMadeName,
   rangeEndNames,
   rangePoints,
   refusedIn,
@@ -66,6 +68,14 @@ import type {
   Settings,
 } from '../sheet';
 import { fingerChoices } from '../sheet/fingers';
+import {
+  heldAt,
+  readSheet,
+  withHeld,
+  withRequirement,
+  type FileDesign,
+  type Pair,
+} from '../sheet/file';
 import { asLines, type LinedSheet } from '../sheet/lines';
 import { openedSheet } from '../sheet/resolve';
 
@@ -696,10 +706,14 @@ function applySpec(
  * alone on one side. The library writes one for each target field that a sheet takes. A physical
  * limit that reads the name, such as the common mode inside its range, says nothing of a target.
  */
-export function requirementOf(
-  doc: Pick<SheetDoc, 'checks'>,
-  field: string,
-): SheetCheck | undefined {
+export function requirementOf<
+  C extends {
+    readonly kind: string;
+    readonly op: string;
+    readonly lhs: unknown;
+    readonly rhs?: unknown;
+  },
+>(doc: { readonly checks?: readonly C[] }, field: string): C | undefined {
   // A sheet is searched only after it validates, but it is read here before that.
   if (!Array.isArray(doc.checks)) return undefined;
   const alone = (side: unknown): boolean => typeof side === 'string' && side.trim() === field;
@@ -711,8 +725,8 @@ export function requirementOf(
 /**
  * The targets of a sheet, those that `fields` give before the sheet's own. A target of the sheet's
  * own is a requirement whose right side reads only parameters that the sheet takes as given (role
- * `spec`), for example `linrange >= linrange_target`. A requirement with a fixed limit, such as a
- * loop gain that stays below 1, is a rule of the circuit and not a target. One whose right side reads
+ * `spec`), for example `linrange >= linrange_target`. A requirement whose limit has no name in the sheet,
+ * such as a loop gain that stays below 1, is a rule of the circuit and not a target. One whose right side reads
  * only conditions (SpecField.critical), such as `CM_in >= CM_lo`, is a limit: it says where the
  * circuit has to work.
  */
@@ -727,7 +741,10 @@ function targetsOf(
     const check = requirementOf(doc, field.name);
     return check ? [{ check, field }] : [];
   });
-  const given = new Set(doc.params.filter((p) => p?.role === 'spec').map((p) => p.name));
+  const isNamed = ({ name }: SheetVar): boolean => !isMadeName(name);
+  const given = new Set(
+    doc.params.filter((p) => p?.role === 'spec' && isNamed(p)).map((p) => p.name),
+  );
   const own = doc.checks.filter((c) => {
     if (!c || c.kind === 'physical' || c.op === '==' || typed.some((t) => t.check === c))
       return false;
@@ -756,6 +773,35 @@ export function markTargets<D extends Sheet>(
   );
   if (kinds.size === 0) return doc;
   return { ...doc, checks: doc.checks.map((c) => ({ ...c, kind: kinds.get(c) ?? c.kind })) };
+}
+
+/**
+ * The design that a result opens as, for the sheet of `pair`. It has the values of the spec and those that the
+ * search found, and each target is critical or advisory as the search read it, so the sheet gives the verdict
+ * of the result.
+ */
+export function pickedDesign(
+  { sheet, design: { found: _, ...example } }: Pair,
+  { knobs, specApplied }: Pick<PickerCandidate, 'knobs' | 'specApplied'>,
+  spec: PickerSpec,
+  critical?: CriticalTargets,
+): FileDesign {
+  const design = { ...example, title: sheet.title };
+  const given = Object.entries(spec).filter(([name]) => specApplied.includes(name));
+  const numbers = Object.entries({ ...knobs, ...Object.fromEntries(given) });
+  const picked = numbers.reduce<FileDesign>((to, [name, value]) => {
+    const address = addressOf(name);
+    return value === undefined ? to : withHeld(to, address, { ...heldAt(to, address), value });
+  }, design);
+  const { lines } = readSheet(sheet, design);
+  const marked = lines ? markTargets(lines, specApplied, critical).checks : [];
+  return marked.reduce((to, { id, kind }) => {
+    const says = sheet.checks?.find((c) => c.id === id)?.kind;
+    const is = kind === 'advisory' ? 'advisory' : 'critical';
+    return says === undefined
+      ? to
+      : withRequirement(to, id, { kind: is === says ? undefined : is });
+  }, picked);
 }
 
 /** The advisory targets that a run misses and those that give no number, in the order that

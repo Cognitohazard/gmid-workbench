@@ -5,6 +5,7 @@
 
 import { isObject } from '../types';
 import {
+  FILE_VERSION,
   withTexts,
   type FileBlock,
   type FileCheck,
@@ -33,6 +34,10 @@ export interface Lists {
   checks: FileCheck;
   sheets: FileCopy;
 }
+
+/** Whether some data is a sheet in the format of this file. What is wrong inside it is for the reader. */
+export const isSheetFile = (data: unknown): data is FileSheet =>
+  isObject(data) && data.formatVersion === FILE_VERSION;
 
 /** The entries of a list, each at its index. A damaged entry has no keys. */
 export const listOf = <K extends keyof Lists>(file: FileSheet, key: K): Partial<Lists[K]>[] => {

@@ -2,8 +2,8 @@
 // file. They never use a word of the calculation, or a name that only its expressions have.
 
 import { describe, expect, it } from 'vitest';
-import { converted, ota, wired, withoutMirrorBias } from './circuits.fixtures';
-import type { FileSheet } from './form';
+import { ota, wired, withoutMirrorBias } from './circuits.fixtures';
+import type { FileDesign, FileSheet } from './form';
 import { readSheet } from './read';
 import { signedMirrorDemo } from '../../demo';
 import {
@@ -15,7 +15,7 @@ import {
   type Line,
 } from '../describe';
 import { evaluateLines } from '../eval';
-import { libraryEntries, table } from '../library.fixtures';
+import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import type { Item } from '../states';
 import type { SheetResult } from '../types';
@@ -234,8 +234,8 @@ describe('every message of a damaged sheet', () => {
   it.each(Object.keys(DAMAGES))('with %s names no part of the calculation', (damage) => {
     const wrong: string[] = [];
     let count = 0;
-    for (const { path, doc } of libraryEntries()) {
-      const file = DAMAGES[damage](converted(path, doc));
+    for (const path of LIBRARY.keys()) {
+      const file = DAMAGES[damage](wholeFile(path));
       const texts = linesIn(run(file)).map(lineText);
       count += texts.length;
       // The calculation has M1__gm for M1.gm, and V_x for the voltage of a node x.
@@ -250,5 +250,50 @@ describe('every message of a damaged sheet', () => {
     }
     expect(wrong).toEqual([]);
     expect(count).toBeGreaterThan(0);
+  });
+});
+
+describe('a number that a message quotes', () => {
+  const stage: Partial<FileSheet> = {
+    transistors: [{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' }],
+    imposed: { out: null },
+    required: { 'M1.gm': null },
+  };
+  const numbers = { 'M1.L': 5e-7, 'M1.W': 1e-5, 'V(out)': 0.9 };
+  const alone = sheet({ ...stage, imposed: { out: null, in: 'find' } });
+  const inBlock = sheet({
+    ports: ['x', 'y'],
+    imposed: { y: null, x: 'find' },
+    blocks: [{ name: 'a', ref: 'stage', ports: { in: 'x', out: 'y' } }],
+    sheets: [
+      {
+        name: 'stage',
+        sheet: { ...alone, ports: ['in', 'out'], imposed: {}, provides: ['M1.gm'] },
+      },
+    ],
+  });
+  const design = (values: FileDesign['values']): FileDesign => ({
+    ...{ formatVersion: 3, title: 't', sheet: 't' },
+    values,
+  });
+
+  it.each([
+    ['at the top', 'M1.gm', (gm: number) => readSheet(alone, design({ ...numbers, 'M1.gm': gm }))],
+    [
+      'in a block',
+      'a.M1.gm',
+      (gm: number) =>
+        readSheet(inBlock, design({ 'a.M1.L': 5e-7, 'a.M1.W': 1e-5, 'V(y)': 0.9, 'a.M1.gm': gm })),
+    ],
+  ])('is the one that the design has now, %s', (_where, name, read) => {
+    const said = [0.5, 0.9].map((gm) => {
+      const { lines, findings } = read(gm);
+      expect(findings).toEqual([]);
+      return reasonOf(evaluateLines(lines!, table, devices))[0];
+    });
+    expect(said).toEqual([
+      expect.stringContaining(` meets ${name} = 0.5 S.`),
+      expect.stringContaining(` meets ${name} = 0.9 S.`),
+    ]);
   });
 });

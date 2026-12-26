@@ -9,11 +9,11 @@
 import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
-import { lineText, resolvedSheet, runSheet, withParams } from '../sheet';
+import { lineText, runSheet, withParams } from '../sheet';
 import type { SheetDoc, SheetResult } from '../sheet';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
-import { REFS, sheet, table } from '../sheet/library.fixtures';
+import { block, partOf, sheet, table } from '../sheet/library.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
@@ -486,8 +486,9 @@ describe('what decides a map', () => {
     expect(withRef('nope').map((r) => r.none?.why)).toEqual(noAnswer);
   });
 
-  it('is nothing where an end of the operating range has a name that is not allowed', () => {
-    const named = older({ operatingRange: [{ name: 'bad@name', set: { gmid: '10' } }] });
+  it('is nothing where an end of the operating range has no number', () => {
+    const operatingRange = { min: 'nothing', max: 3 };
+    const named = amp([], [L_X, GMID, { name: 'V_x', owner: 'spec', value: 2, operatingRange }]);
     const { rows } = map(named, ['gmid', 'L_x']);
     expect(rows.map((r) => r.none?.why)).toEqual(Array(rows.length).fill('no-answer'));
   });
@@ -545,10 +546,9 @@ describe('the axes', () => {
     for (const second of ['I_x', 'gmid', 'nothing']) empty(doc, second);
   });
 
-  it('are empty for a param that an equation gives', () => {
-    const doc = older();
-    doc.params.push({ name: 'k', value: 1, min: 0, max: 2, role: 'choice', solveFor: 'Av' });
-    empty(doc, 'k');
+  it('are empty for a param that the tool finds', () => {
+    const file = ampFile([], [L_X, GMID, { ...K, value: 'find' }]);
+    empty(linesOfFile({ ...file, required: { 'k*2': 1 } }), 'k');
   });
 });
 
@@ -667,17 +667,13 @@ describe('two choices of a sheet file that have a range and no value', () => {
 
 describe('the gate area of a design', () => {
   it('counts each transistor of the circuit once for each place it stands in', () => {
-    const { doc } = resolvedSheet(sheet('otas/five-transistor-ota.json'), REFS);
+    const doc = sheet('otas/five-transistor-ota.json');
     const res = runSheet(doc, table);
-    const area = (name: string): number => {
-      const { W, L } = res.blocks!.find((b) => b.name === name)!.sizing!;
-      return W * L;
-    };
-    const { blocks } = doc;
-    const all = blocks!.reduce(
-      (sum, b) => sum + area(b.name) * (Array.isArray(b.nodes) ? b.nodes.length : 1),
-      0,
-    );
+    const names = ['bias.ref', 'tail', 'in', 'inr', 'ld', 'ldr'];
+    const all = names.reduce((sum, name) => {
+      const { W, L } = block(res, name);
+      return sum + W * L;
+    }, 0);
     expect(gateArea(doc, res)! / all).toBeCloseTo(1, 12);
   });
 
@@ -691,14 +687,11 @@ describe('the gate area of a design', () => {
   });
 
   it('is not known where a transistor has no size', () => {
-    const file = sheet('otas/five-transistor-ota.json');
-    const { doc } = resolvedSheet(file, REFS);
+    const doc = sheet('otas/five-transistor-ota.json');
     // The tables hold no length of 1 m, so nothing sizes the load and the transistors that wait for it.
     const res = runSheet(withParams(doc, { L_ld: 1 }), table);
-    expect(res.blocks!.filter((b) => b.sizing?.ok).map((b) => b.name)).toEqual(['bias']);
+    expect(partOf(res, 'ld').sizing?.ok).not.toBe(true);
     expect(gateArea(doc, res)).toBeUndefined();
-    // The transistors of a block whose sheet is not there are not known either.
-    expect(gateArea(file, runSheet(doc, table))).toBeUndefined();
   });
 });
 

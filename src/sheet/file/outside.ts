@@ -11,6 +11,7 @@ import { unionFind } from '../nodes';
 import { GROUND, type SheetElement } from '../types';
 import { entryOf, listOf, nodesOf } from './entries';
 import { FIND, type FileElement, type FileSheet } from './form';
+import { nodeOfVoltage, nodeVoltage } from './names';
 
 /** What something outside the circuit is for. The last four claim nothing. */
 export type OutsideWord =
@@ -55,18 +56,41 @@ export interface OutsideWords {
 /** The two gate nodes of each differential pair. */
 export const inputPairs = (lines: LinedSheet): [string, string][] => pairsIn(lines).inputs;
 
+/** The held node whose voltage a held node has: another one that it follows, as in `V(inp)`, or itself. */
+export function leadOf(file: FileSheet, node: string, seen: readonly string[] = []): string {
+  const imposed = file.imposed ?? {};
+  const other = nodeOfVoltage(String(imposed[node]));
+  return other === undefined || seen.includes(other) || !Object.hasOwn(imposed, other)
+    ? node
+    : leadOf(file, other, [...seen, node]);
+}
+
+/** What holds a node: the name of a value, an expression, or its own voltage where that is a number. A node
+ *  that takes the voltage of another one is held by what holds that one. */
+function holderOf(file: FileSheet, node: string): unknown {
+  const { imposed = {} } = file;
+  if (!Object.hasOwn(imposed, node)) return undefined;
+  const lead = leadOf(file, node);
+  return typeof imposed[lead] === 'string' ? imposed[lead] : nodeVoltage(lead);
+}
+
+/** Whether a node is held at one number, so that another one can take it too. */
+const isHeldAtNumber = (file: FileSheet, holder: unknown): boolean =>
+  typeof holder === 'string' &&
+  (nodeOfVoltage(holder) !== undefined || entryOf(file, 'value', holder) !== undefined);
+
 /**
  * The inputs of each differential pair that one value holds, as the nodes of its gates in the order of the
- * sheet. Both nodes then have the name of that value, so a designer moves the two inputs together. Two
- * other nodes with one value are no inputs of one pair.
+ * sheet. One of them then takes the voltage of the other, or both have the name of the value, so a designer
+ * moves the two inputs together. Two other nodes with one value are no inputs of one pair.
  */
 export function tiedInputs(file: FileSheet, lines: LinedSheet): string[][] {
-  const { imposed = {} } = file;
   const { find, union } = unionFind();
   const gates = new Set<string>();
   for (const [a, b] of inputPairs(lines)) {
-    const [said, other] = [imposed[a], imposed[b]];
-    if (said !== other || said === FIND || !entryOf(file, 'value', said)) continue;
+    const [holder, other] = [a, b].map((node) => holderOf(file, node));
+    const follows = holder !== undefined && leadOf(file, a) === leadOf(file, b);
+    if (!follows && (holder !== other || !isHeldAtNumber(file, holder))) continue;
     union(a, b);
     gates.add(a).add(b);
   }
@@ -77,15 +101,13 @@ export function tiedInputs(file: FileSheet, lines: LinedSheet): string[][] {
 /** The inputs of each differential pair that two values hold: the later node, with the earlier one whose
  *  value it can take. */
 export function untiedInputs(file: FileSheet, lines: LinedSheet): Map<string, string> {
-  const { imposed = {} } = file;
   const order = [...nodesOf(file)];
   const untied = new Map<string, string>();
   for (const pair of inputPairs(lines)) {
     const [first, second] = pair.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-    const [said, other] = [imposed[first], imposed[second]];
-    if (said === other || other === undefined || other === FIND) continue;
-    if (said !== FIND && entryOf(file, 'value', said) && !untied.has(second))
-      untied.set(second, first);
+    const [holder, other] = [first, second].map((node) => holderOf(file, node));
+    if (holder === other || other === undefined || other === FIND) continue;
+    if (isHeldAtNumber(file, holder) && !untied.has(second)) untied.set(second, first);
   }
   return untied;
 }

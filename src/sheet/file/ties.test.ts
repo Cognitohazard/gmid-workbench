@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { FileSheet, FileTransistor } from './form';
 import { example } from './file.fixtures';
 import { sheetFromNetlist } from './fromnetlist';
-import { LDO } from './fromnetlist.fixtures';
+import { LDO, ldoPair } from './fromnetlist.fixtures';
+import { filled, type Pair } from './pair';
+import { split } from './split';
 import { takeWidths, typeValue } from './change';
 import { lengthTie, tiedGroups, unsizedTransistors, untied, widthTie } from './ties';
 
@@ -38,7 +40,7 @@ const sheet = (...transistors: FileTransistor[]): FileSheet => ({
 
 describe('the ties of a sheet', () => {
   it('groups the mirrors and the pair of an LDO', () => {
-    expect(groupsOf(sheetFromNetlist(LDO).file!)).toEqual([
+    expect(groupsOf(filled(ldoPair()))).toEqual([
       ['current mirror', 'M0', 'M9, L M0, W 4xM0'],
       ['matched pair', 'M1', 'M2, L M1, W M1'],
       ['current mirrors, matched', 'M3', 'M4, L M3, W M3', 'M5, L M3, W 2xM3', 'M6, L M4, W 2xM4'],
@@ -127,6 +129,32 @@ describe('the ties of a sheet', () => {
     ]);
   });
 
+  it('finds a pair only where the resistors at its two sources have one value', () => {
+    const degenerated = (Ra?: string, Rb?: string): FileSheet => ({
+      ...sheet(
+        n('M1', 'x', 'a', 's1', { L: 'L_M1', gm_id: 12 }),
+        n('M2', 'y', 'b', 's2', { L: 'M1.L', W: 'M1.W' }),
+      ),
+      elements: [
+        { name: 'R1', kind: 'R', between: ['s1', 't'], value: Ra },
+        { name: 'R2', kind: 'R', between: ['s2', 't'], value: Rb },
+        { name: 'IT', kind: 'I', between: ['t', 'gnd'] },
+      ],
+      params: ['Ra', 'Rb'].map((name) => ({ name, owner: 'choice', unit: 'ohm' })),
+    });
+    const kindOf = (sheet: FileSheet, values: Record<string, number | 'find'>): unknown => {
+      const design = { formatVersion: 3, title: 'd', sheet: 't', values } as const;
+      return tiedGroups(filled({ sheet, design }))[0].kind;
+    };
+    expect(kindOf(degenerated(), { 'R1.value': 1e3, 'R2.value': 1e3 })).toBe('matched pair');
+    expect(kindOf(degenerated(), { 'R1.value': 1e3, 'R2.value': 2e3 })).toBe('same size');
+    const named = degenerated('Ra', 'Rb');
+    expect(kindOf(named, {})).toBe('same size');
+    expect(kindOf(named, { Ra: 1e3, Rb: 1e3 })).toBe('matched pair');
+    expect(kindOf(named, { Ra: 'find', Rb: 'find' })).toBe('same size');
+    expect(kindOf(degenerated('Ra', 'Ra'), {})).toBe('matched pair');
+  });
+
   it('says only that the size is the same where the connections show no reason', () => {
     const [a, b] = [
       { L: 'L_M1', W: 2e-6 },
@@ -169,21 +197,21 @@ describe('a transistor that is untied', () => {
         .map(([key, x]) => [key, value(x)]),
     );
   };
-  const after = (file: FileSheet, ...indices: number[]): FileSheet => untied(file, indices);
+  const after = (file: FileSheet, ...indices: number[]): FileSheet =>
+    filled(untied(split(file), indices));
 
   it('starts with the sizes that it had, in fields of its own', () => {
     const file = sheet(
-      n('M1', 'a', 'a', 'gnd', { L: 'L_M1', gm_id: 12, vds: 0.6 }),
+      n('M1', 'a', 'a', 'gnd', { L: 'L_M1', gm_id: 12 }),
       n('M2', 'b', 'a', 'gnd', { L: 'L_M1', W: '4*M1.W' }),
       n('M3', 'c', 'a', 'gnd', { L: 2e-6, W: 'M2.W' }),
     );
     const next = after(file, 0, 1, 2);
     expect([0, 1, 2].map((i) => statesOf(next, i))).toEqual([
-      { L: 1e-6, gm_id: 12, vds: 0.6 },
+      { L: 1e-6, gm_id: 12 },
       { L: 1e-6, gm_id: 12 },
       { L: 2e-6, gm_id: 12 },
     ]);
-    expect(next.transistors!.map((t) => 'L' in t && t.L)).toEqual(['L_M1', 'L_M2', 2e-6]);
     expect(tiedGroups(next).map((g) => g.members)).toEqual([[0], [1], [2]]);
     // The length of one no longer moves the other one.
     expect([0, 1].map((i) => lengthTie(next, i))).toEqual([undefined, undefined]);
@@ -211,39 +239,34 @@ describe('a transistor that is untied', () => {
       placed: 'M1',
     });
     expect(statesOf(after(file, 1), 1)).toEqual({ L: 1e-6, region: 'triode' });
-    expect(after(file, 0)).toEqual(file);
+    expect(after(file, 0)).toEqual(filled(split(file)));
   });
 });
 
 describe('the widths of a netlist', () => {
-  const { file, stated } = sheetFromNetlist(LDO);
-  const ldo = file!;
+  const { pair, stated } = sheetFromNetlist(LDO);
+  const ldo = filled(pair!);
   const widths = Object.fromEntries(Object.entries(stated).map(([name, s]) => [name, s.W!]));
 
   it('go to each transistor that no other one sizes', () => {
     expect(unsizedTransistors(ldo)).toEqual(['M0', 'M1', 'M3', 'M7', 'MP']);
-    const { file: next, refused } = { refused: undefined, ...takeWidths(ldo, widths) } as {
-      file: FileSheet;
-      refused?: string;
-    };
-    expect(refused).toBeUndefined();
-    expect(groupsOf(next)).toEqual(groupsOf(ldo));
-    const value = (name: string): unknown => next.params!.find((p) => p.name === name)?.value;
-    expect(['W_M0', 'W_M1', 'W_M3', 'W_M7', 'W_MP'].map(value)).toEqual([
-      1e-6, 4e-6, 4e-6, 2e-6, 2e-3,
-    ]);
-    expect(next.params!.filter((p) => p.name.startsWith('W_'))).toHaveLength(5);
-    expect(unsizedTransistors(next)).toEqual([]);
+    const { pair: next } = takeWidths(pair!, widths) as { pair: Pair };
+    expect(next.sheet).toEqual(pair!.sheet);
+    expect(next.design.values).toEqual({
+      ...pair!.design.values,
+      ...{ 'M0.W': 1e-6, 'M1.W': 4e-6, 'M3.W': 4e-6, 'M7.W': 2e-6, 'MP.W': 2e-3 },
+    });
+    expect(unsizedTransistors(filled(next))).toEqual([]);
   });
 
   it('are not offered once a transistor is sized', () => {
     const at = ldo.transistors!.findIndex((t) => t.name === 'M7');
-    const typed = typeValue(ldo, ['transistors', at, 'gm_id'], '12');
-    expect('file' in typed && unsizedTransistors(typed.file)).toEqual([]);
+    const typed = typeValue(pair!, ['transistors', at, 'gm_id'], '12');
+    expect('pair' in typed && unsizedTransistors(filled(typed.pair))).toEqual([]);
     // A capacitor or a transistor that is off has its width already, and hinders none.
     const isOff = sheetFromNetlist(
       '.subckt a x vdd\nM1 x x 0 0 nch w=1u l=1u\nM2 0 vdd 0 0 nch w=9u l=9u\n.ends\n.model nch nmos',
-    ).file!;
-    expect(unsizedTransistors(isOff)).toEqual(['M1']);
+    ).pair!;
+    expect(unsizedTransistors(filled(isOff))).toEqual(['M1']);
   });
 });

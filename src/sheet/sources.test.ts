@@ -477,6 +477,66 @@ describe('a node whose voltage follows from other values', () => {
     // Without an error nothing is proved, whatever the miss.
     expect(verdictOf(stage(0.4, twoLengths))).toBe('undetermined');
   });
+
+  it('is compared with every node that keeps it in its range', () => {
+    // Current only leaves node d, so it is below the higher one of nodes a and b. V(a) = 0.6681 V is exact, and
+    // V(b) = 0.6655 V is read between two stored lengths with an error of 7.6 mV.
+    const between = (d: number) =>
+      calculated({
+        formatVersion: 3,
+        title: 'a node between two diodes',
+        ports: ['vdd', 'in'],
+        imposed: { vdd: 1.2, in: 'find' },
+        transistors: [
+          { ...wired('M1', 'n', 'a a gnd gnd'), L: 5e-7, gm_id: 8 },
+          { ...wired('M2', 'n', 'b b gnd gnd'), L: 5.3e-7, gm_id: 8.1 },
+          { ...wired('M3', 'n', 'd in gnd gnd'), L: 5e-7, W: 1e-5 },
+        ],
+        elements: [
+          source('I1', 'vdd', 'a', 2e-5),
+          source('I2', 'vdd', 'b', 2e-5),
+          { name: 'R1', kind: 'R', between: ['d', 'a'], value: 1e4 },
+          { name: 'R2', kind: 'R', between: ['d', 'b'], value: 1e4 },
+        ],
+        required: { 'V(d)': d },
+      });
+    expect(verdictOf(between(0.6))).toBe('feasible');
+    expect(verdictOf(between(0.68))).toBe('infeasible');
+    expect(verdictOf(between(0.672))).toBe('undetermined');
+    expect(said(between(0.672), 'V(d)')).toEqual([
+      'V(d) = 0.672 V, but node d can take only 0 V to 0.668 V.',
+      'It misses by 3.9 mV, and the error of the tables there is up to 7.6 mV.',
+      'Simulate M2 at L = 530 nm to find out.',
+    ]);
+  });
+
+  it('is not proved where the accuracy of a search can move it that far', () => {
+    // V(b) follows from the V_GS of M3, whose current is the difference of two almost equal currents.
+    const res = calculated({
+      formatVersion: 3,
+      title: 'a node behind a current close to zero',
+      params: [
+        { name: 'W1', owner: 'choice', value: 'find', unit: 'm', range: { min: 1e-6, max: 1e-3 } },
+      ],
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'a b gnd gnd'), L: 5e-7, W: 'W1', region: 'none' },
+        { ...wired('M3', 'n', 'd c gnd gnd'), L: 5e-7, W: 5e-6, region: 'none' },
+      ],
+      elements: [
+        { name: 'R1', kind: 'R', between: ['a', 'vdd'], value: 4e10 },
+        { name: 'R2', kind: 'R', between: ['b', 'a'], value: 4e5 },
+        { name: 'R3', kind: 'R', between: ['c', 'a'], value: 1.2 },
+        { name: 'R4', kind: 'R', between: ['d', 'a'], value: 1.8 },
+        { name: 'R5', kind: 'R', between: ['b', 'c'], value: 5e10 },
+        { name: 'R6', kind: 'R', between: ['d', 'gnd'], value: 3.4e3 },
+      ],
+      required: { 'V(d)': 1e-6 },
+    });
+    expect(res.values['V(b)']).toBeLessThan(-0.08);
+    expect(res.items!.some((i) => i.name === 'V(b)' && i.status === 'failed')).toBe(false);
+    expect(verdictOf(res)).toBe('undetermined');
+  });
 });
 
 describe('a transistor between two typed voltages', () => {

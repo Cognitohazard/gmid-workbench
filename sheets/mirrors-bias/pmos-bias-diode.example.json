@@ -1,0 +1,14 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/pmos-bias-diode",
+  "values": {
+    "VDD": 1.8,
+    "I_d": 2e-5,
+    "ref.L": {
+      "value": 5e-7,
+      "note": "the diode's length. A mirror copies a current density at one length, so a composing sheet gives its mirror outputs the same one"
+    },
+    "ref.gm_id": { "value": 10, "note": "inversion level of the diode, which every mirror output on its gate node inherits" }
+  }
+}

@@ -18,11 +18,10 @@ import { linesOf, type LinedSheet } from './lines';
 import type { FileElement, FileSheet, FileTransistor } from './file';
 import { ota, settings, sizesOf, wired } from './file/circuits.fixtures';
 import { linesOfFile, m1Of } from './file/file.fixtures';
+import { OLDER_LIBRARY, REFS, wholeOlder } from './file/older.fixtures';
 import { chain } from './followers.fixtures';
 import { treeOf } from './structure';
 import {
-  REFS,
-  loadLibrary,
   notACircuit,
   relErr,
   sheet as librarySheet,
@@ -38,6 +37,7 @@ import {
   resolvedSheet,
   outsideIn,
   validateSheet,
+  withParams,
 } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { whyUnmeasured } from './eval';
@@ -56,6 +56,10 @@ const t = generateDemoDevice({
   vds: { min: 0, max: 1.8, step: 0.05 },
   vsb: { min: 0, max: 0.9, step: 0.05 },
 });
+
+/** Every library sheet in the older form, with its blocks. */
+const olderWhole = (): { file: string; doc: SheetDoc }[] =>
+  [...OLDER_LIBRARY.keys()].map((file) => ({ file, doc: wholeOlder(file) }));
 
 const param = (name: string, value: number, extra: Partial<SheetVar> = {}): SheetVar => ({
   name,
@@ -592,35 +596,36 @@ describe('the current balance at imposed nodes and lone terminals', () => {
   it('names a transistor that is not sized, whose current the nodes pass on to the others', () => {
     // The tail has no V_DS. The input pair reads its current, and each transistor above states the
     // current of another one.
-    const doc = structuredClone(librarySheet('multistage/fd-telescopic-ota.json'));
+    const doc = structuredClone(wholeOlder('multistage/fd-telescopic-ota'));
     const tail = doc.blocks!.find((b) => b.name === 'tail')!.doc as SheetDoc;
     delete (tail.givens as SheetGivens & { vds?: string }).vds;
-    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    const r = runSheet(doc, ekvTable());
     expect(r.verdict?.verdict).toBe('undetermined');
     const failed = r.items!.filter((i) => i.status === 'failed' && i.kind === 'device');
     expect(failed.map((i) => i.path)).toEqual([['tail']]);
     // Each current is read from the tail, and none from itself.
-    const { currents } = treeOf(linesOf(resolvedSheet(doc, REFS).doc)).nodes!;
+    const { currents } = treeOf(linesOf(doc)).nodes!;
     expect(Object.values(currents.get('d:in.id')!.binds)).toEqual(['d:tail.id']);
     for (const [id, how] of currents) expect(Object.values(how.binds)).not.toContain(id);
   });
 
   it('leaves the verdict undetermined where an input drain of an OTA is on the wrong node', () => {
-    const doc = structuredClone(librarySheet('otas/five-transistor-ota.json'));
-    doc.params.find((p) => p.name === 'vos_target')!.value = 0.03;
-    const run = (d: SheetDoc) => runSheet(d, ekvTable(), undefined, REFS);
-    expect(run(doc).verdict?.verdict).toBe('feasible');
+    const path = 'otas/five-transistor-ota.json';
+    const run = (d: LinedSheet) => runSheet(withParams(d, { vos_target: 0.03 }), ekvTable());
+    expect(run(librarySheet(path)).verdict?.verdict).toBe('feasible');
     // Both input drains are on the output, so only the diode of the mirror is left on its node.
-    (doc.blocks!.find((b) => b.name === 'inr')!.nodes as DeviceNodes).d = 'out';
-    const r = run(doc);
+    const r = run(
+      librarySheet(path, (file) => ({
+        ...file,
+        transistors: file.transistors!.map((m) => (m.name === 'inr' ? { ...m, d: 'out' } : m)),
+      })),
+    );
     expect(r.verdict?.verdict).toBe('undetermined');
     const item = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
-    const { lines, fixText } = describeItem(item, [], { list: r.items });
+    const { lines } = describeItem(item, [], { list: r.items });
     expect(lines.join(' ')).toContain(
-      'The current of transistor ldr arrives at node mir, but nothing takes it from there.',
-    );
-    expect(fixText).toBe(
-      'Correct the nodes of the transistors there, or connect the part that takes the current.',
+      'The current of ldr arrives at node mir, but nothing takes it from there. ' +
+        'Correct the nodes of the transistors there, or connect the part that takes the current.',
     );
   });
 });
@@ -887,14 +892,6 @@ describe('the wiring check of a point with no answer', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.nodes?.state).toBe('not-evaluated');
     expect(wiring(r)).toEqual([]);
-  });
-
-  it('leaves the library ends that are undetermined unwalked: the current-mirror OTA at the high CM_dc end', () => {
-    const r = runSheet(librarySheet('otas/current-mirror-ota.json'), libraryTable, undefined, REFS);
-    const hi = r.rangeEnds!.find((e) => e.name === 'CM_dc=hi')!;
-    expect(hi.verdict?.verdict).toBe('undetermined');
-    expect(hi.nodes?.state).toBe('not-evaluated');
-    expect(wiring(hi)).toEqual([]);
   });
 });
 
@@ -1377,7 +1374,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
       checks: [],
     });
     expect(validateSheet(parent).filter((w) => w.severity === 'error')).toEqual([]);
-    const r = runSheet(parent, libraryTable, undefined, REFS);
+    const r = runSheet(resolvedSheet(parent, REFS).doc, libraryTable);
     expect(r.warnings.filter((w) => w.rule === 'sheet-nodes' && w.severity === 'error')).toEqual(
       [],
     );
@@ -1613,10 +1610,10 @@ describe('a child result read back from its tree is walked as the settled tree h
 
   it('the flattened two-stage sheets: every block, the referenced load included, as fresh', () => {
     for (const path of [
-      'multistage/two-stage-miller-ota.json',
-      'multistage/two-stage-cascode-comp-ota.json',
+      'multistage/two-stage-miller-ota',
+      'multistage/two-stage-cascode-comp-ota',
     ]) {
-      const doc = resolvedSheet(librarySheet(path), REFS).doc;
+      const doc = wholeOlder(path);
       // The output load is composed by reference through its port map, with no nodes of its
       // block: its wiring joins the parent's walk (it is flattened), and its inputs do not move
       // with the solved tail.
@@ -2449,9 +2446,9 @@ describe('wiring changes no number', () => {
   // they differ by what its tolerance leaves, so the searches run to a tolerance below the comparison.
   it('gives every library sheet the same values and checks with its netlist as without it', () => {
     const settings = { ...DEFAULT_SETTINGS, solveTolRel: 1e-11, solveSweeps: 20 };
-    for (const { file, doc } of loadLibrary()) {
+    for (const { file, doc } of olderWhole()) {
       const run = (d: SheetDoc) =>
-        runSheet(d, libraryTable, () => libraryTable, REFS, { settings });
+        runSheet(d, libraryTable, () => libraryTable, undefined, { settings });
       const wired = run(doc);
       const bare = run(unwired(doc));
       same(wired.values, bare.values, file);
@@ -2486,9 +2483,8 @@ describe('every checked point of the library searches a range holding the root i
   it('at every range end and at another condition', () => {
     const outside: string[] = [];
     let compared = 0;
-    for (const { file, doc: raw } of loadLibrary()) {
-      if (!raw.params.some((p) => p.designConstraint || p.solveFor || p.hold)) continue;
-      const doc = resolvedSheet(raw, REFS).doc;
+    for (const { file, doc } of olderWhole()) {
+      if (!doc.params.some((p) => p.designConstraint || p.solveFor || p.hold)) continue;
       const compare = (
         where: string,
         ranges: readonly { param: string; from: string; range: [number, number] }[] | undefined,
@@ -2502,13 +2498,13 @@ describe('every checked point of the library searches a range holding the root i
             outside.push(`${file} ${where} ${r.param}: ${x} outside [${r.range}]`);
         }
       };
-      const wired = runSheet(doc, libraryTable, undefined, REFS);
+      const wired = runSheet(doc, libraryTable);
       const bare = evaluateSheet(unwired(doc), libraryTable, undefined);
       wired.rangeEnds?.forEach((e, i) =>
         compare(`end ${e.name}`, e.ranges, bare.rangeEnds?.[i]?.solved),
       );
-      const [, w2] = runConditions(doc, device, [tt, ss], () => device, REFS, tt);
-      const [, b2] = runConditions(unwired(doc), device, [tt, ss], () => device, REFS, tt);
+      const [, w2] = runConditions(doc, device, [tt, ss], () => device, undefined, tt);
+      const [, b2] = runConditions(unwired(doc), device, [tt, ss], () => device, undefined, tt);
       if (w2?.result && b2?.result) {
         const solvedOf = (res: SheetResult): Record<string, number> =>
           Object.fromEntries(

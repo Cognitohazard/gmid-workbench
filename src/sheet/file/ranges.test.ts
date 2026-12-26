@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { FileParam, FileSheet } from './form';
 import { rangeFaults } from './ranges';
+import { split } from './split';
 
 /** The faults of a sheet with one value, each as the key of its field and its message. */
 const faultsOf = (param: Partial<FileParam>): string[][] => {
   const params = [{ name: 'V_vdd', owner: 'spec', unit: 'V', ...param } as FileParam];
   const file: FileSheet = { formatVersion: 3, title: 't', params };
-  return rangeFaults(file).map(({ path, message }) => [path.join('.'), message]);
+  return rangeFaults(split(file)).map(({ path, message }) => [path.join('.'), message]);
 };
 
 describe('the faults of a range', () => {

@@ -2,8 +2,8 @@
 // transistors on the same nodes, with the same width and length, and the same elements.
 
 import { describe, expect, it } from 'vitest';
-import { REFS, loadLibrary, table } from '../sheet/library.fixtures';
-import { resolveSheetRefs, runSheet } from '../sheet';
+import { loadLibrary, table } from '../sheet/library.fixtures';
+import { runSheet } from '../sheet';
 import {
   sizedNetlist,
   spiceElement,
@@ -22,8 +22,7 @@ const SKY = (d: NetlistDevice): string =>
 const plain = (m: string): SpiceModelFacts => ({ polarity: m === 'pmos' ? 'p' : 'n' });
 
 const circuits = loadLibrary().flatMap(({ file, doc }) => {
-  const whole = resolveSheetRefs(doc, REFS).doc;
-  const net = sizedNetlist(whole, runSheet(whole, table));
+  const net = sizedNetlist(doc, runSheet(doc, table));
   return net.circuit ? [{ file, net }] : [];
 });
 

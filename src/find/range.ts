@@ -5,6 +5,7 @@ import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
 import {
   choiceKnobs,
+  nameIn,
   type LinedSheet,
   type RunOptions,
   type SheetDoc,
@@ -70,18 +71,20 @@ export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange 
  * hard requirement passes, at the points runConditions checks. Where the present value fails, it is
  * the range nearest to it. Each end is where one requirement just holds, with the complete design
  * checked there. Between the ends some values are tried, so the range passes at every value tried.
- * Pure; never throws.
+ * `at` is the name of the choice, or its address in the design, such as `M1.gm_id`, and the result has it as
+ * `name`. Pure; never throws.
  */
-export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange {
+export function feasibleRange(at: string, ...asked: SheetAsked): FeasibleRange {
   const probe = pointProbe(...asked);
+  const name = nameIn(probe.doc, at);
   const p = choiceKnobs(probe.doc).find((q) => q.name === name);
   const place = p && placeFor(probe, p);
-  if (!p || !place) return { name };
-  if ('why' in place) return { name, none: place };
+  if (!p || !place) return { name: at };
+  if ('why' in place) return { name: at, none: place };
   const { steps } = place;
   const searched = searchedIn(place);
   const readings = new Readings(probe, { [name]: middle(steps) });
-  return { name, searched, ...rangeAround(p, readings, steps) };
+  return { name: at, searched, ...rangeAround(p, readings, steps) };
 }
 
 /** The values around the present one of `p` at which every hard requirement passes, or why there are

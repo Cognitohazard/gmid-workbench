@@ -160,7 +160,7 @@ describe('a value to find', () => {
       operatingAxes: [{ param: 'L_in', lo: '5e-7', hi: '1e-6' }],
     });
     expect(said.map(({ message }) => message)).toEqual([
-      'the operating axis "L_in" moves a param the engine solves — the solve would discard it',
+      "The tool finds L_in, so L_in can't have an operating range.",
     ]);
   });
 

@@ -10,14 +10,13 @@ import { openCircuit } from './circuit';
 import { channelLookup } from './eval';
 import { constrained, follower, twoNodes } from './followers.fixtures';
 import { runTrial as runSheet } from './trial.fixtures';
-import { loadLibrary, REFS, table } from './library.fixtures';
-import { linesOf, type LinedSheet } from './lines';
+import { loadLibrary, table } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { bindDeclaredPolarity } from './polarity';
-import { resolveSheetRefs } from './resolve';
 import type { Range } from './span';
 import { outsideAt, rangeOfRoot, rootParts, type StretchReason } from './stretches';
 import { outsideSpans } from './stretches.fixtures';
-import { solvedValuesIn, type SheetDoc, type SheetResult } from './types';
+import { solvedValuesIn, type SheetResult } from './types';
 
 const DEVICES: [string, () => DeviceTable][] = [
   ['the simple device', () => table],
@@ -25,14 +24,10 @@ const DEVICES: [string, () => DeviceTable][] = [
 ];
 
 /** A sheet calculated where its searches landed, with their names. */
-function landed(
-  doc: SheetDoc | LinedSheet,
-  on: DeviceTable,
-): { pass: Pass; names: string[]; r: SheetResult } {
-  const r = runSheet(doc, on, undefined, REFS);
-  const written = 'transistors' in doc ? doc : linesOf(resolveSheetRefs(doc, REFS).doc);
+function landed(doc: LinedSheet, on: DeviceTable): { pass: Pass; names: string[]; r: SheetResult } {
+  const r = runSheet(doc, on);
   const circuit = openCircuit({
-    ...bindDeclaredPolarity(written, 'n', channelLookup(undefined, on)),
+    ...bindDeclaredPolarity(doc, 'n', channelLookup(undefined, on)),
     table: on,
     resolveDevice: undefined,
   });

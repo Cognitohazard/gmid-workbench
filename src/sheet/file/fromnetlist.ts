@@ -45,11 +45,10 @@ import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
 import { GROUND, isConstantName, TERMINALS } from '../types';
 import { biasSources } from './bias';
 import { add } from './change';
-import { listOf, readsOf, withEntry } from './entries';
-import { withoutUnread } from './fields';
 import {
   FILE_VERSION,
   type Expression,
+  type FileDesign,
   type FileElement,
   type FileParam,
   type FileSheet,
@@ -57,17 +56,12 @@ import {
   type FileTransistor,
   type FileUnsupported,
 } from './form';
-import { legalName } from './names';
+import { heldAt } from './held';
+import { legalName, nodeVoltage } from './names';
 import { inputPairs } from './outside';
+import { filled, inDesign, inSheet, type Pair } from './pair';
 import { readSheet } from './read';
-import {
-  componentField,
-  freeName,
-  namedValue,
-  quantityField,
-  sheetFinger,
-  type Field,
-} from './typed';
+import { componentField, freeName } from './typed';
 
 export interface FromNetlistOptions {
   /** The circuit to open, by its name in the file. Without it, the reader selects one. */
@@ -81,8 +75,9 @@ export interface FromNetlistOptions {
 }
 
 export interface FromNetlist {
-  /** Absent while a question is open, or where the text has no circuit. */
-  file?: FileSheet;
+  /** The sheet, and the design with the numbers of the netlist. Both are absent while a question is open, or
+   *  where the text has no circuit. */
+  pair?: Pair;
   /** The name of the circuit that the sheet is of, and every circuit that the text has. */
   circuit?: string;
   circuits: SpiceCircuitSummary[];
@@ -285,15 +280,20 @@ function drawingOf(
 // The voltages that sources hold
 // ---------------------------------------------------------------------------------------------
 
-/** The voltage that the terms add up to. A source of 0 V adds nothing, so its name is there only where
- *  it is the one that the designer can change. */
-function sumOf(terms: Terms<Component>, nameOf: (source: Component) => string): Expression {
-  const adding = terms.filter(({ source }) => source.value !== 0);
-  const text = (adding.length ? adding : terms.filter(({ source }) => !source.wire).slice(-1))
-    .map(({ sign, source }) => `${sign < 0 ? '- ' : '+ '}${nameOf(source)}`)
-    .join(' ');
-  return text ? text.replace(/^\+ /, '').replace(/^- /, '-') : 0;
+/** The terms that a voltage adds up. A source of 0 V adds nothing, so it is there only where it is the one
+ *  that the designer can change. */
+function adding(terms: Terms<Component>): Terms<Component> {
+  const added = terms.filter(({ source }) => source.value !== 0);
+  return added.length ? added : terms.filter(({ source }) => !source.wire).slice(-1);
 }
+
+/** The sum of some terms as an expression. */
+const sumOf = (terms: Terms<Component>, nameOf: (source: Component) => string): string =>
+  terms
+    .map(({ sign, source }) => `${sign < 0 ? '- ' : '+ '}${nameOf(source)}`)
+    .join(' ')
+    .replace(/^\+ /, '')
+    .replace(/^- /, '-');
 
 // ---------------------------------------------------------------------------------------------
 // The transistors
@@ -402,14 +402,16 @@ function partName(name: string, letter: string): string {
 /** A number without the last digits, which the arithmetic of the units leaves behind. */
 const rounded = (x: number): number => Number(x.toPrecision(12));
 
-/** The names of the parts and the nodes in the sheet, and its values as they are asked for. */
+/** The names of the parts and the nodes in the sheet, and the numbers of the netlist as they are asked for. */
 interface Names {
   nameOf: (part: Transistor | Component | Unknown) => string;
   node: (key: string) => string;
-  /** Keeps a number under the name of its field, or under a free one, and gives the name. Without a
-   *  value the number is open. */
-  keep: (field: Field, value: number | undefined, taken?: ReadonlySet<string>) => string;
+  /** Gives the design a number at an address. Without a value the number is open. */
+  give: (address: string, value: number | undefined) => void;
+  /** Gives a source a value with its name, which the sheet then reads, and gives the name. */
+  keep: (source: Component) => string;
   params: () => FileParam[];
+  values: () => Readonly<Record<string, number>>;
 }
 
 /** The circuit chooses its names before the test bench, so it keeps those of the netlist. A name that is
@@ -464,16 +466,23 @@ function namesOf(
   }
 
   const params = new Map<string, FileParam>();
+  const values: Record<string, number> = {};
+  const give: Names['give'] = (address, value) => {
+    if (value !== undefined) values[address] = value;
+  };
   return {
     nameOf: (part) => parts.get(part)!,
     node: (key) => nodes.get(key)!,
-    keep: (field, value, among = taken) => {
-      const named = namedValue(field, value, among);
-      taken.add(named.name);
-      params.set(named.name, named);
-      return named.name;
+    give,
+    keep: (source) => {
+      // Someone gives the sources of a top level, as those of a test bench.
+      const field = componentField({ ...source, name: parts.get(source)! });
+      params.set(field.name, { ...field, owner: 'spec' } as FileParam);
+      give(field.name, source.value);
+      return field.name;
     },
     params: () => [...params.values()],
+    values: () => values,
   };
 }
 
@@ -487,16 +496,9 @@ const markOf = (p: { testbench: boolean }): { testbench?: true } =>
  */
 function componentsOf(
   { circuit, ports, components, unknown, outside }: Drawing,
-  { nameOf, node, keep }: Names,
+  { nameOf, node, give, keep }: Names,
   references: readonly string[],
-): { imposed: Record<string, Expression>; elements: (FileElement | FileUnsupported)[] } {
-  // The value of a component has the name of the component, so that name is free for it. The sources
-  // of a top level are given, as those of a test bench are.
-  const valueOf = (e: Component): string => {
-    const field = componentField({ ...e, name: nameOf(e) });
-    const given = circuit.top && /[VI]/.test(e.kind);
-    return keep(given ? { ...field, owner: 'spec' } : field, e.value, new Set());
-  };
+): { imposed: Record<string, Expression | null>; elements: (FileElement | FileUnsupported)[] } {
   // A sheet that uses this one sets the voltages of its ports, and drops those that stand here. So a
   // source of the circuit is a voltage only at an inner node, and only where its other end is not at
   // a port. Elsewhere it stays a component.
@@ -508,29 +510,52 @@ function componentsOf(
   );
   const parts = components.filter((e) => e.kind !== 'V' || rest.has(e));
   const met = new Set([...parts.flatMap((e) => e.between), ...unknown.flatMap((o) => o.nodes)]);
-  const imposed: Record<string, Expression> = {};
-  const holders: FileElement[] = [];
-  for (const key of new Set([...ports, ...held.keys()])) {
+  const sums = [...new Set([...ports, ...held.keys()])].flatMap((key) => {
     const terms = held.get(key);
-    if (!terms || key === '0') continue;
-    if (!outside.has(key)) imposed[node(key)] = sumOf(terms, valueOf);
-    else if (met.has(key))
-      holders.push({
-        name: nameOf(terms.at(-1)!.source),
-        kind: 'V',
-        between: [node(key), GROUND],
-        value: sumOf(terms, valueOf),
-        testbench: true,
-      });
+    if (!terms || key === '0' || (outside.has(key) && !met.has(key))) return [];
+    return [{ key, last: terms.at(-1)?.source, terms: adding(terms) }];
+  });
+  const uses = new Map<Component, number>();
+  for (const { source } of sums.flatMap(({ terms }) => terms))
+    uses.set(source, (uses.get(source) ?? 0) + 1);
+  /** What the sheet says of a voltage. A number of one source stands in the design. Sources that add up, or
+   *  that hold several nodes, have names in the sheet. */
+  const voltage = (terms: Terms<Component>, address: string): string | undefined => {
+    const [only] = terms;
+    if (terms.length > 1 || (only && uses.get(only.source)! > 1)) return sumOf(terms, keep);
+    // Without a source that adds a voltage, the node is at 0 V.
+    const { sign, value } = only
+      ? { sign: only.sign, value: only.source.value }
+      : { sign: 1, value: 0 };
+    give(address, value && sign * value);
+    return undefined;
+  };
+  const imposed: Record<string, Expression | null> = {};
+  const holders: FileElement[] = [];
+  for (const { key, last, terms } of sums) {
+    const at = node(key);
+    if (!outside.has(key)) imposed[at] = voltage(terms, nodeVoltage(at)) ?? null;
+    else {
+      const name = nameOf(last!);
+      const value = voltage(terms, `${name}.value`);
+      const by = value === undefined ? {} : { value };
+      const between: FileElement['between'] = [at, GROUND];
+      holders.push({ name, kind: 'V', between, ...by, testbench: true });
+    }
   }
   const elements = [
-    ...parts.map((e): FileElement => ({
-      name: nameOf(e),
-      kind: e.kind,
-      between: [node(e.between[0]), node(e.between[1])],
-      value: e.wire ? 0 : valueOf(e),
-      ...markOf(e),
-    })),
+    ...parts.map((e): FileElement => {
+      const name = nameOf(e);
+      // Someone gives the sources of a top level, as those of a test bench.
+      const isGiven = circuit.top && /[VI]/.test(e.kind) && !e.testbench && !e.wire;
+      if (!isGiven) give(`${name}.value`, e.wire ? 0 : e.value);
+      return {
+        ...{ name, kind: e.kind },
+        between: [node(e.between[0]), node(e.between[1])],
+        ...(isGiven ? { value: keep(e) } : {}),
+        ...markOf(e),
+      };
+    }),
     ...holders,
     ...unknown.map((o): FileUnsupported => ({
       name: nameOf(o),
@@ -613,14 +638,14 @@ export function otherFingersText({ netlist, tables }: OtherFingers): string {
     : `${text(netlist)} in the netlist, and it has no table. ${load}.`;
 }
 
-/** The transistors with their lengths and their ties, and what the netlist states beside these. */
+/** The transistors with their ties, and what the netlist states beside these. The numbers go to the design. */
 function transistorsIn(
   { transistors, ports, components }: Drawing,
-  { nameOf, node, keep }: Names,
+  { nameOf, node, give }: Names,
   references: readonly string[],
   device: FromNetlistOptions['device'],
   fingers: ReadonlyMap<Transistor, number>,
-): Pick<FileSheet, 'Wf'> & { sized: FileSized[]; stated: FromNetlist['stated'] } {
+): Pick<FileDesign, 'Wf' | 'tables'> & { sized: FileSized[]; stated: FromNetlist['stated'] } {
   const active = transistors.filter((t) => !isOff(t));
   const supplies = [...references, ...ports.filter((key) => isSupply(key, active))];
   const { held, rest } = heldBySources(components, supplies, () => true);
@@ -635,18 +660,18 @@ function transistorsIn(
   const isRail = (key: string): boolean =>
     isSupplied(key) || (held.has(key) && (references.includes(key) || takesCurrent(key)));
   const { ties, lead } = tiesOf(active, components, isRail);
+  /** What the sheet says of a size that a transistor has from another one, or from itself. A number of its
+   *  own goes to the design. */
   const size = (
     quantity: 'L' | 'W' | typeof FINGER,
-    of: Transistor,
+    t: Transistor,
+    from: Transistor,
     value: number | undefined,
-  ): string =>
-    keep(quantityField(nameOf(of), quantity), value === undefined ? undefined : rounded(value));
-  /** The length of each transistor that starts the ties of others, which they share. */
-  const lengths = new Map<Transistor, string>();
-  const lengthOf = (first: Transistor): string => {
-    const L = lengths.get(first) ?? size('L', first, first.L?.value);
-    lengths.set(first, L);
-    return L;
+  ): Partial<FileSized> => {
+    const address = `${nameOf(from)}.${quantity}`;
+    if (t !== from) return { [quantity]: address };
+    give(address, value === undefined ? undefined : rounded(value));
+    return {};
   };
   // One finger width of all transistors is that of the sheet. Otherwise the transistors that a tie joins
   // share the one of the first, and one that differs has its own.
@@ -654,16 +679,13 @@ function transistorsIn(
   const isOfSheet = transistors.every(
     (t) => fingers.has(t) && isSameFinger(fingers.get(t)!, fingers.get(first)!),
   );
-  const widths = new Map<Transistor, string>();
-  const fingerOf = (t: Transistor): string | undefined => {
+  const fingerOf = (t: Transistor): Partial<FileSized> => {
     const width = fingers.get(t);
-    if (isOfSheet || width === undefined) return undefined;
+    if (isOfSheet || width === undefined) return {};
     const start = lead(t);
     const shared = fingers.get(start);
-    const of = shared !== undefined && isSameFinger(shared, width) ? start : t;
-    const name = widths.get(of) ?? size(FINGER, of, fingers.get(of));
-    widths.set(of, name);
-    return name;
+    const isShared = shared !== undefined && isSameFinger(shared, width);
+    return size(FINGER, t, isShared ? start : t, width);
   };
   const models = new Map(transistors.map((t) => [t.model.toLowerCase(), t.polarity]));
   const deviceOf = (t: Transistor): string | undefined => {
@@ -673,9 +695,10 @@ function transistorsIn(
   };
 
   const stated: FromNetlist['stated'] = {};
+  const tables: Record<string, string> = {};
   const sized = transistors.map((t): FileSized => {
     const name = nameOf(t);
-    const [one, copies, L] = [t.W?.value, t.copies.value, lengthOf(lead(t))];
+    const [one, copies] = [t.W?.value, t.copies.value];
     const W = one === undefined || copies === undefined ? undefined : rounded(one * copies);
     const nf = t.fingers.value === undefined || !copies ? undefined : t.fingers.value * copies;
     stated[name] = {
@@ -683,50 +706,49 @@ function transistorsIn(
       ...(W !== undefined ? { W } : {}),
       ...(nf !== undefined ? { nf } : {}),
     };
-    const Wf = fingerOf(t);
     const [tie, table] = [ties.get(t), deviceOf(t)];
+    if (table !== undefined) tables[name] = table;
     const times = tie && tie.times !== 1 ? `${tie.times}*` : '';
     return {
       name,
       type: t.polarity,
       ...Object.fromEntries(TERMINALS.map((k) => [k, node(t.nodes[k])])),
-      ...(table === undefined ? {} : { device: table }),
-      L,
-      ...(Wf === undefined ? {} : { Wf }),
+      ...size('L', t, tie?.of ?? t, t.L?.value),
+      ...fingerOf(t),
       ...(tie ? { W: `${times}${nameOf(tie.of)}.W` } : {}),
       // No gm/ID can size a transistor without a current, so it takes the width of the netlist.
-      ...(isOff(t) ? { region: 'none', W: size('W', t, W) } : {}),
+      ...(isOff(t) ? { region: 'none', ...size('W', t, t, W) } : {}),
     };
   });
-  const Wf = isOfSheet && first ? keep(sheetFinger, fingers.get(first)) : undefined;
-  return { sized, stated, ...(Wf === undefined ? {} : { Wf }) };
+  const Wf = isOfSheet && first ? fingers.get(first) : undefined;
+  return { sized, stated, tables, ...(Wf === undefined ? {} : { Wf }) };
 }
 
 /** The sheet with a current source of the test bench at each port that waits for a bias current. A
  *  designer has a current there, and its value is left to set. */
-function withBiasSources(file: FileSheet): FileSheet {
-  const { lines } = readSheet(file);
-  let next = file;
-  for (const source of lines ? biasSources(file, lines) : []) {
+function withBiasSources(pair: Pair): Pair {
+  const { lines } = readSheet(pair.sheet, pair.design);
+  let next = pair;
+  for (const source of lines ? biasSources(pair.sheet, lines) : []) {
     const change = add(next, 'elements', source);
-    if ('file' in change) next = change.file;
+    if ('pair' in change) next = change.pair;
   }
   return next;
 }
 
-/** The sheet in which the two inputs of a differential pair have one value where the netlist has two sources
- *  with the same number. A designer then moves both inputs together. */
-function withInputsTied(file: FileSheet): FileSheet {
-  const { lines } = readSheet(file);
-  const { imposed = {} } = file;
-  const paramAt = (node: string): FileParam | undefined =>
-    listOf(file, 'params').find(({ name }) => name === imposed[node]) as FileParam | undefined;
-  let next = file;
+/** The sheet in which one input of a differential pair takes the voltage of the other one where the netlist
+ *  has two sources with the same number. A designer then moves both inputs together. */
+function withInputsTied(pair: Pair): Pair {
+  const { lines } = readSheet(pair.sheet, pair.design);
+  let next = pair;
   for (const [first, second] of lines ? inputPairs(lines) : []) {
-    const [a, b] = [first, second].map(paramAt);
-    if (!a || !b || typeof a.value !== 'number' || a.value !== b.value) continue;
-    if (a.owner === b.owner && readsOf(next, b.name) === 1)
-      next = withoutUnread(withEntry(next, ['imposed', second], a.name), b.name);
+    const { value } = heldAt(next.design, nodeVoltage(first));
+    if (value === undefined || value !== heldAt(next.design, nodeVoltage(second)).value) continue;
+    next = inDesign(
+      inSheet(next, ['imposed', second], nodeVoltage(first)),
+      nodeVoltage(second),
+      {},
+    );
   }
   return next;
 }
@@ -736,7 +758,7 @@ function sheetOf(
   drawing: Drawing,
   note: Note,
   { facts = spiceModelFacts, device }: FromNetlistOptions,
-): Required<Pick<FromNetlist, 'file' | 'stated' | 'otherFingers'>> {
+): Required<Pick<FromNetlist, 'pair' | 'stated' | 'otherFingers'>> {
   const { circuit, transistors, ports, components, unknown } = drawing;
   const names = namesOf(drawing, note);
 
@@ -756,25 +778,37 @@ function sheetOf(
   const { imposed, elements } = componentsOf(drawing, names, references);
   const loaded = (model: string) => facts(model)?.fingers;
   const fingers = fingersIn(transistors, loaded);
-  const { sized, stated, Wf } = transistorsIn(drawing, names, references, device, fingers);
+  const {
+    sized,
+    stated,
+    Wf,
+    tables = {},
+  } = transistorsIn(drawing, names, references, device, fingers);
 
   const params = names.params();
-  const file: FileSheet = {
-    formatVersion: FILE_VERSION,
-    title: circuit.name || 'Circuit',
+  const title = circuit.name || 'Circuit';
+  const sheet: FileSheet = {
+    ...{ formatVersion: FILE_VERSION, title },
     ...(params.length ? { params } : {}),
     ...(ports.length ? { ports: ports.map(names.node) } : {}),
     ...(Object.keys(imposed).length ? { imposed } : {}),
     ...(sized.length ? { transistors: sized } : {}),
     ...(elements.length ? { elements } : {}),
-    ...(Wf === undefined ? {} : { Wf }),
-    headroom: HEADROOM,
     checks: [],
   };
+  const values = names.values();
+  const design: FileDesign = {
+    ...{ formatVersion: FILE_VERSION, title, sheet: title },
+    ...(Object.keys(values).length ? { values } : {}),
+    ...(Object.keys(tables).length ? { tables } : {}),
+    ...(Wf === undefined ? {} : { Wf }),
+    headroom: HEADROOM,
+  };
+  const pair = withInputsTied(withBiasSources({ sheet, design }));
   return {
-    file: withInputsTied(withBiasSources(file)),
+    pair,
     stated,
-    otherFingers: otherFingers(file, stated, (_, model) => loaded(model)),
+    otherFingers: otherFingers(filled(pair), stated, (_, model) => loaded(model)),
   };
 }
 

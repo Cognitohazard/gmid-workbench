@@ -1,0 +1,23 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "applications/strongarm-comparator",
+  "values": {
+    "VDD": 1.8,
+    "CM_dc": 0.9,
+    "C_int": 2e-14,
+    "dV_int": 0.2,
+    "I_int": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "L_in": { "value": 7e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "avt": 5e-9,
+    "abeta": 1e-8,
+    "vos_target": 0.01,
+    "n_sigma": 3,
+    "noise_target": 0.001,
+    "gm_latch_est": 0.001,
+    "V_logic": 0.9,
+    "T_clk_half": 1e-9,
+    "vstar_floor": 0.1,
+    "in.gm_id": { "value": 12, "range": { "min": 6, "max": 18 }, "note": "input-pair inversion choice" }
+  }
+}

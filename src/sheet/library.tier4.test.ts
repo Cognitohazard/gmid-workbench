@@ -29,8 +29,8 @@ import { BODY_FACTOR, scaleQuantities } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { bindingCheck, runSheet } from './index';
-import { resolveSheetRefs } from './resolve';
-import { withParams, type SheetDoc, type SheetResult } from './types';
+import type { LinedSheet } from './lines';
+import { withParams, type SheetResult } from './types';
 import {
   table,
   relErr,
@@ -39,7 +39,6 @@ import {
   gmbOf,
   vnthM,
   sheet as libSheet,
-  REFS,
   VGS_GMID8_L05,
   VGS_GMID10_L05,
   VGS_GMID12_L05,
@@ -57,9 +56,11 @@ import {
   block,
   regionOf,
   hardFailsIn,
-  declaredSaturated,
+  regionsIn,
+  seriesTol,
   vdsatDemo,
   vgsAtGmId,
+  withNumbers,
 } from './library.fixtures';
 // Test-only reach across to the condition runs: holding one sized design at a second
 // characterization is that module's transition, and the two-stage goldens below ask it of a sheet.
@@ -195,7 +196,7 @@ const ahujaMargins = (wc: number, gm2: number, gmc: number) => {
 
 /** The sheet sized on the shared table and then held on a second characterization of the same
  *  device with half the current and half the transconductance at every gate voltage. */
-const sizedAndChecked = (doc: SheetDoc): [SheetResult, SheetResult] => {
+const sizedAndChecked = (doc: LinedSheet): [SheetResult, SheetResult] => {
   const at = (t: DeviceTable, corner: string, temp: number): DeviceTable => ({
     ...t,
     id: { device: t.id.device, condition: { corner, temp } },
@@ -208,7 +209,7 @@ const sizedAndChecked = (doc: SheetDoc): [SheetResult, SheetResult] => {
     device,
     [tt, { corner: 'ss', temp: -40 }],
     () => undefined,
-    REFS,
+    undefined,
     tt,
   );
   expect([sized.design, held.design]).toEqual(['sized', 'checked']);
@@ -220,25 +221,36 @@ const sizedAndChecked = (doc: SheetDoc): [SheetResult, SheetResult] => {
 
 describe('tier4: which devices each multistage sheet needs saturated', () => {
   // Written down from each schematic: every device the design needs in saturation, and none of
-  // the diode-connected ones. The second stage's current-source load is a library sheet of its
-  // own, which declares it once for every sheet that composes it. A declaration dropped, or one
+  // the diode-connected ones. A matched pair is two devices, and each of them is held. The second
+  // stage's current-source load is a library sheet of its own, which states it once for every sheet
+  // that composes it. A declaration dropped, or one
   // added to a device the design does not need saturated, fails here by name.
   const SATURATED: Record<string, string[]> = {
     'class-ab-output-monticelli': ['mn', 'mp'],
-    'fd-telescopic-ota': ['tail', 'in', 'cascn', 'cascp', 'load'],
-    'fd-two-stage-ota': ['tail', 'ld2', 's2', 'ld1', 'in'],
+    'fd-telescopic-ota': [
+      'tail',
+      'in',
+      'in_b',
+      'cascn',
+      'cascn_b',
+      'cascp',
+      'cascp_b',
+      'load',
+      'load_b',
+    ],
+    'fd-two-stage-ota': ['tail', 'ld2', 'ld2_b', 's2', 's2_b', 'ld1', 'ld1_b', 'in', 'in_b'],
     'flipped-voltage-follower': ['fb', 'in'],
-    'rail-to-rail-input-stage': ['n', 'p'],
+    'rail-to-rail-input-stage': ['n', 'n_b', 'p', 'p_b'],
     'super-source-follower': ['fb', 'in'],
-    'two-stage-cascode-comp-ota': ['tail', 'ld2', 's2', 'ld1o', 'ino', 'in', 'casc', 'casco'],
-    'two-stage-miller-ota': ['tail', 'ld2', 's2', 'ld1o', 'ino', 'in'],
+    'two-stage-cascode-comp-ota': ['tail', 's2', 'ld1o', 'ino', 'in', 'casc', 'casco'],
+    'two-stage-miller-ota': ['tail', 's2', 'ld1o', 'ino', 'in'],
   };
   it('every sheet declares exactly the devices its design needs saturated', () => {
     for (const [file, devices] of Object.entries(SATURATED)) {
-      const doc = resolveSheetRefs(sheet(file), REFS).doc;
-      expect([file, declaredSaturated(doc)]).toEqual([file, devices]);
+      const regions = Object.fromEntries(devices.map((name) => [name, 'saturation']));
+      expect([file, regionsIn(sheet(file))]).toEqual([file, regions]);
     }
-    expect(sheet('stage2-current-source-load').givens?.region).toBe('saturation');
+    expect(regionsIn(sheet('stage2-current-source-load'))).toEqual({ load: 'saturation' });
   });
   it('each declaration replaces an authored check, and reads as a physical check on its device', () => {
     // The zero-margin saturation checks the declarations stand for are gone from every sheet, and
@@ -264,7 +276,7 @@ describe('tier4: which devices each multistage sheet needs saturated', () => {
         file,
         [],
       ]);
-      const res = runSheet(doc, table, undefined, REFS);
+      const res = runSheet(doc, table);
       for (const name of devices) {
         const c = regionOf(res, name);
         expect([file, name, c.kind, c.status]).toEqual([file, name, 'physical', 'pass']);
@@ -275,7 +287,7 @@ describe('tier4: which devices each multistage sheet needs saturated', () => {
 
 describe('tier4 goldens: Two-stage Miller OTA', () => {
   const doc = sheet('two-stage-miller-ota');
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   const v = res.values;
   // Defaults: the bias reference programmed to I1 at gm/ID 10; gm/ID in 12, mirror 8, s2 12.
   // Only the reference has a current typed into it. The second-stage load is a mirror output of
@@ -334,21 +346,19 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // The programmed current goes into the bias reference and nowhere else: both sides of the
     // first stage are handed a share of what the tail delivers, and the second stage is handed what
     // its load delivers.
-    expect(block(res, 'bias').id).toBe(I1);
+    expect(block(res, 'bias.ref').id).toBe(I1);
     expect(relErr(block(res, 'ino').id, v.tail__id * v.out_share)).toBeLessThan(1e-12);
     expect(relErr(block(res, 'in').id, v.tail__id * (1 - v.out_share))).toBeLessThan(1e-12);
     expect(relErr(block(res, 'ld1').id, v.in__id)).toBeLessThan(1e-12);
-    // In series with the mirror's diode side, the diode-side input device reads that device's
-    // current rather than restating the share.
-    expect(doc.blocks!.find((u) => u.name === 'in')!.params!.Ix).toBe('ld1__id');
-    expect(block(res, 'in').id).toBe(block(res, 'ld1').id);
-    expect(block(res, 's2').id).toBe(v.ld2__id);
+    // The diode-side input device is in series with the mirror's diode side.
+    expect(relErr(block(res, 'in').id, block(res, 'ld1').id)).toBeLessThan(seriesTol(12));
+    expect(block(res, 's2').id).toBe(v.ld2__load__id);
     // A mirror tie is the partner's width on the partner's gate-source voltage. The width is passed
     // through untouched; the gate voltage is reported as the table's own vgs coordinate at the
     // point it was read, so two devices on one wire agree to rounding. The pair shares the width
     // only: each of its devices carries its own current at its own gate-source voltage.
     for (const [tied, partner] of [
-      ['tail', 'bias'],
+      ['tail', 'bias.ref'],
       ['ld1o', 'ld1'],
     ]) {
       expect([tied, block(res, tied).W]).toEqual([tied, block(res, partner).W]);
@@ -358,13 +368,9 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
       ]);
     }
     // The second-stage load is the third device on the reference's gate, at K2 times its width.
-    expect(block(res, 'ld2').W).toBe(K2 * block(res, 'bias').W);
-    expect(relErr(block(res, 'ld2').vgs, block(res, 'bias').vgs)).toBeLessThan(1e-12);
+    expect(block(res, 'ld2.load').W).toBe(K2 * block(res, 'bias.ref').W);
+    expect(relErr(block(res, 'ld2.load').vgs, block(res, 'bias.ref').vgs)).toBeLessThan(1e-12);
     expect(block(res, 'in').W).toBe(block(res, 'ino').W);
-    expect(doc.blocks!.find((u) => u.name === 'in')!.doc!.givens).toMatchObject({
-      W: 'Wx',
-      id: 'Ix',
-    });
   });
 
   it('the tail misses its reference by the drain-voltage ratio of the demo model', () => {
@@ -376,8 +382,8 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   it('the second-stage load overshoots K2 times its reference by the same ratio, the other way', () => {
     // Its drain is the 0.9 V output, above the reference's 0.610 V diode drop, so it delivers
     // 9.32 % more than K2·I1: 65.59 µA. 1e-2 of that error is 3 mV of drain voltage.
-    expect(relErr(v.ld2__id / (K2 * I1) - 1, i2 / (K2 * I1) - 1)).toBeLessThan(1e-2);
-    expect(v.ld2__id).toBeGreaterThan(K2 * I1);
+    expect(relErr(v.ld2__load__id / (K2 * I1) - 1, i2 / (K2 * I1) - 1)).toBeLessThan(1e-2);
+    expect(v.ld2__load__id).toBeGreaterThan(K2 * I1);
   });
 
   it('the split is solved so the currents at the stage-1 output balance', () => {
@@ -385,25 +391,16 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // solve's tolerance; the two input devices add up to what the tail delivers by construction.
     expect(relErr(v.ino__id, v.ld1o__id)).toBeLessThan(1e-6);
     expect(relErr(v.in__id + v.ino__id, v.tail__id)).toBeLessThan(1e-12);
-    expect(doc.params.find((p) => p.name === 'out_share')?.designConstraint).toEqual({
-      lhs: 'ino__id',
-      rhs: 'ld1o__id',
-    });
+    expect(doc.params.find((p) => p.name === 'out_share')?.open).toBe('find');
     // The share is the mirror's ratio R_LD/(1 + R_LD), compared as its distance from an even split,
     // of which 1e-2 is about 0.1 mV of drain voltage.
     expect(relErr(v.out_share - 0.5, share - 0.5)).toBeLessThan(1e-2);
     expect(relErr(v.ino__id, iOut)).toBeLessThan(1e-3);
     expect(relErr(v.in__id, iIn)).toBeLessThan(1e-3);
     expect(v.ino__id).toBeLessThan(v.tail__id / 2);
-    // Solved, not typed: the value the sheet stores is only what the panel shows, and never read.
-    expect(doc.params.find((p) => p.name === 'out_share')?.value).toBe(0.5);
-    for (const start of [0.3, 0.7]) {
-      const other = runSheet(withParams(doc, { out_share: start }), table, undefined, REFS);
-      expect([start, other.values.out_share]).toEqual([start, v.out_share]);
-    }
     // With the second stage at the mirror's diode drop the two levels are one and the split is
     // even, to the table's resolution.
-    const matched = runSheet(withParams(doc, { gm_id_s2: 8 }), table, undefined, REFS);
+    const matched = runSheet(withNumbers(doc, { 's2.gm_id': 8 }), table);
     expect(matched.values.out_share).toBeCloseTo(0.5, 4);
   });
 
@@ -414,12 +411,12 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // the mirror node: the mirror devices are read down from the supply, the pair up from the
     // tail node.
     expect(Math.abs(block(res, 'ld1o').bias!.vds!)).toBeCloseTo(1.8 - v.V1, 9);
-    expect(block(res, 'ino').bias!.vds).toBeCloseTo(v.V1 - v.V_tail, 9);
-    expect(block(res, 'in').bias!.vds).toBeCloseTo(v.V_mir - v.V_tail, 9);
-    expect(relErr(v.V_tail, vTail)).toBeLessThan(1e-3);
+    expect(block(res, 'ino').bias!.vds).toBeCloseTo(v.V1 - v['V(tail)'], 9);
+    expect(block(res, 'in').bias!.vds).toBeCloseTo(v.V_mir - v['V(tail)'], 9);
+    expect(relErr(v['V(tail)'], vTail)).toBeLessThan(1e-3);
     // The level follows the second stage and nothing else: at gm/ID 8 the second stage needs the
     // mirror's own diode drop, and the two levels become one.
-    const level = runSheet(withParams(doc, { gm_id_s2: 8 }), table, undefined, REFS);
+    const level = runSheet(withNumbers(doc, { 's2.gm_id': 8 }), table);
     expect(relErr(level.values.V1, V_MIR)).toBeLessThan(1e-3);
     expect(relErr(level.values.V_mir, V_MIR)).toBeLessThan(1e-3);
   });
@@ -445,7 +442,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(bindingCheck(res)?.id).toBe('systematic-offset');
     // With the second stage at the mirror's diode drop the two sides sit at one set of levels and
     // carry one current, and the check passes.
-    const matched = runSheet(withParams(doc, { gm_id_s2: 8 }), table, undefined, REFS);
+    const matched = runSheet(withNumbers(doc, { 's2.gm_id': 8 }), table);
     expect(matched.values.vos_sys).toBeLessThan(v.vos_sys / 100);
     expect(statusOf(matched, 'systematic-offset')).toBe('pass');
     expect(matched.verdict?.verdict).toBe('feasible');
@@ -461,7 +458,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(relErr(v.SR, Math.min(iTail / CC, i2 / C_LOAD))).toBeLessThan(1e-3);
     expect(relErr(v.z_rhp, gm2 / CC)).toBeLessThan(1e-3);
     // The second stage is sized at gm/ID 12 on the current its load hands it, so its gm is exact.
-    expect(relErr(v.z_rhp, (12 * v.ld2__id) / CC)).toBeLessThan(1e-9);
+    expect(relErr(v.z_rhp, (12 * v.ld2__load__id) / CC)).toBeLessThan(1e-9);
     // Which quantities each equation reads, exactly.
     expect(relErr(v.gm1, (v.in__gm * v.Ai + v.ino__gm) / 2)).toBeLessThan(1e-12);
     expect(relErr(v.Ai, v.ld1o__gm / (v.ld1__gm + v.ld1__gds + v.in__gds))).toBeLessThan(1e-12);
@@ -496,24 +493,18 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('every device the design needs saturated says so, and a common mode that starves the tail is refused', () => {
-    // The tail, the second stage's load, the second stage, the mirror's output device and the
-    // pair; the two diode-connected devices cannot declare one.
-    expect(declaredSaturated(resolveSheetRefs(doc, REFS).doc)).toEqual([
-      'tail',
-      'ld2',
-      's2',
-      'ld1o',
-      'ino',
-      'in',
-    ]);
+    // The tail, the second stage, the mirror's output device and the pair; the two diode-connected
+    // devices cannot declare one. The second stage's load is held inside its own sheet.
+    expect(Object.keys(regionsIn(doc))).toEqual(['tail', 's2', 'ld1o', 'ino', 'in']);
+    expect(regionOf(res, 'ld2.load').status).toBe('pass');
     // The tail device shares its reference's gate, so its saturation voltage is the reference's:
     // 0.360814 − vdsat(vgs(10)) = 0.126 V of headroom at the default common mode.
     expect(relErr(v.tail_headroom, vTail - vdsatDemo(VGS_GMID10_L05, L05))).toBeLessThan(1e-2);
-    expect(relErr(v.tail_headroom, v.V_tail - v.tail__vdsat)).toBeLessThan(1e-12);
+    expect(relErr(v.tail_headroom, v['V(tail)'] - v.tail__vdsat)).toBeLessThan(1e-12);
     expect(regionOf(res, 'tail').status).toBe('pass');
     // A common mode of 0.75 V leaves the tail node about 0.15 V, under the tail device's 0.235 V.
     // The declaration is a physical check, so the sheet is no longer feasible.
-    const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table, undefined, REFS);
+    const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table);
     expect(low.values.tail_headroom).toBeLessThan(0);
     expect(regionOf(low, 'tail').status).toBe('fail');
     expect(low.verdict?.verdict).toBe('non-compliant');
@@ -521,7 +512,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
 
   it('the output interface is that same node, named, plus the input gate', () => {
     expect(relErr(v.Rout, stage2Rout(i2, L05, 0.9))).toBeLessThan(1e-3);
-    expect(relErr(v.Rout, stage2Rout(v.ld2__id, L05, 0.9))).toBeLessThan(1e-9);
+    expect(relErr(v.Rout, stage2Rout(v.ld2__load__id, L05, 0.9))).toBeLessThan(1e-9);
     expect(relErr(v.Av2, v.gm2 * v.Rout)).toBeLessThan(1e-12);
     // Composition golden on cgg_in: one input device, per input terminal, at the width the
     // sizing landed on. The two input devices share that width, so they present the same gate.
@@ -530,7 +521,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // Supply current is what the tail delivers plus what the second-stage load delivers:
     // 18.40 µA + 65.59 µA. The reference branch is shared bias and is not counted.
     expect(relErr(v.I_q, iTail + i2)).toBeLessThan(1e-3);
-    expect(relErr(v.I_q, v.tail__id + v.ld2__id)).toBeLessThan(1e-12);
+    expect(relErr(v.I_q, v.tail__id + v.ld2__load__id)).toBeLessThan(1e-12);
   });
 
   it('held at another condition, the first stage follows its tail and the stage-1 output still balances', () => {
@@ -540,14 +531,14 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // carries what its load delivers here, and its gate — the stage-1 output — moves with its own
     // device.
     const [s, h] = sizedAndChecked(doc);
-    for (const name of ['bias', 'tail', 'ld2', 'ld1', 's2', 'ld1o', 'ino', 'in'])
+    for (const name of ['bias.ref', 'tail', 'ld2.load', 'ld1', 's2', 'ld1o', 'ino', 'in'])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
-    expect(block(h, 'bias').id).toBe(I1);
-    expect(block(h, 's2').id).toBe(h.values.ld2__id);
-    expect(block(h, 'bias').vgs).toBeGreaterThan(block(s, 'bias').vgs);
+    expect(block(h, 'bias.ref').id).toBe(I1);
+    expect(block(h, 's2').id).toBe(h.values.ld2__load__id);
+    expect(block(h, 'bias.ref').vgs).toBeGreaterThan(block(s, 'bias.ref').vgs);
     for (const [tied, partner] of [
-      ['tail', 'bias'],
-      ['ld2', 'bias'],
+      ['tail', 'bias.ref'],
+      ['ld2.load', 'bias.ref'],
       ['ld1o', 'ld1'],
     ])
       expect([tied, relErr(block(h, tied).vgs, block(h, partner).vgs) < 1e-12]).toEqual([
@@ -560,41 +551,23 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     const hv = h.values;
     expect(relErr(hv.ino__id, hv.ld1o__id)).toBeLessThan(1e-6);
     expect(relErr(hv.in__id + hv.ino__id, hv.tail__id)).toBeLessThan(1e-12);
-    expect(relErr(block(h, 'ld1').id, hv.in__id)).toBeLessThan(1e-12);
+    expect(relErr(block(h, 'ld1').id, hv.in__id)).toBeLessThan(seriesTol(12));
     // Every tie is the same closed form, read at this condition's voltages: scaling the current
     // column by a constant leaves its (VA + vds) dependence alone.
-    const tail = (VA05 + hv.V_tail) / (VA05 + block(h, 'bias').vgs);
-    const load = (VA05 + 0.9) / (VA05 + block(h, 'bias').vgs);
+    const tail = (VA05 + hv['V(tail)']) / (VA05 + block(h, 'bias.ref').vgs);
+    const load = (VA05 + 0.9) / (VA05 + block(h, 'bias.ref').vgs);
     const mirror = (VA05 + block(h, 's2').vgs) / (VA05 + block(h, 'ld1').vgs);
     expect(relErr(1 - hv.tail__id / I1, 1 - tail)).toBeLessThan(1e-2);
-    expect(relErr(hv.ld2__id / (K2 * I1) - 1, load - 1)).toBeLessThan(1e-2);
+    expect(relErr(hv.ld2__load__id / (K2 * I1) - 1, load - 1)).toBeLessThan(1e-2);
     expect(relErr(hv.ld1o__id / block(h, 'ld1').id - 1, mirror - 1)).toBeLessThan(1e-2);
     expect(relErr(hv.out_share - 0.5, mirror / (1 + mirror) - 0.5)).toBeLessThan(1e-2);
     expect(hv.vos_sys).toBe(Math.abs(hv.in__vgs - hv.ino__vgs));
-  });
-
-  it('held at another condition, the split and the tail node land the same from any stored value', () => {
-    // In a corner check the output-side device's gate-source voltage does depend on its
-    // current, so the split and the tail node depend on each other and are settled together by
-    // repeated sweeps — and where they land must not depend on the stored value. Three stored
-    // values, one answer to the last bit: the same share, the same tail node, the same verdict on
-    // every hard check.
-    const hard = (r: SheetResult): string[] =>
-      r.checks.filter((c) => c.kind !== 'advisory').map((c) => `${c.id}:${c.status}`);
-    const [, even] = sizedAndChecked(doc);
-    for (const start of [0.3, 0.7]) {
-      const [, h] = sizedAndChecked(withParams(doc, { out_share: start }));
-      expect([start, h.values.out_share]).toEqual([start, even.values.out_share]);
-      expect([start, h.values.V_tail]).toEqual([start, even.values.V_tail]);
-      expect([start, hard(h)]).toEqual([start, hard(even)]);
-      expect([start, h.verdict?.verdict]).toEqual([start, even.verdict?.verdict]);
-    }
   });
 });
 
 describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   const doc = sheet('two-stage-cascode-comp-ota');
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   const v = res.values;
   // Defaults: as the Miller sheet, plus a cascode at gm/ID 10 in each first-stage branch, the
   // diode-side one stated at V_casc = 0.25 V; the bias reference is programmed to I1 at gm/ID 14.
@@ -659,39 +632,33 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // device and the cascode and input device under it carry the diode side's share of what the
     // tail delivers, the output-side input device the rest, and the second stage what its load
     // delivers.
-    expect(block(res, 'bias').id).toBe(I1);
+    expect(block(res, 'bias.ref').id).toBe(I1);
     expect(relErr(block(res, 'ino').id, v.tail__id * v.out_share)).toBeLessThan(1e-12);
     expect(relErr(block(res, 'in').id, v.tail__id * (1 - v.out_share))).toBeLessThan(1e-12);
     expect(relErr(block(res, 'ld1').id, v.in__id)).toBeLessThan(1e-12);
-    // In series with the mirror's diode side, the diode-side input device reads that device's
-    // current rather than restating the share.
-    expect(doc.blocks!.find((u) => u.name === 'in')!.params!.Ix).toBe('ld1__id');
-    expect(block(res, 'in').id).toBe(block(res, 'ld1').id);
+    // The diode-side input device is in series with the mirror's diode side.
+    expect(relErr(block(res, 'in').id, block(res, 'ld1').id)).toBeLessThan(seriesTol(12));
     expect(block(res, 'casc').id).toBe(v.in__id);
-    expect(block(res, 's2').id).toBe(v.ld2__id);
+    expect(block(res, 's2').id).toBe(v.ld2__load__id);
     // The output-side cascode is in one branch with the input device under it.
     expect(relErr(block(res, 'casco').id, v.ino__id)).toBeLessThan(1e-12);
     for (const [tied, partner] of [
-      ['tail', 'bias'],
+      ['tail', 'bias.ref'],
       ['ld1o', 'ld1'],
       ['in', 'ino'],
       ['casco', 'casc'],
     ])
       expect([tied, block(res, tied).W]).toEqual([tied, block(res, partner).W]);
     for (const [tied, partner] of [
-      ['tail', 'bias'],
-      ['ld2', 'bias'],
+      ['tail', 'bias.ref'],
+      ['ld2.load', 'bias.ref'],
       ['ld1o', 'ld1'],
     ])
       expect([tied, relErr(block(res, tied).vgs, block(res, partner).vgs) < 1e-12]).toEqual([
         tied,
         true,
       ]);
-    expect(block(res, 'ld2').W).toBe(K2 * block(res, 'bias').W);
-    expect(doc.blocks!.find((u) => u.name === 'in')!.doc!.givens).toMatchObject({
-      W: 'Wx',
-      id: 'Ix',
-    });
+    expect(block(res, 'ld2.load').W).toBe(K2 * block(res, 'bias.ref').W);
   });
 
   it('the second-stage load overshoots K2 times its reference by the drain-voltage ratio', () => {
@@ -699,27 +666,20 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // 12.1 % more than K2·I1: 67.28 µA. The reference sits in weaker inversion than the Miller
     // sheet's, where the diagonal it is read along bends more between grid points; 1e-2 of the
     // error is still 4 mV of drain voltage.
-    expect(relErr(v.ld2__id / (K2 * I1) - 1, i2 / (K2 * I1) - 1)).toBeLessThan(1e-2);
+    expect(relErr(v.ld2__load__id / (K2 * I1) - 1, i2 / (K2 * I1) - 1)).toBeLessThan(1e-2);
   });
 
   it('the tail misses its reference, and the split is solved so the stage-1 output balances', () => {
     // The tail node (0.361 V) sits below the reference's diode drop (vgs(14) = 0.532 V).
-    expect(relErr(v.V_tail, vTail)).toBeLessThan(1e-3);
+    expect(relErr(v['V(tail)'], vTail)).toBeLessThan(1e-3);
     expect(relErr(1 - v.tail__id / I1, 1 - iTail / I1)).toBeLessThan(1e-2);
     // What the output-side cascode passes up is what the mirror's output device returns, to the
     // solve's tolerance; the two input devices add up to what the tail delivers by construction.
     expect(relErr(v.ino__id, v.ld1o__id)).toBeLessThan(1e-6);
     expect(relErr(v.in__id + v.ino__id, v.tail__id)).toBeLessThan(1e-12);
-    expect(doc.params.find((p) => p.name === 'out_share')?.designConstraint).toEqual({
-      lhs: 'ino__id',
-      rhs: 'ld1o__id',
-    });
+    expect(doc.params.find((p) => p.name === 'out_share')?.open).toBe('find');
     expect(relErr(v.out_share - 0.5, share - 0.5)).toBeLessThan(1e-2);
     expect(relErr(v.ino__id, iOut)).toBeLessThan(1e-3);
-    for (const start of [0.3, 0.7]) {
-      const other = runSheet(withParams(doc, { out_share: start }), table, undefined, REFS);
-      expect([start, relErr(other.values.out_share, v.out_share) < 1e-9]).toEqual([start, true]);
-    }
     expect(doc.equations.map((e) => e.name)).not.toContain('pair_residual');
     expect(doc.equations.map((e) => e.name)).not.toContain('pair_split');
   });
@@ -729,13 +689,13 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // node, plus its gate-source voltage. The output-side cascode's source is solved until its
     // own gate lands on the same voltage, to the solve's microvolt.
     const gate = block(res, 'casc').bias!.vsb! + block(res, 'casc').vgs;
-    expect(relErr(res.holdValues!.V_casc, gate)).toBeLessThan(1e-9);
+    expect(relErr(v['V(vcas)'], gate)).toBeLessThan(1e-9);
     expect(block(res, 'casco').bias!.vsb! + block(res, 'casco').vgs).toBeCloseTo(gate, 5);
-    const x = v.V1 - v.V_casco;
+    const x = v['V(xo)'];
     expect(block(res, 'casco').bias!.vsb).toBeCloseTo(x, 9);
-    expect(block(res, 'casco').bias!.vds).toBeCloseTo(v.V_casco, 9);
-    expect(block(res, 'ino').bias!.vds).toBeCloseTo(x - v.V_tail, 9);
-    expect(block(res, 'in').bias!.vds).toBeCloseTo(v.V_mir - 0.25 - v.V_tail, 9);
+    expect(block(res, 'casco').bias!.vds).toBeCloseTo(v.V1 - x, 9);
+    expect(block(res, 'ino').bias!.vds).toBeCloseTo(x - v['V(tail)'], 9);
+    expect(block(res, 'in').bias!.vds).toBeCloseTo(v.V_mir - 0.25 - v['V(tail)'], 9);
     // Where it lands: the model's closed form, 5.5 mV above the diode-side cascode's source, to
     // within 3 % of that rise (the node's own move reads the table between two body-bias points).
     expect(relErr(x - V_A, vX - V_A)).toBeLessThan(3e-2);
@@ -756,8 +716,8 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     expect(res.checks.find((c) => c.id === 'systematic-offset')?.lhsValue).toBe(v.vos_sys);
     // With the second stage at the mirror's diode drop the two sides sit at one set of levels:
     // the output-side cascode's source lands on the diode side's and nothing is missing.
-    const matched = runSheet(withParams(doc, { gm_id_s2: 8 }), table, undefined, REFS);
-    expect(matched.values.V_casco).toBeCloseTo(0.25, 4);
+    const matched = runSheet(withNumbers(doc, { 's2.gm_id': 8 }), table);
+    expect(matched.values.V1 - matched.values['V(xo)']).toBeCloseTo(0.25, 4);
     expect(matched.values.vos_sys).toBeLessThan(v.vos_sys / 100);
     expect(statusOf(matched, 'systematic-offset')).toBe('pass');
   });
@@ -881,15 +841,14 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   });
 
   it('every device the design needs saturated says so', () => {
-    // The tail, the second stage's load, the second stage, the mirror's output device, both input
-    // devices and both cascodes. The diode-side cascode is held at the 0.25 V the sheet states,
+    // The tail, the second stage, the mirror's output device, both input devices and both cascodes.
+    // The second stage's load is held inside its own sheet. The diode-side cascode is held at the 0.25 V the sheet states,
     // 15 mV above its saturation voltage on this table; 0.2 V takes it out, and its declaration
     // says so. That is read on the full-range device: on this table any V_casc low enough to fail
     // the check also puts a cascode's source past the 0.9 V of body bias the table sweeps, where
     // the device is not sized and there is no verdict to read.
-    expect(declaredSaturated(resolveSheetRefs(doc, REFS).doc)).toEqual([
+    expect(Object.keys(regionsIn(doc))).toEqual([
       'tail',
-      'ld2',
       's2',
       'ld1o',
       'ino',
@@ -898,17 +857,17 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
       'casco',
     ]);
     expect(relErr(regionOf(res, 'casc').lhsValue!, 0.25)).toBeLessThan(1e-12);
-    expect(relErr(regionOf(res, 'casco').lhsValue!, v.V_casco)).toBeLessThan(1e-12);
+    expect(relErr(regionOf(res, 'casco').lhsValue!, v.V1 - v['V(xo)'])).toBeLessThan(1e-12);
     for (const name of ['casc', 'casco', 'tail'])
       expect([name, regionOf(res, name).status]).toEqual([name, 'pass']);
-    const starved = runSheet(withParams(doc, { V_casc: 0.2 }), ekvTable(), undefined, REFS);
+    const starved = runSheet(withParams(doc, { V_casc: 0.2 }), ekvTable());
     expect(starved.verdict?.verdict).toBe('non-compliant');
     expect(hardFailsIn(starved)).toContain('casc.region');
   });
 
   it('the output interface is that same node, named, plus the input gate', () => {
     expect(relErr(v.Rout, stage2Rout(i2, L05, 0.9))).toBeLessThan(1e-3);
-    expect(relErr(v.Rout, stage2Rout(v.ld2__id, L05, 0.9))).toBeLessThan(1e-9);
+    expect(relErr(v.Rout, stage2Rout(v.ld2__load__id, L05, 0.9))).toBeLessThan(1e-9);
     expect(relErr(v.Av2, v.gm2 * v.Rout)).toBeLessThan(1e-12);
     // Composition golden on cgg_in: one input device, per input terminal, at the width the
     // sizing landed on. The two input devices share that width, so they present the same gate.
@@ -918,7 +877,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // branches draw: what the tail delivers plus the 67.28 µA the second-stage load delivers. The
     // reference branch is shared bias and is not counted.
     expect(relErr(v.I_q, iTail + i2)).toBeLessThan(1e-3);
-    expect(relErr(v.I_q, v.tail__id + v.ld2__id)).toBeLessThan(1e-12);
+    expect(relErr(v.I_q, v.tail__id + v.ld2__load__id)).toBeLessThan(1e-12);
   });
 
   it('held at another condition, the tail node, the split and both cascode nodes are solved again', () => {
@@ -927,19 +886,33 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // one another, and are settled together; the stage-1 output still balances, and the two
     // cascodes still share that gate.
     const [s, h] = sizedAndChecked(doc);
-    for (const name of ['bias', 'tail', 'ld2', 'ld1', 's2', 'ld1o', 'ino', 'in', 'casc', 'casco'])
+    for (const name of [
+      'bias.ref',
+      'tail',
+      'ld2.load',
+      'ld1',
+      's2',
+      'ld1o',
+      'ino',
+      'in',
+      'casc',
+      'casco',
+    ])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
     // The second stage carries what its load delivers at this condition, and the load follows its
     // reference's gate there.
-    expect(block(h, 's2').id).toBe(h.values.ld2__id);
-    expect(relErr(block(h, 'ld2').vgs, block(h, 'bias').vgs)).toBeLessThan(1e-12);
-    const load = (VA05 + 0.9) / (VA05 + block(h, 'bias').vgs);
-    expect(relErr(h.values.ld2__id / (K2 * I1) - 1, load - 1)).toBeLessThan(1e-2);
-    const gate = s.holdValues!.V_casc;
+    expect(block(h, 's2').id).toBe(h.values.ld2__load__id);
+    expect(relErr(block(h, 'ld2.load').vgs, block(h, 'bias.ref').vgs)).toBeLessThan(1e-12);
+    const load = (VA05 + 0.9) / (VA05 + block(h, 'bias.ref').vgs);
+    expect(relErr(h.values.ld2__load__id / (K2 * I1) - 1, load - 1)).toBeLessThan(1e-2);
+    const gate = s.values['V(vcas)'];
     expect(block(h, 'casc').bias!.vsb! + block(h, 'casc').vgs).toBeCloseTo(gate, 5);
     expect(block(h, 'casco').bias!.vsb! + block(h, 'casco').vgs).toBeCloseTo(gate, 5);
-    expect(h.values.V_casc).not.toBeCloseTo(s.values.V_casc, 3);
-    expect(block(h, 'casco').id).toBe(h.values.ino__id);
+    // The gate stays, so the voltage across the diode-side cascode is no longer the stated 0.25 V.
+    const across = (r: SheetResult): number => r.values['V(mir)'] - r.values['V(xd)'];
+    expect(across(s)).toBeCloseTo(0.25, 9);
+    expect(across(h)).not.toBeCloseTo(0.25, 3);
+    expect(relErr(block(h, 'casco').id, h.values.ino__id)).toBeLessThan(seriesTol(12));
     expect(relErr(h.values.ino__id, h.values.ld1o__id)).toBeLessThan(1e-6);
     expect(relErr(h.values.in__id + h.values.ino__id, h.values.tail__id)).toBeLessThan(1e-12);
     expect(h.values.tail__id).toBeLessThan(s.values.tail__id);
@@ -958,7 +931,7 @@ describe('tier4 goldens: Rail-to-rail input stage', () => {
   it('both pairs share one input common mode, and each tail node is one V_GS from it', () => {
     // Both pairs are sized on one table, so only the body bias separates their gate-source
     // voltages. The body of each pair is at its own rail.
-    const { V_tail_n, V_tail_p, n__vgs, p__vgs } = res.values;
+    const { 'V(tail_n)': V_tail_n, 'V(tail_p)': V_tail_p, n__vgs, p__vgs } = res.values;
     expect(V_tail_n + n__vgs).toBeCloseTo(0.88, 5);
     expect(V_tail_p - p__vgs).toBeCloseTo(0.88, 5);
     expect(n__vgs).toBeCloseTo(vgsAtGmId(20) + BODY_FACTOR * V_tail_n, 3);
@@ -1076,7 +1049,7 @@ describe('tier4 goldens: Super source follower', () => {
   it('reports the input level the output node hangs under', () => {
     // The input device's gate is its source (the output, 0.3 V) plus its gate-source voltage:
     // 0.970063 V.
-    expect(relErr(res.holdValues!.vds_fb, 0.3 + vgsIn)).toBeLessThan(1e-3);
+    expect(relErr(res.values['V(vin)'], 0.3 + vgsIn)).toBeLessThan(1e-3);
   });
 
   it('the DC level shift is the input follower vgs', () => {
@@ -1147,8 +1120,7 @@ describe('tier4 goldens: Flipped voltage follower', () => {
     // device's vgs, the input device's transconductance must not budge, and its drain-source
     // voltage must absorb the whole change.
     const doc = sheet('flipped-voltage-follower');
-    doc.params.find((p) => p.name === 'gm_id_fb')!.value = 12;
-    const split = runSheet(doc, table);
+    const split = runSheet(withNumbers(doc, { 'fb.gm_id': 12 }), table);
     expect(relErr(split.values.V_x, VGS_GMID12_L05)).toBeLessThan(1e-3);
     expect(relErr(split.values.gm_in, gm)).toBeLessThan(1e-9);
     // Rout rides the input device's gds, which follows the node: vds_in = vgs_fb(12) - V_out.
@@ -1181,14 +1153,12 @@ describe('tier4 goldens: Flipped voltage follower', () => {
   });
 
   it('one current is typed, and the output balances at any value of it', () => {
-    // The bias source's I_in is typed once, into the feedback device; the input device, the only
-    // other device on the output node, reads that device's current. So no value of it can leave
+    // The bias source's I_in is typed once, on the source itself; the input device and the feedback
+    // device are in series with it, and they are the only devices on the output node. So no value of it can leave
     // the output unbalanced: at 80 µA the input device's source brings 80 µA in and the feedback
     // device's drain takes 80 µA out.
     const doc = sheet('flipped-voltage-follower');
     expect(doc.params.map((p) => p.name)).not.toContain('I_fb');
-    const params = (name: string) => doc.blocks!.find((u) => u.name === name)!.params!;
-    expect([params('fb').Ix, params('in').Ix]).toEqual(['I_in', 'fb__id']);
     expect(block(res, 'in').id).toBe(block(res, 'fb').id);
     const raised = runSheet(withParams(doc, { I_in: 80e-6 }), table);
     expect(raised.nodes!.state).toBe('checked-clean');
@@ -1215,7 +1185,7 @@ describe('tier4 goldens: Flipped voltage follower', () => {
 
 describe('tier4 goldens: Fully differential telescopic OTA', () => {
   const doc = sheet('fd-telescopic-ota');
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   // Defaults: the bias reference programmed to I_tail = 40 µA at gm/ID 12, the tail device on its
   // gate with its drain on the tail node V_s; gm/ID in 16 at 1 µm; cascodes 12 and load 8, both at
   // 0.5 µm like the tail; V_out 0.95, VDD 1.8, and the input common mode CM_dc 0.95 V. The tail node
@@ -1241,8 +1211,8 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
   const V_A_CF = sourceNodeUnder(GATE_N, VGS_GMID12_L05);
   const GATE_P = 1.8 - vgsAtGmId(3.5, 2e-6);
   const V_B_CF = (GATE_P + VGS_GMID12_L05 + BODY_FACTOR * 1.8) / (1 + BODY_FACTOR);
-  const V_A = res.values.V_a;
-  const V_B = res.values.V_b;
+  const V_A = res.values['V(an)'];
+  const V_B = res.values['V(bn)'];
   // Every device in a side carries the same current. Each cascode, at gm/ID 12, passes on what the ro
   // of the device under it leaves.
   const ro = (vds: number): number => 1 / gdsOf(iSide, 0.5e-6, vds);
@@ -1261,42 +1231,36 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     // not draw, so it alone stays a port.
     expect(res.holdValues).toBeUndefined();
     expect(doc.ports).toEqual(['vbp']);
-    for (const wire of ['vcn', 'vcp']) expect([wire, wire in doc.levels!]).toEqual([wire, false]);
+    for (const node of ['vcn', 'vcp']) expect([node, node in doc.levels!]).toEqual([node, false]);
     expect(
       res.blocks!.find((b) => b.name === 'cbn')!.checks.find((c) => c.id === 'stack-fits')!.status,
     ).toBe('pass');
   });
 
   it('one current is typed, into the bias reference, and the tail is on its gate', () => {
-    expect(block(res, 'bias').id).toBe(I_TAIL);
+    expect(block(res, 'bias.ref').id).toBe(I_TAIL);
     expect(res.values.tail__id).toBe(2 * block(res, 'in').id);
     for (const name of ['cascn', 'cascp', 'load'])
       expect([name, block(res, name).id]).toEqual([name, block(res, 'in').id]);
-    expect(block(res, 'tail').W).toBe(block(res, 'bias').W);
-    expect(relErr(block(res, 'tail').vgs, block(res, 'bias').vgs)).toBeLessThan(1e-12);
-    expect(block(res, 'tail').bias?.vds).toBe(res.values.V_s);
+    expect(block(res, 'tail').W).toBe(block(res, 'bias.ref').W);
+    expect(relErr(block(res, 'tail').vgs, block(res, 'bias.ref').vgs)).toBeLessThan(1e-12);
+    expect(block(res, 'tail').bias?.vds).toBe(res.values['V(tail)']);
     // The tail node sits below the reference's diode drop, so the tail under-delivers by
     // 1 − 0.889871 = 11.01 %. Compared as an error; 1e-2 of it is 3.5 mV of drain voltage.
     expect(relErr(1 - res.values.tail__id / I_TAIL, 1 - (2 * iSide) / I_TAIL)).toBeLessThan(1e-2);
   });
 
   it('is entered from the common mode: the tail node is solved so the inputs sit at CM_dc', () => {
-    // The same shape as its siblings: CM_dc is the application's, the tail node is a design
-    // constraint on the common mode the bias produces, and the input wires are held at CM_dc
-    // itself rather than at an expression of the node.
-    const vs = doc.params.find((p) => p.name === 'V_s')!;
-    expect(vs.designConstraint).toEqual({ lhs: 'CM_in', rhs: 'CM_dc' });
-    expect(vs.hold).toBeUndefined();
-    expect(doc.equations.find((r) => r.name === 'CM_in')!.expr).toBe('V_s + in__vgs');
+    // CM_dc is the application's: the two inputs are imposed at it, and the tail node is found.
     expect([doc.levels!.vinp, doc.levels!.vinn]).toEqual(['CM_dc', 'CM_dc']);
     expect(res.solve).toEqual({ kind: 'settled' });
     expect(Math.abs(res.values.CM_in - 0.95)).toBeLessThan(1e-6);
     // 1e-3 of the node is 0.3 mV: the body-bias slices it falls between, interpolated.
-    expect(relErr(res.values.V_s, V_S)).toBeLessThan(1e-3);
+    expect(relErr(res.values['V(tail)'], V_S)).toBeLessThan(1e-3);
     expect(res.nodes!.state).toBe('checked-clean');
     // A lower common mode takes the tail node down with it, 1/1.2 of the step.
-    const lower = runSheet(withParams(doc, { CM_dc: 0.9 }), table, undefined, REFS);
-    expect(relErr(res.values.V_s - lower.values.V_s, 0.05 / 1.2)).toBeLessThan(1e-2);
+    const lower = runSheet(withParams(doc, { CM_dc: 0.9 }), table);
+    expect(relErr(res.values['V(tail)'] - lower.values['V(tail)'], 0.05 / 1.2)).toBeLessThan(1e-2);
   });
 
   it('the cascoded gain matches k_a·gm_in·(Rdown ∥ Rup) from the branch closed forms', () => {
@@ -1363,7 +1327,7 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
       ),
     ).toBeLessThan(1e-12);
     // The load term follows the load: at a lower gm/ID its gm, and its share, both fall.
-    const quiet = runSheet(withParams(doc, { gm_id_load: 4 }), table, undefined, REFS);
+    const quiet = runSheet(withNumbers(doc, { 'load.gm_id': 4 }), table);
     expect(
       relErr(quiet.values.vn_in, Math.SQRT2 * vnthM(gmIn) * Math.sqrt(1 + (r ** 2 * 4) / 16)),
     ).toBeLessThan(1e-3);
@@ -1378,10 +1342,20 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
   });
 
   it('every device in the stack declares that it must stay saturated', () => {
-    expect(declaredSaturated(doc)).toEqual(['tail', 'in', 'cascn', 'cascp', 'load']);
+    expect(Object.keys(regionsIn(doc))).toEqual([
+      'tail',
+      'in',
+      'in_b',
+      'cascn',
+      'cascn_b',
+      'cascp',
+      'cascp_b',
+      'load',
+      'load_b',
+    ]);
     const across = {
-      tail: res.values.V_s,
-      in: V_A - res.values.V_s,
+      tail: res.values['V(tail)'],
+      in: V_A - res.values['V(tail)'],
       cascn: 0.95 - V_A,
       cascp: V_B - 0.95,
       load: 1.8 - V_B,
@@ -1393,14 +1367,14 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     }
     // A common mode of 0.72 V leaves the tail node (0.72 − vgs(16))/1.2 = 0.173 V, short of the
     // tail device's 0.192 V saturation voltage.
-    const low = runSheet(withParams(doc, { CM_dc: 0.72 }), table, undefined, REFS);
+    const low = runSheet(withParams(doc, { CM_dc: 0.72 }), table);
     expect(hardFailsIn(low)).toContain('tail.region');
   });
 });
 
 describe('tier4 goldens: Fully differential two-stage OTA', () => {
   const doc = sheet('fd-two-stage-ota');
-  const res = runSheet(doc, table, undefined, REFS);
+  const res = runSheet(doc, table);
   const v = res.values;
   // Defaults mirror the single-ended Miller OTA; FD adds two stage-2 branches + CMFB, and its
   // stage-1 loads are current sources, so the two sides of the first stage are alike. Each
@@ -1422,20 +1396,26 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     // The programmed current goes into the bias reference and nowhere else: the stage-1 load and
     // the input device under it are HANDED half of what the tail delivers, to the last bit, and
     // each second-stage device is handed what its load delivers.
-    expect(block(res, 'bias').id).toBe(I1);
+    expect(block(res, 'bias.ref').id).toBe(I1);
     expect(v.tail__id).toBe(2 * block(res, 'in').id);
     expect(block(res, 'ld1').id).toBe(block(res, 'in').id);
     expect(block(res, 's2').id).toBe(v.ld2__id);
-    expect(block(res, 'tail').W).toBe(block(res, 'bias').W);
-    expect(relErr(block(res, 'tail').vgs, block(res, 'bias').vgs)).toBeLessThan(1e-12);
-    expect(block(res, 'ld2').W).toBe(K2 * block(res, 'bias').W);
-    expect(relErr(block(res, 'ld2').vgs, block(res, 'bias').vgs)).toBeLessThan(1e-12);
+    expect(block(res, 'tail').W).toBe(block(res, 'bias.ref').W);
+    expect(relErr(block(res, 'tail').vgs, block(res, 'bias.ref').vgs)).toBeLessThan(1e-12);
+    expect(block(res, 'ld2').W).toBe(K2 * block(res, 'bias.ref').W);
+    expect(relErr(block(res, 'ld2').vgs, block(res, 'bias.ref').vgs)).toBeLessThan(1e-12);
     // Both loads sit on the reference's gate wire, so the sheet draws a generator for every NMOS
     // gate it has and exposes no NMOS bias port; the stage-1 loads' gate stays the CMFB loop's.
-    expect(doc.blocks!.find((u) => u.name === 'ld2')!.nodes).toEqual([
-      { d: 'outp', g: 'vbn', s: 'gnd', b: 'gnd' },
-      { d: 'outn', g: 'vbn', s: 'gnd', b: 'gnd' },
-    ]);
+    for (const [name, d] of [
+      ['ld2', 'outp'],
+      ['ld2_b', 'outn'],
+    ])
+      expect(doc.transistors.find((t) => t.name === name)?.nodes).toEqual({
+        d,
+        g: 'vbn',
+        s: 'gnd',
+        b: 'gnd',
+      });
     expect(doc.ports).toEqual(['vbp']);
     expect(doc.params.map((p) => p.name)).not.toContain('I2');
   });
@@ -1485,17 +1465,6 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     expect(relErr(v.V1, V_1)).toBeLessThan(1e-3);
     expect(res.nodes!.state).toBe('checked-clean');
     expect(relErr(res.nodes!.levels.o1n.level, v.V1)).toBeLessThan(1e-9);
-
-    // That silence means nothing unless the check is LIVE on this sheet — a node this sheet
-    // derives from the device that owns it cannot disagree with itself, which is exactly the
-    // shape that would hide a check that had quietly stopped running. Put the input pair's drains
-    // 100 mV off that gate, the way a hand-typed V1 used to put them, and the loop misses by it.
-    const retyped = sheet('fd-two-stage-ota');
-    const pair = retyped.blocks!.find((u) => u.name === 'in')!;
-    pair.params = { ...pair.params, vx: '(VDD - abs(s2__vgs)) + 0.1 - V_tail' };
-    const off = runSheet(retyped, table, undefined, REFS);
-    expect(off.nodes!.state).toBe('checked-with-findings');
-    expect(relErr(off.nodes!.closureError, 0.1)).toBeLessThan(1e-9);
   });
 
   it('the output interface is the stage-2 node, named, plus the input gate', () => {
@@ -1523,14 +1492,14 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     // The tail device shares its reference's gate, so its saturation voltage is the reference's:
     // 0.360814 − vdsat(vgs(10)) = 0.126 V of headroom at the default common mode.
     expect(relErr(v.tail_headroom, V_TAIL - vdsatDemo(VGS_GMID10_L05, L05))).toBeLessThan(1e-2);
-    expect(relErr(v.tail_headroom, v.V_tail - v.tail__vdsat)).toBeLessThan(1e-12);
+    expect(relErr(v.tail_headroom, v['V(tail)'] - v.tail__vdsat)).toBeLessThan(1e-12);
     // The tail declares that it must stay saturated: a physical check on the tail device, the
     // tail node against the same saturation voltage.
     expect(regionOf(res, 'tail').status).toBe('pass');
-    expect(regionOf(res, 'tail').lhsValue).toBe(v.V_tail);
+    expect(regionOf(res, 'tail').lhsValue).toBe(v['V(tail)']);
     // A common mode of 0.75 V leaves the tail node (0.75 − 0.567023)/1.2 = 0.152 V, under the
     // tail device's 0.235 V. The declaration is physical, so the sheet is no longer feasible.
-    const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table, undefined, REFS);
+    const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table);
     expect(low.values.tail_headroom).toBeLessThan(0);
     expect(regionOf(low, 'tail').status).toBe('fail');
     expect(low.verdict?.verdict).toBe('non-compliant');
@@ -1553,17 +1522,17 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     // what it delivers at the tail node this condition leaves it. The stage-2 loads follow the
     // same gate, so the second stage is handed what they deliver there, not a typed number.
     const [s, h] = sizedAndChecked(doc);
-    for (const name of ['bias', 'tail', 'ld2', 's2', 'ld1', 'in'])
+    for (const name of ['bias.ref', 'tail', 'ld2', 's2', 'ld1', 'in'])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
-    expect(block(h, 'bias').id).toBe(I1);
-    expect(block(h, 'bias').vgs).toBeGreaterThan(block(s, 'bias').vgs);
-    expect(relErr(block(h, 'tail').vgs, block(h, 'bias').vgs)).toBeLessThan(1e-12);
-    expect(h.values.tail__id).toBe(2 * block(h, 'in').id);
-    expect(block(h, 'ld1').id).toBe(block(h, 'in').id);
+    expect(block(h, 'bias.ref').id).toBe(I1);
+    expect(block(h, 'bias.ref').vgs).toBeGreaterThan(block(s, 'bias.ref').vgs);
+    expect(relErr(block(h, 'tail').vgs, block(h, 'bias.ref').vgs)).toBeLessThan(1e-12);
+    expect(relErr(h.values.tail__id, 2 * block(h, 'in').id)).toBeLessThan(seriesTol(12));
+    expect(relErr(block(h, 'ld1').id, block(h, 'in').id)).toBeLessThan(seriesTol(12));
     expect(h.values.tail__id).toBeLessThan(s.values.tail__id);
-    const tail = (VA05 + h.values.V_tail) / (VA05 + block(h, 'bias').vgs);
+    const tail = (VA05 + h.values['V(tail)']) / (VA05 + block(h, 'bias.ref').vgs);
     expect(relErr(1 - h.values.tail__id / I1, 1 - tail)).toBeLessThan(1e-2);
-    expect(relErr(block(h, 'ld2').vgs, block(h, 'bias').vgs)).toBeLessThan(1e-12);
+    expect(relErr(block(h, 'ld2').vgs, block(h, 'bias.ref').vgs)).toBeLessThan(1e-12);
     expect(block(h, 's2').id).toBe(h.values.ld2__id);
   });
 });

@@ -17,7 +17,7 @@ const doc = linesOfFile({
       sheet: {
         formatVersion: 3,
         title: 'stage',
-        params: [{ name: 'g', owner: 'spec', value: 1e-6, unit: 'S' }],
+        params: [{ name: 'g', label: 'load', owner: 'spec', value: 1e-6, unit: 'S' }],
         ports: ['d', 'g'],
         transistors: [
           {
@@ -71,6 +71,9 @@ describe('the expressions that read a part at a node', () => {
   });
   it('take the value that another block is given', () => {
     expect(at('other', 'd')).toEqual(['input m.g']);
+    // The screen shows the label of a value, so it is given beside the name.
+    const [given] = equationsAt(doc, [{ part: 'other', terminal: 'd' }]).direct;
+    expect(given.label).toBe('load');
   });
   it('take nothing at a body, or for a part that no expression reads', () => {
     expect([at('m.M1', 'b'), at('unread', 'd')]).toEqual([[], []]);
@@ -95,6 +98,7 @@ describe('the library', () => {
   });
   it('names what reads the compensation capacitor', () => {
     const { doc: two } = twoStage();
-    expect(equationsAt(two, [{ part: 'Cc', terminal: 'end' }]).direct).toEqual([]);
+    const { direct } = equationsAt(two, [{ part: 'Cc', terminal: 'end' }]);
+    expect(direct.map((r) => r.name)).toEqual(['p1', 'SR', 'z_rhp']);
   });
 });

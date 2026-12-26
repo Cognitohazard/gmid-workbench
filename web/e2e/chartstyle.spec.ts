@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { segmentHitsBox } from '../src/labelgeom';
 import {
@@ -6,11 +5,12 @@ import {
   curves,
   expressionField,
   loadDemo,
+  libraryFile,
   loadSheetFile,
+  pickSweep,
   typeExpression,
   overlayTable,
   pickQuantity,
-  pickSheet,
   dashMenu,
   typeLength,
   selectTable,
@@ -514,15 +514,15 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await loadTwinPair(page);
-  const ota = JSON.parse(readFileSync('../sheets/otas/five-transistor-ota.json', 'utf8'));
-  for (const p of ota.params) if (p.name === 'CM_dc') p.min = 0.45;
-  ota.title = 'OTA over a wide input range';
+  const title = 'OTA over a wide input range';
+  const ota = libraryFile('otas/five-transistor-ota', title, ({ design }) => {
+    design.metadata = { sweeps: { CM_dc: { min: 0.45, max: 1.45 } } };
+  });
   await loadSheetFile(page, ota);
-  await addSheet(page);
+  await addSheet(page, title);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, ota.title);
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('CM_dc');
+  await pickSweep(sp, 'CM_dc');
   // Check each design at the ends of the operating range too, so the range ends' curves join.
   await sp.locator('[data-sweep-range]').check();
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
@@ -593,19 +593,20 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-uncalculated', /^450m–\S+ \S+–1\.45$/);
   await expect(sp.locator('[data-sweep-window]')).toHaveText(
-    /^No value of input CM from 450\smV to 1\.45\sV gives a feasible design\. CM not below fails at \d+ of the 41 swept values\.$/,
+    /^No value of input CM from 450\smV to 1\.45\sV gives a feasible design\. offset fails at \d+ of the 41 swept values\.$/,
   );
   const hatch = sp.locator('[data-uncalculated-note]');
   await expect(hatch).toContainText(
-    /^The chart is hatched from 450\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because the engine found no solution for V_tail\./,
+    /^The chart is hatched from 450\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because no value was found for V\(tail\)\./,
   );
-  // "why" opens the text of the search that failed at one value there, with its fix.
+  await expect(hatch).toContainText('because transistor tail is outside its table.');
+  // "why" opens the text of the search that failed at one value there, with the table that ends it.
   const why = hatch.locator('[data-stop-why]').first();
   await why.locator('summary').click();
   await expect(why).toContainText(/This is the reason at input CM\s=\s450\smV\./);
-  await expect(why).toContainText('No value of V_tail makes');
+  await expect(why).toContainText('The tool found no V(tail) that balances the currents of');
   await expect(why).toContainText(
-    /Load a table of transistor inr that holds drain-source voltages above 1\.2\sV\./,
+    /V_DS of transistor inr is above 1\.2\sV, and its table ends there\./,
   );
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
@@ -629,7 +630,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('gm_id');
+  await pickSweep(sp, 'gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm/ID');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
@@ -740,11 +741,10 @@ test('margin chart: the physical limits are one line, the tightest of them, with
     .locator('.load input[type=file]')
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('I_tail');
+  await pickSweep(sp, 'I_tail');
   const key = sp.locator('.skey');
   const entry = key.locator('[data-key-group="physical"] .kitem');
   await expect(entry).toBeVisible({ timeout: 60_000 });
@@ -845,11 +845,10 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
     .locator('.load input[type=file]')
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('I_tail');
+  await pickSweep(sp, 'I_tail');
   // The tail-current sweep is drawn: its key is up.
   await expect(sp.locator('.skey .kitem').first()).toBeVisible({ timeout: 60_000 });
   const chart = sp.locator('.pchart');
@@ -931,49 +930,58 @@ test('chart: a custom expression, its unit undeclared, reads plain ticks as its 
   for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
 });
 
-/** A sheet of one device whose checks all read gm against the bias current Ib, each
- *  `G op g<n>`, for the margin chart's own tests. */
-function gmSheet(
-  title: string,
-  checks: {
-    n: string;
-    kind: 'spec' | 'advisory' | 'physical';
-    label: string;
-    op?: string;
-    g: number;
-  }[],
-) {
+interface Limit {
+  readonly n: string;
+  readonly kind: 'critical' | 'advisory';
+  readonly label: string;
+  /** The value that the requirement asks for at least. */
+  readonly g: number;
+}
+const requirements = (checks: readonly Limit[], lhs: string) =>
+  checks.map(({ n, kind, label, g }) => ({
+    ...{ id: `chk_${n}`, label, kind },
+    ...{ lhs, op: '>=', rhs: g },
+  }));
+
+/** A sheet of one transistor whose requirements all read its gm against the current Ib. */
+function gmSheet(title: string, checks: readonly Limit[]) {
   return {
-    name: `${title.toLowerCase().replace(/ /g, '-')}.json`,
-    mimeType: 'application/json',
-    buffer: Buffer.from(
-      JSON.stringify({
-        title,
-        polarity: 'n',
-        formatVersion: 2,
-        params: [
-          { name: 'L', value: 5e-7 },
-          { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
-          ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
-        ],
+    formatVersion: 3,
+    title,
+    params: [
+      { name: 'Ib', owner: 'choice', value: 1e-5, unit: 'A', range: { min: 2e-6, max: 5e-5 } },
+    ],
+    imposed: { out: 0.9, in: 'find' },
+    transistors: [
+      {
+        ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
         // No region requirement, so the chart draws the checks below and no other.
-        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9', region: 'none' },
-        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-        levels: { out: '0.9' },
-        ports: ['in'],
-        equations: [{ name: 'G', expr: 'gm' }],
-        checks: checks.map((c) => ({
-          id: 'chk_' + c.n,
-          label: c.label,
-          kind: c.kind,
-          lhs: 'G',
-          op: c.op ?? '>=',
-          rhs: 'lim_' + c.n,
-        })),
-      }),
-    ),
+        ...{ L: 5e-7, id: 'Ib', gm_id: 12, region: 'none' },
+      },
+    ],
+    checks: requirements(checks, 'M1.gm'),
   };
 }
+
+/** Two transistors, one above the other, whose requirements all read the voltage of the node between
+ *  them. The lower one leaves saturation at a low voltage there, and the upper one at a high voltage. */
+const stackSheet = (title: string, checks: readonly Limit[]) => ({
+  formatVersion: 3,
+  title,
+  params: [
+    { name: 'V_x', owner: 'choice', value: 0.4, unit: 'V', range: { min: 0.05, max: 0.85 } },
+  ],
+  imposed: { out: 0.9, in: 'find', casc: 'find' },
+  required: { 'V(x)': 'V_x' },
+  transistors: [
+    {
+      ...{ name: 'M1', type: 'n', d: 'x', g: 'in', s: 'gnd', b: 'gnd' },
+      ...{ L: 5e-7, id: 1e-5, gm_id: 12 },
+    },
+    { ...{ name: 'M2', type: 'n', d: 'out', g: 'casc', s: 'x', b: 'gnd' }, L: 5e-7, gm_id: 12 },
+  ],
+  checks: requirements(checks, 'V(x)'),
+});
 
 type Strips = {
   cuts: number[];
@@ -987,29 +995,22 @@ test('margin chart: a line past 100 % runs on in its strip, never along the cut,
   await page.setViewportSize({ width: 400, height: 900 });
   await page.goto('/');
   await loadDemo(page);
-  // Eight checks on gm against the tail current, each crossing 100 % in turn near the left.
+  // Eight checks on gm against the current, each crossing 100 % in turn near the left.
   const kinds = [
-    'spec',
-    'physical',
-    'advisory',
-    'spec',
-    'advisory',
-    'spec',
-    'advisory',
-    'spec',
-  ] as const;
+    ...(['critical', 'advisory', 'advisory', 'critical'] as const),
+    ...(['advisory', 'critical', 'advisory', 'critical'] as const),
+  ];
   const checks = kinds.map((kind, k) => ({
     n: String.fromCharCode(97 + k),
     kind,
-    label: `${kind === 'spec' ? 'req' : kind === 'advisory' ? 'adv' : 'phys'} ${String.fromCharCode(65 + k)}`,
+    label: `${kind === 'critical' ? 'req' : 'adv'} ${String.fromCharCode(65 + k)}`,
     g: (30 + (60 / 8) * k) * 1e-6,
   }));
-  await page.locator('.load input[type=file]').setInputFiles(gmSheet('Margin full', checks));
-  await addSheet(page);
+  await loadSheetFile(page, gmSheet('Margin full', checks));
+  await addSheet(page, 'Margin full');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Margin full');
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('Ib');
+  await pickSweep(sp, 'Ib');
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-strips', /req A/, { timeout: 60_000 });
   const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
@@ -1048,22 +1049,20 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto('/');
   await loadDemo(page);
-  // gm runs from about 24 µS to 600 µS across Ib: "far" passes by at least about +380 % throughout;
-  // "rising" crosses 100 % on the way up; the floor binds at low Ib and the ceiling at high.
-  await page.locator('.load input[type=file]').setInputFiles(
-    gmSheet('Margin strips', [
-      { n: 'a', kind: 'spec', label: 'far', g: 5e-6 },
-      { n: 'b', kind: 'spec', label: 'rising', g: 60e-6 },
-      { n: 'c', kind: 'advisory', label: 'adv', g: 30e-6 },
-      { n: 'd', kind: 'physical', label: 'floor', g: 100e-6 },
-      { n: 'e', kind: 'physical', label: 'ceiling', op: '<=', g: 400e-6 },
+  // V(x) runs from 50 mV to 850 mV: "far" passes by at least 400 % throughout, and "rising" crosses
+  // 100 % on the way up. The lower transistor gives the limit at a low V(x), the upper one at a high.
+  await loadSheetFile(
+    page,
+    stackSheet('Margin strips', [
+      { n: 'a', kind: 'critical', label: 'far', g: 0.01 },
+      { n: 'b', kind: 'critical', label: 'rising', g: 0.2 },
+      { n: 'c', kind: 'advisory', label: 'adv', g: 0.1 },
     ]),
   );
-  await addSheet(page);
+  await addSheet(page, 'Margin strips');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Margin strips');
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('Ib');
+  await pickSweep(sp, 'V_x');
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-bounds', /far/, { timeout: 60_000 });
   // "far" lies wholly in the strip above, at full weight, with its smallest margin printed.
@@ -1096,7 +1095,7 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   );
   expect(strips.lines.map((l) => l.name)).toEqual(['physical limits', 'adv', 'far', 'rising']);
   await expect(chart).toHaveAttribute('data-segment-ticks', '1');
-  // The floor binds below 0 at low Ib: the band down to 0 is dotted there.
+  // The lower transistor binds below 0 at a low V(x): the band down to 0 is dotted there.
   expect(Number(await chart.getAttribute('data-below'))).toBeGreaterThan(0);
   const segs = JSON.parse((await chart.getAttribute('data-envelope')) || '[]') as {
     name: string;
@@ -1105,8 +1104,8 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   const ends = JSON.parse((await chart.getAttribute('data-end-labels')) || '[]') as EndLabel[];
   if (ends.length) {
     // The first segment is named by its start, the last at the line's end.
-    expect(segs.map((s) => s.name)).toEqual(['floor']);
-    expect(ends.map((e) => e.name)).toContain('ceiling');
+    expect(segs.map((s) => s.name)).toEqual(['saturation of M1']);
+    expect(ends.map((e) => e.name)).toContain('saturation of M2');
     onceInChart(ends);
     shortInside(ends);
   }
@@ -1115,14 +1114,14 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   await plot.scrollIntoViewIfNeeded();
   const ob = (await plot.boundingBox())!;
   await expect(chart).toHaveAttribute('data-limits', '');
-  // Find the envelope under the pointer along its first tenth, where the floor binds.
+  // Find the envelope under the pointer along its first tenth, where the lower transistor binds.
   let found = false;
   for (let y = 0; y < ob.height && !found; y += 3) {
     await page.mouse.move(ob.x + ob.width * 0.05, ob.y + y);
-    found = /"binding":"floor"/.test((await chart.getAttribute('data-limits')) ?? '');
+    found = /"binding":"saturation of M1"/.test((await chart.getAttribute('data-limits')) ?? '');
   }
   expect(found, 'hovering the envelope names its binding limit').toBe(true);
-  await expect(chart.locator('.u-limits-tip')).toContainText('floor');
+  await expect(chart.locator('.u-limits-tip')).toContainText('saturation of M1');
 });
 
 test('margin chart: where the names fall back to the key, the key says each clip and the ticks stay', async ({
@@ -1134,61 +1133,32 @@ test('margin chart: where the names fall back to the key, the key says each clip
   // Fourteen checks that cross 100 % in turn: more names, each with its clip under it, than the
   // gutter holds beside the plot, so they fall back to the key, all of them.
   const kinds = [
-    'spec',
+    'critical',
     'advisory',
-    'spec',
+    'critical',
     'advisory',
-    'spec',
+    'critical',
     'advisory',
-    'spec',
+    'critical',
     'advisory',
-    'spec',
+    'critical',
     'advisory',
-    'spec',
+    'critical',
     'advisory',
-    'spec',
+    'critical',
     'advisory',
   ] as const;
   const checks = kinds.map((kind, k) => ({
     n: String.fromCharCode(97 + k),
     kind,
+    label: `check ${String.fromCharCode(65 + k)}`,
     g: (30 + 6 * k) * 1e-6,
   }));
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'margin-crowded.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(
-      JSON.stringify({
-        title: 'Margin crowded',
-        polarity: 'n',
-        formatVersion: 2,
-        params: [
-          { name: 'L', value: 5e-7 },
-          { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
-          ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
-        ],
-        // No region requirement, so the chart draws the checks below and no other.
-        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9', region: 'none' },
-        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-        levels: { out: '0.9' },
-        ports: ['in'],
-        equations: [{ name: 'G', expr: 'gm' }],
-        checks: checks.map((c) => ({
-          id: 'chk_' + c.n,
-          label: `check ${c.n.toUpperCase()}`,
-          kind: c.kind,
-          lhs: 'G',
-          op: '>=',
-          rhs: 'lim_' + c.n,
-        })),
-      }),
-    ),
-  });
-  await addSheet(page);
+  await loadSheetFile(page, gmSheet('Margin crowded', checks));
+  await addSheet(page, 'Margin crowded');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Margin crowded');
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('Ib');
+  await pickSweep(sp, 'Ib');
   const chart = sp.locator('.pchart');
   // The names fall back to the key, and each clip is still marked where it happens.
   await expect(chart).toHaveAttribute('data-clip-ticks', /^[1-9]\d*$/, { timeout: 60_000 });

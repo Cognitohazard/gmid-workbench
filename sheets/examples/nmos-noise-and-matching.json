@@ -1,0 +1,70 @@
+{
+  "formatVersion": 3,
+  "title": "NMOS noise & matching",
+  "description": "One device at a fixed current budget: raise $g_m/I_D$ and the integrated input noise falls ($g_m$ grows) while the saturation headroom shrinks — sweep $g_m/I_D$ to see the bounded feasible window. Pelgrom offset is set by the sized $W*L$ area.",
+  "params": [
+    { "name": "I_bias", "label": "bias current", "owner": "spec", "unit": "A", "note": "fixed current budget" },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
+    { "name": "gm_id", "label": "gm/ID", "owner": "choice", "unit": "1/V" },
+    { "name": "f_lo", "label": "noise band from", "owner": "spec", "unit": "Hz", "note": "noise integration band, low edge" },
+    { "name": "f_hi", "label": "noise band to", "owner": "spec", "unit": "Hz", "note": "noise integration band, high edge" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "owner": "spec",
+      "unit": "V*m",
+      "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "owner": "spec",
+      "unit": "m",
+      "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
+    },
+    { "name": "vstar_floor", "label": "V* floor", "owner": "spec", "unit": "V" },
+    { "name": "vn_target", "label": "input noise", "owner": "spec", "unit": "V", "note": "integrated input noise, RMS" },
+    {
+      "name": "vos_target",
+      "label": "offset",
+      "owner": "spec",
+      "unit": "V",
+      "note": "the largest input offset, at the typed number of sigmas"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "owner": "spec",
+      "unit": "1",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
+    },
+    {
+      "name": "V_ds",
+      "label": "V_DS",
+      "owner": "spec",
+      "unit": "V",
+      "note": "drain bias the sizing slices at, stated by the designer: this sheet is one device and nothing on it sets the drain; body-grounded, so vsb = 0"
+    }
+  ],
+  "ports": ["in"],
+  "imposed": { "out": "V_ds", "in": "find" },
+  "transistors": [{ "name": "M1", "type": "n", "d": "out", "g": "in", "s": "gnd", "b": "gnd", "L": "L", "gm_id": "gm_id", "id": "I_bias" }],
+  "equations": [
+    {
+      "name": "vn_int",
+      "expr": "noise_rms(M1.svth, M1.fco, f_lo, f_hi, M1.ef)",
+      "unit": "V",
+      "note": "thermal floor over the band + flicker tail from the corner fco, at the slope ef"
+    },
+    { "name": "corner", "expr": "M1.fco", "unit": "Hz" },
+    { "name": "sigma_vth", "expr": "avt/sqrt(2*M1.W*L)", "unit": "V" },
+    { "name": "sigma_beta", "expr": "abeta/sqrt(2*M1.W*L)", "unit": "1" },
+    { "name": "sigma_vos", "expr": "sqrt(2)*sqrt(sigma_vth^2 + (sigma_beta/M1.gm_id)^2)", "unit": "V" },
+    { "name": "vos_max", "expr": "n_sigma*sigma_vos", "unit": "V" }
+  ],
+  "checks": [
+    { "id": "headroom", "label": "headroom", "kind": "critical", "lhs": "M1.vstar", "op": ">=", "rhs": "vstar_floor" },
+    { "id": "noise-spec", "label": "noise", "kind": "advisory", "lhs": "vn_int", "op": "<=", "rhs": "vn_target" },
+    { "id": "offset-spec", "label": "offset", "kind": "critical", "lhs": "vos_max", "op": "<=", "rhs": "vos_target" }
+  ]
+}

@@ -123,7 +123,7 @@ export interface Slot {
 export const slotsOf = (panelId: string, sheet: KeptSheet): Slot[] =>
   devicesNamed(sheet).map(({ path, kind, device }) => ({
     panelId,
-    sheet: sheet.title,
+    sheet: 'design' in sheet ? sheet.sheet.title : sheet.title,
     path,
     kind,
     binding: device,

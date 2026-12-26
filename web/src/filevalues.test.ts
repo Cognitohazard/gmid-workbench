@@ -119,8 +119,8 @@ describe('the numbers of a calculated sheet file', () => {
       shown(amplifier({ checks: [{ id: 'gain', kind: 'critical', lhs: 'A0', op: '>=', rhs }] }));
     expect([15, 19.5].map((rhs) => requirement(at(rhs), 'A0'))).toMatchInlineSnapshot(`
       [
-        "pass 20.4 +36 % | pass 19.88 +33 % | V_out=lo",
-        "amber 20.4 +5 % | amber 19.88 +2 % | V_out=lo",
+        "pass 20.4 +36 % | pass 19.88 +33 % | V(out)=lo",
+        "amber 20.4 +5 % | amber 19.88 +2 % | V(out)=lo",
       ]
     `);
   });
@@ -179,6 +179,48 @@ describe('the numbers of a calculated sheet file', () => {
         "M3: none",
         "M4: waits for V(tail)",
         "M5: waits for V(tail)",
+      ]
+    `);
+  });
+
+  it('say what a transistor misses at its worst point, and nothing for one that passes', () => {
+    const missed = (over: Parameters<typeof ota>[0]) => {
+      const { missesOf } = shown(ota(over)).values;
+      return Object.fromEntries(
+        ['M1', 'M2', 'M3', 'M4', 'M5'].flatMap((name) => {
+          const texts = missesOf(name).map((m) =>
+            withSpaces(
+              [m.status, m.what, m.valueHtml, m.marginHtml, m.whereHtml && `at ${m.whereHtml}`]
+                .filter(Boolean)
+                .join(' '),
+            ),
+          );
+          return texts.length ? [[name, texts]] : [];
+        }),
+      );
+    };
+    expect(missed({})).toEqual({});
+    // With the input this low, the tail transistor has no voltage left.
+    const { imposed, params } = ota();
+    expect(
+      missed({
+        imposed: { ...imposed, inp: 'V_cm', inn: 'V_cm' },
+        params: [
+          ...params!,
+          { name: 'V_cm', owner: 'spec', value: 1.1, unit: 'V', operatingRange: { min: 0.6 } },
+        ],
+      }),
+    ).toMatchInlineSnapshot(`
+      {
+        "M5": [
+          "fail saturation −123 mV at V_cm=lo",
+        ],
+      }
+    `);
+    const narrow = shown(ota(), { ...table, meta: { ...table.meta, minWidth: 5e-6 } }).values;
+    expect(narrow.missesOf('M1').map(({ what }) => what)).toMatchInlineSnapshot(`
+      [
+        "smallest width",
       ]
     `);
   });

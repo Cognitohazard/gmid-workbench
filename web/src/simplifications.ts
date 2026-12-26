@@ -1,12 +1,13 @@
-// Where a sheet file says that drain effects are ignored: in the whole sheet, in a block or in a
-// transistor. Each place holds one such statement, and the nearest one counts for a transistor. An edit
-// gives the change of the file.
+// Where a design says that drain effects are ignored: in the whole sheet, in a block or in a transistor. Each
+// place holds one such statement, and the nearest one counts for a transistor. An edit gives the change of the
+// sheet and its design.
 
 import { SIMPLIFICATION_NAMES, firstSimplification, sheetFile } from '@gmid/mostab-core';
 
-const { at, listOf, setKey, withEntry } = sheetFile;
+const { at, filled, listOf, setKey } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 type LinedSheet = sheetFile.LinedSheet;
 type Path = sheetFile.EntryPath;
 
@@ -53,21 +54,20 @@ export const freePlaces = (file: FileSheet): CoveredPlace[] =>
   });
 
 /** Ignores drain effects in a place, with V_DS at a typed size or else at V_GS. */
-export const ignoredIn = (file: FileSheet, place: CoveredPlace, vds?: number): sheetFile.Change =>
-  setKey(file, statementOf(place), [
+export const ignoredIn = (pair: Pair, place: CoveredPlace, vds?: number): sheetFile.Change =>
+  setKey(pair, statementOf(place), [
     vds === undefined ? DRAIN_EFFECTS_IGNORED : { name: DRAIN_EFFECTS_IGNORED, vds },
   ]);
 
 /** Moves the statement of a place to another one. */
-export const movedTo = (file: FileSheet, from: CoveredPlace, to: CoveredPlace): sheetFile.Change =>
-  setKey(
-    withEntry(file, statementOf(from), undefined),
-    statementOf(to),
-    at(file, statementOf(from)),
-  );
+export function movedTo(pair: Pair, from: CoveredPlace, to: CoveredPlace): sheetFile.Change {
+  const without = withoutStatement(pair, from);
+  const stated = at(filled(pair), statementOf(from));
+  return 'refused' in without ? without : setKey(without.pair, statementOf(to), stated);
+}
 
-export const withoutStatement = (file: FileSheet, place: CoveredPlace): sheetFile.Change =>
-  setKey(file, statementOf(place), undefined);
+export const withoutStatement = (pair: Pair, place: CoveredPlace): sheetFile.Change =>
+  setKey(pair, statementOf(place), undefined);
 
 /** The V_DS that a typed value starts at [V]: the size that the first transistor of the place has in the
  *  design, to three digits. A diode-connected transistor is left out. Undefined while there is none. */

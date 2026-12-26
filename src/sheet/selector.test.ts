@@ -6,16 +6,17 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
-import { atHalfMicron, REFS, loadLibrary, table, twoWayVgs } from './library.fixtures';
+import { table, twoWayVgs } from './library.fixtures';
 import { evaluateSheet } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import { describe as describeItem, lineText, verdictText } from './describe';
 import type { DeviceTable } from '../types';
 import { olderForm } from './lines.fixtures';
+import { OLDER_LIBRARY, olderHalfMicron, wholeOlder } from './file/older.fixtures';
 import type { SheetDoc } from './types';
 
 const pmos = signedMirrorDemo(table);
-const ota = atHalfMicron('otas/five-transistor-ota.json');
+const ota = olderHalfMicron('otas/five-transistor-ota');
 
 /** The 5T OTA with its load mirror on `load`, and ld_sign typed as `typed`. */
 function otaOn(load: DeviceTable, typed: number) {
@@ -26,7 +27,7 @@ function otaOn(load: DeviceTable, typed: number) {
       b.name === 'ldr' || b.name === 'ld' ? { ...b, device: 'p' } : b,
     ),
   });
-  return runSheet(doc, table, (id) => (id === 'p' ? load : undefined), REFS);
+  return runSheet(doc, table, (id) => (id === 'p' ? load : undefined));
 }
 
 describe('an axis-sign selector read from its table', () => {
@@ -117,9 +118,9 @@ describe('every library sheet with a selector, its p devices on a signed table',
   it('gives the same result whatever the sheet types, since the table sets the selector', () => {
     // The table's sign reaches what is read before the evaluation as well (the wiring's search
     // ranges), not only the evaluation's own values.
-    const withSelectors = loadLibrary().filter(({ doc }) =>
-      doc.params.some((p) => p.convention === 'axis-sign'),
-    );
+    const withSelectors = [...OLDER_LIBRARY.keys()]
+      .map((path) => ({ file: path, doc: wholeOlder(path) }))
+      .filter(({ doc }) => doc.params.some((p) => p.convention === 'axis-sign'));
     expect(withSelectors.length).toBeGreaterThan(5);
     for (const { file, doc } of withSelectors) {
       const at = (v: number) => {
@@ -128,7 +129,7 @@ describe('every library sheet with a selector, its p devices on a signed table',
           params: doc.params.map((p) => (p.convention === 'axis-sign' ? { ...p, value: v } : p)),
           blocks: doc.blocks?.map((b) => (b.doc?.polarity === 'p' ? { ...b, device: 'p' } : b)),
         });
-        const res = runSheet(typed, table, (id) => (id === 'p' ? pmos : undefined), REFS);
+        const res = runSheet(typed, table, (id) => (id === 'p' ? pmos : undefined));
         return { verdict: res.verdict?.verdict, values: res.values, ranges: res.ranges };
       };
       expect(at(-1), file).toEqual(at(1));
@@ -257,7 +258,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
       byPolarity: (p: 'n' | 'p') => (p === 'n' ? ['n'] : []),
       nameOf: (id: string) => id,
     });
-    const res = runSheet(ota, table, resolve, REFS);
+    const res = runSheet(ota, table, resolve);
     expect(res.warnings.map((w) => w.message)).toContain(
       'Block ld is not calculated, because no p-channel device is loaded. Load a p-channel table.',
     );

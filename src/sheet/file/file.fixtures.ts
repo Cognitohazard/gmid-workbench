@@ -4,8 +4,12 @@
 import { readFileSync } from 'node:fs';
 import type { LinedSheet } from '../lines';
 import type { SheetBlockReport, SheetResult } from '../types';
-import type { FileParam, FileSheet } from './form';
+import type { FileDesign, FileParam, FileSheet } from './form';
+import { filled } from './pair';
 import { readSheet } from './read';
+import { split } from './split';
+
+export { withSheets } from './library';
 
 const textOf = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8');
@@ -55,10 +59,12 @@ export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}):
     ...over,
   }) as FileSheet;
 
-/** What the calculation reads of a sheet file. A key that is undefined is left out, as in the text of a
- *  file. A sheet that can't be calculated as it is written is a mistake of the test. */
-export function linesOfFile(file: FileSheet): LinedSheet {
-  const { lines, findings, notYet, notInFile } = readSheet(JSON.parse(JSON.stringify(file)));
+/** What the calculation reads of a sheet file, with the numbers of a design where it has none itself. A key
+ *  that is undefined is left out, as in the text of a file. A sheet that can't be calculated as it is written
+ *  is a mistake of the test. */
+export function linesOfFile(file: FileSheet, design?: FileDesign): LinedSheet {
+  const copy = (held: object | undefined): unknown => held && JSON.parse(JSON.stringify(held));
+  const { lines, findings, notYet, notInFile } = readSheet(copy(file), copy(design));
   const wrong = [
     ...[...findings, ...notYet].map((f) => `${f.location}: ${f.message}`),
     ...notInFile.map((f) => `${f.location}: The sheet of this block is not in the file.`),
@@ -67,6 +73,14 @@ export function linesOfFile(file: FileSheet): LinedSheet {
   return lines;
 }
 
+/** A sheet with the numbers and the metadata of its design, as a file that comes without a design can have
+ *  them. */
+export const withTyped = (sheet: FileSheet, design: FileDesign): FileSheet => {
+  const file = filled({ sheet, design });
+  const { metadata } = design;
+  return metadata ? { ...file, metadata: { ...file.metadata, ...metadata } } : file;
+};
+
 /** A sheet of one transistor M1 that has no nodes, so it states its voltages. */
 export const oneTransistor = (states: object, over: Partial<FileSheet> = {}): FileSheet => ({
   formatVersion: 3,
@@ -74,6 +88,12 @@ export const oneTransistor = (states: object, over: Partial<FileSheet> = {}): Fi
   transistors: [{ name: 'M1', type: 'n', ...states }],
   ...over,
 });
+
+/** The lines of a sheet file with numbers, where a design names the table of some transistors, by address. */
+export function linesOnTables(file: FileSheet, tables: Record<string, string>): LinedSheet {
+  const { sheet, design } = split(file);
+  return linesOfFile(sheet, { ...design, tables: { ...design.tables, ...tables } });
+}
 
 /** A value to find from `min` to `max`, as a sheet file writes it. */
 export const sought = (name: string, min: number, max: number, unit?: string): FileParam => ({

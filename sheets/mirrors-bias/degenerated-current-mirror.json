@@ -1,177 +1,83 @@
 {
+  "formatVersion": 3,
   "title": "Degenerated current mirror",
-  "description": "A source-degenerated current mirror: each leg puts a resistor in series with the source. Degeneration does two things. It raises the output resistance by the local-feedback factor $(1 + (g_m + g_{mb})*R_s)$ — the resistor sits in the source, so the source-body generator feeds back through it exactly as $g_m$ does — so the output current holds steadier against the output node voltage. And it improves matching: a threshold mismatch now competes with the IR drop across $R_s$, so its effect on the current divides by $(1 + (g_m + g_{mb})*R_s)$; the threshold generator sits at the gate, so only $g_m$ converts it to a current — but the source lift it causes feeds back through both source-referred generators, so the same $(g_m + g_{mb})$ factor divides it. The price is headroom, the resistor drops $I*R_s$ that the output node must clear on top of the device saturation voltage. Both legs are arranged to drop the same $I_{in}*R_s$ at the target ratio (the K-times output leg uses $R_s/K$), so the two source nodes would sit at one potential if the output leg carried exactly $K*I_{in}$. It does not: the output device sits at a different drain voltage from the diode-connected reference, so it carries a little more or less, and its resistor drops that current times $R_s/K$. So the output device's source is solved, not typed: it is the node at which the device's own current, through $R_s/K$, drops exactly that node voltage. The output device shares the reference's gate node, so its gate-source voltage is the reference's gate (its diode drop above its own lifted source) less that node, and its source-body bias is the node. That is the degeneration feedback acting on the systematic error itself: a current above target lifts the source, which takes gate-source voltage away and pulls the current back, so the systematic-error equation reads the drain-voltage mismatch divided by roughly the local-feedback factor. The matching-improvement formula is exact only where threshold mismatch dominates; the LUT $g_{ds}$ and Pelgrom spread are the ground truth these equations annotate. Both gates sit on the reference's diode node, so no gate is a port; the output node is held at $V_{out}$, and the supply the reference's ideal source draws from is a port.",
-  "polarity": "n",
+  "description": "A source-degenerated current mirror: each leg puts a resistor in series with the source. Degeneration does two things. It raises the output resistance by the local-feedback factor $(1 + (g_m + g_{mb})*R_s)$ — the resistor sits in the source, so the source-body generator feeds back through it exactly as $g_m$ does — so the output current holds steadier against the output node voltage. And it improves matching: a threshold mismatch now competes with the IR drop across $R_s$, so its effect on the current divides by $(1 + (g_m + g_{mb})*R_s)$; the threshold generator sits at the gate, so only $g_m$ converts it to a current — but the source lift it causes feeds back through both source-referred generators, so the same $(g_m + g_{mb})$ factor divides it. The price is headroom, the resistor drops $I*R_s$ that the output node must clear on top of the device saturation voltage. Both legs are arranged to drop the same $I_{in}*R_s$ at the target ratio (the K-times output leg uses $R_s/K$), so the two source nodes would sit at one potential if the output leg carried exactly $K*I_{in}$. It does not: the output device sits at a different drain voltage from the diode-connected reference, so it carries a little more or less, and its resistor drops that current times $R_s/K$. So the output device's source is the node at which the device's own current, through $R_s/K$, drops exactly that node voltage. The output device shares the reference's gate node, so its gate-source voltage is the reference's gate (its diode drop above its own lifted source) less that node, and its source-body bias is the node. That is the degeneration feedback acting on the systematic error itself: a current above target lifts the source, which takes gate-source voltage away and pulls the current back, so the systematic-error equation reads the drain-voltage mismatch divided by roughly the local-feedback factor. The matching-improvement formula is exact only where threshold mismatch dominates; the LUT $g_{ds}$ and Pelgrom spread are the ground truth these equations annotate. Both gates sit on the reference's diode node, so no gate is a port; the output node is held at $V_{out}$, and the supply the reference's ideal source draws from is a port.",
   "params": [
-    {
-      "name": "I_in",
-      "label": "input current",
-      "value": 20e-6,
-      "unit": "A",
-      "role": "spec",
-      "note": "reference current",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "I_in", "label": "input current", "owner": "spec", "unit": "A", "note": "reference current" },
     {
       "name": "K",
       "label": "mirror ratio",
-      "value": 1,
-      "min": 1,
-      "max": 8,
+      "owner": "choice",
       "unit": "1",
-      "role": "choice",
-      "note": "mirror ratio W_out/W_ref; degeneration mirrors are usually 1:1, and the output leg scales its resistor to R_s/K to keep the IR drops matched",
-      "class": "independent"
+      "note": "mirror ratio W_out/W_ref; degeneration mirrors are usually 1:1, and the output leg scales its resistor to R_s/K to keep the IR drops matched"
     },
     {
       "name": "R_s",
       "label": "degeneration resistor",
-      "value": 5000,
-      "min": 100,
-      "max": 100000,
+      "owner": "choice",
       "unit": "ohm",
-      "role": "choice",
-      "note": "reference-leg source-degeneration resistor; the output leg uses R_s/K",
-      "class": "independent"
+      "note": "reference-leg source-degeneration resistor; the output leg uses R_s/K"
     },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.9,
-      "min": 0.05,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "DC voltage of the node the mirror serves",
-      "class": "independent"
-    },
-    {
-      "name": "k_s",
-      "label": "source voltage ratio",
-      "value": 1,
-      "min": 0,
-      "max": 2,
-      "unit": "1",
-      "role": "choice",
-      "solveFor": "k_src",
-      "note": "where the output device's source sits, as a multiple of the reference leg's degeneration drop I_in*R_s. Solved, not set: the output device's current through R_s/K is the source node's voltage, and that node sets the device's gate-source voltage under the shared gate and its body bias. The engine searches for the node at which the two agree; the stored value is never read. It is stated as a multiple of the reference leg's drop so that its range means the same thing whatever the resistor: 1 is that drop, which is where the node sits when the output leg carries exactly K times the input current; it settles a little above or below that where the output leg carries more or less. It is searched between 0, the source at ground, and 2, twice that drop: there the device has less gate-source voltage than the reference while the drop asks for twice its target current, so the node cannot lie beyond it. The V_s equation gives the node in volts"
-    },
-    {
-      "name": "L",
-      "label": "length",
-      "value": 1e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
-      "unit": "m",
-      "role": "choice"
-    },
-    {
-      "name": "gm_id_m",
-      "label": "gm/ID of m",
-      "value": 8,
-      "min": 4,
-      "max": 14,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "mirror inversion"
-    },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
+    { "name": "gm_id_m", "label": "gm/ID of m", "owner": "choice", "unit": "1/V", "note": "mirror inversion" },
     {
       "name": "avt",
       "label": "Pelgrom A_VT",
-      "value": 5e-9,
+      "owner": "spec",
       "unit": "V*m",
-      "role": "spec",
       "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
       "label": "Pelgrom A_β",
-      "value": 1e-8,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
       "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "err_target",
       "label": "current error",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the largest error of the output current: the random error at the typed number of sigmas, plus the systematic error. A longer L and a larger R_s lower both parts"
     },
     {
       "name": "n_sigma",
       "label": "mismatch sigmas",
-      "value": 3,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
-  "blocks": [
+  "ports": ["vsup"],
+  "imposed": { "vsup": "VDD", "out": null },
+  "transistors": [
     {
       "name": "ref",
-      "doc": {
-        "title": "Reference (diode) device",
-        "description": "The diode-connected reference, its source lifted I_in*R_s above ground by the degeneration resistor — the one device on this sheet whose current is typed, so that drop is exact. Its vds is the transistor's own diode drop; its source-body bias is the resistor drop. Exposes its width so the output side sizes as a unit-device multiple, and its gate-source voltage, which with the resistor drop places the gate the two devices share.",
-        "polarity": "n",
-        "params": [
-          {
-            "name": "I_ref",
-            "label": "reference current",
-            "value": 20e-6,
-            "unit": "A",
-            "role": "spec"
-          },
-          { "name": "L_r", "label": "L of r", "value": 1e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_r", "label": "gm/ID of r", "value": 8, "unit": "1/V", "role": "choice" },
-          {
-            "name": "vsb_r",
-            "label": "V_SB of r",
-            "value": 0.1,
-            "unit": "V",
-            "role": "spec",
-            "note": "source above ground by the reference-leg IR drop (body grounded)"
-          }
-        ],
-        "givens": { "L": "L_r", "id": "I_ref", "gm_id": "gm_id_r", "diode": true, "vsb": "vsb_r" },
-        "equations": [],
-        "checks": [
-          {
-            "id": "feasible-inversion",
-            "label": "gm/ID within the table",
-            "unit": "1/V",
-            "kind": "physical",
-            "lhs": "gm_id_r",
-            "op": "<=",
-            "rhs": "ceiling"
-          }
-        ],
-        "provides": ["W", "vgs", "gm_id"]
-      },
-      "params": {
-        "I_ref": "I_in",
-        "L_r": "L",
-        "gm_id_r": "gm_id_m",
-        "vsb_r": "I_in*R_s"
-      },
-      "nodes": { "d": "ngate", "g": "ngate", "s": "sref", "b": "gnd" }
-    }
+      "label": "Reference (diode) device",
+      "type": "n",
+      "d": "ngate",
+      "g": "ngate",
+      "s": "sref",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id_m",
+      "note": "The diode-connected reference, its source lifted I_in*R_s above ground by the degeneration resistor — the one device on this sheet whose current is typed, so that drop is exact. Its vds is the transistor's own diode drop; its source-body bias is the resistor drop."
+    },
+    { "name": "out", "label": "Output device", "type": "n", "d": "out", "g": "ngate", "s": "sout", "b": "gnd", "L": "L", "W": "K*ref.W" }
   ],
-  "givens": {
-    "L": "L",
-    "W": "K*ref__W",
-    "vgs": "ref__vgs + I_in*R_s - k_s*I_in*R_s",
-    "vds": "V_out - k_s*I_in*R_s",
-    "vsb": "k_s*I_in*R_s",
-    "region": "saturation"
-  },
+  "elements": [
+    { "name": "rs_ref", "kind": "R", "between": ["sref", "gnd"], "value": "R_s" },
+    { "name": "rs_out", "kind": "R", "between": ["sout", "gnd"], "value": "R_s/K" },
+    { "name": "iref", "kind": "I", "between": ["vsup", "ngate"], "value": "I_in" }
+  ],
   "equations": [
     {
       "name": "I_out",
-      "expr": "id",
+      "expr": "out.id",
       "unit": "A",
-      "note": "the output device's current, read off the table at the gate-source voltage, body bias and drain voltage the solved source node gives it"
+      "note": "the output device's current, read off the table at the gate-source voltage, body bias and drain voltage the source node gives it"
     },
     { "name": "I_target", "expr": "K*I_in", "unit": "A" },
     {
@@ -196,42 +102,37 @@
       "name": "V_s",
       "expr": "k_s*V_deg",
       "unit": "V",
-      "note": "the output device's source node, in volts: the solved multiple of the reference leg's drop. It is the output device's body bias, the shared gate less it is its gate-source voltage, and the output voltage less it is its drain-source voltage. With the multiple solved it is the output device's current times R_s_out"
+      "note": "the output device's source node, in volts. It is the output device's body bias, the shared gate less it is its gate-source voltage, and the output voltage less it is its drain-source voltage. It is the output device's current times R_s_out"
     },
     {
       "name": "k_src",
       "expr": "I_out*R_s_out/V_deg",
       "unit": "1",
-      "note": "the output device's own current through the output-leg resistor, as a multiple of the reference leg's drop: where that current puts the source node. k_s is solved to this"
+      "note": "the output device's own current through the output-leg resistor, as a multiple of the reference leg's drop: where that current puts the source node."
     },
     {
       "name": "V_out_min",
-      "expr": "V_s + vdsat",
+      "expr": "V_s + out.vdsat",
       "unit": "V",
       "note": "the output compliance floor: the output device's saturation voltage on top of the drop across its resistor (the headroom cost of degeneration). The output device's saturation region holds the output above it"
     },
     {
       "name": "Rout",
-      "expr": "ro*(1 + (gm + gmb)*R_s_out) + R_s_out",
+      "expr": "out.ro*(1 + (out.gm + out.gmb)*R_s_out) + R_s_out",
       "unit": "ohm",
-      "note": "output resistance boosted by local series feedback, with the resistor's own series contribution added back. Both source-referred generators feed back through R_s_out, so gmb belongs inside the factor; the trailing R_s_out adds about 1% at these defaults"
+      "note": "output resistance boosted by local series feedback, with the resistor's own series contribution added back. Both source-referred generators feed back through R_s_out, so gmb belongs inside the factor; the trailing R_s_out adds about 1 % in the example"
     },
-    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)", "unit": "1" },
+    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref.W, L, ref.gm_id)", "unit": "1" },
     {
       "name": "irel_out",
-      "expr": "pelgrom_irel(avt, abeta, W, L, gm_id)",
+      "expr": "pelgrom_irel(avt, abeta, out.W, L, out.gm_id)",
       "unit": "1",
       "note": "the OUTPUT device's own inversion level, read back from its operating point"
     },
-    {
-      "name": "sigma_ratio_raw",
-      "expr": "sqrt(irel_ref^2 + irel_out^2)",
-      "unit": "1",
-      "note": "undegenerated K:1 ratio spread"
-    },
+    { "name": "sigma_ratio_raw", "expr": "sqrt(irel_ref^2 + irel_out^2)", "unit": "1", "note": "undegenerated K:1 ratio spread" },
     {
       "name": "sigma_ratio",
-      "expr": "sigma_ratio_raw/(1 + (gm + gmb)*R_s_out)",
+      "expr": "sigma_ratio_raw/(1 + (out.gm + out.gmb)*R_s_out)",
       "unit": "1",
       "note": "degeneration divides the current spread by the local-feedback factor; estimate, exact only where threshold mismatch dominates"
     },
@@ -240,35 +141,15 @@
       "expr": "n_sigma*sigma_ratio + abs(sys_err)",
       "unit": "1",
       "note": "the current error that the target limits: n_sigma standard deviations of the random error, plus the systematic error"
-    }
-  ],
-  "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_m",
-      "op": "<=",
-      "rhs": "ceiling"
     },
     {
-      "id": "current-error",
-      "label": "current error",
-      "kind": "spec",
-      "lhs": "err_max",
-      "op": "<=",
-      "rhs": "err_target"
+      "name": "k_s",
+      "label": "source voltage ratio",
+      "expr": "k_src",
+      "unit": "1",
+      "note": "where the output device's source sits, as a multiple of the reference leg's degeneration drop I_in*R_s. The output device's current through R_s/K is the source node's voltage. That node sets the device's gate-source voltage under the shared gate and its body bias. It is stated as a multiple of the reference leg's drop, so that it means the same for every resistor: 1 is that drop, which is where the node sits when the output leg carries exactly K times the input current; it settles a little above or below that where the output leg carries more or less. The V_s equation gives the node in volts"
     }
   ],
-  "provides": ["Rout"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "ngate", "s": "sout", "b": "gnd" },
-  "levels": { "out": "V_out" },
-  "elements": [
-    { "name": "rs_ref", "kind": "R", "between": ["sref", "gnd"], "value": "R_s" },
-    { "name": "rs_out", "kind": "R", "between": ["sout", "gnd"], "value": "R_s/K" },
-    { "name": "iref", "kind": "I", "between": ["vsup", "ngate"], "value": "I_in" }
-  ],
-  "ports": ["vsup"]
+  "checks": [{ "id": "current-error", "label": "current error", "kind": "critical", "lhs": "err_max", "op": "<=", "rhs": "err_target" }],
+  "provides": ["Rout"]
 }

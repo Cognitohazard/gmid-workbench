@@ -1,0 +1,23 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/cmos-inverter-amp",
+  "values": {
+    "VDD": 1.8,
+    "V_out": 0.9,
+    "CL": 2e-12,
+    "GBW_target": 1e7,
+    "Av_target": 20,
+    "vn_target": 1.5e-8,
+    "cdd_per_um": 3.5e-16,
+    "I_bias": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "n.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "n.gm_id": {
+      "value": 7,
+      "range": { "min": 6, "max": 18 },
+      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input voltage, and through it the PMOS: a higher gm/ID here lowers the input voltage and hands the PMOS more gate-source voltage, pushing it further into strong inversion. The example puts the input voltage at the mid-supply output voltage, the trip point, on sky130 at the typical corner; on a process with lower thresholds the same inversion level puts the input lower and leaves the PMOS deeper in strong inversion"
+    },
+    "p.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } }
+  },
+  "metadata": { "sweeps": { "V_out": { "min": 0.3, "max": 1.5 } } }
+}

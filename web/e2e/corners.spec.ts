@@ -1,34 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
-  loadDemo,
-  pickSheet,
-  confirmImport,
-  openSettings,
-  closeSettings,
-  setPickerBound,
   addSheet,
-  conditionChips,
-  conditionChip,
-  designateNominal,
   clearNominal,
-  selectCondition,
-  selectTable,
-  removeTable,
+  closeSettings,
+  conditionChip,
+  conditionChips,
+  confirmImport,
+  designateNominal,
+  deviceDetails,
   deviceOptions,
+  loadDemo,
+  openNoise,
+  openSettings,
+  overlayChoices,
   overlayMenu,
   overlayTable,
+  pickSweep,
   qaList,
+  removeTable,
+  selectCondition,
+  selectTable,
+  setPickerBound,
+  sheetTab,
+  sizingFields,
   storedRows,
   tablesChecked,
-  overlayChoices,
-  deviceDetails,
-  sheetTab,
-  sheetSide,
-  openNoise,
-  sizingFields,
   typeSizing,
 } from './helpers';
+import { outcome, requirement, valueField } from './circuit';
 
 const SCREENS = 'e2e/__screens__';
 const FIX = 'e2e/fixtures';
@@ -38,6 +38,59 @@ const FIX = 'e2e/fixtures';
 async function load(page: Page, ...names: string[]): Promise<void> {
   await page.locator('.load input[type=file]').setInputFiles(names.map((n) => `${FIX}/${n}`));
   await confirmImport(page);
+}
+
+/** A transistor with a stated drain voltage. The bias of its gate follows. */
+const transistor = (name: string, out: string, gmId: number) => ({
+  ...{ name, type: 'n', d: out, g: `in_${name}`, s: 'gnd', b: 'gnd' },
+  ...{ L: 5e-7, gm_id: gmId, id: 2e-5 },
+});
+/** One transistor and its gain, which its table alone sets. */
+const GAIN = {
+  formatVersion: 3,
+  title: 'Gain on its own device',
+  imposed: { out: 0.5, in_M1: 'find' },
+  transistors: [transistor('M1', 'out', 12)],
+  equations: [{ name: 'A', expr: 'M1.gm_gds' }],
+};
+/** The same transistor beside a second one, which takes a table of its own. */
+const GAIN_AND_LOAD = {
+  ...GAIN,
+  title: 'Gain with an ambiguous load',
+  imposed: { ...GAIN.imposed, out2: 0.5, in_ld: 'find' },
+  transistors: [...GAIN.transistors, transistor('ld', 'out2', 10)],
+};
+
+/** Loads a sheet file and opens it from the list. */
+async function openFile(page: Page, sheet: { title: string }): Promise<Locator> {
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'sheet.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sheet)),
+  });
+  await addSheet(page, sheet.title);
+  return page.locator('.grid .panel').last();
+}
+
+/** The menu that chooses the table of a transistor. It stands in the form of the transistor. */
+async function tableMenu(sp: Locator, name: string): Promise<Locator> {
+  const design = sp.locator('[data-file-design]');
+  const form = design.getByRole('form', { name, exact: true });
+  if (!(await form.isVisible()))
+    await design.getByRole('button', { name: `form of ${name}`, exact: true }).click();
+  return form.locator('select[name="device"]');
+}
+async function chooseTable(sp: Locator, name: string, device: string): Promise<void> {
+  const menu = await tableMenu(sp, name);
+  const value = await menu
+    .locator('option')
+    .evaluateAll(
+      (os, device) =>
+        os.map((o) => o as HTMLOptionElement).find((o) => o.textContent?.includes(device))?.value,
+      device,
+    );
+  expect(value).toBeTruthy();
+  await menu.selectOption(value!);
 }
 
 /** Two drops dispatched in the SAME task, so the second selection provably supersedes the first
@@ -186,7 +239,7 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
   await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_demo claims this condition, and this sheet is sized on it. Remove all but one of them.',
+    'More than one table of the device nmos_demo claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
   );
 
   // Removing one settles it, and the design evaluates again.
@@ -198,68 +251,26 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
   expect(errors).toEqual([]);
 });
 
-test('a block whose device more than one table claims at the sizing condition: the engine says so, and its fix', async ({
+test('a transistor whose device more than one table claims at the sizing condition: the line says so, and its fix', async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
-  // The child's device, nmos_twice: two characterizations at the same condition. The sheet's own
-  // device: the demo, at tt and at ss.
+  // Two tables of nmos_twice at the same condition, and the demo at tt and at ss.
   await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await selectTable(page, 'nmos_demo', 'tt');
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'ambiguous-load.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(
-      JSON.stringify({
-        title: 'Gain with an ambiguous load',
-        formatVersion: 2,
-        nodes: 'none',
-        polarity: 'n',
-        params: [{ name: 'L', value: 5e-7 }],
-        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
-        equations: [{ name: 'A', expr: 'gm_gds' }],
-        checks: [],
-        blocks: [
-          {
-            name: 'ld',
-            doc: {
-              title: 'load',
-              polarity: 'n',
-              params: [],
-              givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
-              equations: [],
-              checks: [],
-            },
-          },
-        ],
-      }),
-    ),
-  });
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Gain with an ambiguous load');
-  // Bind the block to the device two tables claim.
-  const dsel = sp.locator('.suse[data-block="ld"] .dsel');
-  const child = await dsel
-    .locator('option')
-    .evaluateAll(
-      (os) =>
-        os.map((o) => o as HTMLOptionElement).find((o) => o.textContent?.includes('nmos_twice'))
-          ?.value,
-    );
-  await dsel.selectOption(child!);
+  const sp = await openFile(page, GAIN_AND_LOAD);
+  await chooseTable(sp, 'ld', 'nmos_twice');
 
-  // The design is sized around the block and is undetermined, in the engine's words, with the fix
-  // for this problem — not a load prompt, which is for a table that is missing.
+  // The verdict is undetermined, with the fix for this problem. A prompt to load a table is for one
+  // that is missing.
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'claims this condition, and block ld is sized on it. Remove all but one of them.',
+    'claims this condition, and transistor ld is sized on it. Remove all but one of them.',
   );
-  await expect(sp.locator('[data-load-prompt]')).toHaveCount(0);
   await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
 
   // Over both conditions, the sized row reads its centre's own word.
@@ -275,32 +286,14 @@ test('a device whose only condition more than one table claims: the sheet is siz
 }) => {
   await page.goto('/');
   await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv');
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'gain.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(
-      JSON.stringify({
-        title: 'Gain on its own device',
-        formatVersion: 2,
-        nodes: 'none',
-        polarity: 'n',
-        params: [{ name: 'L', value: 5e-7 }],
-        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
-        equations: [{ name: 'A', expr: 'gm_gds' }],
-        checks: [],
-      }),
-    ),
-  });
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Gain on its own device');
+  const sp = await openFile(page, GAIN);
   // Never "not calculated", and no designate choice: the badge is the engine's verdict, and the
   // line names the device and its fix.
   await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_twice claims this condition, and this sheet is sized on it. Remove all but one of them.',
+    'More than one table of the device nmos_twice claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
   );
 });
 
@@ -314,25 +307,7 @@ test('a sheet sized where more than one table of its own device claims the condi
   // and the design can still be asked to size at tt.
   await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv', 'twice-ss.mostab.csv');
   await designateNominal(page, 'ss@-40');
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'gain.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(
-      JSON.stringify({
-        title: 'Gain on its own device',
-        formatVersion: 2,
-        nodes: 'none',
-        polarity: 'n',
-        params: [{ name: 'L', value: 5e-7 }],
-        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
-        equations: [{ name: 'A', expr: 'gm_gds' }],
-        checks: [],
-      }),
-    ),
-  });
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Gain on its own device');
+  const sp = await openFile(page, GAIN);
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="tt"] input').check();
   await sp.locator('[data-corner-condition="ss@-40"] input').uncheck();
@@ -342,9 +317,9 @@ test('a sheet sized where more than one table of its own device claims the condi
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_twice claims this condition, and this sheet is sized on it. Remove all but one of them.',
+    'More than one table of the device nmos_twice claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
   );
-  await expect(sp.locator('[data-load-prompt]')).toHaveCount(0);
+  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -386,8 +361,8 @@ test('staged import: one selection is one transaction — superseded, duplicated
   // The first file that actually imported is the active one.
   await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
-  // Kinds mix inside one selection: the sheet joins the library and the table joins the bench,
-  // out of the same transaction (and a table already loaded is refreshed in place, not doubled).
+  // Kinds mix inside one selection: the sheet opens and goes into My library, and the table waits on
+  // the import screen. A table that is already loaded is refreshed in place, not doubled.
   await page.locator('.load input[type=file]').setInputFiles([
     {
       name: 'mixed-block.json',
@@ -409,6 +384,9 @@ test('staged import: one selection is one transaction — superseded, duplicated
       buffer: readFileSync(`${FIX}/sample.mostab.csv`),
     },
   ]);
+  await confirmImport(page);
+  await expect(page.getByLabel('Title of the sheet')).toHaveValue('Mixed block');
+  await page.locator('[data-view="viewer"]').click();
   await expect(deviceOptions(page)).toHaveCount(2);
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-import="mixed-block"]')).toBeVisible();
@@ -425,7 +403,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  // The demo at two conditions, plus a device characterized at tt only — the child bound to it
+  // The demo at two conditions, plus a device characterized at tt only. A transistor on that device
   // has nothing to evaluate at ss.
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
@@ -433,9 +411,8 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await selectTable(page, 'nmos_demo', 'tt');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
-  await addSheet(page);
+  await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
 
   // One condition: today's verdict, now saying which condition it belongs to.
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
@@ -461,26 +438,24 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The badge gives the verdict at the worst condition, and the count says how many comply.
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
-  // Every check row says where that check is tightest over the points measured: the gain target
-  // is missed in a corner check, at its own operating point.
-  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
-  );
+  // The row of a requirement reads its worst condition, and names it.
+  const gain = requirement(sp, 'gain');
+  await expect(outcome(gain)).toHaveAccessibleName('not met');
+  await expect(gain).toContainText(/at ss\s·\s−40\s°C/);
   // The line under the title counts the conditions that fail, and names the worst miss with its own.
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
     /^\s*Non-compliant at 1 of 2 conditions\s+✗ gain [\d.]+\u00a0dB \/ [\d.]+\u00a0dB −\d+\u00a0% at ss, −40\u00a0°C/,
   );
-  await sp.locator('.srules').screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
+  await gain.screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
 
-  // A child bound to a device that is not characterized at every condition: that condition is
-  // NOT EVALUATED and says which device is missing — never counted as a design that fails.
-  const child = sp.locator('.suse', { hasText: 'cs' });
-  await child.locator('.dsel').selectOption({ label: 'nch_lvt' });
+  // A transistor on a device that has no table at one condition: that condition is not calculated
+  // and says which device is missing. It never counts as a design that fails.
+  await chooseTable(sp, 'cs', 'nch_lvt');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('nch_lvt');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toContainText('non-compliant');
-  // With the child on that device the tt run starts and does not complete, because the child
-  // states a drain voltage and that table sweeps only length and gate voltage. No condition gives
+  // With the transistor on that device the tt run starts and does not complete, because the node
+  // `x` states its drain voltage and that table sweeps only length and gate voltage. No condition gives
   // an answer, so the badge says undetermined, and the count keeps the condition that ran apart
   // from the one that has no table.
   await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
@@ -500,7 +475,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // One condition is its own question, wherever it is: looking at the ss table alone sizes the
   // design THERE — no table of conditions, the verdict stamped with ss, and the one-point tools
   // back. Holding the nominal design is what asking about several conditions means.
-  await child.locator('.dsel').selectOption({ index: 0 });
+  await (await tableMenu(sp, 'cs')).selectOption({ index: 0 });
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
@@ -561,10 +536,9 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await selectCondition(page, 'tt');
-  await addSheet(page);
+  await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
   // This cascode complies where it is sized, and misses its gain target at ss.
-  await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant', {
@@ -580,64 +554,21 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
   expect(places.copied.some((l) => l.includes('non-compliant at 1 of 2 conditions'))).toBe(true);
 });
 
-/** A transistor whose gate voltage sets the voltage of its source, on a second transistor. The
- *  gate has a lower end of its range at which no source voltage satisfies the equation. */
-function followerSheet() {
-  const volt = (name: string, value: number) => ({ name, value, unit: 'V', class: 'independent' });
-  const leaf = (givens: Record<string, string>, params: [string, number][]) => ({
-    title: 'n-channel transistor',
-    polarity: 'n',
-    params: params.map(([name, value]) => ({ name, value })),
-    givens: { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', ...givens },
-    equations: [],
-    checks: [],
-    provides: ['vgs', 'id'],
-  });
-  return {
-    title: 'Source follower with a gate range',
-    polarity: 'n',
-    formatVersion: 2,
-    params: [
-      volt('VDD', 0.9),
-      volt('VG', 0.85),
-      { name: 'I', value: 1e-5, unit: 'A', class: 'independent' },
-      {
-        name: 'V_x',
-        value: 0.2,
-        unit: 'V',
-        min: 0.05,
-        max: 0.8,
-        designConstraint: { lhs: 'V_x + m__vgs', rhs: 'VG' },
-      },
-    ],
-    equations: [],
-    checks: [],
-    levels: { vdd: 'VDD', g: 'VG' },
-    ports: ['b'],
-    blocks: [
-      {
-        name: 'm',
-        doc: leaf({ vsb: 'vs' }, [
-          ['Id', 1e-5],
-          ['vd', 0.7],
-          ['vs', 0.2],
-        ]),
-        params: { Id: 'I', vd: 'VDD - V_x', vs: 'V_x' },
-        nodes: { d: 'vdd', g: 'g', s: 'x', b: 'gnd' },
-      },
-      {
-        name: 'sink',
-        doc: leaf({ region: 'none' }, [
-          ['Id', 1e-5],
-          ['vd', 0.2],
-        ]),
-        params: { Id: 'I', vd: 'V_x' },
-        nodes: { d: 'x', g: 'b', s: 'gnd', b: 'gnd' },
-      },
-    ],
-    operatingRange: [{ name: 'low', set: { VG: '0.4' } }],
-  };
-}
+/** A source follower on an ideal current source. The voltage of its gate has a lower end at which the
+ *  source would need less than 0 V across it. */
+const FOLLOWER = {
+  formatVersion: 3,
+  title: 'Source follower with a gate range',
+  params: [
+    { name: 'VDD', owner: 'spec', value: 0.9, unit: 'V' },
+    { name: 'VG', owner: 'spec', value: 0.85, unit: 'V', operatingRange: { min: 0.4 } },
+  ],
+  imposed: { vdd: 'VDD', g: 'VG' },
+  transistors: [
+    { ...{ name: 'M1', type: 'n', d: 'vdd', g: 'g', s: 'x', b: 'gnd' }, L: 5e-7, gm_id: 10 },
+  ],
+  elements: [{ name: 'I1', kind: 'I', between: ['x', 'gnd'], value: 1e-5 }],
+};
 
 // Only these sizes were checked, so a corner where they have no operating point makes the sheet
 // non-compliant. Infeasible is the word for a proof that no sizes work.
@@ -646,29 +577,22 @@ test('sheet panel: a corner with no operating point makes the sheet non-complian
 }) => {
   await page.goto('/');
   await load(page, 'demo.mostab.csv');
-  const sheet = followerSheet();
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'follower.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(sheet)),
-  });
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, sheet.title);
+  const sp = await openFile(page, FOLLOWER);
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
+  // The highest end that nobody states is the value itself, so it complies too.
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 2 of 3 corners');
   await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
-    /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV, range end low\s*$/,
+    /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV\s*$/,
   );
-  const chip = sp.locator('.sedge[data-range-end]');
+  const chip = sp.locator('.sedge[data-range-end="VG=lo"]');
   await expect(chip).toHaveAttribute('data-verdict', 'no-operating-point');
   const why = sp.locator('[data-verdict-sentence] [data-why]');
   await why.locator('summary').click();
-  await expect(why).toContainText('so no solution exists');
+  await expect(why).toContainText('The source I1 would need less than 0\u00a0V across it.');
   await sp.screenshot({ path: `${SCREENS}/sheet-no-operating-point.png` });
 });
 
-test('sheet panel: a block card gives the worst verdict of its own block, not that of the sheet', async ({
+test('sheet panel: the row of a transistor marks no fault for a requirement of the whole circuit', async ({
   page,
 }) => {
   test.slow();
@@ -683,9 +607,8 @@ test('sheet panel: a block card gives the worst verdict of its own block, not th
     'pmos-twin-ss.mostab.csv',
   );
   await selectTable(page, 'nmos_demo', 'tt');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   // The design sized at tt, checked at ss alone.
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
@@ -695,13 +618,9 @@ test('sheet panel: a block card gives the worst verdict of its own block, not th
   });
   const row = sp.locator('[data-corner-row="ss@-40"] .ccl');
   await expect(row).toHaveText('✗ non-compliant', { timeout: 60_000 });
-  // The offset of the amplifier fails, and every requirement of the input pair's own holds.
-  const card = sp.locator('.suse[data-block="in"]');
-  await expect(card).toHaveAttribute('data-verdict', 'feasible');
-  await card.locator('[data-block-toggle]').click();
-  await expect(card.locator('[data-block-reason]')).toHaveCount(0);
-  await card.scrollIntoViewIfNeeded();
-  await sp.screenshot({ path: `${SCREENS}/sheet-checked-block-card.png` });
+  // The offset of the amplifier fails, and the input pair itself is sized without a fault.
+  await expect(outcome(requirement(sp, 'offset'))).toHaveAccessibleName('not met');
+  await expect(sp.locator('[data-row="transistors.0"] [role="alert"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -751,9 +670,8 @@ test('sheet panel: the worker is sent the tables a job evaluates, and what the r
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await expect(conditionChips(page)).toHaveCount(2);
   await selectCondition(page, 'tt');
-  await addSheet(page);
+  await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   await expect(sp.locator('.scond')).toHaveText('at tt');
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
 
@@ -847,39 +765,40 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
   await expect(deviceOptions(page)).toHaveCount(2);
   await selectTable(page, 'nmos_demo'); // demo sizes the parent
 
-  await addSheet(page);
+  await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
 
-  // A document saved before `family:` bindings existed stores the raw table uid in the child's
-  // `device` — and that uid begins with the same word the `family:` form uses, which is exactly
-  // the string a prefix test would swallow. Patch the persisted layout to that older shape.
-  const patched = await page.evaluate(() => {
+  // A sheet of an earlier version can name one table by its stored id. The id of this table begins with
+  // the word that marks a device, so the start of the text does not tell the two apart.
+  const stored = await page.evaluate(() => {
     const reg = JSON.parse(localStorage.getItem('gmid.tables') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('family:demo'));
     if (!uid) return null;
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as {
-      tabs: { panels: { render: string; sheet?: { blocks?: { device?: string }[] } }[] }[];
-      sheets?: { render: string; sheet?: { blocks?: { device?: string }[] } }[];
+    interface Panel {
+      render: string;
+      pair?: { design: { tables?: Record<string, string> } };
+    }
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5') ?? '{}') as {
+      tabs: { panels: Panel[] }[];
+      sheets?: Panel[];
     };
     for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
-      if (p.render === 'sheet' && p.sheet?.blocks?.[0]) p.sheet.blocks[0].device = uid;
-    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
+      if (p.pair) p.pair.design.tables = { cs: uid };
+    localStorage.setItem('gmid.dash.v5', JSON.stringify(dash));
     return uid;
   });
-  expect(patched).toContain('family:demo');
+  expect(stored).toContain('family:demo');
 
   await page.reload();
   const sp2 = page.locator('.grid .panel').last();
-  const child = sp2.locator('.suse', { hasText: 'cs' });
-  // It resolved: the run was not refused for want of a device, the block carries a verdict of
-  // its own (whatever that verdict is on this small table) rather than the neutral state of a
-  // block nothing evaluated, and the menu shows the device it names instead of "not loaded".
-  await expect(child.locator('.susebind')).toBeVisible(); // it sized against that table
-  await expect(sp2.locator('[data-not-evaluated]')).toHaveCount(0);
-  await expect(sp2.locator('.pwarn', { hasText: /not loaded|not calculated/ })).toHaveCount(0);
-  await expect(child.locator('.dsel')).not.toContainText('not loaded');
-  await expect(child.locator('.dsel')).toContainText('family:demo');
+  // The transistor is sized on that table, and the menu names the device of the table.
+  await expect(valueField(sp2, 'gm/ID of M1')).toBeVisible();
+  await expect(sp2.locator('[data-feasibility]')).not.toHaveAttribute(
+    'data-verdict',
+    'not-calculated',
+  );
+  await expect((await tableMenu(sp2, 'cs')).locator('option:checked')).toHaveText('family:demo');
 
   expect(errors).toEqual([]);
 });
@@ -1010,7 +929,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // At the nominal condition the design is re-sized there for each value.
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('gm_id');
+  await pickSweep(sp, 'gm_id');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at tt for each value');
   await expect(sp.locator('.feas')).toContainText('The sheet is feasible for gm/ID');
@@ -1285,11 +1204,9 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
     ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await sheetSide(sp, 'result');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   const rows = sp.locator('.scorntab tbody tr');
   await expect(rows).toHaveCount(2);
@@ -1334,7 +1251,6 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   await expect(sp.locator('.scorntab')).toHaveAttribute('role', 'table');
   await expect(rows.first()).toHaveAttribute('role', 'row');
   await expect(rows.first().locator('td').first()).toHaveAttribute('role', 'cell');
-  await expect(sp.locator('.srules')).toHaveAttribute('role', 'table');
   // An empty cell takes no place in the line.
   const gaps = await sp.evaluate((panel) =>
     [...panel.querySelectorAll('.scorntab td')]

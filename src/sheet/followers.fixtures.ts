@@ -42,6 +42,15 @@ export const follower = (
   m1: object = {},
 ): LinedSheet => circuit({ in: vg }, [top('M1', 'vdd in out gnd', m1), sink('M2', 'out')], more);
 
+/** A follower with a typed width over an ideal source that takes its current. Where the gate is lower than the
+ *  gate-source voltage at that current, the source has less than 0 V across it, so no operating point exists. */
+export const onSource = (vg: number, m1: object = {}): LinedSheet => {
+  const { id, ...m } = top('M1', 'vdd in out gnd', m1) as FileTransistor & { id: number };
+  return circuit({ in: vg }, [m as FileTransistor], {
+    elements: [{ name: 'I0', kind: 'I', between: ['out', 'gnd'], value: id }],
+  });
+};
+
 /** The follower with its gate voltage to find, from a relation that the sheet requires. */
 export const constrained = (
   left: string,

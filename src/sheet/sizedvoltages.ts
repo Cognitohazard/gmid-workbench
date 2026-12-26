@@ -5,6 +5,7 @@
 // What a search finds besides a voltage, such as a current or a resistance, stays out, and so does each
 // voltage that waits for such a value. Pure; zero DOM.
 
+import { nodeOfName } from '../expr';
 import type { Circuit } from './circuit';
 import { circuitOfVoltages, type FromNode } from './driven';
 import { farthestOutside, lackingAxis, type LimitsBy, type Range } from './currentspan';
@@ -20,7 +21,7 @@ import type { SizedCircuit } from './onepoint';
 import type { ProofGap } from './proof';
 import type { NoPointDirection, OpenLoop } from './states';
 import { sourceNodes } from './sources';
-import { solvedReadBy } from './structure';
+import { sheetOf, solvedReadBy } from './structure';
 import { shiftsOfSized } from './tableshift';
 
 /** The operating points of a sheet with the searched voltages that they give. */
@@ -48,6 +49,32 @@ export function sizedVoltages(
   if (!of) return undefined;
   const { points, isAll } = of.open.pointsFor([...of.ways.values()].map(({ node }) => node));
   return { isAll, points: points.map((point) => valuesAt(of.ways, point)) };
+}
+
+/**
+ * The searched node voltages for which nothing looks for every operating point (sizedVoltages), although each
+ * transistor has a known width and length. An example is the voltages of a differential pair where a required gm
+ * sets the voltage of the gate of the tail transistor.
+ *
+ * A voltage that waits for another kind of value to find is not among them. Neither is one of a simplified circuit,
+ * which gives no verdict.
+ */
+export function uncheckedIn(circuit: Circuit, among: readonly string[]): readonly string[] {
+  if (!among.length || isSimplified(circuit)) return [];
+  const checked = openedFor(circuit, among)?.ways;
+  const waitsOnlyForVoltages = (name: string): boolean => {
+    const all = new Set([name]);
+    for (const x of all) for (const other of solvedReadBy(circuit.graph, x)) all.add(other);
+    return [...all].every((x) => nodeOfName(x.slice(sheetOf(x).length)) !== undefined);
+  };
+  const left = among.filter((name) => !checked?.has(name) && waitsOnlyForVoltages(name));
+  if (!left.length) return [];
+  const { flat, sizedOn } = circuitOfVoltages(circuit, left, true);
+  const isSized = flat.devices.every((device) => {
+    const { W, L } = sizedOn(device);
+    return W !== undefined && L !== undefined;
+  });
+  return isSized ? left : [];
 }
 
 /** The only operating point where a node can lie beyond the sources too, and an ideal current source that would have
@@ -243,12 +270,15 @@ interface Opened {
   readonly ways: ReadonlyMap<string, FromNode>;
 }
 
+const isSimplified = ({ levels }: Circuit): boolean =>
+  [...levels.values()].some((level) => level.bySimplification);
+
 function openedFor(
   circuit: Circuit,
   among: readonly string[],
   limitsBy: LimitsBy = 'table',
 ): Opened | undefined {
-  if ([...circuit.levels.values()].some((level) => level.bySimplification)) return undefined;
+  if (isSimplified(circuit)) return undefined;
   const waitsFor = (name: string, left: readonly string[]): boolean =>
     solvedReadBy(circuit.graph, name).some((x) => among.includes(x) && !left.includes(x));
   let names = among;

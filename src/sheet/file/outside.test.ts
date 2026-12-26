@@ -2,9 +2,9 @@
 
 import { describe, expect, it } from 'vitest';
 import type { FileElement, FileSheet } from './form';
-import { sheetFromNetlist } from './fromnetlist';
-import { LDO } from './fromnetlist.fixtures';
+import { ldoPair } from './fromnetlist.fixtures';
 import { outsideWords } from './outside';
+import { filled } from './pair';
 import { readSheet } from './read';
 
 /** The word of each voltage and of each component of the test bench, by its node or its name. */
@@ -50,8 +50,7 @@ const ota = (
 
 describe('the word for a part outside the circuit', () => {
   it('follows from the connections of an LDO', () => {
-    const { file } = sheetFromNetlist(LDO);
-    expect(wordsOf(file!)).toEqual({
+    expect(wordsOf(filled(ldoPair()))).toEqual({
       VIN: 'supply',
       VREF: 'reference',
       Ibias: 'bias current',

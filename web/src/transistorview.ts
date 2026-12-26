@@ -80,12 +80,12 @@ const OF_POINT = [GM_ID, 'vstar', 'ft'];
 
 /** The value `quantity` of a transistor, by the name that the tables have for it. */
 export function viewedValue(
-  counted: Pick<CountedFile, 'file' | 'lines'>,
+  counted: Pick<CountedFile, 'pair' | 'file' | 'lines'>,
   rows: Pick<FileRows, 'notes' | 'messages' | 'itemFor'>,
   row: TransistorRow,
   quantity: string,
 ): ViewedValue {
-  const { file } = counted;
+  const { pair, file } = counted;
   const { itemFor } = rows;
   const own = idOf(row.path);
   const setBy = (names: readonly string[], to = own): ViewedValue => ({
@@ -118,7 +118,7 @@ export function viewedValue(
   }
   const point = stated.filter((s) => OF_POINT.includes(s.quantity)).map((s) => s.quantity);
   if (quantity === 'id' && !stated.some((s) => s.quantity === 'gm')) {
-    const nodes = balancesOfCurrent(file, row);
+    const nodes = balancesOfCurrent(pair, row);
     if (nodes.length === 1)
       return setBy([`KCL at ${nodeName(nodes[0])}`], itemFor(nodeVoltageName(nodes[0])).to);
     return nodes.length ? setBy(['KCL']) : setBy(['W', qPlain('vgs')]);
@@ -136,7 +136,7 @@ export function viewedValue(
 /** What stands in a field of a row: a number that the designer chooses, or what gives the value. A text
  *  with a mistake stays in its field, beside its message. */
 function fieldValue(
-  { file, lines }: Pick<CountedFile, 'file' | 'lines'>,
+  { pair, lines }: Pick<CountedFile, 'pair' | 'lines'>,
   { notes, messages }: Pick<FileRows, 'notes' | 'messages'>,
   field: FieldView,
 ): ViewedValue {
@@ -148,14 +148,12 @@ function fieldValue(
   }
   if (state === 'typed' && field.number === undefined && !messages.has(id))
     return { setBy: `The equation ${field.text} sets it`, to: id };
-  const definition = sheetFile.entryOf(file, 'value', sheetFile.at(file, path));
-  const said = sheetFile.at(file, definition ? [...definition, 'value'] : path);
-  const name = definition && sheetFile.at(file, [...definition, 'name']);
+  const { value, name } = sheetFile.statedAt(pair, path);
   const isChoice = lines.params.some((p) => p.name === name && p.role === 'choice');
   return {
     field,
-    number: typeof said === 'number' ? said : undefined,
-    choice: isChoice ? String(name) : undefined,
+    number: typeof value === 'number' ? value : undefined,
+    choice: isChoice ? name : undefined,
     to: id,
   };
 }

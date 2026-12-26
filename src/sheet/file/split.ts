@@ -9,20 +9,22 @@
 
 import { FINGER } from '../lines';
 import { FILE_VERSION, PATH_SEP, isObject } from '../types';
-import { blockIn, insideOf, limitOf, numberOf, targetIn, wordsOf } from './address';
+import { addressAt, blockIn, insideOf, numberOf, targetIn, wordsOf } from './address';
 import { at, entryOf, keysOf, listOf, readsOf, stated, withEntry } from './entries';
-import { fieldsOf, ownName } from './fields';
+import { RATIO, fieldsOf, ownName } from './fields';
 import {
   FIND,
   type DesignRequirement,
   type DesignValue,
+  type FileBlock,
   type FileDesign,
   type FileHeadroom,
   type FileParam,
   type FileSheet,
   type FileSimplification,
 } from './form';
-import { nodeVoltage, reads } from './names';
+import { short } from './held';
+import { reads } from './names';
 import type { EntryPath } from './text';
 import { sheetFinger, type Field } from './typed';
 
@@ -42,14 +44,6 @@ const fieldsIn = (file: FileSheet): { path: EntryPath; field: Field }[] => [
   ...fieldsOf(file),
   ...(file[FINGER] === undefined ? [] : [{ path: [FINGER], field: sheetFinger }]),
 ];
-
-/** The address of the number in a field. */
-function addressAt(file: FileSheet, [list, i, key, name]: EntryPath): string {
-  if (list === 'imposed') return nodeVoltage(String(i));
-  if (list === 'required' || list === FINGER) return String(i ?? list);
-  const of = String(at(file, [list, i, list === 'checks' ? 'id' : 'name']));
-  return list === 'checks' ? limitOf(of) : `${of}${PATH_SEP}${String(name ?? key)}`;
-}
 
 /** Everything in a sheet that belongs to a design, without the sheets of its blocks. */
 function movedFrom(file: FileSheet): Moved[] {
@@ -213,7 +207,10 @@ function madeNames(sheet: FileSheet, design: Partial<Loose>): Map<string, EntryP
     const definition = entryOf(sheet, 'value', name);
     if (definition?.[0] !== 'params') continue;
     const param = at(sheet, definition) as FileParam;
-    const isSame = param.owner === field.owner && param.unit === field.unit;
+    // The requirement says that its limit is in decibels, so a result without a unit is a ratio.
+    const isRatio = path[0] === 'checks' && param.unit === RATIO && param.displayUnit === 'dB';
+    const isUnit = param.unit === field.unit || (field.unit === undefined && isRatio);
+    const isSame = param.owner === field.owner && isUnit;
     if (!isSame || param.value !== undefined || (param as { range?: object }).range) continue;
     // A limit and the finger width of a sheet are a number and nothing else in a design.
     const isBare = path[0] === 'checks' || path[0] === FINGER;
@@ -272,6 +269,13 @@ function withoutMade({ sheet, design }: Omit<Parted, 'unnamed'>): Parted {
 const mapped = (held: object, to: (value: unknown) => unknown): object =>
   Object.fromEntries(Object.entries(held).map(([key, value]) => [key, to(value)]));
 
+/** A block of an earlier file. `device` is the table of its transistors that have none of their own, and
+ *  `devices` has the table of single ones by the path to each: `ref`, or `X.ref` for one in its block X. */
+export interface EarlierBlock extends FileBlock {
+  device?: string;
+  devices?: Record<string, string>;
+}
+
 /** The device of each transistor of a file that names one, by the address of the transistor. An entry of a
  *  sheet further out goes before one further in, and a block gives its device to each transistor in it that
  *  has none. */
@@ -289,7 +293,7 @@ function tablesOf(
       const device = given.get(String(t.name)) ?? text(at(t, ['device'])) ?? around;
       return isThere(t) && device !== undefined ? [[String(t.name), device]] : [];
     }),
-    ...listOf(file, 'blocks').flatMap((b) => {
+    ...(listOf(file, 'blocks') as Partial<EarlierBlock>[]).flatMap((b) => {
       const prefix = `${String(b.name)}${PATH_SEP}`;
       const inner = at(file, ['sheets', copyOf(file, b.ref), 'sheet']);
       if (!isThere(b) || !isObject(inner)) return [];
@@ -401,10 +405,6 @@ function partsOf(file: FileSheet): Parted {
   });
   return withoutMade({ sheet, design });
 }
-
-/** An entry with one key as that key alone, where a design can write it so. */
-const short = (held: object, key: string): unknown =>
-  Object.keys(held).join() === key ? at(held, [key]) : held;
 
 /** What holds for a part, or the one thing that holds for the whole design. */
 const byPart = (held: object | undefined): unknown => (held ? short(held, '') : undefined);

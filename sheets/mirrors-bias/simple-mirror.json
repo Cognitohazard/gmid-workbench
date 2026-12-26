@@ -1,108 +1,69 @@
 {
+  "formatVersion": 3,
   "title": "Simple current mirror",
-  "description": "A K:1 current mirror sized as unit devices: the diode-connected reference is the library's NMOS bias reference, its programmed current delivered by an ideal source and its drain connected to its gate (its $V_{DS}$ is its own $V_{GS}$, so the table is read along that diagonal), and the output device is sized width-first at K times the reference width, on the reference's own $V_{GS}$ — the gate node the two share, stated as the sizing rather than approximated by typing one inversion level into both — evaluated at the served output node's $V_{DS}$. The systematic error is then the $\\lambda$ mismatch between the two drain voltages and nothing else; the random error is the Pelgrom spread of the ratio. The output device's gate is on the reference's diode node, so every gate is driven by a device drawn here and nothing is solved; the output node is held at $V_{out}$, the voltage of the node the mirror serves, and the supply the reference's ideal source draws from is a port, connected by whatever uses the mirror.",
-  "polarity": "n",
+  "description": "A K:1 current mirror sized as unit devices: the diode-connected reference is the library's NMOS bias reference, its programmed current delivered by an ideal source and its drain connected to its gate (its $V_{DS}$ is its own $V_{GS}$, so the table is read along that diagonal), and the output device is sized width-first at K times the reference width, on the reference's own $V_{GS}$ — the gate node the two share, stated as the sizing rather than approximated by typing one inversion level into both — evaluated at the served output node's $V_{DS}$. The systematic error is then the $\\lambda$ mismatch between the two drain voltages and nothing else; the random error is the Pelgrom spread of the ratio. The output device's gate is on the reference's diode node, so every gate is driven by a device drawn here; the output node is held at $V_{out}$, the voltage of the node the mirror serves, and the supply the reference's ideal source draws from is a port, connected by whatever uses the mirror.",
   "params": [
-    {
-      "name": "I_in",
-      "label": "input current",
-      "value": 20e-6,
-      "unit": "A",
-      "role": "spec",
-      "note": "reference current",
-      "class": "independent"
-    },
-    {
-      "name": "K",
-      "label": "mirror ratio",
-      "value": 4,
-      "min": 1,
-      "max": 16,
-      "unit": "1",
-      "role": "choice",
-      "note": "mirror ratio W_out/W_ref (a unit-device multiple)"
-    },
-    {
-      "name": "V_out",
-      "label": "output voltage",
-      "value": 0.9,
-      "min": 0.05,
-      "max": 1.6,
-      "unit": "V",
-      "role": "spec",
-      "note": "DC voltage of the node the mirror serves",
-      "class": "independent"
-    },
+    { "name": "VDD", "label": "supply", "owner": "spec", "unit": "V" },
+    { "name": "I_in", "label": "input current", "owner": "spec", "unit": "A", "note": "reference current" },
+    { "name": "K", "label": "mirror ratio", "owner": "choice", "unit": "1", "note": "mirror ratio W_out/W_ref (a unit-device multiple)" },
     {
       "name": "L",
       "label": "length",
-      "value": 2e-6,
-      "min": 0.18e-6,
-      "max": 2e-6,
+      "owner": "choice",
       "unit": "m",
-      "role": "choice",
       "note": "longer L: lower lambda (systematic) error and more matching area"
     },
     {
       "name": "gm_id_m",
       "label": "gm/ID of m",
-      "value": 8,
-      "min": 4,
-      "max": 14,
+      "owner": "choice",
       "unit": "1/V",
-      "role": "choice",
       "note": "reference inversion: lower gm/ID (higher V*) tightens current matching but costs compliance headroom. The output device inherits it through the shared gate rather than being told it separately"
     },
     {
       "name": "avt",
       "label": "Pelgrom A_VT",
-      "value": 5e-9,
+      "owner": "spec",
       "unit": "V*m",
-      "role": "spec",
       "note": "Pelgrom A_VT of a matched pair. This is an example value, so type the value of your process"
     },
     {
       "name": "abeta",
       "label": "Pelgrom A_β",
-      "value": 1e-8,
+      "owner": "spec",
       "unit": "m",
-      "role": "spec",
       "note": "Pelgrom A_beta of a matched pair. This is an assumed value, the same for every process, so type the value of your process"
     },
     {
       "name": "err_target",
       "label": "current error",
-      "value": 0.05,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the largest error of the output current: the random error at the typed number of sigmas, plus the systematic error. A longer L lowers both parts, and a cascode removes most of the systematic part"
     },
     {
       "name": "n_sigma",
       "label": "mismatch sigmas",
-      "value": 3,
+      "owner": "spec",
       "unit": "1",
-      "role": "spec",
       "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
+  "ports": ["vsup"],
+  "imposed": { "vsup": "VDD", "out": null },
   "blocks": [
     {
       "name": "ref",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_in", "L_ref": "L", "gm_id_ref": "gm_id_m" },
-      "ports": { "vdd": "vsup", "vb": "nref" }
+      "ports": { "vdd": "vsup", "vb": "nref" },
+      "params": { "VDD": "VDD", "I_ref": "I_in", "ref.L": "L", "ref.gm_id": "gm_id_m" }
     }
   ],
-  "givens": {
-    "L": "L",
-    "W": "K*ref__W",
-    "vgs": "ref__vgs",
-    "vds": "V_out",
-    "region": "saturation"
-  },
+  "transistors": [
+    { "name": "out", "label": "Output device", "type": "n", "d": "out", "g": "nref", "s": "gnd", "b": "gnd", "L": "L", "W": "K*ref.ref.W" }
+  ],
   "equations": [
-    { "name": "I_out", "expr": "id", "unit": "A" },
+    { "name": "I_out", "expr": "out.id", "unit": "A" },
     { "name": "I_target", "expr": "K*I_in", "unit": "A" },
     {
       "name": "sys_err",
@@ -110,14 +71,10 @@
       "unit": "1",
       "note": "lambda mismatch between the output vds and the diode point"
     },
-    {
-      "name": "irel_ref",
-      "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)",
-      "unit": "1"
-    },
+    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref.ref.W, L, ref.ref.gm_id)", "unit": "1" },
     {
       "name": "irel_out",
-      "expr": "pelgrom_irel(avt, abeta, W, L, gm_id)",
+      "expr": "pelgrom_irel(avt, abeta, out.W, L, out.gm_id)",
       "unit": "1",
       "note": "the OUTPUT device's own inversion level, read back from its operating point. It sits on the reference's gate but its own drain, so it is not the authored gm_id_m unless the two drains happen to agree"
     },
@@ -135,33 +92,11 @@
     },
     {
       "name": "Rout",
-      "expr": "ro",
+      "expr": "out.ro",
       "unit": "ohm",
-      "note": "output resistance the mirror presents: the output device's own r_o and nothing more. That is the whole cost of the simple mirror — the output current tracks the node voltage through gds, which is what the systematic-error equation measures at one particular V_out. This is the number a stage loading the mirror sees"
+      "note": "output resistance the mirror presents: the output device's own r_o and nothing more. That is the whole cost of the simple mirror — the output current tracks the node voltage through gds, which is what the systematic-error equation measures at one particular output voltage. This is the number a stage loading the mirror sees"
     }
   ],
-  "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_m",
-      "op": "<=",
-      "rhs": "ceiling"
-    },
-    {
-      "id": "current-error",
-      "label": "current error",
-      "kind": "spec",
-      "lhs": "err_max",
-      "op": "<=",
-      "rhs": "err_target"
-    }
-  ],
-  "provides": ["Rout"],
-  "formatVersion": 2,
-  "nodes": { "d": "out", "g": "nref", "s": "gnd", "b": "gnd" },
-  "levels": { "out": "V_out" },
-  "ports": ["vsup"]
+  "checks": [{ "id": "current-error", "label": "current error", "kind": "critical", "lhs": "err_max", "op": "<=", "rhs": "err_target" }],
+  "provides": ["Rout"]
 }

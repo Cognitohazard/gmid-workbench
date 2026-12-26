@@ -1,0 +1,34 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/cascode-cs-amp",
+  "values": {
+    "VDD": 1.8,
+    "CL": 2e-12,
+    "GBW_target": 1e7,
+    "Av_target": 200,
+    "vn_target": 2e-8,
+    "I_bias": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_cb": { "value": 3, "range": { "min": 2.5, "max": 12 } },
+    "L_cb": { "value": 2e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "I_cb": 1.2e-5,
+    "V(out)": {
+      "value": 0.9,
+      "note": "output DC voltage; sets the cascode and load drain-source voltages. The cascode and the current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the stage holds it here"
+    },
+    "in.gm_id": { "value": 12, "range": { "min": 6, "max": 18 }, "note": "input-device inversion: sets the stage gm, noise, and gain" },
+    "load.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "load.gm_id": {
+      "value": 8,
+      "range": { "min": 4, "max": 14 },
+      "note": "load inversion: a longer/lower-gm/ID load raises the load output resistance (and the gain)"
+    },
+    "casc.gm_id": {
+      "value": 10,
+      "range": { "min": 6, "max": 18 },
+      "note": "cascode-device inversion: a higher gm/ID raises the cascode's gm and the output resistance with it"
+    }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.3, "max": 1.6 } } }
+}

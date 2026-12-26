@@ -215,13 +215,13 @@ test('a click on the bar calculates the feasible range of a choice, on the curve
   const { panel } = await view(page, 'M1');
   const key = page.locator('[data-reach-key]');
   await expect(key).toHaveCount(0);
-  await reach(page, 'gm_id_M1')
+  await reach(page, 'M1.gm_id')
     .getByRole('button', { name: /find the range/ })
     .click();
-  await expect(range(page, 'gm_id_M1')).toHaveText(/^[\d.]+ to [\d.]+/, {
+  await expect(range(page, 'M1.gm_id')).toHaveText(/^[\d.]+ to [\d.]+/, {
     timeout: 60_000,
   });
-  await expect(reach(page, 'gm_id_M1').locator('[data-limit]')).not.toHaveCount(0);
+  await expect(reach(page, 'M1.gm_id').locator('[data-limit]')).not.toHaveCount(0);
   await expect(key).toHaveText('feasible gm/ID');
   await expect(charts(page).first()).toHaveAttribute('data-span', '');
 
@@ -237,14 +237,14 @@ test('a click on the bar calculates the feasible range of a choice, on the curve
   await page.screenshot({ path: `${SCREENS}/sheet-viewer.png` });
 
   // The Sensitivity tab has the same ranges. A new value makes them wrong, so they go.
-  const text = await range(page, 'gm_id_M1').innerText();
+  const text = await range(page, 'M1.gm_id').innerText();
   await back(page).click();
   await panel.locator('[data-sheet-tab="sensitivity"]').click();
-  await expect(panel.locator('[data-range="gm_id_M1"]')).toHaveText(text);
+  await expect(panel.locator('[data-range="M1.gm_id"]')).toHaveText(text);
   await showView(page, 'viewer');
   await type(page, 'gm_id', '13');
   await expect(key).toHaveCount(0);
-  await expect(range(page, 'gm_id_M1')).toHaveText('');
+  await expect(range(page, 'M1.gm_id')).toHaveText('');
 });
 
 test('the point moves along its curve, and the sheet is calculated where it stops', async ({

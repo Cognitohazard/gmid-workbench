@@ -11,7 +11,6 @@ import {
   deviceOptions,
   deviceSelect,
   overlayMenu,
-  pickSheet,
   qaList,
   removeTable,
   selectTable,
@@ -121,12 +120,11 @@ test('finger widths: a sheet that states none is calculated once one is left', a
   await page.goto('/');
   await load(page, 1e-6);
   await load(page, 4e-6);
-  await addSheet(page);
+  await addSheet(page, 'Simple current mirror');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'Simple current mirror');
   const verdict = sp.locator('[data-verdict-sentence]');
   await expect(verdict).toContainText(
-    /^\s*Undetermined at tt: this sheet and block ref have no finger width, and nmos_demo has tables for 1\u00a0µm and 4\u00a0µm\./,
+    /^\s*Undetermined at tt: Transistor ref\.ref has no finger width, and nmos_demo has tables for 1\u00a0µm and 4\u00a0µm\./,
   );
   // The app has no field for a finger width, so the message asks for none.
   await expect(verdict).toContainText('Remove the tables of the other widths.');

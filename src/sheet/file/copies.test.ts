@@ -1,11 +1,12 @@
-// A transistor and a block that a sheet file places more than once, and a block with a table of its own
-// for a transistor in it: the lines of each copy, and what the count of the statements asks of it.
+// A transistor and a block that a sheet file places more than once, and the tables that an earlier file gives
+// to a block: the lines of each copy, and what the count of the statements asks of it.
 
 import { describe, expect, it } from 'vitest';
 import { countStatements } from '../count';
 import { treeOf } from '../structure';
 import type { FileSheet } from './form';
 import { pathOf, readSheet } from './read';
+import { split } from './split';
 
 /** A cascode stage with a load current. The voltage of its bias gate `vb` is one that the tool finds. */
 const stage = (over: object = {}) => ({
@@ -212,36 +213,8 @@ describe('a block that is placed twice', () => {
   });
 });
 
-describe('a block with a table of its own for a transistor', () => {
-  const second = { name: 'M3', type: 'n', placed: 'M1', d: 'out', g: 'in', s: 's', b: 'gnd' };
-  const { transistors } = stage() as { transistors: object[] };
-  const withDevices = (devices: object) =>
-    twice({ transistors: [...transistors, second] }, { blocks: [{ ...a, devices }, b] });
-
-  it('gives the table to the transistor and its second placements, in each copy of the block', () => {
-    const devicesOf = (devices: object) =>
-      read(withDevices(devices)).blocks.map((x) => x.doc?.transistors.map((t) => t.device));
-    const given = ['nfet_lvt', undefined, 'nfet_lvt'];
-    expect(devicesOf({ M1: 'nfet_lvt' })).toEqual([given, given]);
-    // Another block with the same sheet keeps its table.
-    const other = { ...a, name: 'c' };
-    const { blocks } = read(
-      twice({}, { blocks: [{ ...a, devices: { M1: 'nfet_lvt' } }, b, other] }),
-    );
-    expect(blocks[2].doc?.transistors[0]).not.toHaveProperty('device');
-  });
-
-  it.each([
-    ['nothing in the block', { M9: 'nfet_lvt' }, 'M9', 'block a has no transistor M9.'],
-    [
-      'a second placement',
-      { M3: 'nfet_lvt' },
-      'M3',
-      'M3 of block a has the table of M1. Give it there.',
-    ],
-  ])('names one for %s', (_what, devices, name, message) => {
-    expect(messages(withDevices(devices))).toEqual([[`blocks/0/devices/${name}`, message]]);
-  });
+describe('an earlier file that gives tables to a block', () => {
+  const refusal = 'Only a design names tables. Give each transistor of the block its table there.';
 
   /** A bias with a mirror `X` in it, whose transistor `out` has a second placement. */
   const mirror = {
@@ -273,33 +246,43 @@ describe('a block with a table of its own for a transistor', () => {
     ],
   });
 
-  it('gives a table to a transistor in a block further in, by the path to it', () => {
-    /** The tables in each bias: of the block X, then of its transistors, and the same for X2. */
-    const devicesOf = (X: object, devices: object, bias2?: object) =>
-      read(inBias(X, devices, bias2)).blocks.map((bias) =>
-        bias.doc!.blocks.map((x) => [x.device, ...x.doc!.transistors.map((t) => t.device)].join()),
-      );
-    const none = [',,,', ',,,'];
-    expect(devicesOf({}, { 'X.ref': 'lvt' })).toEqual([[',lvt,lvt,', ',lvt,lvt,'], none]);
-    expect(devicesOf({}, {}, { devices: { 'X.ref': 'lvt' } })).toEqual([
-      none,
-      [',lvt,lvt,', ',lvt,lvt,'],
-    ]);
+  /** The table of each transistor in the design that the file gives. */
+  const tablesOf = (...of: Parameters<typeof inBias>): unknown =>
+    split(inBias(...of) as FileSheet).design.tables;
+
+  it('has one entry in its design for each transistor', () => {
+    expect(tablesOf({}, { 'X.ref': 'lvt' })).toEqual({ 'bias.X.ref': 'lvt' });
+    expect(tablesOf({}, {}, { devices: { 'X.ref': 'lvt' } })).toEqual({ 'bias2.X.ref': 'lvt' });
+    expect(tablesOf({}, {}, { device: 'hvt' })).toEqual({
+      'bias2.X.ref': 'hvt',
+      'bias2.X.cas': 'hvt',
+    });
     // The outer entry wins, and a transistor keeps the table that is named for it alone.
     const own = { device: 'rvt', devices: { ref: 'rvt', cas: 'rvt' } };
-    const [first, second] = devicesOf(own, { X: 'hvt', 'X.ref': 'lvt' });
-    expect(first).toEqual(['hvt,lvt,lvt,rvt', 'hvt,lvt,lvt,rvt']);
-    expect(second).toEqual(['rvt,rvt,rvt,rvt', 'rvt,rvt,rvt,rvt']);
+    expect(tablesOf(own, { X: 'hvt', 'X.ref': 'lvt' })).toEqual({
+      ...{ 'bias.X.ref': 'lvt', 'bias.X.cas': 'rvt' },
+      ...{ 'bias2.X.ref': 'rvt', 'bias2.X.cas': 'rvt' },
+    });
   });
 
-  it.each([
-    ['X.M9', 'block bias has no transistor X.M9.'],
-    ['Y.ref', 'block bias has no transistor Y.ref.'],
-    ['ref', 'block bias has no transistor ref.'],
-    ['X.ref2', 'X.ref2 of block bias has the table of X.ref. Give it there.'],
-    ['X2.ref', 'X2.ref of block bias has the table of X.ref. Give it there.'],
-    ['X2', 'X2 of block bias has the table of X. Give it there.'],
-  ])('names the path %s that no table can have', (way, message) => {
-    expect(messages(inBias({}, { [way]: 'lvt' }))).toEqual([[`blocks/0/devices/${way}`, message]]);
+  it('gives the table to each second placement too, and keeps the other block as it is', () => {
+    const { sheet, design } = split(inBias({}, { 'X.ref': 'lvt' }) as FileSheet);
+    const { lines, findings } = readSheet(sheet, design);
+    expect(findings).toEqual([]);
+    const devices = lines!.blocks.map((bias) =>
+      bias.doc!.blocks.map((x) => x.doc!.transistors.map((t) => t.device).join()),
+    );
+    expect(devices).toEqual([
+      ['lvt,lvt,', 'lvt,lvt,'],
+      [',,', ',,'],
+    ]);
+  });
+
+  it('is refused where nothing takes it apart', () => {
+    const file = inBias({}, { ref: 'lvt' }, { device: 'hvt' });
+    expect(messages(file)).toEqual([
+      ['blocks/0/devices', refusal],
+      ['blocks/1/device', refusal],
+    ]);
   });
 });

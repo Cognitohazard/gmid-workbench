@@ -1,38 +1,34 @@
 <script lang="ts">
   // The equations of a sheet file. An equation is typeset, and a click opens its text. A name that
   // something reads and nothing defines has an empty line at its place, so a design can be written from
-  // the top down. The values that only equations read have their fields below.
+  // the top down.
   import { sheetFile } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import Equation from './Equation.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import FileValue from './FileValue.svelte';
-  import { idOf, type FieldView } from './filefields';
-  import { lineValue, markOf, type EquationRow, type FileRows } from './filerows';
+  import { lineValue, markOf, type CountedFile, type EquationRow, type FileRows } from './filerows';
   import type { ListOf } from './filevalues';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type NumberFor, type ValueFor } from './sheetnames';
 
   let {
-    file,
+    counted,
     rows,
-    field,
-    under,
     below,
+    authorNotes,
     valueFor,
     numberFor,
     listOf,
     onChange,
   }: {
-    file: sheetFile.FileSheet;
+    counted: CountedFile;
     rows: FileRows;
-    /** Shows a field of the file. */
-    field: Snippet<[FieldView]>;
-    /** Shows what stands under the row of a field: its range and its messages. */
-    under: Snippet<[FieldView]>;
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
+    /** Shows what the author of the sheet wrote about a row, by its id. */
+    authorNotes: Snippet<[string]>;
     valueFor: ValueFor;
     numberFor: NumberFor;
     listOf: ListOf;
@@ -41,7 +37,7 @@
   } = $props();
 
   const NEW = 'new.equation';
-  const names = $derived(sheetNames(file, rows.reader, 'equation', numberFor));
+  const names = $derived(sheetNames(counted.file, rows.reader, 'equation', numberFor));
   let root = $state<HTMLElement>();
   /** The key of the row whose text is open. */
   let open = $state<string>();
@@ -88,7 +84,7 @@
     <div class="row" data-row={row.id}>
       {#if row.isWrong || open === row.key}
         <SheetLine
-          {file}
+          pair={counted.pair}
           reader={rows.reader}
           kind="equation"
           text={row.line}
@@ -126,7 +122,7 @@
       {#if near && !equation}<button
           type="button"
           class="btn"
-          onclick={() => make(row.key, sheetFile.replaceMissing(file, row.name, near))}
+          onclick={() => make(row.key, sheetFile.replaceMissing(counted.pair, row.name, near))}
           >use {near}</button
         >{/if}
       {#if !row.isWrong && open !== row.key}
@@ -135,11 +131,12 @@
         <ErrorReason mark={markOf(value)} />
       {/if}
       {@render below(row.id)}
+      {#if row.isWrong || open === row.key}{@render authorNotes(row.id)}{/if}
     </div>
   {/each}
   <div class="new">
     <SheetLine
-      {file}
+      pair={counted.pair}
       reader={rows.reader}
       kind="equation"
       id={NEW}
@@ -150,16 +147,6 @@
       onAccepted={(line) => goOn(line, true)}
     />
   </div>
-  {#if rows.values.length}
-    <h4>Other values</h4>
-    {#each rows.values as view (view.id)}
-      <div class="row" data-row={idOf(view.path.slice(0, 2))}>
-        <span class="other">{@html view.labelHtml}</span>
-        {@render field(view)}
-        {@render under(view)}
-      </div>
-    {/each}
-  {/if}
 </div>
 
 <style>
@@ -172,8 +159,7 @@
     padding: var(--s-0) 0;
     border-top: 1px solid var(--rule);
   }
-  .row:first-child,
-  h4 + .row {
+  .row:first-child {
     border-top: 0;
   }
   .equation {
@@ -212,14 +198,6 @@
     display: flex;
     flex-wrap: wrap;
     margin-top: var(--s-2);
-  }
-  h4 {
-    margin: var(--s-3) 0 0;
-    font: var(--t-head);
-    color: var(--muted);
-  }
-  .other {
-    flex: 1 1 0;
   }
 
   /* On a phone a long equation has the line below its name, and its value stands under it. */

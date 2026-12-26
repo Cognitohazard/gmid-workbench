@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { importMostab } from '../import';
 import { validate } from '../qa';
-import { resolveSheetRefs, runSheet } from '../sheet';
-import { REFS, atHalfMicron, wideTable } from '../sheet/library.fixtures';
+import { runSheet } from '../sheet';
+import { atHalfMicron, wideTable } from '../sheet/library.fixtures';
 import { spiceModelFacts } from '../sheet/spiceprocess';
 import { sizedNetlist, spiceText, type SpiceTextOptions } from '../sheet/spice';
 import type { DeviceTable } from '../types';
@@ -31,7 +31,7 @@ const stating = (device?: string, models?: string, polarity: 'n' | 'p' = 'n'): D
 });
 const reasons = (t: DeviceTable): string[] => tableLines(t).unread.map((u) => u.reason);
 
-const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+const doc = atHalfMicron('otas/five-transistor-ota.json');
 const net = sizedNetlist(doc, runSheet(doc, table));
 /** The netlist of the 5T OTA with a table for each channel type. */
 const written = (n?: DeviceTable, p = n, options: SpiceTextOptions = {}): string =>
@@ -131,7 +131,7 @@ describe('a netlist written by the lines of its tables', () => {
   it('has the card of the process with the sizes of the sheet, and loads the models once', () => {
     const text = written(stating(DEVICE, MODELS), stating(DEVICE.replace('nch', 'pch'), MODELS));
     expect(cards(text)).toEqual([
-      'XMbias vbn vbn 0 0 nch_lvt_mac l=0.5u w=1.03142u nf=1 multi=1',
+      'XMbias_ref vbn vbn 0 0 nch_lvt_mac l=0.5u w=1.03142u nf=1 multi=1',
       'XMtail tail vbn 0 0 nch_lvt_mac l=0.5u w=1.03142u nf=1 multi=1',
       expect.stringMatching(/^XMin out vinn tail 0 nch_lvt_mac l=0\.5u w=[\d.]+u nf=1 multi=\d+$/),
       expect.stringMatching(/^XMldr mir mir vdd vdd pch_lvt_mac l=0\.5u w=[\d.]+u nf=1 multi=\d+$/),
@@ -148,8 +148,8 @@ describe('a netlist written by the lines of its tables', () => {
   it('writes the sizes in the unit of the line', () => {
     const bias = (l: string): string =>
       cards(written(stating(`M9 d g s b nch L=${l} W=1 M=1`, MODELS)))[0];
-    expect(bias('0.5')).toBe('Mbias vbn vbn 0 0 nch l=0.5 w=1.03142 m=1');
-    expect(bias('0.0000005')).toBe('Mbias vbn vbn 0 0 nch l=0.5u w=1.03142u m=1');
+    expect(bias('0.5')).toBe('Mbias_ref vbn vbn 0 0 nch l=0.5 w=1.03142 m=1');
+    expect(bias('0.0000005')).toBe('Mbias_ref vbn vbn 0 0 nch l=0.5u w=1.03142u m=1');
   });
 
   it('writes each different model line once, in the order of the devices', () => {
@@ -181,7 +181,7 @@ describe('a netlist written by the lines of its tables', () => {
   it('says what is missing', () => {
     const none = said(written(stating(DEVICE)));
     expect(none).toContain(
-      'no models are loaded for bias, tail, in, ldr, inr, ld, because no line that loads them is given',
+      'no models are loaded for bias.ref, tail, in, ldr, inr, ld, because no line that loads them is given',
     );
     expect(none).not.toMatch(/^\.(lib|include)/m);
 
@@ -197,7 +197,7 @@ describe('a netlist written by the lines of its tables', () => {
 
     const modelsOnly = written(stating(undefined, MODELS), undefined, { pdk: () => 'gf180mcu' });
     expect(modelsOnly).toContain(`\n${MODELS}\n`);
-    expect(cards(modelsOnly)[0]).toBe('XMbias vbn vbn 0 0 nmos L=0.5u W=1.03142u nf=1 m=1');
+    expect(cards(modelsOnly)[0]).toBe('XMbias_ref vbn vbn 0 0 nmos L=0.5u W=1.03142u nf=1 m=1');
   });
 });
 

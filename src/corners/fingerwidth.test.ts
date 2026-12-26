@@ -12,8 +12,7 @@ import { tablesAsked } from '../sheet/devices';
 import { conditionIssueText } from './describe';
 import { lineText, verdictText } from '../sheet/describe';
 import { ota, sizesOf } from '../sheet/file/circuits.fixtures';
-import { REFS, sheet as librarySheet } from '../sheet/library.fixtures';
-import { resolvedSheet } from '../sheet/resolve';
+import { sheet as librarySheet } from '../sheet/library.fixtures';
 import { withFingers } from '../sheet/fingers';
 import { sizedNetlist, spiceText } from '../sheet/spice';
 import { readSheet, type FileSheet, type FileTransistor } from '../sheet/file';
@@ -22,7 +21,6 @@ import {
   aggregateConditionRuns,
   fingersOf,
   groupDevices,
-  preflightCondition,
   runConditions,
   tableAt,
   tablesRead,
@@ -283,24 +281,6 @@ describe('which table a transistor reads', () => {
     expect(said(r).join(' ')).not.toContain('the other widths');
   });
 
-  it('asks a sheet of a format without a key for a finger width only to remove tables', () => {
-    const doc = resolvedSheet(librarySheet('otas/five-transistor-ota.json'), REFS).doc;
-    const { own, deviceOf } = bench(SEVERAL);
-    const what = 'no finger width, and nch has tables for 1 µm and 4 µm';
-    const fix = 'Remove the tables of the other widths.';
-    const [r] = runConditions(doc, own, [TT], deviceOf, undefined, TT);
-    const text = verdictText(r.result!.verdict!)
-      .map((l) => plain(lineText(l)))
-      .join(' ');
-    expect(text).toContain(what);
-    expect(text).toContain(fix);
-    expect(text).not.toContain('Type');
-    const [issue] = preflightCondition(doc, own, TT, deviceOf).issues;
-    const lines = conditionIssueText(issue, TT).lines.map((l) => plain(lineText(l)));
-    expect(lines[0]).toContain(what);
-    expect(lines.at(-1)).toBe(fix);
-  });
-
   it('asks for the tables that the transistors read, each once', () => {
     expect(tablesAsked(withFingers(readSheet(twoWidths).lines!))).toEqual([
       { finger: 1e-6, blocks: [], isRead: true },
@@ -473,18 +453,18 @@ describe('what a run says of the fingers', () => {
     ]);
   });
 
-  it('names three narrow transistors at most, and asks a sheet without a key only for a table', () => {
-    const doc = resolvedSheet(librarySheet('otas/five-transistor-ota.json'), REFS).doc;
+  it('names three narrow transistors at most', () => {
+    const doc = librarySheet('otas/five-transistor-ota.json');
     const { own, deviceOf } = bench([...tablesOf('n', 40), ...tablesOf('p', 40)]);
     const [r] = runConditions(doc, own, [TT], deviceOf, undefined, TT);
     const narrow = r
       .result!.warnings.map((w) => plain(w.message))
       .filter((m) => /narrower/.test(m));
     expect(narrow).toEqual([
-      'bias, tail, in and 1 more are narrower than one finger of the table nch, 40 µm. The table ' +
-        'describes wider transistors. Load a table with a narrower finger.',
+      'bias.ref, tail, in and 1 more are narrower than one finger of the table nch, 40 µm. The table ' +
+        'describes wider transistors. Give them a narrower finger, or load a table for one.',
       'ldr and ld are narrower than one finger of the table pch, 40 µm. The table describes wider ' +
-        'transistors. Load a table with a narrower finger.',
+        'transistors. Give them a narrower finger, or load a table for one.',
     ]);
   });
 });

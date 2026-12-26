@@ -7,7 +7,7 @@
   import {
     andList,
     marginSpeaksFor,
-    markTargets,
+    pickedDesign,
     pickTopology,
     preflightCondition,
     projectingResolver,
@@ -34,14 +34,14 @@
     type CharacterizedDevice,
     type CriticalTargets,
     type DeviceLookup,
+    type LinedSheet,
     type PickerCandidate,
     type PickerSortKey,
     type PickerSpec,
     type PickerVerdict,
-    type SheetDoc,
-    type SheetRefEntry,
     type SpecName,
     type ConditionKey,
+    type sheetFile,
     checkMarginText,
     VERDICT_WORDS,
   } from '@gmid/mostab-core';
@@ -58,9 +58,8 @@
     type SpecFieldView,
   } from './pickerSpec';
   import { lookOf } from './verdict';
-  import { NOT_SEARCHED_TITLES, SEARCHABLE_SHEETS } from './library';
+  import { exampleAt, linesAt, NOT_SEARCHED_TITLES, SEARCHABLE_SHEETS } from './library';
   import { tableUid } from './dashboard';
-  import { sheetRefIndex } from './sheetlib.svelte';
   import { pickerBudget, solverSettings } from './solver.svelte';
   import { type Bench } from './families';
   import { readValues } from './tablevalues.svelte';
@@ -80,12 +79,10 @@
     onSettings,
   }: {
     bench: Bench;
-    onOpen: (doc: SheetDoc, overrides: Record<string, number>) => void;
+    onOpen: (pair: sheetFile.Pair) => void;
     /** Open Settings where the per-sheet bounds are set. */
     onSettings?: () => void;
   } = $props();
-
-  const refs = $derived(sheetRefIndex());
 
   // The spec being typed. A field is absent, never zero, when the designer has not stated it:
   // an empty box means "not my requirement, keep the sheet's own default".
@@ -184,13 +181,12 @@
    *  so a bench edit mid-run cannot preflight a later sheet against one bench and evaluate it
    *  against another. */
   function unavailableDevice(
-    sheet: SheetRefEntry,
+    sheet: LinedSheet,
     primaryDevice: CharacterizedDevice,
     key: ConditionKey,
-    index: ReturnType<typeof sheetRefIndex>,
     deviceOf: DeviceLookup,
   ): string | undefined {
-    const [issue] = preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues;
+    const [issue] = preflightCondition(sheet, primaryDevice, key, deviceOf).issues;
     if (issue?.kind === 'finger-width') {
       // The same for each library sheet, whichever of its transistors lack a table.
       const candidates = issue.loaded.map(fingerText);
@@ -243,13 +239,12 @@
     if (!primary || !nominalKey) return; // the button is disabled in this state
     const mine = ++token;
     // Everything the run is an answer ABOUT is frozen here as ONE coherent snapshot: the spec,
-    // the reference index, the budgets, the primary table at its nominal condition, and the
+    // the budgets, the primary table at its nominal condition, and the
     // lookup that every named child is projected to that same condition by. They are props, so
     // reading them inside the queue would let a bench edit mid-run produce one table of rows
     // answered on two different benches, ranked against each other with nothing saying so.
     const frozen = { ...$state.snapshot(spec) } as PickerSpec;
     const critical = { ...$state.snapshot(marks) } as CriticalTargets;
-    const index = refs;
     const key = nominalKey;
     const device = primary;
     const deviceOf = bench.deviceOf;
@@ -257,8 +252,8 @@
     // device with the values of its table at that condition, read when the first sheet needs it.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one search
     const read = new Map<string, AnyTable>();
-    const readFor = async (doc: SheetDoc): Promise<void> => {
-      for (const at of tablesRead(doc, device, [key], deviceOf, { refs: index })) {
+    const readFor = async (doc: LinedSheet): Promise<void> => {
+      for (const at of tablesRead(doc, device, [key], deviceOf)) {
         const uid = tableUid(at);
         if (!read.has(uid)) read.set(uid, (await readValues(at)).table);
       }
@@ -290,8 +285,9 @@
     // would make the page smoother during a search but would not fix a freeze.
     const step = async (): Promise<void> => {
       if (mine !== token) return;
-      const s = SEARCHABLE_SHEETS[i];
-      if (!s) {
+      const path = SEARCHABLE_SHEETS[i]?.path;
+      const doc = path && linesAt(path);
+      if (!doc) {
         running = false;
         elapsed = performance.now() - t0;
         return;
@@ -299,15 +295,15 @@
       // A design type that needs a device this bench cannot supply AT the searched condition is
       // not searched at all: entering the repair loop with a child that fails to resolve would
       // spend the budget improving a number whose failure has nothing to do with the design.
-      let missing = unavailableDevice(s, device, key, index, deviceOf);
+      let missing = unavailableDevice(doc, device, key, deviceOf);
       try {
-        if (!missing) await readFor(s.doc);
+        if (!missing) await readFor(doc);
       } catch (e) {
         missing = (e as Error).message;
       }
       if (mine !== token) return;
       if (missing) {
-        unsearched = [...unsearched, { path: s.path, why: missing }];
+        unsearched = [...unsearched, { path, why: missing }];
         i += 1;
         elapsed = performance.now() - t0;
         setTimeout(step, 0);
@@ -325,11 +321,10 @@
         );
         c = pickTopology(
           frozen,
-          s,
-          valuesOf(preflightCondition(s.doc, own, key, lookup, index).primary),
+          { path, doc },
+          valuesOf(preflightCondition(doc, own, key, lookup).primary),
           projectingResolver(lookup, key, own),
           {
-            refs: index,
             settings,
             critical,
             ...budget,
@@ -343,7 +338,7 @@
         // the verdicts because "the search crashed here" is not one of the three answers a
         // candidate can give — folding it into `did not close` would be the exact conflation
         // the three verdicts exist to prevent.
-        crashed = [...crashed, { path: s.path, why: e instanceof Error ? e.message : String(e) }];
+        crashed = [...crashed, { path, why: e instanceof Error ? e.message : String(e) }];
       }
       if (mine !== token) return;
       i += 1;
@@ -418,20 +413,13 @@
   // ── Names, as the library sheets give them: the one source. The scripting names replace them
   // on a click, never on a hover.
   let showNames = $state(false);
-  const docAt = (path: string): SheetDoc | undefined =>
-    SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
-  const titleAt = (path: string): string => docAt(path)?.title ?? path;
-  /** A library sheet a block references, for a check inside it. */
-  const refDoc = (ref: string): SheetDoc | undefined => {
-    const hit = refs.get(ref);
-    return hit && 'doc' in hit ? hit.doc : undefined;
-  };
+  const titleAt = (path: string): string => linesAt(path)?.title ?? path;
   const checkName = (path: string, id: string): string =>
-    showNames ? id : checkLabelOf(docAt(path), id, refDoc);
+    showNames ? id : checkLabelOf(linesAt(path), id);
   const knobName = (path: string, name: string): string =>
-    showNames ? name : paramLabelOf(docAt(path), name);
+    showNames ? name : paramLabelOf(linesAt(path), name);
   const knobValue = (path: string, name: string, v: number): string => {
-    const p = docAt(path)?.params.find((q) => q.name === name);
+    const p = linesAt(path)?.params.find((q) => q.name === name);
     return valueText(v, p?.unit, p?.displayUnit);
   };
 
@@ -458,7 +446,7 @@
    *  otherwise read as if the design met it. */
   function advisories(c: PickerCandidate, typed: boolean): Advisory[] {
     const end = typed ? ', advisory' : '';
-    const side = (id: string, v: number): string => checkSideText(docAt(c.path), id, v);
+    const side = (id: string, v: number): string => checkSideText(linesAt(c.path), id, v);
     return [
       ...(c.missed ?? []).map((m) => ({
         id: m.id,
@@ -527,20 +515,9 @@
   }
 
   function open(c: PickerCandidate): void {
-    const doc = SEARCHABLE_SHEETS.find((s) => s.path === c.path)?.doc;
-    if (!doc) return;
-    // The knobs the search found, plus the spec fields this sheet consumed — the spec values
-    // are read from the run's own frozen spec, never from trusting that an override landed.
-    // `specApplied` names are vocabulary fields by construction, but the core reports them as
-    // plain strings, so the frozen spec is read through a widened view rather than asserted.
-    const values: Record<string, number | undefined> = ranSpec;
-    const overrides: Record<string, number> = { ...c.knobs };
-    for (const name of c.specApplied) {
-      const v = values[name];
-      if (v !== undefined) overrides[name] = v;
-    }
-    // The boxes go with the design, so its sheet gives the verdict that the row shows.
-    onOpen(markTargets(doc, c.specApplied, ranMarks), overrides);
+    const pair = exampleAt(c.path);
+    if (!pair) return;
+    onOpen({ sheet: pair.sheet, design: pickedDesign(pair, c, ranSpec, ranMarks) });
     opened = c.title;
   }
 </script>

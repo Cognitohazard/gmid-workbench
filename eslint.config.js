@@ -148,6 +148,16 @@ export default tseslint.config(
     },
   },
   {
+    // A message names a statement as the sheet file writes it.
+    files: ['src/sheet/laws.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ ...VERSION_3, group: [...VERSION_3.group, '!./file/names'] }] },
+      ],
+    },
+  },
+  {
     // Any program can use the circuit drawing by itself, so it reads nothing of the workbench.
     files: ['drawing/src/**/*.ts'],
     rules: {

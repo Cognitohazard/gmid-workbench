@@ -5,15 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { Calculation, valueOf, type Pass } from './calculate';
 import { openCircuit, withSearches } from './circuit';
 import { evaluateLines } from './eval';
-import { nodesOf, readSheet, rename, type FileSheet } from './file';
-import { converted } from './file/circuits.fixtures';
+import { filled, nodesOf, readSheet, rename, split, type FileSheet, type Pair } from './file';
 import { olderForm } from './lines.fixtures';
-import { libraryEntries, table } from './library.fixtures';
+import { LIBRARY, table, wholeFile } from './library.fixtures';
 import { runSheet } from './index';
 import { searchOrder, searchPlan, solvedReadBy, treeOf } from './structure';
 import { solvedValuesIn, type SheetDoc, type SheetResult } from './types';
 
-const library = libraryEntries().map(({ path, doc }) => ({ path, file: converted(path, doc) }));
+const library = [...LIBRARY.keys()].map((path) => ({ path, file: wholeFile(path) }));
 const fileOf = (path: string): FileSheet => library.find((e) => e.path === path)!.file;
 const calculated = (file: FileSheet): SheetResult =>
   evaluateLines(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
@@ -59,10 +58,12 @@ describe('the list of what is searched together', () => {
       // Each node gets a name at another place in the alphabet, so a choice by name falls the other way.
       const other = (node: string): string =>
         node === 'gnd' ? node : `${String.fromCharCode(219 - node.charCodeAt(0))}_${node}`;
-      const renamed = [...nodesOf(file)].reduce((sheet, node) => {
-        const change = rename(sheet, 'node', node, other(node));
-        return 'file' in change ? change.file : sheet;
-      }, file);
+      const renamed = filled(
+        [...nodesOf(file)].reduce((pair: Pair, node) => {
+          const change = rename(pair, 'node', node, other(node));
+          return 'pair' in change ? change.pair : pair;
+        }, split(file)),
+      );
       const turned = { ...renamed, transistors: [...renamed.transistors!].reverse() };
       const inOther = (n: string): string =>
         n.replace(/V\((\w+)\)/, (_, w: string) => `V(${other(w)})`);

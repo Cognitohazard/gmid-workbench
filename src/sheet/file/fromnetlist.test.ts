@@ -6,8 +6,7 @@ import { faultsOf } from '@gmid/circuit-drawing/readback';
 import { describe, expect, it } from 'vitest';
 import { CONSTANT_LABELS } from '../../constants';
 import { circuitFromNetlist } from '../../netlist';
-import { REFS, loadLibrary, table } from '../library.fixtures';
-import { resolveSheetRefs } from '..';
+import { loadLibrary, table } from '../library.fixtures';
 import { runTrial as runSheet } from '../trial.fixtures';
 import { countStatements } from '../count';
 import { standardProblems } from '../describe';
@@ -18,14 +17,18 @@ import type { FileElement, FileSheet, FileSized } from './form';
 import { otherFingers, otherFingersText, sheetFromNetlist, type FromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
 import { outsideWords } from './outside';
-import { readSheet, readText } from './read';
+import { pathOf, readSheet } from './read';
+import { filled } from './pair';
+import { split } from './split';
 import { writeSheet } from './write';
 
-/** The sheet of a netlist. It reads without a finding, and the text of it gives the same sheet. */
+/** The sheet of a netlist with the numbers of its design in their fields. Both read without a finding, and
+ *  the text of the sheet has no number that belongs to the design. */
 function sheetOf(result: FromNetlist): FileSheet {
-  const file = result.file!;
-  expect(readSheet(file).findings).toEqual([]);
-  expect(readText(writeSheet(file)).file).toEqual(file);
+  const { sheet, design } = result.pair!;
+  const file = filled(result.pair!);
+  expect(readSheet(sheet, design).findings).toEqual([]);
+  expect(split(JSON.parse(writeSheet(sheet)) as FileSheet).sheet).toEqual(sheet);
   for (const { reason } of result.notes) expect(standardProblems(reason), reason).toEqual([]);
   return file;
 }
@@ -40,8 +43,6 @@ const lines = (file: FileSheet): string[] =>
       ' ',
     ),
   );
-const valueOf = (file: FileSheet, name: string): unknown =>
-  file.params?.find((p) => p.name === name)?.value;
 const reasons = (r: FromNetlist): string[] => r.notes.map((n) => n.reason);
 
 const MODELS = '.model nch nmos\n.model pch pmos';
@@ -74,19 +75,13 @@ describe('an LDO with its test bench', () => {
 
   it('has the lengths of the netlist, one for all transistors that match', () => {
     expect(sized(file).map((t) => t.L)).toEqual([
-      ...['L_M0', 'L_M0', 'L_M1', 'L_M1', 'L_M3', 'L_M3', 'L_M3', 'L_M3', 'L_M7', 'L_M7', 'L_MP'],
-    ]);
-    expect(['L_M0', 'L_M1', 'L_M3', 'L_M7', 'L_MP'].map((n) => valueOf(file, n))).toEqual([
-      1e-6, 5e-7, 5e-7, 5e-7, 1.5e-7,
+      ...[1e-6, 'M0.L', 5e-7, 'M1.L', 5e-7, 'M3.L', 'M3.L', 'M4.L', 5e-7, 'M7.L', 1.5e-7],
     ]);
   });
 
   it('leaves the gm/ID and the two resistors open, and reports the widths apart', () => {
     for (const t of sized(file)) expect(t.gm_id).toBeUndefined();
-    expect(file.params!.filter((p) => p.value === undefined)).toEqual([
-      { name: 'R1', owner: 'choice', unit: 'ohm' },
-      { name: 'R2', owner: 'choice', unit: 'ohm' },
-    ]);
+    expect(file.elements!.filter((e) => !('value' in e)).map((e) => e.name)).toEqual(['R1', 'R2']);
     expect(result.stated.M9).toEqual({ model: 'sky130_fd_pr__nfet_01v8', W: 4e-6, nf: 4 });
     expect(result.stated.MP).toEqual({ model: 'sky130_fd_pr__pfet_01v8', W: 2e-3, nf: 400 });
   });
@@ -94,33 +89,34 @@ describe('an LDO with its test bench', () => {
   it('has the finger widths of the netlist, one for all transistors that match', () => {
     expect(file.Wf).toBeUndefined();
     expect(sized(file).map((t) => t.Wf)).toEqual([
-      ...['Wf_M0', 'Wf_M0', 'Wf_M1', 'Wf_M1', 'Wf_M3', 'Wf_M3', 'Wf_M3', 'Wf_M3', 'Wf_M7', 'Wf_M7'],
-      'Wf_MP',
-    ]);
-    expect(['Wf_M0', 'Wf_M1', 'Wf_M3', 'Wf_M7', 'Wf_MP'].map((n) => valueOf(file, n))).toEqual([
-      1e-6, 4e-6, 4e-6, 2e-6, 5e-6,
+      ...[1e-6, 'M0.Wf', 4e-6, 'M1.Wf', 4e-6, 'M3.Wf', 'M3.Wf', 'M3.Wf', 2e-6, 'M7.Wf', 5e-6],
     ]);
   });
 
   it('takes the sources as voltages, and the other parts of the test bench with their mark', () => {
     expect(file.ports).toEqual(['VIN', 'VOUT', 'VREF', 'IB']);
-    expect(file.imposed).toEqual({ VIN: 'Vin', VREF: 'Vref' });
+    expect(file.imposed).toEqual({ VIN: 1.8, VREF: 0.9 });
     expect(file.elements).toEqual([
-      { name: 'R1', kind: 'R', between: ['VFB', 'VOUT'], value: 'R1' },
-      { name: 'R2', kind: 'R', between: ['VFB', 'gnd'], value: 'R2' },
-      { name: 'Ibias', kind: 'I', between: ['VIN', 'IB'], value: 'Ibias', testbench: true },
-      { name: 'Iload', kind: 'I', between: ['VOUT', 'gnd'], value: 'Iload', testbench: true },
-      { name: 'C1', kind: 'C', between: ['VOUT', 'net1_tb'], value: 'C1', testbench: true },
-      { name: 'R1_tb', kind: 'R', between: ['net1_tb', 'gnd'], value: 'R1_tb', testbench: true },
+      { name: 'R1', kind: 'R', between: ['VFB', 'VOUT'] },
+      { name: 'R2', kind: 'R', between: ['VFB', 'gnd'] },
+      { name: 'Ibias', kind: 'I', between: ['VIN', 'IB'], value: 5e-6, testbench: true },
+      { name: 'Iload', kind: 'I', between: ['VOUT', 'gnd'], value: 0.01, testbench: true },
+      { name: 'C1', kind: 'C', between: ['VOUT', 'net1_tb'], value: 4.7e-6, testbench: true },
+      { name: 'R1_tb', kind: 'R', between: ['net1_tb', 'gnd'], value: 0.02, testbench: true },
     ]);
-    expect(file.params!.filter((p) => p.owner === 'spec')).toEqual([
-      { name: 'Vin', owner: 'spec', value: 1.8, unit: 'V' },
-      { name: 'Vref', owner: 'spec', value: 0.9, unit: 'V' },
-      { name: 'Ibias', owner: 'spec', value: 5e-6, unit: 'A' },
-      { name: 'Iload', owner: 'spec', value: 0.01, unit: 'A' },
-      { name: 'C1', owner: 'spec', value: 4.7e-6, unit: 'F' },
-      { name: 'R1_tb', owner: 'spec', value: 0.02, unit: 'ohm' },
-    ]);
+  });
+
+  it('has every number in the design, and only the ties in the sheet', () => {
+    const { sheet, design } = result.pair!;
+    expect(sheet.params).toBeUndefined();
+    expect(sheet.imposed).toEqual({ VIN: null, VREF: null });
+    expect(sized(sheet).flatMap((t) => [t.L, t.W, t.Wf].filter((x) => x !== undefined))).toEqual(
+      ['M9', 'M2', 'M4', 'M5', 'M6', 'M8'].flatMap((name) => {
+        const { L, W, Wf } = sized(file).find((t) => t.name === name)!;
+        return [L, W, Wf];
+      }),
+    );
+    expect(design.values).toMatchObject({ 'V(VIN)': 1.8, 'M0.L': 1e-6, 'C1.value': 4.7e-6 });
   });
 });
 
@@ -135,7 +131,7 @@ M6 tail ib vss vss nch W=1u L=1u m=2
 .ends
 ${MODELS}`;
 /** The source that the sheet has at the port `ib` where nothing else brings the bias current. */
-const BIAS = { name: 'I_ib', kind: 'I', between: ['gnd', 'ib'], value: 'I_ib', testbench: true };
+const BIAS = { name: 'I_ib', kind: 'I', between: ['gnd', 'ib'], testbench: true };
 
 describe('a test bench', () => {
   const bench = (text: string): FileSheet => sheet(`title\n${text}\n${OTA}`);
@@ -155,19 +151,17 @@ Vac inp cm 0 AC 1
 Vos inn inp 1m
 Iref vdd ib 10u
 X1 inp inn out vdd vss ib ota`);
-    expect(file.imposed).toEqual({ inp: 'Vcm', inn: 'Vcm + Vos', vdd: 'Vdd', vss: '-Vss' });
-    expect(file.params!.filter((p) => p.unit === 'V').map((p) => [p.name, p.value])).toEqual([
+    expect(file.imposed).toEqual({ inp: 'Vcm', inn: 'Vcm + Vos', vdd: 1.8, vss: -0.5 });
+    // The two inputs read the common mode, so the sheet has a name for it.
+    expect(file.params!.map((p) => [p.name, p.value])).toEqual([
       ['Vcm', 0.9],
       ['Vos', 1e-3],
-      ['Vdd', 1.8],
-      ['Vss', 0.5],
     ]);
   });
 
-  it('keeps the name of a source of 0 V that moves an input', () => {
+  it('has a source of 0 V that moves an input', () => {
     const file = bench(`V1 vdd 0 1.8\nV2 inp 0 0 AC 1\nX1 inp out out vdd 0 ib ota`);
-    expect(file.imposed).toEqual({ inp: 'V2', vdd: 'V1', vss: 0 });
-    expect(valueOf(file, 'V2')).toBe(0);
+    expect(file.imposed).toEqual({ inp: 0, vdd: 1.8, vss: 0 });
   });
 
   it('joins two ports on one node by a source of 0 V, also through a current probe', () => {
@@ -180,7 +174,7 @@ X1 inp inn out vdd vss ib ota`);
       const file = bench(`V1 vdd 0 1.8\nV2 inp 0 1\n${call}`);
       expect(file.elements).toEqual([
         { name: 'V_inn_out', kind: 'V', between: ['inn', 'out'], value: 0, testbench: true },
-        { name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 'CL', testbench: true },
+        { name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 1e-12, testbench: true },
         BIAS,
       ]);
     }
@@ -192,7 +186,7 @@ X1 inp inn out vdd vss ib ota`);
     );
     expect(sheetOf(result).elements).toEqual([
       { name: 'L1', kind: 'V', between: ['out', 'inn'], value: 0, testbench: true },
-      { name: 'C1', kind: 'C', between: ['inn', 'gnd'], value: 'C1', testbench: true },
+      { name: 'C1', kind: 'C', between: ['inn', 'gnd'], value: 1e9, testbench: true },
       BIAS,
     ]);
     expect(reasons(result)).toEqual([
@@ -205,15 +199,15 @@ X1 inp inn out vdd vss ib ota`);
       `V1 vdd 0 1.8\nV2 inp 0 1\nVt term 0 0.9\nRL out term 10k\nX1 inp inn out vdd 0 ib ota`,
     );
     expect(file.elements).toEqual([
-      { name: 'RL', kind: 'R', between: ['out', 'term'], value: 'RL', testbench: true },
-      { name: 'Vt', kind: 'V', between: ['term', 'gnd'], value: 'Vt', testbench: true },
+      { name: 'RL', kind: 'R', between: ['out', 'term'], value: 1e4, testbench: true },
+      { name: 'Vt', kind: 'V', between: ['term', 'gnd'], value: 0.9, testbench: true },
       BIAS,
     ]);
-    expect(file.imposed).toEqual({ inp: 'V2', vdd: 'V1', vss: 0 });
+    expect(file.imposed).toEqual({ inp: 1, vdd: 1.8, vss: 0 });
   });
 
   it('has ground at a port that the circuit joins to ground', () => {
-    const { file } = sheetFromNetlist(`title
+    const file = sheet(`title
 V1 vdd 0 1.8
 V2 in 0 0.7
 R1 vdd a 1k
@@ -224,11 +218,8 @@ M1 vdd in f 0 nch W=1u L=1u
 V0 0 e 0
 .ends
 ${MODELS}`);
-    expect([file!.ports, file!.imposed]).toEqual([
-      ['in', 'vdd', 'f'],
-      { in: 'V2', vdd: 'V1', f: 0 },
-    ]);
-    expect(file!.elements!.map((e) => [e.name, 'between' in e && e.between])).toEqual([
+    expect([file.ports, file.imposed]).toEqual([['in', 'vdd', 'f'], { in: 0.7, vdd: 1.8, f: 0 }]);
+    expect(file.elements!.map((e) => [e.name, 'between' in e && e.between])).toEqual([
       ['R1', ['vdd', 'gnd']],
       ['C1', ['gnd', 'in']],
     ]);
@@ -236,7 +227,7 @@ ${MODELS}`);
 
   it('without ground has its reference at the wells, and its sources count from there', () => {
     const file = bench('V1 vdd vss 1.8\nV2 inp vss 1\nX1 inp inn out vdd vss ib ota');
-    expect([file.imposed, file.elements]).toEqual([{ inp: 'V2', vdd: 'V1', vss: 0 }, [BIAS]]);
+    expect([file.imposed, file.elements]).toEqual([{ inp: 1, vdd: 1.8, vss: 0 }, [BIAS]]);
   });
 
   it('gives the voltages of the ports, and a source of the circuit stays with the circuit', () => {
@@ -255,10 +246,10 @@ M3 out e y 0 nch W=1u L=1u
 M4 out vb vdd vdd pch W=1u L=1u
 .ends
 ${MODELS}`);
-    expect(file.imposed).toEqual({ in: 'Vin', vdd: 'Vdd', c: 'Vc', e: 'Vc + Ve' });
+    expect(file.imposed).toEqual({ in: 0.5, vdd: 1.8, c: 'Vc', e: 'Vc + Ve' });
     expect(file.elements).toEqual([
-      { name: 'Vb', kind: 'V', between: ['vdd', 'vb'], value: 'Vb' },
-      { name: 'Vs', kind: 'V', between: ['in', 'in2'], value: 'Vs' },
+      { name: 'Vb', kind: 'V', between: ['vdd', 'vb'], value: 0.7 },
+      { name: 'Vs', kind: 'V', between: ['in', 'in2'], value: 0.1 },
     ]);
   });
 
@@ -266,7 +257,7 @@ ${MODELS}`);
     const file = bench(
       `V1 vdd 0 1.8\nR1 out 0 10k m=4\nC1 out 0 1p m=4\nX1 inp inn out vdd 0 ib ota`,
     );
-    expect([valueOf(file, 'R1'), valueOf(file, 'C1')]).toEqual([2500, 4e-12]);
+    expect(file.elements!.map((e) => 'value' in e && e.value)).toEqual([2500, 4e-12, false]);
   });
 
   it('is left out where it has another circuit in it, and a note says so', () => {
@@ -293,11 +284,10 @@ describe('a circuit by itself', () => {
   it('has a bias current to set at a port with a diode', () => {
     const file = sheet(OTA);
     expect(file.elements).toEqual([BIAS]);
-    expect(file.params!.at(-1)).toEqual({ name: 'I_ib', owner: 'spec', unit: 'A' });
     const { left, tooMany } = countStatements(readSheet(file).lines!);
-    const places = left.map(({ at }) => `${at.list}/${at.name}`);
+    const places = left.map(({ at }) => pathOf(file, at)!.join('/'));
     expect(tooMany).toEqual([]);
-    expect(places).toContain('params/I_ib');
+    expect(places).toContain('elements/0/value');
     expect(places).not.toContain('imposed/ib');
     // At a p-channel diode the current leaves the circuit. The name of the source is a free one.
     const mirror = sheet(`.subckt bias ib out vdd
@@ -329,8 +319,8 @@ ${MODELS}`);
       );
       const { left, tooMany } = countStatements(lines!);
       expect(tooMany).toEqual([]);
-      const places = left.map(({ at }) => `${at.list}/${at.name}`);
-      expect(places).toContain('params/I_ib');
+      const places = left.map(({ at }) => pathOf(file, at)!.join('/'));
+      expect(places).toContain('elements/0/value');
       expect(places).not.toContain('imposed/ib');
     }
   });
@@ -370,16 +360,11 @@ RD vdd out 10k
 RS s 0 {rs}
 M1 out in s 0 nch W=10u L=1u
 ${MODELS}`);
-    expect(file.imposed).toEqual({ vdd: 'VDD', in: 'VIN' });
-    expect(file.params!.map((p) => [p.name, p.owner, p.value])).toEqual([
-      ['VDD', 'spec', 3],
-      ['VIN', 'spec', 0.7],
-      ['RD', 'choice', 10000],
-      ['RS', 'choice', undefined],
-      ['L_M1', 'choice', 1e-6],
-      ['Wf', 'choice', 1e-5],
+    expect([file.imposed, file.params]).toEqual([{ vdd: 3, in: 0.7 }, undefined]);
+    expect(file.elements).toEqual([
+      { name: 'RD', kind: 'R', between: ['vdd', 'out'], value: 1e4 },
+      { name: 'RS', kind: 'R', between: ['s', 'gnd'] },
     ]);
-    expect(file.elements!.some((e) => e.testbench)).toBe(false);
   });
 
   it('opens its subcircuits, with a name that the sheet can have for each part and node', () => {
@@ -429,8 +414,7 @@ XC1 in 0 cap_mim_m3_1 W=5 L=5
 .ends
 ${MODELS}`);
     expect(file.elements!.map((e) => e.name)).toEqual(['L_M1', 'C1', 'C1_2']);
-    expect(file.params!.map((p) => p.name)).toEqual(['C1', 'C1_2', 'L_M1_2', 'Wf']);
-    expect(sized(file)[0].L).toBe('L_M1_2');
+    expect(file.params).toBeUndefined();
   });
 
   it('tells each new name that the netlist does not suggest', () => {
@@ -482,10 +466,10 @@ ${MODELS}`);
   });
 
   it('gives each transistor the table of its model, where the tables are known', () => {
-    const { file } = sheetFromNetlist(LDO, {
+    const { pair } = sheetFromNetlist(LDO, {
       device: (model, type) => `${type} table of ${model.slice(-9)}`,
     });
-    const devices = sized(file!).map((t) => t.device);
+    const devices = sized(filled(pair!)).map((t) => t.device);
     expect(devices).toHaveLength(11);
     expect([...new Set(devices)]).toEqual(['n table of nfet_01v8', 'p table of pfet_01v8']);
   });
@@ -600,10 +584,9 @@ M2 y inp tail 0 nch W={w1} L={l1}
 ${MODELS}`);
     const file = sheetOf(result);
     expect(sized(file).map((t) => [t.L, t.W])).toEqual([
-      ['L_M1', undefined],
-      ['L_M1', 'M1.W'],
+      [undefined, undefined],
+      ['M1.L', 'M1.W'],
     ]);
-    expect(file.params).toEqual([{ name: 'L_M1', owner: 'choice', unit: 'm' }]);
     expect(result.stated.M1).toEqual({ model: 'nch', nf: 1 });
     expect(reasons(result)).toEqual([
       'The file gives no value for l1 and w1. Paste the lines that set them.',
@@ -627,19 +610,17 @@ ${MODELS}`;
 
   it('is that of the sheet where all transistors have one', () => {
     const file = sheet(pairOnMirror(PAIR, PAIR, 'W=4u', 'W=16u nf=4 m=2'));
-    expect(fingers(file)).toEqual(['Wf', ...none]);
-    expect(file.params).toContainEqual({ name: 'Wf', owner: 'choice', value: 4e-6, unit: 'm' });
+    expect(fingers(file)).toEqual([4e-6, ...none]);
   });
 
   it('is that of the first of the transistors that a tie joins, and one that differs has its own', () => {
     const file = sheet(pairOnMirror(PAIR, PAIR, 'W=2u nf=2', 'W=4u nf=2'));
-    expect(fingers(file)).toEqual([undefined, 'Wf_M1', 'Wf_M1', 'Wf_M5', 'Wf_M6']);
-    expect(['Wf_M1', 'Wf_M5', 'Wf_M6'].map((n) => valueOf(file, n))).toEqual([4e-6, 1e-6, 2e-6]);
+    expect(fingers(file)).toEqual([undefined, 4e-6, 'M1.Wf', 1e-6, 2e-6]);
   });
 
   it('stays out where the netlist does not determine it', () => {
     const file = sheet(pairOnMirror(PAIR, PAIR, 'W={w}', 'W=4u nf={n}'));
-    expect(fingers(file)).toEqual([undefined, 'Wf_M1', 'Wf_M1', undefined, undefined]);
+    expect(fingers(file)).toEqual([undefined, 4e-6, 'M1.Wf', undefined, undefined]);
   });
 
   const withTables = (text: string, ...widths: number[]): FromNetlist =>
@@ -652,7 +633,7 @@ ${MODELS}`;
         `${o.model}: ${otherFingersText(o)}`.replaceAll('\u00a0', ' '),
       );
     const result = withTables(text, 1e-6, 4.0001e-6);
-    expect(fingers(sheetOf(result))).toEqual([undefined, 'Wf_M1', 'Wf_M1', 'Wf_M5', undefined]);
+    expect(fingers(sheetOf(result))).toEqual([undefined, 4.0001e-6, 'M1.Wf', 1e-6, undefined]);
     expect(warnings(result)).toEqual([
       'nch: 5 µm in the netlist, 1 µm and 4 µm in its tables. ' +
         'Load tables for fingers of 5 µm, or draw fingers of about 1 µm or 4 µm.',
@@ -680,11 +661,7 @@ ${MODELS}`;
     const found = (size: string, ...widths: number[]): [unknown, number] => {
       const result = withTables(pairOnMirror('W=1u', 'W=1u', 'W=1u', size), ...widths);
       const file = sheetOf(result);
-      const name = sized(file).at(-1)!.Wf ?? file.Wf;
-      return [
-        name === undefined ? undefined : valueOf(file, String(name)),
-        result.otherFingers.length,
-      ];
+      return [sized(file).at(-1)!.Wf ?? file.Wf, result.otherFingers.length];
     };
     // The netlist that the tool writes draws 25.2 µm as 24 fingers of 1.05 µm, and 1.4 µm as one finger.
     expect(found('W=1.05u m=24', 1e-6)).toEqual([1e-6, 0]);
@@ -786,14 +763,13 @@ ${MODELS}`);
     expect(sized(file).slice(-2)).toEqual([
       {
         ...{ name: 'M4', type: 'n', d: 'out', g: 'vss', s: 'vss', b: 'vss' },
-        ...{ region: 'none', L: 'L_M4', Wf: 'Wf_M4', W: 'W_M4' },
+        ...{ region: 'none', L: 1e-6, Wf: 3e-6, W: 6e-6 },
       },
       {
         ...{ name: 'M5', type: 'n', d: 'out', g: 'in', s: 'out', b: 'vss' },
-        ...{ region: 'none', L: 'L_M5', Wf: 'Wf_M5', W: 'W_M5' },
+        ...{ region: 'none', L: 1e-6, Wf: 1e-6, W: 1e-6 },
       },
     ]);
-    expect([valueOf(file, 'W_M4'), valueOf(file, 'W_M5')]).toEqual([6e-6, 1e-6]);
   });
 
   it('does not change the ties of the others', () => {
@@ -804,7 +780,7 @@ M1 x inn`;
     const widths = (text: string): Record<string, unknown> =>
       Object.fromEntries(sized(sheet(text)).map((t) => [t.name, t.W]));
     expect(widths(OTA.replace('M1 x inn', more))).toEqual({
-      ...{ MC1: 'W_MC1', MC2: 'W_MC2', MD: 'W_MD' },
+      ...{ MC1: 4e-6, MC2: 1e-6, MD: 2e-6 },
       ...widths(OTA),
     });
   });
@@ -844,7 +820,7 @@ ${MODELS}`);
   });
 
   it('has the names of the ports where the file gives them', () => {
-    const { file: named } = sheetFromNetlist(`.subckt esd pad vss
+    const { pair: named } = sheetFromNetlist(`.subckt esd pad vss
 .ends
 .subckt amp in out vdd vss
 XE in vss esd
@@ -852,7 +828,7 @@ M1 out in vss vss nch W=1u L=1u
 M2 out in vdd vdd pch W=1u L=1u
 .ends
 ${MODELS}`);
-    expect(named!.elements).toEqual([
+    expect(named!.sheet.elements).toEqual([
       { name: 'XE', kind: 'unsupported', model: 'esd', nodes: { pad: 'in', vss: 'vss' } },
     ]);
   });
@@ -866,7 +842,7 @@ XM2 out out vdd vdd core_p l=0.18 w=8 nf=2
 
   it('gives a question for what is not known, and no sheet', () => {
     const open = sheetFromNetlist(text);
-    expect(open.file).toBeUndefined();
+    expect(open.pair).toBeUndefined();
     expect(open.questions.map((q) => [q.ask, q.model, q.parts])).toEqual([
       ['channel', 'core_n', ['XM1']],
       ['unit', 'core_n', ['XM1']],
@@ -896,8 +872,7 @@ describe('any text', () => {
   it('gives a sheet of each library circuit, whose ties hold for its sizes', () => {
     const facts = (m: string): SpiceModelFacts => ({ polarity: m === 'pmos' ? 'p' : 'n' });
     let ties = 0;
-    for (const { file: name, doc } of loadLibrary()) {
-      const whole = resolveSheetRefs(doc, REFS).doc;
+    for (const { file: name, doc: whole } of loadLibrary()) {
       const net = sizedNetlist(whole, runSheet(whole, table));
       if (!net.circuit) continue;
       const result = sheetFromNetlist(spiceText(net), { facts });
@@ -936,7 +911,7 @@ describe('any text', () => {
         if (way > 1) damaged[at] = words.join(' ');
       }
       const result = sheetFromNetlist(damaged.join('\n'));
-      if (result.file) {
+      if (result.pair) {
         sheetOf(result);
         made++;
       } else expect(result.questions.length + result.unread.length).toBeGreaterThan(0);
@@ -946,7 +921,7 @@ describe('any text', () => {
 
   it('without a circuit gives no sheet', () => {
     for (const text of ['', 'only a title', '* a comment', '.end'])
-      expect(sheetFromNetlist(text).file).toBeUndefined();
-    expect(sheetFromNetlist(OTA, { circuit: 'other' }).file).toBeUndefined();
+      expect(sheetFromNetlist(text).pair).toBeUndefined();
+    expect(sheetFromNetlist(OTA, { circuit: 'other' }).pair).toBeUndefined();
   });
 });

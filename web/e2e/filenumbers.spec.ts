@@ -380,9 +380,8 @@ test('the line names the voltage that can no longer hold the output at a corner'
   // The circuit has an operating point there, but not with this output voltage.
   const row = design.locator('table').getByRole('row').nth(2);
   await expect(row).toContainText(/sized at tt.*non-compliant/);
-  // No value of this sheet has a name, so the tool can't look for how far one of them can go.
   await expect(panel.locator('[data-may-give-one]')).toHaveText(
-    /^\s*Another supply or input voltage may give one\.\s*$/,
+    /^\s*Another supply or input voltage may give one\.\s+Find how far each can go looks for it\.\s*$/,
   );
 });
 

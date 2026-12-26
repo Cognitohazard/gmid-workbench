@@ -6,14 +6,13 @@ import { faultsOf, touching } from '@gmid/circuit-drawing/readback';
 import { describe, expect, it } from 'vitest';
 import { flatOf } from './circuit.fixtures';
 import { circuitOfSheet, flatCircuit, type CircuitOfSheet, type FlatCircuit } from './flat';
-import { REFS, loadLibrary } from './library.fixtures';
-import { linesOf } from './lines';
-import { resolveSheetRefs } from './resolve';
+import { readSheet } from './file';
+import { fileOf, loadLibrary } from './library.fixtures';
+import type { LinedSheet } from './lines';
 import { treeOf } from './structure';
-import { childPath, type SheetDoc } from './types';
+import { childPath } from './types';
 
-const flatOfSheet = (doc: SheetDoc): FlatCircuit =>
-  flatCircuit(treeOf(linesOf(resolveSheetRefs(doc, REFS).doc)).levels.values());
+const flatOfSheet = (doc: LinedSheet): FlatCircuit => flatCircuit(treeOf(doc).levels.values());
 
 /** The parts of a plain list, each as a line with its kind and its nodes. */
 const listed = ({ parts }: CircuitOfSheet): string[] =>
@@ -35,7 +34,7 @@ const stated = ({ devices, elements }: FlatCircuit): string[] => [
   ),
 ];
 /** The sheet with its components from the last to the first, each resistor and capacitor turned. */
-const turned = (doc: SheetDoc): SheetDoc => ({
+const turned = (doc: LinedSheet): LinedSheet => ({
   ...doc,
   elements:
     doc.elements &&
@@ -109,15 +108,15 @@ describe('the plain list', () => {
 });
 
 describe('the transistors that a drawing cannot show', () => {
-  const { doc } = loadLibrary().find((s) => s.file.includes('cs-amp-current-source'))!;
-  const [first, ...rest] = doc.blocks!;
-  const withFirst = (change: Partial<typeof first>): CircuitOfSheet =>
-    circuitOfSheet(flatOfSheet({ ...doc, blocks: [{ ...first, ...change }, ...rest] }));
-
   it('are those that name too few nodes', () => {
-    const { d: _, ...nodes } = first.nodes as unknown as Record<string, string>;
-    const circuit = withFirst({ nodes: nodes as unknown as typeof first.nodes });
-    expect(circuit.undrawn).toEqual([first.name]);
-    expect(circuit.parts.map((p) => p.name)).not.toContain(first.name);
+    const file = fileOf('stages/cs-amp-current-source-load.json');
+    const transistors = file.transistors!.map((t) => {
+      const { d: _, ...rest } = t;
+      return t.name === 'in' ? (rest as typeof t) : t;
+    });
+    const circuit = circuitOfSheet(flatOfSheet(readSheet({ ...file, transistors }).lines!));
+    expect(circuit.undrawn).toEqual(['in']);
+    expect(circuit.parts.map((p) => p.name)).not.toContain('in');
+    expect(circuit.parts.map((p) => p.name)).toContain('load');
   });
 });

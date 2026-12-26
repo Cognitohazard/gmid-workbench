@@ -1,11 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
+import { stage, typeValue } from './circuit';
 import {
-  DRAIN_BY_EQUATION,
   loadDemo,
   loadDemoPair,
   loadSheetFile,
-  pickSheet,
   addSheet,
   confirmImport,
   deviceDetails,
@@ -33,9 +32,8 @@ test('netlist export: the 5T OTA is written as a netlist with its verdict, copie
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
     /^(feasible|non-compliant)$/,
@@ -57,7 +55,7 @@ test('netlist export: the 5T OTA is written as a netlist with its verdict, copie
   expect(head.slice(1, 5)).toEqual([
     '* condition tt',
     `* verdict: ${verdict} at tt`,
-    '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
+    '* tables: nmos_demo (bias.ref, tail, in, inr); pmos_twin (ldr, ld)',
     '* process: the tables declare none (no # pdk: header), and no line names these',
   ]);
   // How each width is written, as copies of one finger, and which transistors share one width
@@ -68,12 +66,19 @@ test('netlist export: the 5T OTA is written as a netlist with its verdict, copie
     '* widths: each transistor is m copies in parallel (m=), and each copy is one',
     '* matched transistors: those of one model and one L that share a gate node or',
   ]);
-  expect(head[temp + 1]).toMatch(/^Mbias .* m=\d+$/);
+  expect(head[temp + 1]).toMatch(/^Mbias_ref .* m=\d+$/);
   // Six transistors on the sheet's wires, ground as node 0, the bias current and the supply.
   const text = await pre.innerText();
   const ms = text.split('\n').filter((l) => /^M\w+ /.test(l));
   // In the sheet's block order.
-  expect(ms.map((l) => l.split(' ')[0])).toEqual(['Mbias', 'Mtail', 'Min', 'Mldr', 'Minr', 'Mld']);
+  expect(ms.map((l) => l.split(' ')[0])).toEqual([
+    'Mbias_ref',
+    'Mtail',
+    'Min',
+    'Mldr',
+    'Minr',
+    'Mld',
+  ]);
   expect(ms.find((l) => l.startsWith('Mtail '))).toMatch(
     /^Mtail +tail +vbn +0 +0 +nmos_demo +W=[\d.]+u +L=[\d.]+u +m=\d+$/,
   );
@@ -123,12 +128,13 @@ test('netlist export: an undetermined design is refused, with the engine’s rea
   const errors = watchErrors(page);
   await page.goto('/');
   await loadDemo(page);
-  await loadSheetFile(page, DRAIN_BY_EQUATION);
-  await addSheet(page);
+  const past = stage('Drain at twice a typed voltage', 3);
+  await loadSheetFile(page, past);
+  await addSheet(page, past.title);
   const sp = page.locator('.grid .panel').last();
   // A drain voltage the demo table does not hold: the design is undetermined.
-  await pickSheet(sp, DRAIN_BY_EQUATION.title);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText('is outside its table');
   // The panel's reason, line by line: the lead's lines and those behind its "why" (the lead also
   // says where the verdict was asked, which the dialog states in its own header).
   const reason = (
@@ -146,10 +152,9 @@ test('netlist export: an undetermined design is refused, with the engine’s rea
   // The quote is the panel's own reason, line for line.
   const quoted = await dlg.locator('[data-spice-reason]').innerText();
   expect(quoted.replace(/\s+/g, ' ').trim()).toBe(reason.replace(/\s+/g, ' ').trim());
-  // A name from the sheet is set apart in the quote, as on the panel: block "in" never reads as
-  // the English word.
+  // A name from the sheet is set apart in the quote, as on the panel.
   await expect(
-    dlg.locator('[data-spice-reason] code.name', { hasText: /^in$/ }).first(),
+    dlg.locator('[data-spice-reason] code.name', { hasText: /^M1$/ }).first(),
   ).toBeVisible();
   await expect(dlg.locator('[data-spice-text]')).toHaveCount(0);
   // Copy and Download keep their place, disabled, with the reason they are.
@@ -170,22 +175,19 @@ test('netlist export: for a value to correct, the refusal quotes the message at 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await addSheet(page);
+  await addSheet(page, 'SC settling to OTA spec');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'SC settling to OTA spec');
-  const vds = sp.locator('.svar[data-param="V_out_dc"] .num');
-  await vds.fill('1.5');
-  await vds.blur();
-  const message = await sp.locator('[data-outside="V_out_dc"]').innerText();
-  expect(message).toContain('1.5\u00a0V');
+  await typeValue(sp, 'L of in', '5u');
+  const message = await sp.locator('[data-file-message]').innerText();
+  expect(message).toContain('5\u00a0µm');
   // The verdict line names the field by the same words.
-  const name = await sp.locator('[data-to-correct] button').innerText();
+  await expect(sp.locator('[data-to-correct]')).toContainText('1 to correct: L of in');
 
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
   const dlg = page.locator('[data-spice-export="refused"]');
   await expect(dlg.locator('[data-spice-refusal]')).toContainText('as the sheet panel shows it:');
-  expect(await dlg.locator('[data-spice-reason]').innerText()).toBe(`${name}: ${message}`);
+  expect(await dlg.locator('[data-spice-reason]').innerText()).toBe(`L of in: ${message}`);
   await dlg.screenshot({ path: `${SCREENS}/spice-refused-value.png` });
 });
 
@@ -212,9 +214,8 @@ test('netlist export: a table of any process states its cards and its models, an
     .setInputFiles([table('nch_lvt', 'n'), table('pch_lvt', 'p')]);
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nch_lvt');
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
     /^(feasible|non-compliant)$/,

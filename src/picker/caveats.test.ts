@@ -8,7 +8,7 @@ import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from '../sheet/file/file.fixtures';
 import type { DeviceTable } from '../types';
 import { pickTopology, runCaveats } from './index';
-import { libraryEntries, REFS, table as nTable } from '../sheet/library.fixtures';
+import { sheet, table as nTable } from '../sheet/library.fixtures';
 
 const declared = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
 /** The same device as the importer reads a file with no `gamma` or `gmb` column and no
@@ -86,10 +86,10 @@ describe('pickTopology carries the run’s caveats', () => {
 describe('a design sized on a table of the other polarity says so', () => {
   // One n-channel table loaded, a sheet whose p-channel blocks name no device: every p-channel
   // block is sized on the n table. The run warns (sheet-polarity); the picker row must too.
-  const folded = libraryEntries().find((e) => e.path === 'otas/folded-cascode-ota')!;
+  const folded = { path: 'otas/folded-cascode-ota', doc: sheet('otas/folded-cascode-ota.json') };
 
   it('names each such block in the run’s caveats', () => {
-    const res = runSheet(folded.doc, nTable, undefined, REFS);
+    const res = runSheet(folded.doc, nTable);
     const mismatched = res.warnings
       .filter((w) => w.rule === 'sheet-polarity' && w.severity === 'warning')
       .map((w) => w.location);
@@ -102,7 +102,7 @@ describe('a design sized on a table of the other polarity says so', () => {
   });
 
   it('on the picker row, as data a script reads', () => {
-    const row = pickTopology({}, folded, nTable, undefined, { evalBudget: 4, refs: REFS });
+    const row = pickTopology({}, folded, nTable, undefined, { evalBudget: 4 });
     expect(row.verdict).not.toBe('could-not-be-searched');
     expect(row.caveats?.some((s) => s.startsWith('sized on a table of the other polarity'))).toBe(
       true,

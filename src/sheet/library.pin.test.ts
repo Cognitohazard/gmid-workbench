@@ -13,8 +13,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { runSheet } from './index';
-import { loadLibrary, REFS, table } from './library.fixtures';
-import type { CheckResult, SheetBlockReport, SheetResult } from './types';
+import { loadLibrary, table } from './library.fixtures';
+import { addressOf, type CheckResult, type SheetBlockReport, type SheetResult } from './types';
 
 const FILE = new URL('./fixtures/library.pin.json', import.meta.url);
 const WRITE = !!process.env.GMID_PIN_WRITE;
@@ -50,7 +50,9 @@ function numbersOf(res: SheetResult): Record<string, Pinned> {
       level(`${at}${b.name}.`, b.checks, b.blocks);
     }
   };
-  for (const [k, v] of Object.entries(res.values)) if (typeof v === 'number') out[k] = num(v);
+  // A number that has an address in place of a name stands with the part that has it.
+  for (const [k, v] of Object.entries(res.values))
+    if (typeof v === 'number' && addressOf(k) === k) out[k] = num(v);
   level('', res.checks, res.blocks);
   for (const e of res.rangeEnds ?? []) {
     for (const [k, v] of Object.entries(e.solved)) out[`[${e.name}]${k}`] = num(v);
@@ -64,7 +66,7 @@ function runs(): Record<string, Run> {
   const out: Record<string, Run> = {};
   for (const { file, doc } of loadLibrary())
     for (const [name, device] of Object.entries(devices)) {
-      const res = runSheet(doc, device, undefined, REFS);
+      const res = runSheet(doc, device);
       out[`${file} | ${name}`] = {
         verdict: res.verdict?.verdict,
         point: res.designPoint?.verdict,

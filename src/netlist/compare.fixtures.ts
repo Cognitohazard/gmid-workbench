@@ -2,40 +2,39 @@
 // netlist export writes for it, and the circuit that the reader makes of an edited copy.
 
 import { lineText, type Line } from '../sheet/describe';
-import { REFS, sheet, wideTable } from '../sheet/library.fixtures';
-import { resolveSheetRefs, runSheet, type NetlistElement, type SheetDoc } from '../sheet';
+import { sheet, wideTable } from '../sheet/library.fixtures';
+import { runSheet } from '../sheet';
+import type { FileSheet } from '../sheet/file';
+import type { LinedSheet } from '../sheet/lines';
 import { sizedNetlist, spiceText, type SizedNetlist } from '../sheet/spice';
 import { compareNetlist, type CompareOptions, type Comparison } from './compare';
 import { differenceTexts } from './describe';
 import { readSpice, spiceCircuit, type SpiceCircuit, type SpiceModelFacts } from './index';
 
 export interface Case {
-  readonly doc: SheetDoc;
+  readonly doc: LinedSheet;
   readonly net: SizedNetlist;
 }
 
 const table = wideTable();
 
-export function caseOf(raw: SheetDoc): Case {
-  const { doc } = resolveSheetRefs(raw, REFS);
-  return { doc, net: sizedNetlist(doc, runSheet(doc, table)) };
-}
-/** A library sheet, changed first where a test needs it. */
-export const load = (file: string, change: (d: SheetDoc) => void = () => {}): Case => {
-  const raw = structuredClone(sheet(file));
-  change(raw);
-  return caseOf(raw);
-};
-/** The two-stage Miller OTA with its load and its compensation capacitor as parts of the circuit. */
+export const caseOf = (doc: LinedSheet): Case => ({
+  doc,
+  net: sizedNetlist(doc, runSheet(doc, table)),
+});
+/** A library sheet. `change` alters its file first, where a test needs it. */
+export const load = (file: string, change?: (f: FileSheet) => FileSheet): Case =>
+  caseOf(sheet(file, change));
+/** The two-stage Miller OTA with its load and its compensation capacitor, and no nulling resistor. A test
+ *  can then put one in the netlist alone. */
 export const twoStage = (): Case =>
-  load('multistage/two-stage-miller-ota.json', (d) => {
-    const c = (name: string, from: string, to: string, value: string): NetlistElement =>
-      ({ name, kind: 'C', between: [from, to], value, class: 'independent' }) as never;
-    (d as { elements?: unknown }).elements = [
-      c('CL', 'out', 'gnd', '5e-12'),
-      c('Cc', 'o1', 'out', '3e-12'),
-    ];
-  });
+  load('multistage/two-stage-miller-ota.json', (f) => ({
+    ...f,
+    elements: [
+      { name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 'CL' },
+      { name: 'Cc', kind: 'C', between: ['o1', 'out'], value: 'Cc' },
+    ],
+  }));
 
 /** What the plain form of the export says by its model names. */
 export const plainFacts = (m: string): SpiceModelFacts | undefined =>

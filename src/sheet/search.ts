@@ -56,7 +56,7 @@ import { missedRegion } from './checks';
 import { componentId } from './currents';
 import { LAST } from './cut';
 import { flatCircuit, wireAt, type FlatElement } from './flat';
-import { freeNodesWithSources, vgsBy, type SourceNodes } from './sources';
+import { freeNodesWithSources, vgsBy } from './sources';
 import { nodeId } from './voltages';
 import {
   Report,
@@ -134,6 +134,7 @@ import {
   pointBeyond,
   sizedParts,
   sizedVoltages,
+  uncheckedIn,
   type SizedParts,
 } from './sizedvoltages';
 import type { PointVoltage } from './operatingpoints';
@@ -216,8 +217,8 @@ function declaredOn(doc: LinedSheet): SimplificationName[] {
  *  None applied; named only. */
 export function separatedBy(doc: LinedSheet, names: readonly string[]): SimplificationName[] {
   // Whatever the sheet declares: the full circuit's result reads the same with a declaration as
-  // without one. A sheet file can declare none.
-  if (names.length < 2 || doc.fromFile) return [];
+  // without one.
+  if (names.length < 2) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
   return SIMPLIFICATION_NAMES.filter((s) => {
     const sets = circuitGraph(doc, { assume: [s] }).searched.map(own);
@@ -680,33 +681,47 @@ function missOnShifted(
   return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : 'unproved';
 }
 
-/** What the error of the tables says of the voltage from the second of two nodes to the first, `volts` in
- *  `pass` and below zero. Undefined where a value that is searched for is behind it and can have a second
- *  root, because another design can then have another voltage. */
+/**
+ * What the error of the tables says of the voltage from the lowest of the nodes `low` to the highest of the
+ * nodes `high`, which is below zero in `pass`. Undefined where a value that is searched for is behind it and
+ * can have a second root, because another design can then have another voltage. Undefined too where the
+ * voltage can be zero within the tolerance of these searches.
+ */
 function marginBetween(
   ctx: SolveContext,
   pass: Pass,
-  nodes: SourceNodes,
-  volts: number,
+  high: readonly string[],
+  low: readonly string[],
 ): ProofMargin | undefined {
   const { run } = ctx;
   const { circuit } = run;
-  const ids = nodes.flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
+  const ids = [...high, ...low].flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
   const searched = searchedBehind(circuit.graph, ids);
   if (searched.some((name) => !rootOf(ctx, name))) return undefined;
+  const between = ({ of, values }: Pass): number => {
+    const voltageOf = (w: string): number =>
+      w === GROUND ? 0 : (values[of.order.cell.get(nodeId(w)) as number] ?? NaN);
+    return Math.max(...high.map(voltageOf)) - Math.min(...low.map(voltageOf));
+  };
+  const volts = between(pass);
+  const moves = searched.map((name) => {
+    const tol = tolAt(ctx.unknowns.get(name)!, ctx.at[name], run.settings.solveTolRel);
+    const beside = [tol, -tol].map((by) => evaluate(ctx, { ...ctx.at, [name]: ctx.at[name] + by }));
+    return Math.max(...beside.map((to) => Math.abs(between(to) - volts)));
+  });
+  // Where a value beside the found one gives no number, this shows nothing either.
+  if (!(moves.reduce((sum, by) => sum + by, 0) < -volts)) return undefined;
   return withinTableError(
     volts,
     devicesBehind(circuit, ids, pass, pass),
     (shift) => {
-      const moved = onShiftedTable(circuit, shift);
-      const gates = onlyBehind(moved, run.gates, ids);
-      const { ctx: on, steps } = openSolve({ ...run, circuit: moved, gates, repeats: run });
+      const shifted = onShiftedTable(circuit, shift);
+      const gates = onlyBehind(shifted, run.gates, ids);
+      const { ctx: on, steps } = openSolve({ ...run, circuit: shifted, gates, repeats: run });
       const again = searched.length ? runSteps(on, findFromSizes(on, steps)) : evaluate(on);
       if (searched.some((name) => !rootOf(on, name))) return 'unproved';
-      const voltageOf = (w: string): number =>
-        w === GROUND ? 0 : (again.values[again.of.order.cell.get(nodeId(w)) as number] ?? NaN);
-      const moves = voltageOf(nodes[0]) - voltageOf(nodes[1]);
-      return Number.isFinite(moves) ? moves : undefined;
+      const moved = between(again);
+      return Number.isFinite(moved) ? moved : undefined;
     },
     (of) => withOwnLength(circuit.tree, of),
   );
@@ -1289,6 +1304,9 @@ interface SolveContext extends Standing {
   missedRegions?: readonly RegionMiss[];
   /** The voltages of known sizes for which not every value could be tried. */
   untried?: readonly string[];
+  /** Those of them that are searched alone, because Kirchhoff's current law does not give them. Such a search tries
+   *  its other solutions itself where a requirement fails (otherParts). */
+  retried?: ReadonlySet<string>;
   /** Of each voltage of known sizes that has no solution by itself: the required voltages that it has to agree
    *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
   readonly noneFromSizes: Map<
@@ -1380,7 +1398,7 @@ function stageOf(u: Unknown): SearchData['stage'] {
 function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): SearchData {
   const unit = unitOfRelation(u.doc, u.lhs, u.rhs);
   const { tree } = ctx.run.circuit;
-  const law = lawIn(tree, u.path, u.p.name);
+  const law = lawIn(ctx.run.circuit, u.path, u.p.name);
   const { wires } = u.range;
   const level = tree.levels.get(u.path);
   return {
@@ -3066,6 +3084,13 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
     steps.filter((step) => [...namesIn([step])].some((name) => !given(name)));
 
   const all = sizedVoltages(circuit, names);
+  const unchecked = uncheckedIn(circuit, [...namesIn(steps)]);
+  if (unchecked.length) {
+    ctx.untried = unchecked;
+    const groups = steps.map((step) => [...namesIn([step])]);
+    const alone = groups.flatMap((of) => (of.length === 1 ? of : []));
+    ctx.retried = new Set(alone.filter((name) => unchecked.includes(name)));
+  }
   if (!all) return steps;
   const isPermitted = ([name, { low, high }]: readonly [string, PointVoltage]): boolean => {
     const wires = ctx.unknowns.get(name)!.permits;
@@ -3416,7 +3441,9 @@ export function solveTree(run: Run): Solution {
   };
   if (ctx.unfound.size) pass = without();
   while (refuseBeyondWires(ctx, pass)) pass = without();
-  const isUntried = !!ctx.untried?.length && ctx.untried.every((name) => !ctx.unfound.has(name));
+  const { untried = [], retried } = ctx;
+  const open = untried.filter((name) => !retried?.has(name));
+  const isUntried = !!open.length && untried.every((name) => !ctx.unfound.has(name));
   const solutionOf = (on: SolveContext): Solution => {
     const report = new Report(pass, {
       ...on,
@@ -3435,7 +3462,7 @@ export function solveTree(run: Run): Solution {
       ...(isUntried
         ? {
             withoutUntried: () => {
-              failUntried(ctx, ctx.untried!);
+              failUntried(ctx, open);
               pass = without();
               return solutionOf(ctx);
             },

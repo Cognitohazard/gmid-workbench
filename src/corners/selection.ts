@@ -11,7 +11,7 @@
 
 import type { ConditionKey } from '../types';
 import { conditionKeyId, sameCondition } from '../condition';
-import { rangePoints, type RangePoint, type SheetDoc } from '../sheet/types';
+import { addressOf, rangePoints, type RangePoint, type SheetDoc } from '../sheet/types';
 import type { LinedSheet } from '../sheet/lines';
 import type { CharacterizedDevice } from './index';
 
@@ -19,10 +19,10 @@ import type { CharacterizedDevice } from './index';
  * What a bench asks about.
  *  - `conditions`: the characterization conditions; `'all'` counts every one the device holds.
  *    An empty list asks about the base alone.
- *  - `excludeAxes`: the operating axes (by param) the designer left out. Every other axis counts,
- *    so an axis added later, or declared by another sheet, counts until the designer leaves it
- *    out. An axis left out stays at its design value, so two of four axes give 4 corners in place
- *    of 16.
+ *  - `excludeAxes`: the operating axes that the designer left out, each by the name of its param or by the
+ *    address of its value in a design. Every other axis counts, so an axis added later, or declared by
+ *    another sheet, counts until the designer leaves it out. An axis left out stays at its design value,
+ *    so two of four axes give 4 corners in place of 16.
  *  - `excludeEnds`: the named range ends (by name) the designer left out; every other one counts.
  *  - `base`: where the design is sized; absent, the primary device's nominal condition.
  */
@@ -54,7 +54,7 @@ export function selectedRange<D extends SheetDoc | LinedSheet>(
 ): D {
   const { excludeAxes, excludeEnds } = selection;
   const { operatingAxes, operatingRange, ...rest } = doc;
-  const keptAxes = operatingAxes?.filter((a) => !excludeAxes.includes(a?.param));
+  const keptAxes = operatingAxes?.filter((a) => !excludeAxes.includes(addressOf(a?.param ?? '')));
   const keptEnds = operatingRange?.filter((e) => !excludeEnds.includes(e?.name));
   if (keptAxes?.length === operatingAxes?.length && keptEnds?.length === operatingRange?.length)
     return doc;

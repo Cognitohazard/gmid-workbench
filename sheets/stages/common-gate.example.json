@@ -1,0 +1,22 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/common-gate",
+  "values": {
+    "VDD": 1.8,
+    "R_load": { "value": 5e4, "range": { "min": 1000, "max": 5e5 } },
+    "Rin_target": 2000,
+    "Av_target": 10,
+    "CL": 2e-12,
+    "GBW_target": 1e7,
+    "cdd_per_um": 3.5e-16,
+    "I_bias": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "gm_id": { "value": 10, "range": { "min": 6, "max": 18 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "V(in)": {
+      "value": 0.3,
+      "note": "input (source) DC voltage, stated by whatever drives the stage. The gate bias is not a parameter here: it is this voltage plus the device's vgs"
+    }
+  },
+  "metadata": { "sweeps": { "V(in)": { "min": 0.05, "max": 1 } } }
+}

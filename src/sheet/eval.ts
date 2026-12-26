@@ -22,6 +22,9 @@ import {
   MAX_BLOCK_DEPTH,
   outsideIn,
   PATH_SEP,
+  addressOf,
+  axisEndName,
+  withAddresses,
   PROVIDE_SEP,
   imposedIn,
   childPath,
@@ -1006,7 +1009,7 @@ function unmetIn(
     const largest = largestIn(pass, { id });
     const path = id.split(PATH_SEP);
     const name = path.pop() as string;
-    const law = lawIn(circuit.tree, id.slice(0, -name.length), name);
+    const law = lawIn(circuit, id.slice(0, -name.length), name);
     return !law || Math.abs(lhs - rhs) <= tolRel * largest ? [] : [{ path, law }];
   });
 }
@@ -1111,7 +1114,7 @@ function withFullCircuit(
     const u = unknownOf(doc, '', p, full.ranges);
     const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
-    const law = lawIn(run.circuit.tree, '', p.name);
+    const law = lawIn(run.circuit, '', p.name);
     const isVoltage = law?.kind === 'gate' || law?.kind === 'drop';
     const unit = isVoltage ? 'V' : unitOfRelation(doc, u.lhs, u.rhs);
     cost.push({
@@ -1391,7 +1394,7 @@ function runRangeEnd(
     const v = evalAt(expr);
     if (v === undefined)
       return unanswered(
-        `range end "${rangeEnd.name}": set ${param} = "${expr}" did not evaluate to a finite ` +
+        `range end "${rangeEnd.name}": set ${addressOf(param)} = "${withAddresses(expr)}" did not evaluate to a finite ` +
           `number against the base result`,
         rangeEndCause(held.doc, rangeEnd.name, param, expr, values),
       );
@@ -1404,9 +1407,15 @@ function runRangeEnd(
       const w = evalAt(other);
       if (w === undefined)
         return unanswered(
-          `range end "${rangeEnd.name}": the ${param} axis's ${atLo ? 'high' : 'low'} end "${other}" ` +
+          `range end "${rangeEnd.name}": the ${addressOf(param)} axis's ${atLo ? 'high' : 'low'} end "${withAddresses(other)}" ` +
             `did not evaluate to a finite number against the base result`,
-          rangeEndCause(held.doc, `${param}=${atLo ? 'hi' : 'lo'}`, param, other, values),
+          rangeEndCause(
+            held.doc,
+            axisEndName({ param, end: atLo ? 'hi' : 'lo' }),
+            param,
+            other,
+            values,
+          ),
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
       const unit = held.doc.params.find((p) => p.name === param)?.unit;
@@ -1415,7 +1424,7 @@ function runRangeEnd(
       const value = base.values[param];
       const reversed = lo > hi && value !== lo && value !== hi;
       if (held.doc.fromFile && !reversed && (value < lo || value > hi)) {
-        const message = `the operating range of ${param} does not hold its value, ${quantityText(value, unit)}`;
+        const message = `the operating range of ${addressOf(param)} does not hold its value, ${quantityText(value, unit)}`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',
           data: {
@@ -1427,7 +1436,7 @@ function runRangeEnd(
         });
       }
       if (lo > hi) {
-        const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
+        const message = `the ${addressOf(param)} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',
           data: {
