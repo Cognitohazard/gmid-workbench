@@ -13,6 +13,7 @@
 
 import {
   addressOf,
+  aggregateConditionRuns,
   conditionLabelIn,
   conditionTextIn,
   finds,
@@ -26,25 +27,31 @@ import {
   withFound,
   withTableErrors,
   type CharacterizedDevice,
+  type ConditionAggregate,
+  type ConditionIssue,
   type ConditionKey,
   type ConditionRun,
   type CornerSelection,
+  type DesignVerdict,
   type LinedSheet,
   type Settings,
   type SheetResult,
   type SheetVar,
+  type Verdict,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
+import { designVerdict } from './designresults';
 import { errorHost, type ErrorHost, type ErrorPoint, type ErrorQuestion } from './errorHost.svelte';
 import type { Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
-import { openEntries } from './filerows';
+import { openEntries, type OpenEntries } from './filerows';
 import { lengthSearch, type LengthSearchHost } from './lengthSearch.svelte';
 import { rangeQueue, type RangeQueue } from './rangeQueue.svelte';
 import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
 import type { JobKind, JobResults } from './sheetjobs';
 import { solverSettings } from './solver.svelte';
 import { keptSentence, type KeptLength } from './sweepwords';
+import { shownAs, type ShownVerdict } from './verdict';
 
 /** The jobs that a panel asks for itself. The other jobs are asked for, and their failures said, by the
  *  table errors (errorHost). */
@@ -183,6 +190,30 @@ export interface Calculation {
   readonly undecided: boolean;
   /** `answeredRun` of a design whose verdict is decided, so that a requirement can end a range. */
   readonly decidedRun: ErrorQuestion | undefined;
+
+  /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
+  readonly openItems: OpenEntries | undefined;
+  /** The verdict of the sheet over every point that is checked, and how many of them comply. Both are of
+   *  the last complete run, so the badge, the line under the title and the count change together. */
+  readonly agg: ConditionAggregate;
+  /** The issues of a condition that has no result for want of a table that the bench holds, but whose file
+   *  is not open. */
+  closedIn(run: ConditionRun): readonly ConditionIssue[];
+  /** Whether the design waits for such a table where it is sized. */
+  readonly isClosed: boolean;
+  /** Whether the verdict comes from the result, and that result is older than the values on the screen. */
+  readonly isOld: boolean;
+  /** Whether the calculation of the present values stopped on an error, so they have no verdict. */
+  readonly isUnanswered: boolean;
+  /** The verdict of the design, one word over every point that is checked. While the numbers wait for a
+   *  length they are not the design's, so there is no verdict. */
+  readonly sheetVerdict: DesignVerdict | undefined;
+  /** Whether that verdict still waits for the table error of the requirements that decide it. */
+  readonly isComparing: boolean;
+  /** The verdict in the badge and in the line under the title. */
+  readonly badgeVerdict: ShownVerdict;
+  /** The verdict of the condition where the design is sized, with the items it rests on. */
+  readonly shownVerdict: Verdict | undefined;
 
   /** The table errors: how far each number can be off because of the spacing of the table points. An old
    *  mark never stands beside a new number. */
@@ -399,10 +430,10 @@ export function calculationHost({
           errors.forVerdict(calculatedRuns, { key, ...(end ? { rangeEnd: end } : {}) }),
     ),
   );
+  const openItems = $derived(openEntries(files.rows));
   /** Whether the last answer is of the sheet when values were left to set, and all of them are set now. */
   const wasOpen = $derived(
-    !!files.rows &&
-      !openEntries(files.rows) &&
+    !openItems &&
       runs.some((r) =>
         r.result?.verdict?.failed.some(({ cause }) => cause.kind === 'not-determined'),
       ),
@@ -430,6 +461,30 @@ export function calculationHost({
     return v?.verdict === 'undetermined' || (v?.verdict === 'borderline' && stopOf(v) !== null);
   });
   const decidedRun = $derived(result && !waiting && !undecided ? answeredRun : undefined);
+
+  // ── The verdict on the screen, as the core gives it: one word over every point that is checked
+  // (ConditionAggregate.verdict), in the badge, in the line under the title and in what is exported.
+  const agg = $derived(aggregateConditionRuns(runs));
+  const closedIn = (r: ConditionRun): readonly ConditionIssue[] =>
+    (r.state === 'not-evaluated' ? r.issues : []).filter(
+      (i) =>
+        i.kind === 'absent-condition' &&
+        i.missing === 'condition' &&
+        bench.isClosed(i.device, r.key),
+    );
+  const isClosed = $derived(!!homeRun && closedIn(homeRun).length > 0);
+  const isOld = $derived(!firstRun && !waiting && !openItems && runs.length > 0 && !answeredRun);
+  const isUnanswered = $derived(isOld && !evaluator.busy('run'));
+  const decided = $derived(
+    waiting
+      ? undefined
+      : (designVerdict(openItems, agg.verdict) ??
+          (isClosed ? { verdict: 'undetermined' as const } : undefined)),
+  );
+  const sheetVerdict = $derived(decided?.verdict);
+  const isComparing = $derived(decided?.notCompared === true);
+  const badgeVerdict = $derived(isUnanswered ? 'not-calculated' : shownAs(decided));
+  const shownVerdict = $derived(waiting ? undefined : homeRun?.result?.verdict);
 
   const errors = errorHost({
     evaluator: background,
@@ -534,6 +589,34 @@ export function calculationHost({
     },
     get decidedRun() {
       return decidedRun;
+    },
+    get openItems() {
+      return openItems;
+    },
+    get agg() {
+      return agg;
+    },
+    closedIn,
+    get isClosed() {
+      return isClosed;
+    },
+    get isOld() {
+      return isOld;
+    },
+    get isUnanswered() {
+      return isUnanswered;
+    },
+    get sheetVerdict() {
+      return sheetVerdict;
+    },
+    get isComparing() {
+      return isComparing;
+    },
+    get badgeVerdict() {
+      return badgeVerdict;
+    },
+    get shownVerdict() {
+      return shownVerdict;
     },
     errors,
     get shownPoint() {

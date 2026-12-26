@@ -5,7 +5,6 @@
   // evaluation worker (sheetEvaluator.svelte.ts), off the page's thread.
   import {
     addressOf,
-    aggregateConditionRuns,
     sameCondition,
     conditionKeyId,
     conditionPartText,
@@ -178,7 +177,7 @@
   import { gapText, typeset } from './errortext';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { isTypedStill, openEntries, type Known } from './filerows';
+  import { isTypedStill, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import OperatingPoints from './OperatingPoints.svelte';
@@ -307,6 +306,9 @@
   const { runs, firstRun, several, homeRun, refRun, refKey, result, shownPoint } =
     $derived(calculation);
   const { lastAnswer: runsAnswer, answeredRun, undecided } = $derived(calculation);
+  const { closedIn } = calculation;
+  const { agg, openItems, isClosed, isOld, isUnanswered } = $derived(calculation);
+  const { sheetVerdict, isComparing, badgeVerdict, shownVerdict } = $derived(calculation);
 
   const solver = $derived(solverSettings());
   /** The settings that differ from their defaults — the header marks the panel while any does. */
@@ -551,9 +553,6 @@
     if (evaluator.busy('props')) return 'reading device properties…';
     return evaluator.busy('sens') ? 'computing sensitivities…' : '';
   });
-  // The verdict of the sheet over every point that is checked, and how many of them comply. Both are
-  // of the last complete run, so the badge, the line under the title and the count change together.
-  const agg = $derived(aggregateConditionRuns(runs));
   /** The operating points that the line under the title speaks of, and whether their list is open. */
   const points = $derived(pointsShown(waiting ? [] : runs));
   let isPointsOpen = $state(false);
@@ -731,17 +730,6 @@
   }
   /** What stands between two parts of the line under the title. */
   const SEP = ' · ';
-  /** The issues of a condition that has no result for want of a table that the bench holds, but whose file is
-   *  not open. */
-  const closedIn = (r: ConditionRun): readonly ConditionIssue[] =>
-    (r.state === 'not-evaluated' ? r.issues : []).filter(
-      (i) =>
-        i.kind === 'absent-condition' &&
-        i.missing === 'condition' &&
-        bench.isClosed(i.device, r.key),
-    );
-  /** Whether the design waits for such a table where it is sized. */
-  const isClosed = $derived(!!homeRun && closedIn(homeRun).length > 0);
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
     const sized = runs.find((r) => r.design === 'sized');
     // Only a run the engine sized around the missing devices: one refused for another reason too
@@ -901,18 +889,11 @@
   const untoldAtField = (v: Verdict | undefined): Verdict | undefined =>
     v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) };
 
-  // ── The verdict on screen, as the core gives it: one word over every point that is checked
-  // (ConditionAggregate.verdict), in the badge, in the line under the title and in what is exported.
-  // The word, the reason under it and every item text are the core's (VERDICT_WORDS, verdictText,
-  // describe); the panel only lays them out.
-  // While the numbers wait for a length they are not the design's, so there is no verdict.
-  /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
-  const openItems = $derived(rows && openEntries(rows));
+  // ── The verdict on screen. The word, the reason under it and every item text are the core's
+  // (VERDICT_WORDS, verdictText, describe); the panel only lays them out.
   /** How long the last verdict stays as it is after a change. A result that arrives sooner replaces it
    *  directly, so the badge doesn't flicker while a number is typed or dragged. */
   const OLD_VERDICT_MS = 200;
-  /** Whether the verdict comes from the result, and that result is older than the values on the screen. */
-  const isOld = $derived(!firstRun && !waiting && !openItems && runs.length > 0 && !answeredRun);
   let isLate = $state(false);
   let badge = $state<HTMLElement>();
   /** The width of the badge with the last verdict, which it keeps while it says that the next one is
@@ -934,8 +915,6 @@
   });
   /** Whether the badge says that the verdict of the present values is being calculated. */
   const isUpdating = $derived(isOld && isLate && evaluator.busy('run'));
-  /** Whether that calculation stopped on an error, so the present values have no verdict. */
-  const isUnanswered = $derived(isOld && !evaluator.busy('run'));
   /** What the run on the screen says of the circuit without drain effects, where a sheet file asks for it.
    *  A report stays while the next run is calculated, as the numbers do. */
   const simplifiedCircuit = $derived.by(() => {
@@ -948,25 +927,6 @@
         : 'The tool searches for no value in this sheet, so it calculates no simplified circuit.',
     };
   });
-  const sheetVerdict = $derived(
-    waiting
-      ? undefined
-      : openItems || (isClosed && !agg.verdict)
-        ? 'undetermined'
-        : agg.verdict?.verdict,
-  );
-  /** Whether that verdict still waits for the table error of the requirements that decide it. */
-  const isComparing = $derived(!waiting && !openItems && agg.verdict?.notCompared === true);
-  /** The verdict in the badge and in the line under the title. */
-  const badgeVerdict = $derived<ShownVerdict>(
-    isUnanswered
-      ? 'not-calculated'
-      : isComparing
-        ? 'calculating'
-        : (sheetVerdict ?? 'not-calculated'),
-  );
-  /** The verdict of the condition where the design is sized, with the items it rests on. */
-  const shownVerdict = $derived(waiting ? undefined : homeRun?.result?.verdict);
   /** Whether the fields say all of why the design point on the screen is undetermined. */
   const pointSaidAtField = $derived(
     !!result?.designPoint?.failed.length && result.designPoint.failed.every(saidAtField),

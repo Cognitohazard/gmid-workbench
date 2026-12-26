@@ -19,9 +19,12 @@ import {
   sizedDevices,
   supplyCurrent,
   type CharacterizedDevice,
+  type Compared,
+  type ConditionAggregate,
   type ConditionKey,
   type ConditionRun,
   type CornerSelection,
+  type DesignVerdict,
   type DeviceLookup,
   type SelectionRun,
   type SheetResult,
@@ -38,6 +41,7 @@ import {
   openEntries,
   type CountedFile,
   type FileRows,
+  type OpenEntries,
   type OutsideRow,
   type RequirementPoint,
   type RequirementRow,
@@ -129,6 +133,14 @@ export function countedDesign(pair: sheetFile.Pair): Pick<Design, 'counted' | 'r
   return { counted, rows: fileRows(counted) };
 }
 
+/** The verdict of a design: undetermined while something in its sheet is left open, else the one over every
+ *  point that is checked. */
+export const designVerdict = (
+  open: OpenEntries | undefined,
+  over: ConditionAggregate['verdict'],
+): (Compared & { readonly verdict: DesignVerdict }) | undefined =>
+  open ? { verdict: 'undetermined' } : over;
+
 /** The name of a checked point as a value shows it, such as "ss 125 °C, VDD = 1.62 V". */
 function pointNames(
   { counted: { lines } }: Pick<Design, 'counted'>,
@@ -159,9 +171,7 @@ export function calculatedDesign(
 ): Design {
   const run = runs.find((r) => r.design === 'sized') ?? runs[0];
   const result = run?.result;
-  const verdict = openEntries(rows)
-    ? 'undetermined'
-    : shownAs(aggregateConditionRuns(runs).verdict);
+  const verdict = shownAs(designVerdict(openEntries(rows), aggregateConditionRuns(runs).verdict));
   if (!result) return { counted, rows, runs, verdict };
   return {
     ...{ counted, rows, runs, result, verdict },
