@@ -21,7 +21,7 @@ import { nodeCapacitanceName, nodeOfName, nodeVoltageName } from '../expr';
 import { BINDABLE, EXTENSIVE, OP_SELECTORS } from '../device';
 import { FINGERS } from '../namespace';
 import { GROUND, structureOrigin, type SheetVar, type StructureAssumption } from './types';
-import { assignments, isOpenLine, passedTo, type LinedSheet, type TransistorLine } from './lines';
+import { isOpenLine, type LinedSheet, type TransistorLine } from './lines';
 import { capacitanceOn } from '../smallsignal/terms';
 import type { NodePart } from './capacitance';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
@@ -32,16 +32,14 @@ import {
   namesNodes,
   prefixAt,
   sizedAt,
-  statesWiring,
   type FlatCircuit,
   type FlatElement,
 } from './flat';
-import { formsOf, givenPlace, signsOf, typedOf } from './forms';
+import { formsOf, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
 import { balanceLaws, lineLaw, quantityLaw } from './laws';
-import { add, atomPoly, factorsOf, mul, picked, rankOf, scale, type Poly } from './linear';
+import { add, atomPoly, factorsOf, mul, picked, scale, type Poly } from './linear';
 import {
-  chooseGivers,
   chooseWithSearches,
   inOrder,
   isOne,
@@ -176,8 +174,8 @@ class Builder {
     this.relations.push(relationOf(id, kind, level, about, determines, reads));
   }
 
-  param(lv: Level, name: string, solved = false): string {
-    return this.unknown(`p:${lv.path}${name}`, 'param', lv.path, `${lv.path}${name}`, solved);
+  param(lv: Level, name: string): string {
+    return this.unknown(`p:${lv.path}${name}`, 'param', lv.path, `${lv.path}${name}`);
   }
 
   equation(lv: Level, name: string): string {
@@ -252,52 +250,8 @@ const written = (b: Bound): Pick<StructureRelation, 'expr' | 'at' | 'binds' | 's
   ...(b.unplaced.length ? { unplaced: b.unplaced } : {}),
 });
 
-/** The relations of one level's params and equations. */
-function algebra(b: Builder, lv: Level): void {
-  const P = lv.path;
-  for (const p of lv.params) {
-    const rel = p.relation;
-    const u = b.param(lv, p.name, rel !== undefined);
-    if (rel) {
-      b.relation(
-        `c:${P}${p.name}`,
-        'constraint',
-        P,
-        `${P}${p.name}`,
-        null,
-        b.bound(lv, `(${rel.lhs}) - (${rel.rhs})`, true),
-      );
-      continue;
-    }
-    const over = lv.member ? passedTo(lv.member, p.name) : undefined;
-    if (over !== undefined && lv.parent) {
-      b.relation(
-        `o:${P}${p.name}`,
-        'override',
-        P,
-        `${P}${p.name}`,
-        u,
-        b.bound(lv.parent, over, false),
-      );
-      continue;
-    }
-    b.relation(`v:${P}${p.name}`, 'value', P, `${P}${p.name}`, u, []);
-  }
-  for (const e of lv.equations) {
-    const u = b.equation(lv, e.name);
-    b.relation(
-      `e:${P}${e.name}`,
-      'equation',
-      P,
-      `${P}${e.name}`,
-      u,
-      b.bound(lv, e.expr, true, e.name),
-    );
-  }
-}
-
-/** The relations of the values and the equations of a sheet from a file. A value that is still empty has
- *  no number. What gives one that the tool finds is chosen with the node voltages (nodes). */
+/** The relations of the values and the equations of a sheet. A value that is still empty has no number.
+ *  What gives one that the tool finds is chosen with the node voltages (nodes). */
 function algebraOf(b: Builder, { algebra, open }: Relations): void {
   for (const { id, said: [how] = [], parts } of algebra) {
     const { kind, path, name } = partsOf(id);
@@ -472,33 +426,30 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
 function build(levels: readonly Level[], opts: StructureOptions): Builder {
   const b = new Builder(levels, opts);
   const top = levels[0].at as LinedSheet;
-  const shared = new Relations(top, opts.columns);
-  if (shared) algebraOf(b, shared);
-  else for (const lv of b.levels) algebra(b, lv);
-  const netlist = netlistOf(b, shared);
+  const all = new Relations(top, opts.columns);
+  algebraOf(b, all);
+  const netlist = netlistOf(b, all);
   // What a table gives needs every quantity that something reads, and a parent reads the ones of a
   // block through its provides. So this comes after what each line states.
   const first = b.relations.length;
   const sizings = b.levels.flatMap((lv) =>
-    lv.line ? [stated(b, lv, lv.line, netlist?.wired.get(lv))] : [],
+    lv.line ? [stated(b, lv, lv.line, netlist.wired.get(lv))] : [],
   );
   const tables = sizings.map((x) => tablesOf(b, x));
-  const chosen = netlist && planOf(b, netlist, tables.flat());
+  const chosen = planOf(b, netlist, tables.flat());
   // What the choice knows a typed width as, it compares itself with the width of the table (Balance).
   const widths = new Set(
-    (netlist?.lines ?? []).flatMap(({ W, width }) =>
-      width && plainVoltage(width, netlist!.ids) ? [W] : [],
-    ),
+    netlist.lines.flatMap(({ W, width }) => (width && plainVoltage(width, netlist.ids) ? [W] : [])),
   );
   sizings.forEach((x, i) => table(b, x, tables[i], widths, chosen));
   // The relations of one transistor stand together.
   const place = new Map(b.levels.map((lv, i) => [lv.path, i]));
   const placeOf = (x: StructureRelation): number => place.get(x.level)!;
   b.relations.push(...b.relations.splice(first).sort((x, y) => placeOf(x) - placeOf(y)));
-  if (netlist && chosen) nodes(b, netlist, sizings, tables, chosen);
-  // The searches of a sheet file are chosen without a circuit too. Where no part is on a node, there is
-  // then no circuit to check.
-  b.nodes = !shared || namesNodes(flatCircuit(b.levels)) ? chosen?.plan : undefined;
+  nodes(b, netlist, sizings, tables, chosen);
+  // The searches are chosen without a circuit too. Where no part is on a node, there is then no circuit to
+  // check.
+  b.nodes = namesNodes(flatCircuit(b.levels)) ? chosen.plan : undefined;
   return b;
 }
 
@@ -525,14 +476,14 @@ function table(
   x: Sizing,
   all: readonly StructureRelation[],
   widths: ReadonlySet<string>,
-  chosen: Chosen | undefined,
+  chosen: Chosen,
 ): void {
   const { path } = x.lv;
   const density = `d:${path}id_w`;
   for (const rule of all) {
     const id = rule.determines!;
     // The choice names no relation for what it writes itself.
-    const by = chosen && (chosen.known.by(id) || (chosen.plan.currents.has(id) ? '' : undefined));
+    const by = chosen.known.by(id) || (chosen.plan.currents.has(id) ? '' : undefined);
     const isFirst = by === undefined && all.find((r) => r.determines === id) === rule;
     if (id === density || (by !== rule.id && !isFirst)) continue;
     const stated = b.relations.findIndex((r) => r.determines === id);
@@ -544,10 +495,9 @@ function table(
       if (!widths.has(id))
         b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars, law });
     }
-    const reads =
-      chosen && isByOwnSize(x, chosen)
-        ? rule.reads.flatMap((v) => (v === density ? [`d:${path}id`, `d:${path}W`] : [v]))
-        : rule.reads;
+    const reads = isByOwnSize(x, chosen)
+      ? rule.reads.flatMap((v) => (v === density ? [`d:${path}id`, `d:${path}W`] : [v]))
+      : rule.reads;
     b.relations.push({ ...rule, reads });
   }
 }
@@ -563,7 +513,7 @@ interface Wired {
 }
 
 /** What the netlist of a sheet states, before anything is chosen from it. */
-interface Netlist extends Omit<Stated, 'shares'> {
+interface Netlist extends Stated {
   readonly ids: Map<string, string>;
   readonly wired: ReadonlyMap<Level, Wired>;
   readonly sources: readonly FlatElement[];
@@ -571,11 +521,9 @@ interface Netlist extends Omit<Stated, 'shares'> {
   readonly same?: ReadonlyMap<string, Same>;
 }
 
-/** The statements of the netlist, or undefined for a sheet that states no wiring. With the relations of the
- *  whole sheet (`shared`), its searches are chosen with or without a circuit. */
-function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefined {
-  const top = b.levels[0].at as LinedSheet;
-  if (!shared && (!statesWiring(top) || top.nodes === 'none')) return undefined;
+/** The statements of the netlist. A sheet that states no wiring has none, and its searches are chosen from the
+ *  relations of the sheet alone. */
+function netlistOf(b: Builder, relations: Relations): Netlist {
   // Of two equal halves, the one that is calculated then has the sizes that the sheet states.
   const flat = firstPlacementsFirst(flatCircuit(b.levels));
   // A transistor that states no drain voltage is not sized, so its voltages relate no nodes.
@@ -604,13 +552,13 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
       currents.push({
         id,
         label: name,
-        expr: { src: current, at: idAt, place: givenPlace(at, 'id') },
+        expr: { src: current, at: idAt },
       });
     const form =
       width === undefined
         ? {}
         : {
-            width: sym.srcIn(width, widthAt, undefined, false),
+            width: sym.srcIn(width, widthAt, false),
             typed: quantityLaw(W, width, widthAt.path),
           };
     lines.push({
@@ -629,8 +577,7 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
   for (const e of flat.elements) {
     const id = componentId(e);
     ids.set(currentTerm(id.slice('i:'.length)), id);
-    if (sources.includes(e))
-      amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.statedAt, undefined));
+    if (sources.includes(e)) amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.statedAt));
   }
   // The quantities that a source or a typed current reads, which get their table relations with all the
   // others.
@@ -653,21 +600,21 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
   }
   const laws = b.opts.refused ? [] : currentLaws(flat);
   const all = { voltages, currents, lines, laws, ids, amounts, sym, wired, sources };
-  return shared ? withOneHalf({ ...all, ...openOf(b, shared, all, flat) }, flat) : all;
+  return withOneHalf({ ...all, ...openOf(b, relations, all, flat) }, flat);
 }
 
-/** What a sheet from a file leaves to the choice, with what it requires as statements beside the others. */
+/** What a sheet leaves to the choice, with what it requires as statements beside the others. */
 function openOf(
   b: Builder,
-  shared: Relations,
-  { voltages, currents, ids, sym }: Netlist,
+  relations: Relations,
+  { voltages, currents, ids, sym }: Omit<Netlist, 'open'>,
   flat: FlatCircuit,
 ): Pick<Netlist, 'voltages' | 'currents' | 'open'> {
   const equal: EqualStatement[] = [];
   const required = { voltages: [...voltages], currents: [...currents] };
-  for (const { id, said, at: place } of shared.statements) {
+  for (const { id, said, at: place } of relations.statements) {
     // A requirement that reads an unknown name says nothing about the circuit.
-    if (place?.list !== 'required' || said?.length !== 2 || shared.unread.has(id)) continue;
+    if (place?.list !== 'required' || said?.length !== 2 || relations.unread.has(id)) continue;
     const [x, y] = said.map((s) => ({ ...s, lv: b.levelAt(s.at)! }));
     const [left, right] = [x, y].map((s) => b.bound(s.lv, s.expr, s.post));
     const form = add(...([x, y].map((s) => sym.srcIn(s.expr, s.lv)) as [Poly, Poly]), -1);
@@ -703,7 +650,7 @@ function openOf(
       required.currents.push({
         id: own.binds[own.expr.trim()],
         label,
-        expr: { src, at, place: id },
+        expr: { src, at },
       });
     } else if (gm) {
       // A gm gives the current at a known gm/ID, or the gm/ID at a known current.
@@ -714,13 +661,13 @@ function openOf(
       const point =
         said === undefined
           ? sym.srcIn(`${name}_id`, is.lv)
-          : sym.srcIn(said, levelOfGiven(b, at, line, 'gm_id'), undefined, false);
+          : sym.srcIn(said, levelOfGiven(b, at, line, 'gm_id'), false);
       const product = mul(atomPoly(`${prefixAt(at)}id`), point);
       const law = lineLaw(left.expr, right.expr, x.at);
       required.currents.push({
         id: `d:${at.path}id`,
         label,
-        expr: { src, at: is.lv, place: id },
+        expr: { src, at: is.lv },
         gm: {
           sides: [left, right],
           form: product ? add(product, sym.srcIn(is.expr, is.lv), -1) : form,
@@ -730,25 +677,25 @@ function openOf(
     } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
   }
   const searchOf = (wire: string): Share => {
-    const { sheet, name } = shared.nodes.get(wire) ?? { sheet: '', name: wire };
+    const { sheet, name } = relations.nodes.get(wire) ?? { sheet: '', name: wire };
     const own = nodeVoltageName(name);
     const share = { id: `p:${sheet}${own}`, term: `${prefixAt({ path: sheet })}${own}` };
     ids.set(share.term, share.id);
     return share;
   };
-  const finds = shared.open.map((x) => {
+  const finds = relations.open.map((x) => {
     const { id, p, lv } = x;
     const term = `${prefixAt(lv)}${p.name}`;
     ids.set(term, id);
-    return { id, term, hasRange: shared.isRanged(x) };
+    return { id, term, hasRange: relations.isRanged(x) };
   });
-  const read = new Set(shared.laws.flatMap((law) => law.reads));
-  const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));
+  const read = new Set(relations.laws.flatMap((law) => law.reads));
+  const nodes = [...relations.nodes.keys()].filter((w) => read.has(nodeId(w)));
   const values = new Map(nodes.map((w) => [searchOf(w).id, nodeId(w)]));
-  const rankOf = placesIn(shared, flat, values);
+  const rankOf = placesIn(relations, flat, values);
   return {
     ...required,
-    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf, flat },
+    open: { finds, equal, searchOf, nodes, waiting: relations.waiting(), rankOf, flat },
   };
 }
 
@@ -869,7 +816,7 @@ function nodes(
   // something with no value. It stays the current, so the report can say what it waits on.
   const waiting = sizings.flatMap(({ lv, line }): [string, Written][] => {
     const id = `d:${lv.path}id`;
-    return netlist.open && line.states.id && !plan.currents.has(id) && !chosen.known.by(id)
+    return line.states.id && !plan.currents.has(id) && !chosen.known.by(id)
       ? [[id, typedIn(b, lv, line, 'id')]]
       : [];
   });
@@ -882,17 +829,10 @@ function nodes(
     }
   }
   for (const [id, how] of plan.shares) {
-    const i = b.relations.findIndex((x) => x.determines === null && `p:${x.about}` === id);
-    const { ids, ...rest } = boundOf(how);
-    if (i < 0) {
-      const { path, name } = partsOf(id);
-      b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, boundOf(how));
-      const own = b.levelAt(path)!.params.find((p) => p.name === name)!;
-      b.searches.set(path, [...(b.searches.get(path) ?? []), { ...own, expr: how.expr }]);
-      continue;
-    }
-    b.relations[i] = { ...b.relations[i], determines: id, reads: [id, ...ids], ...rest };
-    b.unknowns.set(id, { ...b.unknowns.get(id)!, solved: false });
+    const { path, name } = partsOf(id);
+    b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, boundOf(how));
+    const own = b.levelAt(path)!.params.find((p) => p.name === name)!;
+    b.searches.set(path, [...(b.searches.get(path) ?? []), { ...own, expr: how.expr }]);
   }
   differences(b, netlist.wired, plan, netlist.ids);
   // The current density of a transistor, where something reads it.
@@ -927,7 +867,7 @@ function nodes(
       ]);
     else if (rule) b.relations.push(rule);
   });
-  if (netlist.open) searches(b, netlist, chosen);
+  searches(b, netlist, chosen);
   // The current of a component whose value can't be read has no number.
   for (const { reads } of b.relations)
     for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
@@ -989,7 +929,7 @@ function toMeet(
   more: readonly Equality[],
   readsOf: (id: string) => readonly string[] | undefined,
 ): ToMeet {
-  const { searchOf, rankOf } = left!;
+  const { searchOf, rankOf } = left;
   const { searched } = plan;
   const values = searched.map((id) =>
     id.startsWith('n:') ? searchOf(id.slice('n:'.length)).id : id,
@@ -1056,7 +996,7 @@ function largestGroup(
  */
 function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   const { plan } = chosen;
-  const lawOf = balanceLaws(netlist.open!.flat, netlist.same);
+  const lawOf = balanceLaws(netlist.open.flat, netlist.same);
   const noteLaw = (id: string, how: Omit<Equality, 'lhs' | 'rhs'>): void => {
     const { law, currents, over, binds } = how;
     b.laws.set(id, law ?? lawOf(currents ?? Object.values(binds), over));
@@ -1133,11 +1073,8 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
 }
 
 /**
- * Chooses the givers of a circuit, with a value that the currents give (Share) where they do. Every
- * other solved param is known to the choice, because a search finds it. The search needs its relation. So
- * where that relation states the balance of a node once more, the balance gives no current.
- *
- * A sheet from a file says nothing about searches, so the choice makes them (chooseWithSearches).
+ * Chooses what gives each node its voltage and each branch its current, and what is searched for. A sheet
+ * says nothing about searches, so the choice makes them (chooseWithSearches).
  */
 function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation[]): Chosen {
   // A quantity that nothing gives, such as the current of a transistor with no V_DS, is reported where
@@ -1155,62 +1092,36 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
     return relationOf(componentId(e), 'component', '', '', componentId(e), how);
   });
   const written = [...b.relations, ...tables, ...sources, ...copies];
-  // The first relation that can give a value of a sheet file gives it, whatever the order of the file is.
-  const relations = netlist.open ? inOrder(written, ({ id }) => netlist.open!.rankOf(id)) : written;
+  const { finds, rankOf } = netlist.open;
+  // The first relation that can give a value gives it, whatever the order of the file is.
+  const relations = inOrder(written, ({ id }) => rankOf(id));
   const given = new Set(relations.map((x) => x.determines));
   const chosen = new Set([
     ...netlist.currents.map((s) => s.id),
     ...netlist.lines.flatMap((l) => (l.placed === 'point' ? [] : [l.density])),
-    ...(netlist.open?.finds ?? []).map((s) => s.id),
+    ...finds.map((s) => s.id),
   ]);
   const read = (src: string, at: Level, post: boolean): Bound => b.bound(at, src, post);
-  const knownWith = (open: ReadonlySet<string>): Known => {
+  /** Whether something has to give a value first. All others are reported where they are read. */
+  const isLeft = ({ id, kind }: StructureUnknown): boolean =>
+    given.has(id) || chosen.has(id) || kind === 'node' || kind === 'component';
+  const known = (): Known => {
     const known = new Follows(relations);
-    const rankOf = netlist.open?.rankOf ?? ((id: string): string => id);
-    for (const { id, kind, solved } of inOrder([...b.unknowns.values()], ({ id }) => rankOf(id)))
-      if (
-        (solved && !open.has(id)) ||
-        !(solved || given.has(id) || chosen.has(id) || kind === 'node' || kind === 'component')
-      )
-        known.add(id);
+    for (const u of inOrder([...b.unknowns.values()], ({ id }) => rankOf(id)))
+      if (!isLeft(u)) known.add(u.id);
     return known;
   };
-  const { open } = netlist;
-  if (open) {
-    const none = new Set<string>();
-    // Of the ways to choose, the best one searches for the fewest values together. The first way does where it
-    // searches for each value alone.
-    let best: { readonly chosen: Chosen; readonly together: number } | undefined;
-    const given = { ...netlist, shares: [], open };
-    for (const way of waysOf(given)) {
-      if (best && best.together <= 1) break;
-      const chosen = chooseWithSearches(given, read, () => knownWith(none), way);
-      const together = largestGroup(netlist, chosen, relations);
-      if (!best || together < best.together) best = { chosen, together };
-    }
-    const { chosen } = best!;
-    return { ...chosen, plan: withHalves(chosen.plan, same) };
+  // Of the ways to choose, the best one searches for the fewest values together. The first way does where it
+  // searches for each value alone.
+  let best: { readonly chosen: Chosen; readonly together: number } | undefined;
+  for (const way of waysOf(netlist)) {
+    if (best && best.together <= 1) break;
+    const chosen = chooseWithSearches(netlist, read, known, way);
+    const together = largestGroup(netlist, chosen, relations);
+    if (!best || together < best.together) best = { chosen, together };
   }
-  const conditions = sumsOf(b, netlist);
-  const shares = conditions.filter(({ term }) =>
-    netlist.currents.some(({ expr: { src, at, place } }) =>
-      [...netlist.sym.srcIn(src, at, place, false).keys()].some((k) => factorsOf(k).includes(term)),
-    ),
-  );
-  const planWith = (open: readonly Share[]): Chosen | undefined => {
-    const ids = new Set(open.map((s) => s.id));
-    const known = knownWith(ids);
-    const laws = conditions.reduce(
-      (rows, s) => (ids.has(s.id) ? [...rows, s.sum] : withoutSum(rows, s.sum)),
-      netlist.laws,
-    );
-    const plan = chooseGivers({ ...netlist, laws, shares: open }, read, known);
-    return plan && { plan, known };
-  };
-  const all = planWith(shares);
-  if (all) return all;
-  const alone = shares.length > 1 ? shares.filter((s) => planWith([s])) : [];
-  return (alone.length && planWith(alone)) || planWith([])!;
+  const { chosen: first } = best!;
+  return { ...first, plan: withHalves(first.plan, same) };
 }
 
 /** A choice with the nodes and the currents of a half that is equal to another one. */
@@ -1225,30 +1136,9 @@ function withHalves(
     const from = Object.values(how.binds)[0].slice('n:'.length);
     const by = givers.get(from);
     if (!id.startsWith('n:')) currents.set(id, how);
-    else if (by) givers.set(wire, { wire, from, root: by.root, form: by.form, ...how });
+    else if (by) givers.set(wire, { wire, from, form: by.form, ...how });
   }
   return { ...plan, givers, currents };
-}
-
-/** The solved params whose relation is a sum of currents, each with that sum over their unknowns. */
-function sumsOf(b: Builder, { ids, lines, laws, sym }: Netlist): (Share & { sum: Poly })[] {
-  const currents = new Set([...laws.flatMap((row) => [...row.keys()]), ...lines.map((l) => l.id)]);
-  return b.relations.flatMap((x) => {
-    const own = b.levelAt(x.level);
-    if (x.determines !== null || !x.expr || !own) return [];
-    const says = sym.srcIn(x.expr, own);
-    if (![...says.keys()].every((term) => currents.has(ids.get(term) ?? ''))) return [];
-    const term = `${prefixAt(own)}${x.about.slice(x.level.length)}`;
-    const sum = picked(says, (key) => ids.get(key));
-    return [{ id: `p:${x.about}`, term, sum }];
-  });
-}
-
-/** Rows without one that `sum` states once more, together with others or alone. */
-function withoutSum(rows: readonly Poly[], sum: Poly): readonly Poly[] {
-  const again = rankOf([...rows, sum]).sums.find((s) => s.row === rows.length);
-  const last = again?.of.at(-1);
-  return last === undefined ? rows : rows.filter((_, i) => i !== last);
 }
 
 const boundOf = ({ expr, at, binds, scalars, unplaced = [] }: Written): Bound => ({
@@ -1292,7 +1182,7 @@ function differences(
   for (const [lv, { ends }] of wired)
     for (const [quantity, [high, low]] of Object.entries(ends)) {
       const [x, y] = [givers.get(high), givers.get(low)];
-      if (x && y && x.root === y.root && b.fromNodes.has(`d:${lv.path}${quantity}`))
+      if (x && y && b.fromNodes.has(`d:${lv.path}${quantity}`))
         write(`d:${lv.path}${quantity}`, plainVoltage(add(x.form, y.form, -1), ids));
     }
   for (const [lv, { gate, source, sign }] of wired) {
@@ -1302,7 +1192,7 @@ function differences(
     if (!b.fromNodes.has(own) || !searched || node?.by?.gate) continue;
     const by = left.filter(isVoltage).find((s) => s.gate && s.a === gate && s.gate !== lv);
     const [from, to] = [givers.get(by?.b ?? ''), givers.get(source)];
-    if (!by?.gate || !from || !to || from.root !== to.root) continue;
+    if (!by?.gate || !from || !to) continue;
     if (reach([`d:${by.gate.path}vgs`], reads).has(own)) continue;
     write(own, plainVoltage(scale(add(add(from.form, by.form), to.form, -1), sign), ids));
   }
@@ -1466,7 +1356,7 @@ export class SheetTree extends SheetNames {
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
     const { nodes, fromNodes: ends, searches, laws, unread } = b;
-    return (this.known = { graph: analysed(b), nodes, ends, searches, laws, unread });
+    return (this.known = { graph: analyse(b), nodes, ends, searches, laws, unread });
   }
 }
 
@@ -1482,13 +1372,6 @@ export function treeOf(doc: LinedSheet): SheetTree {
   return tree;
 }
 const TREES = new WeakMap<LinedSheet, SheetTree>();
-
-/** The analysis of a graph, once each solved relation that says what its param equals has become
- *  the relation that determines it. */
-function analysed(b: Builder): CircuitGraph {
-  const out = analyse(b);
-  return calculate(b, out) ? analyse(b) : out;
-}
 
 function analyse(b: Builder): CircuitGraph {
   const { reads, residuals } = forward(b.relations);
@@ -1533,51 +1416,6 @@ function analyse(b: Builder): CircuitGraph {
     cycles,
     unresolved: [...b.unresolved].sort(),
   };
-}
-
-/**
- * Turns solved relations that are assignments into relations that determine their params: the param
- * stands alone on one side, and nothing on the other side depends on it without a search. Such a value
- * is calculated, and nothing searches for it. Assignments that read each other stay searches, because
- * a choice of one of them could miss the solution that a search of the other finds.
- * Whether it turned any.
- */
-function calculate(b: Builder, { sets }: CircuitGraph): boolean {
-  const { reads } = forward(b.relations);
-  const relations = new Map(b.relations.map((r, i) => [r.id, i]));
-  const found = new Map<string, Bound>();
-  for (const { params, relations: pins } of sets)
-    for (const id of params) {
-      if (!pins.includes(`c:${id.slice('p:'.length)}`)) continue;
-      const lv = b.levelAt((b.unknowns.get(id) as StructureUnknown).level);
-      const p = lv?.params.find((q) => `p:${lv.path}${q.name}` === id);
-      if (!lv || !p) continue;
-      if (b.bound(lv, p.name, true).binds[p.name] !== id) continue;
-      const value = (p.relation ? assignments(p) : [])
-        .map((other) => b.bound(lv, other, true))
-        .find((v) => !v.unplaced.length && !reach(v.ids, (x) => reads.get(x)).has(id));
-      if (value) found.set(id, value);
-    }
-  // Values that read one another are found together, each by its own search.
-  const edges = new Map(
-    [...found].map(([id, { ids }]) => [
-      id,
-      [...reach(ids, (v) => reads.get(v))].filter((v) => found.has(v)),
-    ]),
-  );
-  for (const ring of tarjan([...found.keys()], edges))
-    if (ring.length > 1) for (const id of ring) found.delete(id);
-  for (const [id, value] of found) {
-    const at = relations.get(`c:${id.slice('p:'.length)}`) as number;
-    b.relations[at] = {
-      ...b.relations[at],
-      determines: id,
-      reads: [...new Set([id, ...value.ids])],
-      ...written(value),
-    };
-    b.unknowns.set(id, { ...(b.unknowns.get(id) as StructureUnknown), solved: false });
-  }
-  return found.size > 0;
 }
 
 /** The groups of a document alone (CircuitGraph.searched), under `assume`: no table gives its transistors

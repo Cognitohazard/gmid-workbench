@@ -3,12 +3,13 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
-import { REF, resistorsWithoutDcCurrent } from './flat';
+import { flatCircuit, REF, resistorsWithoutDcCurrent } from './flat';
 import { formsOf } from './forms';
 import { nodesProblems } from './nodes';
 import { openCircuit } from './circuit';
 import { wiringOf } from './ranges';
-import { chooseGivers, type NodePlan } from './plan';
+import { chooseGivers, type NodePlan, type Open } from './plan';
+import { SheetTree } from './structure';
 import { STATEMENT_KINDS, type VoltageStatement } from './voltages';
 import { nodeVoltages } from './wiring';
 import type { LinedSheet } from './lines';
@@ -57,6 +58,17 @@ const held = (w: string, value: number, terms = {}): Said =>
 /** The forms of a sheet with no names. */
 const NO_FORMS = formsOf({ meaning: () => ({ kind: 'nothing' }) as never });
 
+/** A sheet that leaves nothing to the choice. */
+const NOTHING_OPEN: Open = {
+  finds: [],
+  equal: [],
+  searchOf: (wire) => ({ id: `n:${wire}`, term: wire }),
+  nodes: [],
+  waiting: new Set(),
+  rankOf: (id) => id,
+  flat: flatCircuit(new SheetTree(linesOfFile(amplifier())).levels.values()),
+};
+
 /** The voltages of a circuit with these statements only. */
 function checked(all: readonly Said[]) {
   const plan: NodePlan = chooseGivers(
@@ -64,15 +76,15 @@ function checked(all: readonly Said[]) {
       voltages: all,
       currents: [],
       lines: [],
-      shares: [],
       laws: [],
       ids: new Map(),
       amounts: new Map(),
       sym: NO_FORMS,
+      open: NOTHING_OPEN,
     },
     () => ({ expr: '0', at: '', binds: {} }),
     Object.assign(new Set<string>(), { by: () => undefined }),
-  )!;
+  );
   const valueOf = (s: VoltageStatement): number => (s as Said).value;
   const at = (w: string): number => {
     const g = plan.givers.get(w);
@@ -110,9 +122,9 @@ describe('the statement that gives the voltage of a node', () => {
   });
 
   it('is missing for a group of nodes that no source reaches', () => {
-    const { floating, levels } = checked([held('a', 1), tie('u', 'v', 0.3, 'uv')]);
-    expect(floating).toEqual([['u', 'v']]);
-    expect(levels.u).toBeUndefined();
+    const { plan, levels } = checked([held('a', 1), tie('u', 'v', 0.3, 'uv')]);
+    expect([...plan.givers.keys()]).toEqual(['a']);
+    expect(Object.keys(levels)).toEqual(['a']);
   });
 });
 

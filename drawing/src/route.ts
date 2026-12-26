@@ -159,13 +159,15 @@ export function route(input: ToRoute): Routed | undefined {
     const from = Math.floor(name.x1);
     const long = Math.floor(name.x2) - from + 1;
     for (let y = name.y1; y <= name.y2; y++) write(b, from, y, long, 1);
-    if (input.gateLines && 'gate' in p.part && p.part.gate !== undefined && !isRail(p.part.gate)) {
-      const id = ids.get(p.part.gate)!;
+    const { part } = p;
+    const isPassed = input.gateLines && !p.turned;
+    if (isPassed && 'gate' in part && part.gate !== undefined && !isRail(part.gate)) {
+      const id = ids.get(part.gate)!;
       gates.set(id, [...(gates.get(id) ?? []), at(p.x + REACH * p.side, p.y)]);
       for (let x = from; x < from + long; x++)
         if (inside(b, x, p.y)) b.middle[at(x, p.y)] = at(p.x, p.y);
       // The symbol shows a tied body as a line from there to the source, which a gate line would meet.
-      if (!isTied(p.part)) for (let x = 1 - REACH; x < REACH; x++) symbol.set(at(p.x + x, p.y), id);
+      if (!isTied(part)) for (let x = 1 - REACH; x < REACH; x++) symbol.set(at(p.x + x, p.y), id);
     }
     for (const t of terminalsOf(p)) {
       const id = ids.get(t.node)!;

@@ -4,7 +4,7 @@
 // crossing joins nothing. A test compares what it reads with the circuit. Pure; zero DOM.
 
 import type { Drawing } from '.';
-import { grouped } from './matched';
+import { grouped } from './grouped';
 import { GROUND, terminalsIn, type Circuit, type Part } from './parts';
 import type { Point, Rail } from './route';
 import {

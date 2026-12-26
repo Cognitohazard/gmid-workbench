@@ -3,16 +3,19 @@
 // reads no value and gives no place. Pure; zero DOM.
 
 import { branchesOf, type Branch, type SeriesPart } from './branches';
+import { halvesOf, type Halves } from './halves';
 import {
   GROUND,
   currentInto,
   idleResistors,
   isSupply,
+  isTransistor,
   terminalsIn,
   type Box,
   type Circuit,
   type Part,
   type Side,
+  type Transistor,
 } from './parts';
 import { roomFor, widthOf } from './text';
 
@@ -20,10 +23,13 @@ import { roomFor, widthOf } from './text';
  *  `upper` is drawn above. */
 export interface DrawnPart extends SeriesPart {
   readonly kind: Part['kind'];
+  /** Its number in the list of the circuit. */
+  readonly number: number;
   /** The node of the gate of a MOS transistor, or of the base of a bipolar one. */
   readonly gate?: string;
   /** The node of the first terminal, which can be the upper or the lower one, where the symbol tells the
-   *  two apart: the positive end of a voltage source, the anode of a diode, the first node of a box. */
+   *  two apart: the positive end of a voltage source, the anode of a diode, the first node of a box. A
+   *  transistor has it where it lies down, and it is then the upper node of the standing symbol. */
   readonly first?: string;
   /** The node of its body or its substrate, where the drawing has to say it: it is neither ground nor the
    *  only supply over a p-channel transistor. */
@@ -50,9 +56,12 @@ export interface Column {
 
 export interface CircuitToDraw {
   readonly columns: readonly Column[];
-  /** Parts in series that carry no direct current and touch no rail, such as a compensation capacitor
-   *  with its resistor. They are drawn lying down, between two columns. */
+  /** Parts in series that touch no rail and carry no direct current, such as a compensation capacitor with
+   *  its resistor. What passes between two halves is here too, such as the resistor between two sources,
+   *  because it carries none in balance. They are drawn lying down, between two columns. */
   readonly bridges: readonly (readonly DrawnPart[])[];
+  /** The two halves of each differential circuit in it. */
+  readonly halves: readonly Halves[];
   /** The boxes that stand beside the columns, because no two of their nodes are known to be its ends. */
   readonly boxes: readonly Box[];
   readonly supplies: ReadonlySet<string>;
@@ -63,10 +72,8 @@ export interface CircuitToDraw {
 
 export const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
 
-export const isTransistor = (p: DrawnPart): boolean => p.gate !== undefined;
-
 /** The node of the drain or the collector of a transistor whose type is known. */
-const drainOf = ({ kind, upper, lower }: DrawnPart): string =>
+export const drainOf = ({ kind, upper, lower }: DrawnPart): string =>
   kind === 'p' || kind === 'pnp' ? lower : upper;
 
 /** The channel type or kind that parts must share to stand side by side over or under one part. */
@@ -78,8 +85,14 @@ const alike = (parts: readonly DrawnPart[]): boolean =>
 const tells = (b: Branch<DrawnPart>): boolean =>
   b.directed && b.parts[0].upper !== last(b.parts).lower;
 
-const flip = (run: readonly DrawnPart[]): DrawnPart[] =>
-  [...run].reverse().map((p) => ({ ...p, upper: p.lower, lower: p.upper }));
+/** A part with its lower end up. Its symbol then tells its ends by the first one, where it does. */
+const turnedOver = (p: DrawnPart): DrawnPart => ({
+  ...p,
+  upper: p.lower,
+  lower: p.upper,
+  ...(p.either ? {} : { first: p.first ?? p.upper }),
+});
+const flip = (run: readonly DrawnPart[]): DrawnPart[] => [...run].reverse().map(turnedOver);
 
 /**
  * The branches, with a direction for each resistor that gets one from a node at its end. Where current
@@ -256,9 +269,10 @@ function markBias(
 
 /** A part with the way that direct current passes it. A transistor that is a capacitor has both its ends
  *  on one node. */
-const currentPart = (p: Part): DrawnPart => {
+const currentPart = (p: Part, number: number): DrawnPart => {
   const { kind } = p;
   const own = {
+    number,
     name: p.name,
     ...('label' in p ? { label: p.label } : {}),
     ...('value' in p ? { value: p.value, room: widthOf(p.value ?? '', 'small') } : {}),
@@ -302,16 +316,31 @@ export function partsIn({ parts, ports }: Circuit): { passed: DrawnPart[]; idle:
   );
   const resistors = idleResistors(components, new Set([GROUND, ...ports, ...joined]));
   const isIdle = (p: Part): boolean => 'between' in p && (p.kind === 'C' || resistors.has(p));
+  const drawn = parts.map(currentPart);
   return {
-    passed: parts.filter((p) => !isIdle(p) && !isBeside(p)).map(currentPart),
-    idle: parts.filter(isIdle).map((p) => ({ ...currentPart(p), either: true })),
+    passed: drawn.filter((_, i) => !isIdle(parts[i]) && !isBeside(parts[i])),
+    idle: drawn.filter((_, i) => isIdle(parts[i])).map((p) => ({ ...p, either: true })),
   };
+}
+
+/** Parts in series as a run that lies down, from one end to the other, in the direction in which fewer
+ *  transistors are turned over. */
+function lyingRun(parts: readonly DrawnPart[], from: string): Run {
+  let at = from;
+  const run = parts.map((p) => {
+    const own = p.upper === at ? p : turnedOver(p);
+    at = own.lower;
+    return own;
+  });
+  const over = (r: Run): number => r.filter((p) => isTransistor(p) && p.first === p.lower).length;
+  const back = flip(run);
+  return over(back) < over(run) ? back : run;
 }
 
 /** The side of a box for each port of a circuit that the box stands for: a supply at the top, a ground at
  *  the bottom, an input at the left and any other port at the right. */
 export function sidesOf(circuit: Circuit): Map<string, Side> {
-  const { supplies, grounds, ports } = circuitToDraw(circuit);
+  const { supplies, grounds, ports } = railsAndPorts(circuit);
   const side = (w: string): Side => {
     if (grounds.has(w)) return 'bottom';
     if (supplies.has(w)) return 'top';
@@ -320,20 +349,25 @@ export function sidesOf(circuit: Circuit): Map<string, Side> {
   return new Map(circuit.ports.map((w) => [w, side(w)]));
 }
 
-export function circuitToDraw(circuit: Circuit): CircuitToDraw {
+/** The MOS transistors of a known type, as `isSupply` reads them. */
+const mosIn = ({ parts }: Circuit): { polarity: 'n' | 'p'; nodes: Transistor }[] =>
+  parts.flatMap((p) => (p.kind === 'n' || p.kind === 'p' ? [{ polarity: p.kind, nodes: p }] : []));
+
+/** The rails and the ports of a circuit, with what its parts and boxes tell of them. The parts of `still`
+ *  carry no direct current, so they tell nothing of the rails. */
+function railsAndPorts(circuit: Circuit, still: ReadonlySet<number> = new Set()) {
   const outside = new Set(circuit.ports.filter((w) => w !== GROUND));
   const { passed: parts, idle } = partsIn(circuit);
   const boxes = circuit.parts.filter(isBeside);
   const boxed = new Set(boxes.flatMap((p) => p.terminals.map((t) => t.node)));
   const gates = new Set(parts.flatMap((p) => p.gate ?? []));
-  const on = circuit.parts.flatMap((p) =>
-    p.kind === 'n' || p.kind === 'p' ? [{ polarity: p.kind, nodes: p }] : [],
-  );
+  const on = mosIn(circuit);
 
   const ends = new Set([...outside, GROUND, ...boxed]);
   const held = (w: string): boolean => isSupply(w, on);
-  const branches = stateDirections(branchesOf(parts, ends), ends, held);
-  const stated = branches.filter(tells);
+  const directed = (of: readonly DrawnPart[]): Branch<DrawnPart>[] =>
+    stateDirections(branchesOf(of, ends), ends, held);
+  const stated = directed(parts.filter((p) => !still.has(p.number))).filter(tells);
   /** The nodes that a box takes in at the side that the caller gives. */
   const taken = (side: Side): string[] =>
     boxes.flatMap((p) => p.terminals.flatMap((t) => (t.side === side ? [t.node] : [])));
@@ -355,6 +389,56 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
   const down = railsAt('bottom').filter((w) => !supplies.has(w));
   const grounds = new Set([GROUND, ...railsOf(false, stated, others, silent, held), ...down]);
   const isRail = (w: string): boolean => supplies.has(w) || grounds.has(w);
+  const busy = new Set([...ends, ...gates, ...parts.flatMap((p) => [p.upper, p.lower])]);
+
+  // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. Where the drain
+  // is on a rail, the transistor is a follower and the signal goes out at the source. A current for a
+  // mirror comes in at a drain that is joined to its own gate. A part with both ends on one node, such as a
+  // MOS capacitor, passes no current.
+  const passed = parts.filter((p) => p.upper !== p.lower);
+  const enters = (w: string): boolean =>
+    !passed.some((p) => {
+      if (p.upper !== w && p.lower !== w) return false;
+      if (!isTransistor(p) || p.either) return true;
+      return drainOf(p) === w ? p.gate !== w : isRail(drainOf(p));
+    }) && !taken('right').includes(w);
+  const ports = new Map(
+    [...outside]
+      .filter(
+        (w) => !isRail(w) && (busy.has(w) || idle.some((p) => p.upper === w || p.lower === w)),
+      )
+      .map((w) => [w, { input: enters(w) }]),
+  );
+  const outputs = new Set([...outside].filter((w) => !enters(w)));
+  return { parts, idle, boxes, boxed, busy, directed, supplies, grounds, isRail, outputs, ports };
+}
+
+/** The rails, the ports and the halves of a circuit. A transistor between two halves carries no direct current
+ *  in balance. The rails are read again without it, because it can look like a path from one output. */
+function railsAndHalves(circuit: Circuit) {
+  const read = railsAndPorts(circuit);
+  const halves = halvesOf(circuit.parts, read.isRail);
+  const between = halves.flatMap(({ crossing }) => crossing.flatMap(({ parts }) => parts));
+  const still = new Set(between.filter((i) => isTransistor(circuit.parts[i])));
+  if (!still.size) return { ...read, halves };
+  const again = railsAndPorts(circuit, still);
+  return { ...again, halves: halvesOf(circuit.parts, again.isRail) };
+}
+
+/** Whether a node of a circuit is a supply or ground, as the drawing reads it. A node with the bodies of
+ *  transistors and none of their drains is one too. So is a node with only the loads of an amplifier. */
+export function railsIn(circuit: Circuit): (node: string) => boolean {
+  const { isRail } = railsAndHalves(circuit);
+  const transistors = mosIn(circuit);
+  const nodes = new Set(circuit.parts.flatMap((p) => terminalsIn(p).map(([, w]) => w)));
+  const supplies = new Set([...nodes].filter((w) => isSupply(w, transistors)));
+  return (node) => isRail(node) || supplies.has(node);
+}
+
+export function circuitToDraw(circuit: Circuit): CircuitToDraw {
+  const { parts, idle, boxed, busy, directed, isRail, outputs, ...read } = railsAndHalves(circuit);
+  const { supplies, grounds, halves } = read;
+
   // A body on the only supply or the only ground of the circuit needs no word.
   const used = new Set(circuit.parts.flatMap((p) => terminalsIn(p).map(([, w]) => w)));
   const only = (of: ReadonlySet<string>): string | undefined => {
@@ -369,10 +453,21 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
     return body === undefined || usual ? rest : { ...rest, body };
   };
 
-  const busy = new Set([...ends, ...gates, ...parts.flatMap((p) => [p.upper, p.lower])]);
-  const runs: Run[] = [];
+  // What passes between two halves lies down between them. In balance no direct current passes it, so it tells
+  // nothing of the heights in a column.
+  const own = new Map([...parts, ...idle].map((p) => [p.number, shown(p)]));
   const bridges: Run[] = [];
-  for (const b of [...branches, ...branchesOf(idle, busy)]) {
+  for (const { parts, between } of halves.flatMap(({ crossing }) => crossing)) {
+    const run = parts.flatMap((i) => own.get(i) ?? []);
+    if (run.length < parts.length) continue;
+    bridges.push(lyingRun(run, between[0]));
+    for (const i of parts) own.delete(i);
+  }
+  const stands = (p: DrawnPart): boolean => own.has(p.number);
+
+  const runs: Run[] = [];
+  const branches = [...directed(parts.filter(stands)), ...branchesOf(idle.filter(stands), busy)];
+  for (const b of branches) {
     const [a, z] = [b.parts[0].upper, last(b.parts).lower];
     const run = b.parts.map(shown);
     if (b.directed || supplies.has(a) || grounds.has(z)) runs.push(run);
@@ -380,33 +475,8 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
     else (run.some(isTransistor) ? runs : bridges).push(run);
   }
 
-  // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. Where the drain
-  // is on a rail, the transistor is a follower and the signal goes out at the source. A current for a
-  // mirror comes in at a drain that is joined to its own gate. A part with both ends on one node, such as a
-  // MOS capacitor, passes no current.
-  const passed = parts.filter((p) => p.upper !== p.lower);
-  const enters = (w: string): boolean =>
-    !passed.some((p) => {
-      if (p.upper !== w && p.lower !== w) return false;
-      if (!isTransistor(p) || p.either) return true;
-      return drainOf(p) === w ? p.gate !== w : isRail(drainOf(p));
-    }) && !taken('right').includes(w);
   const columns = columnsOf(runs, isRail);
-  markBias(columns, bridges, boxed, isRail, new Set([...outside].filter((w) => !enters(w))));
+  markBias(columns, bridges, boxed, isRail, outputs);
 
-  const ports = new Map(
-    [...outside]
-      .filter(
-        (w) => !isRail(w) && (busy.has(w) || idle.some((p) => p.upper === w || p.lower === w)),
-      )
-      .map((w) => [w, { input: enters(w) }]),
-  );
-  return {
-    columns,
-    bridges,
-    boxes,
-    supplies,
-    grounds,
-    ports,
-  };
+  return { columns, bridges, ...read };
 }

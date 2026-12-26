@@ -138,7 +138,7 @@ export class NetlistImport {
     this.#sizes = {};
     this.#opened = undefined;
     this.drawings.clear();
-    this.circuit = spice.proposed ?? spice.circuits[0]?.name ?? '';
+    this.circuit = spice.proposed ?? '';
   }
   close(): void {
     this.source = undefined;

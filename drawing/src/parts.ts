@@ -67,6 +67,10 @@ export interface Box {
 
 export type Part = Transistor | Bipolar | Component | Box;
 
+/** Whether a part is a transistor, also one of an unknown type. */
+export const isTransistor = ({ kind }: Pick<Part, 'kind'>): boolean =>
+  /^(n|p|mos|npn|pnp|bipolar)$/.test(kind);
+
 /** The nodes of a part, each with the name of its terminal. */
 export function terminalsIn(p: Part): (readonly [terminal: string, node: string])[] {
   if ('between' in p) return p.between.map((w, i) => [`${i + 1}`, w]);

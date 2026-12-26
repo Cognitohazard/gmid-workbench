@@ -18,7 +18,7 @@ import {
   type SheetVar,
   type SolveRange,
 } from './types';
-import { REF, flatCircuit } from './flat';
+import { flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
 import { belowOf, placeOf, type LinedSheet, type TransistorLine } from './lines';
 import { quantityText, rangeText } from './quantity';
@@ -130,11 +130,10 @@ function formsIn(plan: NodePlan): NodeForms {
     }),
   );
   const forms = new Map(
-    [...plan.givers].flatMap(([w, { root, form }]): [string, readonly Poly[]][] =>
-      root === REF || w === REF
-        ? [[w, [form, ...[...zeros.values()].flatMap((z) => [add(form, z), add(form, z, -1)])]]]
-        : [],
-    ),
+    [...plan.givers].map(([w, { form }]): [string, readonly Poly[]] => [
+      w,
+      [form, ...[...zeros.values()].flatMap((z) => [add(form, z), add(form, z, -1)])],
+    ]),
   );
   const at = new Map<string, string[]>();
   for (const [w, said] of forms)

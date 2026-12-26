@@ -2,24 +2,24 @@
 // lines: a name, the type, the drain, gate and source nodes, and the width.
 
 import { describe, expect, it } from 'vitest';
-import { isMirror, isPair, matchesOf, type PlacedTransistor } from './matched';
-
-interface Drawn extends PlacedTransistor {
-  name: string;
-  W: number;
-}
+import { isMirror, matchesOf } from './matched';
+import type { Transistor } from './parts';
 
 const HELD = new Set(['vdd', 'gnd']);
 const held = (node: string): boolean => HELD.has(node);
 
-const drawn = (text: string): Drawn[] =>
+interface Sized extends Transistor {
+  readonly kind: 'n' | 'p';
+  readonly W: number;
+}
+const drawn = (text: string): Sized[] =>
   text
     .trim()
     .split('\n')
     .map((line) => {
-      const [name, polarity, d, g, s, W] = line.trim().split(/\s+/);
-      const nodes = { d, g, s, b: polarity === 'p' ? 'vdd' : 'gnd' };
-      return { name, polarity: polarity as 'n' | 'p', nodes, W: Number(W) };
+      const [name, kind, d, g, s, W] = line.trim().split(/\s+/);
+      const b = kind === 'p' ? 'vdd' : 'gnd';
+      return { name, kind: kind as 'n' | 'p', d, g, s, b, W: Number(W) };
     });
 
 /** The matches by name, as "pair M1 M2". `sizes` false takes all sizes as equal, as a drawing does. */
@@ -40,31 +40,13 @@ const TWO_STAGE = `
   M7 n out vb  gnd  20
   M8 n vb  vb  gnd  2`;
 
-describe('a mirror and a pair', () => {
+it('is a mirror where two transistors have one gate and one source node', () => {
   const [a, b, c, p] = drawn(`
     M1 n x a tail 1
     M2 n y b tail 1
     M3 n z a tail 1
-    M4 p z a tail 1`);
-
-  it('has one gate and one source node, or one source and two gates', () => {
-    expect([isMirror(a, c), isMirror(a, b), isMirror(c, p)]).toEqual([true, false, false]);
-    expect([isPair(a, b, held), isPair(a, c, held), isPair(b, p, held)]).toEqual([
-      true,
-      false,
-      false,
-    ]);
-  });
-
-  it('is no pair where the two share only a supply, unless their gates cross', () => {
-    const [m1, m2, m3, m4] = drawn(`
-      M1 n x a gnd 1
-      M2 n y b gnd 1
-      M3 n q r gnd 1
-      M4 n r q gnd 1`);
-    expect(isPair(m1, m2, held)).toBe(false);
-    expect(isPair(m3, m4, held)).toBe(true);
-  });
+    M4 p z a tail 1`).map((t) => ({ polarity: t.kind, nodes: t }));
+  expect([isMirror(a, c), isMirror(a, b), isMirror(c, p)]).toEqual([true, false, false]);
 });
 
 describe('the matches of a circuit', () => {
@@ -80,6 +62,19 @@ describe('the matches of a circuit', () => {
 
   it('does not match the second stage to a load, also where every size is equal', () => {
     expect(matches(TWO_STAGE, false)).toEqual(matches(TWO_STAGE));
+  });
+
+  it('is no pair where the two share only a supply, unless their gates cross', () => {
+    expect(
+      matches(`
+        M1 n x a gnd 1
+        M2 n y b gnd 1`),
+    ).toEqual([]);
+    expect(
+      matches(`
+        M3 n q r gnd 1
+        M4 n r q gnd 1`),
+    ).toEqual(['pair M3 M4']);
   });
 
   it('follows a pair through the cascodes, the folded branch and the mirror', () => {
@@ -145,6 +140,34 @@ describe('the matches of a circuit', () => {
         M3 n y inp tail 5
         M4 n x inn tail 5`),
     ).toEqual(['mirror M1 M4', 'mirror M2 M3', 'pair M1 M2']);
+  });
+
+  it('matches each two of several equal inputs on one tail current', () => {
+    const three = `
+      M1 n x a tail 5
+      M2 n y b tail 5
+      M3 n z c tail 5`;
+    expect(matches(three)).toEqual(['pair M1 M2', 'pair M1 M3', 'pair M2 M3']);
+    expect(matches(three.replace('z c tail 5', 'z c tail 6'))).toEqual(['pair M1 M2']);
+    expect(matches(three.replaceAll('tail', 'gnd'))).toEqual([]);
+  });
+
+  it('matches the inverters of a ring that share a current from each supply', () => {
+    const ring = `
+      M1 n b a low 1
+      M2 p b a high 2
+      M3 n c b low 1
+      M4 p c b high 2
+      M5 n a c low 1
+      M6 p a c high 2`;
+    expect(matches(ring)).toEqual([
+      'pair M1 M3',
+      'pair M1 M5',
+      'pair M2 M4',
+      'pair M2 M6',
+      'pair M3 M5',
+      'pair M4 M6',
+    ]);
   });
 
   it('does not match two sides with different sizes', () => {

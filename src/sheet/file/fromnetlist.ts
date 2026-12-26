@@ -10,7 +10,7 @@
 //
 // Pure; zero DOM.
 
-import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
+import { grouped, isSupply, matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
 import { CONSTANT_LABELS } from '../../constants';
 import { fingerOfTables, fingerText, isSameFinger } from '../../finger';
 import { amount, over, same, times } from '../../netlist/amount';
@@ -310,14 +310,30 @@ interface Tie {
  *  has no gm/ID. */
 const isOff = ({ nodes }: Transistor): boolean => nodes.g === nodes.s || nodes.d === nodes.s;
 
+/** The transistors and then the components, as the rules for matched transistors read them. */
+function wiringOf(transistors: readonly Transistor[], components: readonly Component[]): Part[] {
+  const node = (key: string): string => (key === '0' ? GROUND : key);
+  return [
+    ...transistors.map(({ name, polarity, nodes: { d, g, s, b } }) => ({
+      ...{ name, kind: polarity },
+      ...{ d: node(d), g: node(g), s: node(s), b: node(b) },
+    })),
+    ...components.map(({ name, kind, between: [from, to] }) => ({
+      ...{ name, kind },
+      between: [node(from), node(to)] as const,
+    })),
+  ];
+}
+
 /**
  * The ties of the mirrors and the pairs. A mirror is tied to its diode, or else to its smallest
  * transistor, and the second side of a pair to the first. `lead` gives the transistor at the start of
- * the ties of each one, whose length they all have.
+ * the ties of each one, whose length they all have. The components tell which transistors make a pair.
  */
 function tiesOf(
   transistors: readonly Transistor[],
-  isHeld: (node: string) => boolean,
+  components: readonly Component[],
+  isRail: (node: string) => boolean,
 ): { ties: Map<Transistor, Tie>; lead: (t: Transistor) => Transistor } {
   const widths = new Map(transistors.map((t) => [t, times(amount(t.W), amount(t.copies))]));
   const ratio = (x: Transistor, y: Transistor): number | undefined => {
@@ -336,7 +352,12 @@ function tiesOf(
     if (r !== undefined) ties.set(t, { of, times: Number(r.toPrecision(6)) });
   };
 
-  const matches = matchesOf(transistors, isHeld, (a, b) => ratio(transistors[a], transistors[b]));
+  const matches = matchesOf(wiringOf(transistors, components), isRail, (a, b) => {
+    const [x, y] = [transistors[a], transistors[b]];
+    if (x && y) return ratio(x, y);
+    const [p, q] = [a, b].map((i) => components[i - transistors.length]);
+    return p.value !== undefined && p.value === q.value ? 1 : undefined;
+  });
   const smallest = (group: readonly Transistor[]): Transistor | undefined =>
     group.reduce<Transistor | undefined>(
       (x, y) => (x !== undefined && ratio(x, y)! > 1 - 1e-6 ? x : y),
@@ -539,7 +560,9 @@ function componentsOf(
     ...unknown.map((o): FileUnsupported => ({
       name: nameOf(o),
       kind: 'unsupported',
-      nodes: Object.fromEntries(o.nodes.map((k, i) => [terminalName(o.kind, i), node(k)])),
+      nodes: Object.fromEntries(
+        o.nodes.map((k, i) => [o.ports?.[i] ?? terminalName(o.kind, i), node(k)]),
+      ),
       ...(o.model ? { model: o.model } : {}),
       ...markOf(o),
     })),
@@ -625,8 +648,18 @@ function transistorsIn(
 ): Pick<FileDesign, 'Wf' | 'tables'> & { sized: FileSized[]; stated: FromNetlist['stated'] } {
   const active = transistors.filter((t) => !isOff(t));
   const supplies = [...references, ...ports.filter((key) => isSupply(key, active))];
-  const { held } = heldBySources(components, supplies, () => true);
-  const { ties, lead } = tiesOf(active, (key) => held.has(key));
+  const { held, rest } = heldBySources(components, supplies, () => true);
+  // A source holds an input of a pair too. Direct current passes a rail, and none passes an input.
+  const takesCurrent = (key: string): boolean =>
+    active.some(({ nodes: { d, s, b } }) => [d, s, b].includes(key)) ||
+    components.some(({ kind, between }) => !/^[VC]$/.test(kind) && between.includes(key));
+  // A source that only sets a voltage is no part of the wiring, and its node is a port.
+  const wired = components.filter((e) => e.kind !== 'V' || rest.has(e));
+  const outer = [...ports, ...held.keys()];
+  const isSupplied = railsIn({ parts: wiringOf(active, wired), ports: outer });
+  const isRail = (key: string): boolean =>
+    isSupplied(key) || (held.has(key) && (references.includes(key) || takesCurrent(key)));
+  const { ties, lead } = tiesOf(active, components, isRail);
   /** What the sheet says of a size that a transistor has from another one, or from itself. A number of its
    *  own goes to the design. */
   const size = (
@@ -784,7 +817,7 @@ export function sheetFromNetlist(text: string, options: FromNetlistOptions = {})
   const { facts = spiceModelFacts } = options;
   const read = readSpice(text);
   const { circuits, unread } = read;
-  const name = options.circuit ?? read.proposed ?? circuits[0]?.name;
+  const name = options.circuit ?? read.proposed;
   const none = { stated: {}, otherFingers: [] };
   if (name === undefined || !circuits.some((c) => c.name.toLowerCase() === name.toLowerCase()))
     return { circuits, questions: [], notes: [], unread, ...none };

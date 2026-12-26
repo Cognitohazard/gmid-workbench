@@ -13,7 +13,8 @@ export interface Place {
   readonly y: number;
   /** The side of the gate: 1 is the right side. */
   readonly side: 1 | -1;
-  /** Set for a part that lies down: 1 where its upper terminal is on the left, -1 on the right. */
+  /** Set for a part that lies down: 1 where its upper terminal is on the left, -1 on the right. The gate of a
+   *  transistor that lies down is at the lower side. */
   readonly turned?: 1 | -1;
   /** Set for a transistor where the line of its gate runs through the symbol. Its name then stands over that
    *  line, and any other text under it. */
@@ -128,7 +129,10 @@ export function terminalsOf({ part, x, y, side, turned, shape }: PlacedPart): Pi
     { node: upper, x: x - dx, y: y - dy, level: false, out: turned ? (-turned as 1 | -1) : 0 },
     { node: lower, x: x + dx, y: y + dy, level: false, out: turned ?? 0 },
   ];
-  if (gate !== undefined) pins.push({ node: gate, x: x + REACH * side, y, level: true, out: side });
+  if (gate !== undefined && turned)
+    pins.push({ node: gate, x, y: y + REACH, level: false, out: 0 });
+  else if (gate !== undefined)
+    pins.push({ node: gate, x: x + REACH * side, y, level: true, out: side });
   return pins;
 }
 
@@ -153,8 +157,10 @@ export function bodyOf(p: PlacedPart): [number, number][] {
     for (let over = -1; over <= 1; over++)
       out.push(turned ? [x + along, y + over] : [x + over, y + along]);
   const { x1, x2, y1 } = nameBox(p);
-  if (turned) for (let i = Math.ceil(x1); i <= x2; i++) out.push([i, y1]);
-  else for (const j of [-REACH, REACH]) beside(x, y + j);
+  if (turned) {
+    for (let i = Math.ceil(x1); i <= x2; i++) out.push([i, y1]);
+    if (p.part.gate !== undefined) beside(x, y + REACH);
+  } else for (const j of [-REACH, REACH]) beside(x, y + j);
   return out;
 }
 
@@ -174,9 +180,11 @@ export const SPACE = 0.5;
 /** How long the name of a node is, with room for a value of some letters after it. */
 export const nodeLong = (node: string, letters = 0): number =>
   widthOf(node, 'node') + (letters && SPACE + roomFor(letters));
-/** How long the name of a part that lies down is, with its value after it. */
-export const lyingLong = ({ label, name, room }: DrawnPart): number =>
-  widthOf(label ?? name, 'name') + (room ? SPACE + room : 0);
+/** How long the texts of a part that lies down are, one after the other. */
+export const lyingLong = (p: DrawnPart): number => {
+  const long = textsOf(p, true).map((line) => line.long);
+  return long.reduce((a, b) => a + SPACE + b);
+};
 
 /** A line of text at a part. A value without a text is the room for it. */
 interface TextLine {
@@ -192,11 +200,13 @@ function inTwo(name: string): string[] {
   const at = spaces.reduce((a, b) => (Math.abs(b - middle) < Math.abs(a - middle) ? b : a));
   return [name.slice(0, at), name.slice(at + 1)];
 }
-/** The lines of text at a part that does not lie down: its name, its body or its model, and its value. */
-export function textsOf(p: DrawnPart): TextLine[] {
+/** The texts of a part: its name, its body or its model, and its value. They stand under one another, or on
+ *  one line at a part that lies down. */
+export function textsOf(p: DrawnPart, isOneLine = false): TextLine[] {
   const small = bodyText(p);
+  const name = p.label ?? p.name;
   return [
-    ...inTwo(p.label ?? p.name).map(
+    ...(isOneLine ? [name] : inTwo(name)).map(
       (text) => ({ as: 'name', text, long: widthOf(text, 'name') }) as const,
     ),
     ...(small === undefined

@@ -3,7 +3,7 @@
 // construction. What is left to check is that the currents at each node balance. Every number here is
 // read from the calculation, and none is fed back into it. Pure; zero DOM.
 
-import { andList, formatQuantity } from '../units';
+import { formatQuantity } from '../units';
 import { scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import type { NodesReport, SheetBlockReport, SheetResult, WiringValues } from './types';
@@ -16,7 +16,6 @@ import {
   REF,
   flatCircuit,
   flattened,
-  portsOf,
   statesWiring,
   type FlatCircuit,
   type FlatDevice,
@@ -34,30 +33,22 @@ const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 /** A current as a reader reads one: an SI prefix, `10 µA` rather than `0.00001 A`. */
 const amps = (i: number): string => formatQuantity(i, 'A');
 
-/** The voltage of each node with the statements that it follows from, the nodes that have no number, and the
- *  groups that nothing ties to a source. */
+/** The voltage of each node with the statements that it follows from, and the nodes that have no number. */
 export function nodeVoltages(
   { givers }: NodePlan,
   voltageOf: (wire: string) => number | undefined,
-): Pick<NodesReport, 'levels' | 'tainted' | 'floating'> {
+): Pick<NodesReport, 'levels' | 'tainted'> {
   const levels: NodesReport['levels'] = {};
   const tainted: string[] = [];
-  const groups = new Map<string, string[]>();
   for (const wire of [...givers.keys()].sort(cmp)) {
     const via: VoltageStatement[] = [];
-    let g = givers.get(wire);
-    for (; g?.from !== undefined && g.from !== REF; g = givers.get(g.from))
+    for (let g = givers.get(wire)!; g.from !== REF; g = givers.get(g.from)!)
       if (g.by) via.unshift(g.by);
-    if (g?.root !== REF) {
-      const root = g?.root ?? wire;
-      groups.set(root, [...(groups.get(root) ?? []), wire]);
-      continue;
-    }
     const level = voltageOf(wire);
     if (level === undefined) tainted.push(wire);
     else levels[wire] = { level, seed: !via.length, via: via.map((s) => s.label) };
   }
-  return { levels, tainted, floating: [...groups.values()] };
+  return { levels, tainted };
 }
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -285,21 +276,10 @@ function nodesCheck(
     return typeof signs === 'string' ? [signs] : [];
   });
 
-  const allPorts = new Set(flat.sheets.flatMap(portsOf));
-  // A group that reaches a port is not floating: its other end is outside the sheet.
-  const floating = nodes.floating
-    .filter((group) => !group.some((w) => allPorts.has(w)))
-    .map((group) =>
-      group.length > 1
-        ? `Nodes ${andList(group)} float, because neither ground nor an imposed voltage reaches ` +
-          `them. Impose a voltage on one of them, or connect one to a node that has a voltage.`
-        : `Node ${group[0]} floats, because neither ground nor an imposed voltage reaches it. ` +
-          `Impose a voltage on it, or connect it to a node that has a voltage.`,
-    );
   const currents = currentBalance(checked, kclTolRel);
   const warnings: QAWarning[] = [
     ...currents.errors,
-    ...[...floating, ...unresolved.map((u) => `${capital(u)}.`), ...currents.messages].map(
+    ...[...unresolved.map((u) => `${capital(u)}.`), ...currents.messages].map(
       (message): QAWarning => {
         return { rule: 'sheet-nodes', severity: 'warning', message, location: 'nodes' };
       },
@@ -326,7 +306,6 @@ const notApplicable = (childFindings: number): NodesReport => ({
   state: 'not-applicable',
   levels: {},
   tainted: [],
-  floating: [],
   balance: [],
   unresolved: [],
   unwired: [],

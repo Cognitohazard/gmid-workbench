@@ -4,8 +4,8 @@
 
 import { onSpan } from '../sheet/axisreads';
 import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
-import { bipolarCall } from './otherpart';
-import { definitionOf, modelOf } from './parts';
+import { bipolarCall, mosCall } from './otherpart';
+import { definitionOf, modelOf, openedBy } from './parts';
 import { isTransistor } from './read';
 import { calledFrame, frameOf, lookUp, reading, type Frame } from './values';
 import type {
@@ -66,7 +66,7 @@ function partCount(def: Definition, open: ReadonlySet<Definition> = new Set()): 
 function isOnePart(def: Definition, open: ReadonlySet<Definition> = new Set()): boolean {
   const [only, ...more] = def.parts;
   if (!only || more.length || open.has(def)) return false;
-  const called = only.letter === 'X' ? definitionOf(only.model!, def) : undefined;
+  const called = openedBy(only, def);
   return !called || isOnePart(called, new Set([...open, def]));
 }
 
@@ -317,18 +317,14 @@ export function spiceCircuit(
     for (const p of def.parts) {
       const full = path + p.name;
       const at = { line: p.line, text: p.text };
-      const defined = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
-      // A process writes a bipolar transistor as a call. The file can have its ports without its content.
-      const isEmpty =
-        !defined ||
-        (!(defined.parts.length || defined.unread.length) &&
-          defined.ports.length === p.nodes.length);
-      const kind = isEmpty && p.model !== undefined ? facts(p.model)?.kind : undefined;
+      const called = openedBy(p, def);
+      const defined = called || p.letter !== 'X' ? undefined : definitionOf(p.model!, def);
+      const kind = called || p.model === undefined ? undefined : facts(p.model)?.kind;
+      // A process writes a bipolar transistor as a call.
       const bipolar =
-        /[XN]/.test(p.letter) && kind === undefined && isEmpty
+        /[XN]/.test(p.letter) && kind === undefined && !called
           ? bipolarCall(p.model!, p.nodes, defined?.ports)
           : undefined;
-      const called = bipolar ? undefined : defined;
       const copies = copiesOf(p, called, above, frame, full);
 
       if (called) {
@@ -366,7 +362,7 @@ export function spiceCircuit(
             isGlobal(key) ? node(key, as) : (map.get(key) ?? node(key, as)),
           );
           const { name: model } = called;
-          const named = { model, ports: [...reached.values()] };
+          const named = { model, ports: [...reached.values()], closed: true as const };
           out.others.push({ name: full, kind: 'X', nodes, ...named, copies, ...at });
           continue;
         }
@@ -396,7 +392,8 @@ export function spiceCircuit(
         continue;
       }
       if (isTransistor(p, def, kind)) {
-        out.transistors.push(transistor(p, def, frame, full, nodes, copies));
+        const inOrder = (defined && mosCall(nodes, defined.ports)) ?? nodes;
+        out.transistors.push(transistor(p, def, frame, full, inOrder, copies));
         continue;
       }
       const letter = /[XN]/.test(p.letter) && (kind === 'R' || kind === 'C') ? kind : p.letter;
@@ -425,7 +422,9 @@ export function spiceCircuit(
       } else {
         const type = p.model === undefined ? undefined : modelOf(p.model, def)?.type;
         const typed = type === undefined ? {} : { type };
-        out.others.push({ name: full, kind: p.letter, nodes, ...model, ...typed, copies, ...at });
+        const named = defined && { ports: defined.ports };
+        const as = { name: full, kind: p.letter, nodes, ...model, ...typed, ...named };
+        out.others.push({ ...as, copies, ...at });
       }
     }
   };

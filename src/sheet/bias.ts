@@ -4,8 +4,14 @@
 //
 // Pure; zero DOM.
 
-import { isPair, isSupply, type PlacedTransistor } from '@gmid/circuit-drawing';
-import { flatCircuit, transistorsOf } from './flat';
+import {
+  halvesOf,
+  isSupply,
+  railsIn,
+  shareTail,
+  type PlacedTransistor,
+} from '@gmid/circuit-drawing';
+import { circuitOfSheet, flatCircuit, transistorsOf } from './flat';
 import type { LinedSheet } from './lines';
 import { treeOf } from './structure';
 
@@ -32,20 +38,42 @@ export function isMirrorInput(node: string, transistors: readonly PlacedTransist
   return false;
 }
 
-/** The transistors of a sheet with those of its blocks, the nodes of the two sides of each pair, and
- *  whether a node is the common source of one. */
+/**
+ * The transistors of a sheet with those of its blocks. With them come the two gate nodes of each differential
+ * pair, and the nodes that take a tail current. Any two transistors with one tail current are a pair. This also
+ * holds where three inputs meet or where the widths differ. Two transistors with a gate node each can also be a
+ * pair where they swap between two halves of the circuit. A branch then joins their sources, or a resistor each
+ * does. With a branch between them, each of the two sources takes a current. A voltage from outside holds its
+ * node, so no current into that node sets a bias.
+ */
 export function pairsIn(lines: LinedSheet) {
-  const transistors = transistorsOf(flatCircuit(treeOf(lines).levels.values()));
+  const flat = flatCircuit(treeOf(lines).levels.values());
+  const transistors = transistorsOf(flat);
+  const circuit = circuitOfSheet(flat);
+  const { parts } = circuit;
+  const imposed = new Set([...flat.levels, ...flat.toFind].map(({ wire }) => wire));
   const isHeld = (node: string): boolean => isSupply(node, transistors);
-  const pairs = transistors.flatMap((a, i) =>
-    transistors.slice(i + 1).flatMap((b) => (isPair(a, b, isHeld) ? [[a.nodes, b.nodes]] : [])),
-  );
-  const isTail = (node: string): boolean => !isHeld(node) && pairs.some(([{ s }]) => s === node);
-  return { transistors, isHeld, isTail, pairs };
+  const inputs: [string, string][] = [];
+  const tails = new Set<string>();
+  for (const [i, a] of transistors.entries())
+    for (const b of transistors.slice(i + 1).filter((b) => shareTail(a, b, isHeld))) {
+      inputs.push([a.nodes.g, b.nodes.g]);
+      tails.add(a.nodes.s);
+    }
+  for (const { mates, joined } of halvesOf(parts, railsIn(circuit)))
+    for (const [a, b] of mates) {
+      const [p, q] = [parts[a], parts[b]];
+      if (!('g' in p && 'g' in q) || p.g === q.g || p.s === q.s) continue;
+      const own = joined.filter(({ between }) => between.includes(p.s) && between.includes(q.s));
+      if (own.length) inputs.push([p.g, q.g]);
+      for (const { nodes } of own) for (const node of nodes) tails.add(node);
+    }
+  const isTail = (node: string): boolean => tails.has(node) && !imposed.has(node);
+  return { transistors, isHeld, isTail, inputs };
 }
 
-/** Whether a current into one of some nodes of the top sheet sets the bias of the circuit: at the input of
- *  a mirror, or at the common source of a pair. */
+/** Whether a current into one of some nodes of the top sheet sets the bias of the circuit. It does at the
+ *  input of a mirror, and as the tail current of a pair. */
 export function takesBias(lines: LinedSheet): (nodes: readonly string[]) => boolean {
   const { transistors, isHeld, isTail } = pairsIn(lines);
   return (nodes) =>

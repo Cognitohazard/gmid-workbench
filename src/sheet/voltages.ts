@@ -5,7 +5,7 @@
 // is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
 import { REF, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
-import { givenPlace, sourceOf, typedOf, type Forms } from './forms';
+import { sourceOf, typedOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
 import type { Level } from './meaning';
@@ -38,7 +38,6 @@ export interface VoltageStatement {
     readonly src: string;
     readonly at: Level;
     readonly post: boolean;
-    readonly place: string;
   };
   /** What it says, where that is read already. */
   readonly said?: Written;
@@ -94,14 +93,14 @@ export function formOf(
 ): Poly {
   if (gate) return scale(atomPoly(`${prefixAt(gate)}vgs`), sign);
   if (!expr) return new Map();
-  const { src, at, place } = expr;
+  const { src, at } = expr;
   if (through !== undefined) {
     const current = atomPoly(currentTerm(label));
-    return mul(current, sym.srcIn(src, at, place)) ?? atomPoly(`~(${label})`);
+    return mul(current, sym.srcIn(src, at)) ?? atomPoly(`~(${label})`);
   }
-  if (!terminal) return scale(sym.srcIn(src, at, place), sign);
-  const from = sourceOf(src, at, place);
-  return scale(sym.srcIn(from.src, from.at, from.place, false), sign);
+  if (!terminal) return scale(sym.srcIn(src, at), sign);
+  const from = sourceOf(src, at);
+  return scale(sym.srcIn(from.src, from.at, false), sign);
 }
 
 /** Every statement about the voltages of a flat circuit. `signsAt` gives the signs of a transistor,
@@ -141,8 +140,7 @@ export function statementsOf(
       });
     const typed = (key: string): Pick<VoltageStatement, 'expr'> | undefined => {
       const src = typedOf(line, key, axis);
-      const place = givenPlace(at, key);
-      return src === undefined ? undefined : { expr: { src, at, post: false, place } };
+      return src === undefined ? undefined : { expr: { src, at, post: false } };
     };
     // The nodes alone give a V_DS and a V_SB that the line doesn't state. In a diode the V_DS is the V_GS,
     // and the line can state it by either name.
@@ -162,8 +160,7 @@ export function statementsOf(
     const at = sheet.statedAt;
     const text = typeof src === 'number' ? String(src) : src;
     if (typeof text !== 'string') return;
-    const place = `${rest.kind === STATEMENT_KINDS.anchor ? 'level' : 'element'} ${at.path}${rest.tie}`;
-    const expr = { src: text, at, post: true, place };
+    const expr = { src: text, at, post: true };
     say({ a, b, sign: 1, expr, inst: sheet.inst, ...rest });
   };
   const where = (inst: string, x: string): string => (inst ? `${inst}.${x}` : x);

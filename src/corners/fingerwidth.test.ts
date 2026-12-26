@@ -379,6 +379,67 @@ describe('what a run says of the fingers', () => {
     expect(warned({ M1: { Wf: 4e-6 }, M2: { Wf: 4e-6 } })).toEqual([]);
   });
 
+  it('warns of each pair of a double-balanced mixer with two finger widths', () => {
+    const own = { type: 'n', b: 'gnd', L: 'L', gm_id: 12 } as const;
+    const like = (name: string) => ({ type: 'n', b: 'gnd', L: 'L', W: `${name}.W` }) as const;
+    const mixer: FileSheet = {
+      formatVersion: 3,
+      title: 'mixer',
+      Wf: 1e-6,
+      params: [
+        { name: 'L', owner: 'choice', value: 1e-6, unit: 'm' },
+        { name: 'vdd', owner: 'spec', value: 1.8, unit: 'V' },
+      ],
+      imposed: { vdd: 'vdd', lop: 1.2, lon: 1.2, rfp: 0.8, rfn: 0.8 },
+      transistors: [
+        { name: 'M1', d: 'a', g: 'rfp', s: 't', ...own },
+        { name: 'M2', d: 'b', g: 'rfn', s: 't', ...like('M1') },
+        { name: 'M3', d: 'ifp', g: 'lop', s: 'a', ...own },
+        { name: 'M4', d: 'ifn', g: 'lon', s: 'a', ...like('M3') },
+        { name: 'M5', d: 'ifp', g: 'lon', s: 'b', ...like('M3') },
+        { name: 'M6', d: 'ifn', g: 'lop', s: 'b', ...like('M3'), Wf: 4e-6 },
+      ],
+      elements: [
+        { name: 'IT', kind: 'I', between: ['t', 'gnd'], value: 1e-4 },
+        { name: 'R1', kind: 'R', between: ['vdd', 'ifp'], value: 5e3 },
+        { name: 'R2', kind: 'R', between: ['vdd', 'ifn'], value: 5e3 },
+      ],
+    };
+    const said = run(mixer, tables)[0].result!.warnings.map((w) => plain(w.message));
+    expect(said.filter((m) => m.includes('drawn to match'))).toEqual([
+      text('M3', 'M6', '1 µm and 4 µm'),
+      text('M5', 'M6', '1 µm and 4 µm'),
+    ]);
+  });
+
+  it('does not warn of two stages of an amplifier that only have loads of one value', () => {
+    const own = { type: 'n', s: 'gnd', b: 'gnd', L: 'L', gm_id: 12 } as const;
+    const stages = (tail: object): FileSheet => ({
+      formatVersion: 3,
+      title: 'two stages',
+      Wf: 1e-6,
+      params: [
+        { name: 'L', owner: 'choice', value: 1e-6, unit: 'm' },
+        { name: 'vdd', owner: 'spec', value: 1.8, unit: 'V' },
+      ],
+      imposed: { vdd: 'vdd', x: 0.9, y: 0.9 },
+      transistors: [
+        { name: 'M1', d: 'x', g: 'a', ...own, ...tail },
+        { name: 'M2', d: 'y', g: 'b', ...own, ...tail, Wf: 4e-6 },
+      ],
+      elements: [
+        { name: 'R1', kind: 'R', between: ['vdd', 'x'], value: 5e3 },
+        { name: 'R2', kind: 'R', between: ['vdd', 'y'], value: 5e3 },
+      ],
+    });
+    const said = (file: FileSheet): string[] =>
+      run(file, tables)[0]
+        .result!.warnings.filter((w) => w.message.includes('drawn to match'))
+        .map((w) => plain(w.message));
+    expect(said(stages({}))).toEqual([]);
+    expect(said(stages({ s: 't' }))).toEqual([text('M1', 'M2', '1 µm and 4 µm')]);
+  });
+
   it('warns of a transistor that is narrower than one finger', () => {
     const narrow = run(twoWidths, tables).map((r) =>
       r.result!.warnings.flatMap((w) => (w.message.includes('narrower') ? [plain(w.message)] : [])),

@@ -956,8 +956,6 @@ export interface NodesReport {
   levels: Record<string, { level: number; seed: boolean; via: string[] }>;
   /** Wires whose voltage follows from a value with no number. */
   tainted: string[];
-  /** Groups of wires no seed reaches at all, each one missing statement. */
-  floating: string[][];
   /**
    * The signed current residual at every wire a drain or source terminal sits on: the sum of the
    * currents flowing INTO the wire, from the devices and from ideal current sources. At an imposed wire

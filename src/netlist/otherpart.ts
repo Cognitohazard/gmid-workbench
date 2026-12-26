@@ -50,6 +50,23 @@ export function bipolarCall(
   };
 }
 
+/** The names of the ports of a MOS transistor, in the order drain, gate, source and body. */
+const MOS = [
+  /^d(rain)?$/i,
+  /^g(ate)?$/i,
+  /^s(ou?rce|rc)?$/i,
+  /^b(ulk|ody)?$|^sub(strate)?$/i,
+] as const;
+
+/** The nodes of a call of a MOS transistor in the order drain, gate, source and body, by the names of the
+ *  `ports`. Undefined where these names do not say it. */
+export function mosCall(nodes: readonly string[], ports: readonly string[]): string[] | undefined {
+  const named = MOS.map((name) => ports.findIndex((port) => name.test(port)));
+  return ports.length === MOS.length && !named.includes(-1)
+    ? named.map((i) => nodes[i])
+    : undefined;
+}
+
 export const boxOf = (name: string, terminals: readonly Terminal[], text?: string): Box => ({
   name,
   kind: 'box',

@@ -6,20 +6,9 @@
 
 import type { DeviceTable, Scope } from '../types';
 import { compileExpr } from '../derive';
-import type { ExprNode as Node } from '../expr';
 import { CONSTANTS } from '../constants';
 import { prefixAt } from './flat';
-import {
-  add,
-  atomPoly,
-  constPoly,
-  constantOf as constantValue,
-  normalize,
-  normalizeSrc,
-  parseExpr,
-  picked,
-  type Poly,
-} from './linear';
+import { atomPoly, normalizeSrc, parseExpr, type Poly } from './linear';
 import { FINGER, passedTo, type TransistorLine } from './lines';
 import type { Level } from './meaning';
 import type { SheetTree } from './structure';
@@ -87,16 +76,15 @@ export function axesOf(table: DeviceTable | undefined): AxisDirections {
 export interface VoltageSource {
   readonly src: string;
   readonly at: Level;
-  readonly place: string;
 }
 
 /** The expression that `src`, read at `at`, comes from. */
-export function sourceOf(src: string, at: Level, place: string): VoltageSource {
+export function sourceOf(src: string, at: Level): VoltageSource {
   const node = parseExpr(src);
   const over = node?.type === 'Identifier' ? overrideOf(at, node.name) : undefined;
   return over !== undefined && at.parent && node?.type === 'Identifier'
-    ? sourceOf(over, at.parent, overridePlace(at, node.name))
-    : { src, at, place };
+    ? sourceOf(over, at.parent)
+    : { src, at };
 }
 
 /** What the line of a transistor types for one of its quantities, as its table states it. A sheet file
@@ -156,12 +144,6 @@ export type Forms = ReturnType<typeof formsOf>;
 interface FormOptions {
   /** Filled with the unknown of the graph that each plain term stands for. */
   readonly ids?: Map<string, string>;
-  /** Filled with a term for each place that writes a number: a number is then a decision of its own,
-   *  and two places that write one value state it twice. */
-  readonly literals?: Map<string, string>;
-  /** The value of a named constant at a level: the one of its table, or null where that table is not
-   *  known. */
-  readonly constantAt?: (name: string, at: Level) => number | null | undefined;
   /** Whether a scalar of a table that has the name of a constant (`T`) stays a term. Its number is
    *  otherwise the constant's. */
   readonly scalarsStay?: boolean;
@@ -177,7 +159,7 @@ interface FormOptions {
  */
 export function formsOf(
   tree: Pick<SheetTree, 'meaning'>,
-  { ids, literals, constantAt, scalarsStay = false }: FormOptions = {},
+  { ids, scalarsStay = false }: FormOptions = {},
 ) {
   const visiting = new Set<string>();
   const guarded = (key: string, read: () => Poly): Poly => {
@@ -189,70 +171,9 @@ export function formsOf(
       visiting.delete(key);
     }
   };
-  /** A named constant's value at a level: the table's, for a scalar the level's table gives (`T`,
-   *  `UT`); null where that table is not resolved, so the value is not known; else the expression
-   *  scope's. */
-  const constantOf = (name: string, at: Level): number | null => {
-    const v = constantAt?.(name, at);
-    return v === undefined ? CONSTANTS[name] : v;
-  };
-  /** Whether `name`, read at a level, is a named constant rather than a name of the sheet. */
-  const isConstant = (name: string, at: Level): boolean =>
-    hasConstant(name) && tree.meaning(name, at.path).kind === 'value';
-  /** One shared symbol per constant value: two values that agree within a relative 1e-12 are one,
-   *  so rounding cannot part two spellings of the same constant. */
-  const shared: { value: number; symbol: string }[] = [];
-  /** The form of a parsed expression. Where numbers are decisions (`literals`), every named
-   *  constant is folded to its number. Then the terms made only of named constants and numbers
-   *  (`UT`, `10*UT`, `k*T/q*23`, `-UT*(-23)`) are summed and moved to one shared symbol keyed by
-   *  their value: no decision of the designer's, the same wherever that value is written, so it
-   *  cancels as a param's name does. A constant in a product or a quotient with anything else
-   *  (`n*UT`) stays its number, and a term of numbers alone stays a number written here. */
-  const fromNode = (node: Node, at: Level, post = true): Poly => {
-    let p = normalize(node, (n) => resolve(n, at, post));
-    if (!literals) return p;
-    let total = 0;
-    for (const t of constantTerms(node, (n) => isConstant(n, at))) {
-      const v = constantValue(normalize(t.node, (n) => resolve(n, at, post)));
-      if (v === undefined) return p;
-      total += t.sign * v;
-    }
-    if (total === 0 || !Number.isFinite(total)) return p;
-    let symbol = shared.find(
-      (c) => Math.abs(c.value - total) <= 1e-12 * Math.max(Math.abs(c.value), Math.abs(total)),
-    )?.symbol;
-    if (symbol === undefined) {
-      symbol = `${CONSTANT_SYMBOL}${shared.length}`;
-      shared.push({ value: total, symbol });
-    }
-    literals.set(`constant ${symbol}`, symbol);
-    p = add(
-      p,
-      new Map([
-        ['', -total],
-        [symbol, total],
-      ]),
-    );
-    return p;
-  };
-  /** `p` with its constant term read as a decision of its own, written at `place` (see
-   *  repeatedStatements): one atom per place, so numbers written at two places never cancel. Only where
-   *  the reader asked for it (`literals`); else `p` itself. */
-  const keyed = (p: Poly, place: string | undefined): Poly => {
-    const c = p.get('');
-    if (!literals || place === undefined || c === undefined) return p;
-    let atom = literals.get(place);
-    if (atom === undefined) literals.set(place, (atom = `lit__${literals.size}`));
-    return picked(p, (m) => m || atom);
-  };
   /** `post` says whether the level's transistor is sized where the expression is read. */
-  const srcIn = (src: string, at: Level, place?: string, post = true): Poly => {
-    const node = parseExpr(src);
-    return keyed(
-      node ? fromNode(node, at, post) : normalizeSrc(src, (n) => resolve(n, at, post)),
-      place,
-    );
-  };
+  const srcIn = (src: string, at: Level, post = true): Poly =>
+    normalizeSrc(src, (n) => resolve(n, at, post));
   const resolve = (read: string, from: Level, post: boolean): Poly | undefined => {
     const { kind, name, at } = tree.meaning(read, from.path, post);
     const spelt = `${prefixAt(at)}${name}`;
@@ -263,7 +184,7 @@ export function formsOf(
     if (kind === 'param') {
       const over = overrideOf(at, name);
       return over !== undefined
-        ? guarded(spelt, () => srcIn(over, at.parent as Level, overridePlace(at, name), false))
+        ? guarded(spelt, () => srcIn(over, at.parent as Level, false))
         : atom(spelt, 'p:');
     }
     if (kind === 'equation') return atom(`eq(${spelt})`, 'e:');
@@ -280,75 +201,22 @@ export function formsOf(
     if (kind === 'device') {
       const given = at.line?.states[name]?.expr;
       return isBiasVoltage(name) && typeof given === 'string'
-        ? guarded(`${spelt}#`, () => srcIn(given, at, givenPlace(at, name), false))
+        ? guarded(`${spelt}#`, () => srcIn(given, at, false))
         : atom(spelt, 'd:');
     }
     // A finger width is a number that the table of its transistor is selected by.
     if (kind === 'value' && name === FINGER) return atomPoly(`scalar(${spelt})`);
     // Neither a constant nor a name of the sheet: an unresolved term (see Resolver).
     if (kind === 'nothing' || !hasConstant(name)) return atomPoly(`unresolved(${spelt})`);
-    if (!literals)
-      return scalarsStay && META_PUBLISHED.has(name) ? atomPoly(`scalar(${spelt})`) : undefined;
-    // A table scalar that is a physical constant (`UT`, `T`) is the table's value of it, set by the
-    // table and no decision of the designer's: its number, as a constant's is (see fromNode). One of
-    // a table that is not resolved is not known: a term that reads it is not one the count can read.
-    const v = constantOf(name, at);
-    return v === null ? atomPoly(`unknown(${spelt})`) : constPoly(v);
+    return scalarsStay && META_PUBLISHED.has(name) ? atomPoly(`scalar(${spelt})`) : undefined;
   };
-  return { srcIn, keyed, fromNode };
+  return { srcIn };
 }
 
 /** The expression a parent sets for the param `name` of a level (see passedTo). */
 const overrideOf = (at: Level, name: string): string | undefined =>
   at.member && passedTo(at.member, name);
 
-/** Where a parent's override of `name` is written: the block entry of the level. */
-const overridePlace = (at: Level, name: string): string => `set ${at.path}${name}`;
-
-/** Where a device's given `key` is written: the givens of the level. */
-export const givenPlace = (at: Level, key: string): string => `given ${at.path}${key}`;
-
-/**
- * The additive terms of an expression made only of named constants and numbers, with at least one
- * constant (`UT`, `10*UT`, `k*T/q*23`, `-UT*(-23)`), each with the sign the sum gives it.
- */
-function constantTerms(
-  node: Node,
-  isConstant: (name: string) => boolean,
-): { node: Node; sign: number }[] {
-  const out: { node: Node; sign: number }[] = [];
-  /** Whether a term reads only numbers and constants, and how many constants. */
-  const only = (n: Node): number | undefined => {
-    if (n.type === 'Literal') return typeof n.value === 'number' ? 0 : undefined;
-    if (n.type === 'Identifier') return isConstant(n.name) ? 1 : undefined;
-    if (n.type === 'UnaryExpression' && (n.operator === '-' || n.operator === '+'))
-      return only(n.argument);
-    if (n.type === 'BinaryExpression' && ['*', '/', '^'].includes(n.operator)) {
-      const a = only(n.left);
-      const b = only(n.right);
-      return a === undefined || b === undefined ? undefined : a + b;
-    }
-    return undefined;
-  };
-  const term = (n: Node, sign: number): void => {
-    if (n.type === 'BinaryExpression' && (n.operator === '+' || n.operator === '-')) {
-      term(n.left, sign);
-      term(n.right, n.operator === '-' ? -sign : sign);
-      return;
-    }
-    if (n.type === 'UnaryExpression' && (n.operator === '-' || n.operator === '+')) {
-      term(n.argument, n.operator === '-' ? -sign : sign);
-      return;
-    }
-    if ((only(n) ?? 0) > 0) out.push({ node: n, sign });
-  };
-  term(node, 1);
-  return out;
-}
-
 /** Whether `name` is a physical constant of the expression scope. */
 const hasConstant = (name: string): boolean =>
   Object.prototype.hasOwnProperty.call(CONSTANTS, name);
-
-/** The prefix of the shared symbol a named constant is read as where numbers are decisions. */
-const CONSTANT_SYMBOL = 'const__';

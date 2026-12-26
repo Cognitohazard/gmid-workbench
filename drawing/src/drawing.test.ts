@@ -151,11 +151,39 @@ describe('the places', () => {
   it.each([
     ['a current-mirror amplifier', 'in', 'in_f', 'outwards'],
     ['a fully differential folded cascode with common-mode feedback', 'M1', 'M2', 'outwards'],
+    ['an equalizer with a switched resistor and a switched capacitor', 'M1', 'M2', 'outwards'],
     ['a cross-coupled pair on a tail', 'MX1', 'MX2', 'inwards'],
-  ])('turn both gates of a pair to the cleaner side, in %s', (name, a, b, way) => {
+    ['a latch with a reset switch', 'M1', 'M2', 'inwards'],
+    ['a latch with a reset switch', 'M3', 'M4', 'inwards'],
+  ])('turn both gates of a pair as mirror images, in %s', (name, a, b, way) => {
     const at = placesOf(name);
     const [left, right] = [at.get(a)!, at.get(b)!].sort((p, q) => p.x - q.x);
     expect([left.side, right.side]).toEqual(way === 'outwards' ? [-1, 1] : [1, -1]);
+  });
+
+  it('lay a switch and what is in series with it down between the two halves', () => {
+    const latch = placesOf('a latch with a reset switch');
+    expect(latch.get('M6')!.turned).toBeTruthy();
+    const xOf = (name: string): number => latch.get(name)!.x;
+    expect(Math.abs(xOf('M6') - (xOf('M1') + xOf('M2')) / 2)).toBeLessThanOrEqual(2);
+
+    const equalizer = placesOf('an equalizer with a switched resistor and a switched capacitor');
+    for (const run of [
+      ['R3', 'M7', 'R4'],
+      ['C3', 'M8', 'C4'],
+    ]) {
+      const [a, middle, b] = run.map((name) => equalizer.get(name)!);
+      expect([a, middle, b].every((p) => p.turned)).toBe(true);
+      expect([a.y, b.y]).toEqual([middle.y, middle.y]);
+      expect(Math.sign(middle.x - a.x)).toBe(Math.sign(b.x - middle.x));
+    }
+  });
+
+  it('lay only the switch down, in the middle, where a cascode carries the current of its input', () => {
+    const at = placesOf('a cascoded pair with a latch on its tail');
+    expect([...at].flatMap(([name, p]) => (p.turned ? [name] : []))).toEqual(['S1']);
+    const xOf = (name: string): number => at.get(name)!.x;
+    expect(Math.abs(xOf('S1') - (xOf('M1') + xOf('M2')) / 2)).toBeLessThanOrEqual(1);
   });
 
   it('put a source at the supply above and one at ground below', () => {
@@ -495,7 +523,14 @@ describe('the check that reads a drawing', () => {
   });
 
   const resistor = (name: string, x: number): Drawing['parts'][number] => {
-    const part = { name, kind: 'R', upper: `${name}a`, lower: `${name}b`, either: true } as const;
+    const part = {
+      name,
+      number: 0,
+      kind: 'R',
+      upper: `${name}a`,
+      lower: `${name}b`,
+      either: true,
+    } as const;
     return { part, x, y: 5, side: -1 };
   };
   const empty = {

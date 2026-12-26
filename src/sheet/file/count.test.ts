@@ -12,7 +12,7 @@ import {
 import { structureMessage } from '../describe';
 import { wholeFile } from '../library.fixtures';
 import { ota as circuitOta, wired } from './circuits.fixtures';
-import { example } from './file.fixtures';
+import { amplifier, example } from './file.fixtures';
 import { FIND, type FileSheet } from './form';
 import { filled } from './pair';
 import { ldoPair } from './fromnetlist.fixtures';
@@ -279,6 +279,35 @@ describe('a choice that the tool finds', () => {
       expect(open('I_tail', bandwidth, { range: half }).noRange).toEqual(['params/I_tail/value']);
     expect(open('L_in', bandwidth)).toEqual(RIGHT);
     expect(open('I_tail', { 'not in.gm': 0 }).noRange).toEqual(['params/I_tail/value']);
+  });
+
+  it('needs a range before the sheet is complete too, unless what is stated gives its value', () => {
+    /** The values that need a range where the output has no voltage yet and the current is to find. */
+    const needs = (required: object): string[] => {
+      const stage = withKeys(amplifier({ required }), 'params', 'V_out', { value: undefined });
+      const { left, noRange } = countOf(
+        withKeys(stage, 'params', 'I1', { value: FIND, range: undefined }),
+      );
+      expect(left).toEqual(['params/V_out/value']);
+      return noRange;
+    };
+    // The gm gives the current at a known gm/ID, also where it stands under a root or in a quotient.
+    for (const gm of [{ 'M1.gm': 1e-3 }, { 'sqrt(M1.gm)': 0.03 }, { '1/M1.gm': 1000 }])
+      expect(needs(gm)).toEqual([]);
+    for (const other of [
+      { 'M1.gm*M1.gm': 1e-6 },
+      { 'sin(M1.gm)': 1e-3 },
+      { 'not M1.gm': 0 },
+      // The capacitance grows with the width, as the gm does.
+      { 'M1.gm/(M1.cdd + 1e-12)': 1e7 },
+    ])
+      expect(needs(other)).toEqual(['params/I1/value']);
+    const beta = withKeys(
+      wholeFile('applications/sc-settling-to-ota-spec'),
+      ...(['params', 'beta', { value: FIND, range: undefined }] as const),
+    );
+    const { left, noRange } = countOf(withKeys(beta, 'params', 'T_s', { value: undefined }));
+    expect([left, noRange]).toEqual([['params/T_s/value'], ['params/beta/value']]);
   });
 
   /** Each value to find of a library sheet that needs a range, where no value has one. */

@@ -29,7 +29,9 @@ export function framed(
   least: Omit<Placed, 'parts'>,
   rows: readonly number[],
 ): Placed {
-  const over = (p: PlacedPart): number => extentOf(p)[1] + (p.turned ? 0 : EDGE - REACH);
+  // The line of a gate at the lower side of a part leaves over the rail.
+  const over = (p: PlacedPart): number =>
+    extentOf(p)[1] + (p.turned ? ('gate' in p.part ? 2 : 0) : EDGE - REACH);
   /** How far to each side there is room for the lines around a part, and for its name. */
   const beside = (p: PlacedPart): readonly [number, number] => {
     const [out, { x1, x2 }] = [extentOf(p)[0] + MARGIN - REACH, nameBox(p)];

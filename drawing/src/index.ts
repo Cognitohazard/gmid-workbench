@@ -2,16 +2,18 @@
 // ports, rails and names, on one grid. The same list of parts always gives the same drawing. Pure; zero DOM.
 
 import type { Price } from './board';
-import { circuitToDraw, isTransistor, type DrawnPart } from './circuit';
+import { circuitToDraw, type DrawnPart } from './circuit';
 import { keepPlaces, type Kept, type Placed } from './keep';
 import { sum } from './order';
-import type { Box, Circuit } from './parts';
+import { isTransistor, type Box, type Circuit } from './parts';
 import { layoutsOf, type Layout } from './place';
 import { route, type Routed } from './route';
 
-export { circuitToDraw, sidesOf, type Column, type DrawnPart } from './circuit';
+export { circuitToDraw, railsIn, sidesOf, type Column, type DrawnPart } from './circuit';
 export type { Kept, KeptPlace, KeptPort } from './keep';
-export { grouped, isMirror, isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
+export { halvesOf, type Halves } from './halves';
+export { grouped } from './grouped';
+export { isMirror, matchesOf, shareTail, type Match, type PlacedTransistor } from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
 export type { Bipolar, Box, Circuit, Component, Part, Side, Terminal, Transistor } from './parts';
 export { SHAPES, transformOf, type Shape } from './shapes';
@@ -48,8 +50,9 @@ export interface Drawing extends Routed {
  *  in each round the best neighbours of the best one. */
 const TRIES = { first: 16, near: 8 } as const;
 /** How many points of the grid the search for the best places may cover, each layout with all of its own.
- *  Only a circuit with more than about 50 transistors comes to it. */
-const EFFORT = { orders: 8e5, sides: 4e5 } as const;
+ *  Only a circuit with more than about 50 transistors comes to it. The turns are tried on finished drawings,
+ *  which take longer, so a circuit with about 25 transistors comes to theirs. */
+const EFFORT = { orders: 8e5, sides: 4e5, turns: 5e4 } as const;
 /** How many times the lines of the best one are found again, each with the others in place. */
 const AGAIN = 3;
 /** How many times the gaps can grow for the names in them. */
@@ -101,17 +104,16 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}, style?: Style): D
   for (const l of others) if (effort < EFFORT.orders) offer(l, PRICE.order);
   for (let better = true; better && effort < EFFORT.orders;)
     better = layouts.near(best, TRIES.near).filter((l) => offer(l, PRICE.order)).length > 0;
-  // A gate on its other side can make room for the next one to turn as well, so each has up to two tries.
-  const { mirrored } = layouts;
-  effort = 0;
+  /** A gate on its other side can make room for the next one to turn as well, so each has up to two tries. */
+  const tryEach = (count: number, most: number, isBetter: (i: number) => boolean): void => {
+    effort = 0;
+    for (let i = 0, still = 0; still < count && i < 2 * count && effort < most; i++)
+      still = isBetter(i % count) ? 0 : still + 1;
+  };
+  const { mirrored, turned } = layouts;
   least = Infinity;
   offer(best, PRICE.sides);
-  for (
-    let i = 0, still = 0;
-    still < mirrored.length && i < 2 * mirrored.length && effort < EFFORT.sides;
-    i++
-  )
-    still = offer(mirrored[i % mirrored.length](best), PRICE.sides) ? 0 : still + 1;
+  tryEach(mirrored.length, EFFORT.sides, (i) => offer(mirrored[i](best), PRICE.sides));
 
   const finish = (l: Placed, price: Price, keptPorts?: Kept['ports']): Routed =>
     route({ ...l, ...nodes, price, again: AGAIN, under: Infinity, keptPorts })!;
@@ -141,12 +143,15 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}, style?: Style): D
     return { best: l, places, cost: places.cost + found.cost + TURNED_NAME * found.names.length };
   };
   let chosen = finished(best);
-  for (const turn of layouts.turned) {
-    const other = turn(chosen.best);
-    if (!other) continue;
+  tryEach(turned.length, EFFORT.turns, (i) => {
+    const other = turned[i](chosen.best);
+    if (!other) return false;
+    effort += other.width * other.height;
     const then = finished(other);
-    if (then.cost < chosen.cost) chosen = then;
-  }
+    if (then.cost >= chosen.cost) return false;
+    chosen = then;
+    return true;
+  });
   const placed = keepPlaces(chosen.places, kept);
   const lines = finish(placed, PRICE.lines, kept.ports);
   return { ...placed, ...lines, ...(rooms ? { rooms } : {}), ...(style ? { style } : {}) };

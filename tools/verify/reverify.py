@@ -136,7 +136,6 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
     diag: list[dict] = []
     wiring = net.get("wiring") or {}
     tainted = set(wiring.get("tainted", []))
-    floating = {w for g in wiring.get("floating", []) for w in g}
     # Device currents.
     for dev in net["devices"]:
         nm, label = inst(dev), dev["path"]
@@ -162,9 +161,6 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
         if d and d["kind"] in ("cmfb", "boost"):
             note = "where the sheet pins it; here the loop sets it"
             level = d["level"]
-        elif level is None and w in floating and w in pl["levels"]:
-            level = pl["levels"][w]
-            note = "the walk gives it no level: read from the sheet's device voltages and the deck's supply"
         elif level is None:
             note = "the walk gives this wire no level" + (" (tainted: a loop it hangs off does not close)" if w in tainted else "")
         vdd = net["params"].get("VDD", 1.8)

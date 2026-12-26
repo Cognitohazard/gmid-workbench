@@ -61,6 +61,14 @@ export function definitionOf(name: string, from: Definition): Definition | undef
   return undefined;
 }
 
+/** The subcircuit that a call opens. One with ports and no content only states the ports of a part. Its call
+ *  stays closed, like the call of a subcircuit that the file does not define. */
+export function openedBy(p: PartLine, from: Definition): Definition | undefined {
+  const called = p.letter === 'X' ? definitionOf(p.model!, from) : undefined;
+  if (!called || called.parts.length || called.unread.length) return called;
+  return called.ports.length === p.nodes.length ? undefined : called;
+}
+
 /** The `.model` line that gives `name` inside `from`; a binned model is `name.1`, `name.2` and on. */
 export function modelOf(
   name: string,

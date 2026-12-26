@@ -604,9 +604,10 @@ these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
-  `current mirror` or the like. Where the connections show neither, the words are `same size`, or
+  `current mirror` or the like. The cascodes on a mirror do not set the ratio of its currents, so they
+  stand under `cascodes`. Where the connections show no reason, the words are `same size`, or
   `tied widths` where one width is a multiple of another. The column of the names is as wide as the
-  longest one, up to 6.5rem, so a name stays on one line. A row then says `as M1` in place of a field, also while the length of M1
+  longest one, up to 6.5rem, so a name stays on one line. A row says `as M1` in place of a field, also while the length of M1
   is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
   circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
   rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
@@ -880,12 +881,18 @@ be drawn, so a line under the drawing names it and leads to its row.
 One component draws every schematic of the app (`Schematic.svelte`), so the canvas and the
 [drawing of a netlist](#a-new-sheet) look and scroll alike:
 
-- **The two halves of an amplifier stand on both sides of its input pair,** because a designer recognizes
-  the circuit by this shape. It holds even where a line gets longer.
-- **The two gates of a differential pair turn together,** outwards or towards each other, so that they stay
-  mirror images. The direction is the one with the cleaner drawing. Crossings, names in place of a line,
-  corners and the length of the lines all count, because fewer crossings alone can lead an input around its
-  transistor.
+- **The halves of each amplifier stage stand on both sides of its input pair,** because a designer recognizes
+  the circuit by this shape. It holds even where a line gets longer. Only a branch that would cost many
+  crossings stands beside them, as the output branches of a folded cascode can. A stage is the parts that
+  share a direct current, also through a mirror.
+- **The gates of two matched transistors are mirror images** in the two halves of a differential circuit.
+  They look outwards, or towards each other where that drawing is cleaner. Crossings, names in place of a
+  line, corners and the length of the lines all count. Fewer crossings alone can lead an input around its
+  transistor. The two transistors of a latch look at each other, because each has its gate on the drain of
+  the other one.
+- **A part between the two halves lies on its side,** for example a reset switch, or the resistor between two
+  sources. A transistor then has its gate below it and its name above it. Its body and its value stand after
+  the name. Several such branches lie under one another.
 - **One straight line joins the gates of a row** and runs through the transistors between them. The name
   of such a transistor stands above the line and its number below. No dot stands at a gate that the line
   passes. A gate on a supply or a ground keeps a line of its own, so that a transistor connected as a

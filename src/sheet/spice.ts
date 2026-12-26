@@ -122,7 +122,6 @@ export interface NetlistFigure {
 /** What the check of the wiring reported, in brief, beside the netlist it checked. */
 export interface NetlistWiring {
   state: string;
-  floating: string[][];
   tainted: string[];
   /** The current each imposed wire's source supplies, and each unbalanced wire's residual [A]. */
   balance: { wire: string; residual: number; imposed: boolean }[];
@@ -355,7 +354,6 @@ export function sizedNetlist(from: LinedSheet, res: SheetResult): SizedNetlist {
     wires: Object.fromEntries(Object.entries(wires).sort(([x], [y]) => (x < y ? -1 : 1))),
     wiring: {
       state: res.nodes.state,
-      floating: res.nodes.floating,
       tainted: res.nodes.tainted,
       balance: res.nodes.balance.map((b) => ({
         wire: b.wire,

@@ -115,7 +115,11 @@ function together<P extends CircuitTransistor | CircuitElement | CircuitOther>(
 ): (P & { parallel?: string[] })[] {
   let apart = 0;
   const groups = grouped(parts, (p) => likeness(p) ?? `${apart++}`);
-  return [...groups.values()].map(([first, ...others]) => {
+  return [...groups.values()].map((equal) => {
+    // The shortest name comes first, such as Q2 of Q2 to Q10, whatever the order of the lines is.
+    const [first, ...others] = [...equal].sort(
+      (p, q) => p.name.length - q.name.length || (p.name < q.name ? -1 : 1),
+    );
     if (!others.length) return first;
     const n = others.reduce((all, p) => all + p.copies.value!, first.copies.value!);
     return { ...first, copies: { text: `${n}`, value: n }, parallel: others.map((p) => p.name) };
@@ -183,8 +187,8 @@ function drawnOf(
 
   // The box of a call has each port on the side that it has in the drawing of the circuit inside.
   const inside = new Map<string, ReadonlyMap<string, Side>>();
-  for (const { ports, model } of others)
-    if (ports && !inside.has(model!))
+  for (const { closed, model } of others)
+    if (closed && !inside.has(model!))
       inside.set(model!, sidesOf(drawnOf(file, spiceCircuit(file, model!, facts)!, options)));
 
   const parts: Part[] = [
@@ -207,7 +211,7 @@ function drawnOf(
     ...others.map((o) => {
       const terminals = terminalsOf(
         { ...o, nodes: o.nodes.map(node) },
-        o.ports && inside.get(o.model!),
+        o.closed && inside.get(o.model!),
       );
       if (o.ports) return boxOf(o.name, terminals, o.model);
       const part = otherPart(o.name, terminals, o.model, o.type);
@@ -226,9 +230,7 @@ export function circuitFromNetlist(text: string, options: PlainNetlistOptions = 
   const { facts = spiceModelFacts } = options;
   const file = readSpice(text);
   const { circuits, unread } = file;
-  // A subcircuit can have ports and no content, where it only states the ports of a part.
-  const filled = [file.root, ...file.root.inner.values()].find((def) => def.parts.length);
-  const wanted = options.circuit ?? file.proposed ?? (filled ?? circuits[0])?.name;
+  const wanted = options.circuit ?? file.proposed;
   const whole = wanted === undefined ? undefined : spiceCircuit(file, wanted, facts);
   if (!whole) return { parts: [], ports: [], circuits, untyped: [], notes: [], unread };
   const shown =
