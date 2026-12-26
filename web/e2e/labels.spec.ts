@@ -205,7 +205,8 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await typeValue(sp, 'offset', '30m');
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 3 of 3 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  // No position of the tail node reaches the upper end of this common-mode range.
+  // At the upper end of this common-mode range, the input pair carries more current than the tail
+  // transistor at every voltage that the tail node can take.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 2 of 3 corners · 1 undetermined',
@@ -213,12 +214,12 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+·\s+no value found for V\(mir\)/,
+    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+·\s+no value found for V\(tail\)/,
   );
   // The reason stands under "why", in the engine's words.
   await sp.locator('[data-verdict-reason] summary').click();
   await expect(sp.locator('[data-verdict-reason] [data-why]')).toContainText(
-    'The tool could not calculate the circuit at any V(mir) that it tried, from 0\u00a0V to 1.8\u00a0V.',
+    'The tool found no V(tail) that meets KCL at node tail.',
   );
   // On a narrow window the undetermined chip wraps its reason; nothing is cut.
   await page.setViewportSize({ width: 400, height: 900 });
@@ -228,7 +229,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
     await splitAcrossLines(lead, /\w+\s=\s[\d.]+\s[pnµm]?V|[\d.]+\s[pnµm]?V|[\d.]+\s%/g),
   ).toEqual([]);
   const chip = sp.locator('.sedge[data-range-end][data-verdict="undetermined"]');
-  await expect(chip).toContainText('The tool could not calculate the circuit at any V(mir)');
+  await expect(chip).toContainText('The tool found no V(tail) that meets KCL at node tail.');
   const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
   expect(cut).toBe(false);
 });
