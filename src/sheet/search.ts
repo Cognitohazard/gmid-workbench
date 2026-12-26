@@ -134,6 +134,7 @@ import {
   pointBeyond,
   sizedParts,
   sizedVoltages,
+  uncheckedIn,
   type SizedParts,
 } from './sizedvoltages';
 import type { PointVoltage } from './operatingpoints';
@@ -1289,6 +1290,9 @@ interface SolveContext extends Standing {
   missedRegions?: readonly RegionMiss[];
   /** The voltages of known sizes for which not every value could be tried. */
   untried?: readonly string[];
+  /** Those of them that are searched alone, because Kirchhoff's current law does not give them. Such a search tries
+   *  its other solutions itself where a requirement fails (otherParts). */
+  retried?: ReadonlySet<string>;
   /** Of each voltage of known sizes that has no solution by itself: the required voltages that it has to agree
    *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
   readonly noneFromSizes: Map<
@@ -3066,6 +3070,13 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
     steps.filter((step) => [...namesIn([step])].some((name) => !given(name)));
 
   const all = sizedVoltages(circuit, names);
+  const unchecked = uncheckedIn(circuit, [...namesIn(steps)]);
+  if (unchecked.length) {
+    ctx.untried = unchecked;
+    const groups = steps.map((step) => [...namesIn([step])]);
+    const alone = groups.flatMap((of) => (of.length === 1 ? of : []));
+    ctx.retried = new Set(alone.filter((name) => unchecked.includes(name)));
+  }
   if (!all) return steps;
   const isPermitted = ([name, { low, high }]: readonly [string, PointVoltage]): boolean => {
     const wires = ctx.unknowns.get(name)!.permits;
@@ -3416,7 +3427,9 @@ export function solveTree(run: Run): Solution {
   };
   if (ctx.unfound.size) pass = without();
   while (refuseBeyondWires(ctx, pass)) pass = without();
-  const isUntried = !!ctx.untried?.length && ctx.untried.every((name) => !ctx.unfound.has(name));
+  const { untried = [], retried } = ctx;
+  const open = untried.filter((name) => !retried?.has(name));
+  const isUntried = !!open.length && untried.every((name) => !ctx.unfound.has(name));
   const solutionOf = (on: SolveContext): Solution => {
     const report = new Report(pass, {
       ...on,
@@ -3435,7 +3448,7 @@ export function solveTree(run: Run): Solution {
       ...(isUntried
         ? {
             withoutUntried: () => {
-              failUntried(ctx, ctx.untried!);
+              failUntried(ctx, open);
               pass = without();
               return solutionOf(ctx);
             },

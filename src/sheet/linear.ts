@@ -65,15 +65,68 @@ export const shown = (c: number): string => String(Number(c.toPrecision(12)));
 export const constPoly = (c: number): Poly => new Map(c === 0 ? [] : [['', c]]);
 export const atomPoly = (name: string): Poly => new Map([[name, 1]]);
 
-/** The polynomial a + k·b, with every monomial that cancels to zero dropped. */
-export function add(a: Poly, b: Poly, k = 1): Poly {
-  const out = new Map(a);
-  for (const [m, c] of b) {
-    const v = (out.get(m) ?? 0) + k * c;
-    if (v === 0) out.delete(m);
-    else out.set(m, v);
+/** A coefficient below this part of the largest number that went into it is what rounding leaves of zero. Each
+ *  operation leaves about 1e-16 of its largest number. */
+const ROUNDING = 1e-13;
+
+/**
+ * The largest number that went into a coefficient, for each one that is smaller than that. In a computer, 6800 times
+ * 1/6800 is not exactly 1. If the rest of 1e-16 stayed, it would read as an equation that the sheet does not have.
+ * Its size alone does not show that it is only rounding, because two resistances can differ by a factor of a million.
+ * So it is compared with the numbers that it was made from. A copy that is made by hand loses them, and `picked`
+ * keeps them.
+ */
+const LARGEST = new WeakMap<Poly, ReadonlyMap<string, number>>();
+
+/** The largest number that went into the coefficient `c` of a monomial. */
+const largestOf = (p: Poly, m: string, c: number): number => LARGEST.get(p)?.get(m) ?? Math.abs(c);
+
+/** A polynomial that is added up. */
+class Total {
+  readonly #sum: Poly;
+  readonly #largest: Map<string, number>;
+
+  constructor(from?: Poly) {
+    this.#sum = new Map(from);
+    this.#largest = new Map(from && LARGEST.get(from));
   }
-  return out;
+
+  /** Adds `c` to the coefficient of `m`. `largest` is the largest number that went into `c`. */
+  add(m: string, c: number, largest: number): void {
+    const was = this.#sum.get(m) ?? 0;
+    const size = Math.max(this.#largest.get(m) ?? Math.abs(was), largest);
+    const v = was + c;
+    if (Math.abs(v) <= ROUNDING * size) {
+      this.#sum.delete(m);
+      this.#largest.delete(m);
+      return;
+    }
+    this.#sum.set(m, v);
+    if (Math.abs(v) < size) this.#largest.set(m, size);
+    else this.#largest.delete(m);
+  }
+
+  get poly(): Poly {
+    if (this.#largest.size) LARGEST.set(this.#sum, this.#largest);
+    return this.#sum;
+  }
+}
+
+/** The polynomial a + k·b, without each monomial that cancels to zero. */
+export function add(a: Poly, b: Poly, k = 1): Poly {
+  const out = new Total(a);
+  for (const [m, c] of b) out.add(m, k * c, Math.abs(k) * largestOf(b, m, c));
+  return out.poly;
+}
+
+/** The monomials of a polynomial that `nameOf` gives a name, by these names. */
+export function picked(p: Poly, nameOf: (m: string) => string | undefined): Poly {
+  const out = new Total();
+  for (const [m, c] of p) {
+    const name = nameOf(m);
+    if (name !== undefined) out.add(name, c, largestOf(p, m, c));
+  }
+  return out.poly;
 }
 
 /** The polynomial k·a. */
@@ -85,33 +138,34 @@ const MAX_MONOMIALS = 64;
 
 /** The polynomial a·b, or undefined where it has more than `most` monomials. */
 export function mul(a: Poly, b: Poly, most = MAX_MONOMIALS): Poly | undefined {
-  const out: Poly = new Map();
+  const out = new Total();
   for (const [ma, ca] of a)
-    for (const [mb, cb] of b) {
-      const key = keyOf([...factorsOf(ma), ...factorsOf(mb)]);
-      const c = (out.get(key) ?? 0) + ca * cb;
-      if (c === 0) out.delete(key);
-      else out.set(key, c);
-    }
-  return out.size > most ? undefined : out;
+    for (const [mb, cb] of b)
+      out.add(
+        keyOf([...factorsOf(ma), ...factorsOf(mb)]),
+        ca * cb,
+        largestOf(a, ma, ca) * largestOf(b, mb, cb),
+      );
+  return out.poly.size > most ? undefined : out.poly;
 }
 
 /** `form` with each factor that `by` gives a value for replaced by it. A product with too many terms
  *  stays as it is. */
 export function replaced(form: Poly, by: (factor: string) => Poly | undefined): Poly {
-  let out: Poly = new Map();
+  const out = new Total();
   for (const [key, c] of form) {
-    const own = new Map([[key, 1]]);
+    const largest = largestOf(form, key, c);
     const values = factorsOf(key).map(by);
     const product = values.some((v) => v)
       ? factorsOf(key).reduce<Poly | undefined>(
           (p, f, i) => p && mul(p, values[i] ?? atomPoly(f)),
           constPoly(1),
         )
-      : own;
-    out = add(out, product ?? own, c);
+      : undefined;
+    if (!product) out.add(key, c, largest);
+    else for (const [m, k] of product) out.add(m, c * k, largest * largestOf(product, m, k));
   }
-  return out;
+  return out.poly;
 }
 
 /** The constant a polynomial is, or undefined when it carries any other monomial. */
@@ -347,17 +401,14 @@ export function rankOf(rows: readonly Poly[]): Rank {
         best = Math.abs(c);
         pivot = m;
       }
-    addTo(from, tallyOf([[i, 1]]));
+    addTo(from, new Map([[i, { c: 1, size: 1 }]]));
     basis.push({ pivot, row, from });
     independent.push(i);
   });
   return {
     rank: basis.length,
     independent,
-    basis: basis.map(({ pivot, row }) => ({
-      pivot,
-      row: new Map([...row].map(([m, { c }]) => [m, c])),
-    })),
+    basis: basis.map(({ pivot, row }) => ({ pivot, row: polyOf(row) })),
     sums,
   };
 }
@@ -371,14 +422,20 @@ export function reducedBy(form: Poly, { basis }: Pick<Rank, 'basis'>): Poly {
     const c = left.get(pivot)?.c;
     if (c !== undefined) addTo(left, tallyOf(row), -c / row.get(pivot)!);
   }
-  return new Map([...left].map(([m, { c }]) => [m, c]));
+  return polyOf(left);
 }
 
 /** Sums by key, each with the size of its largest summand. */
 type Tally<K> = Map<K, { readonly c: number; readonly size: number }>;
 
-const tallyOf = <K>(of: Iterable<readonly [K, number]>): Tally<K> =>
-  new Map([...of].map(([m, c]) => [m, { c, size: Math.abs(c) }]));
+const tallyOf = (of: Poly): Tally<string> =>
+  new Map([...of].map(([m, c]) => [m, { c, size: largestOf(of, m, c) }]));
+
+const polyOf = (sums: Tally<string>): Poly => {
+  const out = new Total();
+  for (const [m, { c, size }] of sums) out.add(m, c, size);
+  return out.poly;
+};
 
 /** Adds `k` times `b` to `a`, and leaves out each sum of which only rounding is left. */
 function addTo<K>(a: Tally<K>, b: Tally<K>, k = 1): void {

@@ -19,6 +19,7 @@ import {
   factorsOf,
   normalize,
   parseExpr,
+  picked,
   rankOf,
   scale,
   type Poly,
@@ -177,10 +178,10 @@ function formsFor(circuit: Circuit, { free, stay, about, hasNumbers }: Question)
   };
   /** The part of a form that moves. */
   const moving = (form: Poly): Poly =>
-    new Map(
-      [...form].filter(([m]) =>
-        factorsOf(m).some((f) => f !== '' && !(f.startsWith('?') && !moves.has(f.slice(1)))),
-      ),
+    picked(form, (m) =>
+      factorsOf(m).some((f) => f !== '' && !(f.startsWith('?') && !moves.has(f.slice(1))))
+        ? m
+        : undefined,
     );
   /** The part of a form that moves, with the sum of the rest as a number. That is NaN where a value in it is
    *  not known. */
@@ -372,10 +373,15 @@ function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
     const isBalanced = rule === 'balanced' && !isOutAt(w) && !!sum && stays(sum);
     if (isBalanced) known.push(sumOf(currents, atomPoly) as Poly);
     else loose.add(w);
-    const isStill = isOutAt(w) || stays(volt(w));
-    if (isStill) known.push(node(w));
-    if (isStill && isBalanced) lines.push(add(node(w), constPoly(numberOf(nodeId(w)) ?? NaN), -1));
-    else if (isStill) held.add(w);
+    const v = numberOf(nodeId(w));
+    // At a result, a voltage can follow from the currents alone, as in a divider. It has no number before the
+    // search, and the balance of its node gives it.
+    const isFromCurrents = !about && isBalanced && v === undefined;
+    if (!isFromCurrents && (isOutAt(w) || stays(volt(w)))) {
+      known.push(node(w));
+      if (isBalanced) lines.push(add(node(w), constPoly(v ?? NaN), -1));
+      else held.add(w);
+    }
     if (!isOutAt(w)) named.set(w, volt(w));
   }
   // What the sheet says besides: the statements about the names that are left when every other value is
@@ -417,17 +423,20 @@ function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
 }
 
 /** A form with its terms spelt apart from the names of nodes and currents. */
-const marked = (form: Poly): Poly =>
-  new Map([...form].map(([term, c]) => [term === '' ? '' : `~${term}`, c]));
+const marked = (form: Poly): Poly => picked(form, (term) => (term === '' ? '' : `~${term}`));
 
 /** What a form says about a change: everything but its number. */
-const changeOf = (form: Poly): Poly => new Map([...form].filter(([term]) => term !== ''));
+const changeOf = (form: Poly): Poly => picked(form, (term) => term || undefined);
 
 /** What `rows` say without the terms that `isHidden` picks. */
 function eliminate(rows: readonly Poly[], isHidden: (term: string) => boolean): Poly[] {
   let left = rows.filter((row) => row.size);
   for (;;) {
-    const by = left.find((row) => [...row.keys()].some(isHidden));
+    // The shortest row goes first. Most short rows only give the voltage of a node its name, with a factor of 1.
+    // A longer one can have a rest of rounding as a factor, and nothing should be divided by that.
+    const [by] = left
+      .filter((row) => [...row.keys()].some(isHidden))
+      .sort((a, b) => a.size - b.size);
     if (!by) return left;
     const term = [...by.keys()].find(isHidden) as string;
     left = left.flatMap((row) => {
@@ -435,12 +444,7 @@ function eliminate(rows: readonly Poly[], isHidden: (term: string) => boolean): 
       if (row === by) return [];
       if (c === undefined) return [row];
       const next = add(row, by, -c / (by.get(term) as number));
-      for (const [m, k] of next)
-        if (m === term || Math.abs(k) < ZERO * Math.abs(row.get(m) ?? 0)) next.delete(m);
       return next.size ? [next] : [];
     });
   }
 }
-
-/** What rounding leaves of a coefficient that cancels. */
-const ZERO = 1e-12;
