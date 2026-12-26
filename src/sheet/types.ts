@@ -20,7 +20,7 @@ import type {
 } from './states';
 import type { Blocker, StructureFinding } from './gate';
 import type { ErrorSource } from './tableshift';
-import type { LinedSheet, Place, TransistorLine } from './lines';
+import type { LinedSheet, OffSwitch, Place, TransistorLine } from './lines';
 import {
   compileExpr,
   metaScalars,
@@ -188,15 +188,15 @@ export const SOURCE_CHECK_ID = 'voltage across ';
 
 /**
  * The region a transistor must operate in, and whether the sheet left it to the default, which is
- * saturation. Undefined where nothing is required: no transistor, `region: "none"`, or a transistor
- * with its gate on its drain that states no region. The one reading of `region` that the evaluation,
- * the sweep, the result's items and validation share. A word that validation refuses is returned as
- * written, so that its check reads `na` and never passes.
+ * saturation. Undefined where nothing is required: no transistor, `region: "none"`, a transistor with its
+ * gate on its drain that states no region, or a switch that is off (TransistorLine.off). The one reading of
+ * `region` that the evaluation, the sweep, the result's items and validation share. A word that validation
+ * refuses is returned as written, so that its check reads `na` and never passes.
  */
 export function regionRequirement(
-  givens: Pick<TransistorLine, 'region' | 'diode'> | undefined,
+  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): { region: Region; byDefault: boolean } | undefined {
-  if (!givens || givens.region === 'none') return undefined;
+  if (!givens || givens.off || givens.region === 'none') return undefined;
   if (givens.region !== undefined) return { region: givens.region, byDefault: false };
   return givens.diode === true ? undefined : { region: 'saturation', byDefault: true };
 }
@@ -213,7 +213,7 @@ export type EngineCheckId = typeof REGION_CHECK_ID | typeof MIN_WIDTH_CHECK_ID;
  * list the evaluation, the sweep's check collection and validation read.
  */
 export function engineChecks(
-  givens: Pick<TransistorLine, 'region' | 'diode'> | undefined,
+  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): { id: EngineCheckId; kind: CheckKind }[] {
   if (!givens) return [];
   return [
@@ -225,7 +225,7 @@ export function engineChecks(
 /** Which of the checks that the engine adds to a sheet with these givens has this id, if any. */
 export const engineCheck = (
   id: string,
-  givens: Pick<TransistorLine, 'region' | 'diode'> | undefined,
+  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): EngineCheckId | undefined => engineChecks(givens).find((c) => c.id === id)?.id;
 
 /** The bias axes the givens may declare — every namespace sweep axis except the inversion
@@ -952,8 +952,8 @@ export interface NodesReport {
   state: NodesState;
   /** Every wire reached from a seed (`gnd` and each imposed wire), with the
    *  level it is reported at and the relations it was derived along. A seed is reported at its
-   *  authored level. */
-  levels: Record<string, { level: number; seed: boolean; via: string[] }>;
+   *  authored level. A wire that no current flows into names the wire that gives its level (`from`). */
+  levels: Record<string, { level: number; seed: boolean; via: string[]; from?: string }>;
   /** Wires whose voltage follows from a value with no number. */
   tainted: string[];
   /**
@@ -1135,6 +1135,9 @@ export interface CheckResult {
   /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
    *  margin is one, and text gives it in millivolts (checkMarginText). */
   region?: Region;
+  /** The transistor of a region check has no current, although it has to be saturated: the node where the
+   *  circuit has no load for it. */
+  needsLoadAt?: string;
   /** This is the check of the smallest width that the engine adds. Its left side is the width of the
    *  device, its right side the smallest width that its table gives, in metres. */
   minWidth?: true;
@@ -1247,6 +1250,10 @@ export interface SizingReport {
   /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
    *  device is read at. Present on a sizing that succeeded. */
   gmIds?: readonly [number, number];
+  /** The transistor is a switch that is off, so it counts as an open circuit. `ohms` is its on-resistance [Ω].
+   *  It is absent where the gate voltage is below the ones that the table holds, and the leakage current has
+   *  no number there either. */
+  off?: OffSwitch;
   /** The operating-point coordinates the table was sliced at before sizing (per bias
    *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */

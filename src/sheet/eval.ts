@@ -54,6 +54,7 @@ import {
   asStated,
   typedPoints,
   withPointsRead,
+  withSwitchesOff,
   withSearches,
   type Asked,
   type Circuit,
@@ -65,7 +66,12 @@ import { fingerChoices, withFingers } from './fingers';
 import { lawIn } from './laws';
 import { withItems } from './report';
 import { chosenSolution, itemPath, listedIn, withOpenMisses } from './chosen';
-import { structureGates, type StructureGates, type StructureFinding } from './gate';
+import {
+  structureGates,
+  type StructureFinding,
+  type StructureGate,
+  type StructureGates,
+} from './gate';
 import { duplicateNames } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
@@ -133,9 +139,9 @@ import {
   unsizedIn,
 } from './search';
 import type { StartIn } from './severalpoints';
-import { leavesPoint } from '../smallsignal/leaves';
+import { conductancesAt, leavesPoint, movedMost } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
-import { circuitOfSheet, flatCircuit } from './flat';
+import { circuitOfSheet, flatCircuit, switchesInDoubt } from './flat';
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
@@ -436,7 +442,28 @@ function gatesOf({ circuit, options }: Omit<Run, 'gates'>): StructureGates {
     });
     byImposed.set(key, gates);
   }
-  return gates;
+  return withResistances(gates, levels);
+}
+
+/** The gate with the on-resistance of each switch that is off. One gate serves all values of a sheet, so it holds
+ *  none itself. */
+function withResistances(gates: StructureGates, levels: Circuit['levels']): StructureGates {
+  if (![...gates.levels.values()].some(({ problems }) => problems.some((f) => f.off))) return gates;
+  const measured = (f: StructureFinding): StructureFinding => {
+    const off = f.off?.map(({ device }) => ({
+      device,
+      ...levels.get(device + PATH_SEP)?.line?.off,
+    }));
+    return off ? { ...f, off } : f;
+  };
+  const measuredIn = (gate: StructureGate): StructureGate => ({
+    ...gate,
+    problems: gate.problems.map(measured),
+  });
+  return {
+    ...gates,
+    levels: new Map([...gates.levels].map(([path, gate]) => [path, measuredIn(gate)])),
+  };
 }
 
 /** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
@@ -489,13 +516,15 @@ export function evaluateSheet(
   // The settings are read once here, held to their limits, and every node, solve, range end and
   // wiring walk of the evaluation reads that one value.
   const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
-  const { doc, asked, centre } = inTypedRanges(polar.doc, opts, (stated): Centre => {
-    // The wiring of a sheet from a file says what is searched for (withSearches).
-    const doc = withSearches({ doc: stated, table, resolveDevice });
-    const asked = { ...opts, settings };
-    const centre = opts.centre ?? evaluateNode(doc, table, resolveDevice, asked, stated);
-    return { doc, asked, centre };
-  });
+  const asked = { ...opts, settings };
+  const { doc, centre } = inTypedRanges(polar.doc, opts, (read) =>
+    withSwitches(read, (stated) => {
+      // The wiring of a sheet from a file says what is searched for (withSearches).
+      const doc = withSearches({ doc: stated, table, resolveDevice });
+      const centre = opts.centre ?? evaluateNode(doc, table, resolveDevice, asked, stated);
+      return { doc, centre };
+    }),
+  );
   const res = rangePoints(doc).length
     ? evaluateWithRange(centre, doc, polar.doc, table, resolveDevice, asked)
     : centre;
@@ -508,8 +537,27 @@ export function evaluateSheet(
 /** A sheet calculated at its own operating point, without the ends of its range. */
 interface Centre {
   readonly doc: LinedSheet;
-  readonly asked: EvaluateOptions;
   readonly centre: SheetResult;
+}
+
+/**
+ * A sheet calculated again where some of its switches are off. A node that only such switches reach holds its
+ * charge. The balance of their leakage currents would give it a voltage that no designer means, so the second
+ * calculation leaves this voltage to set. A switch whose gate is below its table is an open circuit there.
+ */
+function withSwitches(sheet: LinedSheet, calculate: (sheet: LinedSheet) => Centre): Centre {
+  const first = calculate(sheet);
+  const off = new Map(
+    devicesIn(first.centre, ({ off }, path) => (off ? [[path, off] as const] : [])),
+  );
+  if (!off.size) return first;
+  for (;;) {
+    const marked = withSwitchesOff(sheet, off);
+    const inDoubt = switchesInDoubt(flatCircuit(treeOf(marked).levels.values()));
+    // Where nothing else can tell, all of them stay as the first calculation found them.
+    if (!inDoubt.length || inDoubt.length === off.size) return calculate(marked);
+    for (const { name } of inDoubt) off.delete(name);
+  }
 }
 
 /**
@@ -605,7 +653,38 @@ function evaluateNode(
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
   const res = chosenSolution({ first, resultOf, solve, leaves }, opts.cornerCheck);
-  return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
+  const said = leakageWarnings(run.circuit, res);
+  return {
+    ...res,
+    ...(leaves(res) ? { leavesPoint: 'not-compared' } : {}),
+    ...(said.length ? { warnings: [...res.warnings, ...said] } : {}),
+  };
+}
+
+/** The least change of a node voltage [V] that leakageWarnings names. */
+const MOVED_BY_LEAKAGE = 1e-3;
+
+/** One warning for each open switch whose leakage could move a node by more than MOVED_BY_LEAKAGE. The calculation
+ *  leaves this current out, because the gate of the switch is below its table. */
+function leakageWarnings(circuit: Circuit, res: SheetResult): QAWarning[] {
+  const { devices } = flatCircuit(circuit.tree.levels.values());
+  const open = devices.filter(({ line }) => line.off?.isOpen);
+  if (!open.length) return [];
+  const names = new Set(open.map(({ name }) => name));
+  const conductances = conductancesAt(circuit, solvedValuesIn(res), names);
+  const found = new Map(devicesIn(res, ({ off }, path) => [[path, off] as const]));
+  return open.flatMap(({ name, on }) => {
+    const { leakage: amps, needs } = found.get(name) ?? {};
+    const moved = conductances && amps && movedMost(conductances, [on.d, on.s], amps);
+    if (!moved || !needs || moved.by <= MOVED_BY_LEAKAGE) return [];
+    const [side, way] = needs.isUp ? ['above', 'up'] : ['below', 'down'];
+    const symbol = nodeVoltageName(moved.node);
+    const message =
+      `${name} is off with V_GS ${side} its table, so its leakage is left out. It is at most ` +
+      `${quantityText(amps, 'A')} and can move ${symbol} by up to ${quantityText(moved.by, 'V')}. ` +
+      `Load a table with V_GS ${way} to ${quantityText(needs.vgs, 'V')}.`;
+    return [{ rule: 'sheet-leakage', severity: 'warning', message, location: name, symbol }];
+  });
 }
 
 /** What the result of an evaluation says of the operating point that it stands at. */
@@ -1308,15 +1387,10 @@ function runRangeEnd(
         },
       },
     );
-  const doc = withSearches({
-    doc: atRangeEnd(held.doc, over),
-    table,
-    resolveDevice,
-  });
-  const res = evaluateNode(doc, table, resolveDevice, {
-    cornerCheck: true,
-    settings,
-    ...(imposed ? { imposed } : {}),
+  const { centre: res } = withSwitches(atRangeEnd(held.doc, over), (stated) => {
+    const doc = withSearches({ doc: stated, table, resolveDevice });
+    const asked = { cornerCheck: true, settings, ...(imposed ? { imposed } : {}) };
+    return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
   });
   const err = whyUnmeasured(res);
   const outside = outsideIn(res);

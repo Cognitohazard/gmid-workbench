@@ -9,7 +9,7 @@ import type { FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile } from '../sheet/file/file.fixtures';
 import { solvedValuesIn, type SheetResult } from '../sheet/types';
-import { isAlwaysNegative, leavesPoint } from './leaves';
+import { isAlwaysNegative, leavesPoint, movedMost } from './leaves';
 import type { SmallSignalCircuit } from './solve';
 import type { Term } from './terms';
 
@@ -173,5 +173,33 @@ describe('the error of each conductance', () => {
     // The determinant is 1 − 2 g, so it changes its sign at g = 0.5.
     expect(isAlwaysNegative(pair, [0, 0, 1.45, 0])).toBe(true);
     expect(isAlwaysNegative(pair, [0, 0, 1.55, 0])).toBe(false);
+  });
+});
+
+describe('the node that a small current moves the most', () => {
+  const resistor = (a: string, b: string, ohms: number): Term => ({
+    ...{ part: `${a}${b}`, quantity: 'R', outOf: a, into: b, plus: a, minus: b },
+    ...{ g: 1 / ohms, c: 0 },
+  });
+  const circuit = (terms: readonly Term[]): SmallSignalCircuit => ({
+    ...{ held: new Set(['gnd', 'in']), follows: new Map(), uncharged: [] },
+    terms,
+  });
+
+  it('is the one with the largest resistance to the sources', () => {
+    const divided = circuit([
+      resistor('in', 'a', 1e7),
+      resistor('a', 'b', 1e6),
+      resistor('b', 'gnd', 1e3),
+    ]);
+    const { node, by } = movedMost(divided, ['a', 'gnd'], 1e-9)!;
+    expect(node).toBe('a');
+    expect(by / (1e-9 / (1 / 1e7 + 1 / 1.001e6))).toBeCloseTo(1, 9);
+    // The same current the other way moves it as far.
+    expect(movedMost(divided, ['gnd', 'a'], 1e-9)!.by).toBeCloseTo(by, 12);
+  });
+
+  it('is not known where nothing gives a node its voltage', () => {
+    expect(movedMost(circuit([resistor('a', 'b', 1e3)]), ['a', 'gnd'], 1e-9)).toBeUndefined();
   });
 });

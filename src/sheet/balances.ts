@@ -4,7 +4,15 @@
 // names and no values. Pure; zero DOM.
 
 import { currentInto } from '@gmid/circuit-drawing';
-import { portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
+import {
+  drivenPorts,
+  nodesOf,
+  portsOf,
+  voltagesJoined,
+  type FlatCircuit,
+  type FlatDevice,
+  type FlatElement,
+} from './flat';
 import { add, atomPoly, constPoly, scale, type Poly } from './linear';
 import { nodesOn, GROUND, childPath } from './types';
 
@@ -23,8 +31,8 @@ export type NodeCurrent = {
   | { readonly element: FlatElement }
 );
 
-/** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
- *  with one, or a transistor that is a capacitor. */
+/** The direct currents at each node. A capacitor carries none, and neither does an open switch or a part that is
+ *  idle because of how the circuit is connected. */
 export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
   const out = new Map<string, NodeCurrent[]>();
   const put = (w: string, c: NodeCurrent): void => {
@@ -32,7 +40,7 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
     if (list) list.push(c);
     else out.set(w, [c]);
   };
-  for (const device of devices.filter((d) => !d.line.capacitor))
+  for (const device of devices.filter(({ idle, line }) => !idle && !line.off?.isOpen))
     for (const end of ['d', 's'] as const) {
       const into = currentInto(device.line.polarity, end);
       put(device.on[end], { terminal: `${device.name}.${end}`, into, device, end });
@@ -62,9 +70,9 @@ export function flowsOneWay(currents: readonly NodeCurrent[], currentOf: SourceV
   return !(ways.includes(1) && ways.includes(-1));
 }
 
-/** The ports that a feedback loop outside the sheet drives. The loop carries the current that is left over. */
-const drivenPorts = ({ sheets }: FlatCircuit): ReadonlySet<string> =>
-  new Set(Object.values(sheets[0].doc.feedback ?? {}));
+/** The ports of the top sheet that something outside can bring a current to (FlatCircuit.feeds). */
+const fedPorts = (flat: FlatCircuit): ReadonlySet<string> =>
+  new Set(portsOf(flat.sheets[0]).filter((w) => flat.feeds.has(w)));
 
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
  *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
@@ -102,7 +110,7 @@ function feedsThroughResistors(
   currents: ReadonlyMap<string, readonly NodeCurrent[]>,
   oneWay: ReadonlyMap<string, readonly string[]>,
 ): Map<string, string> {
-  const ports = new Set(portsOf(flat.sheets[0]));
+  const ports = fedPorts(flat);
   const taken = new Set(flat.devices.flatMap(({ on: { d, g, s } }) => [d, g, s]));
   const rank = (w: string): number => (ports.has(w) ? 0 : (currents.get(w)?.length ?? 0));
   const out = new Map<string, string>();
@@ -134,18 +142,26 @@ function feedsThroughResistors(
  * there. Examples are a supply and the output of a mirror with one transistor on it. Kirchhoff's current
  * law gives the current that enters at such a port, and not its voltage. At any other port the currents
  * can both arrive and leave. Such a port carries no current of its own, because nothing is connected to
- * it. The ports of a block are nodes of the sheet that places it, so none of them is `fed`.
- * A port that a feedback loop outside the sheet drives is `fed` in any case (drivenPorts).
+ * it. Neither does a port with a capacitor and only switches on it. The ports of a block are nodes of the
+ * sheet that places it, so none of them is `fed`.
+ * A port that a feedback loop outside the sheet drives is `fed` in any case (drivenPorts), because the
+ * loop carries the current that is left over.
  *
  * In a sheet file, the node that feeds others through resistors is `fed` too, and the others are
  * `balanced` (feedsThroughResistors).
  *
+ * A node that holds its charge is `fed` too (FlatCircuit.unheld), because its voltage has to be set.
+ *
+ * `idle` is a node that only parts without a current join to the rest of the circuit. Its voltage is that
+ * of the node on their other side. Where that node has no current either and no source holds it, something
+ * outside gives its voltage, so it is `fed`.
+ *
  * `part` is any node with a part that is not supported. The current of the part is not known, so the
  * balance gives no other current, and a source there delivers one that is not known either.
  */
-export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced' | 'part';
+export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced' | 'idle' | 'part';
 
-/** The nodes that a current reaches, each with its currents and how they are read. */
+/** The nodes that direct current can reach, each with its currents and how they are read. */
 export function nodeRules(
   flat: FlatCircuit,
   currentOf: SourceValue,
@@ -153,8 +169,8 @@ export function nodeRules(
   const at = currentsAt(flat);
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
   const oneWay = oneWayNodes(flat, at, currentOf);
-  const driven = drivenPorts(flat);
-  const ports = new Set(portsOf(flat.sheets[0]));
+  const driven = new Set([...drivenPorts(flat), ...flat.unheld]);
+  const ports = fedPorts(flat);
   // A sheet can leave a supply to find, and then the resistors tell which node it is.
   const feeds = feedsThroughResistors(flat, at, oneWay);
   const parts = new Set(flat.unsupported.flatMap(({ currentAt }) => currentAt));
@@ -170,7 +186,12 @@ export function nodeRules(
     if (ports.has(w)) return 'fed';
     return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
-  return new Map([...at].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]));
+  const rules = new Map<string, { currents: readonly NodeCurrent[]; rule: NodeRule }>();
+  for (const [w, currents] of at) rules.set(w, { currents, rule: ruleOf(w, currents) });
+  for (const w of nodesOf(voltagesJoined(flat)))
+    if (!at.has(w) && !held.has(w) && !parts.has(w))
+      rules.set(w, { currents: [], rule: flat.feeds.has(w) ? 'fed' : 'idle' });
+  return rules;
 }
 
 /** A node that the circuit does not keep on one side of its known voltages. `source` can take it past
@@ -297,8 +318,8 @@ export const currentTermOf = (c: NodeCurrent): string =>
 export interface BalanceChanges {
   /** Each node that no source holds, and the current of each voltage source. */
   readonly unknowns: readonly string[];
-  /** By node, the change of the current that leaves it per volt of each unknown. A voltage source and
-   *  each line that the caller adds has a row too, with the change of its form. */
+  /** By node, the change of the current that leaves it per volt of each unknown. A voltage source, a
+   *  part without a current and each line that the caller adds have a row too, with the change of its form. */
   readonly rows: ReadonlyMap<string, ReadonlyMap<string, Poly>>;
   /** The slope that each symbol of a row stands for. Any other symbol is the conductance of a resistor.
    *  Every symbol stands for a positive number. */
@@ -362,7 +383,7 @@ export function balanceChanges(
     for (const c of list) currents.set(currentTermOf(c), c);
     if (known(w)) continue;
     unknowns.add(w);
-    if (rule === 'fed' || rule === 'part' || loose?.has(w)) continue;
+    if (rule === 'fed' || rule === 'idle' || rule === 'part' || loose?.has(w)) continue;
     rows.set(w, new Map());
     for (const c of list) flow(w, c, -c.into);
   }
@@ -379,6 +400,8 @@ export function balanceChanges(
     if (element.kind === 'V' && !loose?.has(`i(${name})`))
       line(`v(${name})`, add(atomPoly(from), atomPoly(to), -1));
   }
+  for (const [i, { between }] of voltagesJoined(flat).entries())
+    line(`same(${i})`, add(atomPoly(between[0]), atomPoly(between[1]), -1));
   lines.forEach((form, i) => line(`line(${i})`, form));
   return { unknowns: [...unknowns], rows, slopes };
 }

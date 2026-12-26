@@ -1,6 +1,7 @@
-// Whether a circuit leaves an operating point by itself, read from the conductances there. A small disturbance grows
-// where the determinant of the conductances is negative, whatever the capacitances are. A positive one shows
-// nothing, because a ring oscillator has a positive one too. Pure; zero DOM.
+// What the conductances at an operating point tell: whether the circuit leaves the point by itself, and how far a
+// small current moves its nodes. A small disturbance grows where the determinant of the conductances is negative,
+// whatever the capacitances are. A positive one shows nothing, because a ring oscillator has a positive one too.
+// Pure; zero DOM.
 
 import { Calculation } from '../sheet/calculate';
 import type { Circuit } from '../sheet/circuit';
@@ -11,14 +12,33 @@ import { solveAt, type SmallSignalCircuit, type Solved } from './solve';
 /** The most times that the effect of the errors is repeated (isAlwaysNegative). */
 const MOST_REPEATS = 100;
 
-/** The small-signal circuit of a sheet at the values that its searches found. Undefined where a conductance is not
- *  known. */
+/** The small-signal circuit of a sheet at the values that its searches found, without the transistors `without`
+ *  that count as open circuits. Undefined where a conductance is not known. */
 export function conductancesAt(
   circuit: Circuit,
   found: Readonly<Record<string, number>>,
+  without?: ReadonlySet<string>,
 ): SmallSignalCircuit | undefined {
-  const of = circuitOfSheet(new Calculation(circuit, { imposed: found }).run({}));
+  const of = circuitOfSheet(new Calculation(circuit, { imposed: found }).run({}), without);
   return 'kind' in of ? undefined : of;
+}
+
+/** The node that a direct current [A] from one node to another one moves the most, with the change of its voltage
+ *  [V]. Undefined where nothing gives a node its voltage. */
+export function movedMost(
+  circuit: SmallSignalCircuit,
+  [from, to]: readonly [string, string],
+  amps: number,
+): { readonly node: string; readonly by: number } | undefined {
+  const solved = solveAt(circuit, 0);
+  const currents = new Map([
+    [from, [-amps, 0]],
+    [to, [amps, 0]],
+  ] as const);
+  const moved = 'kind' in solved ? solved : solved.voltages({ currents });
+  if ('kind' in moved) return undefined;
+  const [most] = [...moved].sort(([, [a]], [, [b]]) => Math.abs(b) - Math.abs(a));
+  return most && { node: most[0], by: Math.abs(most[1][0]) };
 }
 
 /** The solution at DC of a circuit whose conductances have a negative determinant, and undefined for every other

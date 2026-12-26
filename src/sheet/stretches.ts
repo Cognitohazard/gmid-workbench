@@ -9,10 +9,11 @@
 
 import { AXIS_DEFAULT_BIAS, FINGERS } from '../namespace';
 import { isSignedByCgs } from '../smallsignal/terms';
+import type { DeviceTable } from '../types';
 import { valueOf, type Pass, type Reading, type Step, type Term } from './calculate';
 import { isOutsideRegion } from './checks';
 import { axisDirection } from './forms';
-import { FINGER, fingerOn, type TransistorLine } from './lines';
+import { FINGER, fingerOn, isSwitch, type TransistorLine } from './lines';
 import {
   NoSpan,
   hasOneSign,
@@ -29,6 +30,7 @@ import {
   type Span,
 } from './span';
 import { widthInvariant } from './meaning';
+import { isOffAt } from './off';
 import {
   tableSpans,
   type PastEnd,
@@ -348,6 +350,21 @@ export class SpanPass {
     return read;
   }
 
+  /** Whether a switch can be off at a voltage of the stretch. No region describes it there. */
+  private canBeOff(step: TransistorStep, line: TransistorLine, table: DeviceTable): boolean {
+    const { isStated, stated } = this.statedIn(step);
+    if (!isSwitch(line) || !isStated('W') || !isStated('vgs')) return false;
+    try {
+      const size = { ...line, table, W: stated('W').value[1], L: stated('L').value[0] };
+      const bodies = isStated('vsb') ? stated('vsb').value : [0];
+      const gates = stated('vgs').value;
+      return bodies.some((vsb) => gates.some((vgs) => isOffAt({ ...size, vsb }, vgs)));
+    } catch (e) {
+      if (e instanceof NoSpan) return true;
+      throw e;
+    }
+  }
+
   /** Whether a transistor is outside the region that its line requires, over the whole stretch. */
   private isOutside(step: TransistorStep): boolean {
     const { line, table } = this.pass.of.circuit.levels.get(step.level) ?? {};
@@ -367,7 +384,7 @@ export class SpanPass {
       }
     };
     const vds = spanOrNone(() => stated('vds'));
-    if (!vds) return false;
+    if (!vds || this.canBeOff(step, line, table)) return false;
     // The voltage from drain to source in the direction of the current.
     const [lo, hi] = way > 0 ? vds.value : [-vds.value[1], -vds.value[0]];
     const vdsat = spanOrNone(() => this.quantitiesOf(step)('vdsat'))?.value;

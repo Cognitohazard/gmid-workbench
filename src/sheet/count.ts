@@ -35,7 +35,7 @@ import {
   type StatementPlace,
   type Undefined,
 } from './relations';
-import type { FlatUnknown } from './flat';
+import { flatCircuit, openSwitchesAt, wireAt, type FlatUnknown } from './flat';
 import { oneTerminalNodes } from './nodes';
 import { decomposeGraph, reach } from './graph';
 import { partsOf, type Level, type SheetNames, type TableNames } from './meaning';
@@ -214,7 +214,7 @@ function countOf(
   );
   return {
     count: {
-      unread: [...all.unread.values()].filter(({ names, wrong }) => names.length || wrong),
+      unread: [...all.unread.values()].filter((x) => x.names.length || x.wrong || x.needsCurrent),
       tooMany: tooMany.map(({ one }) => one),
       left: toSet.filter((x) => !isHidden(x)),
       oneWay: [...all.oneWay.values()],
@@ -288,9 +288,10 @@ function countOf(
         }),
         ...unread.flatMap((r) => {
           // One that reads only a part with a mistake waits for the entry of that part.
-          const { at, names } = all.unread.get(r.id)!;
-          return names.length
-            ? [{ why: 'unresolved' as const, at, names, ...lacking((x) => x === r) }]
+          const { at, names, needsCurrent } = all.unread.get(r.id)!;
+          const why = needsCurrent ? 'no-current' : 'unresolved';
+          return names.length || needsCurrent
+            ? [{ why, at, names, ...lacking((x) => x === r) } as const]
             : [];
         }),
         ...[...all.oneWay].map(([id, netlist]) => ({
@@ -351,18 +352,32 @@ export function countedIn(sheet: LinedSheet, columns?: CountOptions['columns']):
     !at.sheet && at.list === 'params' && lengths.includes(at.name);
   const others = picked.filter((at) => !isLength(at));
   const openLengths = picked.filter(isLength);
+  const flat = flatCircuit(tree.levels.values());
+  /** The switches that are off and that a node to set is behind. */
+  const offAt = ({ sheet, list, name }: StatementPlace): StructureFinding['off'] => {
+    const level = tree.levels.get(sheet);
+    if (list !== 'imposed' || !level) return [];
+    return openSwitchesAt(flat, wireAt(level, name)).map((d) => ({ device: d.name }));
+  };
+  const held = left.flatMap(({ at }) => {
+    const off = offAt(at);
+    return off?.length ? [{ at, off }] : [];
+  });
+  const free = left.filter(({ at }) => !held.some((x) => x.at === at));
   const findings = [
-    ...unread.flatMap(({ at, names, wrong }): StructureFinding[] =>
+    ...unread.flatMap(({ at, names, wrong, needsCurrent }): StructureFinding[] =>
       wrong
         ? [{ why: 'file', names: [at.name], relations: [], message: wrongText(at, wrong) }]
-        : names.map((name) => ({
-            why: 'unresolved',
-            names: [name],
-            // A requirement on something that nothing defines is no reader of it.
-            relations: name === at.name ? [] : [lineText(placeLine(at))],
-            statements: [at],
-            ...tree.noMeaningIn([name], at.sheet),
-          })),
+        : needsCurrent
+          ? [{ why: 'no-current', ...saidIn([at]) }]
+          : names.map((name) => ({
+              why: 'unresolved',
+              names: [name],
+              // A requirement on something that nothing defines is no reader of it.
+              relations: name === at.name ? [] : [lineText(placeLine(at))],
+              statements: [at],
+              ...tree.noMeaningIn([name], at.sheet),
+            })),
     ),
     ...[...oneWay, ...oneTerminal].map((netlist) => ({
       why: netlist.problem as 'one-way' | 'one-terminal',
@@ -370,7 +385,8 @@ export function countedIn(sheet: LinedSheet, columns?: CountOptions['columns']):
       relations: [],
       netlist,
     })),
-    ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
+    ...held.map(({ at, off }) => ({ why: 'left' as const, ...saidIn([at]), off })),
+    ...(free.length ? [{ why: 'left' as const, ...saidIn(free.map((x) => x.at)) }] : []),
     ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
     ...(others.length ? [{ why: 'pick' as const, ...saidIn(others) }] : []),
     // The search for a length finds one, so only several of them are a problem.
@@ -705,6 +721,7 @@ function placesToSet(
   addNodes('gates', (w) => !given.has(w));
   addEach('id');
   addNodes('gates', (w) => given.has(w));
+  addNodes('idle');
   addNodes('balanced');
   // In a circuit, only the nodes give a drain voltage.
   for (const q of [...(all.nodes.size ? [] : ['vds']), 'gm_id', 'W']) addEach(q);

@@ -1637,6 +1637,11 @@ function search(ctx: SolveContext, u: Unknown, how: How, s = searcher(ctx, u, ho
 function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found {
   const { u, tol } = s;
 
+  if (isOneValue(u)) {
+    const only = s.probe(u.lo);
+    if (!only) return s.exhausted();
+    if (only.g === 0 || isWithoutCurrent(only.pass, u)) return landedOn(only, 0, [u.lo, u.lo]);
+  }
   const found = ends(s);
   if ('ok' in found) return found;
   const { lo, hi, whole, stretch } = found;
@@ -2255,7 +2260,18 @@ function holdsAt(
   tolRel: number,
 ): boolean {
   const g = relationAt(pass, u);
-  return g !== undefined && Math.abs(g) <= tolOf(u, pass, slope, tolRel);
+  if (g === undefined) return isWithoutCurrent(pass, u);
+  return Math.abs(g) <= tolOf(u, pass, slope, tolRel);
+}
+
+/** Whether the range of an unknown is a single value: the voltage of a node between two others at one voltage. */
+const isOneValue = ({ lo, hi }: Unknown): boolean => lo === hi;
+
+/** Whether a relation compares currents that are all zero. The balance of a node is a ratio of them (balanceOf in
+ *  plan.ts), which has no value there. It holds all the same, but a search can't come near it from a side. */
+function isWithoutCurrent(pass: Pass, { id }: Pick<Unknown, 'id'>): boolean {
+  const { lhs } = pass.of.order.sides.get(id) ?? {};
+  return !!lhs && Number.isNaN(valueOf(lhs, pass));
 }
 
 /** The largest part of an unknown's relation: the larger one of its sides or, for a sum that has to be zero,
@@ -3198,9 +3214,14 @@ function readsSome(ctx: SolveContext, id: string, others: Iterable<string>): boo
  *  relation that reads a param which is still to be found says nothing yet. */
 function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
   const { solveTolRel } = ctx.settings;
-  const at = Object.fromEntries([...values].map(([name, { at }]) => [name, at]));
-  const pass = evaluate(ctx, { ...ctx.at, ...at });
   const all = [...values.keys()].map((name) => ctx.unknowns.get(name)!);
+  const at = Object.fromEntries(
+    all.map((u) => {
+      const { at: x } = values.get(u.id)!;
+      return [u.id, isOneValue(u) && Math.abs(x - u.lo) <= FOUND_TO ? u.lo : x];
+    }),
+  );
+  const pass = evaluate(ctx, { ...ctx.at, ...at });
   let beside: Pass[][] | undefined;
   /** Whether the two sides of a relation are as close as the rounding of these voltages lets them be. */
   const isRounding = (u: Unknown): boolean => {
@@ -3218,6 +3239,7 @@ function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
   };
   const open = [...ctx.unknowns.keys()].filter((id) => !values.has(id) && !ctx.fromSizes.has(id));
   const tolerances = all.map((u) => {
+    if (isWithoutCurrent(pass, u)) return 0;
     // The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead.
     const least = solveTolRel * largestIn(pass, u);
     const miss = Math.abs(relationAt(pass, u) ?? Infinity);

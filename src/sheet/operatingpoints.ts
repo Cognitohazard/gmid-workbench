@@ -24,8 +24,9 @@ import {
   type Sum,
   type Term,
 } from './cut';
-import type { FlatDevice, FlatElement } from './flat';
+import { voltagesJoined, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, rankOf, replaced, scale, type Poly } from './linear';
+import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
@@ -314,10 +315,11 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
   if (isBeyond) [lowest, highest] = [lowest - most, highest + most];
 
   const stated = lines.filter((line) => [...line.keys()].every((x) => x === '' || nodes.has(x)));
+  for (const { between } of voltagesJoined(flat))
+    stated.push(add(atomPoly(between[0]), atomPoly(between[1]), -1));
   for (const e of flat.elements) {
-    // A resistor in series with a capacitor carries no current, so its two ends are at one voltage.
-    if (e.element.kind !== 'V' && !(e.element.kind === 'R' && e.idle)) continue;
-    const value = e.element.kind === 'V' ? ohmsOrVolts(e) : 0;
+    if (e.element.kind !== 'V') continue;
+    const value = ohmsOrVolts(e);
     if (value === undefined) return undefined;
     stated.push(add(add(atomPoly(e.from), atomPoly(e.to), -1), constPoly(value), -1));
     // Such a source can hold a node beyond the other sources.
@@ -696,6 +698,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
+      ...(isSwitch(device.line) ? { switch: device.line } : {}),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

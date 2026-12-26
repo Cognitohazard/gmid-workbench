@@ -17,6 +17,7 @@ import {
   flatCircuit,
   flattened,
   statesWiring,
+  voltageGivers,
   type FlatCircuit,
   type FlatDevice,
   type FlatElement,
@@ -274,6 +275,8 @@ function nodesCheck(
   const devices = [...flat.devices].sort((x, y) => cmp(x.name, y.name));
   const cellOf = (id: string): number | undefined => pass.values[order.cell.get(id) as number];
   const nodes = nodeVoltages(plan, (w) => cellOf(nodeId(w)));
+  for (const [w, from] of voltageGivers(flat))
+    if (Object.hasOwn(nodes.levels, w)) nodes.levels[w].from = from;
   // The resistors whose current Kirchhoff's current law gives. The voltages give the other ones.
   const lawful = new Set([...plan.givers.values()].flatMap(({ by }) => by?.through ?? []));
   const { levels } = nodes;

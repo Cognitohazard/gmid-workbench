@@ -77,6 +77,10 @@ export interface SizeQuery {
    *  with it, and nothing else does (see sizeDevice). For a sensitivity readout of the sheet's
    *  formulas, never a model of hardware. Absent, the sizing is unchanged. */
   perturb?: { key: string; factor: number };
+  /** The drain and the source are at one voltage, so the device carries no current, whatever the table
+   *  holds there. It needs its width and its gate voltage. A quantity that only a current gives, such as
+   *  gm/ID, is then not in the result. */
+  isAtRest?: boolean;
 }
 
 /** A solved operating point with the sized width and feasibility against the slice ceiling. */
@@ -446,6 +450,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   let W: number;
   let point: Record<string, number>;
   const selector = OP_SELECTORS.find((k) => q[k] !== undefined);
+  const isAtRest = !!q.isAtRest && selector === 'vgs' && q.W !== undefined;
   if (selector !== undefined) {
     // One selector pins the operating point; the single extensive quantity scales it. Each
     // selector inverts its OWN curve — including V*, which could be rewritten as the gm/ID
@@ -456,6 +461,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
       selector === 'vgs'
         ? atGateVoltage(q.table, q.vgs as number, L, warnings, outside, keys)
         : lookupByQuantity(q.table, selector, q[selector] as number, L, keys).values;
+    if (isAtRest) for (const key of ['id', 'gm', 'gmb']) if (key in point) point[key] = 0;
     // A bound gm/ID is honoured exactly: gm and id each run straight between the
     // points of the read, so their ratio does not, and reading it back would return a hair off what
     // the designer asked for — and a gm to match. Every other selector has no such closed
@@ -468,7 +474,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
       id = q.id ?? (q.gm as number) / gm_id;
       W = (id / point.id) * Wchar; // = id / (id_char/w0), the current-density sizing
     }
-    gm = q.gm ?? gm_id * id;
+    gm = isAtRest ? 0 : (q.gm ?? gm_id * id);
   } else if (q.W === undefined) {
     // gm + id: the pair fixes gm/ID between them, which places the point.
     gm = q.gm as number;
@@ -490,11 +496,16 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // pair): a sign-inconsistent pair, or a degenerate operating point (vanishing
   // current density sizing W to ±Infinity), must fail here by name — letting it
   // through would report a negative/infinite "design" that downstream feasibility
-  // checks cannot catch (check inequalities flip sign along with the values).
+  // checks cannot catch (check inequalities flip sign along with the values). At rest, only the width is
+  // a size, and a current of zero is right.
   for (const [k, v] of [
-    ['gm', gm],
-    ['gm_id', gm_id],
-    ['id', id],
+    ...(isAtRest
+      ? []
+      : ([
+          ['gm', gm],
+          ['gm_id', gm_id],
+          ['id', id],
+        ] as const)),
     ['W', W],
   ] as const) {
     if (!Number.isFinite(v) || !(v > 0)) {
@@ -502,15 +513,15 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     }
   }
 
-  const [floor, ceiling] = gmIdRange(q.table, L);
+  const [floor, ceiling] = isAtRest ? [NaN, NaN] : gmIdRange(q.table, L);
   // At the ceiling itself, the rounding of the read can take gm/ID just past it.
-  const feasible = gm_id <= ceiling * (1 + 1e-12);
+  const feasible = isAtRest || gm_id <= ceiling * (1 + 1e-12);
   const vgs = point.vgs;
   // A device where the table gives one gm/ID at several gate voltages is said to be there, however
   // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.
   const byGmId = selector === 'gm_id' || selector === 'vstar' || (!selector && q.W === undefined);
   const note =
-    foldNote(q.table, L, vgs, gm_id, byGmId) ??
+    (isAtRest ? undefined : foldNote(q.table, L, vgs, gm_id, byGmId)) ??
     (byGmId && q.W === undefined ? steepNote(gm_id, point) : undefined);
   if (note) warnings.push(note);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant
@@ -641,6 +652,9 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     }
     quantities[key] *= factor;
   }
+  if (isAtRest)
+    for (const [key, v] of Object.entries(quantities))
+      if (!Number.isFinite(v)) delete quantities[key];
   const perturbed = q.perturb && has(q.perturb.key) ? { ...q.perturb } : undefined;
   const slopeEnd = [...SLOPES_OF_GM.keys()].some((key) => Number.isNaN(point[key]))
     ? slopeEndAt(q.table.grid, vgs)

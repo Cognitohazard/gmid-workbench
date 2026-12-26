@@ -119,24 +119,32 @@ export const isSupply = (
   });
 
 /**
- * The resistors and inductors that carry no direct current because of how they are connected, such as a
- * nulling resistor in series with a compensation capacitor. One end of each is on a node where every other
- * component is a capacitor, and that node is not in `joined`: the nodes that a transistor, a block or
- * something outside is on. Both ends are then at one DC voltage, whatever the value. Kirchhoff's current
- * law of the core reads it.
+ * The parts that carry no direct current because of how they are connected, whatever their values are. One
+ * single node cuts each of them off from every node that can bring a current. So nothing behind that node can
+ * take a current, and all voltages behind it are the voltage of that node. Examples are a resistor in series
+ * with a capacitor, and a closed switch onto a sampling capacitor.
+ *
+ * The caller says which parts direct current can pass (`parts`) and which nodes can bring one (`feeds`),
+ * because a drawing and a calculation know different things of a circuit. A node with one of the parts and
+ * nothing else on it brings a current too, because a supply can be missing there. `others` has the nodes that
+ * only something without a direct current is on besides, such as a capacitor or a gate.
  */
-export function idleResistors<C extends Pick<Component, 'kind' | 'between'>>(
-  components: readonly C[],
-  joined: ReadonlySet<unknown>,
-): Set<C> {
-  const isDeadEnd = (w: string, own: C): boolean => {
-    const others = components.filter((x) => x !== own && x.between.includes(w));
-    return !joined.has(w) && others.length > 0 && others.every((x) => x.kind === 'C');
-  };
-  return new Set(
-    components.filter((e) => {
-      const [a, z] = e.between;
-      return (e.kind === 'R' || e.kind === 'L') && a !== z && (isDeadEnd(a, e) || isDeadEnd(z, e));
-    }),
-  );
+export function idleParts<P extends { readonly between: readonly [string, string] }>(
+  parts: readonly P[],
+  feeds: ReadonlySet<string>,
+  others: ReadonlySet<string>,
+): Set<P> {
+  const on = new Map<string, Set<P>>();
+  for (const p of parts) for (const w of p.between) on.set(w, (on.get(w) ?? new Set()).add(p));
+  const ends = [...on].flatMap(([w, own]) => (own.size === 1 && !others.has(w) ? [w] : []));
+  const idle = new Set<P>();
+  for (const cut of on.keys()) {
+    const reached = new Set([...feeds, ...ends]);
+    reached.delete(cut);
+    for (const w of reached)
+      for (const { between } of on.get(w) ?? [])
+        for (const other of between) if (other !== cut) reached.add(other);
+    for (const p of parts) if (p.between.some((w) => w !== cut && !reached.has(w))) idle.add(p);
+  }
+  return idle;
 }

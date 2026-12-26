@@ -13,8 +13,10 @@ import {
   placeWords,
   sheetFile,
   shortList,
+  structureMessage,
   type LengthBetween,
   type Mistake,
+  type SheetResult,
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
@@ -300,6 +302,8 @@ export interface FileRows {
   readonly fieldFor: (name: string) => FieldView | undefined;
   /** What stands in grey under a field, by its id. */
   readonly notes: ReadonlyMap<string, Note>;
+  /** Why the voltage of a node that holds its charge is left to set, by the id of its field. */
+  readonly heldNotes: ReadonlyMap<string, string>;
   /** What the author of the sheet wrote about a row, by the id of the row. */
   readonly authorNotes: ReadonlyMap<string, readonly AuthorNote[]>;
   /** The ranges of the choices that are typed. A row has one field for each value and shows no range, so
@@ -389,7 +393,22 @@ export interface Known {
   readonly outside?: readonly TypedOutside[];
   /** The lengths that a table doesn't store. */
   readonly lengths?: LengthsRead;
+  /** The nodes that only switches which are off reach. */
+  readonly held?: readonly HeldNode[];
 }
+
+/** A node that holds its charge, so the designer types its voltage. */
+export interface HeldNode {
+  readonly at: Place;
+  /** Which switches are off, and what to do. */
+  readonly says: string;
+}
+
+/** The nodes of a result that only switches which are off reach. */
+export const heldNodes = ({ structure = [] }: Pick<SheetResult, 'structure'>): HeldNode[] =>
+  structure.flatMap((f) =>
+    f.off ? (f.statements ?? []).map((at) => ({ at, says: structureMessage([f]) })) : [],
+  );
 
 const TERMINALS = { d: 'drain', g: 'gate', s: 'source', b: 'body' } as const;
 
@@ -450,9 +469,15 @@ export function countedOf(pair: Pair, last?: Place): CountedFile {
 export function fileRows(
   { pair, file, lines, findings, count }: CountedFile,
   { quantities, places, turns }: Opened = {},
-  { columnsOf, outside: outsideTable = [], lengths }: Known = {},
+  { columnsOf, outside: outsideTable = [], lengths, held = [] }: Known = {},
 ): FileRows {
-  const left = withTurns(file, count.left, turns);
+  const isTyped = ({ at: place }: HeldNode): boolean =>
+    at(file, pathOf(file, place)!) !== undefined;
+  const heldToSet = held.filter((node) => !isTyped(node));
+  const left = [
+    ...withTurns(file, count.left, turns),
+    ...heldToSet.map(({ at }): LeftToSet => ({ at, instead: [] })),
+  ];
   const missing = left.map((l) => l.at);
   const allMissing = [...missing, ...count.noRange];
   const reader = sheetFile.lineReader(file, lines, columnsOf);
@@ -599,6 +624,7 @@ export function fileRows(
     simplified,
     left: toSet,
     notes: notesOf(file, fields, count, outside, places),
+    heldNotes: new Map(heldToSet.map(({ at, says }) => [itemOf(file, fields, at).to, says])),
     authorNotes: authorNotesOf(file, inRows),
     typedRanges: typedRangesOf(pair, inRows),
     toCorrect: [
@@ -1081,7 +1107,7 @@ function corrections(
   file: FileSheet,
   fields: Fields,
   findings: readonly sheetFile.FileFinding[],
-  { tooMany }: StatementCount,
+  { tooMany, unread }: StatementCount,
   mistakeAt: (view: FieldView) => Mistake | undefined,
   outside: readonly TypedOutside[],
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
@@ -1130,6 +1156,14 @@ function corrections(
         html: escapeHtml(say),
         change: () => sheetFile.typeValue(pair, view.path, line),
       })),
+    });
+  }
+  for (const { at: place, needsCurrent } of unread) {
+    if (!needsCurrent) continue;
+    const { sheet, name, key = '' } = place;
+    add(itemOf(file, fields, place), {
+      html: `${escapeHtml(sheet + name)} carries no current, so ${qLabel(key)} can't set W. Type W.`,
+      fixes: [],
     });
   }
   for (const { statements, balances, find } of tooMany) {

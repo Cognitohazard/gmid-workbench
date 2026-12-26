@@ -174,7 +174,7 @@
   import { gapText, typeset } from './errortext';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { isTypedStill, openEntries, type Known } from './filerows';
+  import { heldNodes, isTypedStill, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import OperatingPoints from './OperatingPoints.svelte';
@@ -862,6 +862,7 @@
         return table && namesOnTable(table);
       },
       outside: toCorrect,
+      held: homeRun?.result && heldNodes(homeRun.result),
       lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
     };
   });
@@ -2715,8 +2716,13 @@
 {#snippet missValues(m: MissedCheck, marks: CheckMarks, at?: string)}
   {@const id = keyOf(m.ref)}
   {@const label = checkLabelOf(shownSheet, id)}
-  {@render lineName(id, label)}
-  {#if m.fails}{limitedText(id, m.fails.lhs, m.at)}<ErrorMark
+  {@const isWithoutLoad = m.fails?.needsLoadAt !== undefined}
+  {@render lineName(id, isWithoutLoad ? m.ref.path.join(PATH_SEP) : label)}
+  {#if isWithoutLoad}carries no current{:else if m.fails}{limitedText(
+      id,
+      m.fails.lhs,
+      m.at,
+    )}<ErrorMark
       mark={marks.lhs}
       about={label}
     />{` / ${checkSideText(shownSheet, id, m.fails.rhs)}`}<ErrorMark
@@ -3512,7 +3518,7 @@
     <div class="banner warn swarns" data-warnings>
       <span class="g near" aria-hidden="true">!</span>
       <div class="swarnlist">
-        {#each shownWarnings as w}<p class="pwarn" title={w}>{w}</p>{/each}
+        {#each shownWarnings as w}<p class="pwarn" title={w}>{@html typeset(w)}</p>{/each}
         {#each listedUnitLines as w}<p class="pwarn" title={w} data-units>
             {@html markNames(w, unitNames, [])}
           </p>{/each}

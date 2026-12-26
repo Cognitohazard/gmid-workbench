@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
-import { flatCircuit, REF, resistorsWithoutDcCurrent } from './flat';
+import { flatCircuit, REF } from './flat';
 import { formsOf } from './forms';
 import { nodesProblems } from './nodes';
 import { openCircuit } from './circuit';
@@ -168,7 +168,10 @@ describe('a resistor in series with a capacitor carries no DC current', () => {
     });
   };
   const miller = [C('Cc', 'z', 'o2'), R('Rz', 'out', 'z', '1/M6.gm')];
-  const idle = (file: FileSheet): string[] => [...resistorsWithoutDcCurrent(linesOfFile(file))];
+  const idle = (file: FileSheet): string[] => {
+    const { levels } = new SheetTree(linesOfFile(file));
+    return flatCircuit(levels.values()).elements.flatMap((e) => (e.idle ? [e.element.name] : []));
+  };
 
   it('puts both of its ends at one voltage, and both nodes it is wired to still balance', () => {
     expect(idle(twoStages(miller))).toEqual(['Rz']);

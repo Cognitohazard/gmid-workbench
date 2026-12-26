@@ -154,7 +154,7 @@ export function wiringOf(
   const flat = flatCircuit(tree.levels.values());
   const { forms, at } = formsIn(plan);
   const channels = flat.devices.flatMap(({ name: device, line, on: { d, s } }) => {
-    if (d === s) return [];
+    if (d === s || line.off?.isOpen) return [];
     const [high, low] = line.polarity === 'p' ? [s, d] : [d, s];
     return [{ device, high, low }];
   });
@@ -210,7 +210,8 @@ function linearValue(p: Poly, valueOf: (atom: string) => number | undefined): nu
 type Reach = readonly [number | undefined, number | undefined];
 
 /** The node that bounds another one on one side, with its voltage, or why there is none. */
-type Bound = { readonly v: number; readonly wire: string } | { readonly why: string };
+type Bound = NodeBound | { readonly why: string };
+type NodeBound = { readonly v: number; readonly wire: string };
 
 /** The voltage of a wire that the values of the params fix. */
 function levelOf(
@@ -224,6 +225,11 @@ function levelOf(
   }
   return undefined;
 }
+
+/** Whether a node can have a voltage between the two that bound it. Between two nodes at one voltage, it has that
+ *  voltage. One node alone bounds nothing. */
+const hasRoom = (lo: NodeBound, hi: NodeBound): boolean =>
+  lo.v < hi.v || (lo.v === hi.v && lo.wire !== hi.wire);
 
 /** A wire-level param's reading of the wiring: its range between the wires around it, or why none
  *  was read. */
@@ -310,7 +316,7 @@ export function readWiringRanges(
         why: [lo, hi].flatMap((b) => ('why' in b ? [b.why] : [])).join('; '),
         wires: sw.wires,
       };
-    if (!(lo.v < hi.v))
+    if (!hasRoom(lo, hi))
       return {
         why:
           `${wireName(lo.wire)}, below it, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
@@ -334,7 +340,7 @@ export function readWiringRanges(
       const sw = wiring?.wires.get(n);
       if (!sw) continue;
       const { lo, hi } = bounds(n, sw, reach);
-      if ('v' in lo && 'v' in hi && !(lo.v < hi.v)) continue;
+      if ('v' in lo && 'v' in hi && !hasRoom(lo, hi)) continue;
       const [from, to] = reach.get(n) ?? [];
       const next: Reach = [
         'v' in lo ? Math.min(from ?? lo.v, lo.v) : from,

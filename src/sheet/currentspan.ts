@@ -25,6 +25,8 @@ import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
+import type { TransistorLine } from './lines';
+import { offPast } from './off';
 import { diodeFolded } from './transistor';
 
 /** A voltage this close to the end of a table counts as inside it [V]. */
@@ -384,7 +386,8 @@ class CurrentTable {
   }
 
   /** The limits over the part of a range that the table holds. The smallest current is above the largest one
-   *  where it holds none of the range. */
+   *  where it holds none of the range. Where the transistor `isOff`, a lower V_GS and a higher V_SB than the table
+   *  holds count as its ends. */
   within(
     d0: number,
     d1: number,
@@ -392,12 +395,15 @@ class CurrentTable {
     b1: number,
     g0: number,
     g1: number,
+    isOff: boolean,
     out: Limits,
   ): void {
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
-    const isOutside = (axis: Volts, lo: number, hi: number): boolean =>
-      isAbove(axis, lo) || isBelow(axis, hi);
-    if (isOutside(D, d0, d1) || isOutside(B, b0, b1) || isOutside(G, g0, g1)) {
+    const isPast = [
+      ...[isAbove(D, d0), isBelow(D, d1), isBelow(B, b1), isAbove(G, g0)],
+      ...(isOff ? [] : [isAbove(B, b0), isBelow(G, g1)]),
+    ];
+    if (isPast.includes(true)) {
       [out.low, out.high] = [Infinity, -Infinity];
       return;
     }
@@ -514,6 +520,8 @@ export interface SizedTransistor {
   readonly gateOnSource: boolean;
   readonly bodyOnSource: boolean;
   readonly bodyOnDrain: boolean;
+  /** For a switch, the region that it states. */
+  readonly switch?: Pick<TransistorLine, 'region'>;
 }
 
 /** The limits of the current of a transistor while each of its four nodes lies in a range. The current is
@@ -596,14 +604,36 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     to.high = -from.low;
     return to;
   };
+  /** The highest V_GS below which a switch is off past its table, at any of the body voltages of it. */
+  const bodies = table.grid.axes.find((a) => a.name === 'vsb')?.values ?? [0];
+  const offBelow = Math.max(
+    ...[bodies[0], bodies[bodies.length - 1]].map((vsb) => {
+      const from = of.switch && offPast({ ...of.switch, ...of, vsb });
+      return from === undefined ? -Infinity : from * asked.signs.m;
+    }),
+  );
+  /** The limits of the current from `d` to `s` while the table holds the voltages. Below its table, a switch that is
+   *  off counts with its current at the end of it, as in the first calculation of a sheet (offBeyond). Its current can
+   *  flow either way, and `isTurned` says that `d` and `s` have changed places. */
+  const within = (d: Range, g: Range, s: Range, b: Range, isTurned: boolean, out: Limits): void => {
+    const [onSource, body] = isTurned
+      ? [of.isDiode, of.bodyOnDrain]
+      : [of.gateOnSource, of.bodyOnSource];
+    const [sb0, sb1] = body ? [0, 0] : [s.low - b.high, s.high - b.low];
+    const [gs0, gs1] = onSource ? [0, 0] : [g.low - s.high, g.high - s.low];
+    const isOff = gs0 < offBelow;
+    if (isTurned && !isOff) [out.low, out.high] = [Infinity, -Infinity];
+    else forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, isOff, out);
+  };
+  const back: Range = { low: 0, high: 0 };
   return (d, g, s, b, out) => {
     if (channel === -1) [d, g, s, b] = [turned(d, d1), turned(g, g1), turned(s, s1), turned(b, b1)];
     if (limitsBy === 'in-table') {
-      const [sb0, sb1] = of.bodyOnSource ? [0, 0] : [s.low - b.high, s.high - b.low];
-      const [gs0, gs1] = of.gateOnSource ? [0, 0] : [g.low - s.high, g.high - s.low];
-      forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, out);
-      out.low *= scale;
-      out.high *= scale;
+      within(d, g, s, b, false, out);
+      within(s, g, d, b, true, back);
+      const { low, high } = out;
+      out.low = scale * Math.min(low, -back.high);
+      out.high = scale * Math.max(high, -back.low);
       return;
     }
     out.high = scale * most(d, g, s, b, false);

@@ -8,8 +8,6 @@ import type { AnyTable, AxisGap, DeviceTable, OutsideTable, QAWarning } from '..
 import { DERIVED_FORMS, fallbackMessage, noiseSource, readerNotes } from '../derive';
 import {
   AXIS_DEFAULT_BIAS,
-  BASE_KEYS,
-  PER_WIDTH_KEYS,
   affixedColumn,
   engineNameReason,
   passthroughKeys,
@@ -20,11 +18,13 @@ import {
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
-import { beyondHeld, lookup, reportsDerived, storedKeys } from '../lookup';
+import { beyondHeld, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { fingerWidthOf } from '../finger';
-import { fingerOn, type TransistorLine } from './lines';
+import { axesOf, signsOf } from './forms';
+import { fingerOn, isSwitch, type TransistorLine } from './lines';
+import { isOffAt, mostLeakage, onResistance } from './off';
 import { msg } from './scalar';
 import { widthInvariant } from './meaning';
 import { BIAS_AXES, OWN_DEVICE, joinProvide, sheetScalars, type SizingReport } from './types';
@@ -373,6 +373,8 @@ export interface TransistorInput {
   readonly bySimplification?: boolean;
   /** Validation refuses the wiring of the sheet file, so its nodes give the transistor no voltage. */
   readonly isUnwired?: boolean;
+  /** The circuit gives the transistor no current (FlatDevice.idle). */
+  readonly isIdle?: boolean;
   /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
   readonly unresolved?: SizingReport['unresolved'];
   /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
@@ -419,12 +421,16 @@ interface OnTable {
   readonly res: SizeResult;
 }
 
+/** Whether a V_DS that a table holds is 0 V. Rounding can put it a little past the end of the table there. */
+const isWithoutDrop = (table: DeviceTable, vds: number | undefined): boolean =>
+  vds !== undefined && vds * (axesOf(table).axis ?? 1) <= 0;
+
 /** Reads one transistor on its table from the quantities `bound` gives, or says why it is not read.
  *  A device that a statement puts beyond its table is not sized, and nothing is read on the table's
  *  edge in its place. `isSizeOpen` is for a point of a transistor whose line does not give a size. */
 function readOn(
   line: TransistorLine,
-  { table, perturb, unresolved, ...bias }: TransistorInput,
+  { table, perturb, unresolved, isIdle, ...bias }: TransistorInput,
   bound: () => Partial<SizeQuery> | Refusal,
   isSizeOpen = false,
 ): OnTable | Sized {
@@ -450,7 +456,11 @@ function readOn(
   if ('error' in q) return refuse(q);
   let res: SizeResult;
   try {
-    res = sizeDevice({ ...q, table: at.table, L: at.L, ...(perturb ? { perturb } : {}) });
+    res = sizeDevice({
+      ...{ ...q, table: at.table, L: at.L },
+      isAtRest: (!!isIdle || isSwitch(line)) && isWithoutDrop(table, bias.stated('vds')),
+      ...(perturb ? { perturb } : {}),
+    });
   } catch (e) {
     // A target the inverse lookup cannot reach on this slice — a gm/ID past the ceiling, a
     // current or transconductance the density sweep does not hold at this width — is a read
@@ -500,8 +510,6 @@ const boundBy = ({ states }: Pick<TransistorInput, 'states'>): (typeof BINDABLE)
  *  one. */
 export function sizeTransistor(line: TransistorLine, input: TransistorInput): Sized {
   const { stated, columns } = input;
-  const capacitor = line.capacitor && capacitorOn(line, input);
-  if (capacitor) return capacitor;
   const read = readOn(line, input, () => {
     const q: Partial<SizeQuery> = {};
     for (const k of boundBy(input)) {
@@ -511,8 +519,16 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     }
     return q;
   });
-  if (!('res' in read)) return read;
+  if (!('res' in read)) {
+    const sized = offBeyond(line, input) ?? read;
+    // A switch that is off waits for the voltage that its open end needs.
+    return line.off && !sized.report.ok
+      ? { ...sized, report: { ...sized.report, off: line.off } }
+      : sized;
+  }
   const { table, at, res } = read;
+  const size = { ...line, table, W: res.W, L: at.L, vsb: stated('vsb') ?? 0 };
+  const isOff = isSwitch(line) && isOffAt(size, res.vgs);
 
   const passed = new Set(res.passthrough);
   const nameOf = (k: string): string | undefined => (passed.has(k) && columns ? columns.get(k) : k);
@@ -529,13 +545,14 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     Wf: fingerWidthOf(at.table),
     vgs: res.vgs,
     id: res.id,
-    gmIds: [res.floor, res.ceiling],
+    ...(Number.isFinite(res.ceiling) ? { gmIds: [res.floor, res.ceiling] as const } : {}),
     noise: noiseSource(table.grid),
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
     ...(res.partFinger ? { partFinger: table.id.device } : {}),
     ...(passthrough.length ? { passthrough } : {}),
+    ...(isOff ? { off: { ohms: onResistance(size, res.vgs) } } : {}),
     ...reportOn(table, at, res.readerNotes.length > 0),
   };
   // The notes about fallback forms are a fact about the table, like `noise`, so they are carried
@@ -555,11 +572,67 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
       ...quantities,
       ...placeRead(line, at, stated),
       ...fingersOf(line, table, res.W),
-      ceiling: res.ceiling,
+      ...(Number.isFinite(res.ceiling) ? { ceiling: res.ceiling } : {}),
       feasible: res.feasible ? 1 : 0,
     },
     point: regionPoint(line, input, read),
     notes: res.warnings.filter((m) => !fellBack.has(m)),
+  };
+}
+
+/**
+ * A switch that is off at a gate voltage below the ones that its table holds, or undefined where the table
+ * doesn't show that it is (offPast). The end at the lower voltage counts as its source, or the one at the
+ * higher voltage in a p-channel transistor, because a current could flow either way. More body bias than the
+ * table holds only lowers its current.
+ *
+ * Until it counts as an open circuit (OffSwitch.isOpen), its current is the one at the end of its table, which is
+ * the largest that it can have. So Kirchhoff's current law finds a voltage for each node, and a second calculation
+ * leaves this current out. Its on-resistance and its capacitances have no value.
+ */
+function offBeyond(line: TransistorLine, input: TransistorInput): Sized | undefined {
+  const { table, stated } = input;
+  const [W, L, vgs, vds = 0, vsb = 0] = ['W', 'L', 'vgs', 'vds', 'vsb'].map(stated);
+  if (!table || !isSwitch(line)) return undefined;
+  if (W === undefined || W <= 0 || L === undefined || vgs === undefined) return undefined;
+  const { bodyAxis, axis } = axesOf(table);
+  const signs = signsOf(line.polarity, { bodyAxis, axis });
+  if (typeof signs === 'string') return undefined;
+  const { m, k } = signs;
+  const isTurned = vds * (axis ?? 1) < 0;
+  const at = isTurned ? { vgs: vgs - vds, vds: -vds, vsb: vsb - k * m * vds } : { vgs, vds, vsb };
+  /** A voltage, or the end of the table that it lies beyond: the upper end where `isUp`. */
+  const within = (name: 'vgs' | 'vsb', v: number, isUp: boolean): number => {
+    const { values = [v] } = table.grid.axes.find((a) => a.name === name) ?? {};
+    return isUp ? Math.min(v, values[values.length - 1]) : Math.max(v, values[0]);
+  };
+  const read: Readonly<Record<string, number>> = {
+    ...{ W, L, vds: at.vds },
+    vgs: within('vgs', at.vgs, axis === -1),
+    vsb: within('vsb', at.vsb, bodyAxis === 1),
+  };
+  const states = { has: (q: string) => Object.hasOwn(read, q) };
+  const near = placed(line, table, { ...input, states, stated: (q) => read[q] });
+  if ('error' in near || near.outside.length) return undefined;
+  const size = { ...line, table, W, L, vsb: read.vsb };
+  // With the drain on the source, no gate voltage makes a current flow.
+  const isShorted = line.nodes !== undefined && line.nodes.d === line.nodes.s;
+  if (!isShorted && !isOffAt(size, at.vgs)) return undefined;
+  if (stated('vds') === undefined) return refuse(unreadGiven('vds'));
+  const leakage = mostLeakage(size, at.vgs, at.vds);
+  const atEnd = mostLeakage(size, read.vgs, at.vds);
+  const id = line.off?.isOpen ? NaN : isTurned ? -atEnd : atEnd;
+  return {
+    report: {
+      ...{ ok: true, W, L, vgs, id, Wf: fingerWidthOf(table) },
+      off: { isOpen: true, leakage, needs: { vgs: at.vgs, isUp: axis === -1 } },
+    },
+    point: {},
+    quantities: {
+      ...{ W, L, vgs, vds, vsb },
+      ...(line.off?.isOpen ? {} : { id }),
+      ...fingersOf(line, table, W),
+    },
   };
 }
 
@@ -610,46 +683,6 @@ function reportOn(
     minWidth: { table: device, ...(minWidth !== undefined ? { smallest: minWidth } : {}) },
     ...(Object.keys(bias).length ? { bias } : {}),
     ...(assumed.length ? { assumed } : {}),
-  };
-}
-
-/** A transistor that is a capacitor, with its width and its gate voltage stated, or undefined where it
- *  can't be read. Its drain and its source are one node, so its current is zero, whatever the table
- *  holds. The table gives its capacitances. */
-function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | undefined {
-  const { table, stated, perturb } = input;
-  const [W, vgs, W0] = [stated('W'), stated('vgs'), table?.meta.W];
-  if (!table || !W || W < 0 || !W0 || W0 < 0 || vgs === undefined) return undefined;
-  const at = placed(line, table, input);
-  if ('error' in at || at.outside.length || bindProblem(boundBy(input))) return undefined;
-  const { axes, quantities: columns } = at.table.grid;
-  const keys = [...BASE_KEYS].filter((k) => columns.has(k) || axes.some((a) => a.name === k));
-  const { values } = lookup(at.table, { l: at.L, vgs }, keys);
-  const quantities: Record<string, number> = {};
-  for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
-  Object.assign(quantities, {
-    W,
-    w0: W0,
-    vgs,
-    id: 0,
-    ...placeRead(line, at, stated),
-    ...fingersOf(line, table, W),
-  });
-  const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
-  if (perturbed) quantities[perturbed.key] *= perturbed.factor;
-  const sized = {
-    ok: true,
-    W,
-    L: at.L,
-    Wf: fingerWidthOf(table),
-    vgs,
-    id: 0,
-    ...(perturbed ? { perturbed } : {}),
-  };
-  return {
-    report: { ...sized, ...reportOn(table, at, readerNotes(table).length > 0) },
-    point: {},
-    quantities,
   };
 }
 
@@ -746,7 +779,7 @@ export function operatingPoint(
         : { W, [quantity]: value },
     isSizeOpen,
   );
-  if (!('res' in read)) return read;
+  if (!('res' in read)) return offBeyond(line, input) ?? read;
   const { quantities, ceiling, feasible } = read.res;
   return {
     report: { ok: true, W: NaN, L: read.at.L, vgs: read.res.vgs, id: NaN },

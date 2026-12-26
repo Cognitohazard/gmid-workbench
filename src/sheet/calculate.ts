@@ -11,7 +11,7 @@ import { compileExpr, DERIVED_FORMS } from '../derive';
 import { BINDABLE } from '../device';
 import type { CompiledExpr, Scope } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
-import { nodesIn } from './flat';
+import { flatCircuit, nodesIn } from './flat';
 import { isLine, namesProvided, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import { idOf, widthInvariant, type NameMeaning } from './meaning';
@@ -601,6 +601,8 @@ export class Calculation {
   private readonly typed: ReadonlyMap<string, ReadonlyMap<string, number>>;
   /** Each transistor whose size is calculated before its operating point. */
   private readonly sizedFirst: ReadonlySet<string>;
+  /** Each transistor that the circuit gives no current. */
+  private readonly idle: ReadonlySet<string>;
 
   constructor(
     readonly circuit: Circuit,
@@ -620,6 +622,8 @@ export class Calculation {
       if (s.kind === 'transistor' && s.part === 'point') read.add(s.level);
       else if (s.kind === 'transistor' && !read.has(s.level)) sizedFirst.add(s.level);
     this.sizedFirst = sizedFirst;
+    const { devices } = flatCircuit(circuit.tree.levels.values());
+    this.idle = new Set(devices.flatMap(({ idle, at }) => (idle ? [at.path] : [])));
     this.typed = new Map(
       [...circuit.levels].map(([path, lv]) => [path, new Map(typedIn(lv))] as const),
     );
@@ -724,6 +728,7 @@ export class Calculation {
       stated,
       bySimplification,
       isUnwired: this.circuit.tree.refused,
+      isIdle: this.idle.has(step.level),
       ...(names ? { columns: names.columns } : {}),
       ...(perturb?.level === step.level
         ? { perturb: { key: perturb.key, factor: perturb.factor } }

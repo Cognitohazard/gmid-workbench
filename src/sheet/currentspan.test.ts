@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import { bytesKept, keepAtMost, makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
@@ -184,6 +185,35 @@ describe('the limits of a current', () => {
     expect(last.high).toBeLessThan(first.low);
     expect(all.high / first.high).toBeCloseTo(1, 9);
     expect(all.low / last.low).toBeCloseTo(1, 9);
+  });
+
+  it('hold the current at the end of the table for a switch that is off below it', () => {
+    const table = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+    const sized = { polarity: 'n', table, W, L, ...APART, limitsBy: 'in-table' } as const;
+    const to = (low: number, high = low): Range => ({ low, high });
+    const limitsOf = (triode: boolean, [d, g, s]: readonly Range[]): Range => {
+      const out = to(0);
+      const on = triode ? { switch: { region: 'triode' } as const } : {};
+      currentLimits({ ...sized, ...on })!(d, g, s, to(0), out);
+      return out;
+    };
+    const atEnd = (vds: number, vsb: number): number =>
+      (lookup(table, { l: L, vgs: 0, vds, vsb }, ['id']).values.id * W) / table.meta.W!;
+    // It can leak either way, and the end at the lower voltage counts as its source.
+    for (const [d, s, times] of [
+      [1, 0.4, 1],
+      [0.4, 1, -1],
+    ]) {
+      const { low, high } = limitsOf(true, [to(d), to(0.2), to(s)]);
+      expect(low / (times * atEnd(0.6, 0.4))).toBeCloseTo(1, 3);
+      expect(high / low).toBeCloseTo(1, 9);
+      const other = limitsOf(false, [to(d), to(0.2), to(s)]);
+      expect(other.low).toBeGreaterThan(other.high);
+    }
+    // Over a range of its source, the limits hold both ways and the points inside the table.
+    const all = limitsOf(true, [to(0.4), to(0.2), to(0, 1)]);
+    expect(all.low).toBeLessThanOrEqual(-atEnd(0.6, 0.4) * 0.999);
+    expect(all.high).toBeGreaterThan(atEnd(0.4, 0));
   });
 
   it('stay the same when the numbers of a length leave the memory', () => {
