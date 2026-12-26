@@ -170,6 +170,19 @@ function outsideOf(
   return open.someLeft(nodes).flatMap((at) => outsideAmong(devices, at))[0];
 }
 
+/** The voltage of a transistor that is outside its table at a place where the circuit can have an operating point
+ *  besides those at which each transistor is inside its table. */
+export function beyondTables(
+  circuit: Circuit,
+  among: readonly string[],
+): { readonly outside?: OutsideTable } {
+  const { open, ways } = openedFor(circuit, among)!;
+  const nodes = [...ways.values()].map(({ node }) => node);
+  const devices = nodes.flatMap((node) => open.partOf(node).devices);
+  const [outside] = open.someLeft(nodes).flatMap((at) => outsideAmong(devices, at));
+  return outside ? { outside } : {};
+}
+
 /** The voltages of some transistors that lie outside their tables, with the nodes of the circuit at `at`. */
 const outsideAmong = (
   devices: CircuitPart['devices'],

@@ -43,6 +43,8 @@ import {
   PROVIDE_SEP,
   solvedValuesIn,
   type CheckResult,
+  type ListedPoint,
+  type OperatingPointsReport,
   type RangeEndReport,
   type SheetBlockReport,
   type SheetResult,
@@ -183,13 +185,20 @@ export interface PointRun extends Pick<
   readonly solved?: Readonly<Record<string, number>>;
 }
 
-/** The solved values that a run found, and the paths of those that it searched for and did not find. */
-const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items'>) => ({
-  near: solvedValuesIn(run),
+/** The solved values that a run found, and the paths of those that it searched for and did not find. The run that
+ *  found the sizes calculates some of the voltages that the design searches for, and it lists them with its operating
+ *  point. */
+const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items' | 'operatingPoints'>) => ({
+  near: { ...pointOf(run.operatingPoints), ...solvedValuesIn(run) },
   notFound: (run.items ?? []).flatMap((i) =>
     i.kind === 'search' && !hasNumber(i) ? [checkKey(i)] : [],
   ),
 });
+
+/** The voltages of the operating point at which a run has its numbers, where it lists several. */
+const pointOf = (
+  { shown, sizesAt = shown, points }: OperatingPointsReport = { points: [] },
+): ListedPoint['voltages'] => (sizesAt === undefined ? {} : points[sizesAt].voltages);
 
 /** The result of a held design at one point, and its calculation with the devices on almost the same tables.
  *  The solved values of the run are known, so each calculation starts beside them. */

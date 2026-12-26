@@ -6,13 +6,10 @@
 
   let {
     text,
-    isShown,
     where,
     links,
   }: {
     text: PointsText;
-    /** Whether the sheet shows one of them. Its values then stand first. */
-    isShown: boolean;
     /** The condition of these points, where the sheet is checked at several. */
     where?: string;
     /** What the names in the sentences lead to. */
@@ -33,8 +30,8 @@
       <thead>
         <tr>
           <th>node</th>
-          {#each text.rows[0].values as _, k (k)}<th class="n" class:own={isShown && !k}
-              >{isShown && !k ? 'shown' : ordinal(k + 1)}</th
+          {#each text.rows[0].values as _, k (k)}<th class="n" class:own={text.isFirstShown && !k}
+              >{text.isFirstShown && !k ? 'shown' : ordinal(k + 1)}</th
             >{/each}
         </tr>
       </thead>
@@ -42,7 +39,8 @@
         {#each text.rows as row (row.name)}
           <tr>
             <th scope="row">{row.name}</th>
-            {#each row.values as value, k (k)}<td class="n" class:own={isShown && !k}>{value}</td
+            {#each row.values as value, k (k)}<td class="n" class:own={text.isFirstShown && !k}
+                >{value}</td
               >{/each}
           </tr>
         {/each}

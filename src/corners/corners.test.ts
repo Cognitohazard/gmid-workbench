@@ -10,7 +10,7 @@ import { findingLines, lineText, verdictText } from '../sheet/describe';
 import { conditionIssueText, issueFindings, pointReason } from './describe';
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, scaleQuantities, VA_PER_L, withoutColumns } from '../demo';
-import { ekvTable } from '../demo/ekv.fixtures';
+import { ekvTablesFrom0V6 } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { validateDevices, validateDeviceConditions } from '../qa';
 import {
@@ -35,7 +35,8 @@ import {
   withParams,
 } from '../sheet';
 import type { FileSheet } from '../sheet/file';
-import { ota, wired } from '../sheet/file/circuits.fixtures';
+import { lookupOf } from './conditions.fixtures';
+import { heldOn, ota, wired } from '../sheet/file/circuits.fixtures';
 import {
   linesOfFile,
   m1Of,
@@ -2152,29 +2153,24 @@ describe('aggregateConditionRuns — the worst margin, and where', () => {
   });
 
   it('names a requirement that misses at every operating point, never one that another can meet', () => {
-    // The required gm of M3 sets V(bias), so not every value of the other two voltages can be tried.
-    const part = (name: string, nodes: string, over: object = {}) => ({
-      ...{ ...wired(name, 'n', nodes), L: 5e-7, W: 1e-5, region: 'none' as const },
-      ...over,
-    });
-    const file = (checks: FileSheet['checks'] = []): FileSheet => ({
-      ...{ formatVersion: 3, title: 'a pair that a required gm biases', checks },
-      imposed: { vdd: 1.2, in: 0.8, bias: 'find', bias9: 0.6 },
-      transistors: [
-        part('M1', 'out in tail gnd'),
-        part('M2', 'vdd in tail gnd'),
-        part('M3', 'tail bias gnd gnd'),
-        part('M9', 'vdd bias9 gnd gnd', { W: 2e-6 }),
-      ],
-      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
-      required: { 'M3.gm': 2e-4 },
-    });
+    const tables = ekvTablesFrom0V6();
+    const [n, p] = [tables.n, tables.p].map((t) => soleDevice([retag(t, 'tt', 27)]));
+    const file = (checks: FileSheet['checks'] = []): FileSheet => {
+      const { imposed, transistors, ...rest } = heldOn();
+      const beside = { ...wired('M9', 'n', 'vdd bias9 gnd gnd'), L: 5e-7, W: 2e-6 };
+      return {
+        ...{ formatVersion: 3, title: 'two transistors that keep each other on', checks },
+        ...rest,
+        imposed: { ...imposed, bias9: 0.8 },
+        transistors: [...transistors, { ...beside, region: 'none' }],
+      };
+    };
     const run = (checks?: FileSheet['checks']) =>
       runConditions(
         linesOfFile(file(checks)),
-        soleDevice([retag(ekvTable(), 'tt', 27)]),
+        n,
         [key('tt')],
-        () => undefined,
+        lookupOf({ n, p }),
         undefined,
         key('tt'),
       );
@@ -2183,7 +2179,7 @@ describe('aggregateConditionRuns — the worst margin, and where', () => {
     const checks: FileSheet['checks'] = [
       { ...limit, id: 'gm', lhs: 'M9.gm', rhs: values['M9__gm'] * 1.5 },
       // The output of the point that was found is above this limit by more than half of it.
-      { ...limit, id: 'out', op: '<=', lhs: 'V(out)', rhs: values['V(out)'] / 3 },
+      { ...limit, id: 'out', op: '<=', lhs: 'V(b)', rhs: values['V(b)'] / 3 },
     ];
     const runs = run(checks);
     expect(runs[0].result!.checks.map((c) => [c.id, c.status])).toEqual([

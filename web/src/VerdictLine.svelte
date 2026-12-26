@@ -322,8 +322,8 @@
         {@render outdated()}
       </p>
       {#if points.several && verdict.isPointsOpen}
-        {@const { at, isShown, text } = points.several}
-        <OperatingPoints {text} {isShown} where={lineAt(at)} {links} />
+        {@const { at, text } = points.several}
+        <OperatingPoints {text} where={lineAt(at)} {links} />
       {/if}
       {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
           {mark}

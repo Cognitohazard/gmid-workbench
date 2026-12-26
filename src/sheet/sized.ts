@@ -33,6 +33,7 @@ import { flatCircuit, statedAt } from './flat';
 import {
   isLine,
   mapMembers,
+  membersOf,
   type KeptNumber,
   type LinedSheet,
   type SizedFrom,
@@ -43,7 +44,7 @@ import { quantityText } from './quantity';
 import { ENDS, Relations, type Said, type StatementPlace } from './relations';
 import { NO_WARN, evalFinite } from './scalar';
 import { typedReads } from './typedreads';
-import { partsOf, type Level } from './meaning';
+import { partsOf, sheetOf, type Level } from './meaning';
 import {
   withParams,
   type SheetVar,
@@ -66,6 +67,9 @@ import { nodeId } from './voltages';
 /** A sized design as lines, with what had to be assumed for it. */
 export interface SizedHardware {
   readonly doc: LinedSheet;
+  /** Whether it holds a number that the tool found, such as the width of a transistor with a typed gm/ID. If not,
+   *  the sheet types every size. */
+  readonly hasFound: boolean;
   /** The transistors that keep the current of the design point, as from an ideal source, because the sheet
    *  doesn't say where their current comes from. */
   readonly assumedSource: readonly string[];
@@ -107,6 +111,8 @@ interface Plan {
   readonly numbered: Set<string>;
   readonly atEnds: SizedFrom['atEnds'][number][];
   readonly typedReads: SizedFrom['typedReads'];
+  /** Whether a stated width or length follows from a voltage or a current of the circuit. */
+  readonly hasSizeOfPoint: boolean;
   /** The values that move and that each stated size, current or component would follow, if it did not keep
    *  its number: by the path of its sheet with its name. */
   readonly kept: Map<string, readonly string[]>;
@@ -159,6 +165,8 @@ const isVoltage = (q: string | undefined): q is keyof typeof ENDS => Object.hasO
 /** What a transistor states about its branch. Its size follows from the rest. */
 const NOT_A_SIZE: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
 
+const isSizeKey = (key: string | undefined): boolean => key === 'W' || key === 'L';
+
 function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   const all = new Relations(sheet);
   const { tree, nodes, driven, placed } = all;
@@ -176,6 +184,15 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
     numbered: new Set(),
     atEnds: [],
     typedReads: typedReads(all),
+    hasSizeOfPoint: all.statements.some(
+      ({ at, reads }) =>
+        at?.list === 'transistors' &&
+        isSizeKey(at.key) &&
+        [...all.behind(reads)].some((id) => {
+          const { kind, name } = partsOf(id);
+          return kind !== 'param' && kind !== 'equation' && !isSizeKey(name);
+        }),
+    ),
     kept: new Map(),
     designs: new Map(),
   };
@@ -258,7 +275,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   for (const { at, said = [] } of all.statements) {
     if (at?.list !== 'transistors' || NOT_A_SIZE.has(at.key!)) continue;
     // A gm/ID gave the width at the design point, so the width stays where the gm/ID would move.
-    const isSize = at.key === 'W' || at.key === 'L';
+    const isSize = isSizeKey(at.key);
     if (isSize) said.forEach(fixName);
     keeps(`${at.sheet}${joinProvide(at.name, isSize ? at.key! : 'W')}`, said[said.length - 1]);
   }
@@ -307,7 +324,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
     const isGate = id !== undefined && partsOf(id).kind === 'node';
     if (id !== undefined && !isGate && !hardware.has(id) && reads.has(id)) {
       if (isRequired) plan.fixed.delete(id);
-      else if (at.key !== 'W' && at.key !== 'L') {
+      else if (!isSizeKey(at.key)) {
         plan.fixed.delete(id);
         const line = tree.levels.get(`${at.sheet}${at.name}${PATH_SEP}`)!.line!;
         const said = line.states[at.key!] as Statement;
@@ -453,11 +470,17 @@ const withFound = (sheet: LinedSheet, { moving }: Pick<Plan, 'moving'>): LinedSh
   }));
 
 /** What a design point reports for the block at a path. */
-const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
+export const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
   path
     .split(PATH_SEP)
     .slice(0, -1)
     .reduce<DesignPoint | undefined>((at, name) => at?.blocks?.find((b) => b.name === name), base);
+
+/** What a design point reports for a value by its path. */
+export const valueAt = (base: DesignPoint, id: string): number => {
+  const path = sheetOf(id);
+  return reportAt(base, path)?.values?.[id.slice(path.length)] ?? NaN;
+};
 
 /** The name of the number that an expression has at the design point. No name in a file has a `$`. */
 const nameOfNumber = (expr: string): string =>
@@ -487,6 +510,14 @@ class Numbers {
     return { expr: this.name(expr, value, unit) };
   }
 }
+
+/** Whether each transistor of a sheet and of its blocks states its width and its length. */
+const hasTypedSizes = (sheet: LinedSheet): boolean =>
+  membersOf(sheet).every((m) =>
+    isLine(m)
+      ? m.placed !== undefined || (!!m.states.W && !!m.states.L)
+      : !m.doc || hasTypedSizes(m.doc),
+  );
 
 function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardware {
   const assumedSource: string[] = [];
@@ -608,7 +639,13 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     };
   };
   const doc = sheetOf(sheet, base, '');
+  const { fixed, components, gone, still, currents } = plan;
+  const hasFound =
+    plan.hasSizeOfPoint ||
+    [fixed, components, gone, still, currents].some((of) => of.size > 0) ||
+    !hasTypedSizes(sheet);
   return {
+    hasFound,
     doc: { ...doc, sized: { gates, atEnds: plan.atEnds, typedReads: plan.typedReads, kept } },
     assumedSource,
     unrecorded,

@@ -49,6 +49,32 @@ export function wantedPoint(
   return points[nearest(points, near)];
 }
 
+/** The most that a voltage can differ between two calculations of one operating point [V]. */
+const SAME_POINT = 1e-3;
+
+/** Whether some voltages are those that a calculation gives at this operating point. */
+export const isSamePoint = (
+  voltages: Readonly<Record<string, number>>,
+  valueOf: (name: string) => number,
+): boolean =>
+  Object.entries(voltages).every(([name, v]) => Math.abs(valueOf(name) - v) < SAME_POINT);
+
+/** The operating points of the sizes of a design, with the place of its own one, whose voltages `valueOf` gives. KCL
+ *  holds at this one. So it is added where the rounding of a size takes it away from the others. */
+export function withPoint(
+  points: readonly PointVoltages[],
+  valueOf: (name: string) => number,
+): { readonly points: readonly PointVoltages[]; readonly own: number } {
+  if (!points.length) return { points, own: 0 };
+  const known = Object.fromEntries([...points[0].keys()].map((name) => [name, valueOf(name)]));
+  const own = nearest(points, known);
+  if (isSamePoint(voltagesOf(points[own]), valueOf)) return { points, own };
+  const point = Object.entries(known).map(
+    ([name, v]) => [name, { low: v, high: v, at: v }] as const,
+  );
+  return { points: [...points, new Map(point)], own: points.length };
+}
+
 /** The place of the point whose voltages are the nearest to `known`. */
 function nearest(
   points: readonly PointVoltages[],

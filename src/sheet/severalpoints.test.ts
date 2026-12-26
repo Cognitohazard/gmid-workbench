@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { SLOW, TYPICAL, deviceOf, devices } from '../corners/conditions.fixtures';
 import { scaleQuantities, signedMirrorDemo } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { lineText, noPointLine, textOf, type Line } from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
@@ -178,23 +179,20 @@ describe('a circuit with several operating points', () => {
       expect(listedAt(run(beside()), 'a')).toHaveLength(3);
     });
 
-    it('says that there can be others where a formula gives the voltage of a source', () => {
+    it('lists each of them where a formula gives the voltage of a source', () => {
       const file = beside(
         { name: 'V1', kind: 'V', between: ['y', 'gnd'], value: 'V(x) - 0.1' },
         R('R5', 'vdd', 'z', 1e4),
       );
       const follows = sized('M3', 'n', 'z y gnd gnd', 1e-5, 'none');
       const res = run({ ...file, transistors: [...file.transistors!, follows] });
-      expect(res.warnings.map(({ message }) => message)).toContainEqual(
-        expect.stringMatching(
-          /^Not every value of .* was tried\. Another operating point is possible\.$/,
-        ),
-      );
+      expect(listedAt(res, 'a')).toHaveLength(3);
     });
   });
 
-  it('says that there can be others where a requirement on gm sets the voltage of a gate', () => {
-    // The gate of the tail transistor has no current, so Kirchhoff's current law does not give its voltage.
+  it('tries every voltage where a requirement on gm sets the voltage of a gate', () => {
+    // The gate of the tail transistor has no current, so Kirchhoff's current law does not give its voltage. The
+    // other voltages follow from the sizes and from the voltage that is found for this gate.
     const pair = (checks: FileSheet['checks']): SheetResult =>
       run({
         imposed: { vdd: 1.8, in: 1, bias: 'find' },
@@ -209,15 +207,9 @@ describe('a circuit with several operating points', () => {
       });
     const res = pair([]);
     expect(res.designPoint!.verdict).toBe('compliant');
-    expect(res.warnings).toContainEqual({
-      rule: 'sheet-operating-points',
-      severity: 'info',
-      message:
-        'Not every value of V(tail) and V(out) was tried. Another operating point is possible.',
-    });
-    // The voltage of another point can meet a requirement that this one misses.
+    expect(res.warnings).toEqual([]);
     const low = pair([required('V(out)', '<=', res.values['V(out)'] - 0.1)]);
-    expect(low.designPoint!.verdict).toBe('undetermined');
+    expect(low.designPoint!.verdict).toBe('non-compliant');
   });
 
   it('shows the only one with every transistor in its stated region', () => {
@@ -245,28 +237,26 @@ describe('a circuit with several operating points', () => {
     expect(res.operatingPoints!.passing).toEqual({ fits: 1, by: 'requirement' });
   });
 
-  it('is undetermined where several meet every requirement, and says what chooses one', () => {
+  it('is undetermined where several pass, and says what chooses one', () => {
     const all = run(latch('none')).designPoint!;
     expect(all.verdict).toBe('undetermined');
-    expect(textIn(noPointLine(all)!)).toBe('3 operating points, and each meets every requirement');
+    expect(textIn(noPointLine(all)!)).toBe('3 operating points, and each passes');
     const res = run(side('V(a)', '<=', 1));
     expect(res.values['V(a)']).toBeUndefined();
     expect(res.operatingPoints!.shown).toBeUndefined();
     expect(res.designPoint!.verdict).toBe('undetermined');
     const [open] = res.designPoint!.failed;
     const { body, fix } = textOf(open.cause, open);
-    expect(textsOf(body)).toEqual([
-      'The circuit has 3 operating points, and 2 meet every requirement.',
-    ]);
+    expect(textsOf(body)).toEqual(['The circuit has 3 operating points, and 2 pass.']);
     expect(textIn(fix!)).toBe('Add a requirement on V(a) to choose one.');
     // The finding and the list of the points say the same.
     expect(res.solve).toMatchObject({
-      message: expect.stringContaining('2 meet every requirement'),
+      message: expect.stringContaining('2 pass'),
     });
     expect(textsOf(pointsText(res.operatingPoints!).sentences)).toContain(textIn(fix!));
   });
 
-  it('is non-compliant where none meets every requirement, and shows the one that misses the least', () => {
+  it('is non-compliant where none passes, and shows the one that misses the least', () => {
     const res = run(latch('none', { checks: both(0.7) }));
     expect(res.designPoint!.verdict).toBe('non-compliant');
     const { shown, passing, unknown, points } = res.operatingPoints!;
@@ -302,6 +292,196 @@ describe('a circuit with several operating points', () => {
     expect(low.designPoint!.verdict).toBe('compliant');
     expect(low.values['V(a)']).toBeCloseTo(0, 6);
     expect(low.values['V(b)']).toBeCloseTo(1.2, 6);
+  });
+
+  describe('whose sizes the tool finds', () => {
+    type Part = NonNullable<FileSheet['transistors']>[number];
+    const part = (name: string, nodes: string, more: Partial<Part> = {}): Part => ({
+      ...{ ...wired(name, 'n', nodes), L: 5e-7, region: 'none' },
+      ...more,
+    });
+    const loads = [R('R1', 'vdd', 'a', 5e4), R('R2', 'vdd', 'b', 5e4)];
+    /** A latch of two equal transistors. `more` says what gives their width. */
+    const free = (more: Partial<FileSheet>, m1: Partial<Part> = {}): Partial<FileSheet> => ({
+      imposed: { vdd: 1.2 },
+      transistors: [part('M1', 'a b gnd gnd', m1), part('M2', 'b a gnd gnd', { W: 'M1.W' })],
+      elements: loads,
+      ...more,
+    });
+    /** A latch with half the width of a transistor whose gm is typed, so no statement is about the latch. */
+    const follows = (checks: FileSheet['checks'] = []): Partial<FileSheet> => ({
+      ...free({ checks, required: { 'M3.gm': 1e-4 } }),
+      imposed: { vdd: 1.2, y: 0.8 },
+      transistors: [
+        part('M1', 'a b gnd gnd', { W: 'M3.W/2' }),
+        part('M2', 'b a gnd gnd', { W: 'M1.W' }),
+        part('M3', 'z y s gnd'),
+      ],
+      elements: [...loads, R('R3', 'vdd', 'z', 1e4), R('R4', 's', 'gnd', 5e3)],
+    });
+    const passes = (res: SheetResult): number => res.operatingPoints!.passing?.fits ?? 0;
+
+    it.each([
+      ['a voltage', free({ required: { 'V(a)': 0.3 } }), 0.3],
+      ['a gm/ID', free({}, { gm_id: 14 }), 0.528],
+      ['a current', free({}, { id: 1.5e-5 }), 0.45],
+      ['the sum of two currents', free({ required: { 'M1.id + M2.id': 2.36e-5 } }), 0.61],
+      ['a voltage between two nodes', free({ required: { 'V(a) - V(b)': 0.9 } }), 1.2],
+    ] as const)('names the other ones, where %s gives the width', (_, file, at) => {
+      const res = run(file);
+      expect(res.values['V(a)']).toBeCloseTo(at, 2);
+      expect(res.designPoint!.verdict).toBe('compliant');
+      const { shown, sizesAt, points } = res.operatingPoints!;
+      expect(points).toHaveLength(3);
+      expect(shown).toBe(sizesAt);
+      // What gives the width holds only at the one where the tool found it.
+      expect(points.map(({ misses }) => misses!.length)).toEqual(
+        points.map((_, i) => (i === shown ? 0 : 1)),
+      );
+    });
+
+    it('names the other ones where an equation gives the width from a current', () => {
+      const own = run(free({}, { W: 'M1.id/10' }));
+      expect(own.designPoint!.verdict).toBe('compliant');
+      expect(own.operatingPoints!.points).toHaveLength(3);
+      // The mirrored point has the same sum.
+      const sum = run(free({}, { W: '(M1.id + M2.id)/20' }));
+      expect(sum.designPoint!.verdict).toBe('undetermined');
+      expect(sum.operatingPoints!.points).toHaveLength(3);
+      expect(passes(sum)).toBe(2);
+    });
+
+    it('speaks of found sizes only where the sheet does not type every size', () => {
+      expect(run(latch('saturation')).operatingPoints!.sizesAt).toBeUndefined();
+      expect(run(free({}, { W: 1e-6 })).operatingPoints!.sizesAt).toBeUndefined();
+    });
+
+    it('says that the circuit leaves the one where the tool found them', () => {
+      const leaves = (file: Partial<FileSheet>) =>
+        runSheet(linesOf(file), n, byName).leavesPoint ?? false;
+      expect(leaves(free({}, { gm_id: 14 }))).toBe(true);
+      expect(leaves(free({ required: { 'V(a)': 0.3 } }))).toBe(false);
+    });
+
+    it('is undetermined where several pass, and keeps the numbers', () => {
+      const res = run(follows());
+      expect(res.designPoint!.verdict).toBe('undetermined');
+      expect(passes(res)).toBe(3);
+      expect(res.values['V(a)']).toBeCloseTo(res.operatingPoints!.points[2].nodes!.a, 6);
+      expect(res.operatingPoints!.shown).toBeUndefined();
+      expect(textsOf(pointsText(res.operatingPoints!).sentences)).toEqual([
+        'KCL holds at each of them.',
+        'The sheet shows the one at which the tool found the sizes.',
+        'Add a requirement on V(a) to choose one.',
+      ]);
+      expect(passes(run(follows([required('V(a)', '<=', 1.1)])))).toBe(2);
+    });
+
+    it('compares a typed gm/ID with the one that the table gives for the size', () => {
+      // The table gives a gm/ID back from the width and the voltage with an error of 0.02 %.
+      const { transistors = [], elements = [], ...rest } = follows();
+      const res = run({
+        ...rest,
+        imposed: { vdd: 1.2, y: 0.8, x: 'find' },
+        transistors: [...transistors, part('M4', 'w x gnd gnd', { gm_id: 12.3, id: 1e-5 })],
+        elements: [...elements, R('R5', 'vdd', 'w', 2e4)],
+      });
+      expect(passes(res)).toBe(3);
+    });
+
+    it('takes the only one that passes', () => {
+      const low = run(follows([required('V(a)', '<=', 0.4)]));
+      expect(low.designPoint!.verdict).toBe('compliant');
+      expect(low.values['V(a)']).toBeCloseTo(0.153, 2);
+      const high = run(follows([required('V(b)', '<=', 0.4)]));
+      expect(high.values['V(a)']).toBeCloseTo(1.2, 2);
+      expect(high.values.M1__W).toBeCloseTo(low.values.M1__W, 12);
+      const none = run(follows([required('V(a) + V(b)', '<=', 0.2)]));
+      expect(none.designPoint!.verdict).toBe('non-compliant');
+      expect(none.values['V(a)']).toBeCloseTo(run(follows()).values['V(a)'], 9);
+    });
+
+    it('takes the only one that passes where a transistor carries almost no current', () => {
+      // The threshold is 0.65 V, so V(b) is a few nanovolts below the supply.
+      const high = generateEkvDevice({
+        lengths: [5e-7],
+        vgs: { min: 0, max: 1.2, step: 0.02 },
+        vds: { min: 0, max: 1.2, step: 0.05 },
+        vsb: { min: 0, max: 0.6, step: 0.3 },
+        vtShift: 0.25,
+      });
+      const file = follows([required('V(a)', '<=', 0.4)]);
+      const res = runSheet(linesOf(file), high);
+      expect(res.designPoint!.verdict).toBe('compliant');
+      expect(res.values['V(a)']).toBeCloseTo(0.071, 3);
+      expect(res.values.M1__W / res.values.M2__W).toBeCloseTo(1, 5);
+    });
+
+    it('takes the only one that passes of two inverters in a loop', () => {
+      const file = follows([required('V(a)', '>=', 0.8)]);
+      const pmos = (name: string, nodes: string): Part => ({
+        ...part(name, nodes, { W: '2*M1.W' }),
+        type: 'p',
+      });
+      const res = run({
+        ...file,
+        transistors: [...file.transistors!, pmos('P1', 'a b vdd vdd'), pmos('P2', 'b a vdd vdd')],
+        elements: file.elements!.slice(2),
+      });
+      expect(res.designPoint!.verdict).toBe('compliant');
+      expect(res.values['V(a)']).toBeCloseTo(1.2, 5);
+      expect(res.values['V(b)']).toBeCloseTo(0, 5);
+    });
+
+    it.each([
+      [0.05, 0.5, 0.153],
+      [0.5, 1, 0.746],
+      [1, 1.2, 1.2],
+    ])('takes the one whose V(a) is in a typed range of %d to %d V', (min, max, at) => {
+      const file = follows();
+      const res = run({
+        ...file,
+        params: [
+          { ...{ name: 'Va', owner: 'choice', unit: 'V' }, value: 'find', range: { min, max } },
+        ],
+        required: { ...file.required, 'V(a)': 'Va' },
+      });
+      expect(res.values['V(a)']).toBeCloseTo(at, 2);
+      expect(res.designPoint!.verdict).toBe('compliant');
+      expect(passes(res)).toBe(1);
+    });
+
+    it('names the only one that passes, where no search ends there', () => {
+      // At the mirrored point, the smaller voltage doesn't change with the voltage that the search moves.
+      const res = run({
+        ...free({ required: { 'min(V(a), V(b))': 0.2 } }, { W: 'w' }),
+        params: [
+          {
+            ...{ name: 'w', owner: 'choice', unit: 'm' },
+            value: 'find',
+            range: { min: 1e-7, max: 2e-6 },
+          },
+        ],
+        checks: [required('V(b)', '<=', 0.5)],
+      });
+      const [open] = res.designPoint!.failed;
+      const { body, fix } = textOf(open.cause, open);
+      expect(textsOf(body)).toEqual([
+        'The circuit has 3 operating points, and only one passes, at V(a) = 1.2 V.',
+      ]);
+      expect(fix).toBeUndefined();
+      expect(textsOf(pointsText(res.operatingPoints!).sentences)).toEqual([
+        'KCL holds at each of them.',
+        'The sheet shows the one at which the tool found the sizes.',
+        'Only the one at V(a) = 1.2 V passes.',
+      ]);
+    });
+
+    it('gives two tied transistors the same width where one of them is almost off', () => {
+      // 24 µV across the load of M1 give its current, so the search has to know V(a) better than to a millionth.
+      const { values } = run(free({ required: { 'V(a) - V(b)': 1 } }));
+      expect(values.M1__W / values.M2__W).toBeCloseTo(1, 5);
+    });
   });
 
   it('compares the nine points of two latches', () => {
@@ -400,11 +580,8 @@ describe('a circuit with several operating points', () => {
       expect(openAt(at(required('V(a) + V(b)', '>=', 2)))).toEqual({
         verdict: 'undetermined',
         line: '3 operating points, and another one is possible',
-        body: [
-          'The tool found 3 operating points, and none of them meets every requirement.',
-          untried,
-        ],
-        list: ['KCL holds at each of them.', 'None of them meets every requirement.'],
+        body: ['The tool found 3 operating points, and none of them passes.', untried],
+        list: ['KCL holds at each of them.', 'None of them passes.'],
       });
     });
 
@@ -414,14 +591,11 @@ describe('a circuit with several operating points', () => {
         verdict: 'undetermined',
         line: '3 operating points, and another one is possible',
         body: [
-          'The tool found 3 operating points. Only one of them meets every requirement, and the circuit can ' +
+          'The tool found 3 operating points. Only one of them passes, and the circuit can ' +
             'leave it.',
           untried,
         ],
-        list: [
-          'KCL holds at each of them.',
-          'Only the 1st meets every requirement, and the circuit can leave it.',
-        ],
+        list: ['KCL holds at each of them.', 'Only the 1st passes, and the circuit can leave it.'],
       });
       const { rows } = pointsText(res.operatingPoints!);
       const [first, ...others] = rows.find(({ name }) => name === 'a')!.values;
@@ -481,9 +655,17 @@ describe('a circuit with several operating points', () => {
 
   it('takes the point that is near to a given one, and has no answer where their number is another', () => {
     const { points } = run(latch('none')).operatingPoints!;
-    const nearPoints = points.map(({ voltages }) => voltages);
-    for (const near of nearPoints)
-      expect(run(latch('none'), { near, nearPoints }).values['V(a)']).toBeCloseTo(near['V(a)'], 6);
+    // Each voltage is 50 mV off, which is too far for the steps from known values (step.ts).
+    const nearPoints = points.map(({ voltages }) =>
+      Object.fromEntries(
+        Object.entries(voltages).map(([name, v]) => [name, v < 0.6 ? v + 0.05 : v - 0.05]),
+      ),
+    );
+    for (const [i, near] of nearPoints.entries())
+      expect(run(latch('none'), { near, nearPoints }).values['V(a)']).toBeCloseTo(
+        points[i].voltages['V(a)'],
+        6,
+      );
     const gone = run(latch('none'), { near: nearPoints[0], nearPoints: nearPoints.slice(1) });
     expect(gone.values['V(a)']).toBeUndefined();
   });
@@ -564,14 +746,14 @@ describe('the words for several operating points', () => {
   it('say that the shown one misses something too', () => {
     const text = pointsText({ shown: 0, points: [left, right] });
     expect(textIn(text.sentences[1])).toBe(
-      'None of them meets every requirement. The sheet shows the one that misses the least.',
+      'None of them passes. The sheet shows the one that misses the least.',
     );
   });
 
   it('say where the sheet could not be calculated', () => {
     const shown = pointsText({ shown: 0, unknown: 1, points: [left, right] });
     expect(textIn(shown.sentences[1])).toBe(
-      'The one that the sheet shows could not be calculated. None of the others meets every requirement.',
+      'The one that the sheet shows could not be calculated. None of the others passes.',
     );
     // A requirement would not choose one of these.
     const none = pointsText({ passing, unknown: 1, points: [left, balanced, right] });

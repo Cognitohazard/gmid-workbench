@@ -570,9 +570,9 @@ const isOwnDevice = (device: string): boolean => device === '' || device === 'gi
 /** A device as a reader reads it, by the path a record names it with: the sheet's own, or the
  *  part a block is. */
 const partName = (device: string): Line =>
-  isOwnDevice(device)
-    ? t`the device of this sheet`
-    : t`transistor ${nm(device, { kind: 'device', path: device.split('.'), name: 'givens' })}`;
+  isOwnDevice(device) ? t`the device of this sheet` : t`transistor ${partLink(device)}`;
+const partLink = (device: string): Segment =>
+  nm(device, { kind: 'device', path: device.split('.'), name: 'givens' });
 
 /** Any item as the subject of a sentence names it. */
 const itemName = (r: ItemRef): Line => {
@@ -1385,16 +1385,12 @@ function noPointText(d: NoPointData): Line[] {
   if (members.length > 3) names.push(t`${String(members.length - 3)} more`);
   const [low, high] = range.map((v) => quantityText(v, 'V'));
   const others = othersFound ? [t`The other nodes have their voltages.`] : [];
-  if (outside) {
-    const { one, unit } = quantityWords(outside.quantity);
-    const isBelow = outside.asked < outside.held[0];
-    const end = t`${isBelow ? 'below' : 'above'} ${quantityText(nearEnd(outside), unit)}`;
+  if (outside)
     return [
       t`Where every transistor is inside its table, KCL has no solution${held.length ? t` with ${heldText(held)}` : []}.`,
-      t`The ${one} of ${partOutside(outside)} may have to be ${end}, where its table ${isBelow ? 'starts' : 'ends'}.`,
+      t`The ${outsideText(outside)} may have to be ${beyondEnd(outside)}, where its table ${isBelow(outside) ? 'starts' : 'ends'}.`,
       ...others,
     ];
-  }
   const tried = [
     held.length
       ? t`KCL has no solution with ${heldText(held)}.`
@@ -1415,8 +1411,25 @@ function noPointText(d: NoPointData): Line[] {
 }
 
 /** That a circuit can have another operating point, because not every one of these voltages was tried. */
-export const untriedLine = (names: readonly Pick<SearchData, 'path' | 'unknown'>[]): Line =>
-  t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
+export const untriedLine = (
+  names: readonly Pick<SearchData, 'path' | 'unknown'>[],
+  outside?: OutsideTable,
+): Line =>
+  outside
+    ? t`Another operating point is possible where ${symbolOf(outside)} of ${partLink(outside.device)} is ${beyondEnd(outside)}, outside its table.`
+    : t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
+
+/** The voltage of a transistor that lies outside its table. */
+const outsideText = (outside: OutsideTable): Line =>
+  t`${quantityWords(outside.quantity).one} of ${partOutside(outside)}`;
+const isBelow = ({ asked, held }: OutsideTable): boolean => asked < held[0];
+const symbolOf = ({ quantity }: OutsideTable): string => {
+  const { one, symbol = one } = quantityWords(quantity);
+  return symbol;
+};
+/** Which end of its table it lies past. */
+const beyondEnd = (outside: OutsideTable): Line =>
+  t`${isBelow(outside) ? 'below' : 'above'} ${quantityText(nearEnd(outside), quantityWords(outside.quantity).unit)}`;
 
 /** Whether the circuit is at none of the operating points that were found, or everything holds at none of them, and
  *  there can be others. */
@@ -1425,7 +1438,7 @@ export const isOtherNeeded = (d: Omit<SeveralPointsData, 'members'>): boolean =>
 
 /** What the only operating point that the circuit can be at has, and that the circuit leaves it. */
 export const leftClause = ({ passing }: Pick<SeveralPointsData, 'passing'>): Line =>
-  t`${passing?.by === 'region' ? 'has every transistor in its stated region' : 'meets every requirement'}, and the circuit can leave it`;
+  t`${passing?.by === 'region' ? 'has every transistor in its stated region' : 'passes'}, and the circuit can leave it`;
 
 /** How many operating points a circuit has, and why none of them is taken. */
 const severalPointsClause = (d: Omit<SeveralPointsData, 'members'>): Line =>
@@ -1435,16 +1448,19 @@ const severalPointsClause = (d: Omit<SeveralPointsData, 'members'>): Line =>
 
 /** Why the voltages of a circuit are not known, where it has several operating points or can have several. */
 const severalPointsText = (d: SeveralPointsData): Line[] => {
-  if (!d.untried) return [t`The circuit has ${severalPointsClause(d)}.`];
+  const { onlyAt, members } = d;
+  const at =
+    onlyAt === undefined ? [] : t`, at ${unknownName(members[0])} = ${quantityText(onlyAt, 'V')}`;
+  if (!d.untried) return [t`The circuit has ${severalPointsClause(d)}${at}.`];
   const found =
     d.points === 1
       ? t`one operating point, and ${d.isLeft ? 'the circuit can leave it' : 'it misses a requirement or a typed range'}`
       : !isOtherNeeded(d)
-        ? severalPointsClause(d)
+        ? t`${severalPointsClause(d)}${at}`
         : d.isLeft
           ? t`${String(d.points)} operating points. Only one of them ${leftClause(d)}`
-          : t`${String(d.points)} operating points, and none of them meets every requirement`;
-  return [t`The tool found ${found}.`, untriedLine(d.untried)];
+          : t`${String(d.points)} operating points, and none of them passes`;
+  return [t`The tool found ${found}.`, untriedLine(d.untried, d.outside)];
 };
 
 /** Why none of several operating points is taken, as the end of a sentence. */
@@ -1454,17 +1470,19 @@ export function notTakenClause(d: Omit<SeveralPointsData, 'members'>): Line {
   if (unknown) return t`, and ${String(unknown)} could not be calculated`;
   if (isOtherNeeded(d)) return t`, and another one is possible`;
   if (!passing) return [];
-  if (passing.fits === points) return t`, and each meets every requirement`;
-  const fits = String(passing.fits);
+  if (passing.fits === points) return t`, and each passes`;
+  const [fits, have, pass] =
+    passing.fits === 1 ? ['only one', 'has', 'passes'] : [String(passing.fits), 'have', 'pass'];
   return passing.by === 'region'
-    ? t`, and ${fits} have every transistor in its stated region`
-    : t`, and ${fits} meet every requirement`;
+    ? t`, and ${fits} ${have} every transistor in its stated region`
+    : t`, and ${fits} ${pass}`;
 }
 
-/** What chooses one of several operating points that meet every requirement. `on` is a voltage that is not the same at
- *  each of them. Undefined where more than a requirement is missing. */
+/** What chooses one of several operating points that pass. `on` is a voltage that is not the same at each of them.
+ *  Undefined where more than this is missing. If only one of them passes, a further requirement would not lead the
+ *  search there. */
 export const choosesText = (d: Omit<SeveralPointsData, 'members'>, on: Line): Line | undefined =>
-  d.unknown || isOtherNeeded(d) || d.points > MOST_POINTS
+  d.unknown || isOtherNeeded(d) || d.points > MOST_POINTS || d.passing?.fits === 1
     ? undefined
     : t`Add a requirement on ${on} to choose one.`;
 
