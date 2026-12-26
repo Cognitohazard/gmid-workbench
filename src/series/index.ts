@@ -8,7 +8,7 @@ import type { AnyTable, DeviceTable, GridHeader } from '../types';
 import { conditionOf } from '../condition';
 import { orient, interp1, offHull } from '../grid';
 import { type BiasCurve, isFold, orientBias } from '../lookup';
-import { fineGrid, quantitiesOf, sliceGrid, slopeEndAt } from '../read';
+import { columnOf, fineGrid, quantitiesOf, sliceGrid, slopeEndAt } from '../read';
 import {
   DERIVED_FORMS,
   compileExpr,
@@ -254,9 +254,10 @@ export function familyCurvesXY(
   // number at is not drawn, and is counted, with a column read there that is zero, which is what
   // makes a ratio such as gm/gds give none.
   let points = 0;
-  const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
-  const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
-  const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
+  const stored = new Set([...grid.quantities.keys(), ...grid.axes.map((a) => a.name)]);
+  const has = (n: string): boolean => stored.has(n) || n in scalars;
+  const readX = leafColumns(cx.names, has).filter((n) => stored.has(n));
+  const readY = leafColumns(cy.names, has).filter((n) => stored.has(n));
   // Every table leaves a slope of gm without a number at the two ends of the vgs sweep, so a curve of
   // one ends there, and those points are not counted.
   const slopeOf = ({ names }: { names: readonly string[] }): boolean =>
@@ -289,7 +290,7 @@ export function familyCurvesXY(
         const v = yOk ? xs[i] : ys[i];
         zeroAt = Number.isNaN(v)
           ? undefined
-          : (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
+          : (yOk ? readX : readY).find((n) => columnOf(g, n)?.[i] === 0);
       }
     }
     const curve: BiasCurve = sweepName === 'vgs' ? orientBias(g, xExpr, xs, ys) : orient(xs, ys);

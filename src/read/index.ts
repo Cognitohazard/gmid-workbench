@@ -24,8 +24,19 @@
 //
 // An extra point is computed when a read first needs it, and kept while its table is in use.
 
-import type { Axis, Grid, GridHeader, StoredRead } from '../types';
-import { makeGrid, strides } from '../grid';
+import type { Axis, Grid, GridColumns, GridFacts, GridHeader, StoredRead } from '../types';
+import {
+  axisColumn,
+  Held,
+  lengthOf,
+  numbersOf,
+  signIn,
+  sourceOf,
+  strides,
+  twinOf,
+  valueAt,
+  type Column,
+} from '../grid';
 import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
 import { leftOut, type LeftOut, type Shift } from './shift';
@@ -85,22 +96,28 @@ export const READ_PER: ReadonlyMap<string, string> = new Map([
   ['d2gm', 'gm'],
 ]);
 
-/** The quantities that a read of `grid` gives: its columns, and the slopes of gm that it calculates. */
+/** The quantities that a read of `grid` gives: its columns, its axes, and the slopes of gm that it
+ *  calculates. */
 export const quantitiesOf = (grid: GridHeader): string[] => [
   ...grid.quantities.keys(),
+  ...grid.axes.map((a) => a.name),
   ...(ORIGINS.has(grid) ? [] : slopesGiven(grid)),
 ];
 
 /** The column `key` of `grid` as a read gives it, and undefined where it gives none (quantitiesOf). */
-export const columnOf = (grid: Grid, key: string): Float64Array | undefined =>
-  grid.quantities.get(key) ??
-  (ORIGINS.has(grid) || !isSlopeOf(grid, key)
-    ? undefined
-    : storedSlice(originOf(grid)).quantities.get(key));
+export function columnOf(grid: Grid, key: string): Float64Array | undefined {
+  const column = grid.quantities.get(key);
+  if (column) return numbersOf(column);
+  const along = axisColumn(grid, key);
+  if (along || ORIGINS.has(grid) || !isSlopeOf(grid, key)) return along;
+  return columnOf(storedSlice(originOf(grid)), key);
+}
 
 /** Whether a read of `grid` gives `key` (quantitiesOf). */
-export const givesQuantity = (grid: GridHeader, key: string): boolean =>
-  grid.quantities.has(key) || (!ORIGINS.has(grid) && isSlopeOf(grid, key));
+export const givesQuantity = (grid: GridColumns, key: string): boolean =>
+  grid.quantities.has(key) ||
+  grid.axes.some((a) => a.name === key) ||
+  (!ORIGINS.has(grid) && isSlopeOf(grid, key));
 
 /** The widest step of vgs [V] of the table behind `grid`, where the slopes of gm are calculated and it
  *  is too wide for them. */
@@ -246,41 +263,38 @@ interface Line {
   full: boolean;
 }
 
-/** What a table keeps of its curves or its lines, by name and by the point of every axis but the
- *  last. Past the numbers of `CAP` whole ones all are dropped, and those still in use are computed again. */
-const CAP = 4096;
-/** What one entry takes besides the numbers in it. */
-const ENTRY = 32;
+/** What a value that is kept takes besides its numbers [bytes]. */
+const ENTRY = 256;
+
+/** What a table keeps of its curves or its lines, by name and by the point of every axis but the last. `held`
+ *  counts them. */
 class Kept<T> {
   readonly #by = new Map<string, Map<number, T>>();
   readonly #numbersIn: (value: T) => number;
-  readonly #most: number;
-  #size = 0;
-  /** `whole` is the most numbers that one value can have. */
-  constructor(numbersIn: (value: T) => number, whole: number) {
+  readonly #held: Held;
+  constructor(held: Held, numbersIn: (value: T) => number) {
+    this.#held = held;
     this.#numbersIn = numbersIn;
-    this.#most = CAP * (ENTRY + whole);
   }
   get(name: string, outer: number): T | undefined {
     return this.#by.get(name)?.get(outer);
   }
+  /** Keeps `value` and gives it back. Where the memory is full, that can drop everything that the table keeps. */
   set(name: string, outer: number, value: T): T {
-    if (this.#size >= this.#most) this.clear();
     let m = this.#by.get(name);
     if (!m) this.#by.set(name, (m = new Map()));
     const old = m.get(outer);
     m.set(outer, value);
-    this.#size += ENTRY + this.#numbersIn(value) - (old ? ENTRY + this.#numbersIn(old) : 0);
+    const numbers = this.#numbersIn(value) - (old ? this.#numbersIn(old) : 0);
+    this.#held.grow(numbers * 8 + (old ? 0 : ENTRY));
     return value;
   }
   clear(): void {
     this.#by.clear();
-    this.#size = 0;
   }
 }
-/** Both take the number of points along the last axis. */
-const keptPoints = (n: number): Kept<Points> => new Kept((p) => 2 * p.v.length, 2 * n);
-const keptLines = (n: number): Kept<Line> => new Kept((l) => l.out.length, n);
+const keptPoints = (held: Held): Kept<Points> => new Kept(held, (p) => 2 * p.v.length);
+const keptLines = (held: Held): Kept<Line> => new Kept(held, (l) => (l.out.length * 9) / 8);
 
 /** Before a column's name, that column where vds = vgs. */
 const DIAGONAL = 'vds=vgs:';
@@ -295,13 +309,15 @@ class FineTable {
   readonly #last: number;
   readonly #vds: number;
   readonly #vgs: number;
+  /** What counts all that this table keeps. */
+  readonly #held = new Held(() => this.#drop());
   /** The stored points the curves are drawn through, by the index of the first one of a row. */
-  readonly #storedPoints: Kept<Points>;
+  readonly #storedPoints = keptPoints(this.#held);
   /** The curves already drawn along each axis but the last, at the stored points of the axes after. */
   readonly #drawn: readonly Kept<Points>[];
-  readonly #lines: Kept<Line>;
-  /** The lines on the diode diagonal. One takes far longer than any other, so those do not push it out. */
-  readonly #diagonals: Kept<Line>;
+  readonly #lines = keptLines(this.#held);
+  /** The lines on the diode diagonal. */
+  readonly #diagonals = keptLines(this.#held);
   readonly #one = points(1);
   readonly #without = points(1);
   /** For each point along vds, the place of vds = 0 among the stored points that its curve uses. */
@@ -321,9 +337,6 @@ class FineTable {
   readonly #leftOut: readonly (LeftOut | undefined)[];
   /** The slopes of gm at the stored points, made when a read first needs one. */
   #slopeAt: SlopeAt | undefined;
-  /** The number of the last read that used this table (see fineOf). */
-  lastRead = 0;
-
   constructor(stored: Grid, shift?: Shift, unshifted?: FineTable) {
     this.#stored = stored;
     this.axes = unshifted?.axes ?? stored.axes.map(fineAxis);
@@ -342,12 +355,7 @@ class FineTable {
     this.step = [...strides(this.axes.slice(0, -1).map((a) => a.values.length)), 0];
     this.#vds = this.axes.findIndex((a) => a.name === 'vds');
     this.#vgs = this.axes.findIndex((a) => a.name === 'vgs');
-    const n = stored.shape[this.#last];
-    this.#storedPoints = keptPoints(n);
-    this.#drawn = this.axes.slice(0, -1).map(() => keptPoints(n));
-    [this.#lines, this.#diagonals] = [0, 1].map(() =>
-      keptLines(this.axes[this.#last].values.length),
-    );
+    this.#drawn = this.axes.slice(0, -1).map(() => keptPoints(this.#held));
     const vds = stored.axes[this.#vds]?.values;
     this.#zeroIs = vds
       ? this.axes[this.#vds].reads.map(({ i, t }) =>
@@ -363,8 +371,14 @@ class FineTable {
     this.#own = new Set(storedReads(stored).map((q) => q.quantity));
   }
 
+  /** Counts a read of this table. A shifted table reads the curves of the table without the shift too. */
+  use(): void {
+    this.#held.use();
+    this.unshifted?.use();
+  }
+
   /** Lets go of every curve and line. A later read computes what it needs again. */
-  drop(): void {
+  #drop(): void {
     this.#storedPoints.clear();
     for (const kept of this.#drawn) kept.clear();
     this.#lines.clear();
@@ -448,7 +462,10 @@ class FineTable {
     for (let f = from; f < to; f++) {
       // A stored point is what the table holds.
       if (stored && reads[f].t === 0) {
-        out[f - from] = stored[reads[f].i * this.#storedStep[this.#last]];
+        out[f - from] = valueAt(
+          stored.column,
+          stored.at + reads[f].i * this.#storedStep[this.#last],
+        );
         continue;
       }
       const per = this.#perAt(name, outer, f);
@@ -481,16 +498,17 @@ class FineTable {
     return per && this.#stored.quantities.has(per) && !this.#own.has(name) ? per : undefined;
   }
 
-  /** The stored values of `key` at `outer`, where every axis but the last is on a stored point.
-   *  Undefined for a slope of gm that the table has no column of. */
-  #storedLine(key: string, outer: number): Float64Array | undefined {
+  /** The stored column `key` and where `outer` starts in it, where every axis but the last is on a
+   *  stored point. Undefined for a slope of gm that the table has no column of. */
+  #storedLine(key: string, outer: number): { column: Column; at: number } | undefined {
     let at = 0;
     for (let d = 0; d < this.#last; d++) {
       const { i, t } = this.axes[d].reads[this.#indexOf(outer, d)];
       if (t !== 0) return undefined;
       at += i * this.#storedStep[d];
     }
-    return this.#stored.quantities.get(key)?.subarray(at);
+    const column = this.#stored.quantities.get(key);
+    return column && { column, at };
   }
 
   /** Reads `key` where vds = vgs into `out`, at the points [from, to) of the last axis. Each value is on
@@ -741,13 +759,15 @@ class FineTable {
     const vdsAt = (at: number): number | undefined => vds?.[Math.floor(at / step) % vds.length];
     const column = quantities.get(key);
     if (per === undefined) {
-      if (column) return (at) => column[at];
+      if (column) return (at) => valueAt(column, at);
       // At vds = 0 no vgs gives a current, so gm and its slopes are zero there.
       const [slope, gm] = [this.#slope(key), quantities.get('gm')!];
-      return (at) => (vdsAt(at) === 0 ? 0 : slope(at) * gm[at]);
+      return (at) => (vdsAt(at) === 0 ? 0 : slope(at) * valueAt(gm, at));
     }
     const unit = quantities.get(per)!;
-    const ratio = column ? (at: number) => column[at] / unit[at] : this.#slope(key);
+    const ratio = column
+      ? (at: number) => valueAt(column, at) / valueAt(unit, at)
+      : this.#slope(key);
     return (at) => {
       if (vdsAt(at) !== 0) return ratio(at);
       const r = this.#atZero && PER_BESIDE_ZERO.get(key) === per ? this.#atZero(key, at) : NaN;
@@ -771,43 +791,21 @@ const SHIFTED = new WeakMap<Grid, { readonly of: Grid; readonly shift: Shift }>(
  * later axes run through the moved points.
  */
 export function shiftedGrid(grid: Grid, shift: Shift): Grid {
-  const out: Grid = { ...grid };
+  const out = twinOf(grid);
   SHIFTED.set(out, { of: grid, shift });
   return out;
 }
 
 const FINE = new WeakMap<Grid, FineTable>();
-/** Every table that a read has used. */
-const TABLES = new Set<WeakRef<FineTable>>();
-/** A table keeps its curves and lines until this many reads in a row use other tables only. The tables
- *  that one design reads in turn then keep theirs for the next design, and those of another condition
- *  go. A design shown to be infeasible needs the most: its proof is repeated on each shifted table, so up
- *  to 20 000 reads lie between two uses of a table. */
-const KEEP_READS = 20_000;
-let reads = 0;
 function fineOf(stored: Grid): FineTable {
   let fine = FINE.get(stored);
   if (!fine) {
     const s = SHIFTED.get(stored);
     fine = s ? new FineTable(stored, s.shift, fineOf(s.of)) : new FineTable(stored);
     FINE.set(stored, fine);
-    TABLES.add(new WeakRef(fine));
   }
-  countRead(fine);
+  fine.use();
   return fine;
-}
-
-/** Counts a read of a table, and drops what the tables keep that were not read for a long time. */
-function countRead(fine: FineTable): void {
-  reads++;
-  // A shifted table reads the curves of the table without the shift too.
-  for (let t: FineTable | undefined = fine; t; t = t.unshifted) t.lastRead = reads;
-  if (reads % KEEP_READS === 0)
-    for (const ref of TABLES) {
-      const table = ref.deref();
-      if (!table) TABLES.delete(ref);
-      else if (reads - table.lastRead >= KEEP_READS) table.drop();
-    }
 }
 
 const STORED_READS = new WeakMap<Grid, readonly StoredRead[]>();
@@ -816,29 +814,48 @@ const STORED_READS = new WeakMap<Grid, readonly StoredRead[]>();
 export function storedReads(grid: Grid): readonly StoredRead[] {
   const read = originOf(grid).stored;
   const stored = SHIFTED.get(read)?.of ?? read;
+  const known = sourceOf(stored)?.facts;
+  if (known) return joinedReads(known);
   let out = STORED_READS.get(stored);
-  if (!out) {
-    const dVds = stored.axes.findIndex((a) => a.name === 'vds');
-    const vds = stored.axes[dVds]?.values;
-    const step = strides(stored.shape)[dVds];
-    const bad: StoredRead[] = [];
-    for (const [quantity, per] of READ_PER) {
-      // A slope of gm can have either sign.
-      if (SLOPES_OF_GM.has(quantity)) continue;
-      const x = stored.quantities.get(quantity);
-      const y = stored.quantities.get(per);
-      if (!x || !y) continue;
-      let points = 0;
-      for (let k = 0; k < x.length; k++) {
+  if (!out) STORED_READS.set(stored, (out = readStoredReads(stored)));
+  return out;
+}
+
+/** The same quantities from what is known of each length. */
+export const joinedReads = ({ storedReads: byLength }: GridFacts): StoredRead[] =>
+  [...READ_PER].flatMap(([quantity, per]) => {
+    const points = byLength
+      .flat()
+      .reduce((n, read) => (read.quantity === quantity ? n + read.points : n), 0);
+    return points > 0 ? [{ quantity, per, points }] : [];
+  });
+
+function readStoredReads(stored: Grid): StoredRead[] {
+  const dVds = stored.axes.findIndex((a) => a.name === 'vds');
+  const vds = stored.axes[dVds]?.values;
+  const step = strides(stored.shape)[dVds];
+  const bad: StoredRead[] = [];
+  for (const [quantity, per] of READ_PER) {
+    // A slope of gm can have either sign.
+    if (SLOPES_OF_GM.has(quantity)) continue;
+    const [over, under] = [stored.quantities.get(quantity), stored.quantities.get(per)];
+    if (!over || !under) continue;
+    const size = stored.shape[stored.shape.length - 1];
+    let points = 0;
+    for (let from = 0; from < lengthOf(over); from += size) {
+      const to = from + size;
+      // Where each column has one sign, every ratio is above zero or every one is below it.
+      if (signIn(over, from, to) * signIn(under, from, to) > 0) continue;
+      const [x, y] = [numbersOf(over, from, to), numbersOf(under, from, to)];
+      for (let k = 0; k < size; k++) {
         const r = x[k] / y[k];
         if (r > 0 && r < Infinity) continue;
-        if (!vds || vds[Math.floor(k / step) % vds.length] !== 0) points++;
+        if (!vds || vds[Math.floor((from + k) / step) % vds.length] !== 0) points++;
       }
-      if (points > 0) bad.push({ quantity, per, points });
     }
-    STORED_READS.set(stored, (out = bad));
+    if (points > 0) bad.push({ quantity, per, points });
   }
-  return out;
+  return bad;
 }
 
 // --- slices ---------------------------------------------------------------------------------------
@@ -852,7 +869,7 @@ interface Origin {
   readonly diode: boolean;
 }
 
-const ORIGINS = new WeakMap<GridHeader, Origin>();
+const ORIGINS = new WeakMap<GridColumns, Origin>();
 const originOf = (grid: Grid): Origin =>
   ORIGINS.get(grid) ?? { stored: grid, at: {}, diode: false };
 
@@ -918,17 +935,10 @@ function sliceOf(o: Origin, cut: (axis: FineAxis) => Cut): Grid {
           : o.stored.axes[d].values,
     }))
     .filter((_, d) => live[d]);
-  const gone = new Set(o.stored.axes.filter((_, d) => !live[d]).map((a) => a.name));
-  if (o.diode) gone.delete('vds');
-  const keys = quantitiesOf(o.stored).filter((k) => !gone.has(k));
+  const keys = [...o.stored.quantities.keys(), ...slopesGiven(o.stored)];
   if (o.diode) keys.push('vds');
   const shape = axes.map((a) => a.values.length);
-  let coords: Grid | undefined;
-  const quantities = new SliceColumns(new Set([...keys, ...axes.map((a) => a.name)]), (key) =>
-    axes.some((a) => a.name === key)
-      ? (coords ??= makeGrid(axes, new Map())).quantities.get(key)!
-      : column(o, cuts, key),
-  );
+  const quantities = new SliceColumns(keys, (key) => column(o, cuts, key));
   const grid: Grid = Object.freeze({
     axes: Object.freeze(axes.map((a) => Object.freeze(a))),
     shape: Object.freeze(shape),
@@ -1080,13 +1090,13 @@ export function fineLines(
   return {
     axes: left.map((d) => fine.axes[d]),
     value: (places, last) => {
-      countRead(fine);
+      fine.use();
       const outer = outerOf(places);
       return corners.reduce((sum, c) => sum + c.w * fine.alone(name, outer + c.outer, last), 0);
     },
     logs: (places) => {
       if (from.diode) throw new Error('A grid along vds = vgs has no curve of its own.');
-      countRead(fine);
+      fine.use();
       const outer = outerOf(places);
       return corners.map((c) => fine.logs(key, outer + c.outer));
     },

@@ -16,6 +16,7 @@ import type { LinedSheet } from './lines';
 import type { Item, Verdict } from './states';
 import type { SheetBlockReport } from './types';
 import { onlyPoint, pointBeyond, sizedVoltages, type SizedVoltages } from './sizedvoltages';
+import { columnOf } from '../read';
 
 const n = ekvTable();
 const p = signedMirrorDemo(n);
@@ -122,11 +123,11 @@ describe('the operating points of a circuit with typed sizes', () => {
   it('are left to the searches where not every range could be tried', () => {
     // The current is the same at each V_DS, so each output voltage holds the balance of the two transistors.
     const demo = generateDemoDevice({ vds: { min: 0, max: 1.8, step: 0.05 } });
-    const { shape, quantities } = demo.grid;
+    const { shape } = demo.grid;
     const row = shape[2];
-    const flat = quantities
-      .get('id')!
-      .map((_, i, id) => id[i + (18 - (Math.floor(i / row) % shape[1])) * row]);
+    const flat = columnOf(demo.grid, 'id')!.map(
+      (_, i, id) => id[i + (18 - (Math.floor(i / row) % shape[1])) * row],
+    );
     const table = withoutColumns(withColumns(demo, { id: flat }), ['gds']);
     const tables = { n: table, p: signedMirrorDemo(table) };
     const byItsName = Object.assign((name: string) => tables[name as 'n' | 'p'], {

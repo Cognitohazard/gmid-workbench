@@ -16,6 +16,7 @@
 // A MOS transistor is symmetric. Where the drain is below the source, the two change places, and the
 // current flows backward. Pure; zero DOM.
 
+import { Held } from '../grid';
 import { fineLines, type FineLines, type PointAxis, type Shift } from '../read';
 import type { DeviceTable, OutsideTable } from '../types';
 import { errorOf, type CurrentError } from './currenterror';
@@ -35,6 +36,8 @@ const WIDE = 3;
 
 /** How many points along V_GS are kept together. The limits read only a small part of a table. */
 const BLOCK = 32;
+/** The memory that one of them takes. */
+const BLOCK_BYTES = 8 * BLOCK + 128;
 
 /** The most points along an axis that are read one by one where the current is not shown to rise. */
 const FEW = 8;
@@ -125,6 +128,8 @@ class CurrentTable {
   #turns?: Turns;
   /** How far the current can be off. It is found at the first use too. */
   #error?: CurrentError;
+  /** What counts all of them. */
+  readonly #held = new Held(() => this.#drop());
   /** The number of blocks along V_GS. */
   readonly #blocks: number;
   readonly #hasVds: boolean;
@@ -166,26 +171,29 @@ class CurrentTable {
     if (this.#turns || !this.#of.isChecked) return this.#turns;
     const storedOf = ({ values, stored }: Volts): number[] =>
       Array.from(stored, (at) => values[at]);
-    this.#turns = turnsOf({
+    const turns = turnsOf({
       vds: this.#vds.stored,
       vsb: storedOf(this.#vsb),
       vgs: storedOf(this.#vgs),
       logs: (f, j) => this.#logs(this.#lines, f, this.#vsb.stored[j]),
     });
-    return this.#turns;
+    this.#turns = turns;
+    this.#held.grow(8 * turns.numbers);
+    return turns;
   }
 
   /** By how much the logarithm of the current can be off over a range. */
   #errorOver(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
     if (this.whole) return this.whole.#errorOver(g0, g1, b0, b1, g0, g1);
-    this.#error ??= this.#errorInCells();
+    let error = this.#error;
+    if (!error) {
+      this.#error = error = this.#errorInCells();
+      this.#held.grow(8 * error.numbers);
+    }
     const cells = (axis: Volts, lo: number, hi: number) =>
       [cellBelow(axis, lo), Math.max(cellAbove(axis, hi) - 1, cellBelow(axis, lo))] as const;
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
-    return this.#error.over(cells(D, d0, d1), cells(B, b0, b1), [
-      cellBelow(G, g0),
-      cellAbove(G, g1),
-    ]);
+    return error.over(cells(D, d0, d1), cells(B, b0, b1), [cellBelow(G, g0), cellAbove(G, g1)]);
   }
 
   /** The V_DS from which on the error of the current is known. */
@@ -235,17 +243,19 @@ class CurrentTable {
 
   #blockAt(key: number): number[] {
     let block = this.#read.get(key);
-    if (!block) this.#read.set(key, (block = new Array<number>(BLOCK).fill(NaN)));
+    if (!block) {
+      this.#read.set(key, (block = new Array<number>(BLOCK).fill(NaN)));
+      this.#held.grow(BLOCK_BYTES);
+    }
     return block;
   }
 
-  /** How many numbers it keeps. */
-  get numbers(): number {
-    return this.#read.size * BLOCK + (this.#turns?.numbers ?? 0) + (this.#error?.numbers ?? 0);
+  use(): void {
+    this.#held.use();
   }
 
-  /** Lets go of all of them. A later read calculates what it needs again. */
-  drop(): void {
+  /** Lets go of all that was read. A later read calculates what it needs again. */
+  #drop(): void {
     this.#read.clear();
     this.#turns = undefined;
     this.#error = undefined;
@@ -461,59 +471,18 @@ function isWide(axis: Volts, lo: number, hi: number): boolean {
 
 // --- the current of a transistor -------------------------------------------------------------------
 
-/** The currents of a table at one length that are kept for the next transistor of this length. */
-interface KeptLength {
-  readonly current: CurrentTable;
-  /** The other lengths of the same table, and the name of this one among them. */
-  readonly beside: Map<string, KeptLength>;
-  readonly key: string;
-  /** The place of its last use among the uses of all lengths. */
-  lastUse: number;
-}
-
-/** The most numbers that all the kept lengths hold together, 64 MB. One evaluation of a large sheet needs 8 MB.
- *  Without this limit, the memory grows each time that the designer tries another length. */
-const MOST_NUMBERS = 8e6;
-
-const LENGTHS = new WeakMap<DeviceTable, Map<string, KeptLength>>();
-/** The lengths of all tables. A table that nothing else uses still leaves the memory. */
-const KEPT = new Set<WeakRef<KeptLength>>();
-let uses = 0;
-
-/** Drops the lengths that were not used for the longest time, until the others hold at most `most` numbers.
- *  Returns how many they hold. */
-export function dropLengths(most: number): number {
-  const kept = [...KEPT].flatMap((ref) => {
-    const of = ref.deref();
-    if (of && of.beside.get(of.key) === of) return [of];
-    KEPT.delete(ref);
-    return [];
-  });
-  let numbers = kept.reduce((sum, { current }) => sum + current.numbers, 0);
-  for (const { current, beside, key } of kept.sort((a, b) => a.lastUse - b.lastUse)) {
-    if (numbers <= most) break;
-    numbers -= current.numbers;
-    current.drop();
-    beside.delete(key);
-  }
-  return numbers;
-}
+/** The currents of each table at the lengths that were read, for the next transistor of the same length. */
+const LENGTHS = new WeakMap<DeviceTable, Map<string, CurrentTable>>();
 
 function currentTable(asked: TableAtLength): CurrentTable {
   const { table, L, isDiode, isChecked } = asked;
   let beside = LENGTHS.get(table);
   if (!beside) LENGTHS.set(table, (beside = new Map()));
   const key = `${L} ${isDiode} ${isChecked}`;
-  let of = beside.get(key);
-  if (!of) {
-    dropLengths(MOST_NUMBERS);
-    const current = new CurrentTable(asked);
-    of = { current, beside, key, lastUse: 0 };
-    beside.set(key, of);
-    KEPT.add(new WeakRef(of));
-  }
-  of.lastUse = ++uses;
-  return of.current;
+  let current = beside.get(key);
+  if (!current) beside.set(key, (current = new CurrentTable(asked)));
+  current.use();
+  return current;
 }
 
 /** The range of a voltage. */

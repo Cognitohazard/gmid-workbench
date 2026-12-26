@@ -91,12 +91,20 @@ export async function loadDemoNoVsb(page: Page) {
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
 
+/** Opens the app as a browser that can't find a folder again does. Its entry `Files` opens the file chooser of the
+ *  page, which a test can answer. */
+export const withoutFolders = (page: Page): Promise<void> =>
+  page.addInitScript(() => {
+    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
+  });
+
 /** Confirm the import screen a selection of tables opens, with the values it was opened with,
- *  and wait for it to close: the tables join the bench only then. */
+ *  and wait until its files are read: each table joins the bench only then. */
 export async function confirmImport(page: Page) {
   const screen = page.locator('[data-import-screen="new"]');
   await screen.locator('[data-import-confirm]').click();
   await expect(screen).toHaveCount(0);
+  await expect(page.locator('.load')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
 }
 
 // Load a sheet into a SheetPanel from its grouped picker by title. Match the title as a
@@ -218,6 +226,11 @@ export async function openSettings(
   if (!(await dlg.isVisible())) await page.locator('[data-open-settings]').click();
   await dlg.locator(`[data-settings-nav="${section}"]`).click();
   await expect(dlg.locator(`[data-section="${section}"]`)).toBeVisible();
+  if (section === 'stored') {
+    // Each device is one row, which opens to its conditions.
+    const closed = dlg.locator('[data-stored-device] [aria-expanded="false"]');
+    while (await closed.count()) await closed.first().click();
+  }
   return dlg;
 }
 
@@ -360,14 +373,17 @@ export async function overlayTable(page: Page, device: string, condition?: strin
 }
 
 /** The tables Settings > Stored data lists, one row each, loaded or stored. */
-export const storedRows = (page: Page) => page.locator('dialog[data-settings] [data-stored-row]');
+export const storedRows = (page: Page, device = '') =>
+  page.locator(
+    `dialog[data-settings] [data-stored-row]${device ? `[data-device*="${device}"]` : ''}`,
+  );
 
 /** Take one table off the bench (and delete its stored copy) from Settings > Stored data: the
  *  device's table, or its table at one condition (the label the header's chips show). */
 export async function removeTable(page: Page, device: string, condition?: string) {
   await openSettings(page, 'stored');
-  let row = storedRows(page).filter({ hasText: device });
-  if (condition !== undefined) row = row.and(page.locator(`[data-condition="${condition}"]`));
+  const rows = storedRows(page, device);
+  const row = condition === undefined ? rows : rows.filter({ hasText: condition });
   await row.first().locator('[data-delete-table]').click();
   await closeSettings(page);
 }

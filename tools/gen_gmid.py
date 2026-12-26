@@ -33,18 +33,24 @@ need a full run:
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk \\
         --only sky130_fd_pr__pfet_01v8__ --add-length 1.04
 
+Each table is a CSV. Where Node and ``dist/table.mjs`` are there (``npm ci && npm run
+build``), the script also makes its table file (.gmid), which the app opens without reading
+the numbers. ``node dist/table.mjs pack <table.csv>`` makes it later, and on another machine.
+
 (Fetch the PDKs first, e.g. `volare enable --pdk sky130 <hash>` /
 `--pdk gf180mcu <hash>`; see data/pdk/PROVENANCE.md for the build used.)
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import functools
 import itertools
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,6 +82,10 @@ SOURCES = {
     "gf180mcu": "GF180MCU Open PDK gf180mcuD (c) GlobalFoundries PDK Authors; "
                 "Apache-2.0; derived data simulated with ngspice (not the model files)",
 }
+
+# The command that makes a table file (cli/table.ts). The build writes it.
+TABLE_COMMAND = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "dist", "table.mjs"))
 
 VGS_STEP = 0.008  # 10 mV is the workbench's gm/ID-fidelity bar; 8 mV clears it with margin.
 
@@ -598,6 +608,29 @@ def _with_length(path, L, vsbs, meta, head, simulate):
     return lines[:n + 1], stored
 
 
+def packer():
+    """The command line that makes the table file of a CSV (cli/table.ts), or None with the reason
+    where it cannot run here."""
+    node = shutil.which("node")
+    if not node:
+        return None, "Node is not installed"
+    if not os.path.exists(TABLE_COMMAND):
+        return None, "dist/table.mjs is not built (npm ci && npm run build)"
+    return [node, TABLE_COMMAND, "pack"], None
+
+
+def _pack(path, command):
+    """Make the table file beside the CSV at ``path``, where ``command`` can. The file of an
+    earlier sweep holds other numbers than the CSV has now, so it goes first. Returns what the
+    command says where it fails."""
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path.removesuffix(".mostab.csv") + ".gmid")
+    if not command:
+        return None
+    ran = subprocess.run([*command, path], capture_output=True, text=True, check=False)
+    return (ran.stderr.strip() or "stopped") if ran.returncode else None
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("pdk", choices=list(MATRIX))
@@ -614,7 +647,15 @@ def main(argv=None) -> None:
                     help="store more lengths between the listed ones, so that each is at most "
                          "RATIO times the one before it (default: %(default)s). For example, 1.2 "
                          "makes smaller tables, and 2 stores only the listed lengths")
+    ap.add_argument("--drop-csv", action="store_true",
+                    help="delete each CSV when its table file is made and every number in it is "
+                         "compared. --add-length needs the CSV")
     args = ap.parse_args(argv)
+    pack, no_pack = packer()
+    if args.drop_csv and no_pack:
+        ap.error(f"--drop-csv keeps only the table files, and {no_pack}")
+    if args.drop_csv and args.add_length is not None:
+        ap.error("--add-length needs the CSV that --drop-csv deletes")
     if not args.length_step > 1:
         ap.error("--length-step is a ratio above 1, for example 1.1")
     if args.add_length is not None and not 0 < args.add_length < math.inf:
@@ -639,10 +680,13 @@ def main(argv=None) -> None:
         print(f"== {pdk.name}: {ntab} tables ({len(spec['devices'])} devices x "
               f"{len(corners)} corners x {len(temps)} temps) into {outdir} "
               f"({sim}: {args.ngspice}) ==")
+        if no_pack:
+            print(f"The tables are CSV files only, because {no_pack}.")
         failures = 0    # decks that failed to run
         qa_faults = 0   # assembled tables that failed the sanity gate
         matched = 0     # tables that --only names
         not_added = 0   # finished tables that did not get the length of --add-length
+        not_packed = 0  # tables without a table file, though the command is there
         # product() iterates leftmost-slowest, so corner/temp stay outer and the
         # nominal (tt/typical, 27C) tables still generate first.
         for corner, temp, (subckt, t, vdd, LS) in itertools.product(corners, temps, spec["devices"]):
@@ -687,6 +731,9 @@ def main(argv=None) -> None:
                 print(f"[{'WARN' if warns else 'ok '}] {about}  L={_g(L)}u "
                       + ("is already stored" if warns is None
                          else f"added  {'; '.join(warns) or 'clean'}"))
+                if warns is not None and (why := _pack(out, pack)):
+                    not_packed += 1
+                    print(f"[FAIL] {about}  no table file: {why}")
                 continue
 
             rows, points, failed = simulate([(L, vsb) for L in LS for vsb in spec["vsb"]])
@@ -705,6 +752,13 @@ def main(argv=None) -> None:
                 faults.append(slope_fault)
             if faults:
                 qa_faults += 1
+            # A table that failed the gate gets none, and the one of an earlier sweep goes.
+            why = _pack(out, None if faults else pack)
+            if why:
+                not_packed += 1
+                faults.append(f"no table file: {why}")
+            elif args.drop_csv and not faults:
+                os.remove(out)
             tag = "FAIL" if faults else ("WARN" if warns else "ok ")
             print(f"[{tag}] {about}  "
                   f"{len(rows):6d} rows  {'; '.join(faults + warns) or 'clean'}")
@@ -713,12 +767,13 @@ def main(argv=None) -> None:
         if not_added:
             print(f"\n{not_added} table(s) did not get the length and are as they were — see "
                   f"above.", file=sys.stderr)
-            sys.exit(1)
-        if failures or qa_faults:
+        if failures or qa_faults or not_added or not_packed:
             if failures:
                 print(f"\n{failures} deck(s) failed to run — see above.", file=sys.stderr)
             if qa_faults:
                 print(f"{qa_faults} table(s) failed QA — see above.", file=sys.stderr)
+            if not_packed:
+                print(f"{not_packed} table(s) have no table file — see above.", file=sys.stderr)
             sys.exit(1)
         print(f"== done: {pdk.name} -> {outdir} ==")
 

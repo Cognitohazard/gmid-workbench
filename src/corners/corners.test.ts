@@ -1335,12 +1335,10 @@ describe('runCondition', () => {
     const V0 = 0.567023; // the demo at gm/ID = 12, L = 0.5\u00a0µm, body grounded
     const VDD = 2 * V0;
     const slower = (t: DeviceTable, dv: number): DeviceTable => {
-      const axisNames = new Set(t.grid.axes.map((a) => a.name));
       const axes = t.grid.axes.map((a) =>
         a.name === 'vgs' ? { name: a.name, values: a.values.map((v) => v + dv) } : a,
       );
-      const quantities = new Map([...t.grid.quantities].filter(([k]) => !axisNames.has(k)));
-      return retag({ ...t, grid: makeGrid(axes, quantities) }, 'ss');
+      return retag({ ...t, grid: makeGrid(axes, t.grid.quantities) }, 'ss');
     };
     const pmos: DeviceTable = {
       ...dev,

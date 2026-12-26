@@ -195,6 +195,10 @@
       const rest = candidates.length > 2 ? 'all but one' : 'one';
       return `${lineText(what)}. Remove the tables of ${rest} of them.`;
     }
+    if (issue && 'device' in issue && bench.isClosed(issue.device, key))
+      return lineText(
+        t`The table of ${nm(issue.device)} at ${conditionTextIn(primaryDevice, key)} is not open.`,
+      );
     return (
       issue &&
       conditionIssueText(issue, key, primaryDevice, undefined, deviceOf.nameOf)
@@ -255,7 +259,7 @@
     const readFor = async (doc: LinedSheet): Promise<void> => {
       for (const at of tablesRead(doc, device, [key], deviceOf)) {
         const uid = tableUid(at);
-        if (!read.has(uid)) read.set(uid, (await readValues(at)).table);
+        if (!read.has(uid)) read.set(uid, await readValues(at));
       }
     };
     /** A device with the values of its tables that are read. */

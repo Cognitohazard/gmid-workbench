@@ -9,6 +9,7 @@ import { readSheet, type FileSheet } from '../sheet/file';
 import { table } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
 import { worksOver, type WorksOver } from './worksover';
+import { numbersOf } from '../grid';
 
 const condition = (corner: string, share: number): DeviceTable => ({
   ...table,
@@ -18,7 +19,9 @@ const condition = (corner: string, share: number): DeviceTable => ({
     quantities: new Map(
       [...table.grid.quantities].map(([name, column]) => [
         name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => share * x) : column,
+        ['id', 'gm', 'gds', 'gmb'].includes(name)
+          ? numbersOf(column).map((x) => share * x)
+          : column,
       ]),
     ),
   },

@@ -7,6 +7,7 @@ import type {
   DerivedFallback,
   DeviceTable,
   Grid,
+  GridColumns,
   GridHeader,
   Scope,
   StoredRead,
@@ -23,7 +24,7 @@ import {
 } from '../namespace';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
 import { unreadHeader } from '../parse';
-import { columnOf, givesQuantity, storedReads } from '../read';
+import { columnOf, givesQuantity, joinedReads, storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
 import { createEngine, namesOf, parse, nameRefusal, refusal } from '../expr';
 import { quantityUnit, readUnit } from '../expr/units';
@@ -71,20 +72,20 @@ export function derivedForm(key: string, has: (name: string) => boolean): Derive
   );
 }
 
-/** Number of grid samples (= length of every materialized column). */
+/** Number of grid samples (= length of every column). */
 const gridSize = (grid: Grid): number => grid.shape.reduce((a, b) => a * b, 1);
 
 /** What a grid holds for the derived layer: what a read of it gives (quantitiesOf), then the scalars
  *  passed in. */
 export const tableHolds =
-  (grid: GridHeader, scalars: Readonly<Record<string, number>>) =>
+  (grid: GridColumns, scalars: Readonly<Record<string, number>>) =>
   (name: string): boolean =>
     givesQuantity(grid, name) || Object.prototype.hasOwnProperty.call(scalars, name);
 
 /**
  * A Scope over a grid: resolve a name to its full-length flat column.
  *
- * Resolution order: stored quantities (base + materialized axis columns) first,
+ * Resolution order: stored quantities (base + axis coordinates) first,
  * then standard derived quantities by name — a derived key (e.g. "ft", "vstar",
  * "gm_id") resolves by evaluating, against this same scope, the form this grid computes it by
  * (see derivedForm), so derived names are usable anywhere in an expression ("ft", "ft*2",
@@ -116,7 +117,7 @@ export function tableScope(grid: Grid, scalars: Record<string, number> = {}): Sc
       }
       if (name in scalars) return scalars[name];
       const column = columnAffixedAs(name);
-      return column === undefined ? undefined : grid.quantities.get(column);
+      return column === undefined ? undefined : columnOf(grid, column);
     },
   };
   return scope;
@@ -179,7 +180,7 @@ export interface FallbackNote {
  * is judged as if the table had none (see tableScope).
  */
 export function derivedFallbacks(
-  grid: GridHeader,
+  grid: GridColumns,
   scalars: Record<string, number> = {},
 ): FallbackNote[] {
   const has = tableHolds(grid, scalars);
@@ -252,7 +253,7 @@ const drawnNotes = (reads: readonly StoredRead[]): FallbackNote[] =>
 export function tableFallbacks(table: AnyTable): FallbackNote[] {
   return [
     ...derivedFallbacks(table.grid, metaScalars(table.meta)),
-    ...drawnNotes(table.facts ? table.facts.storedReads : storedReads(table.grid)),
+    ...drawnNotes(table.facts ? joinedReads(table.facts) : storedReads(table.grid)),
     ...identityNotes(table.meta),
   ];
 }
@@ -451,7 +452,7 @@ export function derive(table: DeviceTable, key: string): Float64Array {
   // A base quantity the namespace also derives (`gamma`) comes back as every expression reading
   // it sees it on this table: a stored column first. Any other name is computed by the form this
   // table reads it by (see derivedFallbacks for when that is not the definition).
-  const stored = BASE_KEYS.has(key) ? table.grid.quantities.get(key) : undefined;
+  const stored = BASE_KEYS.has(key) ? columnOf(table.grid, key) : undefined;
   if (stored) return stored;
   const scalars = metaScalars(table.meta);
   const form = derivedForm(key, tableHolds(table.grid, scalars)) ?? forms[0];

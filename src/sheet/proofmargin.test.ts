@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { sizeDevice } from '../device';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
@@ -43,12 +43,11 @@ function thresholds(raised: readonly (readonly [number, number])[]): DeviceTable
   const rows = vds.values.length * vsb.values.length;
   const quantities = new Map(
     [...wide.grid.quantities].flatMap(([name, column]) => {
-      if (wide.grid.axes.some((a) => a.name === name)) return [];
       const out = new Float64Array(raised.length * rows * kept);
       raised.forEach(([, by], l) => {
         for (let r = 0; r < rows; r++) {
           const from = r * vgs.values.length + first - Math.round(by / 0.01);
-          out.set(column.subarray(from, from + kept), (l * rows + r) * kept);
+          out.set(numbersOf(column, from, from + kept), (l * rows + r) * kept);
         }
       });
       return [[name, out] as const];

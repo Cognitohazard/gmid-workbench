@@ -2,10 +2,11 @@
 // random points of random stretches, and a part of a table to try it on. Outside the vitest glob, and not
 // exported from the package.
 
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import type { DeviceTable } from '../types';
 import type { Pass } from './calculate';
 import { NoSpan, type Range, type Span } from './span';
+import { columnOf } from '../read';
 import { SpanPass } from './stretches';
 
 /** A sequence of numbers from 0 to 1 that is the same in every run. */
@@ -91,10 +92,10 @@ export function outsideSpans(
 /** The part of a table where the voltage `axis` has the magnitudes that `keeps` says. */
 export function cutTable(t: DeviceTable, axis: string, keeps: (v: number) => boolean): DeviceTable {
   const { axes, quantities } = t.grid;
-  const along = quantities.get(axis)!;
+  const along = columnOf(t.grid, axis)!;
   const kept = <T extends { filter: Float64Array['filter'] }>(y: T, at: Float64Array) =>
     y.filter((_, i) => keeps(Math.abs(at[i])));
   const cut = axes.map((a) => (a.name === axis ? { ...a, values: kept(a.values, a.values) } : a));
-  const columns = [...quantities].map(([q, y]) => [q, kept(y, along)] as const);
+  const columns = [...quantities].map(([q, y]) => [q, kept(numbersOf(y), along)] as const);
   return { ...t, grid: makeGrid(cut, new Map(columns)) };
 }

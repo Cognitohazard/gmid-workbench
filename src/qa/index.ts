@@ -4,7 +4,18 @@
 // returns structured QAWarnings. canonicalizeTable() folds signed (PMOS) source
 // conventions into magnitudes, recording the polarity that was applied.
 
-import type { Axis, DeviceTable, Grid, Polarity, QAWarning, AnyTable, TableMeta } from '../types';
+import type {
+  AnyTable,
+  Axis,
+  DeviceTable,
+  Grid,
+  GridHeader,
+  Polarity,
+  QAWarning,
+  TableHeader,
+  TableMeta,
+  ValueFindings,
+} from '../types';
 import type { CharacterizedDevice, ConditionKey } from '../corners';
 import { conditionOf, extraScalar, tableTempC } from '../condition';
 import { FINGER_WIDTH, byFinger, fingerName, fingerWidthOf } from '../finger';
@@ -19,8 +30,8 @@ import {
   conditionText,
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
-import { flatIndex, interp1, strides } from '../grid';
-import { gdsAtZero } from '../read';
+import { flatIndex, interp1, numbersOf, sourceOf, strides, valueAt, type Column } from '../grid';
+import { columnOf, gdsAtZero } from '../read';
 import { UNIT_SPACE, andList, formatQuantity, withMinus } from '../units';
 import { tableLines } from '../netlist/tablelines';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
@@ -162,7 +173,11 @@ const VOLTAGE_KEYS: readonly string[] = BASE_QUANTITIES.filter((q) => q.unit ===
 // --- grid helpers ------------------------------------------------------------
 
 /** Index of a named axis in the grid, or -1 if absent. */
-function axisIndex(grid: Grid, name: string): number {
+/** The columns of a grid as numbers. The checks read each one several times. */
+const columnsOf = (grid: Grid): ReadonlyMap<string, Float64Array> =>
+  new Map([...grid.quantities].map(([key, col]) => [key, numbersOf(col)]));
+
+function axisIndex(grid: Pick<GridHeader, 'axes'>, name: string): number {
   return grid.axes.findIndex((a) => a.name === name);
 }
 
@@ -293,17 +308,48 @@ function fullDrive(grid: Grid): { at: number; where: string } | undefined {
   };
 }
 
+/** The number of the checks that read the values. A build in which one of them finds something else in some
+ *  table raises it (findings.test.ts), so that the app checks each table again. */
+const VERSION = 1;
+
+/** Whether the findings of a table are those of this build at the temperature that the table has now. */
+export const hasCurrentFindings = ({
+  facts: { findings },
+  meta,
+}: Pick<TableHeader, 'facts' | 'meta'>): boolean =>
+  findings?.version === VERSION && findings.temp === meta.temp;
+
+/** What the checks find in the values of a table. The import keeps it with the table, because it takes a read
+ *  of every value. */
+export function findingsIn(table: DeviceTable): ValueFindings {
+  const { meta, grid } = table;
+  const facts = sourceOf(grid)?.facts;
+  if (facts?.findings && hasCurrentFindings({ facts, meta })) return facts.findings;
+  return {
+    version: VERSION,
+    ...(meta.temp === undefined ? {} : { temp: meta.temp }),
+    list: checkValues(table),
+  };
+}
+
+/** Every finding of the data checks on a table. One without its values shows what an earlier check found in
+ *  them (hasCurrentFindings). */
+export const validate = (table: AnyTable): QAWarning[] => [
+  ...((table.facts ? table.facts.findings : findingsIn(table))?.list ?? []),
+  ...checkHeader(table),
+];
+
 /**
- * Run data-trust checks on a device table. Pure: never mutates the table.
+ * Run data-trust checks on the values of a device table. Pure: never mutates the table.
  * A check that reads an optional column the table lacks is skipped, and leaves a `not-checked`
  * information finding naming the column, so a skipped check never reads as a passed one. A check
  * of a column's own values (a sign, a range) has nothing to examine without that column, and
  * says nothing.
  */
-export function validate(table: DeviceTable): QAWarning[] {
+function checkValues(table: DeviceTable): QAWarning[] {
   const out: QAWarning[] = [];
   const grid = table.grid;
-  const q = grid.quantities;
+  const q = columnsOf(grid);
 
   const vgsAxisI = axisIndex(grid, 'vgs');
   const vgsAxis = vgsAxisI >= 0 ? grid.axes[vgsAxisI] : undefined;
@@ -731,6 +777,16 @@ export function validate(table: DeviceTable): QAWarning[] {
     });
   }
 
+  out.push(...idSign(table));
+  return out;
+}
+
+/** What the header lines, the axes and the names of the columns say of a table. No value is read. */
+function checkHeader(table: AnyTable): QAWarning[] {
+  const out: QAWarning[] = [];
+  const { grid } = table;
+  const q = grid.quantities;
+
   // --- what the table can be used for: the sweeps it does not carry ---
   // Information, not a defect: a table taken at one drain voltage, at one length, or with the
   // source tied to the body, is valid data and plots as it is. What it cannot do is answer for a
@@ -807,7 +863,8 @@ export function validate(table: DeviceTable): QAWarning[] {
   // columns and metadata only: a fallback where the table lacks a column the definition reads.
   const scalars = metaScalars(table.meta);
   const opPath = (n: string): boolean =>
-    (BASE_KEYS.has(n) && q.has(n)) || Object.prototype.hasOwnProperty.call(scalars, n);
+    (BASE_KEYS.has(n) && (q.has(n) || axisIndex(grid, n) >= 0)) ||
+    Object.prototype.hasOwnProperty.call(scalars, n);
   for (const def of DERIVED_QUANTITIES) {
     if (!q.has(def.key) || BASE_KEYS.has(def.key)) continue;
     const form = derivedForm(def.key, opPath)?.compiled.src ?? def.expr;
@@ -852,7 +909,6 @@ export function validate(table: DeviceTable): QAWarning[] {
     ...netlistLines(table),
     ...unreadFinger(table),
     ...smallestWidth(table),
-    ...idSign(table),
   );
   return out;
 }
@@ -903,7 +959,7 @@ function gdsAtZeroFindings({ grid }: DeviceTable): QAWarning[] {
   const id = grid.quantities.get('id')!;
   const step = strides(grid.shape);
   const wrong = fit.misfits.filter(
-    (at) => Math.abs(id[at]) <= NO_CURRENT * Math.abs(id[at + fit.toNext]),
+    (at) => Math.abs(valueAt(id, at)) <= NO_CURRENT * Math.abs(valueAt(id, at + fit.toNext)),
   );
   if (!wrong.length) return [];
   const first = grid.axes.flatMap(({ name, values }, d) => {
@@ -935,8 +991,8 @@ function gdsAtZeroFindings({ grid }: DeviceTable): QAWarning[] {
 function gmIdDent(table: DeviceTable): QAWarning[] {
   const { grid, meta } = table;
   const { W } = meta;
-  const gm = grid.quantities.get('gm');
-  const id = grid.quantities.get('id');
+  const gm = columnOf(grid, 'gm');
+  const id = columnOf(grid, 'id');
   const li = axisIndex(grid, 'l');
   const gi = axisIndex(grid, 'vgs');
   if (!gm || !id || gi < 0) return [];
@@ -1038,16 +1094,15 @@ const ZERO_JUDGED_ELSEWHERE: ReadonlySet<string> = new Set(['id', 'sth', 'sfl', 
  * ZERO_JUDGED_ELSEWHERE are left out.
  */
 function zeroColumns(table: DeviceTable): QAWarning[] {
-  const q = table.grid.quantities;
+  const q = columnsOf(table.grid);
   const id = q.get('id');
   if (!id) return [];
   const conducting: number[] = [];
   for (let i = 0; i < id.length; i++) if (id[i] !== 0) conducting.push(i);
   if (!conducting.length) return [];
-  const axes = new Set(table.grid.axes.map((a) => a.name));
   const out: QAWarning[] = [];
   for (const [key, col] of q) {
-    if (!BASE_KEYS.has(key) || axes.has(key) || ZERO_JUDGED_ELSEWHERE.has(key)) continue;
+    if (!BASE_KEYS.has(key) || ZERO_JUDGED_ELSEWHERE.has(key)) continue;
     if (!conducting.every((i) => col[i] === 0)) continue;
     const readers: string[] = [];
     const infinite: string[] = [];
@@ -1129,7 +1184,7 @@ const ASSUMED_TEMP_CONSEQUENCE =
 
 /** The condition dimensions the importer left out of the table's condition (TableMeta.unset),
  *  one warning each: the table matches only a condition that has no value for that dimension. */
-function unsetFindings(table: DeviceTable): QAWarning[] {
+function unsetFindings(table: AnyTable): QAWarning[] {
   return (table.meta.unset ?? []).map((name) => ({
     rule: 'condition-left-out',
     severity: 'warning',
@@ -1148,7 +1203,7 @@ function unsetFindings(table: DeviceTable): QAWarning[] {
  * its header could not be read is said by that header's own finding (unreadableHeaders), which
  * names what the file held instead of saying it declared none.
  */
-function filledFindings(table: DeviceTable): QAWarning[] {
+function filledFindings(table: AnyTable): QAWarning[] {
   return (table.meta.filled ?? []).flatMap((field): QAWarning[] => {
     if (field === 'temp')
       return unreadHeader(table.meta, 'temp')
@@ -1275,7 +1330,7 @@ const readValue = (meta: TableMeta, field: ReadField): string | undefined => {
  * another header of the same file gave the field its value (`# temp: 85` beside `# temp: 85C`),
  * nothing goes unread, and the finding says which value was read instead.
  */
-function unreadableHeaders(table: DeviceTable): QAWarning[] {
+function unreadableHeaders(table: AnyTable): QAWarning[] {
   return Object.entries(table.meta.extra ?? {}).flatMap(([key, value]): QAWarning[] => {
     const field = (Object.keys(HEADER_NAMES) as ReadField[]).find((f) =>
       (HEADER_NAMES[f] as readonly string[]).includes(key.toLowerCase()),
@@ -1303,7 +1358,7 @@ function unreadableHeaders(table: DeviceTable): QAWarning[] {
 }
 
 /** The two lines for a netlist (`# netlist-device:`, `# netlist-models:`) that cannot be read. */
-const netlistLines = (table: DeviceTable): QAWarning[] =>
+const netlistLines = (table: AnyTable): QAWarning[] =>
   tableLines(table).unread.map(({ key, text, reason }) => ({
     rule: 'unreadable-header',
     severity: 'warning',
@@ -1312,7 +1367,7 @@ const netlistLines = (table: DeviceTable): QAWarning[] =>
   }));
 
 /** A finger width that cannot be read. The width of the whole transistor then stands in for it. */
-function unreadFinger(table: DeviceTable): QAWarning[] {
+function unreadFinger(table: AnyTable): QAWarning[] {
   const said = extraScalar(table, FINGER_WIDTH);
   if (said === undefined || Number(said) > 0) return [];
   return [
@@ -1330,7 +1385,7 @@ function unreadFinger(table: DeviceTable): QAWarning[] {
 
 /** A smallest width above the finger width that the table was simulated at: the simulated device could
  *  then not be drawn, so one of the two headers is wrong. */
-function smallestWidth(table: DeviceTable): QAWarning[] {
+function smallestWidth(table: AnyTable): QAWarning[] {
   const { minWidth } = table.meta;
   const W = fingerWidthOf(table);
   if (W === undefined || minWidth === undefined || minWidth <= W) return [];
@@ -1357,7 +1412,7 @@ function smallestWidth(table: DeviceTable): QAWarning[] {
  */
 function idSign(table: DeviceTable): QAWarning[] {
   if (table.meta.polarity) return [];
-  const id = table.grid.quantities.get('id');
+  const id = columnOf(table.grid, 'id');
   if (!id) return [];
   let neg = 0;
   let nonzero = 0;
@@ -1485,15 +1540,7 @@ function validateFinger(
     }
   }
 
-  // Non-axis columns only: the grid materializes every axis as a column too, and an axis
-  // difference is the check above's finding, not a second one about quantities.
-  const columns = byFact(conditions, (t) => {
-    const axes = new Set(t.grid.axes.map((a) => a.name));
-    return [...t.grid.quantities.keys()]
-      .filter((k) => !axes.has(k))
-      .sort()
-      .join(', ');
-  });
+  const columns = byFact(conditions, (t) => [...t.grid.quantities.keys()].sort().join(', '));
   if (columns.size > 1) {
     // A missing column is not always a gap: a quantity with a lesser form (the γ-model noise
     // without sth or gmb) is read by it at that condition instead, and says so on its noise line.
@@ -1619,16 +1666,12 @@ export function canonicalizeTable(table: DeviceTable): DeviceTable {
   const grid = table.grid;
 
   // Magnitude for currents/conductances, the self- and junction capacitances, and
-  // non-axis voltages. Axis-name columns are skipped so the materialized axis
-  // column keeps matching its (untouched) axis.
+  // non-axis voltages.
   const magKeys = new Set<string>([...MAGNITUDE_KEYS, ...VOLTAGE_KEYS]);
-  const axisNames = new Set(grid.axes.map((ax) => ax.name));
 
-  const nextQ = new Map<string, Float64Array>();
-  for (const [key, col] of grid.quantities) {
-    if (magKeys.has(key) && !axisNames.has(key)) nextQ.set(key, absCopy(col));
-    else nextQ.set(key, col);
-  }
+  const nextQ = new Map<string, Column>();
+  for (const [key, col] of grid.quantities)
+    nextQ.set(key, magKeys.has(key) ? numbersOf(col).map(Math.abs) : col);
 
   const nextGrid: Grid = {
     axes: grid.axes,
@@ -1643,16 +1686,5 @@ export function canonicalizeTable(table: DeviceTable): DeviceTable {
     polarity: { device: pol.device, signedInput: false },
   };
 
-  return {
-    id: table.id,
-    grid: nextGrid,
-    meta: nextMeta,
-    passthrough: table.passthrough,
-  };
-}
-
-function absCopy(src: Float64Array): Float64Array {
-  const out = new Float64Array(src.length);
-  for (let i = 0; i < src.length; i++) out[i] = Math.abs(src[i]);
-  return out;
+  return { ...table, grid: nextGrid, meta: nextMeta };
 }

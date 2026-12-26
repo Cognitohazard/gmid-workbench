@@ -16,6 +16,7 @@ import {
   LookupError,
   LookupRangeError,
   metaScalars,
+  numbersOf,
   mismatch,
   missingShort,
   NO_LENGTH_SWEEP,
@@ -436,7 +437,10 @@ export function createSizing(o: {
       ...grid,
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- never changed after it is made
       quantities: new Map(
-        [...grid.quantities].map(([k, v]) => [k, PER_WIDTH_KEYS.has(k) ? v.map((x) => 2 * x) : v]),
+        [...grid.quantities].map(([k, v]) => [
+          k,
+          PER_WIDTH_KEYS.has(k) ? numbersOf(v).map((x) => 2 * x) : v,
+        ]),
       ),
     };
     const wideScalars = 'w' in scalars ? { ...scalars, w: 2 * scalars.w } : scalars;

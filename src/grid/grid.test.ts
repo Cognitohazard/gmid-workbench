@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeGrid, flatIndex, offHull } from './index';
 import type { Axis } from '../types';
+import { axisColumn } from '.';
 
 const ax = (name: string, vals: number[]): Axis => ({
   name,
@@ -22,14 +23,14 @@ describe('makeGrid', () => {
     expect(() => makeGrid([ax('vgs', [0, 0.5])], q)).toThrow();
   });
 
-  it('materializes axis columns broadcast row-major', () => {
+  it('gives the coordinate along an axis at every point, row-major', () => {
     // 2x3 grid over vgs (slow) and vds (fast)
     const id = Float64Array.from([0, 1, 2, 3, 4, 5]);
     const g = makeGrid([ax('vgs', [0, 1]), ax('vds', [0, 1, 2])], new Map([['id', id]]));
     expect([...g.shape]).toEqual([2, 3]);
     // vgs slowest: [0,0,0,1,1,1]; vds fastest: [0,1,2,0,1,2]
-    expect([...g.quantities.get('vgs')!]).toEqual([0, 0, 0, 1, 1, 1]);
-    expect([...g.quantities.get('vds')!]).toEqual([0, 1, 2, 0, 1, 2]);
+    expect([...axisColumn(g, 'vgs')!]).toEqual([0, 0, 0, 1, 1, 1]);
+    expect([...axisColumn(g, 'vds')!]).toEqual([0, 1, 2, 0, 1, 2]);
   });
 
   it('returns a frozen grid', () => {

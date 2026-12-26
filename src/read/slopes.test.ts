@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { UT } from '../constants';
 import { deriveColumn, readerNotes } from '../derive';
 import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { lookup } from '../lookup';
 import { familyCurvesXY } from '../series';
 import type { DeviceTable } from '../types';
@@ -29,7 +29,7 @@ function thinned(table: DeviceTable, keep: (vgs: number) => boolean): DeviceTabl
   const vgs = axes[axes.length - 1].values;
   const held = (_: number, i: number): boolean => keep(vgs[i % vgs.length]);
   const thin = axes.map((a, d) => (d < axes.length - 1 ? a : { ...a, values: vgs.filter(held) }));
-  const columns = [...quantities].map(([key, col]) => [key, col.filter(held)] as const);
+  const columns = [...quantities].map(([key, col]) => [key, numbersOf(col).filter(held)] as const);
   return { ...table, grid: makeGrid(thin, new Map(columns)) };
 }
 /** The table with a gate voltage at each multiple of `step` [mV]. */
@@ -51,7 +51,12 @@ function gap(table: DeviceTable, from: number, to: number): { dgm: number; d2gm:
 
 describe('the slopes of gm', () => {
   it('agree with the equation of the device, at and between the stored points', () => {
-    expect(quantitiesOf(demo.grid)).toEqual([...demo.grid.quantities.keys(), 'dgm', 'd2gm']);
+    expect(quantitiesOf(demo.grid)).toEqual([
+      ...demo.grid.quantities.keys(),
+      ...demo.grid.axes.map((a) => a.name),
+      'dgm',
+      'd2gm',
+    ]);
     const most = gap(demo, 0.1, 1.15);
     expect(most.dgm).toBeLessThan(0.003);
     expect(most.d2gm).toBeLessThan(0.012);

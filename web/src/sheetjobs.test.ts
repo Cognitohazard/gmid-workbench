@@ -1,15 +1,18 @@
 // Every question that a tab asks of a design is asked here about the lines of a sheet file, each as the
 // job that the tab sends.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  bytesOfBlock,
   compareNetlist,
   conditionKeyOf,
   conditionOf,
   groupDevices,
   headerOf,
+  inBlock,
   readSpice,
   sizedNetlist,
+  sourceOf,
   spiceCircuit,
   spiceText,
   tableContentHash,
@@ -35,11 +38,12 @@ import {
 
 const nmos = generateEkvDevice();
 /** The same numbers as a PMOS. */
-const pmos: DeviceTable = {
-  ...nmos,
-  id: { ...nmos.id, device: 'pmos' },
-  meta: { ...nmos.meta, polarity: { device: 'p', signedInput: false } },
-};
+const asPmos = (t: DeviceTable): DeviceTable => ({
+  ...t,
+  id: { ...t.id, device: 'pmos' },
+  meta: { ...t.meta, polarity: { device: 'p', signedInput: false } },
+});
+const pmos = asPmos(nmos);
 const [primary, load] = [nmos, pmos].map((t) => groupDevices([t])[0]);
 const at = conditionKeyOf(nmos.id);
 const deviceOf = Object.assign((name: string) => (name === 'pmos' ? load : undefined), {
@@ -161,9 +165,19 @@ describe('jobRunner', () => {
     ...t,
     id: { device: t.id.device, condition: { ...conditionOf(t.id), corner: 'ss' } },
   });
-  const tables = [nmos, pmos, ss(nmos), ss(pmos)];
+  /** With fewer voltages, because each test hands the tables over. */
+  const few = generateEkvDevice({
+    vds: { min: 0, max: 1.8, step: 0.3 },
+    vsb: { min: 0, max: 0.6, step: 0.3 },
+  });
+  const tables = [few, asPmos(few), ss(few), ss(asPmos(few))];
   const [n, p] = groupDevices(tables);
   const uid = (t: AnyTable): string => tableContentHash(t);
+  /** Each table as the page hands it over, with its values as one block. */
+  const handed = tables.map((t) => {
+    const packed = inBlock(t);
+    return [uid(t), headerOf(packed), bytesOfBlock(sourceOf(packed.grid)!.block)] as const;
+  });
   const keyAt = (corner: string) => ({ ...at, corner });
   const job = (...corners: string[]): SheetJob => ({
     ...{ kind: 'run', doc, settings, base: at },
@@ -195,12 +209,12 @@ describe('jobRunner', () => {
     const send = jobRunner((m) => replies.push(m));
     const last = () => replies.at(-1) as JobReply;
 
-    for (const t of tables.slice(0, 2)) send({ table: [uid(t), t] });
+    for (const table of handed.slice(0, 2)) send({ table: [...table] });
     send(request(1, job('tt'), tables.slice(2)));
     expect(last()).toEqual({ id: 1, ok: true, result: runJob(job('tt'), bench) });
 
     // A second condition: the two tables that it does not hold yet are enough.
-    for (const t of tables.slice(2)) send({ table: [uid(t), t] });
+    for (const table of handed.slice(2)) send({ table: [...table] });
     send(request(2, job('tt', 'ss'), []));
     expect(last()).toEqual({ id: 2, ok: true, result: runJob(job('tt', 'ss'), bench) });
 
@@ -208,5 +222,79 @@ describe('jobRunner', () => {
     send({ keep: tables.slice(2).map(uid) });
     send(request(3, job('tt'), tables.slice(0, 2)));
     expect(last()).toMatchObject({ id: 3, ok: false, error: expect.stringMatching(/not read/) });
+  });
+
+  // Several places in the core catch an error and go on, for example the size at one length. So a failed read
+  // must end the calculation from outside.
+  describe('on tables whose parts are read from a file', () => {
+    /** A file in memory, which this environment can read at once as a worker does. */
+    class File {
+      constructor(readonly bytes: Uint8Array) {}
+      slice = (from: number, to: number) => new File(this.bytes.slice(from, to));
+    }
+    let reads = 0;
+    let broken = Infinity;
+    beforeEach(() => {
+      vi.stubGlobal(
+        'Blob',
+        class {
+          constructor() {
+            return new File(new Uint8Array(1));
+          }
+        },
+      );
+      vi.stubGlobal(
+        'FileReaderSync',
+        class {
+          readAsArrayBuffer({ bytes }: File) {
+            if (bytes.length > 1 && reads++ === broken) throw new Error('The disk is gone.');
+            return bytes.buffer;
+          }
+        },
+      );
+    });
+    afterEach(() => void vi.unstubAllGlobals());
+
+    const JOBS: Record<string, SheetJob> = {
+      'a run': job('tt', 'ss'),
+      'a search for a length': { kind: 'find', ...wanted, keys: [keyAt('tt')], base: at },
+      'the errors of a run': { kind: 'errors', ...one, points: 'centre' },
+    };
+    const answered = runJob(job('tt'), bench) as ConditionRun[];
+    /** What the runner says of `asked` on tables that it gets now, where the read `failing` fails. */
+    const answersOf = (asked: SheetJob, failing = Infinity) => {
+      const said: unknown[] = [];
+      const send = jobRunner((m) => said.push(m));
+      [reads, broken] = [0, failing];
+      for (const [uid, header, bytes] of handed)
+        send({ table: [uid, header, new File(bytes) as unknown as Blob] });
+      send({ ...request(1, asked, []), runs: answered });
+      return said;
+    };
+
+    it.each(Object.entries(JOBS))('gives no result of %s where any read fails', (_, asked) => {
+      expect(answersOf(asked).at(-1)).toMatchObject({ ok: true });
+      const all = reads;
+      expect(all).toBeGreaterThan(10);
+      for (let failing = 0; failing < all; failing++) {
+        expect(answersOf(asked, failing).at(-1)).toMatchObject({
+          ok: false,
+          unread: expect.stringMatching(/./),
+        });
+        // No part is read after that.
+        expect(reads).toBe(failing + 1);
+      }
+    });
+
+    it('keeps nothing of a search that a failed read ended', () => {
+      const asked = JOBS['a search for a length'];
+      const reasons = { ...asked, kind: 'findwhy' } as SheetJob;
+      const whole = answersOf(reasons).at(-1);
+      const all = reads;
+      for (let failing = 0; failing < all; failing += 5) {
+        answersOf(asked, failing);
+        expect(answersOf(reasons).at(-1)).toEqual(whole);
+      }
+    });
   });
 });
