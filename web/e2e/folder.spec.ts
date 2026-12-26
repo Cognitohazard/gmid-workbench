@@ -141,6 +141,11 @@ async function sized(page: Page): Promise<string> {
   await expect(width(page)).not.toHaveValue('');
   return width(page).inputValue();
 }
+/** The gain of the same transistor, which tells a table from one with another gds. */
+async function gainOf(page: Page): Promise<string> {
+  await sized(page);
+  return sizingFields(page).locator('[data-bind="gm_gds"] input').inputValue();
+}
 
 const THREE = {
   'tt.gmid': gmidAt('tt'),
@@ -195,6 +200,11 @@ test('folder: the browser asks again, and no number shows before it is open', as
   await expect(verdict).toHaveText(/undetermined/i);
   await showView(page, 'viewer');
   await expect(page.locator('[data-empty="not-open"]')).toContainText('No tables open');
+  await showView(page, 'picker');
+  await page.getByRole('button', { name: /^Search/ }).click();
+  await expect(page.locator('.picker')).toContainText(
+    'No circuit is searched. The table of nmos_demo at tt is not open.',
+  );
   await lines(page).getByRole('button', { name: 'Open' }).click();
   await expect(lines(page)).toHaveCount(0);
   expect(await sized(page)).toBe(w);
@@ -283,7 +293,8 @@ test('folder: a file that is replaced, missing or damaged is named, and one with
 const filesOf = (page: Page, folder: string): Promise<string[]> =>
   page.evaluate(async (name) => {
     const root = await navigator.storage.getDirectory();
-    const at = await root.getDirectoryHandle(name);
+    let at = root;
+    for (const part of name.split('/')) at = await at.getDirectoryHandle(part);
     const names: string[] = [];
     for await (const n of (at as unknown as { keys: () => AsyncIterable<string> }).keys())
       names.push(n);
@@ -350,5 +361,166 @@ test('settings: a table that the browser keeps moves into a folder when it is sa
   await expect(folder).toHaveCount(0);
   await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 0, places: 0 });
   expect(await filesOf(page, 'my-tables')).toHaveLength(3);
+  expect(errors).toEqual([]);
+});
+
+/** Makes the CSV files of these names look as large as a set that the browser can't keep, until `areReal`. */
+const areLarge = (page: Page, names: string): Promise<void> =>
+  page.addInitScript((of) => {
+    const { get } = Object.getOwnPropertyDescriptor(Blob.prototype, 'size')!;
+    Object.defineProperty(File.prototype, 'size', {
+      get(this: File) {
+        const isLarge = new RegExp(of).test(this.name) && !sessionStorage.getItem('areReal');
+        return isLarge ? 9.6e9 : get!.call(this);
+      },
+    });
+  }, names);
+const areReal = (page: Page): Promise<void> =>
+  page.evaluate(() => sessionStorage.setItem('areReal', 'yes'));
+const saveOffer = (page: Page) => page.locator('[data-save-offer]');
+
+test('CSV files that are too large for the browser are written beside themselves as they are read', async ({
+  page,
+}) => {
+  await areLarge(page, 'mostab.csv$');
+  const errors = await openApp(page);
+  await write(page, 'my-tables', {
+    'nmos/tt.mostab.csv': Buffer.from(csvAt('tt')),
+    'nmos/ss.mostab.csv': Buffer.from(csvAt('ss', 1.1)),
+  });
+  await loadFolder(page, 'my-tables');
+  await expect(saveOffer(page)).toHaveText(
+    /^\s*save as \.gmid in\s+my-tables\s+· about 2\.7\sGB, and this browser keeps at most 1\sGB\s*$/,
+  );
+  const box = page.locator('[data-save-tables]');
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await expect(saveOffer(page)).toContainText(
+    'keeps at most 1 GB. The tables that do not fit are gone when you close the page.',
+  );
+  await box.check();
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt');
+  const w = await sized(page);
+  expect(await filesOf(page, 'my-tables/nmos')).toEqual([
+    'ss.gmid',
+    'ss.mostab.csv',
+    'tt.gmid',
+    'tt.mostab.csv',
+  ]);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 2, places: 1 });
+
+  await areReal(page);
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt');
+  expect(await sized(page)).toBe(w);
+  await expect(lines(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('CSV files that were chosen alone are written into a folder that the designer chooses', async ({
+  page,
+}) => {
+  await areLarge(page, 'mostab.csv$');
+  const errors = await openApp(page);
+  await write(page, 'my-tables', {});
+  await page.locator('.load input[type=file]').setInputFiles(csvFile('tt.mostab.csv', csvAt('tt')));
+  await expect(saveOffer(page)).toContainText(
+    /save as \.gmid in a folder that you\s+choose\s+· about 1\.3\sGB/,
+  );
+  // The designer closes the window of the browser, so the screen stays.
+  await page.evaluate(() => {
+    const w = window as unknown as { showDirectoryPicker: unknown };
+    const choose = w.showDirectoryPicker;
+    w.showDirectoryPicker = () => {
+      w.showDirectoryPicker = choose;
+      return Promise.reject(new DOMException('', 'AbortError'));
+    };
+  });
+  await page.locator('[data-import-confirm]').click();
+  await expect(page.locator('[data-import-confirm]')).toHaveAttribute('aria-busy', 'false');
+  expect(await filesOf(page, 'my-tables')).toEqual([]);
+
+  await choosesNext(page, 'my-tables');
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(1);
+  expect(await filesOf(page, 'my-tables')).toEqual(['tt.gmid']);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 1, places: 1 });
+  expect(errors).toEqual([]);
+});
+
+test('a browser that can write into no folder gives large tables as downloads', async ({
+  page,
+}) => {
+  await areLarge(page, 'mostab.csv$');
+  await page.addInitScript(() => {
+    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
+  });
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles(csvFile('tt.mostab.csv', csvAt('tt')));
+  await expect(saveOffer(page)).toContainText(/save as \.gmid files\s+· about 1\.3\sGB/);
+  const download = page.waitForEvent('download');
+  await confirmImport(page);
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('tt.gmid');
+  expect(readFileSync(await saved.path()).equals(gmidAt('tt'))).toBe(true);
+});
+
+test('a chosen file whose table is open shows this table, and a damaged one is named', async ({
+  page,
+}) => {
+  await openApp(page);
+  const input = page.locator('.load input[type=file]');
+  const file = (name: string, buffer: Buffer) => ({ name, mimeType: '', buffer });
+  await input.setInputFiles([file('tt.gmid', gmidAt('tt')), file('ss.gmid', gmidAt('ss', 1.1))]);
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt');
+  await input.setInputFiles(file('again.gmid', gmidAt('ss', 1.1)));
+  await expect(page.locator('[data-qa]')).toContainText('nmos_demo · demo · ss');
+  await expect(page.locator('[data-import-confirm]')).toHaveCount(0);
+
+  await input.setInputFiles(file('cut.gmid', gmidAt('tt').subarray(0, 90_000)));
+  await expect(page.locator('.qa.error')).toContainText(
+    /cut\.gmid is not imported\. The file is not complete, .+ of .+B\. Copy it again\./,
+  );
+});
+
+test('a CSV that differs from its table file is read again, and replaces the table file', async ({
+  page,
+}) => {
+  const errors = await openApp(page);
+  await write(page, 'my-tables', {
+    'tt.gmid': gmidAt('tt'),
+    'tt.csv': Buffer.from(csvAt('tt', 1.5)),
+    'ss.gmid': gmidAt('ss', 1.1),
+    'ss.csv': Buffer.from(csvAt('ss', 1.1)),
+  });
+  await loadFolder(page, 'my-tables');
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt');
+  const before = Number(await gainOf(page));
+  const line = lines(page);
+  await expect(line).toHaveText(/1 CSV file in my-tables differs from its \.gmid file\./);
+  await line.getByRole('button', { name: 'Read it' }).click();
+  await expect(saveOffer(page)).toHaveText(
+    /^\s*save as \.gmid in\s+my-tables\s+· replaces 1 file\s*$/,
+  );
+  await confirmImport(page);
+  await expect(line).toHaveCount(0);
+  await expect(conditionChips(page)).toHaveCount(2);
+  expect(await filesOf(page, 'my-tables')).toEqual(['ss.csv', 'ss.gmid', 'tt.csv', 'tt.gmid']);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 2, places: 1 });
+  await selectCondition(page, 'tt');
+  const gain = await gainOf(page);
+  expect(Number(gain) * 1.5).toBeCloseTo(before, 0);
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(2);
+  await expect(lines(page)).toHaveCount(0);
+  await selectCondition(page, 'tt');
+  expect(await gainOf(page)).toBe(gain);
   expect(errors).toEqual([]);
 });

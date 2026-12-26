@@ -79,12 +79,21 @@
     TableImport,
     type Joining,
     type NewTable,
+    type SaveTo,
     type Selection,
   } from './tableimport.svelte';
   import { TablePlaces, type PlaceState } from './tableplaces.svelte';
-  import type { TableFile } from './tablefiles';
+  import { baseName, type TableFile } from './tablefiles';
+  import { saveOffer, type SaveOffer } from './saveoffer';
   import { linesOf, type LineAct } from './tableline';
-  import { canRemember, chooseTarget, droppedFiles, type FoundFile, type Place } from './places';
+  import {
+    askToWrite,
+    canRemember,
+    chooseTarget,
+    droppedFiles,
+    type FoundFile,
+    type Place,
+  } from './places';
   import {
     applyRows,
     isAssumed,
@@ -118,7 +127,7 @@
     type SheetRow,
   } from './SettingsPanel.svelte';
   import { tableGroups, type TableItem } from './tablelist';
-  import { downloadCsv, downloadTable, saveInto } from './tablesave';
+  import { downloadCsv, downloadTable, outputOf, saveInto } from './tablesave';
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
   import {
     importSheetJSON,
@@ -1167,6 +1176,7 @@
   const reading = new TableImport({
     dimensions: () => $state.snapshot(dimensions) as ConditionDimension[],
     add: addTable,
+    save: writeCsvTable,
     note: (n) => (importErrors = [...importErrors, n]),
   });
 
@@ -1211,7 +1221,7 @@
   async function openSelection(files: readonly FoundFile[], isKept: boolean): Promise<void> {
     if (!files.length) return;
     const before = $state.snapshot(dimensions) as ConditionDimension[];
-    const { tables: found, refused, others } = await places.take(files);
+    const { tables: found, refused, others, open } = await places.take(files);
     const { rows: read, sheets, failed: unread } = await readSelection(others, before);
     const rows = [...found.map((f) => rowOfFile(f, before)), ...read];
     const failed = [
@@ -1230,8 +1240,12 @@
       if (err) errors.push(notImported(name, err));
     }
     openSheetFiles(opened);
-    if (rows.length || screen?.mode === 'new') showRows(rows, before, isKept, failed, errors);
-    else importErrors = [...notImportedFiles(failed), ...errors];
+    if (rows.length || screen?.mode === 'new')
+      return showRows(rows, before, isKept, failed, errors);
+    // Every table is on the bench, so the first one shows.
+    if (open.length === files.length)
+      select(tables.findIndex((d) => tableUid(d.table) === open[0]));
+    importErrors = [...notImportedFiles(failed), ...errors];
   }
   /** Shows the import screen with these rows, made with the dimensions `before`, or adds them to the open one. */
   function showRows(
@@ -1269,7 +1283,7 @@
     const isClear = (r: ImportRow): boolean => !names.some((n) => isAssumed(r, n));
     const clear = rows.filter(isClear);
     const { identities } = applyRows(clear, before, []);
-    reading.add(clear, identities as Identity[], isKept, []);
+    reading.add(clear, identities as Identity[], isKept);
     const others = rows.filter((r) => !isClear(r));
     if (others.length) showRows(others, before, isKept);
   }
@@ -1297,6 +1311,36 @@
     else if (kind === 'folder') loadMenu?.folder();
     else if (kind === 'files') loadMenu?.files();
     else if (kind === 'use') addFiles(places.others(state));
+    else if (kind === 'read' && state.folder) void readCsvs(state.folder);
+  }
+  /** Opens the import screen on the CSV files in a folder that differ from their table files. */
+  async function readCsvs(folder: Place): Promise<void> {
+    const before = $state.snapshot(dimensions) as ConditionDimension[];
+    const { rows, failed } = await readSelection(places.csvs(folder), before);
+    showRows(rows, before, keepNext, failed);
+  }
+  /** Asks where the tables of CSV files go. Undefined where the designer closes the window of the browser or
+   *  allows no writing. Call it in the event of a click. */
+  async function targetOf({ folder }: SaveOffer): Promise<SaveTo | undefined> {
+    if (!canRemember()) return {};
+    const target = folder ? (await askToWrite(folder)) && folder : await chooseTarget();
+    return target ? { folder: await places.folderOf(target) } : undefined;
+  }
+  /** Writes the table that a CSV file gave, and gives its table file where it is in a folder. */
+  async function writeCsvTable(
+    read: NewTable,
+    csv: FoundFile,
+    { folder }: SaveTo,
+  ): Promise<TableFile | undefined> {
+    if (!folder) {
+      downloadTable({ ...read, name: baseName(csv.path) });
+      return undefined;
+    }
+    const isBeside = folder.id === csv.place.id;
+    const name = baseName(isBeside ? csv.path : csv.file.name);
+    const file = await saveInto({ ...read, name }, folder, isBeside && places.differs(csv));
+    if (isBeside) places.wrote(csv);
+    return file;
   }
   /** Whether the bench has tables, and the file of none of them is open. */
   const isNoneOpen = $derived(
@@ -1329,8 +1373,8 @@
   /** Adds a table that was read to the bench. */
   function addTable(
     { values, table }: NewTable,
-    { stored: isKept, isShown, fileName, opened, dimensions: readWith }: Joining,
-  ) {
+    { stored: isKept, isShown, fileName, opened, isSaved, dimensions: readWith }: Joining,
+  ): void {
     const uid = tableUid(table);
     holdValues(uid, values);
     const bytes = values instanceof Blob ? values.size : values.byteLength;
@@ -1345,7 +1389,7 @@
       fileName,
       importedAt: Date.now(),
       stored,
-      ...(isKept && !stored ? { noRoom: true } : {}),
+      ...(isKept && !stored && !isSaved ? { noRoom: true } : {}),
       ...(from ? { from } : {}),
     };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
@@ -1692,6 +1736,7 @@
   function clearAll(): void {
     reading.stop();
     reading.close();
+    places.clear();
     clearValues();
     void clearTables();
     saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily: {} });
@@ -1762,7 +1807,11 @@
     const saved = tables.filter((d) => keys.includes(tableUid(d.table)));
     try {
       if (as === 'csv') for (const d of saved) await downloadCsv(d);
-      else if (!canRemember()) for (const d of saved) await downloadTable(d);
+      else if (!canRemember())
+        for (const d of saved) {
+          downloadTable(await outputOf(d));
+          delete d.noRoom;
+        }
       else {
         const target = await chooseTarget();
         if (target) await saveAll(saved, await places.folderOf(target));
@@ -1773,7 +1822,11 @@
   }
   async function saveAll(saved: readonly LoadedTable[], folder: Place): Promise<void> {
     for (const d of saved)
-      await places.saved(tableUid(d.table), await saveInto(d, folder), d.stored || keepNext);
+      await places.saved(
+        tableUid(d.table),
+        await saveInto(await outputOf(d), folder),
+        d.stored || keepNext,
+      );
   }
   /**
    * Delete one stored table: its stored copy, and the table on the bench. The active table hands
@@ -2899,11 +2952,19 @@
     bench={[...benchTables, ...reading.waiting]}
     failed={s.failed}
     stored={s.stored}
-    onconfirm={async (dims, rows, identities) => {
+    offerOf={(rows) =>
+      saveOffer(rows, {
+        limit: BROWSER_LIMIT,
+        room: s.stored ? BROWSER_LIMIT - browserBytes() : Infinity,
+        differs: (csv) => places.differs(csv),
+      })}
+    onconfirm={async (dims, rows, identities, offer) => {
+      const save = offer && (await targetOf(offer));
+      if (offer && !save) return [];
       const before = dimensions;
       dimensions = dims;
       importErrors = s.errors;
-      reading.add(rows, identities, s.stored, s.failed);
+      reading.add(rows, identities, s.stored, s.failed, save);
       screen = null;
       if (JSON.stringify(before) !== JSON.stringify(dims))
         await reconditionLoaded(before, dims, () => true);

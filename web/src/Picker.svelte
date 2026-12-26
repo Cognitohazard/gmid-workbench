@@ -199,6 +199,10 @@
       const rest = candidates.length > 2 ? 'all but one' : 'one';
       return `${lineText(what)}. Remove the tables of ${rest} of them.`;
     }
+    if (issue && 'device' in issue && bench.isClosed(issue.device, key))
+      return lineText(
+        t`The table of ${nm(issue.device)} at ${conditionTextIn(primaryDevice, key)} is not open.`,
+      );
     return (
       issue &&
       conditionIssueText(issue, key, primaryDevice, undefined, deviceOf.nameOf)

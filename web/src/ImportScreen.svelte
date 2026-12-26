@@ -31,6 +31,8 @@
     type ImportRow,
   } from './importscreen';
   import { markNames, unavailableNames } from './labels';
+  import { canRemember } from './places';
+  import type { SaveOffer } from './saveoffer';
 
   let {
     mode,
@@ -39,6 +41,7 @@
     failed = [],
     bench = [],
     stored,
+    offerOf,
     onconfirm,
     oncancel,
   }: {
@@ -53,13 +56,16 @@
     bench?: readonly TableStart[];
     /** Whether a new batch is kept in this browser after import or for this session only. */
     stored?: boolean;
-    /** Apply the screen, with the identity that each row gives its table. Resolves to why the bench
-     *  refuses that identity, per row (or undefined); when none is refused the bench has applied every
-     *  row. */
+    /** The offer to write the tables of these rows as table files, where there is one. */
+    offerOf?: (rows: readonly ImportRow[]) => SaveOffer | undefined;
+    /** Apply the screen, with the identity that each row gives its table, and with the offer that the
+     *  designer took. Resolves to why the bench refuses that identity, per row (or undefined); when none is
+     *  refused the bench has applied every row. */
     onconfirm: (
       dimensions: ConditionDimension[],
       rows: ImportRow[],
       identities: Identity[],
+      save: SaveOffer | undefined,
     ) => Promise<(string | undefined)[]>;
     oncancel: () => void;
   } = $props();
@@ -73,6 +79,8 @@
   let newName = $state('');
   let newKind = $state<ConditionDimension['kind']>('text');
   let addError = $state<string | null>(null);
+  const offer = $derived(offerOf?.(rows));
+  let isSaving = $state(true);
 
   const dimNames = $derived(dimensions.map((d) => dimensionName(d.name)));
   const groups = $derived(processGroups(rows));
@@ -163,6 +171,7 @@
       $state.snapshot(dimensions) as ConditionDimension[],
       rows,
       $state.snapshot(applied.identities) as Identity[],
+      isSaving ? offer : undefined,
     ).finally(() => (applying = false));
     if (refused.some((e) => e)) rows = rows.map((r, i) => ({ ...r, error: refused[i] }));
   }
@@ -401,7 +410,18 @@
       >{mode === 'new' ? `Import ${plural(rows.length, 'table', 'tables')}` : 'Apply'}</button
     >
     <button class="btn" onclick={oncancel} data-import-cancel>Cancel</button>
-    {#if mode === 'new'}
+    {#if offer}
+      <span class="note" data-save-offer>
+        <label class="save"
+          ><input type="checkbox" bind:checked={isSaving} data-save-tables />
+          {#if !canRemember()}save as .gmid files{:else if offer.folder}save as .gmid in
+            <span>{offer.folder.name}</span>{:else}save as .gmid in a folder that you choose{/if}</label
+        >
+        · {offer.why}{offer.isLost && !isSaving
+          ? '. The tables that do not fit are gone when you close the page.'
+          : ''}
+      </span>
+    {:else if mode === 'new'}
       <span class="note" data-import-retention>
         {stored
           ? 'Stored in this browser after import.'
@@ -577,5 +597,11 @@
   }
   .actions .note {
     margin: 0 0 0 var(--s-2);
+  }
+  .save {
+    color: var(--ink);
+  }
+  .save span {
+    font-family: var(--mono);
   }
 </style>

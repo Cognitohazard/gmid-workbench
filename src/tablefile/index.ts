@@ -87,7 +87,8 @@ const refused = (kind: string, message: string): FileRefusal => ({
   ok: false,
   errors: [{ kind, message }],
 });
-const damaged = (): FileRefusal =>
+/** What the app says of a table file whose bytes changed. */
+export const damagedFile = (): FileRefusal =>
   refused('damaged-file', 'The file is damaged. Copy it again, or load the CSV.');
 const cutOff = (missing: string): FileRefusal =>
   refused('cut-off-file', `The file is not complete, ${missing}. Copy it again.`);
@@ -128,11 +129,11 @@ export function openTableFile(
   const json = head.slice(FIRST, at);
   const isWhole = json.length === at - FIRST && sumOf(json) === first.sum;
   const header = isWhole ? readHeader(new TextDecoder().decode(json)) : undefined;
-  if (!header) return damaged();
+  if (!header) return damagedFile();
   const { lines, csv, axes, columns, parts, hash, formerHash, facts, findings } = header;
   const end = at + parts.starts[parts.starts.length - 1];
   const [has, needs] = [size, end].map((n) => formatQuantity(n, 'B', 3));
-  if (size !== end) return size < end ? cutOff(`${has} of ${needs}`) : damaged();
+  if (size !== end) return size < end ? cutOff(`${has} of ${needs}`) : damagedFile();
 
   // The code that reads the start of a CSV reads the lines. It looks for a row of numbers below them.
   const start = importStart([...lines, '0'].join('\n'), hints);
@@ -145,7 +146,7 @@ export function openTableFile(
     named.axes.length !== axes.length ||
     !named.axes.every(isAxis)
   )
-    return damaged();
+    return damagedFile();
   const grid = { axes, shape: axes.map((a) => a.values.length), quantities: new Set(names) };
   const passthrough = passthroughKeys(grid);
   // This build can know a column that the build before carried along. Its answers can then be others.

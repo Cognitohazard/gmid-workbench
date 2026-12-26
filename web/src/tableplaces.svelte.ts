@@ -6,7 +6,7 @@
 // no calculated number.
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { hasCurrentFacts, type ConditionDimension } from '@gmid/mostab-core';
+import { damagedFile, hasCurrentFacts, type ConditionDimension } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
 import { putFileEntry, putPlace, type FilePlace, type LoadedTable } from './devstore';
 import { askToRead, filesAt, isSamePlace, mayRead, type FoundFile, type Place } from './places';
@@ -296,6 +296,13 @@ export class TablePlaces {
     const { opened, refused } = await openFiles(files, this.bench.dimensions());
     const marks = this.#tables().map((d) => d.table.csv);
     const tables: TableFile[] = [];
+    const open: string[] = [];
+    const serve = async (file: TableFile): Promise<boolean> => {
+      const served = await this.#serve(file);
+      if (served === 'damaged') refused.push({ ...damagedFile(), found: file.found });
+      else if (served) open.push(...served);
+      return !!served;
+    };
     const others: FoundFile[] = files.filter((f) => !/\.(gmid|csv)$/i.test(f.path));
     const isAt =
       (place: Place) =>
@@ -305,7 +312,7 @@ export class TablePlaces {
       const listed = files.filter((f) => f.place === place);
       const own = opened.filter(isAt(place));
       if (!place.isFolder) {
-        for (const file of own) if (!(await this.#serve(file))) tables.push(file);
+        for (const file of own) if (!(await serve(file))) tables.push(file);
         others.push(...(await csvsOf(listed, opened)).alone);
         continue;
       }
@@ -318,30 +325,33 @@ export class TablePlaces {
       const there = own.map((f) => f.at(now));
       const more = this.#match(now, there, refused.filter(isAt(place)));
       tables.push(...more);
-      for (const file of there) if (!more.includes(file)) await this.#serve(file);
+      for (const file of there) if (!more.includes(file)) await serve(file);
       const { alone, differ } = await csvsOf(listed, own, marks);
-      this.#setCsvs(now.id, differ);
-      others.push(...alone);
+      const inPlace = (f: FoundFile): FoundFile => ({ ...f, place: now });
+      this.#setCsvs(now.id, differ.map(inPlace));
+      others.push(...alone.map(inPlace));
     }
     this.bench.opened();
-    return { tables, others, refused };
+    return { tables, others, refused, open };
   }
 
-  /** Gives a file to the tables that wait for it. Gives whether the bench holds its table. */
-  async #serve(file: TableFile): Promise<boolean> {
+  /** Gives a file to the tables that wait for it. Gives the uids of the tables that had their values before, or
+   *  undefined where the bench doesn't hold the table of the file. */
+  async #serve(file: TableFile): Promise<string[] | 'damaged' | undefined> {
     const { place } = file.found;
     const same = this.#tables().filter((d) => keyIn(d) === file.key);
+    const open = same.map((d) => tableUid(d.table)).filter((uid) => !unread.has(uid));
     for (const d of same) {
       if (d.from) {
         if (unread.has(tableUid(d.table))) this.#take(d, file, place);
-        continue;
+      } else if (place.handle) {
+        // The browser deletes its copy of the table, so every number of the file is compared before.
+        const read = await checkValues(d.table, file.values).catch(() => 'unread');
+        if (read === 'unread') return 'damaged';
+        this.#take(d, file, place);
       }
-      // The browser deletes its copy of the table, so every number of the file is compared before.
-      const isWhole = async (): Promise<boolean> =>
-        (await checkValues(d.table, file.values).catch(() => 'unread')) !== 'unread';
-      if (place.handle && (await isWhole())) this.#take(d, file, place);
     }
-    return same.length > 0;
+    return same.length ? open : undefined;
   }
 
   /** The app wrote the table `uid` into `file`, and the bench reads it from there from now on. The browser
@@ -390,6 +400,27 @@ export class TablePlaces {
   csvs(folder: Place): readonly FoundFile[] {
     return this.#csvs.get(folder.id) ?? [];
   }
+  /** Forgets every place, with the tables of the bench. */
+  clear(): void {
+    this.#places.clear();
+    this.#gone.clear();
+    this.#others.clear();
+    this.#csvs.clear();
+    this.#listed.clear();
+    this.#given.clear();
+  }
+
+  /** Whether a CSV file differs from the table file beside it. */
+  differs({ place, path }: FoundFile): boolean {
+    return this.csvs(place).some((f) => f.path === path);
+  }
+  /** The table file of a CSV file was written. */
+  wrote({ place, path }: FoundFile): void {
+    this.#setCsvs(
+      place.id,
+      this.csvs(place).filter((f) => f.path !== path),
+    );
+  }
   /** Leaves out the line about these CSV files until one of them changes. */
   closeCsvs(folder: Place): void {
     const now = { ...folder, closedCsvs: stampOf(this.csvs(folder)) };
@@ -406,6 +437,8 @@ interface Chosen {
   readonly refused: readonly RefusedFile[];
   /** The CSV files that no table file was made from, and every file of another kind. */
   readonly others: readonly FoundFile[];
+  /** The uids of the tables that were open before, in the order of their files. */
+  readonly open: readonly string[];
 }
 
 const fromOf = ({ found, key }: TableFile, place: Place): FilePlace => ({

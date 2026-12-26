@@ -7,6 +7,7 @@
 
 import {
   conditionPartText,
+  damagedFile,
   hasCurrentFacts,
   hasCurrentFindings,
   importStart,
@@ -27,7 +28,7 @@ import {
   type ImportNote,
   type ImportRow,
 } from './importscreen';
-import type { FoundFile } from './places';
+import type { FoundFile, Place } from './places';
 import { checkValues, pagePort, startPort, type Port } from './sheetEvaluator.svelte';
 import type { FromWorker } from './sheetjobs';
 import type { TableFile } from './tablefiles';
@@ -95,8 +96,15 @@ export interface NewTable {
   readonly table: TableHeader;
 }
 
+/** Where the tables of CSV files are written: into a folder, or as downloads where there is none. */
+export interface SaveTo {
+  readonly folder?: Place;
+}
+
 /** The files of one confirmed import screen. */
 interface Batch {
+  /** Where the designer wants the tables of its CSV files, or undefined where they are not written. */
+  readonly save: SaveTo | undefined;
   /** The tables that they gave, by uid, with the file of each. */
   readonly tables: Map<string, { readonly name: string; readonly filled: TableMeta['filled'] }>;
   /** Whether the bench went over to the first of its tables, or leaves the active one. */
@@ -104,8 +112,7 @@ interface Batch {
 }
 
 /** A file that waits to be read. */
-interface WaitingFile {
-  readonly file: File;
+interface WaitingFile extends FoundFile {
   /** The table file, which is not read. */
   readonly opened?: TableFile;
   /** What the import screen says of it. */
@@ -149,6 +156,8 @@ export interface Joining {
   readonly fileName: string;
   /** The table file that has its values. */
   readonly opened?: TableFile;
+  /** A download has the table, so it is not lost with the page. */
+  readonly isSaved: boolean;
   /** The dimensions of the bench when the file was read. */
   readonly dimensions: readonly ConditionDimension[];
 }
@@ -231,6 +240,8 @@ export class TableImport {
   /** How many of their bytes are read. */
   #ahead = $state(0);
   #isReading = $state(false);
+  /** Whether the table of the current file joins the bench now. */
+  #isJoining = false;
   /** How many files the list had when the designer stopped it, or 0. */
   #stoppedOf = $state(0);
   /** The time that is left in ms, known from the end of the first file on. */
@@ -246,6 +257,8 @@ export class TableImport {
       dimensions: () => readonly ConditionDimension[];
       /** Adds a table to the bench. */
       add: (read: NewTable, how: Joining) => void;
+      /** Writes the table of a CSV file, and gives the table file where it is in a folder. */
+      save: (read: NewTable, csv: FoundFile, to: SaveTo) => Promise<TableFile | undefined>;
       /** Hears about a file whose table did not join the bench. */
       note: (n: ImportNote) => void;
     },
@@ -295,22 +308,24 @@ export class TableImport {
   }
 
   /** Adds the files of a confirmed import screen to the end of the list, each with the identity that its
-   *  row gives its table. `refused` are the files that the screen named as not imported. */
+   *  row gives its table. `refused` are the files that the screen named as not imported, and `save` says where
+   *  the tables of CSV files are written, if they are. */
   add(
     rows: readonly ImportRow[],
     identities: readonly Identity[],
     stored: boolean,
-    refused: Selection['failed'],
+    refused: Selection['failed'] = [],
+    save?: SaveTo,
   ): void {
     const named = refused.map((f) => ({ name: f.name, why: f.error, isTooLarge: false }));
     this.#refused = [...this.#refused, ...named];
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
-    const batch: Batch = { tables: new Map(), isSettled: false };
+    const batch: Batch = { save, tables: new Map(), isSettled: false };
     const list = [...this.#files];
     for (const [i, { name, table, from, cells, declared }] of rows.entries()) {
-      const { file, opened, dimensions } = from!;
+      const { dimensions, ...found } = from!;
       const row = $state.snapshot({ name, startedWith: dimensions, set: { cells, declared } });
-      const waiting = { file, opened, row, table: { ...table, ...identities[i] }, stored, batch };
+      const waiting = { ...found, row, table: { ...table, ...identities[i] }, stored, batch };
       if (!list.some((f) => isSame(f, waiting))) list.push(waiting);
     }
     this.#files = list;
@@ -327,8 +342,9 @@ export class TableImport {
   /** Stops the reading. The tables that are read stay. */
   stop(): void {
     this.#stoppedOf = this.#files.length;
-    this.#files = this.#files.slice(0, this.#ended);
-    this.#isReading = false;
+    // A table that is written now joins the bench.
+    this.#files = this.#files.slice(0, this.#ended + (this.#isJoining ? 1 : 0));
+    this.#isReading = this.#isJoining;
     for (const { stop } of this.#readings.values()) stop();
     this.#readings.clear();
     this.#hearShares();
@@ -354,8 +370,11 @@ export class TableImport {
       const { end, dimensions } = this.#readings.get(from)!;
       const got = await end;
       if (!got) return; // stopped
-      if ('read' in got) this.#join(got.read, from, dimensions);
-      else
+      if ('read' in got) {
+        this.#isJoining = true;
+        await this.#join(got.read, from, dimensions);
+        this.#isJoining = false;
+      } else
         this.#unread = [...this.#unread, { name, why: got.refused, isTooLarge: !!got.isTooLarge }];
       this.#readings.delete(from);
       this.#bytes += bytesIn([from]);
@@ -363,7 +382,7 @@ export class TableImport {
       this.#hearShares();
     }
     this.#isReading = false;
-    if (!this.unread.length && !this.changed.length) this.close();
+    if (!this.isStopped && !this.unread.length && !this.changed.length) this.close();
   }
 
   /** Starts the reading of the current file and of those after it that can be read at the same time. */
@@ -378,9 +397,13 @@ export class TableImport {
     }
   }
 
-  #join(read: NewTable, from: WaitingFile, dimensions: readonly ConditionDimension[]): void {
+  async #join(
+    read: NewTable,
+    from: WaitingFile,
+    dimensions: readonly ConditionDimension[],
+  ): Promise<void> {
     const { table } = read;
-    const { batch, stored, file, opened } = from;
+    const { batch, stored, file } = from;
     const uid = tableUid(table);
     // The same table twice in one import is one table: the first occurrence stands. Two files can hold
     // one table and differ in what they declare (one states the `tt` the other leaves to the default):
@@ -398,11 +421,36 @@ export class TableImport {
       return;
     }
     batch.tables.set(uid, { name: file.name, filled });
+    const saved = from.opened ? undefined : await this.#save(read, from);
+    const opened = from.opened ?? saved?.file;
     const isShown = !batch.isSettled;
     batch.isSettled = true;
-    this.bench.add(read, { stored, isShown, fileName: file.name, opened, dimensions });
+    this.bench.add(opened ? { table, values: opened.values } : read, {
+      stored,
+      isShown,
+      fileName: file.name,
+      opened,
+      isSaved: !!saved,
+      dimensions,
+    });
     const changed = changedFile(from, table, dimensions);
     if (changed) this.changed = [...this.changed, changed];
+  }
+
+  /** Writes a table where the designer wants it. A table that is not written joins the bench as it was read. */
+  async #save(
+    read: NewTable,
+    from: WaitingFile,
+  ): Promise<{ readonly file?: TableFile } | undefined> {
+    const { save } = from.batch;
+    if (!save) return undefined;
+    try {
+      return { file: await this.bench.save(read, from, save) };
+    } catch (e) {
+      const { name } = from.file;
+      this.bench.note({ name, what: 'is not saved as .gmid', why: (e as Error).message });
+      return undefined;
+    }
   }
 
   /** Works out how far the reading is, and once in a while the time that is left. */
@@ -426,7 +474,7 @@ async function tableIn(opened: TableFile, { id, meta }: TableStart): Promise<Fil
   const checked = await checkValues(table, values).catch((e: unknown) => (e as Error).message);
   if (typeof checked === 'object') return { read: { values, table: checked } };
   return {
-    refused: checked === 'unread' ? 'damaged. Copy the file again, or load the CSV.' : checked,
+    refused: checked === 'unread' ? damagedFile().errors[0].message : checked,
   };
 }
 
