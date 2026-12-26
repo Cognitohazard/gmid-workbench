@@ -43,6 +43,12 @@ describe('a sum of products', () => {
     expect(new Sums().of([third, third, third, productOf(['a'], -1)]).k).toBe(0);
   });
 
+  it('of plain numbers is a number, and zero where only rounding is left of it', () => {
+    const sum = (...of: number[]) => new Sums().of(of.map((k) => productOf([], k)));
+    expect(sum(0.5, 2, -1)).toEqual(productOf([], 1.5));
+    expect(sum(0.1, 0.2, -0.3)).toEqual({ k: 0, of: new Map() });
+  });
+
   it('reads each term of its parts, and is written with them', () => {
     const sums = new Sums();
     const share = times(a, sums.of([a, productOf(['b'], -1)]), -1);

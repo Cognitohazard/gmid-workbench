@@ -39,6 +39,7 @@ import {
   addressOf,
   isObject,
   joinProvide,
+  sameStructure,
   type DeviceNodes,
   type SheetAxis,
   type SheetCheck,
@@ -98,7 +99,8 @@ export interface FileRead {
   readonly design?: FileDesign;
   /** What the calculation reads, with the lines of each block whose sheet is in the file. A part that a
    *  finding names is left out. One that `notYet` names is there only where the count of the statements
-   *  reads it. So with one of the two, the lines are not yet the design of the file. */
+   *  reads it. So with one of the two, the lines are not yet the design of the file. The lines are not to be
+   *  changed. For another design, change the file and read it again. */
   readonly lines?: LinedSheet;
   readonly findings: readonly FileFinding[];
   readonly notYet: readonly NotYet[];
@@ -572,7 +574,8 @@ function linesOfFile(
     notInFile: [...notInFile.values()],
   });
   if (isBlock) return { lines, ...others() };
-  const whole = withCopies(lines);
+  // Before the count, which would plan the sheet by itself.
+  const whole = withSharedPlan(withCopies(lines));
   // Two blocks can have one sheet, and the finger widths of a loop have one fault.
   const told = new Set<string>();
   const written = at(file).written as FileSheet;
@@ -741,9 +744,34 @@ function readBoth(
   sheet: Checked<FileSheet>,
   design?: Checked<FileDesign>,
 ): FileRead {
-  const { lines, notYet, notInFile } = linesOfFile(join(sheet, design), sheet);
+  const { lines: own, notYet, notInFile } = linesOfFile(join(sheet, design), sheet);
   const findings = [...sheet.findings, ...(design?.findings ?? [])];
-  return { file, lines: withLeftOut(lines, [...findings, ...notYet]), findings, notYet, notInFile };
+  const lines = withSharedPlan(withLeftOut(own, [...findings, ...notYet]));
+  return { file, lines, findings, notYet, notInFile };
+}
+
+/** The sheets that were read, by their text without the typed values. A sheet that nothing else uses leaves the
+ *  memory, and its text with it. */
+const READ = new Map<string, WeakRef<LinedSheet>>();
+const FORGET = new FinalizationRegistry<string>((text) => {
+  if (!READ.get(text)?.deref()) READ.delete(text);
+});
+
+/** Notes which sheet that was read before states the same except for its typed values (sameStructure). What the
+ *  tool searches for and in which order depends on none of them, and finding it can take longer than the
+ *  calculation. So an edit of a number doesn't choose it again. */
+function withSharedPlan(lines: LinedSheet): LinedSheet {
+  const untyped = (p: LinedVar): LinedVar => (Number.isFinite(p.value) ? { ...p, value: 0 } : p);
+  const text = JSON.stringify(lines, (key, x: unknown) =>
+    // The values that a sheet sets in a block stand under the same key, as an object.
+    key === 'params' && Array.isArray(x) ? (x as LinedVar[]).map(untyped) : x,
+  );
+  const first = READ.get(text)?.deref();
+  if (!first) {
+    READ.set(text, new WeakRef(lines));
+    FORGET.register(lines, text);
+  } else if (first !== lines) sameStructure(lines, first);
+  return lines;
 }
 
 /** The lines with what they leave out. A warning leaves out nothing that the sheet has. */

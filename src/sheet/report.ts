@@ -1596,10 +1596,11 @@ export class Report {
     return wire === GROUND || levels.some((l) => l.wire === wire);
   }
 
-  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. The
-   *  tree has the sheet as the file states it. The circuit has the expressions of the searches too. */
+  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. They are
+   *  the values of this sheet as its file states it, without the searches. The tree can come from another sheet
+   *  with other values (sameStructure). */
   private get bounds(): Bounds {
-    const { at } = this.pass.of.circuit.tree.top;
+    const { at } = this.pass.of.circuit.top;
     const rounding = CURRENT_ROUNDING * this.largestCurrent;
     return (this.ownBounds ??= boundsOf(asStated(at as LinedSheet), rounding));
   }
