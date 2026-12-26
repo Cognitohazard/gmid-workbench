@@ -9,7 +9,7 @@
 // Pure, deterministic, zero DOM imports.
 
 import type { DeviceTable, ImportError, ImportHints, ImportResult, QAWarning } from '../types';
-import { mostabHeaderKeys, parseMostabCsv } from '../parse';
+import { mostabHeaderKeys, parseMostabCsv, type Bytes } from '../parse';
 import { REQUIRED_KEYS } from '../namespace';
 import { packGrid } from '../grid';
 import { withGateCapacitance } from '../derive';
@@ -44,7 +44,7 @@ const WITHOUT_VGS: ReadonlySet<string> = new Set([
  * Optional axes (l, vds, vsb) are NOT required here — a consumer that needs a particular
  * axis (e.g. a family chart over l) handles its absence itself.
  */
-export function importMostab(input: string | Uint8Array, hints?: ImportHints): ImportResult {
+export function importMostab(input: string | Bytes, hints?: ImportHints): ImportResult {
   const parsed = parseMostabCsv(input, hints);
   const keys = mostabHeaderKeys(input);
   const missing = keys.length ? missingRequired(keys) : [];

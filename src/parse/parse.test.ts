@@ -2,7 +2,7 @@ import { conditionOf } from '../condition';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
-import { mostabHeaderKeys, parseMostabCsv } from './index';
+import { mostabHeaderKeys, parseMostabCsv, type Bytes } from './index';
 import type { Dataset } from '../types';
 import { columnOf } from '../read';
 
@@ -444,24 +444,70 @@ L,VGS,ID,GM
 describe('mostabHeaderKeys', () => {
   const enc = new TextEncoder();
 
-  it('reads the header of a large binary input from the bounded prefix', () => {
-    const body = '# device: nch\nL,VGS,ID,GM\n' + '1e-8,0.3,1e-6,1e-5\n'.repeat(40_000);
-    const bytes = enc.encode(body);
-    expect(bytes.length).toBeGreaterThan(256 * 1024);
-    expect(mostabHeaderKeys(bytes)).toEqual(['l', 'vgs', 'id', 'gm']);
+  it('reads a large file only up to its header', () => {
+    const bytes = enc.encode('L,VGS,ID,GM\n' + '1e-8,0.3,1e-6,1e-5\n'.repeat(200_000));
+    const asked: number[] = [];
+    const file: Bytes = {
+      length: bytes.length,
+      subarray: (from, to) => (asked.push(to), bytes.subarray(from, to)),
+    };
+    expect(mostabHeaderKeys(file)).toEqual(['l', 'vgs', 'id', 'gm']);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toBeLessThan(bytes.length / 3);
   });
 
-  it('falls back to a full decode when the prefix is all metadata', () => {
-    const body = '# note: x\n'.repeat(30_000) + 'L,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
-    const bytes = enc.encode(body);
-    expect(bytes.length).toBeGreaterThan(256 * 1024);
-    expect(mostabHeaderKeys(bytes)).toEqual(['l', 'vgs', 'id', 'gm']);
+  it('finds a header behind a long block of metadata', () => {
+    const body = '# note: x\n'.repeat(300_000) + 'L,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n';
+    expect(mostabHeaderKeys(enc.encode(body))).toEqual(['l', 'vgs', 'id', 'gm']);
   });
 
   it('handles CR-only line endings and empty input', () => {
     expect(mostabHeaderKeys('# meta: 1\rVGS,ID,GM\r1,2,3\r')).toEqual(['vgs', 'id', 'gm']);
     expect(mostabHeaderKeys('')).toEqual([]);
     expect(mostabHeaderKeys('# only comments\n')).toEqual([]);
+  });
+});
+
+describe('a file that is longer than what is read at a time', () => {
+  const enc = new TextEncoder();
+  const PIECE = 2 ** 20;
+  const lines = ['# source: 0.13 µm “x”', 'VGS,ID,GM', '0,1e-6,2e-5', '', '0.1,3e-6,4e-5'];
+
+  /** The lines after one long comment, which ends `before` bytes ahead of the first cut. */
+  const file = (lineBreak: string, before: number, more: readonly string[]): string =>
+    [`# ${'x'.repeat(PIECE - before - 2)}`, ...more].join(lineBreak);
+
+  it.each([
+    ['LF', '\n'],
+    ['CR LF', '\r\n'],
+    ['CR', '\r'],
+  ])('gives the same table and the same line numbers for a cut at each place, with %s', (_, nl) => {
+    const tail = enc.encode(['', ...lines, ''].join(nl)).length;
+    for (let before = 0; before <= tail; before++) {
+      const text = file(nl, before, lines);
+      for (const input of [text, enc.encode(text)]) {
+        const { grid, meta } = expectOk(parseMostabCsv(input)).tables[0];
+        expect(meta.extra, `${before} before the cut`).toEqual({ source: '0.13 µm “x”' });
+        expect([...grid.axes[0].values]).toEqual([0, 0.1]);
+        expect([...columnOf(grid, 'gm')!]).toEqual([2e-5, 4e-5]);
+      }
+      const bad = parseMostabCsv(enc.encode(file(nl, before, [...lines, '0.2,x,1'])));
+      expect(bad.ok || bad.errors[0].location, `${before} before the cut`).toBe('line 7');
+    }
+  });
+
+  it('never asks for more than a small part of the file', () => {
+    const bytes = enc.encode(file('\n', 0, lines) + '\n'.repeat(2 * PIECE));
+    let most = 0;
+    const input: Bytes = {
+      length: bytes.length,
+      subarray(from, to) {
+        most = Math.max(most, to - from);
+        return bytes.slice(from, to);
+      },
+    };
+    expect(expectOk(parseMostabCsv(input)).tables[0].grid.shape).toEqual([2]);
+    expect(most).toBe(PIECE);
   });
 });
 
