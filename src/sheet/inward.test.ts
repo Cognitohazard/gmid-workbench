@@ -147,6 +147,65 @@ describe('a solution of a search', () => {
     });
   });
 
+  it('is no end of a range that a root lies past, where the relation does not hold at that end', () => {
+    // The root is 5e-7 above 10, which is less than the tolerance of the search.
+    const r = runSheet(one('1e6*(x - 10) - 0.5'), table);
+    expect(searchOf(r)).toMatchObject({ status: 'failed' });
+    expect(r.values.x).toBeUndefined();
+  });
+
+  it('holds a steep relation in a set of three values', () => {
+    // Each value is known to 1e-6 after a few sweeps, and the relation of x still misses by 80 then.
+    const r = runSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'three values',
+        params: ['x', 'y', 'z'].map((name) => sought(name, 0, 10)),
+        equations: [
+          { name: 'rx', expr: '1e7*(x - 2 - 0.06*y - 0.06*z)' },
+          { name: 'ry', expr: 'y - 3 - 0.06*x*z' },
+          { name: 'rz', expr: 'z - 1 - 0.06*x*y' },
+        ],
+        required: { rx: 1, ry: 0, rz: 0 },
+      }),
+      table,
+    );
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(r.values.rx).toBeCloseTo(1, 5);
+  });
+
+  it('can have a gate behind resistors, which no current passes', () => {
+    // The currents of R1 and R2 are zero at the solution, so no part of them is a tolerance.
+    const resistor = (name: string, a: string, b: string, value: number | string) => ({
+      ...{ name, kind: 'R' as const, value },
+      between: [a, b] as [string, string],
+    });
+    const at = (name: string, on: string, W: number) => ({
+      ...{ ...wired(name, 'n', on), L: 5e-7, region: 'none' as const, W },
+    });
+    const { verdict, values } = runSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 'a gate behind two resistors', imposed: { vdd: 1.2 } },
+        params: [{ ...sought('Rx', 1e7, 1e9), unit: 'Ohm' }],
+        transistors: [
+          at('M1', 'b c a gnd', 1.25e-6),
+          at('M2', 'b c gnd gnd', 6.99e-6),
+          at('M3', 'b p gnd gnd', 1.8e-6),
+        ] as FileTransistor[],
+        elements: [
+          ...[resistor('R1', 'p', 'b', 4710), resistor('R2', 'p', 'b', 35.6)],
+          ...[resistor('R3', 'b', 'c', 2650), resistor('R4', 'a', 'gnd', 1.68e8)],
+          ...[resistor('R5', 'vdd', 'b', 4770), resistor('R6', 'c', 'gnd', 76500)],
+          resistor('R7', 'a', 'c', 'Rx'),
+        ],
+        required: { 'V(c)': 0.5782371964502826 },
+      }),
+      ekvTable(),
+    );
+    expect(verdict!.verdict).toBe('compliant');
+    expect(values['V(p)']).toBeCloseTo(values['V(b)'], 6);
+  });
+
   // One transistor of the latch is almost off, so its current comes from a few microvolts across its load. At 1.19 V,
   // the other one has 1.3 µV from drain to source.
   it.each([1.1, 1.17, 1.19])(

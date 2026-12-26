@@ -869,7 +869,7 @@ A script can change the limits of the calculation with the option `settings`. Th
 | Setting | Default | Meaning |
 |---|---|---|
 | `solveTolRel` | 1e-6 | how close a search comes to its value, and the two sides of its equation to each other, as a fraction |
-| `solveSweeps` | 20 | the most rounds for three or more values that depend on one another |
+| `solveSweeps` | 20 | the most rounds until three or more values that depend on one another are known, and the most after that until each equation holds |
 | `solveEvaluations` | 10 000 | the most calculations for all searches of one run |
 | `inwardSteps` | 50 | the most halvings from an end that gives no number |
 | `kclTolRel` | 1e-3 | how far the currents at a node may miss balance, as a fraction |

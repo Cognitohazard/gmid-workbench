@@ -1026,7 +1026,7 @@ describe('a circuit without an operating point', () => {
         ],
       };
       const { verdict, values } = evaluateSheet(linesOf(file), n, byName);
-      expect(verdict!.verdict).toBe('feasible');
+      expect(verdict!.verdict).toBe('compliant');
       expect(values['V(c)']).toBeCloseTo((1.53285 * 1.56) / (0.66 + 1.56), 6);
     });
   });

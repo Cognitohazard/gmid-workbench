@@ -173,6 +173,39 @@ export function nodeRules(
   return new Map([...at].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]));
 }
 
+const WITHOUT = new WeakMap<FlatCircuit, ReadonlySet<string>>();
+
+/** The nodes that no direct current passes. Only resistors carry one there, and these join the rest of the circuit
+ *  at one node, as behind the resistor to a gate. */
+export function nodesWithoutCurrent(flat: FlatCircuit): ReadonlySet<string> {
+  const known = WITHOUT.get(flat);
+  if (known) return known;
+  const rules = nodeRules(flat, () => 1);
+  /** The nodes at the other ends of the resistors on `w`, where nothing else brings a current. */
+  const next = (w: string): readonly string[] | undefined => {
+    const { rule, currents = [] } = rules.get(w) ?? {};
+    const ends = currents.flatMap((c) =>
+      'element' in c && c.element.element.kind === 'R' ? [c.element.from, c.element.to] : [],
+    );
+    return rule === 'balanced' && ends.length === 2 * currents.length ? ends : undefined;
+  };
+  const out = new Set<string>();
+  for (const first of rules.keys())
+    for (const w of next(first) ?? []) {
+      // All that is reached from `first` without passing `w`.
+      const behind = new Set([first]);
+      let isClosed = w !== first;
+      for (const x of behind) {
+        const ends = next(x);
+        isClosed &&= !!ends;
+        for (const y of ends ?? []) if (y !== w) behind.add(y);
+      }
+      if (isClosed) for (const x of behind) out.add(x);
+    }
+  WITHOUT.set(flat, out);
+  return out;
+}
+
 /** A node that the circuit does not keep on one side of its known voltages. `source` can take it past
  *  them. Without a source, nothing joins the node to that side. */
 export interface FreeNode {
