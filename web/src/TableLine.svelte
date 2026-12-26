@@ -38,10 +38,3 @@
     {/if}
   {/snippet}
 </BenchLine>
-
-<style>
-  ul {
-    margin: 4px 0;
-    padding-left: 18px;
-  }
-</style>

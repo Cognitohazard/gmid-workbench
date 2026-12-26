@@ -23,10 +23,12 @@ test('empty states: the bench with no tables, and a tab with no panels, each off
   const empty = page.locator('[data-empty="no-tables"]');
   await expect(empty).toContainText('No tables loaded');
   await expect(empty).toContainText('Nothing leaves this machine');
-  // Load tables opens the file chooser, as the header's Load does.
-  const chooser = page.waitForEvent('filechooser');
+  // Load tables opens a menu with a folder or files, as the header's Load does.
   await empty.locator('[data-empty-load]').click();
-  await chooser;
+  await expect(empty.getByRole('menuitem')).toHaveText(['Folder', 'Files']);
+  await expect(empty.getByRole('menuitem', { name: 'Folder' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(empty.locator('[data-empty-load]')).toBeFocused();
   await page.screenshot({ path: `${SCREENS}/empty-bench.png` });
 
   await loadDemo(page);

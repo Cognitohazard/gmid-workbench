@@ -50,7 +50,7 @@
   title="load device tables: .gmid files of this app or mostab .csv files, one for each corner. Files also takes a design-sheet .json"
   {...rest}
 >
-  {#snippet button()}Load&nbsp;<span class="wide">tables&nbsp;</span>▾{/snippet}
+  {#snippet button()}<span>Load<span class:wide={!isMain}> tables</span></span>▾{/snippet}
   <div class="group">
     {#if hasFolders}{@render entry('Folder', folder)}{/if}
     {@render entry('Files', files)}
@@ -72,5 +72,11 @@
 <style>
   input {
     display: none;
+  }
+  /* The header of a phone has no room for the whole name. */
+  @media (max-width: 600px) {
+    .wide {
+      display: none;
+    }
   }
 </style>

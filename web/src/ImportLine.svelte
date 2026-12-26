@@ -67,13 +67,13 @@
   >
 {/snippet}
 {#if reading.isReading ? isLong : reading.total}
-  <BenchLine data-import-line={reading.isReading ? 'reading' : 'ended'}>
+  <BenchLine isWide data-import-line={reading.isReading ? 'reading' : 'ended'}>
     {#if reading.isReading}
-      <span class="said" role="status"
-        >Reading {reading.at} of {plural(reading.total, 'file', 'files')}<span class="name"
+      <div class="said reading" role="status">
+        Reading {reading.at} of {plural(reading.total, 'file', 'files')}<span class="name"
           >{SEP}<span class="v">{reading.name}</span></span
-        >{#if left}<span data-import-left>{SEP}{left}</span>{/if}</span
-      >
+        >{#if left}<span data-import-left>{SEP}{left}</span>{/if}
+      </div>
     {:else}
       <div class="said" class:alone={isAlone} role="status">
         {#if isAlone && !reading.isStopped}
@@ -120,7 +120,7 @@
 {/if}
 
 <style>
-  span.said {
+  .reading {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -128,28 +128,18 @@
   p {
     margin: 0;
   }
-  ul {
-    margin: 4px 0;
-    padding-left: 18px;
-  }
   .alone ul {
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  .fail {
+  .fail,
+  .opener.fail {
     color: var(--fail);
   }
-  .near {
+  .near,
+  .opener.near {
     color: var(--near);
-  }
-  .opener {
-    border: 0;
-    padding: 0;
-    background: none;
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
   }
   .progress {
     position: absolute;

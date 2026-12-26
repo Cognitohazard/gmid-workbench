@@ -7,17 +7,20 @@
     children,
     acts,
     below,
+    isWide = false,
     ...rest
   }: HTMLAttributes<HTMLDivElement> & {
     children: Snippet;
     acts?: Snippet;
     below?: Snippet;
+    /** The buttons stand at the end of the line, so they stay in place while the text changes. */
+    isWide?: boolean;
   } = $props();
 </script>
 
 <div class="line" {...rest}>
   <div class="row">
-    <div class="text">{@render children()}</div>
+    <div class="text" class:isWide>{@render children()}</div>
     {@render acts?.()}
   </div>
   {@render below?.()}
@@ -38,5 +41,24 @@
   }
   .text {
     min-width: 0;
+  }
+  .isWide {
+    flex: 1;
+  }
+  .line :global {
+    /* A part of the text that opens a list below the line. */
+    .opener {
+      border: 0;
+      padding: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    ul {
+      margin: 4px 0;
+      padding-left: 18px;
+    }
   }
 </style>

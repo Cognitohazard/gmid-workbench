@@ -66,6 +66,9 @@ export interface Bench {
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
   readonly corners: CornerSelection;
   readonly setCorners: (selection: CornerSelection) => void;
+  /** Whether the bench holds the table of a device at a condition, and its values can't be read now. `device` is
+   *  the name in a run. */
+  readonly isClosed: (device: string, key: ConditionKey) => boolean;
   /** Open the header's Load tables picker: a panel that needs a table offers it where it says so. */
   readonly openLoad: () => void;
 }
@@ -170,6 +173,22 @@ export function readable(
   );
   return { ...device, conditions };
 }
+
+/** Bench.isClosed for the devices of the bench and the tables whose values can't be read. */
+export const closedTables =
+  (
+    devices: readonly CharacterizedDevice[],
+    unread: { readonly has: (uid: string) => boolean },
+  ): Bench['isClosed'] =>
+  (name, key) =>
+    devices.some(
+      (d) =>
+        // A run can add the finger width to the name.
+        (name === d.device || name.startsWith(`${d.device} · `)) &&
+        d.conditions.some(
+          (t) => unread.has(tableUid(t)) && sameCondition(conditionKeyOf(t.id), key),
+        ),
+    );
 
 /** What a sheet reads of the bench. */
 export interface SheetDevices {

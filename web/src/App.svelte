@@ -187,6 +187,7 @@
   import {
     benchDevices,
     provenanceOf,
+    closedTables,
     readable,
     deviceEntries,
     deviceOptions,
@@ -432,6 +433,7 @@
     setCorners: (c: CornerSelection) => {
       if (dashboard) dashboard.corners = c;
     },
+    isClosed: closedTables(devices, unread),
     openLoad: () => loadMenu?.open(),
   });
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
@@ -1278,6 +1280,10 @@
     else if (kind === 'files') loadMenu?.files();
     else if (kind === 'use') addFiles(places.others(state));
   }
+  /** Whether the bench has tables, and the file of none of them is open. */
+  const isNoneOpen = $derived(
+    tables.length > 0 && tables.every((d) => unread.get(tableUid(d.table)) === 'closed'),
+  );
   const notImportedFiles = (failed: Selection['failed']): ImportNote[] =>
     failed.map((f) => notImported(f.name, f.error));
 
@@ -3259,7 +3265,17 @@
       aria-labelledby="view-viewer"
       hidden={view !== 'viewer'}
     >
-      {#if viewerTable}<Viewer
+      {#if isNoneOpen}
+        <div class="empty-state" data-empty="not-open">
+          <h3>No tables open</h3>
+          <div class="acts">
+            {#each fileLines as { line: { act }, state }, i (i)}{#if act && state.closed.length}<button
+                  class="btn primary"
+                  onclick={() => actOn(act.kind, state)}>{act.label}</button
+                >{/if}{/each}
+          </div>
+        </div>
+      {:else if viewerTable}<Viewer
           device={viewerTable}
           overlays={viewerOverlays}
           {viewed}
@@ -4177,6 +4193,9 @@
     text-align: center;
     color: var(--muted);
     padding: 2rem;
+  }
+  .viewerpane > .empty-state {
+    margin: 0.75rem;
   }
   .welcome .empty-state {
     max-width: 36rem;
