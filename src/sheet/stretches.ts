@@ -65,6 +65,9 @@ export interface Part {
   /** 1 where the relation only rises there, and -1 where it only falls. Without it, the relation is
    *  on one side of zero over the whole part, or `outside` is given. */
   readonly way?: 1 | -1;
+  /** The values between its ends at which it was divided. Without `way`, the relation can turn round in the
+   *  part. The stretches are short where it is close to zero, so one of these is close to its least value. */
+  readonly inside?: readonly number[];
   /** The transistor that is outside its region over the whole part, by its path. */
   readonly outside?: string;
   /** A transistor that goes past an end of its table, which shows what is shown here. */
@@ -496,7 +499,13 @@ export function rootParts(asked: PartsAsked, range: Range, stop = false): Part[]
       before.way === p.way &&
       before.outside === p.outside &&
       before.past?.device === p.past?.device;
-    if (isSame) out[out.length - 1] = { ...before, at: [before.at[0], p.at[1]] };
+    const inside = before && !before.way && [...(before.inside ?? []), before.at[1]];
+    if (isSame)
+      out[out.length - 1] = {
+        ...before,
+        at: [before.at[0], p.at[1]],
+        ...(inside ? { inside } : {}),
+      };
     else out.push(p);
   }
   // A relation that only rises or only falls has one root where its sign changes, and none elsewhere.

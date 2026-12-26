@@ -997,7 +997,7 @@ A critical requirement that misses by less than its table error makes the verdic
 
 A requirement that fails takes a wider estimate between two stored lengths, and so does a proof. A real device can change its behaviour between two lengths, and the stored curves do not show it. So the error of the same number can be larger where its requirement fails.
 
-A proof that no design exists must also hold with the table error. It adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
+A proof that no design exists must also hold with the table error. The smallest miss in the range of the searched value has to be larger than this error. The error of a proof adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
 
 ## Sweeps
 

@@ -360,8 +360,9 @@ export interface SearchData {
  *  relation that reads the same at both ends and the middle (`flat`). */
 export interface NoSolutionRead {
   readonly ends: readonly [SearchEnd, SearchEnd];
-  /** The points between the two ends that the search of a typed range read too, the lowest first.
-   *  Absent where it read only the ends. */
+  /** The points between the two ends that the search of a typed range read too, the lowest first. For the
+   *  range that the circuit allows, it is the one where the relation is closest to zero. Absent where an end
+   *  is closest, or where only the ends were read. */
   readonly between?: readonly SearchEnd[];
   readonly ended:
     | { readonly kind: 'sign' }
