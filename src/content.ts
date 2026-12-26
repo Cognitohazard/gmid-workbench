@@ -5,34 +5,9 @@
 
 import type { AnyTable, DeviceTable, TableHeader } from './types';
 import { conditionOf } from './condition';
+import { ContentHash } from './hash';
 import { columnOf, storedReads } from './read';
 import { DESCRIPTIVE_KEYS, isObject } from './sheet/types';
-
-/** A 32-bit FNV-1a hash, fed text and columns in order. */
-export class ContentHash {
-  #h = 0x811c9dc5;
-
-  #step(x: number): void {
-    this.#h = Math.imul(this.#h ^ x, 0x01000193);
-  }
-
-  text(s: string): this {
-    for (let i = 0; i < s.length; i++) this.#step(s.charCodeAt(i));
-    return this;
-  }
-
-  column(a: Float64Array): this {
-    // byteLength is a multiple of 8, so a u32 view covers every byte; one step per
-    // 32-bit word instead of per byte keeps the megabyte-scale hash cheap at boot.
-    const w = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >>> 2);
-    for (let i = 0; i < w.length; i++) this.#step(w[i]);
-    return this;
-  }
-
-  toString(): string {
-    return (this.#h >>> 0).toString(36);
-  }
-}
 
 /**
  * A 64-bit FNV-1a hash of a text, as 16 hexadecimal digits. It is written into files, so the same text
@@ -106,8 +81,8 @@ export function tableContentHash(t: AnyTable): string {
   const h = new ContentHash().text(`${identityOf(t)}${JSON.stringify(meta)}`);
   const { axes, quantities } = t.grid;
   for (const a of axes) h.text(`${a.name}:${a.values.length}`).column(a.values);
-  // Each value of the file, and after them the coordinates of every point: a design that was saved with
-  // a hash finds its table by it.
+  // Each value as the file gave it, whatever form its column is stored in, and after them the
+  // coordinates of every point: a design that was saved with a hash finds its table by it.
   for (const k of [...quantities.keys(), ...axes.map((a) => a.name)]) {
     const values = columnOf(t.grid, k)!;
     h.text(`${k}:${values.length}`).column(values);

@@ -23,6 +23,7 @@ import {
   tableErrorDevice,
   tableErrors,
   headerOf,
+  readsBack,
   validate,
   valuesOf,
   worksOver,
@@ -404,9 +405,10 @@ export interface WorkerReady {
   ready: true;
 }
 
-/** The answer to `check`. */
+/** The answer to `check`: what the entry of the table says now, or `changed` where its values do not come
+ *  back as they were stored. */
 export interface Checked {
-  checked: Pick<TableEntry, 'table' | 'warnings'>;
+  checked: Pick<TableEntry, 'table' | 'warnings'> | 'changed';
 }
 
 /** What answers the messages of the page. It holds the tables it was sent, by id, so a request carries
@@ -421,9 +423,12 @@ export function jobRunner(
       const keep = new Set(m.keep);
       for (const uid of [...tables.keys()]) if (!keep.has(uid)) tables.delete(uid);
     } else if ('table' in m) tables.set(...m.table);
-    else if ('check' in m)
-      post({ checked: { table: headerOf(m.check), warnings: validate(m.check) } });
-    else {
+    else if ('check' in m) {
+      const isIntact = [...m.check.grid.quantities.values()].every(readsBack);
+      post({
+        checked: isIntact ? { table: headerOf(m.check), warnings: validate(m.check) } : 'changed',
+      });
+    } else {
       if (m.refs) refs = new Map(m.refs);
       post(
         jobReply(m.id, () =>

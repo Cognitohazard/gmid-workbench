@@ -25,7 +25,7 @@
 // An extra point is computed when a read first needs it, and kept while its table is in use.
 
 import type { Axis, Grid, GridHeader, StoredRead } from '../types';
-import { axisColumn, numbersOf, strides, valueAt, type Column } from '../grid';
+import { axisColumn, lengthOf, numbersOf, signIn, strides, valueAt, type Column } from '../grid';
 import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
 import { leftOut, type LeftOut, type Shift } from './shift';
@@ -839,12 +839,18 @@ export function storedReads(grid: Grid): readonly StoredRead[] {
       if (SLOPES_OF_GM.has(quantity)) continue;
       const [over, under] = [stored.quantities.get(quantity), stored.quantities.get(per)];
       if (!over || !under) continue;
-      const [x, y] = [numbersOf(over), numbersOf(under)];
+      const size = stored.shape[stored.shape.length - 1];
       let points = 0;
-      for (let k = 0; k < x.length; k++) {
-        const r = x[k] / y[k];
-        if (r > 0 && r < Infinity) continue;
-        if (!vds || vds[Math.floor(k / step) % vds.length] !== 0) points++;
+      for (let from = 0; from < lengthOf(over); from += size) {
+        const to = from + size;
+        // Where each column has one sign, every ratio is above zero or every one is below it.
+        if (signIn(over, from, to) * signIn(under, from, to) > 0) continue;
+        const [x, y] = [numbersOf(over, from, to), numbersOf(under, from, to)];
+        for (let k = 0; k < size; k++) {
+          const r = x[k] / y[k];
+          if (r > 0 && r < Infinity) continue;
+          if (!vds || vds[Math.floor((from + k) / step) % vds.length] !== 0) points++;
+        }
       }
       if (points > 0) bad.push({ quantity, per, points });
     }

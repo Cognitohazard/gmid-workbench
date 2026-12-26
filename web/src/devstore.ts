@@ -15,8 +15,10 @@
 
 import {
   DEFAULT_TEMP_C,
+  bytesOf,
   conditionOf,
   headerOf,
+  isColumn,
   type AnyTable,
   type DeviceTable,
   type QAWarning,
@@ -294,7 +296,7 @@ export const entryOf = (
 function tableBytes(dt: DeviceTable): number {
   let n = 0;
   for (const a of dt.grid.axes) n += a.values.byteLength;
-  for (const col of dt.grid.quantities.values()) n += col.byteLength;
+  for (const col of dt.grid.quantities.values()) n += bytesOf(col);
   return n;
 }
 
@@ -326,7 +328,7 @@ export function saneTable(dt: DeviceTable | undefined): dt is DeviceTable {
   const n = dt.grid.shape.reduce((a, b) => a * b, 1);
   if (dt.grid.quantities.size === 0) return false;
   for (const [k, col] of dt.grid.quantities)
-    if (typeof k !== 'string' || !(col instanceof Float64Array) || col.length !== n) return false;
+    if (typeof k !== 'string' || !isColumn(col, n)) return false;
   return true;
 }
 

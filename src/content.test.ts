@@ -27,15 +27,29 @@ describe('contentText', () => {
 
 describe('tableContentHash', () => {
   // A saved design finds its table by this hash, so a table gives the same one in every build,
-  // whether a column of it is stored or made from an axis.
+  // whichever form its columns are stored in (grid/column.ts).
+  const rows = [
+    '0,1.23456e-12,2.5e-11,4.1e-72',
+    '0.2,1.51234e-9,3.31e-8,2.2e-31',
+    '0.4,4.80021e-7,9.6e-6,1.9e-25',
+    '0.6,8.7e-05,0.000612345,3.1e-24',
+    '0.8,0.000141,0.00066,4.7e-24',
+    '1,0.000222222,0.00069,5.8e-24',
+    '1.2,0.000311111,0.00071,6.6e-24',
+  ];
   const csv =
     '# device: nch\n# corner: ss\n# temp: 27\n# W: 1e-06\nL,VGS,ID,GM,STH\n' +
-    '1.8e-07,0,1.23456e-12,2.5e-11,4.1e-72\n1.8e-07,0.6,8.7e-05,0.000612345,3.1e-24\n' +
-    '1.8e-07,1.2,0.000311111,0.00071,6.6e-24\n';
-  it('stays as it is', () => {
-    const r = importMostab(csv);
+    rows.map((r) => `1.8e-07,${r}\n`).join('');
+  it.each([
+    ['six digits', csv, true, '11qvgfl'],
+    ['eight digits', csv.replace('8.7e-05', '8.7000001e-05'), false, '1cptknl'],
+  ])('of a file with %s stays as it is', (_, text, isDrawn, hash) => {
+    const r = importMostab(text);
     if (!r.ok) throw new Error('the table does not import');
-    expect(tableContentHash(r.dataset.tables[0])).toBe('1t1ke67');
+    const [table] = r.dataset.tables;
+    expect(table.grid.quantities.get('id') instanceof Float64Array).toBe(!isDrawn);
+    expect(table.grid.quantities.get('sth')).toBeInstanceOf(Float64Array);
+    expect(tableContentHash(table)).toBe(hash);
   });
 });
 
