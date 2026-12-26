@@ -25,8 +25,9 @@ export interface Crossing {
   readonly parts: readonly number[];
 }
 
-/** Two opposite nodes that a direct current can join: over a branch, or over a resistor each to one node.
- *  `nodes` are the ones where a current for both halves comes in: the two ends of the branch, or that node. */
+/** Two opposite nodes that a direct current can join: over a branch, or over a part each to one node, such as a
+ *  resistor. `nodes` are the ones where a current for both halves comes in: the two ends of the branch, or that
+ *  node. */
 export interface Joint {
   readonly between: readonly [string, string];
   readonly nodes: readonly string[];
@@ -38,10 +39,15 @@ interface Piece {
   readonly kind: Part['kind'];
   readonly nodes: readonly string[];
 }
+/** Whether the search for a shared current goes on behind a part. */
+const isResistive = ({ kind }: Piece): boolean => /^[RL]$/.test(kind);
 /** Whether nothing tells the two ends of a part from each other. */
 const isEven = ({ kind }: Piece): boolean => /^[RLC]$/.test(kind);
 /** Where current enters and leaves a part. */
 const endsOf = ({ nodes }: Piece): [string, string] => [nodes[0], nodes[nodes.length - 1]];
+/** Whether the direct current of a part follows its voltage. No direct current passes a capacitor, and a
+ *  current source sets its own current. So the two halves cannot share a current over one of these. */
+const canShare = ({ kind }: Piece): boolean => kind !== 'C' && kind !== 'I';
 
 /** The nodes that swap when two parts do, the ones that both are on, and how many of all agree with it. */
 interface Fit {
@@ -73,7 +79,7 @@ interface Swap extends Halves {
   /** How well the connections agree with it. */
   readonly rank: number;
   /** Whether a signal can pass between the halves. Two amplifiers that only look alike have no such link. */
-  readonly isLinked: boolean;
+  readonly isLinked: () => boolean;
   /** How many nodes the opposite nodes have in common around them. Each of several equal cells swaps with the
    *  one that it shares its controls with. */
   readonly shared: number;
@@ -98,6 +104,8 @@ const FIRST = 8;
  *  that it found so far. A circuit with hundreds of parts can come to it, and so can one with tens of equal
  *  inputs on one tail current. */
 const MOST_COMPARED = 1e5;
+/** After how many comparisons it starts from no further place that is an unlikely one. */
+const FEW_COMPARED = 2e3;
 
 /**
  * Each two halves of a circuit, the ones that agree best first. A half can have two halves of its own, as each
@@ -144,9 +152,16 @@ export function halvesOf(
     { part: (i) => i, node: (w) => w },
     ...Array.from({ length: count }, (_, k): Cell => ({
       part: (i) => cells.get(i)?.[k],
-      node: (w) => inner.get(w)?.[k] ?? w,
+      node: (w) => (inner.has(w) ? inner.get(w)![k] : w),
     })),
   ];
+  /** Two opposite nodes in a cell, and the nodes between them. There are none where the cell has no such nodes, or
+   *  where they are the ones of the first cell. */
+  const nodesIn = ({ node }: Cell, k: number, [x, y, ...more]: readonly string[]): string[][] => {
+    const own = [x, y, ...more].flatMap((w) => node(w) ?? []);
+    const isWhole = own.length === more.length + 2 && (!k || inner.has(x) === inner.has(y));
+    return isWhole && (!k || [x, y, ...more].some((w) => inner.has(w))) ? [own] : [];
+  };
   const partsIn = ({ part }: Cell, of: readonly number[]): number[][] => {
     const own = of.flatMap((i) => part(i) ?? []);
     return own.length < of.length ? [] : [own];
@@ -166,18 +181,22 @@ export function halvesOf(
         partsIn(cell, parts)
           .flatMap(withDoubles)
           .map(
-            (run) => ({ between: [cell.node(x), cell.node(y)], parts: run.map(number) }) as const,
+            (run) => ({ between: [cell.node(x)!, cell.node(y)!], parts: run.map(number) }) as const,
           ),
       ),
     ),
-    joined: each.flatMap(({ node }) =>
-      joined.map(({ between: [x, y], nodes }) => ({
-        between: [node(x), node(y)] as const,
-        nodes: nodes.map(node),
-      })),
+    joined: each.flatMap((cell, k) =>
+      joined.flatMap(({ between, nodes }) =>
+        nodesIn(cell, k, [...between, ...nodes]).map(([x, y, ...own]) => ({
+          between: [x, y] as const,
+          nodes: own,
+        })),
+      ),
     ),
     opposite: new Map(
-      each.flatMap(({ node }) => [...opposite].map(([x, y]) => [node(x), node(y)] as const)),
+      each.flatMap((cell, k) =>
+        [...opposite].flatMap((pair) => nodesIn(cell, k, pair).map(([x, y]) => [x, y] as const)),
+      ),
     ),
   }));
 }
@@ -185,7 +204,7 @@ export function halvesOf(
 /** One of several equal cells in parallel: the part and the node in it for each one of the first cell. */
 interface Cell {
   readonly part: (i: number) => number | undefined;
-  readonly node: (w: string) => string;
+  readonly node: (w: string) => string | undefined;
 }
 /** The other parts that a part stands for. */
 type Copies = ReadonlyMap<number, readonly number[]>;
@@ -268,7 +287,7 @@ function copiesIn(
 /** A number for each node and each part. Two have the same one where all that is around them looks the same, up
  *  to the nodes that have a name. */
 function colorsIn(
-  { pieces, isNamed, equal }: Wiring,
+  { pieces, isNamed, equal }: Pick<Wiring, 'pieces' | 'isNamed' | 'equal'>,
   all: readonly number[],
   at: ReadonlyMap<string, readonly number[]>,
 ): { nodes: ReadonlyMap<string, number>; parts: ReadonlyMap<number, number> } {
@@ -312,6 +331,27 @@ function colorsIn(
   return { nodes, parts: partColors() };
 }
 
+/**
+ * A number for each node with a direct current. Two halves that meet over a branch, or over a resistor each, are in
+ * balance there. So the same parts carry current at the two ends, also behind the resistors, and the ends have one
+ * number. Halves that meet at a tail current can carry different parts at their drains.
+ */
+function currentsIn(
+  { pieces, held }: Wiring,
+  among: readonly number[],
+): ReadonlyMap<string, number> {
+  const ends = among
+    .filter((i) => pieces[i].kind !== 'C')
+    .flatMap((i): Piece[] => {
+      const { kind } = pieces[i];
+      const nodes = endsOf(pieces[i]);
+      return isResistive(pieces[i]) ? [{ kind, nodes }] : nodes.map((w) => ({ kind, nodes: [w] }));
+    });
+  const all = [...ends.keys()];
+  const wiring = { pieces: ends, isNamed: held, equal: () => true };
+  return colorsIn(wiring, all, nodesOf(ends, all)).nodes;
+}
+
 /** The parts on each node. */
 function nodesOf(pieces: readonly Piece[], among: Iterable<number>): Map<string, number[]> {
   const at = new Map<string, number[]>();
@@ -347,9 +387,12 @@ function swapsIn(
     const [p, q] = [pieces[a], pieces[b]];
     if (p.kind !== q.kind || !equal(a, b)) return undefined;
     // Two sources at one inner node show a pair. A gate or a drain of it can be on a rail, which never swaps.
-    // In a buffer, the output goes straight back to a gate. The node of that gate swaps as a drain already.
     const isPair = isTransistor(p) && p.nodes[2] === q.nodes[2] && !held(p.nodes[2]);
-    const isLoop = isPair && [p, q].some(({ nodes: [d, g] }) => d === g);
+    // In a buffer, the output goes straight back to a gate. The node of that gate swaps as a drain already.
+    const isBuffer =
+      isTransistor(p) &&
+      (isPair || g.opposite.get(p.nodes[2]) === q.nodes[2]) &&
+      [p, q].some(({ nodes: [d, g] }) => d === g);
     let best: Fit | undefined;
     for (const ends of readingsOf(g, b)) {
       const own = new Map<string, string>();
@@ -360,12 +403,13 @@ function swapsIn(
       const fits = p.nodes.every((x, i) => {
         const y = ends[i];
         const across = g.opposite.get(x) ?? own.get(x);
-        if (x === y && across === undefined) shared.push(x);
+        // The gate node of a mirror can still swap, because the drain of a cascode can be on it.
+        if (x === y && across === undefined && !(isTransistor(p) && i === 1)) shared.push(x);
         if (across === y || (x === y && across === undefined)) return (agreed += 1);
         // The gates of a mirror stay together on one side while its drains swap. Gates that swap agree better.
         if (x === y && isTransistor(p) && i === 1) return (agreed += 0.75);
         if (stays(x) || stays(y) || across !== undefined || g.opposite.has(y) || own.has(y))
-          return isPair && ((isLoop && i === 1) || held(x) || held(y));
+          return (isBuffer && i === 1) || (isPair && (held(x) || held(y)));
         own.set(x, y).set(y, x);
         return nodes.push([x, y]);
       });
@@ -628,7 +672,7 @@ function swapsIn(
     return x !== y && (x === 1 || y === 1);
   };
   const judged = (g: Growing): Swap => {
-    const { mate, opposite, half, fixed, side } = g;
+    const { mate, opposite, half, side } = g;
     const runs = [...opposite].flatMap(([x, y]) =>
       x < y ? runsBetween(g, x, y).filter((run) => !carriesCurrent(run)) : [],
     );
@@ -642,63 +686,94 @@ function swapsIn(
       at.get(w)!.filter((i) => !mate.has(i) && !crossed.has(i)),
     );
     const agreed = g.agreed + runs.length - left.length / 2;
-    /** Whether transistors carry a current at some nodes, also behind the resistors there, and each part with
-     *  current has a mate. Two stages of a chain look like two halves, and a part between them has no mate. */
-    const isBalanced = (nodes: readonly string[]): boolean => {
+    /** The nodes that a current at some nodes reaches over resistors. There are none where a part with current has
+     *  no mate, or where no transistor carries it. Two stages of a chain look like two halves, and a part between
+     *  them has no mate. */
+    const reachedFrom = (nodes: readonly string[]): ReadonlySet<string> => {
       const reached = new Set(nodes);
       let isFed = false;
       for (const w of reached)
         for (const i of whole.get(w)!) {
-          const { kind, nodes: on } = pieces[i];
           if (!canCarry(i, w)) continue;
-          if (left.includes(i) || isOutside(i, w)) return false;
+          if (left.includes(i) || isOutside(i, w)) return new Set();
           if (isTransistor(pieces[i]) && mate.has(i)) isFed = true;
-          if (/^[RL]$/.test(kind)) for (const v of on) if (opposite.has(v)) reached.add(v);
+          if (isResistive(pieces[i]))
+            for (const v of pieces[i].nodes) if (opposite.has(v)) reached.add(v);
         }
-      return isFed;
+      return isFed ? reached : new Set();
     };
+    const swapped = [...mate.keys()].map((i) => pieces[i]).filter(isTransistor);
+    /** Whether a part is a resistor or a switch. The gate of a switch does not swap. */
+    const canPass = (i: number): boolean =>
+      isTransistor(pieces[i]) ? !opposite.has(pieces[i].nodes[1]) : isResistive(pieces[i]);
+    const gates = new Set(swapped.map(({ nodes }) => nodes[1]));
+    /** The nodes that two mates are both on. A signal there reaches both halves alike. */
+    const middle = new Set(
+      mates.flatMap(([a, b]) =>
+        pieces[a].nodes.filter((w) => pieces[b].nodes.includes(w) && !opposite.has(w)),
+      ),
+    );
     /** Whether a signal passes from one half through parts without a mate to a gate of the other one. The two
      *  are then stages of one chain, and a resistor between them is feedback. */
-    const isChain = (): boolean => {
-      const gates = new Set(
-        [...mate.keys()].flatMap((i) => (isTransistor(pieces[i]) ? [pieces[i].nodes[1]] : [])),
-      );
-      return [...opposite].some(([from, to]) => {
+    const isChain = (): boolean =>
+      [...opposite].some(([from, to]) => {
         const reached = new Set([from]);
+        const others = new Set<string>();
         for (const w of reached)
           for (const i of whole.get(w)!) {
             if (mate.has(i) || crossed.has(i)) continue;
             for (const v of endsOf(pieces[i])) {
-              if (held(v) || fixed.has(v)) continue;
+              if (held(v) || middle.has(v)) continue;
               if (!opposite.has(v)) reached.add(v);
-              else if (v !== to && side.has(v) !== side.has(from) && gates.has(v)) return true;
+              else if (v !== to && side.has(v) !== side.has(from)) others.add(v);
             }
           }
-        return false;
+        // A resistor or a capacitor can stand before the gate.
+        for (const w of others)
+          for (const i of whole.get(w)!)
+            if (mate.has(i) && !isTransistor(pieces[i]))
+              for (const v of pieces[i].nodes)
+                if (v !== to && opposite.has(v) && side.has(v) === side.has(w)) others.add(v);
+        return [...others].some((w) => gates.has(w));
       });
-    };
     /** Whether a part leads from one half to the other. It then belongs to neither. */
     const isAcross = (i: number): boolean => {
       const [x, y] = endsOf(pieces[i]);
       return opposite.get(x) === y;
     };
-    // A capacitor alone also joins two stages of a chain.
     const joined: Joint[] = crossing
-      .filter(({ parts }) => parts.every((i) => pieces[i].kind !== 'C'))
+      .filter(({ parts }) => parts.every((i) => canShare(pieces[i])))
       .map(({ between }) => ({ between, nodes: between }));
+    // Two halves whose inputs share a current at their sources are a pair, also where feedback leads from one of
+    // them to the gate of the other one. Two stages of a chain share a current at their drains, or they are
+    // followers with their drains on a rail. A resistor or a switch can stand between a source and the place
+    // where the two currents meet.
+    const sources = new Set(
+      swapped
+        .filter(({ nodes: [d, g, s] }) => opposite.has(d) && opposite.has(g) && !held(s))
+        .map(({ nodes }) => nodes[2]),
+    );
+    for (const w of sources)
+      for (const i of whole.get(w)!)
+        if (mate.has(i) && canPass(i))
+          for (const v of endsOf(pieces[i])) if (opposite.has(v)) sources.add(v);
     let hasSignal = false;
     let isMet = false;
     for (const [a, b] of mates) {
       const [p, q] = [pieces[a], pieces[b]];
       const [from, to] = [endsOf(p), endsOf(q)];
-      if (isAcross(a) && p.kind !== 'C') joined.push({ between: from, nodes: from });
-      if (!isTransistor(p)) {
-        // Two resistors from opposite nodes to one node carry current between the halves too.
-        const nodes = p.kind === 'C' ? [] : from.filter((w) => to.includes(w) && !held(w));
+      if (isAcross(a)) {
+        if (canShare(p)) joined.push({ between: from, nodes: from });
+      } else if (canShare(p)) {
+        // Two resistors from opposite nodes to one node carry current between the halves too, and so do two
+        // switches at the sources.
+        const nodes = from.filter((w) => to.includes(w) && !held(w));
         const [x] = from.filter((w) => !nodes.includes(w));
-        if (nodes.length) joined.push({ between: [x, opposite.get(x)!], nodes });
-        continue;
+        const between: [string, string] = [x, opposite.get(x)!];
+        const isAtSources = canPass(a) && between.some((w) => sources.has(w));
+        if (nodes.length && (!isTransistor(p) || isAtSources)) joined.push({ between, nodes });
       }
+      if (!isTransistor(p)) continue;
       // Where the tail current of two transistors also feeds others, those two are no halves of their own.
       const isOwn = (w: string): boolean =>
         whole.get(w)!.every((i) => !canCarry(i, w) || !isOutside(i, w));
@@ -708,20 +783,10 @@ function swapsIn(
       const isShared = from[1] === to[1] && !held(from[1]) && isOwn(from[1]);
       if (isShared || (g1 === to[0] && g2 === from[0])) isMet = true;
     }
-    /** Whether a node or the opposite one is the source of an input. */
-    const isSource = (w: string): boolean =>
-      mates.some(([a]) => {
-        const { nodes } = pieces[a];
-        return (
-          isTransistor(pieces[a]) &&
-          opposite.has(nodes[1]) &&
-          opposite.get(w) !== undefined &&
-          [w, opposite.get(w)].includes(nodes[2])
-        );
-      });
-    // An amplifier can have feedback from one drain to the gate of the other input, so sources say enough.
-    const isLink = ({ between, nodes }: Joint): boolean =>
-      isBalanced([...between, ...nodes]) && (isSource(between[0]) || !isChain());
+    const isLink = ({ between, nodes }: Joint): boolean => {
+      const reached = [...reachedFrom([...between, ...nodes])];
+      return reached.length > 0 && (reached.some((w) => sources.has(w)) || !isChain());
+    };
     return {
       mates,
       crossing,
@@ -730,7 +795,7 @@ function swapsIn(
       opposite,
       half: half.filter((i) => !isAcross(i)),
       rank: agreed - opposite.size / 2,
-      isLinked: hasSignal && (isMet || joined.some(isLink)),
+      isLinked: () => hasSignal && (isMet || joined.some(isLink)),
       shared: [...opposite].reduce((n, [x, y]) => {
         const to = near.get(y)!;
         return n + [...near.get(x)!].filter((w) => to.has(w)).length;
@@ -739,42 +804,61 @@ function swapsIn(
     };
   };
 
-  /** The nodes that swap at the start of a search, or the two parts. Two halves meet at the sources of two
-   *  transistors or over a resistor each, two transistors drive each other, or a part leads across. So the
-   *  search starts at each place where one of these can be. */
-  type Start = readonly [number, number] | readonly [string, string];
+  /** The nodes that swap at the start of a search, or the two parts. At most places where two complete halves
+   *  meet, the same parts carry current on both sides. A start there is a likely one, and so is one at two
+   *  transistors. */
+  interface Start {
+    readonly from: readonly [number, number] | readonly [string, string];
+    readonly isLikely: boolean;
+  }
+  /** Two halves meet at the sources of two transistors or over a resistor each, two transistors drive each
+   *  other, or a part leads across. So the search starts at each place where one of these can be, and at the
+   *  likely ones first. On a long string of resistors, at most the middle is one. */
   const startsIn = (): Start[] => {
     // Nothing tells which end of a transistor of an unknown type is its source.
     const known = among.filter((i) => !/^(mos|bipolar|C)$/.test(pieces[i].kind));
+    const currents = currentsIn(circuit, among);
+    const isSame = (x: string, y: string): boolean => currents.get(x) === currents.get(y);
     const driven: Start[] = [];
-    const alike: (readonly number[])[] = [];
-    for (const [w, met] of nodesOf(pieces, known)) {
-      if (held(w)) continue;
-      const lower = met.filter((i) => !isTransistor(pieces[i]) || endsOf(pieces[i])[1] === w);
-      alike.push(...grouped(lower, (i) => pieces[i].kind).values());
+    const alike: { node: string; same: readonly number[] }[] = [];
+    for (const [node, met] of nodesOf(pieces, known)) {
+      if (held(node)) continue;
+      const lower = met.filter((i) =>
+        isTransistor(pieces[i]) ? endsOf(pieces[i])[1] === node : canShare(pieces[i]),
+      );
+      for (const same of grouped(lower, (i) => pieces[i].kind).values()) alike.push({ node, same });
       // Each of two transistors has its gate at the drain of the other one.
-      for (const a of met.filter((i) => isTransistor(pieces[i]) && pieces[i].nodes[0] === w))
+      for (const a of met.filter((i) => isTransistor(pieces[i]) && pieces[i].nodes[0] === node))
         for (const b of at.get(pieces[a].nodes[1])!) {
           const [p, q] = [pieces[a], pieces[b]];
-          if (a < b && p.kind === q.kind && q.nodes[1] === w && q.nodes[0] === p.nodes[1])
-            driven.push([a, b]);
+          if (a < b && p.kind === q.kind && q.nodes[1] === node && q.nodes[0] === p.nodes[1])
+            driven.push({ from: [a, b], isLikely: true });
         }
     }
-    const pairsOf = (same: readonly number[]): Start[] =>
-      same.slice(0, FIRST).flatMap((a, k) => same.slice(k + 1).map((b) => [a, b] as const));
+    const pairsOf = ({ node, same }: (typeof alike)[number]): Start[] => {
+      const farOf = (i: number): string => endsOf(pieces[i]).find((w) => w !== node)!;
+      return same.slice(0, FIRST).flatMap((a, k) =>
+        same.slice(k + 1).map((b) => ({
+          from: [a, b],
+          isLikely: isTransistor(pieces[a]) || isSame(farOf(a), farOf(b)),
+        })),
+      );
+    };
     // The fewer parts are on a node, the more it says that two of them are alike. Transistors say more.
-    const isOther = ([i]: readonly number[]): number => (isTransistor(pieces[i]) ? 0 : 1);
-    alike.sort((a, b) => a.length - b.length || isOther(a) - isOther(b));
-    const across = among.filter((i) => pieces[i].kind !== 'C').map((i) => endsOf(pieces[i]));
-    return [
+    const isOther = ({ same: [i] }: (typeof alike)[number]): number =>
+      isTransistor(pieces[i]) ? 0 : 1;
+    alike.sort((a, b) => a.same.length - b.same.length || isOther(a) - isOther(b));
+    const across = among.filter((i) => canShare(pieces[i])).map((i) => endsOf(pieces[i]));
+    const starts: Start[] = [
       ...driven,
-      ...alike.filter((same) => same.length <= FIRST).flatMap(pairsOf),
-      ...across,
-      ...alike.filter((same) => same.length > FIRST).flatMap(pairsOf),
+      ...alike.filter(({ same }) => same.length <= FIRST).flatMap(pairsOf),
+      ...across.map(([x, y]) => ({ from: [x, y] as const, isLikely: isSame(x, y) })),
+      ...alike.filter(({ same }) => same.length > FIRST).flatMap(pairsOf),
     ];
+    return starts.sort((a, b) => Number(b.isLikely) - Number(a.isLikely));
   };
-  /** The swap that the search finds from a start. */
-  const swapFrom = ([x, y]: Start): Swap | undefined => {
+  /** The swap that the search finds from a start, if a signal can pass between its halves. */
+  const swapFrom = ({ from: [x, y] }: Start): Swap | undefined => {
     const g: Growing = {
       mate: new Map(),
       opposite: new Map(),
@@ -794,7 +878,8 @@ function swapsIn(
       if (held(x) || held(y)) return undefined;
       put(g, x, y);
     }
-    return followed(g, { ways: WAYS });
+    const swap = followed(g, { ways: WAYS });
+    return swap.isLinked() ? swap : undefined;
   };
 
   const out: Swap[] = [];
@@ -804,7 +889,7 @@ function swapsIn(
   const take = (swaps: readonly Swap[]): void => {
     for (const { mate } of swaps) for (const i of mate.keys()) taken.add(i);
     for (const [start, swap] of known)
-      if (swap?.isLinked && [...swap.mate.keys()].some((i) => taken.has(i))) known.delete(start);
+      if (swap && [...swap.mate.keys()].some((i) => taken.has(i))) known.delete(start);
   };
   const insideOf = (swaps: readonly Swap[]): Swap[] =>
     swaps
@@ -813,9 +898,10 @@ function swapsIn(
   for (;;) {
     const all = new Map<string, Swap>();
     for (const start of starts) {
-      if (!known.has(start) && compared < MOST_COMPARED) known.set(start, swapFrom(start));
+      const most = start.isLikely ? MOST_COMPARED : FEW_COMPARED;
+      if (!known.has(start) && compared < most) known.set(start, swapFrom(start));
       const swap = known.get(start);
-      if (swap?.isLinked) all.set(swap.name, better(swap, all.get(swap.name) ?? swap));
+      if (swap) all.set(swap.name, better(swap, all.get(swap.name) ?? swap));
     }
     if (!all.size) return out;
     let best = [...all.values()].reduce(better);

@@ -72,8 +72,10 @@ describe('the order of the columns', () => {
     const ports = ['vdd', 'vb', 'vbp', 'a', 'b', 'phi', 'phib', 'vcm', 'x4', 'y4'];
     const p = prepare(circuitToDraw(circuitOf(parts, ports)), true);
     const nameOf = (c: number): string[] => p.columns[c].map((i) => p.parts[i].name);
-    const groups = p.matched.map((group) => group.flat().flatMap(nameOf));
-    const inputs = groups.map((names) => [...new Set(names.filter((n) => /^[AB]/.test(n)))].sort());
+    const groups = p.matched.map((group) =>
+      group.flatMap(({ columns }) => columns.flatMap(nameOf)),
+    );
+    const inputs = groups.map((names) => names.filter((n) => /^[AB]/.test(n)).sort());
     expect(inputs.filter((names) => names.length > 1).sort()).toEqual([
       ['A1', 'B1'],
       ['A2', 'B2'],

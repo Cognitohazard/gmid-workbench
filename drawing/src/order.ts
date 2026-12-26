@@ -24,13 +24,19 @@ interface Twin {
   readonly isCrossed: boolean;
 }
 
+/** Two columns that stand around an axis, and how many parts of one match a part of the other. */
+interface Matched {
+  readonly columns: readonly [number, number];
+  readonly parts: number;
+}
+
 /** The columns that swap between each two halves, one group for each axis. Each stage has its own axis, because
  *  the signal passes from one stage to the next. */
 function matchedColumns(
   circuit: CircuitToDraw,
   parts: readonly DrawnPart[],
   home: readonly number[],
-): (readonly [number, number])[][] {
+): Matched[][] {
   const place = new Map(parts.map((p, i) => [p.number, i]));
   return circuit.halves.flatMap((half) => {
     const stages = stagesIn(
@@ -39,15 +45,20 @@ function matchedColumns(
       (w) => isRail(circuit, w),
       (w) => circuit.ports.has(w),
     );
-    // Two columns count once for each two parts of them that match, so tall branches hold the axis.
     const pairs = half.mates.flatMap(([a, b]) => {
       const [i, k] = [place.get(a), place.get(b)];
       if (i === undefined || k === undefined || home[i] === home[k]) return [];
       const stage = stages.get(parts[i]);
-      return stage === undefined ? [] : [{ stage, columns: [home[i], home[k]] as const }];
+      const columns: [number, number] = [home[i], home[k]];
+      return stage === undefined ? [] : [{ stage, columns }];
     });
+    const keyOf = ({ columns: [i, k] }: { columns: readonly [number, number] }): string =>
+      i < k ? `${i} ${k}` : `${k} ${i}`;
     return [...grouped(pairs, ({ stage }) => `${stage}`).values()].map((group) =>
-      group.map(({ columns }) => columns),
+      [...grouped(group, keyOf).values()].map((same) => ({
+        columns: same[0].columns,
+        parts: same.length,
+      })),
     );
   });
 }
@@ -109,7 +120,7 @@ export interface Prepared {
   readonly twin: readonly (Twin | undefined)[];
   /** The side of a terminal of a box where it has no choice. */
   readonly set: readonly (Side | undefined)[];
-  readonly matched: readonly (readonly (readonly [number, number])[])[];
+  readonly matched: readonly (readonly Matched[])[];
   readonly stacks: readonly Stack[];
   /** The columns that would lie over each other at one place. Free ones never share a place. */
   readonly clashes: readonly (readonly [number, number])[];
@@ -375,12 +386,15 @@ export function unusual({ stacks, matched }: Prepared, x: Float64Array, end: num
     // A capacitor to a rail stands outside the transistors that it loads.
     if (s.load && x[i] < end) enclosed += Math.min(left, right);
   }
-  // Matched columns stand around one axis.
+  // Matched columns stand around one axis. It is where most of their parts are, so tall branches hold it.
   let askew = 0;
   for (const group of matched) {
-    const placed = group.filter(([a, b]) => x[a] < end && x[b] < end);
-    const middles = placed.map(([a, b]) => (x[a] + x[b]) / 2).sort((a, b) => a - b);
-    for (const m of middles) askew += Math.abs(m - middles[middles.length >> 1]);
+    const placed = group.filter(({ columns: [a, b] }) => x[a] < end && x[b] < end);
+    const middles = placed.map(({ columns: [a, b], parts }) => ({ at: (x[a] + x[b]) / 2, parts }));
+    middles.sort((a, b) => a.at - b.at);
+    let left = sum(middles.map(({ parts }) => parts)) / 2;
+    const axis = middles.find(({ parts }) => (left -= parts) < 0)?.at ?? 0;
+    for (const { at } of middles) askew += Math.abs(at - axis);
   }
   return (
     BIAS_INSIDE * inside +
@@ -470,8 +484,9 @@ interface Priced {
 }
 const cheapest = (all: Iterable<Priced>): Priced[] => [...all].sort((a, b) => a.cost - b.cost);
 
-/** The neighbours of an order: one column stands at another place, or two columns change places. With many
- *  columns, only places that are near each other count. */
+/** The neighbours of an order. One column stands at another place, or two columns change places. Some columns side
+ *  by side can also turn around, which keeps the axes in them. With many columns, only places that are near each
+ *  other count. */
 function neighbours(order: Order): Order[] {
   const far = Math.max(2, EFFORT / 4 / order.length);
   return order.flatMap((c, i) => {
@@ -481,7 +496,13 @@ function neighbours(order: Order): Order[] {
       if (Math.abs(at - i) > far) return [];
       const moved = [...others.slice(0, at), c, ...others.slice(at)];
       const swapped = order.map((o) => (o === c ? d : o === d ? c : o));
-      return [moved, swapped];
+      if (at < i + 3) return [moved, swapped];
+      const turned = [
+        ...order.slice(0, i),
+        ...order.slice(i, at + 1).reverse(),
+        ...order.slice(at + 1),
+      ];
+      return [moved, swapped, turned];
     });
   });
 }

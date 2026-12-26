@@ -485,6 +485,34 @@ describe('the halves of a circuit', () => {
     expect(others).toEqual([]);
   });
 
+  it('are found beside a long string of resistors with a comparator and a switch at each tap', () => {
+    const levels = Array.from(
+      { length: 200 },
+      (_, i) => `
+      RS${i} R r${i} r${i + 1}
+      MA${i} n x${i} in t${i}
+      MB${i} n y${i} r${i} t${i}
+      MT${i} n t${i} vb gnd
+      MC${i} p x${i} x${i} vdd
+      MD${i} p y${i} x${i} vdd
+      MS${i} n bus d${i} r${i}`,
+    ).join('');
+    const amplifier = `
+      M1 n x inp zp
+      M2 n y inn zn
+      R1 R zp z
+      R2 R zn z
+      MZ n z vb gnd
+      R3 R x vdd
+      R4 R y vdd`;
+    const parts = partsOf(levels + amplifier);
+    const found = halvesOf(parts, (node) => HELD.has(node)).map(({ mates }) =>
+      mates.flatMap((pair) => pair.map((i) => parts[i].name)).sort(),
+    );
+    expect(found).toHaveLength(201);
+    expect(found).toContainEqual(['M1', 'M2', 'R1', 'R2', 'R3', 'R4']);
+  });
+
   it('can have halves of their own, as in a double-balanced mixer', () => {
     const mixer = `${RESISTORS}
       M1 n x lp s1
@@ -523,6 +551,137 @@ describe('the halves of a circuit', () => {
       M3 n x vc p
       R1 R vdd x`;
     expect(halves(cascode)).toEqual(['M1=M2']);
+  });
+
+  it('are the two sides of a folded cascode, also below a mirror with the gates at one output', () => {
+    const cascode = `
+      M1 n f1 a t
+      M2 n f2 b t
+      MT n t vb gnd
+      M3 p f1 g vdd
+      M4 p f2 g vdd
+      M5 p g vc f1
+      M6 p y vc f2
+      M7 n g vd g1
+      M8 n y vd g2
+      M9 n g1 vb gnd
+      M10 n g2 vb gnd`;
+    expect(halves(cascode)).toEqual(['M1=M2 M3=M4 M5=M6 M7=M8 M9=M10']);
+  });
+
+  it('are joined at the sources, also where the output of an op amp goes back to one input', () => {
+    const amplifier = `
+      M1 n x o p
+      M2 n y b q
+      P1 p x x vdd
+      P2 p y x vdd
+      P3 p o y vdd
+      N3 n o vb gnd
+      CC C y o
+      RA R p u
+      RB R q v`;
+    const own = 'IA I p gnd, IB I q gnd';
+    expect(halves(inLines(`${amplifier}, ${own}, S1 n u e v, S2 p u f v`))).toEqual([
+      'M1=M2 P1=P2 RA=RB IA=IB | S1 S2',
+    ]);
+    expect(halves(inLines(`${amplifier}, RC R u t, RD R v t, MT n t vb gnd`))).toEqual([
+      'M1=M2 P1=P2 RA=RB RC=RD',
+    ]);
+  });
+
+  it('are joined over a resistor or a switch in the lead of each source', () => {
+    const rest = `MT n t vb gnd${RESISTORS}`;
+    const inputs = 'M1 n x a p, M2 n y b q';
+    expect(halves(inLines(`${inputs}, SA n p e t, SB n q e t, ${rest}`))).toEqual([
+      'M1=M2 SA=SB R1=R2',
+    ]);
+    const buffer = 'M1 n x a p, M2 n y y q';
+    expect(halves(inLines(`${buffer}, RA R p t, RB R q t, ${rest}`))).toEqual([
+      'M1=M2 RA=RB R1=R2',
+    ]);
+    expect(halves(inLines(`${buffer}, SA n p e t, SB n q e t, ${rest}`))).toEqual([
+      'M1=M2 SA=SB R1=R2',
+    ]);
+  });
+
+  it('go on to a second stage of which one side alone has a load', () => {
+    const branch = (i: number): string =>
+      `A${i} n u${i} x p${i}, RA${i} R p${i} gnd, HA${i} R vdd u${i}, ` +
+      `B${i} n v${i} y q${i}, RB${i} R q${i} gnd, HB${i} R vdd v${i}`;
+    const stages = `${INPUTS}${RESISTORS}, ${branch(1)}, ${branch(2)}, RL R u1 w, CL C w gnd`;
+    const all = 'M1=M2 R1=R2 A1=B1 RA1=RB1 HA1=HB1 A2=B2 RA2=RB2 HA2=HB2';
+    const found = (between: string): string[] =>
+      halves(inLines(`${stages}, ${between}`))
+        .flatMap((h) => h.split(' | ')[0].split(' '))
+        .sort();
+    expect(found('RT R u1 v1')).toEqual(all.split(' ').sort());
+    expect(found('RC R u1 m, RD R v1 m')).toEqual([...all.split(' '), 'RC=RD'].sort());
+  });
+
+  it('are the inputs of an amplifier with a resistor from its output to one of them', () => {
+    const amplifier = `
+      MT n t vb gnd
+      M3 p x x vdd
+      M4 p y y vdd
+      M5 p z x vdd
+      M6 p o y vdd
+      M7 n z z gnd
+      M8 n o z gnd
+      RI R in a
+      RF R o a`;
+    const rest = 'M3=M4 M5=M6 M7=M8';
+    expect(halves(inLines(`M1 n x a t, M2 n y b t, ${amplifier}`))).toEqual([`M1=M2 ${rest}`]);
+    const sources = 'M1 n x a p, M2 n y b q, RA R p t, RB R q t';
+    expect(halves(inLines(`${sources}, ${amplifier}`))).toEqual([`M1=M2 RA=RB ${rest}`]);
+  });
+
+  it('are found from a resistor between them where the types of the transistors are unknown', () => {
+    const amplifier = `
+      M1 mos x a t
+      M2 mos y b t
+      MT mos t vb gnd
+      P1 mos x p vdd
+      P2 mos y p vdd
+      RA R x p
+      RB R y p
+      P3 mos o y vdd
+      N3 mos o vb gnd
+      RC R y z
+      CC C z o`;
+    expect(halves(inLines(amplifier))).toEqual(['M1=M2 P1=P2 RA=RB']);
+  });
+
+  it('can have two opposed diodes between them, and no current source', () => {
+    const joints = (circuit: string): (readonly string[])[] =>
+      halvesOf(partsOf(inLines(circuit)), (node) => HELD.has(node)).flatMap(({ joined }) =>
+        joined.map(({ nodes }) => [...nodes].sort()),
+      );
+    expect(halves(inLines(`${INPUTS}${RESISTORS}, D1 D x y, D2 D y x`))).toEqual([
+      'M1=M2 R1=R2 D1=D2',
+    ]);
+    expect(joints(`${INPUTS}${RESISTORS}, D1 D x y, D2 D y x`)).toEqual([['x', 'y']]);
+    const ground = 'M1 n x a gnd, M2 n y b gnd, D1 D x y, D2 D y x, RL R y gnd';
+    expect(halves(inLines(`${ground}${RESISTORS}`))).toEqual([]);
+    const sources = 'M1 n x a p, M2 n y b q, IA I p m, IB I q m, MT n m vb gnd';
+    expect(halves(inLines(`${sources}${RESISTORS}`))).toEqual([]);
+  });
+
+  it.each([
+    [3, 2],
+    [2, 1],
+  ])('are found where one side has %i cells in parallel and the other one %i', (...counts) => {
+    const cells = ['a', 'b'].flatMap((g, side) =>
+      Array.from(
+        { length: counts[side] },
+        (_, i) => `
+        ${g}M${i} n ${g}${i} ${g} t
+        ${g}C${i} n ${'xy'[side]} vc ${g}${i}`,
+      ),
+    );
+    const [{ opposite }] = halvesOf(partsOf(`MT n t vb gnd${RESISTORS}${cells.join('')}`), (node) =>
+      HELD.has(node),
+    );
+    for (const [from, to] of opposite) expect(opposite.get(to)).toBe(from);
   });
 
   it('are found in each of two pairs in parallel, with the nodes where a current comes in', () => {
@@ -567,6 +726,28 @@ describe('the halves of a circuit', () => {
       'N1 n x a gnd, P1 p x a vdd, N2 n u x gnd, P2 p u x vdd, N3 n v u gnd, P3 p v u vdd, ' +
         'N4 n y v gnd, P4 p y v vdd, RF R x y',
     ],
+    [
+      'two stages of a chain with a resistor before each gate',
+      'N1 n x a gnd, P1 p x a vdd, RA R in a, N2 n u x gnd, P2 p u x vdd, N3 n v u gnd, P3 p v u vdd, ' +
+        'RB R v b, N4 n y b gnd, P4 p y b vdd, RF R x y',
+    ],
+    [
+      'two stages behind a power switch',
+      'M1 n x a gnd, L1 p x vb v, M2 n y b gnd, L2 p y vb v, MP p v en vdd',
+    ],
+    [
+      'two source followers in a chain',
+      'M1 n vdd a p, I1 I p gnd, C1 C p b, M2 n vdd b q, I2 I q gnd, RF R p q',
+    ],
+    [
+      'two source followers behind a power switch',
+      'M1 p gnd a x, L1 p x vb v, M2 p gnd b y, L2 p y vb v, MP p v en vdd',
+    ],
+    [
+      'two stages of a chain with one supply filter',
+      'C1 C in i, RA R i a, RC R i vb, M1 n x a gnd, R1 R f x, C2 C x j, RB R j b, RD R j vb, ' +
+        'M2 n y b gnd, R2 R f y, RV R vdd f',
+    ],
     ['a beta multiplier', 'M1 n x x gnd, M2 n y x s, R1 R s gnd, M3 p x y vdd, M4 p y y vdd'],
     [
       'a class-AB output',
@@ -589,7 +770,7 @@ describe('the halves of a circuit', () => {
     [
       'an R-2R ladder',
       'R0 R n1 gnd, R1 R n1 n2, R2 R n2 n3, R3 R n3 ref, A1 R n1 s1, A2 R n2 s2, A3 R n3 s3, ' +
-        'S1 n s1 b1 out, T1 n s1 c1 gnd, S2 n s2 b2 out, T2 n s2 c2 gnd, S3 n s3 b3 out, T3 n s3 c3 gnd',
+        'S1 p s1 b1 vdd, T1 n s1 b1 gnd, S2 p s2 b2 vdd, T2 n s2 b2 gnd, S3 p s3 b3 vdd, T3 n s3 b3 gnd',
     ],
   ])('are not in %s', (_, circuit) => {
     expect(halves(inLines(circuit))).toEqual([]);
