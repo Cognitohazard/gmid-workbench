@@ -1,6 +1,14 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { requirement, typeValue, valueField } from './circuit';
-import { addSheet, drawMap, loadDemo, loadDemoPair, pickSweep, sheetTab } from './helpers';
+import {
+  addSheet,
+  drawMap,
+  loadDemo,
+  loadDemoPair,
+  pickSweep,
+  reloadDemo,
+  sheetTab,
+} from './helpers';
 
 // The map of two choices in the Sweep tab: the part where every critical requirement passes, the
 // requirement at each edge of it, and the designs that it names.
@@ -55,8 +63,7 @@ test('the map names the requirement at each edge, and three designs', async ({ p
   await sp.screenshot({ path: `${SCREENS}/choice-map.png` });
 
   // The two choices stay after a reload, and the map is drawn again when you ask for it.
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   const again = page.locator('.grid .panel').last();
   await sheetTab(again, 'sweep');
   await expect(again.locator('.swsel2 select')).toHaveValue('L');

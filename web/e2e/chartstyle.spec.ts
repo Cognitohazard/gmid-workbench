@@ -67,10 +67,7 @@ function shortInside(placed: EndLabel[]): void {
 async function loadTwinPair(page: Page) {
   await page
     .locator('.load input[type=file]')
-    .setInputFiles([
-      'e2e/fixtures/demo-coarse.mostab.csv',
-      'e2e/fixtures/pmos-twin-coarse.mostab.csv',
-    ]);
+    .setInputFiles(['e2e/fixtures/demo-coarse.gmid', 'e2e/fixtures/pmos-twin-coarse.gmid']);
   await confirmImport(page);
 }
 
@@ -110,7 +107,7 @@ test('viewer: the name of a length touches the end of its own curve, and no othe
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.gmid');
   await confirmImport(page);
   const charts = page.locator('.grid .pchart');
   await expect(charts).toHaveCount(4);
@@ -148,7 +145,7 @@ test('viewer: a family other than the length takes the four series slots in orde
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   await chartMenu(p0);
@@ -171,7 +168,7 @@ test('viewer: the overview draws the four gm/ID design charts, the fourth V_GS',
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.gmid');
   await confirmImport(page);
   const titles = page.locator('.grid .panel .ptitle');
   await expect(titles).toHaveText([
@@ -193,7 +190,7 @@ test('viewer: a fifth other length opens a second chart, and the choice is one f
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   const on = page.locator('[data-lengths] .on');
@@ -230,7 +227,7 @@ test('viewer: thirteen lengths open on four, each other one has a switch, and ei
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   const chips = lengthSwitches(page);
@@ -264,7 +261,7 @@ test('viewer: all lengths at once take a logarithmic colour scale, and the choic
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   await chartMenu(p0);
@@ -295,10 +292,7 @@ test('viewer: an overlay is drawn for the lengths that are on, and hidden on the
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles([
-      'e2e/fixtures/demo-many-l.mostab.csv',
-      'e2e/fixtures/demo-many-l-ss.mostab.csv',
-    ]);
+    .setInputFiles(['e2e/fixtures/demo-many-l.gmid', 'e2e/fixtures/demo-many-l-ss.gmid']);
   await confirmImport(page);
   await selectTable(page, 'nmos_many', 'tt');
   await overlayTable(page, 'nmos_many', 'ss@-40');
@@ -334,9 +328,7 @@ test('viewer: with 39 lengths, the row shows the drawn ones, and + length opens 
   page,
 }) => {
   await page.goto('/');
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles('e2e/fixtures/demo-dense-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-dense-l.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   const chips = lengthSwitches(page);
@@ -389,9 +381,7 @@ test('viewer: with 39 lengths, the row shows the drawn ones, and + length opens 
 
 test('viewer: a hidden length leaves the closed row when the tab changes', async ({ page }) => {
   await page.goto('/');
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles('e2e/fixtures/demo-dense-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-dense-l.gmid');
   await confirmImport(page);
   const chips = lengthSwitches(page);
   await chips.filter({ hasText: '350\u00a0nm' }).click();
@@ -406,10 +396,7 @@ test('viewer: with 39 lengths, a corner is drawn over the picked ones', async ({
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles([
-      'e2e/fixtures/demo-dense-l.mostab.csv',
-      'e2e/fixtures/demo-dense-l-ss.mostab.csv',
-    ]);
+    .setInputFiles(['e2e/fixtures/demo-dense-l.gmid', 'e2e/fixtures/demo-dense-l-ss.gmid']);
   await confirmImport(page);
   await selectTable(page, 'nmos_dense', 'tt');
   await overlayTable(page, 'nmos_dense', 'ss@-40');
@@ -428,9 +415,7 @@ test('viewer: one curve for each V_DS leaves out 0 V, where gm/ID has no value, 
   page,
 }) => {
   await page.goto('/');
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles('e2e/fixtures/demo-off-at-0.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-off-at-0.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   await chartMenu(p0);
@@ -489,7 +474,7 @@ test('viewer: a ticked table with no curve at the lengths that are on is named',
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo-many-l.mostab.csv', 'e2e/fixtures/demo-coarse.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo-many-l.gmid', 'e2e/fixtures/demo-coarse.gmid']);
   await confirmImport(page);
   await selectTable(page, 'nmos_many');
   await overlayTable(page, 'nmos_demo');
@@ -620,7 +605,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.gmid');
   await confirmImport(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -638,7 +623,7 @@ for (const scheme of ['light', 'dark'] as const) {
   }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto('/');
-    await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+    await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.gmid');
     await confirmImport(page);
     const p0 = page.locator('.grid .panel').first();
     // vds holds 19 values: too many for series, so the panel colours them by the colormap.
@@ -675,9 +660,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
 test('viewer: a value switch names the chart it is drawn in, or would open', async ({ page }) => {
   await page.goto('/');
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles('e2e/fixtures/demo-few-steps.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-few-steps.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   await chartMenu(p0);
@@ -703,7 +686,7 @@ test('viewer: the png export carries a header band, the axis titles and the char
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.gmid');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   // Every length on: one of the transistor and five others, in two charts.
@@ -734,7 +717,7 @@ test('margin chart: the physical limits are one line, the tightest of them, with
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo.gmid', 'e2e/fixtures/pmos-twin.gmid']);
   await confirmImport(page);
   await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
@@ -838,7 +821,7 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo.gmid', 'e2e/fixtures/pmos-twin.gmid']);
   await confirmImport(page);
   await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();

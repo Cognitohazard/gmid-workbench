@@ -135,10 +135,10 @@ test('corners: over several conditions the list names every corner the count cou
   await page
     .locator('.load input[type=file]')
     .setInputFiles([
-      'e2e/fixtures/demo.mostab.csv',
-      'e2e/fixtures/demo-ss.mostab.csv',
-      'e2e/fixtures/pmos-twin.mostab.csv',
-      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+      'e2e/fixtures/demo.gmid',
+      'e2e/fixtures/demo-ss.gmid',
+      'e2e/fixtures/pmos-twin.gmid',
+      'e2e/fixtures/pmos-twin-ss.gmid',
     ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
@@ -173,9 +173,9 @@ test('corners: a condition with no table for a device gives its reason once', as
   await page
     .locator('.load input[type=file]')
     .setInputFiles([
-      'e2e/fixtures/demo.mostab.csv',
-      'e2e/fixtures/demo-ss.mostab.csv',
-      'e2e/fixtures/pmos-twin.mostab.csv',
+      'e2e/fixtures/demo.gmid',
+      'e2e/fixtures/demo-ss.gmid',
+      'e2e/fixtures/pmos-twin.gmid',
     ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
@@ -194,7 +194,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await page.goto('/');
   await loadDemo(page);
   // The 5T OTA's p-channel loads are bound to the one p-channel device loaded.
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-twin.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-twin.gmid');
   await confirmImport(page);
   await selectTable(page, 'nmos_demo');
   const sp = await fiveT(page);
@@ -238,10 +238,10 @@ test('over several conditions the line names the first corner with no answer, an
   await page
     .locator('.load input[type=file]')
     .setInputFiles([
-      'e2e/fixtures/demo.mostab.csv',
-      'e2e/fixtures/demo-ss.mostab.csv',
-      'e2e/fixtures/pmos-twin.mostab.csv',
-      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+      'e2e/fixtures/demo.gmid',
+      'e2e/fixtures/demo-ss.gmid',
+      'e2e/fixtures/pmos-twin.gmid',
+      'e2e/fixtures/pmos-twin-ss.gmid',
     ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
@@ -414,10 +414,10 @@ test('a design checked at another condition is compliant only where both conditi
   await page
     .locator('.load input[type=file]')
     .setInputFiles([
-      'e2e/fixtures/demo.mostab.csv',
-      'e2e/fixtures/demo-ss.mostab.csv',
-      'e2e/fixtures/pmos-twin.mostab.csv',
-      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+      'e2e/fixtures/demo.gmid',
+      'e2e/fixtures/demo-ss.gmid',
+      'e2e/fixtures/pmos-twin.gmid',
+      'e2e/fixtures/pmos-twin-ss.gmid',
     ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');

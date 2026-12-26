@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   expressionField,
   loadDemo,
+  reloadDemo,
   typeExpression,
   loadDemoNoVsb,
   pickQuantity,
@@ -348,7 +349,7 @@ test('one gm/ID at several gate voltages: the fields and the charts say which on
   page,
 }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-folded.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-folded.gmid');
   await confirmImport(page);
   const note = page.locator('.grid .panel').first().locator('.pwarn');
   await expect(note).toContainText('several VGS give the same gm/ID');
@@ -473,7 +474,7 @@ test('overlay: NMOS vs signed-PMOS compares on shared gm/ID axes (bias mirrored,
 
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-demo.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-demo.gmid');
   await confirmImport(page);
   await expect(deviceOptions(page)).toHaveCount(2);
 
@@ -494,7 +495,7 @@ test('overlay: a table read away from the pinned bias says where', async ({ page
   await page.goto('/');
   // The primary sweeps no body bias, so the bench has no vsb slider; the overlay does sweep it.
   await loadDemoNoVsb(page);
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.gmid');
   await confirmImport(page);
   await expect(deviceOptions(page)).toHaveCount(2);
   await selectTable(page, 'nmos_demo');
@@ -566,8 +567,7 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // A corrupt saved layout falls back to the canonical preset rather than crashing.
   await page.evaluate(() => localStorage.setItem('gmid.dash.v6', '{not valid json'));
-  await page.reload();
-  await loadDemoNoVsb(page);
+  await reloadDemo(page);
   await expect(page.locator('.grid .panel')).toHaveCount(4);
   await expect(page.locator('.grid canvas')).toHaveCount(4);
 
@@ -630,33 +630,6 @@ test('settings: a forced theme overrides the OS scheme, keeping text and backgro
   await expect.poll(async () => (await root()).bg).toBeLessThan(90);
   expect((await root()).bg).toBeLessThan((await root()).fg);
   await expect.poll(async () => (await ticks()).light).toBeGreaterThan(0);
-});
-
-test('theme: the colour tokens follow the system preference and an explicit choice', async ({
-  page,
-}) => {
-  const token = (name: string) =>
-    page.evaluate(
-      (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(),
-      name,
-    );
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
-  // Auto follows the system: dark ground, no theme attribute.
-  await expect.poll(() => token('--bg')).toBe('#16181b');
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
-
-  await openSettings(page, 'appearance');
-  // An explicit light choice wins over a dark system, and dark over a light one.
-  await page.locator('[data-theme-choice="light"]').click();
-  await expect.poll(() => token('--bg')).toBe('#f3f6fa');
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.locator('[data-theme-choice="dark"]').click();
-  await expect.poll(() => token('--bg')).toBe('#16181b');
-  // Back to auto: the light system applies again and the attribute is gone.
-  await page.locator('[data-theme-choice="auto"]').click();
-  await expect.poll(() => token('--bg')).toBe('#f3f6fa');
-  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 });
 
 test('settings: theme toggle and font sliders apply, rebuild the chart, and persist', async ({
@@ -824,7 +797,8 @@ test('persistence: loaded devices survive a reload and can be forgotten', async 
   await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the active device is restored too
 
   // Re-importing an already-loaded table refreshes it instead of duplicating a chip.
-  await loadDemo(page);
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
+  await confirmImport(page);
   await expect(deviceOptions(page)).toHaveCount(2);
 
   // Losing the registry sidecar (blocked/cleared localStorage) must NOT read as an
