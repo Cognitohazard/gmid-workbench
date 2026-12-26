@@ -42,7 +42,6 @@
     headroomOfRuns,
     missedChecks,
     namedResults,
-    namesOnTable,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
     formatEng,
@@ -78,13 +77,9 @@
     SEPARATED_TEXT,
     VERDICT_WORDS,
     verdictText,
-    unloadedDevice,
     PATH_SEP,
     unresolvedDevice,
-    type AnyTable,
     type CharacterizedDevice,
-    bindDeclaredPolarity,
-    pdkOf,
     defaultRegionText,
     isDefaultRegion,
     describe as describeItem,
@@ -115,8 +110,6 @@
     type NetlistDevice,
     type SizedNetlist,
     incompleteText,
-    lengthsBetween,
-    typedOutside,
     sheetFile,
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
@@ -181,7 +174,6 @@
   import { gapText, typeset } from './errortext';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { isTypedStill, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import OperatingPoints from './OperatingPoints.svelte';
@@ -217,6 +209,8 @@
   } from './designs';
   import { outsideText } from './correct';
   import { closedIn } from './designresults';
+  import { partWords, sheetTables } from './sheetTables.svelte';
+  import { andWords, capital } from './words';
 
   let {
     designs,
@@ -288,7 +282,7 @@
       opened.clear();
       asksToClose = false;
     },
-    known: () => known,
+    known: () => tables.known,
     // The import of a netlist made the first design, and its undo takes the whole sheet away.
     made: () => (list.list.length === 1 ? imported : undefined),
   });
@@ -313,6 +307,11 @@
   const { lastAnswer: runsAnswer, answeredRun, undecided } = $derived(calculation);
   const { agg, openItems, isClosed, isOld, isUnanswered } = $derived(calculation);
   const { sheetVerdict, isComparing, badgeVerdict, shownVerdict } = $derived(calculation);
+
+  const tables = sheetTables({ bench: () => bench, files: host, calculation });
+  const { boundBy, boundNote, tableOfTransistor, promptedVerdict } = tables;
+  const { boundGroups, missingDevices, missingTypes, unchosenTypes, toCorrect, outsideFields } =
+    $derived(tables);
 
   const solver = $derived(solverSettings());
   /** The settings that differ from their defaults — the header marks the panel while any does. */
@@ -382,9 +381,6 @@
         .map((w) => ({ ...w, message: namingRangeEnds(w.message, endNames) })),
     ),
   );
-  /** "a", "a and b", "a, b and c". */
-  const andWords = (xs: readonly string[]): string =>
-    xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
   /** Warnings that say the same thing of several blocks, folded into one line that names every
    *  block: the same rule and the same words once the block's name is taken out. A line that opens
    *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
@@ -672,111 +668,12 @@
     );
   });
   const evaluated = $derived(refRun?.state === 'evaluated');
-  /** The transistors that take a table, by name. */
-  const partWords = (names: readonly string[]): string =>
-    `transistor${names.length === 1 ? '' : 's'} ${andWords(names)}`;
-  /** Each device a block of the sized design names that has no table where the design is sized,
-   *  with the blocks sized on it. The engine sized the design around them, so its verdict is
-   *  undetermined for that reason (its own words follow); the panel leads with what to load. */
-  /** The blocks the core binds by their declared channel type (bindDeclaredPolarity), and the
-   *  ones the loaded devices of the primary's process do not settle: the same call the run makes,
-   *  so the panel names exactly the bindings the result was evaluated with. */
-  const boundBy = (doc: LinedSheet) => {
-    const first = primary?.conditions[0];
-    const byType = bench.deviceOf.byPolarity;
-    if (!primary || !first || !byType) return { doc, bound: [], open: [] };
-    const process = pdkOf(first);
-    const channel = (f: CharacterizedDevice | undefined) =>
-      f?.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
-    return bindDeclaredPolarity(doc, channel(primary), {
-      byPolarity: (p) => byType(p, process),
-      nameOf: describeBinding,
-    });
-  };
-  const polar = $derived(boundBy(shownSheet));
-  /** A block the run on screen bound by its type: named only where that run's result says so. */
-  const boundAt = (path: string) =>
-    result?.warnings.some((w) => w.rule === 'sheet-polarity-bound' && w.location === path)
-      ? polar.bound.find((b) => b.path === path)
-      : undefined;
-  const openAt = (path: string) => polar.open.find((o) => o.path === path);
-  /** The blocks the run bound by their type, one entry per device: the note names them together. */
-  const boundGroups = $derived.by(() => {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
-    const by = new Map<string, { name: string; polarity: string; blocks: string[] }>();
-    for (const b of polar.bound) {
-      if (!boundAt(b.path)) continue;
-      const g = by.get(b.binding) ?? { name: b.name, polarity: b.polarity, blocks: [] };
-      g.blocks.push(b.path);
-      by.set(b.binding, g);
-    }
-    return [...by.values()];
-  });
-  /** The bound note as text, for the copied results and the SPICE header. */
-  const boundNote = (g: (typeof boundGroups)[number]) => {
-    return `${partWords(g.blocks)} ${g.blocks.length === 1 ? 'is' : 'are'} sized on ${g.name}, the one ${g.polarity}-channel device loaded`;
-  };
-  /** The types several loaded devices have, with the blocks that declare one and name no device:
-   *  the sheet head offers each candidate as one click that binds all of those blocks to it. */
-  const unchosenTypes = $derived.by(() => {
-    if (holding) return [];
-    const several = polar.open.filter((o) => o.candidates.length > 1);
-    return (['n', 'p'] as const).flatMap((t) => {
-      const of = several.filter((o) => o.polarity === t);
-      return of.length
-        ? [{ type: `${t}-channel`, blocks: of.map((o) => o.path), candidates: of[0].candidates }]
-        : [];
-    });
-  });
   /** Bind each block at a path (block names joined by PATH_SEP) to one device, in one edit. */
   function bindBlocks(paths: readonly string[], binding: string): void {
     host.make(sheetFile.setTable(pair, paths, binding));
   }
   /** What stands between two parts of the line under the title. */
   const SEP = ' · ';
-  const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
-    const sized = runs.find((r) => r.design === 'sized');
-    // Only a run the engine sized around the missing devices: one refused for another reason too
-    // has no design to say this of, and reads as refused.
-    if (holding || sized?.state !== 'not-evaluated' || !sized.result) return [];
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
-    const by = new Map<string, string[]>();
-    for (const i of sized.issues) {
-      if (i.kind !== 'absent-condition' || !i.transistors) continue;
-      if (closedIn(sized, bench.isClosed).includes(i)) continue;
-      const name =
-        i.missing === 'device'
-          ? describeBinding(i.device)
-          : `${i.device} at ${condText(sized.key)}`;
-      by.set(name, [...(by.get(name) ?? []), ...i.transistors]);
-    }
-    return [...by].map(([name, blocks]) => ({ name, blocks }));
-  });
-  /** The channel types no loaded device of the primary's process has, with the blocks that
-   *  declare them and name no device: the load prompt asks for a table of that type. */
-  const missingTypes = $derived.by(
-    (): { name: string; type: string; blocks: readonly string[] }[] => {
-      if (holding) return [];
-      const none = polar.open.filter((o) => o.candidates.length === 0);
-      return (['n', 'p'] as const).flatMap((t) => {
-        const blocks = none.filter((o) => o.polarity === t).map((o) => o.path);
-        return blocks.length
-          ? [{ name: `a ${t}-channel table`, type: `${t}-channel`, blocks }]
-          : [];
-      });
-    },
-  );
-  /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
-   *  said there once, so their own sentences are not repeated here. */
-  const promptedVerdict = <V extends Verdict | undefined>(v: V): V =>
-    v && (missingDevices.length || missingTypes.length || unchosenTypes.length)
-      ? ({
-          ...v,
-          failed: v.failed.filter(
-            (f) => !unloadedDevice(f) && unresolvedDevice(f)?.problem !== 'unchosen',
-          ),
-        } as V)
-      : v;
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
   /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
@@ -825,43 +722,6 @@
       '\n\n',
     ),
   );
-  /** The typed values that the run found outside a table where the design is sized, for the designer
-   *  to correct. One that was typed again since that run waits for the next one. */
-  const toCorrect = $derived(
-    (homeRun?.result ? typedOutside(shownSheet, homeRun.result) : []).filter(
-      (o) => o.path.length || isTypedStill(file, o),
-    ),
-  );
-  /** The table of a transistor of a sheet file at the condition on the screen. One that names no device
-   *  reads the active one, if that has its type. */
-  const tableOfTransistor = (transistor: string): AnyTable | undefined => {
-    const { transistors, Wf } =
-      'transistors' in polar.doc ? polar.doc : { transistors: [], Wf: undefined };
-    const line = transistors.find(({ name }) => name === transistor);
-    const own = openAt(transistor) ? undefined : primary;
-    const device = line?.device === undefined ? own : bench.deviceOf(line.device);
-    // A finger width that has a name has its number in the result. Before that, the smallest one stands
-    // for it.
-    const sized = result?.blocks?.find(({ name }) => name === transistor)?.sizing;
-    return device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || sized?.Wf);
-  };
-  /** The lengths of a sheet file that a table doesn't store at the conditions that are checked. */
-  const betweenLengths = $derived(
-    primary
-      ? lengthsBetween(shownSheet, primary, keys, bench.deviceOf, { result: homeRun?.result })
-      : [],
-  );
-  /** What the tables and the calculation tell of a sheet file. */
-  const known = $derived.by((): Known => {
-    return {
-      columnsOf: (transistor) => {
-        const table = tableOfTransistor(transistor);
-        return table && namesOnTable(table);
-      },
-      outside: toCorrect,
-      lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
-    };
-  });
   /** The numbers of a sheet file at their places in the Design tab. */
   const values = $derived(
     result && refKey
@@ -875,10 +735,6 @@
           pointName: (at) => headroomAt(at),
         })
       : NO_VALUES,
-  );
-  /** Those of this sheet's own params, whose fields carry the message. */
-  const outsideFields = $derived(
-    new Map(toCorrect.flatMap((o) => (o.path.length ? [] : [[o.param, o] as const]))),
   );
   /** Whether a field says why this item failed: a transistor that reads the value typed there. */
   const saidAtField = (f: ItemRef & { cause: Cause }): boolean => {
@@ -1037,8 +893,6 @@
     for (const l of origins) DETAIL.add(l);
     return distinct([...lines, ...origins]);
   };
-  /** `s` as the first words of a sentence. */
-  const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
   // ── What the panel says of the open length. The engine only knows that a length has no value; why it has
   // none is the search's own answer.
