@@ -28,6 +28,7 @@ import {
   type Statement,
   type TransistorLine,
   type UnsupportedPart,
+  EMPTY_VOLTAGE,
   FINGER,
 } from '../lines';
 import {
@@ -40,6 +41,7 @@ import {
   isObject,
   joinProvide,
   sameStructure,
+  withDots,
   type DeviceNodes,
   type SheetAxis,
   type SheetCheck,
@@ -54,6 +56,7 @@ import {
   FIND,
   QUANTITIES,
   SHEET,
+  expressionsOf,
   type Expression,
   type FileBlock,
   type FileCheck,
@@ -72,7 +75,7 @@ import {
   type Named,
 } from './form';
 import { sizesOf, withCopies } from './copies';
-import { targetIn } from './address';
+import { fieldPath } from './address';
 import {
   check,
   keyOf,
@@ -85,7 +88,7 @@ import {
 import { LISTS_OF, at as valueAt, listOf, refOf, type Lists } from './entries';
 import { fieldWords } from './fields';
 import { join, type Joined } from './join';
-import { withJoinedNames } from './names';
+import { withJoinedNames, withVoltages } from './names';
 import { movedOf, movedText, withoutMoved } from './split';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
@@ -199,7 +202,6 @@ const IN_LINES: {
     ...DESCRIBED,
     params: APART,
     testbench: APART,
-    devices: APART,
     simplifications,
   },
   equation: { label: APART, expr: inText('expr'), measures: LATER },
@@ -325,7 +327,10 @@ function linesOfFile(
 
   /** The expressions of a key that holds several by name. */
   const expressions = (held: Readonly<Record<string, Expression | null>> = {}) =>
-    Object.entries(held).map(([name, value]): [string, string] => [name, said(value!)]);
+    Object.entries(held).map(([name, value]): [string, string] => [
+      name,
+      said(value ?? EMPTY_VOLTAGE),
+    ]);
 
   /** What stands in place of a value. One that is there and wrong is a finding, and not open. */
   const openAs = (p: FileParam): LinedVar['open'] => {
@@ -433,19 +438,6 @@ function linesOfFile(
     };
   };
 
-  /** The sheet of a block with the tables that the block gives in it. Its entry takes the place of what a
-   *  block further in names. */
-  const withDevices = (b: FileBlock, doc: LinedSheet): LinedSheet =>
-    Object.entries(b.devices ?? {}).reduce((sheet, [way, device]) => {
-      const place = keyOf(at(b), 'devices', way);
-      const first = firstPlaced(sheet, way.split(PATH_SEP));
-      if (first?.join(PATH_SEP) === way) return onDevice(sheet, first, device);
-      const has = first && `has the table of ${first.join(PATH_SEP)}. Give it there.`;
-      const { says } = at(b);
-      report(place, has ? `${way} of ${says} ${has}` : `${says} has no transistor ${way}.`);
-      return sheet;
-    }, doc);
-
   /** The parts of a sheet that are not in its lines because their entries have a mistake. `held` has the
    *  entries that are there. The sheet around a block does not see its test bench. */
   const partsLeftOut = (
@@ -495,6 +487,9 @@ function linesOfFile(
       Object.entries(sheet.imposed ?? {}).filter(([, value]) => (value === FIND) === isMarked),
     );
     const levels = expressions(Object.fromEntries(held));
+    const read = new Set<string>();
+    for (const e of expressionsOf(whole)) withVoltages(e, (node) => void read.add(node));
+    const voltagesRead = levels.flatMap(([node]) => (read.has(node) ? [node] : []));
     const required = requiredOf(sheet);
     const axes = params.flatMap(axisOf);
     const parts = elements.flatMap((e): SheetElement[] =>
@@ -506,7 +501,7 @@ function linesOfFile(
       const [rest] = line<LinedBlock, FileBlock>(b, IN_LINES.block);
       const passed = b.params && Object.fromEntries(expressions(b.params));
       const own = inside.get(b.name);
-      const doc = own && withDevices(b, sheetLines(own, true));
+      const doc = own && sheetLines(own, true);
       return {
         ...rest,
         at: i,
@@ -557,6 +552,7 @@ function linesOfFile(
         ...parts.flatMap((e) => (e.kind === 'I' ? [sourceCheck(e)] : [])),
       ],
       ...(levels.length ? { levels: Object.fromEntries(levels) } : {}),
+      ...(voltagesRead.length ? { voltagesRead } : {}),
       ...(toFind.length ? { toFind: toFind.map(([node]) => node) } : {}),
       ...(required.length ? { required: Object.fromEntries(required) } : {}),
       ...(parts.length ? { elements: parts } : {}),
@@ -648,41 +644,6 @@ function fingerMessage({ of, why, loop = [] }: FingerFault, said: string): strin
   }
 }
 
-/** The path to a transistor or a block of a sheet, with the first placement of each part in place of a
- *  second one. Undefined where the sheet has nothing there. */
-function firstPlaced(
-  { transistors, blocks }: LinedSheet,
-  [name, ...rest]: readonly string[],
-): string[] | undefined {
-  const parts = rest.length ? blocks : [...transistors, ...blocks];
-  const part = parts.find((p) => p.name === name);
-  const first = part?.placed ?? part?.name;
-  if (first === undefined || !rest.length) return first === undefined ? undefined : [first];
-  const doc = blocks.find((b) => b.name === first)?.doc;
-  const inside = doc && firstPlaced(doc, rest);
-  return inside && [first, ...inside];
-}
-
-/** The sheet with a table for the transistor or the block at a path of first placements. A transistor in
- *  the block that names a table keeps it. */
-function onDevice(
-  sheet: LinedSheet,
-  [name, ...rest]: readonly string[],
-  device: string,
-): LinedSheet {
-  const { transistors, blocks } = sheet;
-  return {
-    ...sheet,
-    transistors: transistors.map((t) =>
-      !rest.length && (t.placed ?? t.name) === name ? { ...t, device } : t,
-    ),
-    blocks: blocks.map((b) => {
-      if (b.name !== name) return b;
-      return rest.length ? { ...b, doc: onDevice(b.doc!, rest, device) } : { ...b, device };
-    }),
-  };
-}
-
 /** The length and the width of each transistor in a block. The parent can read them, whatever the block
  *  provides. */
 const sizesIn = ({ transistors, blocks }: Pick<LinedSheet, 'transistors' | 'blocks'>): string[] => [
@@ -698,7 +659,8 @@ const sizesIn = ({ transistors, blocks }: Pick<LinedSheet, 'transistors' | 'bloc
 
 const isTwice = (name: string): string => `Sheet ${name} is there twice. Keep one of the two.`;
 
-const refused = (message: string, path: EntryPath = []): FileRead => ({
+/** What reading gives for something that is not a sheet, with the reason. */
+export const refused = (message: string, path: EntryPath = []): FileRead => ({
   findings: [
     { rule: 'sheet-file', severity: 'error', message, location: String(path[0] ?? ''), path },
   ],
@@ -825,24 +787,6 @@ export function readProject(raw: unknown): ProjectRead {
   return { designs, findings };
 }
 
-/** Reads the text of a sheet file. */
-export function readText(source: string): FileRead {
-  const parsed = parseText(source);
-  if ('problem' in parsed)
-    return refused(`${parsed.problem} See line ${parsed.at.line} of the file.`);
-  const { findings, lines, ...sheet } = readSheet(parsed.value);
-  const twice = parsed.twice.flatMap((path) => {
-    const key = String(path.at(-1));
-    return refused(`The key ${key} is written twice. Keep one of the two.`, path).findings;
-  });
-  const all = [...findings, ...twice];
-  return {
-    ...sheet,
-    ...(lines ? { lines: withLeftOut(lines, [...all, ...sheet.notYet]) } : {}),
-    findings: all,
-  };
-}
-
 /** The index of the entry with a name in a list of a file, or -1. */
 const indexIn = (file: FileSheet, list: keyof Lists, name: string | undefined): number =>
   listOf(file, list).findIndex((entry: { name?: unknown; id?: unknown }) => {
@@ -865,15 +809,17 @@ export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined
   }
   if (list === 'imposed' || list === 'required') {
     const written = Object.keys(within[list] ?? {}).find((left) => said(left) === name);
-    return [...path, list, written ?? name];
+    // What the design asks of a transistor beside its sizes has its field at the transistor.
+    const field =
+      written === undefined ? fieldPath(within, withDots(name), path.length > 0) : undefined;
+    return [...path, ...(field ?? [list, written ?? name])];
   }
   if (list === 'headroom' || list === FINGER) return [...path, list];
   const address = addressOf(name);
   if (list === 'params' && address !== name) {
     // A number that has no name in the file stands for the key that a tie would have.
-    const to = targetIn(within, address, path.length > 0);
-    if (!to || 'refused' in to) return undefined;
-    return [...path, ...('path' in to ? to.path : ['blocks', to.block, 'params', to.rest])];
+    const field = fieldPath(within, address, path.length > 0);
+    return field && [...path, ...field];
   }
   const index = indexIn(within, list, name);
   if (index < 0) return undefined;

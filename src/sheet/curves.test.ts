@@ -5,12 +5,13 @@ import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { groupDevices, sweepAtCondition } from '../corners';
 import { choiceMap } from '../find';
-import { namedResults, resolveSheetRefs, runSheet, sweepSheet, withParams } from './index';
+import { namedResults, runSheet, sweepSheet, withParams } from './index';
 import { gapGroups, lineText, stopClause } from './describe';
 import { noValueOn } from './items';
-import { loadLibrary, table, REFS } from './library.fixtures';
+import { sheet, table } from './library.fixtures';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
+import { withEnds } from './types';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -101,74 +102,68 @@ describe('a map of two choices', () => {
 });
 
 describe('the named results a sweep follows', () => {
-  const lib = loadLibrary();
-  const fiveT = lib.find((s) => s.file === 'otas/five-transistor-ota.json')!.doc;
+  const fiveT = sheet('otas/five-transistor-ota.json');
   // CM_dc up to 1.75 V: past about 1.5 V the tail voltage is not found, and the sweep crosses it.
-  const doc = {
-    ...fiveT,
-    params: fiveT.params.map((p) => (p.name === 'CM_dc' ? { ...p, max: 1.75 } : p)),
-  };
-  const sw = sweepSheet(doc, 'CM_dc', table, 7, undefined, REFS);
+  const doc = withEnds(fiveT, 'CM_dc', { min: 0.6, max: 1.75 });
+  const sw = sweepSheet(doc, 'CM_dc', table, 7);
   const at = (name: string) => sw.values.find((c) => c.name === name)!;
 
-  it('are the decisions view’s: equations, solved values, then what the blocks provide', () => {
+  it('are the decisions view’s: equations, solved values, then what the parts have', () => {
     const names = sw.values.map((c) => c.name);
-    const design = runSheet(doc, table, undefined, REFS);
-    const fromDesign = namedResults(resolveSheetRefs(doc, REFS).doc, design).map((n) => n.name);
+    const design = runSheet(doc, table);
+    const fromDesign = namedResults(doc, design).map((n) => n.name);
     expect(names.slice(0, fromDesign.length)).toEqual(fromDesign);
-    // The tail voltage the engine solves for is a curve, and so is a value a block provides.
-    expect(names).toContain('V_tail');
+    // The tail voltage the engine solves for is a curve, and so is a quantity of a transistor.
+    expect(names).toContain('V(tail)');
     expect(names).toContain('in__gm');
-    expect(names.indexOf('V_tail')).toBeLessThan(names.indexOf('in__gm'));
+    expect(names.indexOf('V(tail)')).toBeLessThan(names.indexOf('in__gm'));
   });
 
-  it('hold every value of each block, each with its unit', () => {
-    const { doc: resolved } = resolveSheetRefs(doc, REFS);
-    const { values } = runSheet(doc, table, undefined, REFS);
-    const ofBlocks = resolved.blocks!.flatMap((b) =>
-      Object.keys(values).filter((name) => name.startsWith(`${b.name}__`)),
-    );
-    const results = namedResults(resolved, { values });
-    expect(results.slice(-ofBlocks.length).map((r) => r.name)).toEqual(ofBlocks);
+  it('hold the size and the bias of each transistor, each with its unit', () => {
+    const results = namedResults(doc, runSheet(doc, table)).map((r) => r.name);
+    for (const { name } of doc.transistors)
+      for (const q of ['W', 'id', 'gm_id', 'vgs']) expect(results).toContain(`${name}__${q}`);
     expect(at('in__gm').unit).toBe('S');
     expect(at('Av').unit).toBe('V/V');
   });
 
   it('reads a solved value at each sample, with a gap where the solve did not find it', () => {
-    const tail = at('V_tail');
+    const tail = at('V(tail)');
     let gaps = 0;
     sw.x.forEach((x, i) => {
-      const res = runSheet(withParams(doc, { CM_dc: x }), table, undefined, REFS);
-      if (res.withheld?.V_tail !== undefined) {
-        expect(tail.y[i], `V_tail at ${x}`).toBeNull();
+      const res = runSheet(withParams(doc, { CM_dc: x }), table);
+      if (res.withheld?.['V(tail)'] !== undefined) {
+        expect(tail.y[i], `V(tail) at ${x}`).toBeNull();
         gaps++;
-      } else expect(tail.y[i], `V_tail at ${x}`).toBe(res.values.V_tail);
+      } else expect(tail.y[i], `V(tail) at ${x}`).toBe(res.values['V(tail)']);
     });
     expect(gaps).toBeGreaterThan(0);
     expect(tail.y.some((v) => v !== null)).toBe(true);
   });
 
   it('name what leaves each gap: the search that found nothing, for each result that waits on it', () => {
-    for (const c of sw.values)
+    // V(vinn) is the gate that the feedback drives. Its gaps are at the same samples.
+    for (const c of sw.values.filter((c) => c.name !== 'V(vinn)'))
       sw.x.forEach((x, i) => {
         if (c.y[i] !== null) return expect(c.on[i], `${c.name} at ${x}`).toBeNull();
         // A value a block provides joins at the first sample that holds it, and the samples
         // before it name their item too.
         const [why] = gapGroups([{ on: c.on[i] }]);
-        expect(lineText(why.clause), `${c.name} at ${x}`).toBe('V_tail has no solution');
+        expect(lineText(why.clause), `${c.name} at ${x}`).toBe('no value was found for V(tail)');
       });
+    const gapsOf = (name: string) => at(name).y.map((y) => y === null);
+    expect(gapsOf('V(vinn)')).toEqual(gapsOf('V(tail)'));
   });
 
   it('name what leaves the gaps before the first sample that has the value of a block', () => {
     // CM_dc from 0.2 V: the first sample leaves the tail no voltage.
-    const low = {
-      ...doc,
-      params: doc.params.map((p) => (p.name === 'CM_dc' ? { ...p, min: 0.2, max: 1.2 } : p)),
-    };
-    const late = sweepSheet(low, 'CM_dc', table, 3, undefined, REFS);
+    const low = withEnds(fiveT, 'CM_dc', { min: 0.2, max: 1.2 });
+    const late = sweepSheet(low, 'CM_dc', table, 3);
     const id = late.values.find((c) => c.name === 'tail__id')!;
     expect(id.y.map((y) => y === null)).toEqual([true, false, false]);
-    expect(lineText(gapGroups([{ on: id.on[0] }])[0].clause)).toBe('V_tail has no solution');
+    expect(lineText(gapGroups([{ on: id.on[0] }])[0].clause)).toBe(
+      'no value was found for V(tail)',
+    );
   });
 
   it('are all gaps on a held sweep at a condition nothing was evaluated at', () => {
@@ -181,7 +176,7 @@ describe('the named results a sweep follows', () => {
       device,
       { corner: 'ss', temp: 27 },
       () => undefined,
-      REFS,
+      undefined,
       {
         base: { corner: 'tt', temp: 27 },
         points: 4,

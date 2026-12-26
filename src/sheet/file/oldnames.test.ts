@@ -4,15 +4,18 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateLines } from '../eval';
 import { runTrial as runSheet } from '../trial.fixtures';
-import { relErr, REFS, sheet, table } from '../library.fixtures';
-import { resolveSheetRefs } from '../resolve';
+import { relErr, table } from '../library.fixtures';
+import { buildSheetRefIndex, resolveSheetRefs } from '../resolve';
 import type { SheetBlock, SheetDoc } from '../types';
 import { convertSheet } from './convert';
+import { OLDER_LIBRARY as LIBRARY } from './older.fixtures';
 import { readSheet } from './read';
 
-/** A sheet of the library with everything of its blocks in it, free to change. */
+const REFS = buildSheetRefIndex([...LIBRARY].map(([path, doc]) => ({ path, doc })));
+
+/** An older sheet of the library with everything of its blocks in it, free to change. */
 const free = (path: string): SheetDoc =>
-  structuredClone(resolveSheetRefs(sheet(`${path}.json`), REFS).doc);
+  structuredClone(resolveSheetRefs(LIBRARY.get(path)!, REFS).doc);
 
 /** The value with another text for each one that is `from`, also where it is a key. */
 const withText = <T>(x: T, from: string, to: string): T =>
@@ -20,10 +23,10 @@ const withText = <T>(x: T, from: string, to: string): T =>
 
 /** Converts a sheet and compares each result with the one of the old sheet. Gives the new names. */
 function newNamesOf(old: SheetDoc): string[] {
-  const { file, report } = convertSheet(old, { library: REFS });
+  const { file, report } = convertSheet(old, { library: LIBRARY });
   const { lines, findings } = readSheet(file);
   expect(findings).toEqual([]);
-  const [was, is] = [runSheet(old, table, undefined, REFS), evaluateLines(lines!, table)];
+  const [was, is] = [runSheet(old, table), evaluateLines(lines!, table)];
   const values = report.renamed.filter((x) => x.kind === 'value' && x.sheet === undefined);
   const results = old.equations.map(({ name }) => {
     const now = values.find((x) => x.from === name)?.to ?? name;

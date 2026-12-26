@@ -7,7 +7,7 @@
 import type { QAWarning } from '../../types';
 import { MAX_BLOCK_DEPTH, childPath, isObject } from '../types';
 import { LISTS_OF } from './entries';
-import { DESIGN, PROJECT, SHEET, type EntryKind, type Shape } from './form';
+import { DESIGN, PROJECT, SHEET, type EntryKind, type FileCheck, type Shape } from './form';
 import type { EntryPath } from './text';
 
 /** One thing that is wrong with a file. `location` is the name of the entry. */
@@ -164,31 +164,32 @@ export function check<T>(raw: Readonly<Record<string, unknown>>, whole: EntryKin
       if (!Object.hasOwn(value, key))
         report(where, `${where.says || `The ${noun}`} needs the key ${key}.`);
     entries.set(out, { ...where, kind, written: value });
-    if (isSheet(kind)) leaveOutSecond(out, where);
+    if (isSheet(kind)) checkNames(out, where);
     // The rest of a sheet can be shown without a title. Any other entry says nothing any more.
     return missing.length && !isWhole(kind) ? WRONG : out;
   };
 
-  /** Leaves out each part of a sheet that has the name of an earlier one, because an expression can't
-   *  tell the two apart. */
-  const leaveOutSecond = (sheet: Record<string, unknown>, { says }: Where): void => {
-    const first = new Map<string, string>();
+  /** Says where a part has the name of an earlier one, or a requirement that of an earlier one. Such a
+   *  part is left out, because an expression can't tell the two apart. Such a requirement stays, so a
+   *  design never passes without it. */
+  const checkNames = (sheet: Record<string, unknown>, { says }: Where): void => {
+    const isFirst = (list: string, first: Map<unknown, string>, entry: object, name: unknown) => {
+      const at = entries.get(entry) as Entry;
+      const place = `${Number(at.path.at(-1)) + 1} of ${list}`;
+      const earlier = first.get(name);
+      if (earlier === undefined) return !!first.set(name, place);
+      const both = `Entry ${earlier} and entry ${place}${says && ` in ${says}`}`;
+      report(at, `${both} both have the name ${String(name)}. Rename one.`);
+      return false;
+    };
+    const parts = new Map<unknown, string>();
     for (const list of LISTS_OF.part) {
-      const parts = sheet[list] as readonly { readonly name: string }[] | undefined;
-      if (!parts) continue;
-      sheet[list] = parts.filter((part) => {
-        const at = entries.get(part) as Entry;
-        const place = `${Number(at.path.at(-1)) + 1} of ${list}`;
-        const earlier = first.get(part.name);
-        if (earlier === undefined) {
-          first.set(part.name, place);
-          return true;
-        }
-        const both = `Entry ${earlier} and entry ${place}${says && ` in ${says}`}`;
-        report(at, `${both} both have the name ${part.name}. Rename one.`);
-        return false;
-      });
+      const entriesOf = sheet[list] as readonly { readonly name: string }[] | undefined;
+      if (entriesOf) sheet[list] = entriesOf.filter((e) => isFirst(list, parts, e, e.name));
     }
+    const requirements = new Map<unknown, string>();
+    for (const c of (sheet.checks ?? []) as readonly FileCheck[])
+      isFirst('checks', requirements, c, c.id);
   };
 
   const top: Where = { path: [], location: '', says: '' };

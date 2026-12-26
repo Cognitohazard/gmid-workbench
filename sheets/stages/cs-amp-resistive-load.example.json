@@ -1,0 +1,17 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "stages/cs-amp-resistive-load",
+  "values": {
+    "VDD": 1.8,
+    "GBW_target": 1e7,
+    "CL": 2e-12,
+    "Av_target": 15,
+    "vn_target": 2e-8,
+    "cdd_per_um": 3.5e-16,
+    "gbw_margin": { "value": 0.25, "range": { "min": 0, "max": 1 } },
+    "L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id": { "value": 12, "range": { "min": 6, "max": 18 } },
+    "R_load": { "value": 5e4, "range": { "min": 1000, "max": 5e5 } }
+  }
+}

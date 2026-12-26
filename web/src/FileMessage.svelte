@@ -6,10 +6,13 @@
 
   let {
     message,
+    id,
     isNote = false,
     onMake,
   }: {
     message: Message;
+    /** What the field names, so that a screen reader reads the message there. */
+    id?: string;
     isNote?: boolean;
     onMake: (change: sheetFile.Change) => void;
   } = $props();
@@ -21,7 +24,7 @@
   data-file-message={isNote ? undefined : ''}
   data-file-note={isNote ? '' : undefined}
 >
-  <span>{@html message.html}</span>
+  <span {id}>{@html message.html}</span>
   {#each message.fixes as { html, change }, i (i)}
     <button type="button" class="btn" onclick={() => onMake(change())}>{@html html}</button>
   {/each}

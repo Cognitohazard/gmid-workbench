@@ -16,23 +16,16 @@
 // through the body effect on the sibling that sets it.
 
 import { describe, it, expect } from 'vitest';
+import { shiftedThreshold } from '../corners/conditions.fixtures';
 import { generateDemoDevice, BODY_FACTOR } from '../demo';
 import { compileExpr } from '../derive';
 import { sizeDevice } from '../device';
 import { scalarScope } from '../expr';
-import { makeGrid } from '../grid';
 import { fixTable } from '../series';
 import type { DeviceTable } from '../types';
 import { outsideMessage } from './describe';
 import { whyUnmeasured } from './eval';
-import {
-  runSheet,
-  evaluateSheet,
-  resolveSheetRefs,
-  sweepSheet,
-  sheetSensitivities,
-  validateSheet,
-} from './index';
+import { runSheet, evaluateSheet, sweepSheet, sheetSensitivities, validateSheet } from './index';
 import type { FileSheet } from './file';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { heldDocument, olderForm } from './lines.fixtures';
@@ -46,7 +39,8 @@ import type {
   SheetResult,
   SizingReport,
 } from './types';
-import { REFS, notACircuit, sheet, table } from './library.fixtures';
+import { wholeOlder } from './file/older.fixtures';
+import { notACircuit, table } from './library.fixtures';
 import { quantityText } from './quantity';
 
 /** A four-dimensional [l, vds, vsb, vgs] table — the shape a real PDK export has. The 0.05 V
@@ -254,22 +248,6 @@ describe('the fixed-hardware transformation — decided on which givens are pres
 // ---------------------------------------------------------------------------------------
 // A gate on a shared node, held at a condition where the thresholds moved
 // ---------------------------------------------------------------------------------------
-
-/** The same device with its threshold moved by `dv`: everything the table held at a gate voltage
- *  is now found `dv` higher. The vgs axis is shifted and the vth column with it — a process
- *  condition reduced to the one thing these tests need it to change. */
-function shiftedThreshold(t: DeviceTable, dv: number): DeviceTable {
-  const axisNames = new Set(t.grid.axes.map((a) => a.name));
-  const axes = t.grid.axes.map((a) =>
-    a.name === 'vgs' ? { name: a.name, values: a.values.map((v) => v + dv) } : a,
-  );
-  const quantities = new Map(
-    [...t.grid.quantities]
-      .filter(([k]) => !axisNames.has(k))
-      .map(([k, c]) => [k, k === 'vth' ? c.map((v) => v + dv) : c] as const),
-  );
-  return { ...t, grid: makeGrid(axes, quantities) };
-}
 
 describe('a gate on a shared node keeps its supply in a corner check', () => {
   // The demo's gate-source voltage at gm/ID = 12, L = 0.5 µm, body grounded (the library's
@@ -1805,7 +1783,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
   it('notes each transistor whose current moves in the calculation, and no other', () => {
     // The current of this bias is solved, so it follows the ratio and the resistor. A sized
     // transistor keeps its width, so nothing reads the gm/ID that sized it.
-    const doc = resolveSheetRefs(sheet('mirrors-bias/beta-multiplier-bias.json'), REFS).doc;
+    const doc = wholeOlder('mirrors-bias/beta-multiplier-bias.json');
     for (const name of ['K_bm', 'R_bias', 'gm_id_bm']) {
       const value = doc.params.find((p) => p.name === name)!.value!;
       const at = (end: string, to: number) => ({ name: end, set: { [name]: String(to) } });

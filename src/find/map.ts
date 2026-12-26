@@ -16,6 +16,7 @@ import {
 import {
   MARGIN_SNAP_REL,
   choiceKnobs,
+  nameIn,
   namedResults,
   sampleValue,
   sweepable,
@@ -216,7 +217,8 @@ const movable = (doc: LinedSheet, name: string): SheetVar | undefined => {
  * more of them where the clear part begins or ends. With one length on the map, each row is one length
  * (ChoiceMap.rowsOf), and the typed length has a row too. Then come the smallest gate area and the design
  * with the most room. A single table stands for a device with one condition. Without `keys`, every
- * condition of the device is checked. Pure; never throws.
+ * condition of the device is checked. A choice is named by its name or by its address in the design, such as
+ * `M1.gm_id`, and the axes have it as it was named. Pure; never throws.
  */
 export function choiceMap(
   names: readonly [x: string, y: string],
@@ -231,7 +233,7 @@ export function choiceMap(
   const primary = 'conditions' in device ? device : groupDevices([device])[0];
   const asked = keys ?? primary.keys;
   const probe = pointProbe(doc, primary, asked, deviceOf, refs, base, opts);
-  const [x, y] = names.map((name) => movable(probe.doc, name));
+  const [x, y] = names.map((at) => movable(probe.doc, nameIn(probe.doc, at)));
   const places = x && y && x !== y ? placesOf(probe, [x, y]) : [undefined, undefined];
   const [px, py] = places;
   if (!x || !y || !px || !py || 'why' in px || 'why' in py)
@@ -250,6 +252,7 @@ export function choiceMap(
     rowsOf,
     inRowOrder(rowsOf, [x, y]),
     inRowOrder(rowsOf, [px, py]),
+    inRowOrder(rowsOf, names),
     onRow,
   ).run();
 }
@@ -289,6 +292,7 @@ class Mapping {
     private readonly rowsOf: ChoiceMap['rowsOf'],
     private readonly params: readonly [SheetVar, SheetVar],
     private readonly places: readonly [Place, Place],
+    private readonly names: readonly [string, string],
     private readonly onRow: MapOptions['onRow'],
   ) {
     // The middle does not follow the typed values, so they don't decide what is asked first.
@@ -522,7 +526,7 @@ class Mapping {
   }
 
   #axes(): Pick<ChoiceMap, 'x' | 'y' | 'rowsOf'> {
-    const [over, along] = this.places.map((p, i) => axisOf(this.params[i].name, p));
+    const [over, along] = this.places.map((p, i) => axisOf(this.names[i], p));
     const [x, y] = inRowOrder(this.rowsOf, [over, along]);
     return { x, y, rowsOf: this.rowsOf };
   }

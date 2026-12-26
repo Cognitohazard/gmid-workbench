@@ -8,11 +8,11 @@ import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { runSheet, validateSheet } from './index';
 import { constrained, follower } from './followers.fixtures';
 import { ldo } from './ldo.fixtures';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { linesWithLibrary, loadLibrary, sheet, table } from './library.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
+import { wholeOlder } from './file/older.fixtures';
 import type { FileSheet } from './file';
-import { olderForm } from './lines.fixtures';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 /** `doc` with the named param's min and max removed. */
@@ -37,65 +37,33 @@ const errors = (r: SheetResult): string[] =>
   r.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
 
 describe('a node voltage that states no range', () => {
-  const fiveT = sheet('otas/five-transistor-ota.json');
-
-  it('is searched in the range its wiring gives it, and lands where the stated range does', () => {
-    const stated = runSheet(fiveT, table, undefined, REFS);
-    const open = runSheet(unranged(fiveT, 'V_tail'), table, undefined, REFS);
-    expect(validateSheet(unranged(fiveT, 'V_tail')).filter((w) => w.severity === 'error')).toEqual(
-      [],
-    );
-    expect(errors(open)).toEqual([]);
-    expect(open.solve).toEqual({ kind: 'settled' });
-    expect(Math.abs(open.values.V_tail - stated.values.V_tail)).toBeLessThan(1e-5);
-    const range = open.ranges?.find((r) => r.param === 'V_tail');
-    expect(range?.from).toBe('wiring');
+  it('is searched between the nodes around it, at the design point and at each range end', () => {
+    const r = runSheet(sheet('otas/five-transistor-ota.json'), table);
+    expect(errors(r)).toEqual([]);
+    expect(r.solve).toEqual({ kind: 'settled' });
+    const range = r.ranges?.find((x) => x.param === 'V(tail)');
+    expect(range).toMatchObject({ from: 'wiring', range: [0, 0.9] });
     expect(range?.author).toBeUndefined();
-    expect(range?.range[0]).toBe(0);
-    expect(widths(open)).toEqual(widths(stated));
-    // In a corner check, the node is re-solved in the range its wiring gives it there.
-    expect(stated.rangeEnds?.length).toBeGreaterThan(0);
-    expect(open.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(
-      stated.rangeEnds?.map((e) => e.verdict?.verdict),
-    );
+    const tail = r.rangeEnds?.map((e) => e.items?.find((i) => i.name === 'V(tail)')?.status);
+    expect(tail).toEqual(['ok', 'ok']);
   });
 
-  it('lands where the stated range does on each circuit whose searched nodes the wiring ranges', () => {
+  it('is found inside the range of its wiring on each library circuit', () => {
     // The design point only. The searches of a range end are at fixed sizes.
     const p = signedMirrorDemo(table);
-    const run = (doc: SheetDoc): SheetResult =>
-      runSheet(
-        { ...doc, operatingAxes: [] },
-        doc.polarity === 'p' ? p : table,
-        (n) => ({ n: table, p })[n],
-        REFS,
-      );
-    const read = loadLibrary().flatMap(({ file, doc }) => {
-      const stated = run(doc);
-      const nodes = (stated.ranges ?? []).filter((r) => r.from === 'wiring' && r.author);
-      if (!nodes.length) return [];
-      const open = run(nodes.reduce((d, r) => unranged(d, r.param), doc));
-      expect(open.solve, file).toEqual(stated.solve);
-      expect(open.verdict?.verdict, file).toBe(stated.verdict?.verdict);
-      for (const { param, range } of nodes) {
+    const searched = loadLibrary().flatMap(({ file, doc }) => {
+      const main = (doc.polarity ?? 'n') === 'p' ? p : table;
+      const r = runSheet({ ...doc, operatingAxes: [] }, main, (n) => ({ n: table, p })[n]);
+      const nodes = (r.ranges ?? []).filter(({ param }) => param.startsWith('V('));
+      for (const { param, range, from, author } of nodes) {
         const at = `${file} ${param}`;
-        expect(Math.abs(open.values[param] - stated.values[param]), at).toBeLessThan(2e-5);
-        expect(
-          open.ranges!.find((r) => r.param === param),
-          at,
-        ).toMatchObject({ range, from: 'wiring' });
+        expect([at, from, author]).toEqual([at, 'wiring', undefined]);
+        expect(r.values[param], at).toBeGreaterThan(range[0]);
+        expect(r.values[param], at).toBeLessThan(range[1]);
       }
-      return [file];
+      return nodes.length ? [file] : [];
     });
-    expect(read).toEqual([
-      'multistage/fd-telescopic-ota.json',
-      'otas/differential-pair-tail.json',
-      'otas/five-transistor-ota.json',
-      'otas/folded-cascode-ota.json',
-      'otas/gain-boosted-cascode-ota.json',
-      'otas/telescopic-cascode-ota.json',
-      'stages/cascode-cs-amp.json',
-    ]);
+    expect(searched).toHaveLength(23);
   });
 
   it('lands where each transistor is in its region, then below that, and then above', () => {
@@ -122,23 +90,18 @@ describe('a node voltage that states no range', () => {
     });
   });
 
-  it('inside a child sheet, takes its range from the wiring of the whole tree', () => {
-    const wrap = (child: SheetDoc): SheetDoc =>
-      olderForm({
-        formatVersion: 2,
-        title: 'wrapper',
-        params: [],
-        blocks: [{ name: 'amp', doc: child, ports: { vinp: 'vinp', vinn: 'vinn' } }],
-        ports: ['vinp', 'vinn'],
-        equations: [],
-        checks: [],
-      });
-    const stated = runSheet(wrap(fiveT), table, undefined, REFS);
-    const open = runSheet(wrap(unranged(fiveT, 'V_tail')), table, undefined, REFS);
-    expect(errors(stated)).toEqual([]);
-    expect(errors(open)).toEqual([]);
-    expect(open.blocks?.[0].solve).toEqual({ kind: 'settled' });
-    expect(widths(open)).toEqual(widths(stated));
+  it('inside a block, is found with the same design as on its own', () => {
+    const path = 'otas/differential-pair-tail';
+    const pair = runSheet(sheet(`${path}.json`), table);
+    const wrapped = runSheet(
+      linesWithLibrary({ formatVersion: 3, title: 'top', blocks: [{ name: 'pair', ref: path }] }),
+      table,
+    );
+    expect(errors(wrapped)).toEqual([]);
+    const [block] = wrapped.blocks!;
+    expect(block.solve).toEqual({ kind: 'settled' });
+    expect(block.values!['V(tail)']).toBeCloseTo(pair.values['V(tail)'], 6);
+    expect(widths(block)).toEqual(widths(pair));
   });
 });
 
@@ -374,17 +337,17 @@ describe('a length that states no range', () => {
   });
 });
 
-describe('the scale states its own range', () => {
+describe('the scale of an older sheet', () => {
   it('refuses a current with no range: nothing but its author says where to look', () => {
-    const doc = unranged(sheet('mirrors-bias/widlar-current-source.json'), 'I_out');
+    const doc = unranged(wholeOlder('mirrors-bias/widlar-current-source'), 'I_out');
     const said = validateSheet(doc).filter((w) => w.severity === 'error');
     expect(said.map((w) => w.message)).toEqual([
-      'solved param "I_out" needs finite min < max — they are the range it is searched in, not slider bounds',
+      'I_out has no range to search. Give it a range, with its minimum below its maximum.',
     ]);
   });
 
   it('looks for a voltage that no node limits in the voltages that the tables hold', () => {
-    const fiveT = sheet('otas/five-transistor-ota.json');
+    const fiveT = wholeOlder('otas/five-transistor-ota');
     const doc: SheetDoc = {
       ...fiveT,
       params: [
@@ -393,7 +356,7 @@ describe('the scale states its own range', () => {
       ],
     };
     expect(validateSheet(doc).filter((w) => /"V_e"/.test(w.message))).toEqual([]);
-    const r = runSheet(doc, table, undefined, REFS);
+    const r = runSheet(doc, table);
     expect(errors(r)).toEqual([]);
     expect(r.values.V_e).toBeCloseTo(0.5, 6);
   });

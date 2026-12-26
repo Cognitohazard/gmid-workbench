@@ -2,20 +2,28 @@
 // searches than the wiring of the full circuit does.
 
 import { describe, expect, it } from 'vitest';
-import { signedMirrorDemo } from '../../demo';
+import { generateDemoDevice, signedMirrorDemo } from '../../demo';
 import { ekvTable } from '../../demo/ekv.fixtures';
 import type { DeviceTable } from '../../types';
-import { lineText, simplifiedText, standardProblems, verdictReason } from '../describe';
-import { solvedValuesIn } from '../index';
+import {
+  describe as describeItem,
+  lineText,
+  simplifiedText,
+  standardProblems,
+  verdictReason,
+} from '../describe';
+import { evaluateSheet, solvedValuesIn } from '../index';
 import { runVerdict } from '../items';
-import { libraryEntries, table } from '../library.fixtures';
+import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import type { Item } from '../states';
 import { runTrial as runSheet } from '../trial.fixtures';
 import type { DeviceResolver } from '../circuit';
 import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
-import { converted, ota } from './circuits.fixtures';
+import { apart, ota, settings } from './circuits.fixtures';
 import type { FileSheet } from './form';
 import { linesOfFile, sought } from './file.fixtures';
+import { filled } from './pair';
+import { split } from './split';
 
 const NAME = 'no-channel-length-modulation';
 const IGNORED = { simplifications: [NAME] };
@@ -33,8 +41,7 @@ function both(file: FileSheet, t: DeviceTable = table): { r: SheetResult; plain:
 }
 
 const libraryFile = (name: string): FileSheet => {
-  const { path, doc } = libraryEntries().find((e) => e.path.endsWith(`/${name}`))!;
-  return converted(path, doc);
+  return wholeFile([...LIBRARY.keys()].find((path) => path.endsWith(`/${name}`))!);
 };
 
 /** What the report says, each sentence checked against the rules for text on the screen. */
@@ -346,5 +353,308 @@ describe('a typed V_DS that ignores drain effects', () => {
     expect(minus.values).toEqual(plus.values);
     // Its equal on the other side keeps its own V_DS, so the two halves no longer share the current equally.
     expect(Math.abs(plus.values.out_share - 0.5)).toBeGreaterThan(0.01);
+  });
+});
+
+describe('a declaration with a mistake', () => {
+  const failing = (over: object) => {
+    const r = runSheet(linesOfFile(ota(over)), table);
+    const own = r.items!.find((i) => i.kind === 'sheet' && i.status === 'failed')!;
+    expect(own).toMatchObject({ cause: { kind: 'not-read', data: { entry: 'simplification' } } });
+    const { segments, lines } = describeItem(own);
+    for (const l of segments) expect(standardProblems(l), lineText(l)).toEqual([]);
+    return { verdict: r.verdict!.verdict, lines };
+  };
+
+  it.each<[string, string | object, string[]]>([
+    [
+      'has a name that the tool does not know',
+      'no-such',
+      [
+        'The simplification no-such, declared on the sheet, is not one that the engine knows.',
+        'Declare no-channel-length-modulation.',
+      ],
+    ],
+    [
+      'names one that the tool does not calculate',
+      'no-body-effect',
+      [
+        'The engine does not evaluate the simplification no-body-effect, declared on the sheet, yet.',
+        'Remove it, or declare no-channel-length-modulation.',
+      ],
+    ],
+    [
+      'has a drain voltage that reads an equation',
+      { name: NAME, vds: 'x1' },
+      [
+        'The drain voltage of the simplification declared on the sheet reads x1, which is not typed.',
+        'Type it from numbers, constants and typed inputs.',
+      ],
+    ],
+    [
+      'has a drain voltage with a syntax error',
+      { name: NAME, vds: '2*(3' },
+      ['The drain voltage of the simplification declared on the sheet has a syntax error.'],
+    ],
+  ])('leaves the sheet undetermined where it %s', (_, declared, lines) => {
+    const equations = [{ name: 'x1', expr: '1e5*I_tail' }];
+    expect(failing({ equations, simplifications: [declared] })).toEqual({
+      verdict: 'undetermined',
+      lines,
+    });
+  });
+
+  it('is one that puts the drain of a transistor in triode at its gate voltage', () => {
+    const transistors = ota().transistors!.map((t) =>
+      t.name === 'M5' ? { ...t, region: 'triode' } : t,
+    );
+    // The full circuit is calculated, and there M5 is in saturation.
+    expect(failing({ transistors, ...IGNORED })).toEqual({
+      verdict: 'non-compliant',
+      lines: [
+        'The simplification declared on the sheet puts the drain of transistor M5 at its gate voltage.',
+        'That device is declared in triode.',
+        'Type the drain voltage in the simplification.',
+      ],
+    });
+  });
+});
+
+/** A sheet file with other numbers for some of its values. */
+const withValue = (file: FileSheet, values: Record<string, number>): FileSheet => {
+  const { sheet, design } = split(file);
+  return filled({ sheet, design: { ...design, values: { ...design.values, ...values } } });
+};
+
+describe('voltages that depend on one another, with drain effects ignored', () => {
+  /** An amplifier of the library with a resistor at one of its inner nodes, in place of its load capacitor. */
+  const loaded = (name: string, node: string): FileSheet => ({
+    ...libraryFile(name),
+    elements: [{ name: 'R_node', kind: 'R', between: [node, 'gnd'], value: 1e7 }],
+  });
+  const telescopic = loaded('telescopic-cascode-ota', 'br');
+  const GROUP = ['V(tail)', 'V(br)', 'V(ar)'];
+  /** What the tool did not find, which the simplified circuit does not change. */
+  const failed = (r: SheetResult) =>
+    r.items!.filter((i) => i.status === 'failed').map((i) => [i.kind, i.name]);
+
+  it('start at the values of the simplified circuit, and settle where they do without it', () => {
+    const { r, plain } = both(telescopic);
+    const s = r.simplified!;
+    expect(s.outcome).toBe('found');
+    expect(s.start).toEqual({
+      from: expect.arrayContaining([...GROUP, 'V(b)', 'V(a)']) as string[],
+      middle: [],
+      grouped: GROUP,
+      settled: true,
+      repetitions: 3,
+    });
+    expect(failed(r)).toEqual(failed(plain));
+    const [there, without] = [{ ...telescopic, ...IGNORED } as FileSheet, telescopic].map((f) =>
+      solvedValuesIn(runSheet(linesOfFile(f), table, undefined, undefined, { settings })),
+    );
+    expect(Object.keys(without)).toEqual(expect.arrayContaining(GROUP));
+    for (const [name, v] of Object.entries(there))
+      expect(apart(v, without[name]), name).toBeLessThan(1e-9);
+    expect(said(s)).toContain(
+      'On the full circuit, each member of a group was kept at its simplified value until it was found.',
+    );
+  });
+
+  it('start at the middle of a range where the simplified circuit puts a node past its neighbour', () => {
+    const { r, plain } = both(withValue(telescopic, { CM_dc: 1.2, 'in.gm_id': 14, L_in: 5e-7 }));
+    expect(failed(r)).toEqual(failed(plain));
+    const start = r.simplified!.start!;
+    expect(start).toMatchObject({
+      from: ['V(br)', 'V(b)'],
+      middle: ['V(tail)', 'V(a)', 'V(ar)'],
+      grouped: GROUP,
+    });
+    expect(start.refused!.map((f) => [f.name, f.side, f.wire])).toEqual([
+      ['V(tail)', 'above', 'a'],
+      ['V(a)', 'below', 'tail'],
+      ['V(ar)', 'below', 'tail'],
+    ]);
+    // V(a) and V(b) are searched alone on the full circuit, so no sentence says that they were kept.
+    const lines = said(r.simplified!).map((l) => l.replaceAll('\u00a0', ' '));
+    const from = lines.indexOf(
+      'On the full circuit, V(br) was kept at its simplified value until found.',
+    );
+    expect(lines.slice(from + 1, from + 6)).toEqual([
+      'On the full circuit, V(tail) and V(ar) were kept at the middle of their ranges until found.',
+      'On the simplified circuit, V(tail) is 0.557 V, above node a at 0.523 V.',
+      "The full circuit's wiring puts it below that node, so it was kept at the middle of its range.",
+      'On the simplified circuit, V(ar) is 0.524 V, below node tail at 0.557 V.',
+      "The full circuit's wiring puts it above that node, so it was kept at the middle of its range.",
+    ]);
+  });
+
+  it('start at the middle where the full circuit cannot size a transistor at the simplified values', () => {
+    const from200mV = generateDemoDevice({
+      vds: { min: 0.2, max: 1.5, step: 0.05 },
+      vsb: { min: 0, max: 1.2, step: 0.1 },
+    });
+    const { r, plain } = both(telescopic, from200mV);
+    expect(failed(r)).toEqual(failed(plain));
+    const s = r.simplified!;
+    expect(s.start).toMatchObject({ from: [], grouped: GROUP });
+    expect(s.start!.unsized!.map((u) => [u.device, u.outside?.quantity])).toEqual([
+      ['in', 'vds'],
+      ['inr', 'vds'],
+    ]);
+    const lines = said(s).map((l) => l.replaceAll('\u00a0', ' '));
+    for (const l of [
+      'On the full circuit, each member of a group was kept at the middle of its range until found.',
+      'The full circuit cannot size in and inr at these values, so its search did not start from them.',
+      'At these values the full circuit cannot size transistor in.',
+      'Transistor in asks for a drain-source voltage of 0.142 V.',
+    ])
+      expect(lines).toContain(l);
+    expect(lines).not.toContain('The full circuit meets its equations at these values too.');
+  });
+
+  it('are not searched where the declarations leave them together, and the report names what separates them', () => {
+    const folded = loaded('folded-cascode-ota', 'cr');
+    const [first, ...others] = folded.transistors!;
+    const on = { ...folded, transistors: [{ ...first, ...IGNORED }, ...others] } as FileSheet;
+    const s = runSheet(linesOfFile(on), table).simplified!;
+    expect(s).toMatchObject({
+      declared: [{ name: NAME, vds: 'own-gate', at: ['tail'] }],
+      outcome: 'not-separated',
+      values: {},
+      together: [['V(cr)', 'V(foldr)']],
+      separatedBy: [NAME],
+      start: { from: [] },
+    });
+    expect(said(s)).toEqual([
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+      'With the declared simplifications, V(cr) and V(foldr) still read each other.',
+      'Declaring drain effects ignored and V_DS held at V_GS on the sheet separates them.',
+      'The engine did not search the simplified circuit.',
+      'On the full circuit, each member of a group was kept at the middle of its range until found.',
+      'The full circuit is solved apart from this.',
+    ]);
+  });
+});
+
+describe('a simplified circuit beside the full one', () => {
+  const five = libraryFile('five-transistor-ota');
+
+  it('says on each transistor how it is read', () => {
+    const { r, plain } = both(ota());
+    expect(plain.blocks!.some((b) => b.simplification)).toBe(false);
+    const read = { name: NAME, vds: 'own-gate', at: [] };
+    expect(r.blocks!.map((b) => [b.name, b.simplification])).toEqual(
+      ['M1', 'M2', 'M3', 'M4', 'M5'].map((n) => [n, { read, diode: n === 'M3' }]),
+    );
+  });
+
+  it('is not calculated at a range end, or where a script gives the values', () => {
+    const { r, plain } = both(five);
+    expect(r.rangeEnds!.length).toBeGreaterThan(0);
+    for (const e of r.rangeEnds!) expect(e).not.toHaveProperty('simplified');
+    expect(r.rangeEnds!.map((e) => e.checks)).toEqual(plain.rangeEnds!.map((e) => e.checks));
+    const lines = linesOfFile({ ...five, ...IGNORED } as FileSheet);
+    const held = evaluateSheet(lines, table, undefined, { imposed: solvedValuesIn(r) });
+    expect(held.simplified).toBeUndefined();
+  });
+
+  it('leaves its values and its misses to a view that shows them as tables', () => {
+    const s = both(five).r.simplified!;
+    const all = said(s);
+    const prose = simplifiedText(s, { tables: true }).lines;
+    const left = all.filter((l) => !prose.includes(l));
+    expect(prose.every((l) => all.includes(l))).toBe(true);
+    expect(left.map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
+      'The simplified circuit has mir_err = 0 and V(tail) = 0.489 V.',
+      'The full circuit does not meet its equations at these values.',
+      expect.stringMatching(/^The currents of in, inr, ld and ldr are a factor of /),
+    ]);
+  });
+
+  it('needs a typed drain voltage where the table holds only one', () => {
+    const one = generateDemoDevice({
+      vds: { min: 0.6, max: 0.6, step: 0.05 },
+      vsb: { min: 0, max: 0.9, step: 0.05 },
+    });
+    const { r } = both(libraryFile('source-follower'), one);
+    const own = r.simplified!.items.find((i) => i.kind === 'device')!;
+    const { segments, fixText } = describeItem(own);
+    for (const l of segments) expect(standardProblems(l), lineText(l)).toEqual([]);
+    expect(segments.map(lineText).map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
+      'Transistor in cannot be sized.',
+      'The table holds only one drain-source voltage, 0.6 V.',
+      'The simplification reads it at a drain voltage equal to its gate voltage.',
+    ]);
+    expect(fixText).toBe('Type the drain voltage in the simplification.');
+  });
+
+  it('names the transistor whose gate voltage is outside the drain voltages of the table', () => {
+    const narrow = generateDemoDevice({
+      vds: { min: 0, max: 0.8, step: 0.05 },
+      vsb: { min: 0, max: 0.9, step: 0.05 },
+    });
+    const pair = withValue(libraryFile('differential-pair-tail'), { 'in.gm_id': 5, CM_dc: 1.3 });
+    const { r } = both(pair, narrow);
+    expect(r.simplified!.outcome).toBe('not-found');
+    expect(said(r.simplified!).map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+      'No value was found for V(tail) on the simplified circuit.',
+      'The tool could not calculate the circuit at any V(tail) that it tried, from 0 V to 0.9 V.',
+      'At V(tail) = 0.45 V, V_DS of transistor in is 0.921 V, and its table ends at 0.8 V.',
+      'Type a V_DS in that range.',
+      'The full circuit is solved apart from this.',
+    ]);
+  });
+
+  it('takes the typed drain voltage of a block from the sheet above it', () => {
+    const { params, imposed: _imposed, formatVersion: _, ...inner } = ota();
+    const top = (value: number | string): FileSheet =>
+      ({
+        formatVersion: 3,
+        title: 'top',
+        params,
+        imposed: { vdd: 1.8, inp: 0.9, vb: 'find' },
+        equations: [{ name: 'V_seen', expr: 'V(vb)' }],
+        blocks: [
+          {
+            name: 'amp',
+            ref: 'ota',
+            ports: { vdd: 'vdd', inp: 'inp', vb: 'vb' },
+            params: { V_x: value },
+          },
+        ],
+        sheets: [
+          {
+            name: 'ota',
+            sheet: {
+              formatVersion: 3,
+              ...inner,
+              ports: ['vdd', 'inp', 'vb'],
+              transistors: inner.transistors!.map((t) =>
+                t.name === 'M2' ? { ...t, g: 'out' } : t,
+              ),
+              params: [...params!, { name: 'V_x', owner: 'choice', value: 0.3, unit: 'V' }],
+              simplifications: [{ name: NAME, vds: 'V_x' }],
+            },
+          },
+        ],
+      }) as unknown as FileSheet;
+    const s = runSheet(linesOfFile(top(0.7)), table).simplified!;
+    expect(s.declared).toEqual([{ name: NAME, vds: 0.7, at: ['amp'] }]);
+    const lines = said(s).map((l) => l.replaceAll('\u00a0', ' '));
+    expect(lines[0]).toBe(
+      'The simplified circuit has drain effects ignored and V_DS held at 0.7 V.',
+    );
+    expect(lines).toContain(
+      'On the simplified circuit, each transistor in block amp and below has its drain 0.7 V from its source.',
+    );
+    // A calculated value would move while the tool searches, so the sheet above can't give one.
+    const moved = runSheet(linesOfFile(top('V_seen')), table);
+    const own = moved.items!.find((i) => i.kind === 'sheet' && i.status === 'failed')!;
+    expect(describeItem(own).lines).toEqual([
+      'The drain voltage of the simplification declared on block amp reads V_x, which is not typed.',
+      'Type it from numbers, constants and typed inputs.',
+    ]);
   });
 });

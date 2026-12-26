@@ -2,6 +2,7 @@ import { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { opened, ota, shown } from './filevalues.fixtures';
 import { htmlPlain } from './labels';
+import { made, pairOf } from './pairs.fixtures';
 import {
   drainOfDesign,
   freePlaces,
@@ -16,10 +17,6 @@ import {
 type FileSheet = sheetFile.FileSheet;
 
 const IGNORED = 'no-channel-length-modulation';
-const made = (change: sheetFile.Change): FileSheet => {
-  if ('refused' in change) throw new Error(change.refused);
-  return change.file;
-};
 const names = (places: readonly CoveredPlace[]): string[] => places.map(({ name }) => name);
 const place = (file: FileSheet, name: string): CoveredPlace =>
   placesToCover(file).find((p) => p.name === name)!;
@@ -70,21 +67,25 @@ describe('where drain effects are ignored', () => {
   });
 
   it('changes with each edit, and an edit leaves the rest of the sheet as it is', () => {
-    const file = withBlock();
-    const whole = made(ignoredIn(file, place(file, 'the whole sheet')));
-    expect(whole).toEqual({ ...file, simplifications: [IGNORED] });
+    const pair = pairOf(withBlock());
+    const [whole, tail, M2] = ['the whole sheet', 'tail', 'M2'].map((name) =>
+      place(pair.sheet, name),
+    );
+    const ignored = made(ignoredIn(pair, whole));
+    expect(ignored.sheet).toEqual(pair.sheet);
+    expect(sheetFile.filled(ignored).simplifications).toEqual([IGNORED]);
 
-    const typed = made(ignoredIn(whole, place(whole, 'the whole sheet'), 0.6));
-    expect(typed.simplifications).toEqual([{ name: IGNORED, vds: 0.6 }]);
+    const typed = made(ignoredIn(ignored, whole, 0.6));
+    expect(sheetFile.filled(typed).simplifications).toEqual([{ name: IGNORED, vds: 0.6 }]);
 
-    const inBlock = made(movedTo(typed, place(typed, 'the whole sheet'), place(typed, 'tail')));
+    const inBlock = sheetFile.filled(made(movedTo(typed, whole, tail)));
     expect(inBlock.simplifications).toBeUndefined();
     expect(inBlock.blocks![0].simplifications).toEqual([{ name: IGNORED, vds: 0.6 }]);
 
-    const inM2 = made(movedTo(inBlock, place(inBlock, 'tail'), place(inBlock, 'M2')));
-    expect(names(statedPlaces(inM2))).toEqual(['M2']);
-    expect(names(freePlaces(inM2))).not.toContain('M2');
-    expect(made(withoutStatement(inM2, place(inM2, 'M2')))).toEqual(file);
+    const inM2 = made(movedTo(made(movedTo(typed, whole, tail)), tail, M2));
+    expect(names(statedPlaces(sheetFile.filled(inM2)))).toEqual(['M2']);
+    expect(names(freePlaces(sheetFile.filled(inM2)))).not.toContain('M2');
+    expect(made(withoutStatement(inM2, M2))).toEqual(pair);
   });
 
   it('shows a typed V_DS without a sign, also that of a p-channel transistor', () => {

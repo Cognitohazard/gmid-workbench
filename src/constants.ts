@@ -23,7 +23,7 @@ export const UT: number = (PHYS.k * PHYS.T) / PHYS.q;
  * gm + gmb, sky130's PMOS sits near 0.81 at gm/ID 8 and its NMOS near 1.63 at gm/ID 12, so 1.0
  * overstates the one and understates the other; the long-channel 2/3 understates the NMOS by
  * more still — the full argument lives in
- * docs/sheet-format.md ("Body effect and noise-model defaults"). Only a default: a
+ * docs/sheet-format.md ("Noise and body effect"). Only a default: a
  * table's own per-point `gamma` column shadows it.
  */
 export const GAMMA_DEFAULT = 1.0;

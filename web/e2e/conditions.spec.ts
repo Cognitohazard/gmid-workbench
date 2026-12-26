@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import {
   confirmImport,
-  pickSheet,
   addSheet,
   conditionChips,
   conditionChip,
@@ -440,13 +439,14 @@ test('import screen: a stored table given another device takes its nominal desig
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
   await confirmImport(page);
 
-  // ss designated the demo device's nominal; a sheet block bound to the demo device by name.
+  // ss designated the demo device's nominal; a transistor bound to the demo device by name.
   await designateNominal(page, 'ss@-40');
   await selectCondition(page, 'tt');
-  await addSheet(page);
+  await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
-  const dsel = sp.locator('.suse', { hasText: 'cs' }).first().locator('.dsel');
+  const design = sp.locator('[data-file-design]');
+  await design.getByRole('button', { name: 'form of cs', exact: true }).click();
+  const dsel = design.locator('select[name="device"]');
   const binding = await dsel
     .locator('option')
     .evaluateAll((os) =>
@@ -456,7 +456,7 @@ test('import screen: a stored table given another device takes its nominal desig
   await dsel.selectOption(binding!);
 
   // Move ss to a new device. Its designation goes with it, the demo device's own designation
-  // now names a table it no longer holds and says so, and the block still resolves: tt is left.
+  // now names a table it no longer holds and says so. The transistor still resolves: tt is left.
   await openConditions(page);
   const screen = page.locator('[data-import-screen="stored"]');
   const devices = screen.locator('input[data-cell="device"]');
@@ -475,14 +475,14 @@ test('import screen: a stored table given another device takes its nominal desig
   await expect((await qaList(page)).locator('[data-rule="nominal-unresolved"]')).toBeVisible();
   const notes = page.locator('[data-condition-notes]');
   await expect(notes).toContainText('device nmos_demo: its designated nominal condition');
-  await expect(notes).not.toContainText('block');
+  await expect(notes).not.toContainText('transistor');
   const tables = await storedN(page, 2);
   expect(tables.map((t) => `${t.device}@${t.condition.corner}`).sort()).toEqual([
     'nmos_demo@tt',
     'nmos_lvt@ss',
   ]);
 
-  // Move tt too: the demo device is gone, and the block bound to it is listed with why.
+  // Move tt too: the demo device is gone, and the transistor bound to it is listed with why.
   await notes.locator('button').click();
   await openConditions(page);
   const corners2 = await screen
@@ -495,8 +495,8 @@ test('import screen: a stored table given another device takes its nominal desig
   await expect(deviceOption(page, 'nmos_lvt')).toContainText('2 conditions');
   // The new device's own designation stands.
   await expect(conditionChip(page, 'ss@-40')).toHaveAttribute('data-nominal', 'designated');
-  await expect(notes).toContainText('block cs is bound to the device nmos_demo');
-  await expect(notes).toContainText('bind the block to a device again');
+  await expect(notes).toContainText('transistor cs is bound to the device nmos_demo');
+  await expect(notes).toContainText('bind the transistor to a device again');
 
   expect(errors).toEqual([]);
 });

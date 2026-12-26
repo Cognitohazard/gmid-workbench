@@ -5,29 +5,36 @@
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
 import { Calculation, orderOf } from './calculate';
-import { openCircuit } from './circuit';
+import { openCircuit, withSearches } from './circuit';
 import { evaluateSheet } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
-import type { FileParam } from './file';
+import type { FileParam, FileSheet } from './file';
 import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
-import { linesOf, type LinedSheet } from './lines';
+import type { LinedSheet } from './lines';
 import { olderForm } from './lines.fixtures';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
-import { resolvedSheet } from './resolve';
+import { linesWithLibrary, loadLibrary, sheet, table, wholeFile } from './library.fixtures';
 import { operatingPoint, sizeTransistor, tableNames } from './transistor';
-import { withParams, type SheetDoc, type SheetResult } from './types';
+import { withParams, type SheetResult } from './types';
 
-/** A sheet with the entries of each of its lists, and of each block's, in the reverse order. */
-const reversed = (doc: SheetDoc): SheetDoc => ({
-  ...doc,
-  params: [...doc.params].reverse(),
-  equations: [...doc.equations].reverse(),
-  checks: [...doc.checks].reverse(),
-  ...(doc.blocks
-    ? {
-        blocks: [...doc.blocks].reverse().map((b) => (b.doc ? { ...b, doc: reversed(b.doc) } : b)),
-      }
+const LOADED = loadLibrary();
+
+/** A sheet file with the entries of each of its lists in the reverse order, and those of its blocks. */
+const reversed = (file: FileSheet): FileSheet => ({
+  ...Object.fromEntries(
+    Object.entries(file).map(([key, entries]) => [
+      key,
+      Array.isArray(entries)
+        ? [...entries].reverse()
+        : key === 'imposed' || key === 'required'
+          ? Object.fromEntries(Object.entries(entries as object).reverse())
+          : entries,
+    ]),
+  ),
+  ...(file.sheets
+    ? { sheets: file.sheets.map((copy) => ({ ...copy, sheet: reversed(copy.sheet) })) }
     : {}),
+  formatVersion: file.formatVersion,
+  title: file.title,
 });
 
 /** How far two values are apart, as a share of the larger one. Two values without a number agree. */
@@ -50,11 +57,11 @@ describe('the order of the calculation', () => {
     'otas/telescopic-cascode-ota.json': 1e-3,
   };
 
-  for (const { file, doc } of loadLibrary())
+  for (const { file } of LOADED)
     it(`does not follow the order of the entries: ${file}`, () => {
-      const resolved = resolvedSheet(doc, REFS).doc;
-      const written = runSheet(resolved, table);
-      const other = runSheet(reversed(resolved), table);
+      const whole = wholeFile(file.replace('.json', ''));
+      const written = runSheet(linesOfFile(whole), table);
+      const other = runSheet(linesOfFile(reversed(whole)), table);
       expect(other.verdict?.verdict).toBe(written.verdict?.verdict);
       expect(Object.keys(other.values).sort()).toEqual(Object.keys(written.values).sort());
       const moved = Object.entries(written.values).filter(
@@ -102,16 +109,11 @@ describe('the order of the calculation', () => {
 
   it('gives a diode load its voltage before the driver that the file lists first', () => {
     const doc = sheet('stages/cs-amp-diode-load.json');
-    const res = runSheet(doc, table, undefined, REFS);
-    expect(res.values.V_out).toBe(res.values.VDD - res.values.load__vgs);
-    expect(itemOf(res, 'V_out')).toEqual({
-      kind: 'search',
-      path: [],
-      name: 'V_out',
-      status: 'ok',
-    });
-    // Its relation says what it equals, so no search ran, and there is no range of one.
-    expect(res.ranges?.map((r) => r.param) ?? []).not.toContain('V_out');
+    const res = runSheet(doc, table);
+    expect(res.values['V(out)']).toBe(res.values.VDD - res.values.load__vgs);
+    // The gate of the load is on the node, so no search ran, and there is no range of one.
+    expect(res.items?.filter((i) => i.kind === 'search')).toEqual([]);
+    expect(res.ranges ?? []).toEqual([]);
   });
 
   it('reads a param by the name of a constant wherever the sheet names it', () => {
@@ -191,21 +193,29 @@ describe('a pair of values in a sheet and its block', () => {
 });
 
 describe('what a new trial calculates again', () => {
-  const names = (doc: SheetDoc) =>
-    openCircuit({ doc: linesOf(doc), table, resolveDevice: undefined });
+  const opened = (doc: LinedSheet) => {
+    const circuit = openCircuit({
+      doc: withSearches({ doc, table, resolveDevice: undefined }),
+      table,
+      resolveDevice: undefined,
+    });
+    const calc = new Calculation(circuit);
+    const found = runSheet({ ...doc, operatingAxes: [] }, table).values;
+    // The values that the calculation is given, each at what the search found for it.
+    const at = Object.fromEntries(
+      [...calc.order.sides]
+        .filter(([name, side]) => !side.calculated && name in found)
+        .map(([name]) => [name, found[name]]),
+    );
+    return { circuit, calc, at };
+  };
 
   it('gives the numbers of a calculation from the start, for each value that a sheet searches', () => {
     let trials = 0;
-    for (const { doc } of loadLibrary()) {
-      const resolved = resolvedSheet(doc, REFS).doc;
-      const found = runSheet(resolved, table).values;
-      const calc = new Calculation(names(resolved));
-      const searched = resolved.params.filter(
-        (p) => calc.order.sides.get(p.name)?.calculated === false && p.name in found,
-      );
-      const at = Object.fromEntries(searched.map((p) => [p.name, found[p.name]]));
+    for (const { doc } of LOADED) {
+      const { calc, at } = opened(doc);
       const first = calc.run(at);
-      for (const { name } of searched) {
+      for (const name of Object.keys(at)) {
         const trial = { ...at, [name]: at[name] * 1.01 };
         const again = calc.run(trial, first);
         const whole = calc.run(trial);
@@ -221,17 +231,10 @@ describe('what a new trial calculates again', () => {
     const reports = ({ sized }: ReturnType<Calculation['run']>) =>
       [...sized].map(([level, { report }]) => [level, report.error]);
     let beyond = 0;
-    for (const { doc } of loadLibrary()) {
-      const resolved = resolvedSheet(doc, REFS).doc;
-      const found = runSheet(resolved, table).values;
-      const calc = new Calculation(names(resolved));
-      const searched = resolved.params.filter(
-        (p) => calc.order.sides.get(p.name)?.calculated === false && p.name in found,
-      );
-      for (const { name } of searched) {
-        const { [name]: _, ...at } = Object.fromEntries(
-          searched.map((p) => [p.name, found[p.name]]),
-        );
+    for (const { doc } of LOADED) {
+      const { calc, at: all } = opened(doc);
+      for (const name of Object.keys(all)) {
+        const { [name]: _, ...at } = all;
         const outside = calc.run({ ...at, [name]: 9 });
         beyond += [...outside.sized.values()].filter((s) => s.report.outside?.length).length;
         expect(reports(calc.run(at, outside))).toEqual(reports(calc.run(at)));
@@ -241,19 +244,19 @@ describe('what a new trial calculates again', () => {
   });
 
   it('calculates nothing again that does not read the value', () => {
-    const doc = resolvedSheet(sheet('otas/five-transistor-ota.json'), REFS).doc;
-    const calc = new Calculation(names(doc));
-    const at = { V_tail: 0.45, mir_err: 0 };
-    const first = calc.run(at);
-    const again = calc.run({ ...at, V_tail: 0.46 }, first);
+    const { calc, at } = opened(sheet('otas/five-transistor-ota.json'));
+    expect(Object.keys(at)).toEqual(['V(tail)']);
+    const first = calc.run({ 'V(tail)': 0.45 });
+    const again = calc.run({ 'V(tail)': 0.46 }, first);
     // The bias diode reads no tail voltage, and the tail transistor does.
-    expect(again.sized.get('bias.')).toBe(first.sized.get('bias.'));
+    expect(again.sized.get('bias.ref.')).toBeDefined();
+    expect(again.sized.get('bias.ref.')).toBe(first.sized.get('bias.ref.'));
     expect(again.sized.get('tail.')).not.toBe(first.sized.get('tail.'));
   });
 
   it('has each quantity after all that it reads', () => {
-    for (const { doc } of loadLibrary()) {
-      const { steps } = orderOf(names(resolvedSheet(doc, REFS).doc));
+    for (const { doc } of LOADED) {
+      const { steps, givenBy } = orderOf(opened(doc).circuit);
       const given = new Set<number>();
       for (const s of steps) {
         const reads =
@@ -264,7 +267,8 @@ describe('what a new trial calculates again', () => {
               : s.part === 'point'
                 ? []
                 : [...s.states.values()];
-        expect(reads.filter((c) => !given.has(c))).toEqual([]);
+        // A quantity that no step gives, such as the current of a capacitor, has no value to wait for.
+        expect(reads.filter((c) => givenBy.has(c) && !given.has(c))).toEqual([]);
         if (s.kind === 'transistor') for (const c of s.gives.values()) given.add(c);
         else given.add(s.cell);
         if (s.kind === 'statement' && s.also !== undefined) given.add(s.also);
@@ -351,23 +355,24 @@ describe('a name that a transistor with no size gives', () => {
   });
 });
 
-describe('a solved param that its relation gives', () => {
-  it('leaves what reads it waiting on what the relation reads, where that has no number', () => {
-    const doc = structuredClone(sheet('mirrors-bias/widlar-current-source.json'));
-    const drop = doc.equations.find((e) => e.name === 'delta_vgs')!;
-    drop.expr = `${drop.expr} +* 2`;
-    const res = runSheet(doc, table, undefined, REFS);
+describe('a value that a statement of the sheet gives', () => {
+  it('leaves what reads it waiting on what the statement reads, where that has no number', () => {
+    const file = wholeFile('mirrors-bias/widlar-current-source');
+    const equations = file.equations!.map((e) =>
+      e.name === 'delta_vgs' ? { ...e, expr: `${e.expr} +* 2` } : e,
+    );
+    const res = runSheet(linesOfFile({ ...file, equations }), table);
     const errors = res.warnings.filter((w) => w.severity === 'error');
     expect(errors.map((w) => w.location)).toEqual(['equation "delta_vgs"']);
     const on = [{ kind: 'value', path: [], name: 'delta_vgs', cause: 'cannot-evaluate' }];
-    expect(itemOf(res, 'I_out')).toMatchObject({ kind: 'search', status: 'withheld', on });
-    expect(itemOf(res, 'givens')).toMatchObject({ status: 'withheld', on });
+    expect(itemOf(res, 'I_out')).toMatchObject({ kind: 'value', status: 'withheld', on });
+    expect(itemOf(res, 'widlar-steps-down')).toMatchObject({ status: 'withheld', on });
   });
 });
 
-describe('a solved param whose relation reads a transistor with no table', () => {
+describe('a node voltage whose search needs a transistor with no table', () => {
   it('waits on the transistor and is not searched', () => {
-    // Only the p-channel table is loaded, and the relation of the current reads an n-channel pair.
+    // Only the p-channel table is loaded, and the voltage of node src follows from an n-channel pair.
     const p = signedMirrorDemo(table);
     const res = runSheet(
       sheet('mirrors-bias/beta-multiplier-bias.json'),
@@ -376,65 +381,48 @@ describe('a solved param whose relation reads a transistor with no table', () =>
         nameOf: (b: string) => b,
         byPolarity: (polarity: 'n' | 'p') => (polarity === 'p' ? ['pch'] : []),
       }),
-      REFS,
     );
-    const on = [{ kind: 'device', path: ['m1'], name: 'givens', cause: 'cannot-evaluate' }];
-    expect(itemOf(res, 'givens', ['m1'])).toMatchObject({ status: 'failed' });
-    expect(itemOf(res, 'I_bias')).toMatchObject({ kind: 'search', status: 'withheld', on });
-    expect(itemOf(res, 'mir_err')).toMatchObject({ kind: 'search', status: 'withheld', on });
+    // The bias current follows from that pair, so it has no value.
+    expect(res.values.I_bias).toBeUndefined();
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
   });
 });
 
-describe('a calculated value that the circuit does not allow', () => {
-  it('is not found where it lies outside the range that the nodes around it permit', () => {
-    // At a supply of 0.5 V the diode load needs more than the supply, so the output would lie below
-    // ground.
-    const doc = withParams(sheet('stages/cs-amp-diode-load.json'), { VDD: 0.5 });
-    const res = runSheet(doc, table, undefined, REFS);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.values).not.toHaveProperty('V_out');
-    expect(itemOf(res, 'V_out')).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'not-determined', data: { why: 'beyond-wires', beyond: { wires: [0, 0.5] } } },
-    });
+describe('a calculated node voltage that the circuit does not allow', () => {
+  // At a supply of 0.5 V the diode load needs more than the supply, so the output would lie below
+  // ground.
+  const child = 'stages/cs-amp-diode-load.json';
+  const beyond = {
+    status: 'failed',
+    cause: { kind: 'outside-range', data: { end: 'min', limit: 0, node: { least: 0, most: 0.5 } } },
+  };
+  const top = runSheet(withParams(sheet(child), { VDD: 0.5 }), table);
+
+  it('proves that no design exists, and names the range that the nodes around it permit', () => {
+    expect(top.verdict?.verdict).toBe('infeasible');
+    expect(itemOf(top, 'V(out)')).toMatchObject(beyond);
     // The load does not read the output, so its voltage is known.
-    expect(res.values.load__vgs).toBeGreaterThan(0.5);
+    expect(top.values.load__vgs).toBeGreaterThan(0.5);
   });
 
   it('is held to that range inside a block as at the top', () => {
-    for (const [file, node] of [
-      ['stages/cs-amp-diode-load.json', 'V_out'],
-      ['otas/current-mirror-ota.json', 'V_nmir'],
-      ['otas/folded-cascode-ota.json', 'V_bp'],
-    ]) {
-      const child = sheet(file);
-      const supply = { name: 'VDD', value: 0.5, unit: 'V', class: 'independent' as const };
-      const parent: SheetDoc = olderForm({
+    const inside = runSheet(
+      linesWithLibrary({
+        formatVersion: 3,
         title: 'the sheet as a block',
-        formatVersion: 2,
-        params: [supply],
-        equations: [],
-        checks: [],
+        params: [{ name: 'VDD', owner: 'spec', value: 0.5, unit: 'V' }],
         blocks: [
           {
             name: 'amp',
-            doc: child,
+            ref: child.replace('.json', ''),
             params: { VDD: 'VDD' },
-            ports: Object.fromEntries((child.ports as string[]).map((p) => [p, null])),
+            ports: { in: null },
           },
         ],
-      });
-      const inside = runSheet(parent, table, undefined, REFS);
-      const top = runSheet(withParams(child, { VDD: 0.5 }), table, undefined, REFS);
-      const item = itemOf(inside, node, ['amp']);
-      const cause = item?.status === 'failed' ? item.cause : undefined;
-      expect(cause, file).toMatchObject({
-        data: { why: 'beyond-wires', beyond: { wires: [0, 0.5] } },
-      });
-      expect(itemOf(top, node), file).toMatchObject({ status: 'failed', cause });
-      expect(inside.blocks?.[0].solved ?? {}, file).not.toHaveProperty(node);
-      expect(inside.verdict?.verdict, file).toBe('undetermined');
-    }
+      }),
+      table,
+    );
+    expect(itemOf(inside, 'V(amp.out)')).toMatchObject(beyond);
+    expect(inside.verdict?.verdict).toBe('infeasible');
   });
 });

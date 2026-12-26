@@ -1,0 +1,64 @@
+{
+  "formatVersion": 3,
+  "title": "Single NMOS gm/ID sizing",
+  "description": "Sizes one NMOS for a bandwidth spec: $g_m$ is fixed from GBW into $C_L$, $g_m/I_D$ is the efficiency choice, and $I_D/W$ falls out of the lookup. Change the spec params freely; tune the choice params ($g_m/I_D$, $L$) and watch the headroom/noise trade.",
+  "params": [
+    { "name": "GBW_target", "label": "GBW", "owner": "spec", "unit": "Hz" },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "owner": "spec",
+      "unit": "F",
+      "note": "the capacitance the drain drives: with the GBW target it sets the gm"
+    },
+    {
+      "name": "gbw_margin",
+      "label": "GBW over-design",
+      "owner": "choice",
+      "unit": "1",
+      "note": "over-design factor on gm for parasitics and PVT. The gate capacitance of the device loads the output too, so at 0 the stage misses its GBW target"
+    },
+    { "name": "L", "label": "length", "owner": "choice", "unit": "m" },
+    {
+      "name": "gm_id",
+      "label": "gm/ID",
+      "owner": "choice",
+      "unit": "1/V",
+      "note": "inversion-level choice: high = efficient/slow, low = fast/thirsty"
+    },
+    { "name": "vstar_floor", "label": "V* floor", "owner": "spec", "unit": "V", "note": "the smallest V* that the design accepts" },
+    { "name": "vn_target", "label": "input noise", "owner": "spec", "unit": "V/sqrt(Hz)", "displayUnit": "nV/sqrt(Hz)" },
+    {
+      "name": "V_ds",
+      "label": "V_DS",
+      "owner": "spec",
+      "unit": "V",
+      "note": "drain bias the sizing slices at, stated by the designer: this sheet is one device and nothing on it sets the drain; body-grounded, so vsb = 0"
+    }
+  ],
+  "ports": ["in"],
+  "imposed": { "out": "V_ds", "in": "find" },
+  "transistors": [
+    {
+      "name": "M1",
+      "type": "n",
+      "d": "out",
+      "g": "in",
+      "s": "gnd",
+      "b": "gnd",
+      "L": "L",
+      "gm_id": "gm_id",
+      "gm": "2*pi*GBW_target*CL*(1 + gbw_margin)"
+    }
+  ],
+  "equations": [
+    { "name": "Cout", "expr": "M1.cgg + CL", "unit": "F" },
+    { "name": "GBW", "expr": "M1.gm/(2*pi*Cout)", "unit": "Hz" },
+    { "name": "vn_in", "expr": "M1.vnth_m", "unit": "V/sqrt(Hz)" }
+  ],
+  "checks": [
+    { "id": "headroom", "label": "headroom", "kind": "critical", "lhs": "M1.vstar", "op": ">=", "rhs": "vstar_floor" },
+    { "id": "gbw-margin", "label": "GBW", "kind": "critical", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    { "id": "noise-spec", "label": "noise", "kind": "advisory", "lhs": "vn_in", "op": "<=", "rhs": "vn_target" }
+  ]
+}

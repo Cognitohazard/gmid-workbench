@@ -1,0 +1,24 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/super-source-follower",
+  "values": {
+    "VDD": 1.8,
+    "Rout_target": 200,
+    "I_in": { "value": 5e-5, "range": { "min": 5e-6, "max": 5e-4 } },
+    "I_fb": { "value": 5e-5, "range": { "min": 5e-6, "max": 5e-4 } },
+    "vds_fb": { "value": 0.3, "range": { "min": 0.15, "max": 0.45 } },
+    "fb.L": {
+      "value": 5e-7,
+      "range": { "min": 1.8e-7, "max": 2e-6 },
+      "note": "the loop gain gm_fb/gds_in does not depend on this length (gm_fb is set by the gm/ID and the current I_fb of the device), so this choice moves the feedback device's vdsat and area, not Rout"
+    },
+    "fb.gm_id": {
+      "value": 10,
+      "range": { "min": 6, "max": 18 },
+      "note": "feedback device inversion: at fixed I_fb it sets gm_fb, and with it the loop gain gm_fb/gds_in"
+    },
+    "in.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "in.gm_id": { "value": 10, "range": { "min": 6, "max": 18 }, "note": "input follower inversion (sets gm_in)" }
+  }
+}

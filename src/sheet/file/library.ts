@@ -8,9 +8,14 @@
 //
 // Pure; zero DOM.
 
+import { MAX_BLOCK_DEPTH, isObject } from '../types';
 import { versionOf } from './compare';
-import { at, withEntry } from './entries';
+import { at, isSheetFile, listOf, withEntry } from './entries';
 import type { FileCopy, FileSheet } from './form';
+
+/** The sheets of a library by their names, such as `otas/five-transistor-ota`. One of them can be in an
+ *  earlier format. */
+export type Library = ReadonlyMap<string, unknown>;
 
 /** What a block says of its version: the library has a newer one, or the sheet has one of its own. */
 export type VersionMark = 'newer version' | 'own version';
@@ -83,3 +88,28 @@ export const asImported = (
   (timeOf(sheet) ?? -Infinity) > (timeOf(before) ?? -Infinity)
     ? sheet
     : asSaved(sheet, before, now);
+
+/** The file with a sheet for each block that has none, where the library has it. `around` has the names
+ *  of the sheets that this one stands in, so a sheet that uses itself comes to an end. */
+export function withSheets(
+  file: FileSheet,
+  library: Library,
+  around: readonly string[] = [],
+): FileSheet {
+  const own: unknown = file.sheets ?? [];
+  // A list that is damaged stays as it is, so the reader can name the mistake.
+  if (around.length >= MAX_BLOCK_DEPTH || !Array.isArray(own)) return file;
+  const copies = own.map((copy: unknown) =>
+    isObject(copy) && typeof copy.name === 'string' && isSheetFile(copy.sheet)
+      ? { ...copy, sheet: withSheets(copy.sheet, library, [...around, copy.name]) }
+      : copy,
+  ) as FileCopy[];
+  const names = new Set(listOf(file, 'sheets').map(({ name }) => name));
+  for (const { ref } of listOf(file, 'blocks')) {
+    if (ref === undefined || around.includes(ref) || names.has(ref)) continue;
+    names.add(ref);
+    const sheet = library.get(ref);
+    if (isSheetFile(sheet)) copies.push(copyOf(ref, withSheets(sheet, library, [...around, ref])));
+  }
+  return copies.length ? { ...file, sheets: copies } : file;
+}

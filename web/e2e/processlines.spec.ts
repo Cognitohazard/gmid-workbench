@@ -1,13 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import {
-  addSheet,
-  closeSettings,
-  confirmImport,
-  designateNominal,
-  openSettings,
-  pickSheet,
-} from './helpers';
+import { addSheet, closeSettings, confirmImport, designateNominal, openSettings } from './helpers';
 
 // The lines of a process that a designer pastes for the netlist export: what the field asks for, the lines
 // that the netlist is written by, the simulator that they belong to, and where they are kept.
@@ -45,8 +38,7 @@ async function openSheet(page: Page, tables = TABLES): Promise<void> {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles(tables);
   await confirmImport(page);
-  await addSheet(page);
-  await pickSheet(panelOf(page), '5T OTA');
+  await addSheet(page, '5T OTA');
 }
 async function openExport(page: Page): Promise<Locator> {
   const panel = panelOf(page);

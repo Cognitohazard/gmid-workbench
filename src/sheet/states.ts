@@ -830,7 +830,9 @@ export type WithheldOn =
       readonly unfound?: true;
       /** Where a sheet file does not determine the item: what it waits for (SheetResult.waitsFor). */
       readonly blockers?: readonly Blocker[];
-      readonly frame?: undefined;
+      /** `run` in the list of a block, where the item is outside the block. It then has its name in the
+       *  list of the run, from the top sheet. */
+      readonly frame?: 'run';
     })
   /** An item of the parent sheet, named as the parent names it: a block that is not evaluated
    *  waits on what its parent did not give it. Its cause is read in the parent's list, which

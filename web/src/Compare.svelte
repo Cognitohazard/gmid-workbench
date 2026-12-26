@@ -6,7 +6,7 @@
   export interface OpenSheet {
     readonly id: string;
     readonly title: string;
-    readonly file: sheetFile.FileSheet;
+    readonly pair: sheetFile.Pair;
   }
 </script>
 
@@ -56,7 +56,7 @@
     onDelete,
     onNetlist,
   }: {
-    /** The present design: its file, its rows, and its last calculation. */
+    /** The present design: its sheet, its rows, and its last calculation. */
     counted: CountedFile;
     rows: FileRows;
     /** The runs of the present design as it is now. Empty while there are none. */
@@ -64,13 +64,13 @@
     /** Whether the present design is being calculated. */
     isCalculating: boolean;
     /** The design before the last change. */
-    before?: sheetFile.FileSheet;
+    before?: sheetFile.Pair;
     kept: readonly KeptDesign[];
     sheets: readonly OpenSheet[];
     bench: Bench;
     refs: SheetRefIndex;
     /** Puts a kept design in the place of the present one. */
-    onUse: (file: sheetFile.FileSheet) => void;
+    onUse: (pair: sheetFile.Pair) => void;
     onDelete: (design: KeptDesign) => void;
     /** Opens the comparison with a netlist. Absent where there is no circuit to compare. */
     onNetlist?: () => void;
@@ -81,21 +81,21 @@
     readonly value: string;
     /** The name of the design, in the list and over its column. */
     readonly name: string;
-    readonly file: sheetFile.FileSheet;
+    readonly pair: sheetFile.Pair;
     readonly kept?: KeptDesign;
     /** Whether it is another circuit, with equations of its own. */
     readonly isOther?: boolean;
   }
   const NETLIST = 'netlist';
   const choices = $derived<Choice[]>([
-    ...(before ? [{ value: 'before', name: 'before the last change', file: before }] : []),
+    ...(before ? [{ value: 'before', name: 'before the last change', pair: before }] : []),
     ...keptNames(kept.map(({ at }) => at))
-      .map((name, i) => ({ value: `kept.${kept[i].at}`, name, file: kept[i].file, kept: kept[i] }))
+      .map((name, i) => ({ value: `kept.${kept[i].at}`, name, pair: kept[i].pair, kept: kept[i] }))
       .reverse(),
-    ...sheets.map(({ id, title, file }) => ({
+    ...sheets.map(({ id, title, pair }) => ({
       value: `sheet.${id}`,
       name: title,
-      file: file,
+      pair,
       isOther: true,
     })),
   ]);
@@ -106,8 +106,8 @@
     choices.find((c) => c.value === chosen) ?? choices.find((c) => c.value === firstChoice()),
   );
   const options = $derived([
-    ...choices.map(({ value, name, file, isOther }, i) => {
-      const detail = isOther ? 'open sheet' : choicesHtml(differenceRows(file, counted.file));
+    ...choices.map(({ value, name, pair, isOther }, i) => {
+      const detail = isOther ? 'open sheet' : choicesHtml(differenceRows(pair, counted.pair));
       return {
         value,
         label: name,
@@ -133,13 +133,13 @@
   // ── The calculation of the other design. It ends with the panel.
   const evaluator = new SheetEvaluator('job');
   $effect(() => () => evaluator.dispose());
-  const file = $derived(choice && ($state.snapshot(choice.file) as sheetFile.FileSheet));
-  const other = $derived(file && countedDesign(file));
+  const pair = $derived(choice && ($state.snapshot(choice.pair) as sheetFile.Pair));
+  const other = $derived(pair && countedDesign(pair));
   const present = $derived(bench.primary);
   /** The device that names the process of each of the two, the other design first. */
   const processes = $derived(
-    present && file
-      ? [file, counted.file].map((f) => primaryFor(f, present, bench.deviceOf))
+    present && pair
+      ? [pair, counted.pair].map((p) => primaryFor(p, present, bench.deviceOf))
       : undefined,
   );
   const isOneProcess = $derived(!processes || devicePdk(processes[0]) === devicePdk(processes[1]));
@@ -224,7 +224,7 @@
     });
     return [a, b];
   });
-  const differences = $derived(file && !choice?.isOther ? differenceRows(file, counted.file) : []);
+  const differences = $derived(pair && !choice?.isOther ? differenceRows(pair, counted.pair) : []);
   const groups = $derived([
     { title: 'evaluated differently', rows: differences.filter(isEvaluatedDifferently) },
     { title: 'choices', rows: differences.filter((row) => !isEvaluatedDifferently(row)) },
@@ -337,7 +337,7 @@
         {#if differences.length}<button
             type="button"
             class="btn"
-            onclick={() => onUse($state.snapshot(design.file) as sheetFile.FileSheet)}
+            onclick={() => onUse($state.snapshot(design.pair) as sheetFile.Pair)}
             >Use the kept design</button
           >{/if}
         <button

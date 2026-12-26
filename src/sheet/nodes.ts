@@ -587,7 +587,7 @@ function levelProblems(ctx: LintContext): void {
     ctx.imposed.add(w);
     if (!toFind.includes(w) && (typeof e !== 'string' || !parses(e)))
       err(`levels "${w}": the node voltage must be an expression that parses`, 'levels');
-    if (!ctx.touches.has(w) && !ctx.ports.has(w))
+    if (!ctx.touches.has(w) && !ctx.ports.has(w) && !ctx.doc.voltagesRead?.includes(w))
       // In a sheet file, the supply can come before the first part on it, and every number is right without it.
       ctx.say(
         ctx.doc.fromFile ? 'warning' : 'error',

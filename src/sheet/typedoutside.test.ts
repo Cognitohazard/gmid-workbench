@@ -7,11 +7,12 @@ import { generateDemoDevice } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
-import { resolveSheetRefs, runSheet, typedOutside, withParams, type TypedOutside } from './index';
-import { sheet, REFS } from './library.fixtures';
+import { runSheet, typedOutside, withParams, type TypedOutside } from './index';
+import { block, sheet } from './library.fixtures';
 import type { FileBlock, FileSheet } from './file';
-import { linesOfFile, oneTransistor } from './file/file.fixtures';
-import type { SheetDoc, SheetResult } from './types';
+import { linesOfFile, linesOnTables, oneTransistor } from './file/file.fixtures';
+import type { LinedSheet } from './lines';
+import type { SheetResult } from './types';
 
 /** One transistor at a typed drain voltage `VD` and a typed length `L_dev`. */
 const device = (VD = 0.6): FileSheet =>
@@ -28,10 +29,11 @@ const device = (VD = 0.6): FileSheet =>
 describe('a typed value outside the table, on a sheet with a search', () => {
   const ekv = ekvTable();
   const HELD = [1.8e-7, 2e-6];
-  const OTA = sheet('otas/five-transistor-ota.json');
-  const run = (doc: SheetDoc): { res: SheetResult; typed: ReturnType<typeof typedOutside> } => {
-    const res = runSheet(doc, ekv, undefined, REFS);
-    return { res, typed: typedOutside(resolveSheetRefs(doc, REFS).doc, res) };
+  // Every case is at the design point, so the ends of the common-mode range are left out.
+  const OTA = { ...sheet('otas/five-transistor-ota.json'), operatingAxes: [] };
+  const run = (doc: LinedSheet): { res: SheetResult; typed: ReturnType<typeof typedOutside> } => {
+    const res = runSheet(doc, ekv);
+    return { res, typed: typedOutside(doc, res) };
   };
   const errors = (res: SheetResult): string[] =>
     res.warnings.flatMap((w) => (w.severity === 'error' ? [w.message] : []));
@@ -52,11 +54,10 @@ describe('a typed value outside the table, on a sheet with a search', () => {
         meant: { value: 5e-7, text: '0.5\u00a0µm' },
       },
     ]);
-    // The tail node waits on the transistor of the pair whose gate is at the common mode. The search
-    // for it does not run, so it is no failure.
-    expect(res.items?.find((i) => i.name === 'V_tail')).toMatchObject({
+    // The tail node waits on the pair. The search for it does not run, so it is no failure.
+    expect(res.items?.find((i) => i.name === 'V(tail)')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'device', path: ['inr'], cause: 'outside-table' }],
+      on: [{ kind: 'device', path: ['in'], cause: 'outside-table' }],
     });
     expect(res.solve).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -72,7 +73,7 @@ describe('a typed value outside the table, on a sheet with a search', () => {
       ),
     );
     // What reads neither the pair nor the tail node keeps its value.
-    expect(res.blocks?.find((b) => b.name === 'bias')?.sizing?.ok).toBe(true);
+    expect(block(res, 'bias.ref').ok).toBe(true);
   });
 
   it('gives the sheet its design again at the length that was meant', () => {
@@ -88,12 +89,12 @@ describe('a typed value outside the table, on a sheet with a search', () => {
     expect(
       typed.map((t) => [t.param, t.path, t.reads.map((r) => r.device), t.meant?.text]),
     ).toEqual([
-      ['L_tail', [], ['bias', 'tail'], '500\u00a0nm'],
+      ['L_tail', [], ['bias.ref', 'tail'], '500\u00a0nm'],
       ['L_ld', [], ['ldr', 'ld'], undefined],
     ]);
     const said = errors(res);
     expect(said).toHaveLength(4);
-    expect(said[0]).toMatch(/^Transistor bias .* Change L_tail to 500\u00a0nm\.$/);
+    expect(said[0]).toMatch(/^Transistor bias\.ref .* Change L_tail to 500\u00a0nm\.$/);
     expect(said.at(-1)).toMatch(/^Transistor ld .* Change L_ld, or load a table/);
   });
 
@@ -132,7 +133,7 @@ describe('a typed value outside the table, on a sheet with a search', () => {
   it('names a gm/ID that the table does not reach', () => {
     const { typed } = run(withParams(OTA, { gm_id_tail: 900 }));
     expect(typed).toMatchObject([
-      { param: 'gm_id_tail', quantity: 'gm_id', value: 900, reads: [{ device: 'bias' }] },
+      { param: 'gm_id_tail', quantity: 'gm_id', value: 900, reads: [{ device: 'bias.ref' }] },
     ]);
     expect(typed[0].meant).toBeUndefined();
   });
@@ -156,16 +157,19 @@ describe('a typed value outside the table, on a sheet with a search', () => {
     /** One typed length that a transistor on each of two tables reads. */
     const read = (L: number, a: DeviceTable, b: DeviceTable): TypedOutside => {
       const block = (name: string): FileBlock => ({
-        ...{ name, ref: 'one', device: name },
+        ...{ name, ref: 'one' },
         params: { L_dev: 'L_both' },
       });
-      const doc = linesOfFile({
-        formatVersion: 3,
-        title: 'two tables',
-        params: [{ name: 'L_both', owner: 'choice', value: L, unit: 'm' }],
-        blocks: [block('a'), block('b')],
-        sheets: [{ name: 'one', sheet: device() }],
-      });
+      const doc = linesOnTables(
+        {
+          formatVersion: 3,
+          title: 'two tables',
+          params: [{ name: 'L_both', owner: 'choice', value: L, unit: 'm' }],
+          blocks: [block('a'), block('b')],
+          sheets: [{ name: 'one', sheet: device() }],
+        },
+        { 'a.M1': 'a', 'b.M1': 'b' },
+      );
       return typedOutside(
         doc,
         runSheet(doc, a, (name) => (name === 'a' ? a : b)),

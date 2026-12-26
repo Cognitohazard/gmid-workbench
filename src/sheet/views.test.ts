@@ -3,7 +3,6 @@
 // the knob, from full evaluations of the design. Tested against differences the test computes from
 // evaluations of its own, on a common-source stage whose gain is gm/gds.
 
-import { olderForm } from './lines.fixtures';
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import {
@@ -15,10 +14,11 @@ import {
   withParams,
 } from './index';
 import type { FileParam, FileSheet } from './file';
+import { wholeOlder } from './file/older.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
-import { sheet, REFS, table } from './library.fixtures';
+import { linesWithLibrary, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
-import { withoutRange, type SheetDoc } from './types';
+import { withoutRange } from './types';
 import { quantityText } from './quantity';
 
 const dev = generateDemoDevice({
@@ -130,15 +130,15 @@ describe('the decisions view: how each result moves with each choice', () => {
 
   it('gives a solved value and a block’s provided values as rows, in the order the sheet writes them', () => {
     const doc = sheet('stages/cs-amp-diode-load.json');
-    const base = runSheet(doc, table, undefined, REFS);
-    const [r] = sheetSensitivities(doc, table, undefined, { refs: REFS, params: ['gm_id'] });
+    const base = runSheet(doc, table);
+    const [r] = sheetSensitivities(doc, table, undefined, { params: ['gm_id'] });
     const names = r.results.map((x) => x.name);
     const equations = (doc.equations ?? []).map((e) => e.name);
     expect(names.slice(0, equations.length)).toEqual(equations);
-    expect(names[equations.length]).toBe('V_out');
-    const vOut = r.results.find((x) => x.name === 'V_out')!;
+    expect(names[equations.length]).toBe('V(in)');
+    const vOut = r.results.find((x) => x.name === 'V(out)')!;
     expect(vOut.unit).toBe('V');
-    expect(vOut.base).toBe(base.values.V_out);
+    expect(vOut.base).toBe(base.values['V(out)']);
     expect(Number.isFinite(vOut.relPerPct)).toBe(true);
     expect(names).toContain('load__vgs');
     expect(names.filter((n) => n.includes('__')).every((n) => n in base.values)).toBe(true);
@@ -235,25 +235,29 @@ describe('the device-property view: which property each formula leans on', () =>
 });
 
 describe('pinning the solved values', () => {
-  const doc = sheet('stages/cs-amp-diode-load.json');
+  const doc = sheet('otas/five-transistor-ota.json');
   const base = evaluateSheet(withoutRange(doc), table);
+  const TAIL = 'V(tail)';
 
   it('names every solved value of the tree by path', () => {
     const imposed = solvedValuesIn(base);
-    expect(imposed.V_out).toBe(base.values.V_out);
+    expect(imposed).toEqual({
+      [TAIL]: base.values[TAIL],
+      mir_err: base.values.mir_err,
+    });
   });
 
   it('takes an imposed value as given, searches nothing, and says that it held it', () => {
     // Imposed off its root, the value stays where it is put: a search would have moved it back.
-    const off = base.values.V_out + 0.05;
-    const res = evaluateSheet(withoutRange(doc), table, undefined, { imposed: { V_out: off } });
-    expect(res.values.V_out).toBe(off);
+    const off = base.values[TAIL] + 0.05;
+    const res = evaluateSheet(withoutRange(doc), table, undefined, { imposed: { [TAIL]: off } });
+    expect(res.values[TAIL]).toBe(off);
     expect(res.solve).toBeUndefined();
     // The run names what it held, and says once that its relation was not checked: its verdict is
     // not to be relied on.
-    expect(res.imposed).toEqual(['V_out']);
+    expect(res.imposed).toEqual([TAIL]);
     expect(res.warnings.filter((w) => w.rule === 'sheet-imposed').map((w) => w.message)).toEqual([
-      `The script sets V_out to ${quantityText(off, 'V')}, so no search ran for it. The tool did ` +
+      `The script sets ${TAIL} to ${quantityText(off, 'V')}, so no search ran for it. The tool did ` +
         'not check what the sheet requires of it, and the verdict is undetermined.',
     ]);
     // A run with nothing imposed has neither.
@@ -266,31 +270,29 @@ describe('pinning the solved values', () => {
     expect(same.values).toEqual(base.values);
   });
 
-  it('names a block’s imposed value by its path, on the block’s report and in the warning', () => {
-    const parent: SheetDoc = olderForm({
+  it('names a block’s imposed value by its path, and in the warning', () => {
+    const parent = linesWithLibrary({
+      formatVersion: 3,
       title: 'parent',
-      polarity: 'n',
-      params: [],
-      blocks: [{ name: 'amp', doc: { ...doc, provides: ['V_out'] } }],
-      equations: [],
-      checks: [],
+
+      blocks: [{ name: 'amp', ref: 'mirrors-bias/cascode-current-mirror' }],
     });
     const solvedRun = evaluateSheet(parent, table);
     const pins = solvedValuesIn(solvedRun);
-    expect(Object.keys(pins)).toContain('amp.V_out');
+    const X = 'amp.V(x)';
+    expect(Object.keys(pins)).toContain(X);
     const res = evaluateSheet(parent, table, undefined, { imposed: pins });
     expect(res.imposed).toBeUndefined();
-    expect(res.blocks?.[0].imposed).toEqual(['V_out']);
-    const V_out = quantityText(pins['amp.V_out'], 'V');
+    expect(res.blocks?.[0].imposed).toEqual(['V(x)']);
     expect(res.warnings.find((w) => w.rule === 'sheet-imposed')?.message).toContain(
-      `The script sets amp.V_out to ${V_out}, so no search ran for it.`,
+      `The script sets ${X} to ${quantityText(pins[X], 'V')}, so no search ran for it.`,
     );
   });
 
   it('marks a sheet where a solved value reads a small-signal property', () => {
-    const view = devicePropertySensitivities(doc, table, undefined, { refs: REFS });
-    expect(view.refused.map((x) => x.name)).toContain('V_out');
-    expect(view.rows.results).not.toContain('V_out');
+    const view = devicePropertySensitivities(doc, table, undefined);
+    expect(view.refused.map((x) => x.name)).toContain(TAIL);
+    expect(view.rows.results).not.toContain(TAIL);
     expect(Array.isArray(view.solvedReads)).toBe(true);
   });
 });
@@ -298,7 +300,7 @@ describe('pinning the solved values', () => {
 describe('the device-property view on a composed sheet', () => {
   it('moves a block’s device by its path, and only that device', () => {
     const doc = sheet('stages/cs-amp-diode-load.json');
-    const view = devicePropertySensitivities(doc, table, undefined, { refs: REFS });
+    const view = devicePropertySensitivities(doc, table, undefined);
     const devices = [...new Set(view.columns.map((c) => c.device))];
     expect(devices).toEqual(expect.arrayContaining(['in', 'load']));
     // The load's gm moves none of the input device's provided values.
@@ -310,12 +312,10 @@ describe('the device-property view on a composed sheet', () => {
 
   it('counts the places one sizing stands in: both sides of a pair move together', () => {
     const view = devicePropertySensitivities(
-      sheet('otas/differential-pair-tail.json'),
+      wholeOlder('otas/differential-pair-tail'),
       table,
       undefined,
-      {
-        refs: REFS,
-      },
+      {},
     );
     expect(new Set(view.columns.filter((c) => c.device === 'in').map((c) => c.placements))).toEqual(
       new Set([2]),

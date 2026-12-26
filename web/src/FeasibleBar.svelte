@@ -1,3 +1,12 @@
+<script module lang="ts">
+  /** What an end of the bar is, where no requirement ends the range before it. */
+  export const END_WORDS = {
+    range: 'end of your range',
+    table: 'end of the table',
+    sweep: 'end of the sweep range',
+  } as const;
+</script>
+
 <script lang="ts">
   // The feasible range of a choice, on a bar over the range where it was looked for. Clear is
   // feasible, grey is not, and hatched was not calculated. For a length that is also the piece from the
@@ -29,12 +38,6 @@
     ask: string | undefined;
     onAsk: () => void;
   } = $props();
-
-  const END_WORDS = {
-    range: 'end of your range',
-    table: 'end of the table',
-    sweep: 'end of the sweep range',
-  } as const;
 
   const axis = $derived(searched && plotAxis(searched, 100));
   /** A value as a place on the bar, in percent. */

@@ -1,7 +1,7 @@
 // Circuits as sheet files, for the tests that calculate them: a five-transistor OTA with the choices of its
 // designer, and each sheet of the library as the file that it converts to.
 
-import { REFS } from '../library.fixtures';
+import { LIBRARY } from '../library.fixtures';
 import { DEFAULT_SETTINGS } from '../settings';
 import type { SheetBlockReport, SheetDoc, SheetResult, SizingReport } from '../types';
 import { convertSheet } from './convert';
@@ -16,7 +16,7 @@ export const settings = {
 };
 
 export const converted = (path: string, doc: SheetDoc): FileSheet =>
-  convertSheet(doc, { library: REFS, path }).file!;
+  convertSheet(doc, { library: LIBRARY, path }).file!;
 
 /** The size and the bias of each transistor by its path. The transistor of a small sheet has no name in
  *  the earlier format. */

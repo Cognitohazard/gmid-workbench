@@ -9,6 +9,8 @@ import { describe as textOf, lineText, notSupportedLine, verdictText } from '../
 import { evaluateLines } from '../eval';
 import { sizedNetlist, spiceText } from '../spice';
 import type { SheetBlockReport, SheetResult } from '../types';
+import { linesOnTables } from './file.fixtures';
+import type { FileSheet } from './form';
 import { readSheet } from './read';
 
 // The numbers of a sheet file on the synthetic device, for blocks and transistors that stand in the
@@ -27,18 +29,18 @@ const TABLES: Record<string, DeviceTable> = {
   pch: signedMirrorDemo(nmos),
 };
 
+const fileOf = (data: object) =>
+  ({ formatVersion: 3, title: 't', ports: [], ...data }) as FileSheet;
 const linesOf = (data: object) => {
-  const { lines, findings, notYet } = readSheet({
-    formatVersion: 3,
-    title: 't',
-    ports: [],
-    ...data,
-  });
+  const { lines, findings, notYet } = readSheet(fileOf(data));
   expect([...findings, ...notYet]).toEqual([]);
   return lines!;
 };
-const calculated = (data: object): SheetResult =>
-  evaluateLines(linesOf(data), undefined, (name) => TABLES[name]);
+/** The numbers of a sheet, where a design can name the table of some transistors. */
+const calculated = (data: object, tables?: Record<string, string>): SheetResult => {
+  const lines = tables ? linesOnTables(fileOf(data), tables) : linesOf(data);
+  return evaluateLines(lines, undefined, (name) => TABLES[name]);
+};
 const verdictOf = (r: SheetResult): string[] => verdictText(r.verdict!).map(lineText);
 
 /** The report of a transistor, by its path. */
@@ -79,22 +81,22 @@ describe('the device of a transistor', () => {
     ports: ['i', 'o'],
     transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', L: 1e-6, W: 1e-5 }],
   });
-  const placed = (devices: object): object => ({
+  const placed = {
     ports: ['in', 'out'],
     imposed: { in: 0.6, out: 0.9 },
     transistors: [{ name: 'M2', ...NMOS, device: 'lvt', d: 'out', g: 'in', L: 1e-6, W: 1e-5 }],
-    blocks: [{ name: 'a', ref: 'stage', devices, ports: { i: 'in', o: 'out' } }],
+    blocks: [{ name: 'a', ref: 'stage', ports: { i: 'in', o: 'out' } }],
     sheets: [stage],
-  });
+  };
 
-  it('is the one that its block names, or else its own', () => {
-    const [named, own] = [{ M1: 'lvt' }, {}].map((devices) => calculated(placed(devices)));
+  it('is the one that the design names, or else its own', () => {
+    const [named, own] = [calculated(placed, { 'a.M1': 'lvt' }), calculated(placed)];
     expectSame([named, 'a.M1'], [named, 'M2']);
     expect(sizeOf(own, 'a.M1').id).toBeLessThan(0.5 * sizeOf(own, 'M2').id);
   });
 
   it('is named with the transistor where no table of it is loaded', () => {
-    const r = calculated(placed({ M1: 'other' }));
+    const r = calculated(placed, { 'a.M1': 'other' });
     expect(verdictOf(r)).toEqual([
       'The verdict is undetermined, because no table of other is loaded, and transistor a.M1 is ' +
         'sized on it. Load a table of other.',
@@ -103,10 +105,7 @@ describe('the device of a transistor', () => {
   });
 
   it('is of the channel type that the transistor states', () => {
-    const r = calculated({
-      ...placed({ M1: 'pch' }),
-      transistors: [{ name: 'M2', ...NMOS, device: 'pch', d: 'out', g: 'in', L: 1e-6, W: 1e-5 }],
-    });
+    const r = calculated(placed, { 'a.M1': 'pch', M2: 'pch' });
     expect(verdictOf(r)).toEqual([
       'The verdict is undetermined, because the table of pch is of the other channel type, and ' +
         'transistors a.M1 and M2 are sized on it. Give them a device of their own channel type.',

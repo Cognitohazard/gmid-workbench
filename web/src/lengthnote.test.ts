@@ -1,10 +1,11 @@
 // What stands at a length that a table doesn't store: the words, the buttons and the row.
 
 import { describe, expect, it } from 'vitest';
-import type { LengthBetween, sheetFile } from '@gmid/mostab-core';
+import { sheetFile, type LengthBetween } from '@gmid/mostab-core';
 import { fileRows } from './filerows';
 import { opened, ota, withSpaces } from './filevalues.fixtures';
 import { blockNote, lengthNote, storedNote } from './lengthnote';
+import { made } from './pairs.fixtures';
 
 const TT = { corner: 'tt', temp: 27 };
 const SS = { corner: 'ss', temp: -40 };
@@ -84,8 +85,7 @@ describe('the place of the note', () => {
       id,
       html: withSpaces(html),
       buttons: fixes.map(({ html: says, change }) => {
-        const made = change();
-        return [withSpaces(says), 'file' in made ? made.file : made.refused] as const;
+        return [withSpaces(says), sheetFile.filled(made(change()))] as const;
       }),
     }));
   }

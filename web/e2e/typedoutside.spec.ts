@@ -3,129 +3,118 @@
 // synthetic device, whose lengths run from 180 nm to 2 µm.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { addSheet, loadDemoPair, loadSheetFile, pickSheet } from './helpers';
+import {
+  OTA,
+  outcome,
+  partRow,
+  requirement,
+  transistorRow,
+  typeValue,
+  valueField,
+} from './circuit';
+import { addSheet, loadDemoPair, open } from './helpers';
 
 /** The five-transistor OTA in the first sheet panel, calculated. */
 async function ota(page: Page): Promise<Locator> {
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const panel = page.locator('.sheet').first();
-  await pickSheet(panel, '5T OTA');
-  await expect(verdict(panel)).toContainText('at tt');
+  await expect(verdict(panel)).toContainText('at tt', { timeout: 20_000 });
   return panel;
 }
 const verdict = (panel: Locator) => panel.locator('[data-verdict-sentence]');
-const field = (panel: Locator, name: string) => panel.locator(`[data-param="${name}"] input.num`);
-const message = (panel: Locator, name: string) => panel.locator(`[data-outside="${name}"]`);
-
-async function type(panel: Locator, name: string, text: string): Promise<void> {
-  await field(panel, name).fill(text);
-  await field(panel, name).press('Enter');
-}
+/** The message under the fields of a transistor. */
+const message = (panel: Locator, name: string) => transistorRow(panel, name).locator('.below');
 
 test('a length typed without its prefix is named at its field, and one click corrects it', async ({
   page,
 }) => {
   const panel = await ota(page);
-  const before = await verdict(panel).innerText();
-  await type(panel, 'L_in', '0.5');
+  const length = valueField(panel, 'L of in');
+  await expect(verdict(panel)).not.toContainText('to correct');
+  await typeValue(panel, 'L of in', '0.5');
 
-  await expect(message(panel, 'L_in')).toContainText(
+  await expect(message(panel, 'in')).toContainText(
     'L is 0.5\u00a0m. The table has 180\u00a0nm to 2\u00a0µm.',
   );
-  await expect(field(panel, 'L_in')).toHaveValue('0.5');
-  await expect(field(panel, 'L_in')).toHaveAttribute('aria-invalid', 'true');
-  await expect(field(panel, 'L_in')).toHaveAccessibleDescription(/^L is 0\.5\sm\./);
+  await expect(length).toHaveValue('0.5');
+  await expect(length).toHaveAttribute('aria-invalid', 'true');
+  await expect(length).toHaveAccessibleDescription(/^L is 0\.5\sm\./);
   // The line under the title counts it, and says nothing of the search that did not run.
   await expect(verdict(panel).locator('.slead')).toHaveText(
     /^\s*Undetermined at tt · 1 to correct: L of in\s*$/,
   );
-  await expect(verdict(panel)).not.toContainText('V_tail');
+  await expect(verdict(panel)).not.toContainText('V(mir)');
   // The message at the field is the only place that tells it.
   await expect(panel.locator('.banner')).toHaveCount(0);
-  await expect(panel.locator('[data-check="gain-spec"]')).toContainText('not calculated');
-  await expect(panel.locator('[data-check-sub]').first()).toBeVisible();
-  for (const place of ['[data-check-sub]', '.sedge[data-design-point]'])
+  await expect(outcome(requirement(panel, 'gain'))).toHaveAccessibleName('not calculated');
+  for (const place of ['.requirement', '.sedge[data-design-point]'])
     await expect(panel.locator(place, { hasText: 'outside its table' })).toHaveCount(0);
 
-  await message(panel, 'L_in').getByRole('button', { name: 'use 0.5\u00a0µm' }).click();
-  await expect(message(panel, 'L_in')).toHaveCount(0);
-  await expect(field(panel, 'L_in')).toHaveValue('500 n');
-  await expect(field(panel, 'L_in')).toBeFocused();
+  await message(panel, 'in').getByRole('button', { name: 'use 0.5\u00a0µm' }).click();
+  await expect(message(panel, 'in')).toHaveCount(0);
+  await expect(length).toHaveValue('500 n');
+  await expect(length).toBeFocused();
   await expect(verdict(panel)).not.toContainText('to correct');
-  expect(before).not.toContain('to correct');
 });
 
 test('the count names each value once and leads to its field', async ({ page }) => {
   const panel = await ota(page);
-  await type(panel, 'L_tail', '500');
-  await type(panel, 'L_ld', '5u');
+  await typeValue(panel, 'L of tail', '500');
+  await typeValue(panel, 'L of ldr', '5u');
   const count = panel.locator('[data-to-correct]');
-  await expect(count).toHaveText(/· 2 to correct: L of tail · L of ld/);
-  await expect(message(panel, 'L_tail').getByRole('button')).toHaveText('use 500\u00a0nm');
+  await expect(count).toHaveText(/· 2 to correct: L of tail, ldr/);
+  await expect(message(panel, 'tail').getByRole('button')).toHaveText('use 500\u00a0nm');
   // 5 µm is no length without its prefix, so there is nothing to propose.
-  await expect(message(panel, 'L_ld')).toHaveText(
+  await expect(message(panel, 'ldr')).toHaveText(
     'L is 5\u00a0µm. The table has 180\u00a0nm to 2\u00a0µm.',
   );
-  await count.getByRole('button', { name: 'L of ld' }).press('Enter');
-  await expect(field(panel, 'L_ld')).toBeFocused();
+  await count.getByRole('button', { name: 'ldr' }).press('Enter');
+  await expect(valueField(panel, 'L of ldr')).toBeFocused();
 });
 
-test('the name of a value that a block holds leads to the card of the block', async ({ page }) => {
-  // The card has a field of its own, the drain voltage that the simplification types. The length
-  // is not that field, so the link leaves the cursor out of it.
-  const device = {
-    title: 'device',
-    polarity: 'n',
-    params: [{ name: 'L_own', value: 0.5, unit: 'm' }],
-    givens: { L: 'L_own', id: '10u', gm_id: '10', vds: '0.6' },
-    equations: [],
-    checks: [],
+test('the name of a value that a block holds leads to the row of the block', async ({ page }) => {
+  const long = {
+    ...OTA,
+    transistors: OTA.transistors.map((t) => (t.name === 'M1' ? { ...t, L: 0.5 } : t)),
   };
-  const sheet = {
-    title: 'A length held by a block',
-    polarity: 'n',
-    formatVersion: 2,
-    nodes: 'none',
-    params: [],
+  const { panel } = await open(page, {
+    ...{ formatVersion: 3, title: 'A length held by a block' },
+    ports: ['vdd', 'out', 'in'],
+    imposed: { vdd: 1.8, in: 1.1 },
+    elements: [{ name: 'IB', kind: 'I', between: ['vdd', 'ib'], value: 1e-5 }],
     blocks: [
       {
-        name: 'own',
-        doc: device,
-        simplifications: [{ name: 'no-channel-length-modulation', vds: '0.6' }],
+        ...{ name: 'X1', ref: 'ota' },
+        ports: { vdd: 'vdd', out: 'out', vinp: 'in', vinn: 'in', ibias: 'ib' },
       },
     ],
-    equations: [],
-    checks: [],
-  };
-  await page.goto('/');
-  await loadDemoPair(page);
-  await loadSheetFile(page, sheet);
-  await addSheet(page);
-  const panel = page.locator('.sheet').first();
-  await pickSheet(panel, sheet.title);
-  const card = panel.locator('.suse[data-block="own"]');
-  await expect(card.locator('input').first()).toBeVisible();
-  await panel.locator('[data-to-correct]').getByRole('button', { name: 'L_own in own' }).click();
-  await expect(card).toHaveClass(/sflash/);
-  await expect(card.locator('input:focus')).toHaveCount(0);
+    sheets: [{ name: 'ota', sheet: long }],
+  });
+  await panel.locator('[data-to-correct]').getByRole('button').first().click();
+  await expect(partRow(panel, 'X1')).toHaveClass(/sflash/);
 });
 
 test('a gm/ID that the table does not reach says so at its field', async ({ page }) => {
   const panel = await ota(page);
-  await type(panel, 'gm_id_tail', '900');
-  await expect(message(panel, 'gm_id_tail')).toContainText(/is 900.*At this bias the table has /);
-  await expect(message(panel, 'gm_id_tail').getByRole('button')).toHaveCount(0);
+  await typeValue(panel, 'gm/ID of in', '900');
+  await expect(message(panel, 'in')).toContainText(
+    /^\s*gm\/ID is 900\s\/V\. At this .* the table has /,
+  );
+  await expect(message(panel, 'in').getByRole('button')).toHaveCount(0);
 });
 
-test('at the width of a phone the message takes the full width of its row', async ({ page }) => {
+test('at the width of a phone the message takes the width of the fields', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 900 });
   const panel = await ota(page);
-  await type(panel, 'L_in', '0.5');
-  const row = panel.locator('.sfield', { has: page.locator('[data-param="L_in"]') });
-  await expect(message(panel, 'L_in')).toBeVisible();
-  const [of, at] = await Promise.all([row.boundingBox(), message(panel, 'L_in').boundingBox()]);
-  expect(at!.width).toBeCloseTo(of!.width, 0);
+  await typeValue(panel, 'L of in', '0.5');
+  await expect(message(panel, 'in')).toBeVisible();
+  const [of, at] = await Promise.all([
+    transistorRow(panel, 'in').boundingBox(),
+    message(panel, 'in').boundingBox(),
+  ]);
+  expect(at!.x + at!.width).toBeCloseTo(of!.x + of!.width, 0);
+  expect(at!.width).toBeGreaterThan(0.75 * of!.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
 });

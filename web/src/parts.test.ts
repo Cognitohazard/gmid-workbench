@@ -87,82 +87,39 @@ describe('the device of a transistor or a block', () => {
   });
 });
 
-describe('the devices of a sheet file', () => {
-  type FileSheet = sheetFile.FileSheet;
-  const file = (title: string, rest: Partial<FileSheet>): FileSheet => ({
+describe('the tables of a design', () => {
+  const on = (name: string) => ({
+    ...{ name, type: 'n' as const, L: 'L' },
+    ...{ d: 'd', g: 'g', s: 'gnd', b: 'gnd', W: '2*L' },
+  });
+  const file = (title: string, rest: Partial<sheetFile.FileSheet>): sheetFile.FileSheet => ({
     ...{ formatVersion: 3, title },
     ...rest,
   });
-  const on = (name: string, device?: string) =>
-    ({
-      ...{ name, type: 'n', ...(device ? { device } : {}) },
-      ...{ d: 'd', g: 'g', s: 'gnd', b: 'gnd', L: 1e-6, W: 1e-6 },
-    }) as sheetFile.FileTransistor;
+  const mirror = file('mirror', { transistors: [on('ref'), on('out')] });
+  const { sheet, design } = sheetFile.emptyPair(
+    file('ota', {
+      transistors: [on('M1'), on('M2')],
+      blocks: [{ name: 'B', ref: 'mirror' }],
+      sheets: [{ name: 'mirror', sheet: mirror }],
+    }),
+  );
+  const ota = { sheet, design: { ...design, tables: { M1: 'nch', 'B.ref': 'lvt' } } };
+  const named = (pair: sheetFile.Pair) =>
+    devicesNamed(pair).map(({ path, kind, device }) => `${kind} ${path.join('.')}: ${device}`);
 
-  const mirror = file('mirror', { transistors: [on('ref', 'nch'), on('out')] });
-  const bias = file('bias', {
-    transistors: [on('M1', 'nch')],
-    blocks: [{ name: 'X', ref: 'mirror', devices: { out: 'lvt' } }],
-    sheets: [{ name: 'mirror', sheet: mirror }],
-  });
-  const ota = file('ota', {
-    transistors: [on('M1', 'nch'), on('M2')],
-    blocks: [
-      { name: 'B', ref: 'bias' },
-      { name: 'C', ref: 'bias', device: 'hvt', devices: { M1: 'lvt' } },
-    ],
-    sheets: [{ name: 'bias', sheet: bias }],
-  });
-  const named = (sheet: FileSheet) =>
-    devicesNamed(sheet).map(({ path, kind, device }) => `${kind} ${path.join('.')}: ${device}`);
-
-  it('are listed for each transistor and block, also inside its blocks', () => {
-    expect(named(ota)).toEqual([
-      'transistor M1: nch',
-      'transistor B.M1: nch',
-      'transistor B.X.ref: nch',
-      'transistor B.X.out: lvt',
-      'block C: hvt',
-      'transistor C.M1: lvt',
-      'transistor C.X.ref: nch',
-      'transistor C.X.out: lvt',
-    ]);
+  it('are listed for each transistor, also in a block', () => {
+    expect(named(ota)).toEqual(['transistor M1: nch', 'transistor B.ref: lvt']);
   });
 
-  it('change where the block states them, and its sheet stays as it was', () => {
-    const next = withDevice(withDevice(ota, ['M1'], 'pdk'), ['B', 'M1'], 'pdk');
-    expect(next.transistors![0]).toEqual({ ...ota.transistors![0], device: 'pdk' });
-    expect(next.blocks![0]).toEqual({ name: 'B', ref: 'bias', devices: { M1: 'pdk' } });
-    expect(next.sheets).toEqual(ota.sheets);
-    const back = withDevice(withDevice(next, ['M1'], 'nch'), ['B', 'M1'], 'nch');
-    expect(JSON.stringify(back)).toBe(JSON.stringify(ota));
-  });
-
-  it('change inside a block of a block in the entry of the outer one, and its sheet stays as it was', () => {
-    const next = withDevice(ota, ['B', 'X', 'ref'], 'pdk');
-    expect(next.blocks![0]).toEqual({ name: 'B', ref: 'bias', devices: { 'X.ref': 'pdk' } });
-    expect(next.sheets).toEqual(ota.sheets);
-    // Block C has the same sheet, and its tables stay.
-    expect(named(next).filter((x) => x.includes('pdk'))).toEqual(['transistor B.X.ref: pdk']);
-    expect(JSON.stringify(withDevice(next, ['B', 'X', 'ref'], 'nch'))).toBe(JSON.stringify(ota));
-    // The sheet of B names a table for X.out in the entry of X.
-    const out = withDevice(ota, ['B', 'X', 'out'], 'pdk');
-    expect(named(out)).toContain('transistor B.X.out: pdk');
-    expect(JSON.stringify(withDevice(out, ['B', 'X', 'out'], 'lvt'))).toBe(JSON.stringify(ota));
-  });
-
-  it('change for a block in a block that names one', () => {
-    const [X] = bias.blocks!;
-    const onHvt = { ...bias, blocks: [{ ...X, device: 'hvt' }] };
-    const sheet = { ...ota, sheets: [{ name: 'bias', sheet: onHvt }] };
-    expect(named(sheet)).toContain('block B.X: hvt');
-    const next = withDevice(sheet, ['B', 'X'], 'pdk');
-    expect(next.blocks![0]).toEqual({ name: 'B', ref: 'bias', devices: { X: 'pdk' } });
-    expect(named(next)).toContain('block B.X: pdk');
-    expect(named(next)).toContain('block C.X: hvt');
+  it('change in the design, and the sheet stays as it was', () => {
+    const next = withDevice(withDevice(ota, ['M1'], 'pdk'), ['B', 'ref'], 'pdk');
+    expect(named(next)).toEqual(['transistor M1: pdk', 'transistor B.ref: pdk']);
+    expect(next.sheet).toBe(sheet);
+    expect(withDevice(withDevice(next, ['M1'], 'nch'), ['B', 'ref'], 'lvt')).toEqual(ota);
   });
 
   it('stay where the path leads to nothing', () => {
-    expect(withDevice(ota, ['B', 'M9'], 'pdk')).toBe(ota);
+    expect(withDevice(ota, ['X', 'M9'], 'pdk')).toBe(ota);
   });
 });

@@ -340,40 +340,29 @@ was taken at.
 |-|-|
 | Plotting | Nothing more. Every accepted file plots, whatever it lacks. |
 | Sizing one device | An `l` column, because a device is sized at a length, and the characterization width (`# W:`). |
-| A design sheet, for every device it sizes | Drain-voltage data: a `vds` sweep, or a `vds` column holding the one value the device states. |
-| A design sheet that connects a device as a diode (`diode: true`) | A `vds` sweep. |
-| A design sheet that puts a device's source above its body (`vsb` other than 0) | Body-bias data: a `vsb` sweep, or a `vsb` column holding the one value the device states. |
+| Calculating a transistor of a design sheet | Drain-voltage data: a `vds` sweep, or a `vds` column with the one value that the transistor has. |
+| A diode-connected transistor in a design sheet | A `vds` sweep. |
+| A transistor in a design sheet with its source above its body (`vsb` other than 0) | Body-bias data: a `vsb` sweep, or a `vsb` column with the one value that the transistor has. |
 
-A design sheet sizes a device only from a table that can answer for every bias the device's
-givens state. Where the table cannot, that device is **refused** — it is not sized, and the sheet
-says why — so the sheet is not evaluated on that table. It is never sized on the table as it
-stands with a warning beside the numbers: those numbers would belong to a different
-operating point than the one the sheet states. A sheet that does not use the missing sweep
-still runs on the same table.
+In a circuit, the nodes of a transistor give its `vds` and `vsb`. A sheet without a circuit states them.
+The tool sizes a transistor only from a table that holds data at these voltages. If the table does not
+hold them, the transistor is not sized, and the result says which data is missing. A transistor that does
+not need the missing sweep is still sized from the same table.
 
-Every device on a design sheet states its drain voltage — a `vds`, or a diode connection,
-which fixes the drain at the gate — so a design sheet always needs drain-voltage data. A
-device whose givens state neither is not sized, whatever the file holds, and the sheet says
-what to state.
+These rules apply to `vds`, `vsb` and the length:
 
-The rule, for each of `vds`, `vsb` and the length that a device's givens state:
-
-- **The file sweeps the axis.** The table is read at the stated value. A value outside the
-  swept range is read at the nearest swept value, with a warning.
-- **The file has the column with a single value.** That value is where the table was taken.
-  A device given exactly that value is sized there; a device given any other value is
-  refused. A device that states no `vsb` means `vsb = 0`: on a file taken at another body
-  bias its sizing fails until the sheet states `vsb`.
-- **The file has no `vsb` column.** It is taken to have been characterized with the source
-  tied to the body, `vsb = 0`. A device given `vsb = 0` is sized from it; a device given any
-  other body bias is refused.
-- **The file has no `vds` column.** Nothing says what drain voltage it was taken at, and
-  there is no default. A device given a `vds` is refused, and every device on a sheet states
-  its drain voltage, so no design sheet sizes a device from it. It still plots, and one
-  device can still be sized from it on its own.
-- **A diode-connected device** is read where `vds = vgs`, which needs a `vds` sweep. It is
-  refused on a file with no `vds` column and on one with a single `vds` value.
-- **The file has no `l` column.** No device can be sized from it; it plots.
+- **The file sweeps the axis.** The table is read at the value of the transistor. At a value outside the
+  sweep, the transistor is not sized.
+- **The file has the column with a single value.** The table was taken at that value. Only a transistor
+  with exactly that value is sized.
+- **The file has no `vsb` column.** The table was taken with the source tied to the body, so `vsb` is 0.
+  A transistor with another body bias is not sized.
+- **The file has no `vds` column.** Nothing says at which drain voltage it was taken, and there is no
+  default. So no transistor of a design sheet is sized from it. The file still plots, and you can still
+  size one device from it on its own.
+- **The transistor is diode-connected.** The table is read where `vds` equals `vgs`, and that needs a `vds`
+  sweep.
+- **The file has no `l` column.** No device can be sized from it. It still plots.
 
 When a file is loaded, the importer's QA pass says which of these applies to it: a
 `no-vds-sweep`, `no-vsb-sweep` or `no-l-sweep` finding, reported as information rather than
@@ -485,10 +474,9 @@ L,VDS,VGS,ID,GM,GDS,CGG
 sweep above is only to keep the example short.)
 
 This file has a `VDS` column with one value and no `VSB` column, so it was taken at
-`vds = 0.9` and is read as `vsb = 0`. It plots, and a design sheet can size a device from it
-when the device's givens state `vds = 0.9` and `vsb = 0` (or no body bias). A device given
-any other drain voltage, a diode-connected device, or a device whose source sits above its
-body needs a file that sweeps `vds` or `vsb` — see
+`vds = 0.9` and is read as `vsb = 0`. It plots, and a design sheet can size a transistor from it
+at exactly these two voltages. A transistor with another drain voltage, a diode-connected transistor,
+or one with its source above its body needs a file that sweeps `vds` or `vsb`. See
 [What each use needs](#what-each-use-needs).
 
 ## Writing an exporter: checklist

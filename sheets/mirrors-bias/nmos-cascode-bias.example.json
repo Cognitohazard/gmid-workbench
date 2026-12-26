@@ -1,0 +1,19 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/nmos-cascode-bias",
+  "values": {
+    "VDD": 1.8,
+    "I_cb": 5e-6,
+    "base.L": { "value": 5e-7, "note": "length of the bottom diode" },
+    "base.gm_id": {
+      "value": 16,
+      "note": "inversion level of the bottom diode. Its gate-source voltage at this level is the node the cascode's source sits at: a lower gm/ID raises the node, which gives the device under the cascode more drain voltage and the output less swing"
+    },
+    "casc.L": { "value": 5e-7, "note": "length of the top device; a composing sheet passes its cascode's own" },
+    "casc.gm_id": {
+      "value": 18,
+      "note": "inversion level of the top device, the cascode's replica: a composing sheet passes its cascode's own, so the cascode needs the replica's gate-source voltage above a source at the replica's body bias"
+    }
+  }
+}

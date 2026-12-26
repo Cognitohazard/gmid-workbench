@@ -63,11 +63,11 @@
     if (refused === undefined) onClose();
   }
 
-  // The name is what a designer changes most, so it has the cursor.
+  // The name is what a designer changes most, so it stands first and has the cursor.
   $effect(() => {
-    const first = form?.querySelector('input');
+    const first = form?.querySelector<HTMLInputElement | HTMLSelectElement>('input, select');
     first?.focus();
-    first?.select();
+    if (first instanceof HTMLInputElement) first.select();
   });
 </script>
 

@@ -1,0 +1,6 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/nmos-mirror-output",
+  "values": { "K": 1, "W_ref": 1e-6, "vgs_ref": 0.61, "L_ref": 5e-7, "vds": 0.9 }
+}

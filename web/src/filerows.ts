@@ -1,7 +1,7 @@
-// What the Design tab shows of a sheet file: the transistors with their fields, what stands outside the
-// circuit, the nodes, the components, and what is left to set or to correct.
+// What the Design tab shows of a sheet with its design: the transistors with their fields, what stands outside
+// the circuit, the nodes, the components, and what is left to set or to correct.
 //
-// It is data, so a test reads it without a browser. A field carries its place in the file, and a change
+// It is data, so a test reads it without a browser. A field carries its place in the sheet, and a change
 // of it goes through the functions of the core (`sheetFile`), which also has the count of what is
 // missing. A text whose name ends in `Html` is safe for {@html}, and every other one is plain.
 
@@ -31,13 +31,22 @@ import {
 } from './filefields';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
+import {
+  authorNotesOf,
+  typedRangesOf,
+  valuesInRows,
+  type AuthorNote,
+  type TypedRange,
+} from './rownotes';
 import { heldPathOf, statedPlaces, type CoveredPlace } from './simplifications';
 import { mistakeWords } from './typingwords';
 import { NEAR_MISS, type CheckMark } from './verdict';
 
-const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf } = sheetFile;
+const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, statedAt } =
+  sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
 type Place = sheetFile.StatementPlace;
 type StatementCount = sheetFile.StatementCount;
@@ -57,8 +66,6 @@ export const ELEMENT_WORDS = [
 
 /** The name of a node as the screen writes it. The file has the reference node in lower case. */
 export const nodeName = (node: string): string => (node === GROUND ? 'GND' : node);
-/** The id of the row that a node has in `Nodes`. */
-export const nodeRowId = (node: string): string => `node.${node}`;
 export const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
 const toGround = (nodes: readonly string[]): string =>
@@ -103,8 +110,8 @@ export interface OutsideRow {
   readonly word: string;
   /** What its connections say that it is, also where the designer calls it something else. */
   readonly use: sheetFile.OutsideWord;
-  /** Where the file keeps a word that the designer types. Absent while the value has no name. */
-  readonly wordPath?: Path;
+  /** Whether the designer can type another word. An expression has no name that could hold it. */
+  readonly canRename: boolean;
   /** Its name, where something else in the sheet reads it. */
   readonly nameHtml?: string;
   /** Its name in the circuit. A voltage has none. */
@@ -115,9 +122,9 @@ export interface OutsideRow {
   readonly tieTo?: string;
   readonly between: string;
   readonly field: FieldView;
-  /** The name of its number in the file. Absent where the row holds no number of its own. */
+  /** The name that the calculation has for its number. Absent where the row holds no number of its own. */
   readonly param?: string;
-  /** Where the file keeps the range that the design must work over. Absent where it can have none. */
+  /** Where the sheet has the range that the design must work over. Absent where it can have none. */
   readonly rangePath?: Path;
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
 }
@@ -146,6 +153,16 @@ export interface BlockRow {
   readonly sheet: string;
   readonly ports: string;
   readonly fields: readonly FieldView[];
+  /** The transistors in it that have sizes of their own, each with its table. */
+  readonly tables: readonly BlockTable[];
+}
+
+export interface BlockTable {
+  /** The way to the transistor in the block, such as `ref`, or `bias.ref` for one in its block `bias`. */
+  readonly way: string;
+  readonly type?: 'n' | 'p';
+  /** The table that it names, or an empty text. */
+  readonly device: string;
 }
 
 export interface RequirementRow {
@@ -273,6 +290,9 @@ export interface FileRows {
   readonly nameOf: (place: Place) => string;
   /** The item for a value or a voltage by its name, such as V(tail). */
   readonly itemFor: (name: string) => Item;
+  /** The id of the field or of the row that shows a value or a part, such as `Av`, `V(tail)`, `M1.L` or
+   *  `M1`. A quantity without a field, such as `M1.gm`, has the row of its part. */
+  readonly rowOf: (name: string) => string | undefined;
   /** The words that a sentence has for a value that the tool finds, as HTML, where its row doesn't show the
    *  name in the file: V(in) for `V_b`. A value of a transistor always has them: gm/ID of M1 for `gm_id_M1`. */
   readonly wordsFor: (name: string) => string | undefined;
@@ -280,6 +300,11 @@ export interface FileRows {
   readonly fieldFor: (name: string) => FieldView | undefined;
   /** What stands in grey under a field, by its id. */
   readonly notes: ReadonlyMap<string, Note>;
+  /** What the author of the sheet wrote about a row, by the id of the row. */
+  readonly authorNotes: ReadonlyMap<string, readonly AuthorNote[]>;
+  /** The ranges of the choices that are typed. A row has one field for each value and shows no range, so
+   *  the two ends stand where the row is open. */
+  readonly typedRanges: readonly TypedRange[];
   /** What can be done about an empty field. */
   readonly offersAt: (view: FieldView) => FieldOffers | undefined;
   /** The field that is left to set after the field `id`, or else the first one. */
@@ -346,8 +371,10 @@ export interface Turn {
   readonly to: Path;
 }
 
-/** What the rows come from: a sheet file with the lines, the findings and the count of it. */
+/** What the rows come from: a sheet and its design, with the lines, the findings and the count of the two. */
 export interface CountedFile {
+  readonly pair: Pair;
+  /** The sheet with each number of the design in its field. The paths are those of the sheet. */
   readonly file: FileSheet;
   readonly lines: sheetFile.LinedSheet;
   readonly findings: readonly sheetFile.FileFinding[];
@@ -411,9 +438,18 @@ function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
   }));
 }
 
-/** The rows of a sheet file. */
+/** Reads a sheet with its design, and counts its statements. `last` is the place that the designer changed
+ *  last. It gives nothing for a sheet that can't be read. */
+export function countedOf(pair: Pair, last?: Place): CountedFile | undefined {
+  const { lines, findings } = sheetFile.readSheet(pair.sheet, pair.design);
+  if (!lines) return undefined;
+  const file = sheetFile.filled(pair);
+  return { pair, file, lines, findings, count: sheetFile.countStatements(lines, { last }) };
+}
+
+/** The rows of a sheet and its design. */
 export function fileRows(
-  { file, lines, findings, count }: CountedFile,
+  { pair, file, lines, findings, count }: CountedFile,
   { quantities, places, turns }: Opened = {},
   { columnsOf, outside: outsideTable = [], lengths }: Known = {},
 ): FileRows {
@@ -421,17 +457,22 @@ export function fileRows(
   const missing = left.map((l) => l.at);
   const allMissing = [...missing, ...count.noRange];
   const reader = sheetFile.lineReader(file, lines, columnsOf);
-  const fields = new Fields(file, allMissing, reader.unitOf);
+  const withoutPrefix = outsideTable.flatMap((o) =>
+    o.meant && !o.path.length && isTypedStill(file, o) ? [idOf(pathOfValue(file, o.param)!)] : [],
+  );
+  const fields = new Fields(pair, allMissing, reader.unitOf, new Set(withoutPrefix));
   const isShown = (path: Path): boolean =>
     at(file, path) !== undefined ||
     !!places?.has(idOf(path)) ||
     missing.some((p) => idAt(file, p) === idOf(path));
 
-  const groups = sheetFile.tiedGroups(file).map(({ members, kind }): TransistorGroup => ({
+  const groups = sheetFile.tiedGroups(pair.sheet).map(({ members, kind }): TransistorGroup => ({
     kind,
-    rows: members.map((i) => transistorRow(file, fields, missing, i, { quantities, places })),
+    rows: members.map((i) =>
+      transistorRow({ pair, file }, fields, missing, i, { quantities, places }),
+    ),
   }));
-  const outside = outsideRows(file, lines, fields, missing, places);
+  const outside = outsideRows({ pair, file, lines }, fields, missing, places);
   const nodes = nodeRows(file, lines, fields, outside, isShown);
 
   const components = (listOf(file, 'elements') as AnyElement[]).flatMap((e, i): ComponentRow[] => {
@@ -458,7 +499,10 @@ export function fileRows(
   const blocks = listOf(file, 'blocks').map((block, i): BlockRow => {
     const [path, name] = [['blocks', i], String(block.name)];
     const names = [
-      ...Object.keys(block.params ?? {}),
+      // A value has one field, so one that stands in another row, such as the supply, isn't here.
+      ...Object.keys(block.params ?? {}).filter(
+        (param) => !fields.at(valueOf(file, [...path, 'params', param])),
+      ),
       ...missing.flatMap((p) =>
         !p.sheet && p.list === 'blocks' && p.name === name ? [p.key!] : [],
       ),
@@ -473,6 +517,7 @@ export function fileRows(
       fields: [...new Set(names)].map((param) =>
         fields.add([...path, 'params', param], `${qLabel(param)} of ${escapeHtml(name)}`),
       ),
+      tables: tablesIn(lines.blocks.find((line) => line.name === name)),
     };
   });
 
@@ -483,6 +528,16 @@ export function fileRows(
       ? []
       : [fields.add(['params', i, 'value'], qLabel(String(name)))],
   );
+  const inRows = valuesInRows({ pair, file }, fields, {
+    groups,
+    outside,
+    nodes,
+    components,
+    blocks,
+    requirements,
+    equations,
+    values,
+  });
   const simplified = statedPlaces(file).map((place) => simplifiedRow(file, fields, place));
   const fieldFor = (name: string): FieldView | undefined =>
     fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' }));
@@ -496,10 +551,15 @@ export function fileRows(
       ? itemOf(file, fields, { sheet: '', list: 'params', name, key: 'value' })
       : { nameHtml: voltageHtml(node), to: idOf(['node', node]) };
   };
+  const rowOf = (name: string): string | undefined => {
+    const part = sheetFile.entryOf(file, 'part', name.split('.')[0]);
+    return itemOfName(name).to || (part && idOf(part));
+  };
   const lineItem = ({ id, name }: EquationRow): Item => ({ nameHtml: qLabel(name), to: id });
   // The line of a requirement has the message for its limit.
   const limits = requirements.flatMap((row) => (row.line === undefined ? [] : [row.field.id]));
   const { toCorrect, messages } = corrections(
+    pair,
     file,
     fields,
     findings,
@@ -537,6 +597,8 @@ export function fileRows(
     simplified,
     left: toSet,
     notes: notesOf(file, fields, count, outside, places),
+    authorNotes: authorNotesOf(file, inRows),
+    typedRanges: typedRangesOf(pair, inRows),
     toCorrect: [
       ...toCorrect,
       ...requirements
@@ -553,7 +615,7 @@ export function fileRows(
     ),
     // What is wrong at a field comes first.
     lengthNotes: new Map(
-      [...lengthNotes(file, fields, lengths)].filter(([id]) => !messages.has(id)),
+      [...lengthNotes(pair, file, fields, lengths)].filter(([id]) => !messages.has(id)),
     ),
     choices: {
       count: count.choices,
@@ -564,6 +626,7 @@ export function fileRows(
     nameOf: (place) => inWords(itemOf(file, fields, place)),
     fieldFor,
     itemFor: itemOfName,
+    rowOf,
     wordsFor(name) {
       const item = itemOfName(name);
       if (item.quantityHtml) return inWords(item);
@@ -573,13 +636,27 @@ export function fileRows(
     },
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
-      return at && offersFor(file, lines, fields, view, at);
+      return at && offersFor({ pair, file, lines }, fields, view, at);
     },
     nextLeft(id) {
       const place = fields.placeOf(id);
       return (toSet.find(({ to }) => fields.placeOf(to) > place) ?? toSet[0])?.to;
     },
   };
+}
+
+/** The transistors in a block that have sizes of their own. A second copy takes the tables of the first. */
+function tablesIn(block: sheetFile.LinedSheet['blocks'][number] | undefined): BlockTable[] {
+  if (!block?.doc || block.placed !== undefined) return [];
+  const { transistors, blocks } = block.doc;
+  return [
+    ...transistors
+      .filter((t) => t.placed === undefined)
+      .map(({ name, polarity: type, device = '' }) => ({ way: name, type, device })),
+    ...blocks.flatMap((inner) =>
+      tablesIn(inner).map((table) => ({ ...table, way: `${inner.name}.${table.way}` })),
+    ),
+  ];
 }
 
 /** V_DS is a size here, so the field shows a number without its sign. */
@@ -595,7 +672,7 @@ const distinct = (items: readonly Item[]): Item[] => [
 ];
 
 function transistorRow(
-  file: FileSheet,
+  { pair, file }: Pick<CountedFile, 'pair' | 'file'>,
   fields: Fields,
   missing: readonly Place[],
   index: number,
@@ -603,7 +680,7 @@ function transistorRow(
 ): TransistorRow {
   const t = listOf(file, 'transistors')[index] as AnyTransistor;
   const [path, name] = [['transistors', index], String(t.name)];
-  const tie = sheetFile.widthTie(file, index);
+  const tie = sheetFile.widthTie(pair.sheet, index);
   const width =
     tie && widthOf(file, fields, tie, [...path, 'W'], name, t.placed === undefined, places);
   const stated = QUANTITIES.filter((q) => q !== 'L' && t[q] !== undefined && !(q === 'W' && width));
@@ -631,7 +708,7 @@ function transistorRow(
     name,
     circuit: circuitOf(t),
     entry: t,
-    length: sheetFile.lengthTie(file, index) ?? field('L'),
+    length: sheetFile.lengthTie(pair.sheet, index) ?? field('L'),
     width,
     setBy,
   };
@@ -669,8 +746,7 @@ function widthOf(
 }
 
 function outsideRows(
-  file: FileSheet,
-  lines: sheetFile.LinedSheet,
+  { pair, file, lines }: Pick<CountedFile, 'pair' | 'file' | 'lines'>,
   fields: Fields,
   missing: readonly Place[],
   places: Opened['places'],
@@ -687,34 +763,37 @@ function outsideRows(
     const definition = entryOf(file, 'value', said);
     const entry = definition && at(file, definition);
     const label = at(entry, ['label']);
-    const nameHtml =
-      definition && readsOf(file, String(said)) > (nodes?.length ?? 1)
-        ? qLabel(String(said))
-        : undefined;
+    // The value of a component without a name of its own is read by that of the component.
+    const own = definition ? String(said) : part;
+    const here = definition
+      ? (nodes ?? ['']).filter((node) => !node || at(file, ['imposed', node]) === said).length
+      : 0;
+    const nameHtml = own !== undefined && readsOf(file, own) > here ? qLabel(own) : undefined;
     const says = typeof label === 'string' && label.trim() ? label : use;
     const labelHtml = nodes ? voltageHtml(nodes[0]) : escapeHtml(says);
     const field = fields.add(path, nameHtml ? `${labelHtml} ${nameHtml}` : labelHtml);
     for (const node of nodes ?? []) fields.show(['imposed', node], field);
     // Only a number that is given from outside can have a range that the design must work over. A bias
     // current that the tool can find is given again once it has such a range.
-    const isGiven = at(entry, ['owner']) === 'spec' || path[0] === 'elements';
-    const isRanged = at(entry, ['operatingRange']) !== undefined;
-    const isNumber = typeof at(entry, ['value']) === 'number';
+    const { by, param, paramAt, value, operatingRange, name } = statedAt(pair, path);
+    const isGiven = param?.owner !== 'choice' || path[0] === 'elements';
+    const isRanged = operatingRange !== undefined;
+    const isNumber = typeof value === 'number';
     const canRange = isRanged || (isGiven && isNumber);
-    const rangePath = canRange ? [...definition!, 'operatingRange'] : undefined;
+    const rangePath = canRange ? [...(paramAt ?? path), 'operatingRange'] : undefined;
     const isRange = rangePath && (isRanged || places?.has(idOf(rangePath)));
     return {
       path,
       word: says,
       use,
-      wordPath: definition && [...definition, 'label'],
+      canRename: paramAt !== undefined || by === undefined,
       nameHtml,
       part,
       nodes,
       tieTo: nodes?.map((node) => untied.get(node)).find((node) => node !== undefined),
       between: nodes ? toGround(nodes) : between(ends!),
       field,
-      param: isNumber ? String(said) : undefined,
+      param: isNumber ? name : undefined,
       rangePath,
       range: isRange
         ? {
@@ -971,7 +1050,7 @@ function itemNamed(place: Place, to: string): Item {
 function itemFor(file: FileSheet, { path, id, labelHtml }: FieldView): Item {
   const isInRow =
     ['transistors', 'blocks'].includes(String(path[0])) && path[2] !== 'simplifications';
-  const place = isInRow && placeAt(file, path);
+  const place = isInRow && placeInRow(file, path);
   return place ? itemNamed(place, id) : { nameHtml: labelHtml, to: id };
 }
 
@@ -992,6 +1071,7 @@ export const inWords = ({ quantityHtml, nameHtml }: Item): string =>
 
 /** What is wrong with the sheet: an item for each place, and the message that stands there. */
 function corrections(
+  pair: Pair,
   file: FileSheet,
   fields: Fields,
   findings: readonly sheetFile.FileFinding[],
@@ -1012,7 +1092,11 @@ function corrections(
     );
   };
   const mistakes = findings.filter(({ severity }) => severity === 'error');
-  for (const { path, message } of [...mistakes, ...sheetFile.rangeFaults(file)]) {
+  for (const { path: said, message, inDesign } of [
+    ...mistakes,
+    ...sheetFile.rangeFaults(pair).map((fault) => ({ ...fault, inDesign: false })),
+  ]) {
+    const path = (inDesign && sheetFile.placeInSheet(pair.sheet, said)) || said;
     const field = fields.at(path);
     const [list, index] = path;
     const name = at(file, [list, index, 'name']) ?? at(file, [list, index, 'id']) ?? index ?? list;
@@ -1038,7 +1122,7 @@ function corrections(
       html: escapeHtml(text),
       fixes: fixes.map(({ say, line }) => ({
         html: escapeHtml(say),
-        change: () => sheetFile.typeValue(file, view.path, line),
+        change: () => sheetFile.typeValue(pair, view.path, line),
       })),
     });
   }
@@ -1047,14 +1131,14 @@ function corrections(
     const [first, ...others] = items;
     const path = pathOf(file, statements[0]);
     const toFind = find && !find.sheet ? pathOf(file, find) : undefined;
-    const found = toFind && sheetFile.typeValue(file, toFind, 'find');
+    const found = toFind && sheetFile.typeValue(pair, toFind, 'find');
     add(first, {
       html: givenBy(inWords(first), balances, others.map(inWords)),
       fixes: [
         ...(path && !statements[0].sheet
-          ? [{ html: 'clear', change: () => sheetFile.typeValue(file, path, '') }]
+          ? [{ html: 'clear', change: () => sheetFile.typeValue(pair, path, '') }]
           : []),
-        ...(found && 'file' in found
+        ...(found && 'pair' in found
           ? [{ html: `find ${inWords(itemOf(file, fields, find!))}`, change: () => found }]
           : []),
       ],
@@ -1065,14 +1149,15 @@ function corrections(
     const view = fields.at(path);
     if (!path || !view || !isTypedStill(file, o)) continue;
     const { meant } = o;
-    const isOwn = path[0] === 'transistors';
+    const param = path[0] === 'params' ? at(file, path.slice(0, -1)) : undefined;
     add(itemFor(file, view), {
-      html: outsideText(o, fields.unitsAt(path, isOwn ? undefined : at(file, path.slice(0, -1)))),
+      html: outsideText(o, fields.unitsAt(path, param)),
       fixes: meant
         ? [
             {
               html: `use ${escapeHtml(meant.text)}`,
-              change: () => ({ file: sheetFile.withEntry(file, path, meant.value), path }),
+              change: () =>
+                sheetFile.setNumbers(pair, { [statedAt(pair, path).address]: meant.value }),
             },
           ]
         : [],
@@ -1085,6 +1170,7 @@ function corrections(
  *  length is typed. A length that a block holds itself has no field here, so its note stands at the
  *  block. */
 function lengthNotes(
+  pair: Pair,
   file: FileSheet,
   fields: Fields,
   read: LengthsRead | undefined,
@@ -1112,7 +1198,7 @@ function lengthNotes(
       html: escapeHtml(says),
       fixes: (l.isTyped ? storedLengths(l) : []).map((stored) => ({
         html: `use ${escapeHtml(lengthText(stored))}`,
-        change: () => sheetFile.typeValue(file, view.path, String(stored)),
+        change: () => sheetFile.typeValue(pair, view.path, String(stored)),
       })),
     });
   }
@@ -1185,16 +1271,14 @@ function notesOf(
  *  size of another transistor is there only without both. There is no list where the tool can't find the
  *  value, as with the limit of a requirement, but one that must work over a range says so. */
 function offersFor(
-  file: FileSheet,
-  lines: sheetFile.LinedSheet,
+  { pair, file, lines }: Pick<CountedFile, 'pair' | 'file' | 'lines'>,
   fields: Fields,
   { path, labelHtml }: FieldView,
   { at: own, instead, givenBy: givers }: LeftToSet,
 ): FieldOffers | undefined {
-  const found = sheetFile.typeValue(file, path, 'find');
+  const found = sheetFile.typeValue(pair, path, 'find');
   if ('refused' in found) {
-    const definition = entryOf(file, 'value', at(file, path));
-    const isRanged = definition && at(file, [...definition, 'operatingRange']) !== undefined;
+    const isRanged = statedAt(pair, path).operatingRange !== undefined;
     return isRanged ? { headingHtml: escapeHtml(found.refused), offers: [] } : undefined;
   }
   const bias = own.list === 'imposed' ? biasOffers(file, lines, own.name) : [];
@@ -1291,12 +1375,13 @@ export interface SetByOption {
 /** The statements that a number for the quantity `q` of a transistor would disagree with, because they give
  *  it already. */
 function conflictWith(
-  file: FileSheet,
+  { sheet, design }: Pair,
   { path, name }: Pick<TransistorRow, 'path' | 'name'>,
   q: string,
 ): StatementCount['tooMany'][number] | undefined {
+  const { address } = statedAt({ sheet, design }, [...path, q]);
+  const { lines } = sheetFile.readSheet(sheet, sheetFile.withHeld(design, address, { value: 1 }));
   const last = { sheet: '', list: 'transistors', name, key: q } as const;
-  const { lines } = sheetFile.readSheet(sheetFile.withEntry(file, [...path, q], 1));
   return (
     lines &&
     sheetFile
@@ -1306,23 +1391,31 @@ function conflictWith(
 }
 
 /** The nodes whose current balance gives the drain current of a transistor that states none. */
-export const balancesOfCurrent = (file: FileSheet, row: TransistorRow): readonly string[] =>
-  conflictWith(file, row, 'id')?.balances ?? [];
+export const balancesOfCurrent = (pair: Pair, row: TransistorRow): readonly string[] =>
+  conflictWith(pair, row, 'id')?.balances ?? [];
 
 /** The quantities that can take the place of `quantity` in the row of a transistor, with the reason for
  *  each one that the sheet gives already. */
 export function setByOptions(
-  file: FileSheet,
+  pair: Pair,
   { path, name }: TransistorRow,
   quantity: string,
 ): SetByOption[] {
-  const without = sheetFile.withEntry(file, [...path, quantity], undefined);
-  const others = SET_BY.filter((q) => q !== quantity && at(without, [...path, q]) === undefined);
+  const field = [...path, quantity];
+  const { param, address } = statedAt(pair, field);
+  const without: Pair = {
+    sheet: sheetFile.withEntry(pair.sheet, field, undefined),
+    design: param ? pair.design : sheetFile.withHeld(pair.design, address, {}),
+  };
+  const file = sheetFile.filled(without);
+  const others = SET_BY.filter((q) => q !== quantity && at(file, [...path, q]) === undefined);
   const options = [quantity, ...others].map((q): SetByOption => {
     const conflict = q === quantity ? undefined : conflictWith(without, { path, name }, q);
     if (!conflict) return { quantity: q };
-    const fields = new Fields(file);
-    const others = distinct(conflict.statements.slice(1).map((p) => itemOf(file, fields, p)));
+    const fields = new Fields(pair);
+    const others = distinct(
+      conflict.statements.slice(1).map((p) => itemOf(sheetFile.filled(pair), fields, p)),
+    );
     return {
       quantity: q,
       givenHtml: givenBy(qLabel(q), conflict.balances, others.map(inWords)),
@@ -1332,20 +1425,24 @@ export function setByOptions(
   return options.sort((a, b) => order(a.quantity) - order(b.quantity));
 }
 
+/** The place of a value in the row of a transistor or of a block. */
+function placeInRow(sheet: FileSheet, [list, index, key, param]: Path): Place | undefined {
+  const name = at(sheet, [list, index, 'name']);
+  const own = list === 'blocks' ? param : key;
+  if ((list !== 'transistors' && list !== 'blocks') || typeof name !== 'string') return undefined;
+  return { sheet: '', list, name, key: own === undefined ? own : String(own) };
+}
+
 /** The place of a statement at `path`, as the count names it. */
-export function placeAt(file: FileSheet, path: Path): Place | undefined {
-  const [list, index, key, param] = path;
+export function placeAt(pair: Pair, path: Path): Place | undefined {
+  const [list, index] = path;
   if (list === 'imposed' || list === 'required') return { sheet: '', list, name: String(index) };
-  const name = at(file, [list, index, 'name']);
+  const name = at(pair.sheet, [list, index, 'name']);
   if (typeof name !== 'string') return undefined;
-  if (list === 'blocks')
-    return { sheet: '', list, name, key: param === undefined ? param : String(param) };
-  if (list === 'transistors')
-    return { sheet: '', list, name, key: key === undefined ? key : String(key) };
-  if (list !== 'elements' && list !== 'params') return undefined;
-  const said = at(file, path);
-  const isNamed = list === 'elements' && entryOf(file, 'value', said)?.[0] === 'params';
+  if (list !== 'elements' && list !== 'params') return placeInRow(pair.sheet, path);
+  const { param, held, name: own } = statedAt(pair, path);
+  const isNamed = list === 'elements' && (param || held.value !== undefined);
   return isNamed
-    ? { sheet: '', list: 'params', name: String(said), key: 'value' }
+    ? { sheet: '', list: 'params', name: own, key: 'value' }
     : { sheet: '', list, name, key: 'value' };
 }

@@ -13,7 +13,7 @@ import {
   parseDisplay,
   requirementOf,
   shownUnit,
-  type SheetDoc,
+  sheetFile,
   type SpecName,
   type TargetName,
 } from '@gmid/mostab-core';
@@ -45,16 +45,18 @@ export interface SpecFieldView {
 }
 
 /** The relation that a sheet's requirement states against a field: ≥ for a floor, ≤ for a ceiling. */
-function relationOf(doc: SheetDoc, name: string): '≥' | '≤' | '' {
-  const c = requirementOf(doc, name);
+function relationOf(file: sheetFile.FileSheet, name: string): '≥' | '≤' | '' {
+  const c = requirementOf(file, name);
   if (!c) return '';
-  return (c.op === '>=') === (c.rhs.trim() === name) ? '≥' : '≤';
+  return (c.op === '>=') === (String(c.rhs).trim() === name) ? '≥' : '≤';
 }
 
 /** The number of sigmas that every searchable sheet with an offset target starts from. */
 function sharedSigmas(): string | undefined {
   const typed = SEARCHABLE_SHEETS.flatMap((s) =>
-    s.doc.params.filter((p) => p.name === 'n_sigma').map((p) => p.value),
+    s.sheet.params?.some((p) => p.name === 'n_sigma')
+      ? [s.example && sheetFile.heldAt(s.example, 'n_sigma').value]
+      : [],
   );
   return new Set(typed).size === 1 ? String(typed[0]) : undefined;
 }
@@ -62,11 +64,11 @@ function sharedSigmas(): string | undefined {
 export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
   // The first searchable sheet that writes the param with a label speaks for the field.
   const sheet = SEARCHABLE_SHEETS.find((s) =>
-    s.doc.params.some((p) => p.name === f.name && p.label),
+    s.sheet.params?.some((p) => p.name === f.name && p.label),
   );
-  const p = sheet?.doc.params.find((q) => q.name === f.name);
+  const p = sheet?.sheet.params?.find((q) => q.name === f.name);
   const word = p?.label ?? f.name;
-  const rel = sheet ? relationOf(sheet.doc, f.name) : '';
+  const rel = sheet ? relationOf(sheet.sheet, f.name) : '';
   const c = displayConversion(f.unit, p?.displayUnit);
   return {
     name: f.name,

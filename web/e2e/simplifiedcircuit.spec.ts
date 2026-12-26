@@ -1,6 +1,14 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { whole } from './circuit';
-import { open } from './helpers';
+import {
+  addSheet,
+  confirmImport,
+  libraryFile,
+  loadSheetFile,
+  open,
+  pickSweep,
+  sheetTab,
+} from './helpers';
 
 // Drain effects ignored in a sheet that has its circuit: where the setting covers the circuit, the V_DS that
 // it holds, and the values of the simplified circuit beside those of the design.
@@ -224,4 +232,77 @@ test('at the width of a phone the section stays inside the page', async ({ page 
     window.innerWidth,
   ]);
   expect(inside).toBeLessThanOrEqual(wide);
+});
+
+/** The folded cascode OTA of the library with a resistor from a cascode node to ground. The current of the
+ *  resistor is no fixed part of the tail current, so three voltages depend on each other. The tool searches
+ *  each of them once, and they need more. */
+async function unsettled(page: Page) {
+  await page.addInitScript(() =>
+    localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
+  );
+  const title = 'Loaded folded cascode';
+  const ota = libraryFile('otas/folded-cascode-ota', title, ({ sheet, design }) => {
+    const load = { name: 'R_node', kind: 'R' as const, between: ['c', 'gnd'] as [string, string] };
+    sheet.elements = [...(sheet.elements ?? []), load];
+    design.values = { ...design.values, 'R_node.value': 1e8 };
+  });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
+  await confirmImport(page);
+  await loadSheetFile(page, ota);
+  await addSheet(page, title);
+  const sp = page.locator('.grid .panel').last();
+  const reason = sp.locator('[data-verdict-reason]');
+  await expect(reason.locator('.slead')).toContainText('Undetermined at tt', { timeout: 60_000 });
+  const why = reason.locator('[data-why]');
+  return { sp, reason, why, offer: why.locator('[data-separate]') };
+}
+
+test('where voltages do not settle, the reason offers to ignore drain effects, and Undo takes it back', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { sp, why, offer } = await unsettled(page);
+  await why.locator('summary').click();
+  await expect(offer).toHaveText(
+    /^\s*With drain effects ignored, they no longer depend on each other\.\s+Ignore drain effects\s*$/,
+  );
+  // The line before it names them.
+  await expect(why).toContainText('depend on');
+  await offer.getByRole('button').click();
+  const section = sp.locator('[data-simplified-circuit]');
+  await expect(section).toBeInViewport();
+  await expect(section.getByLabel('Where drain effects are ignored')).toBeVisible();
+  // The line is gone, and the rest of the reason stays.
+  await expect(section).toContainText('On the simplified circuit', { timeout: 60_000 });
+  await expect(offer).toHaveCount(0);
+  await expect(why).toContainText('depend on');
+
+  await sp.getByRole('button', { name: 'Undo' }).click();
+  await expect(section).toHaveText('+ ignore drain effects');
+  await expect(offer).toHaveCount(1, { timeout: 60_000 });
+});
+
+test('voltages that do not settle say why in the verdict line, and there is no map', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { sp, reason, why } = await unsettled(page);
+  await expect(reason.locator('.slead')).toHaveText(
+    /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(cr\)\s*$/,
+  );
+  // The group, the passes and the last move are the detail, behind "why".
+  await expect(why).toContainText(
+    'V(tail), V(foldr) and V(cr) depend on one another, and the tool could not settle them.',
+  );
+  await expect(why).toContainText('After one pass they still move.');
+
+  // A map says where the verdict changes, so it waits for one.
+  await sheetTab(sp, 'sweep');
+  await pickSweep(sp, 'in.gm_id', 'L_in');
+  await expect(sp.locator('[data-no-map]')).toBeVisible();
+  await expect(sp.locator('[data-map-plot]')).toHaveCount(0);
 });

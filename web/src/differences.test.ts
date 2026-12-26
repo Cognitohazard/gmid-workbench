@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { damage, example, numbersFrom } from '../../src/sheet/file/file.fixtures';
 import { choicesHtml, differenceRows, type DifferenceRow, type Form } from './differences';
 import { htmlPlain } from './labels';
+import { pairOf } from './pairs.fixtures';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -35,8 +36,10 @@ const inLine = (row: DifferenceRow): string =>
     ...(row.inside ? row.inside.map((r) => `(${inLine(r)})`) : [words(row.one), words(row.other)]),
     ...(row.difference ? [row.difference.replaceAll('\u00a0', ' ')] : []),
   ].join(' | ');
+const between = (one: FileSheet, other: FileSheet): DifferenceRow[] =>
+  differenceRows(pairOf(one), pairOf(other));
 const rowsOf = (...changes: [string, unknown][]): string[] =>
-  differenceRows(ota, changed(ota, ...changes)).map(inLine);
+  between(ota, changed(ota, ...changes)).map(inLine);
 
 describe('what differs between two sheets', () => {
   it('names each typed number as its field, with the difference in percent or in dB', () => {
@@ -98,8 +101,8 @@ describe('what differs between two sheets', () => {
       [
         "transistor: gm/ID of ldr | 8 S/A | find",
         "transistor: range of gm/ID of ldr | 4 S/A to 14 S/A | 4 S/A to 20 S/A",
-        "transistor: ID of in | – | 10 µA",
         "transistor: gm/ID of in | 12 S/A | –",
+        "transistor: ID of in | – | 10 µA",
         "outside: range of V(vinp) | 1 V to 1.35 V | 1 V to 1.4 V",
       ]
     `);
@@ -123,7 +126,7 @@ describe('what differs between two sheets', () => {
         "transistor: finger width | – | 1 µm",
       ]
     `);
-    const wider = differenceRows(changed(ota, ['Wf', 1e-6]), changed(ota, ['Wf', 4e-6]));
+    const wider = between(changed(ota, ['Wf', 1e-6]), changed(ota, ['Wf', 4e-6]));
     expect(wider.map(inLine)).toMatchInlineSnapshot(`
       [
         "transistor: finger width | 1 µm | 4 µm | +300 %",
@@ -166,7 +169,7 @@ describe('what differs between two sheets', () => {
       ['transistors/inr/b', 'tail'],
       ['transistors/ld/W', '2*ldr.W'],
     );
-    expect(differenceRows(whole, other).map(inLine)).toMatchInlineSnapshot(`
+    expect(between(whole, other).map(inLine)).toMatchInlineSnapshot(`
       [
         "block: first, another version of user/first-stage | (connection: body of in, inr | GND | tail) | (transistor: W of ld | as ldr | 2 × ldr)",
       ]
@@ -181,9 +184,11 @@ describe('what differs between two sheets', () => {
       const damaged = structuredClone(before);
       if (n % 5) damage(damaged, next);
       const file = JSON.parse(JSON.stringify(damaged)) as FileSheet;
-      const isSame = sheetFile.versionOf(before) === sheetFile.versionOf(file);
+      // The number of a value in the sheet of a block is lost where the sheet around the block gives one.
+      const [one, other] = [before, file].map((x) => sheetFile.filled(pairOf(x)));
+      const isSame = sheetFile.versionOf(one) === sheetFile.versionOf(other);
       if (isSame) same++;
-      expect([n, differenceRows(before, file).length === 0]).toEqual([n, isSame]);
+      expect([n, between(before, file).length === 0]).toEqual([n, isSame]);
     }
     expect(same).toBeGreaterThan(0);
     expect(same).toBeLessThan(200);
@@ -192,7 +197,7 @@ describe('what differs between two sheets', () => {
 
 describe('the choices of a kept design in one line', () => {
   const inList = (...changes: [string, unknown][]): string =>
-    htmlPlain(choicesHtml(differenceRows(changed(ota, ...changes), ota))).replaceAll('\u00a0', ' ');
+    htmlPlain(choicesHtml(between(changed(ota, ...changes), ota))).replaceAll('\u00a0', ' ');
 
   it('are those of the kept design, and say how many more there are', () => {
     expect(inList(['params/gm_id_in/value', 15])).toMatchInlineSnapshot(`"gm/ID of in 15 S/A"`);

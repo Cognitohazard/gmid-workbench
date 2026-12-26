@@ -3,9 +3,7 @@
 // expected number is the run's own (its sizing, its values, its wiring report) — the export adds no
 // arithmetic, so the tests pin what it reads and how it names it.
 
-import { olderForm } from './lines.fixtures';
 import { describe, it, expect } from 'vitest';
-import { resolveSheetRefs, validateSheet } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
 import {
   sizedNetlist,
@@ -19,13 +17,15 @@ import {
 import { withColumns } from '../demo';
 import { parseEng } from '../units';
 import { widthCopies } from '../device';
-import { REFS, sheet, table } from './library.fixtures';
+import { block, linesWithLibrary, sheet, table } from './library.fixtures';
+import { wired } from './file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
-import type { SheetDoc, SheetResult } from './types';
+import type { LinedSheet } from './lines';
+import type { SheetResult } from './types';
 import type { NetlistDevice } from './spice';
 
-const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
-  const doc = resolveSheetRefs(sheet(path), REFS).doc;
+const run = (path: string): { doc: LinedSheet; res: SheetResult } => {
+  const doc = sheet(path);
   return { doc, res: runSheet(doc, table) };
 };
 
@@ -51,13 +51,13 @@ describe('sizedNetlist', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(true);
-    // In the order the sheet draws them: its blocks in block order.
-    expect(net.devices.map((d) => d.path)).toEqual(doc.blocks!.map((b) => b.name));
+    // The transistors of each block, and then those of the sheet in its order.
+    expect(net.devices.map((d) => d.path)).toEqual(['bias.ref', 'tail', 'in', 'ldr', 'inr', 'ld']);
     // The bias reference wires itself; its port vb is the parent's vbn through the port map.
-    const bias = net.devices.find((d) => d.path === 'bias')!;
+    const bias = net.devices.find((d) => d.path === 'bias.ref')!;
     expect(bias.placements).toEqual([{ d: 'vbn', g: 'vbn', s: 'gnd', b: 'gnd' }]);
     const tail = net.devices.find((d) => d.path === 'tail')!;
-    const tailReport = res.blocks!.find((b) => b.name === 'tail')!.sizing!;
+    const tailReport = block(res, 'tail');
     expect(tail).toMatchObject({ polarity: 'n', sized: true, W: tailReport.W, L: tailReport.L });
     expect(tail.point.id).toBe(tailReport.id);
     expect(tail.point.vds).toBe(tailReport.bias?.vds);
@@ -90,14 +90,15 @@ describe('sizedNetlist', () => {
     expect(net.levels.map((l) => [l.wire, l.value])).toEqual([
       ['vdd', res.values.VDD],
       ['vinp', res.values.CM_dc],
-      ['out', res.values.V_out_dc],
     ]);
     expect(net.ports).toEqual([
       { wire: 'vinp', level: res.nodes!.levels.vinp.level },
       { wire: 'vinn', level: res.nodes!.levels.vinn.level },
     ]);
     expect(net.wires.tail).toEqual({ level: res.nodes!.levels.tail.level, imposed: false });
-    expect(net.wires.out.imposed).toBe(true);
+    expect(net.wires.vinp).toEqual({ level: res.values.CM_dc, imposed: true });
+    // A required voltage is no source.
+    expect(net.wires.out).toEqual({ level: res.values.V_out_dc, imposed: false });
     // The feedback the sheet says holds its output, through the inverting input.
     expect(net.feedback).toEqual([{ wire: 'out', input: 'vinn' }]);
     const fig = (n: string) => net.figures.find((f) => f.name === n);
@@ -107,12 +108,12 @@ describe('sizedNetlist', () => {
       expr: 'gm_pair*Rout',
       unit: 'V/V',
     });
-    expect(fig('V_tail')).toMatchObject({ value: res.values.V_tail, solved: true });
+    expect(fig('mir_err')).toMatchObject({ value: res.values.mir_err, solved: true });
     expect(net.params.CL).toBe(res.values.CL);
     expect(net.wiring?.state).toBe(res.nodes!.state);
   });
 
-  it('names a grandchild’s internal node behind both block names, and places a list once per member', () => {
+  it('names a grandchild’s internal node behind both block names, and writes a second copy as a transistor of its own', () => {
     const { doc, res } = run('otas/telescopic-cascode-ota.json');
     const net = sizedNetlist(doc, res);
     const base = net.devices.find((d) => d.path === 'cbn.base')!;
@@ -120,8 +121,10 @@ describe('sizedNetlist', () => {
     expect(net.wires).toHaveProperty('cbn__m');
 
     const pair = run('otas/differential-pair-tail.json');
-    const inp = sizedNetlist(pair.doc, pair.res).devices.find((d) => d.path === 'in')!;
-    expect(inp.placements.map((p) => p.d)).toEqual(['outn', 'outp']);
+    const { devices } = sizedNetlist(pair.doc, pair.res);
+    const drains = (path: string) =>
+      devices.find((d) => d.path === path)!.placements.map((p) => p.d);
+    expect([drains('in'), drains('in_b')]).toEqual([['outn'], ['outp']]);
   });
 
   it('finds nodes whose names differ only in letter case', () => {
@@ -166,8 +169,7 @@ describe('the header of a sized netlist', () => {
       ...soft,
       equations: [...soft.equations, { name: 'ghost', expr: 'undeclared_name * 2' }],
     };
-    const header = (d: SheetDoc): string =>
-      sizedNetlist(d, runSheet(d, table, undefined, REFS)).verdict;
+    const header = (d: LinedSheet): string => sizedNetlist(d, runSheet(d, table)).verdict;
     expect(header(doc)).toBe('non-compliant');
     expect(header(soft)).toBe('feasible');
     // An equation reads a name no entry declares, and every requirement holds.
@@ -199,100 +201,71 @@ describe('spiceModelName', () => {
 });
 
 // A capacitor carries no DC current, so what its value reads cannot move the operating point: it may
-// read any result of the sheet, where a resistor or a source reads only what the designer states.
+// read any result of the sheet, and nothing follows from it.
 describe('the value of a capacitor', () => {
-  const errors = (doc: SheetDoc) =>
-    validateSheet(doc)
-      .filter((w) => w.severity === 'error')
-      .map((w) => w.message);
-  /** `doc`, resolved, with the value of its load capacitor written as `value`. */
-  const loaded = (path: string, value: string, kind: 'C' | 'R' = 'C'): SheetDoc => {
-    const doc = resolveSheetRefs(sheet(path), REFS).doc;
-    return {
-      ...doc,
-      elements: doc.elements!.map((e) => (e.name === 'CL' ? { ...e, kind, value } : e)),
-    };
-  };
-  const drawn = (doc: SheetDoc, name: string, t = table) => {
+  /** What is wrong with a sheet, as the result says it. */
+  const errors = (res: SheetResult) =>
+    res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
+  /** A library sheet with the value of its load capacitor written as `value`. */
+  const loaded = (path: string, value: string, kind: 'C' | 'R' = 'C'): LinedSheet =>
+    sheet(path, (f) => ({
+      ...f,
+      elements: f.elements!.map((e) => (e.name === 'CL' ? { ...e, kind, value } : e) as typeof e),
+    }));
+  const drawn = (doc: LinedSheet, name: string, t = table) => {
     const res = runSheet(doc, t);
     return { res, value: sizedNetlist(doc, res).elements.find((e) => e.name === name)!.value };
   };
+  const ota = 'otas/five-transistor-ota.json';
 
-  it('reads a quantity of a device, a solved param and a param with no class', () => {
-    const ota = 'otas/five-transistor-ota.json';
-    const sum = loaded(ota, 'CL + in__cgg');
-    expect(errors(sum)).toEqual([]);
-    const { res, value } = drawn(sum, 'CL');
+  it('reads a quantity of a transistor and the voltage of a node', () => {
+    const { res, value } = drawn(loaded(ota, 'CL + in.cgg'), 'CL');
+    expect(errors(res)).toEqual([]);
     expect(value).toBe(res.values.CL + res.values.in__cgg);
     // Nothing else moves: the run is the one with the capacitor at its typed value.
-    expect(res.values).toEqual(run(ota).res.values);
-    expect(errors(loaded(ota, 'CL*V_tail'))).toEqual([]);
-    // The device of the sheet itself.
-    const cg = loaded('stages/common-gate.json', 'CL + cgg');
-    expect(errors(cg)).toEqual([]);
-    const own = drawn(cg, 'CL');
-    expect(own.value).toBe(own.res.values.CL + own.res.values.cgg);
+    expect(res.values).toEqual(drawn(loaded(ota, 'CL'), 'CL').res.values);
+    const byNode = drawn(loaded(ota, 'CL*V(tail)'), 'CL');
+    expect(errors(byNode.res)).toEqual([]);
+    expect(byNode.value).toBe(res.values.CL * res.values['V(tail)']);
   });
 
-  it('reads a table column that a block provides, which the sheet of the block does not define', () => {
-    const doc = loaded('otas/five-transistor-ota.json', 'CL + in__cpar');
-    const pair = doc.blocks!.find((b) => b.name === 'in')!;
-    pair.doc = { ...pair.doc!, provides: [...pair.doc!.provides!, 'cpar'] };
-    expect(errors(doc)).toEqual([]);
+  it('reads a column that the table of the transistor has beside the known ones', () => {
     const own = withColumns(table, { cpar: table.grid.quantities.get('cgg')! });
-    const { res, value } = drawn(doc, 'CL', own);
-    expect(res.values.in__cpar).toBeGreaterThan(0);
-    expect(value).toBe(res.values.CL + res.values.in__cpar);
+    const { res, value } = drawn(loaded(ota, 'CL + in.cpar'), 'CL', own);
+    expect(errors(res)).toEqual([]);
+    // Such a column is read as it is, for the 0.5 µm width of the table.
+    const { CL, in__cgg, in__W } = res.values;
+    expect(value).toBeCloseTo(CL + (in__cgg * 0.5e-6) / in__W, 20);
   });
 
-  it('follows what a parent passes to a block: its own value, or a quantity of another block', () => {
-    const next: SheetDoc = {
-      title: 'next stage',
-      polarity: 'n',
-      params: [],
-      givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: '0.9' },
-      equations: [],
-      checks: [],
-      provides: ['cgg'],
-    };
-    for (const child of ['otas/five-transistor-ota', 'multistage/two-stage-miller-ota'])
-      for (const CL of ['C_load', 'nxt__cgg', 'C_load + nxt__cgg']) {
-        const doc = resolveSheetRefs(
-          olderForm({
-            title: 'an amplifier and the stage it drives',
-            formatVersion: 2,
-            params: [{ name: 'C_load', value: 1e-12, unit: 'F', role: 'spec' }],
-            blocks: [
-              { name: 'nxt', doc: next, nodes: { d: 'nd', g: 'ng', s: 'gnd', b: 'gnd' } },
-              { name: 'amp', ref: child, params: { CL }, ports: { vinp: 'vinp', vinn: 'vinn' } },
-            ],
-            levels: { nd: '0.9', ng: '0.6' },
-            ports: ['vinp', 'vinn'],
-            equations: [],
-            checks: [],
-          }),
-          REFS,
-        ).doc;
-        expect([child, CL, errors(doc)]).toEqual([child, CL, []]);
-        const { res, value } = drawn(doc, 'amp__CL');
+  it('follows what a parent passes to a block: its own value, or a quantity of its transistor', () => {
+    for (const child of ['otas/differential-pair-tail', 'otas/degenerated-differential-pair'])
+      for (const CL of ['C_load', 'nxt.cgg', 'C_load + nxt.cgg']) {
+        const doc = linesWithLibrary({
+          formatVersion: 3,
+          title: 'an amplifier and the stage it drives',
+          params: [{ name: 'C_load', owner: 'spec', value: 1e-12, unit: 'F' }],
+          blocks: [{ name: 'amp', ref: child, params: { CL } }],
+          imposed: { nd: 0.9, ng: 'find' },
+          transistors: [{ ...wired('nxt', 'n', 'nd ng gnd gnd'), L: 0.5e-6, id: 10e-6, gm_id: 12 }],
+        });
+        const res = runSheet(doc, table);
+        expect([child, CL, errors(res)]).toEqual([child, CL, []]);
+        const load = sizedNetlist(doc, res).elements.find((e) => e.name.startsWith('amp__CL'))!;
         const cgg = res.values.nxt__cgg;
-        expect(value).toBe({ C_load: 1e-12, nxt__cgg: cgg }[CL] ?? 1e-12 + cgg);
+        expect(load.value).toBe({ C_load: 1e-12, 'nxt.cgg': cgg }[CL] ?? 1e-12 + cgg);
       }
   });
 
-  it('is refused for a name nothing defines and for an analysis, and a resistor keeps the full rule', () => {
-    const ota = 'otas/five-transistor-ota.json';
-    expect(errors(loaded(ota, 'CL + C_wire'))).toEqual([
-      expect.stringContaining('it reads "C_wire", which names nothing on the sheet'),
+  it('is refused for a name that nothing defines, and a resistor is found with the currents that it moves', () => {
+    expect(errors(runSheet(loaded(ota, 'CL + C_wire'), table))).toEqual([
+      'Nothing defines C_wire, which CL reads. Define C_wire, or change CL.',
     ]);
-    const analysis: SheetDoc = {
-      ...loaded(ota, 'CL*G'),
-      analyses: [{ name: 'G', kind: 'gain', in: { vinp: 1 }, out: { out: 1 }, at: 1 }],
-    };
-    expect(errors(analysis)).toEqual([expect.stringContaining('it reads analysis "G"')]);
-    expect(errors(loaded(ota, '1e6*in__cgg/CL', 'R')).join()).toContain(
-      'it reads a quantity of "in"',
-    );
+    const { res, value } = drawn(loaded(ota, '1e9*in.cgg/CL', 'R'), 'CL');
+    expect(errors(res)).toEqual([]);
+    // About 24 MΩ at the output takes some of the current of the pair, so its transistor is smaller.
+    expect(value).toBeCloseTo((1e9 * res.values.in__cgg) / res.values.CL, 0);
+    expect(res.values.in__cgg).toBeLessThan(run(ota).res.values.in__cgg);
   });
 
   it('holds for a resistor in series with a capacitor: the nulling resistor is written at 1/gm2', () => {
@@ -325,16 +298,16 @@ describe('spiceText', () => {
   it('writes the 5T OTA so that every card reads back to the record it was written from', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
-    // The p-channel blocks on a table of their own, as when they are bound to a p device.
+    // The p-channel transistors on a table of their own, as when they are bound to a p device.
     const tableOf = (d: NetlistDevice): string => (d.polarity === 'p' ? 'pmos_demo' : 'nmos_demo');
     const text = spiceText(net, { condition: 'tt', table: tableOf });
-    // The header: the title, the condition, the verdict, every table read with the blocks it
+    // The header: the title, the condition, the verdict, every table read with the transistors it
     // sizes, and why the cards take no process's form.
     expect(text.split('\n').slice(0, 6)).toEqual([
       '* 5T OTA, sized on characterization tables',
       '* condition tt',
       `* verdict: ${net.verdict}`,
-      '* tables: nmos_demo (bias, tail, in, inr); pmos_demo (ldr, ld)',
+      '* tables: nmos_demo (bias.ref, tail, in, inr); pmos_demo (ldr, ld)',
       '* process: the tables declare none (no # pdk: header), and no line names these',
       '*   transistors, so each has the generic name nmos or pmos, and no models are',
     ]);
@@ -342,10 +315,10 @@ describe('spiceText', () => {
       '*   loaded',
       expect.stringMatching(/^\* widths: /),
     ]);
-    expect(text.split('\n').find((l) => !l.startsWith('*'))).toMatch(/^Mbias /);
+    expect(text.split('\n').find((l) => !l.startsWith('*'))).toMatch(/^Mbias_ref /);
     // Every table a device reads is named, one table or several.
     expect(spiceText(net, { table: () => 'nmos_demo' })).toContain(
-      '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
+      '* tables: nmos_demo (bias.ref, tail, in, ldr, inr, ld)',
     );
     expect(text).toMatch(/^[\x20-\x7e\n]*$/);
     expect(
@@ -356,12 +329,12 @@ describe('spiceText', () => {
           .map((l) => l.length),
       ),
     ).toBeLessThanOrEqual(80);
-    // The cards in the sheet's block order, padded into columns; W and L in micrometres.
+    // The cards in the order of the devices, padded into columns; W and L in micrometres.
     expect(
       cards(text)
         .map((c) => c[0])
         .slice(0, 6),
-    ).toEqual(doc.blocks!.map((b) => `M${b.name}`));
+    ).toEqual(['Mbias_ref', 'Mtail', 'Min', 'Mldr', 'Minr', 'Mld']);
     const mLines = text.split('\n').filter((l) => l.startsWith('M'));
     expect(new Set(mLines.map((l) => l.indexOf(' W=')))).toHaveProperty('size', 1);
     expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u +m=\d+$/.test(l))).toBe(true);
@@ -449,7 +422,9 @@ describe('spiceText', () => {
 
   it('says a held output needs a loop where the sheet names none, and drives no input it cannot pick', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
-    const net = { ...sizedNetlist(doc, res), feedback: [] };
+    const sized = sizedNetlist(doc, res);
+    const out = { wire: 'out', value: res.values.V_out_dc, expr: 'V_out_dc', sheet: '' };
+    const net = { ...sized, feedback: [], levels: [...sized.levels, out] };
     const text = spiceText(net);
     const cs = cards(text);
     expect(cs.find((c) => c[0] === 'Vout')).toBeUndefined();
@@ -555,13 +530,13 @@ describe('spiceText', () => {
       [
         'a bias and an output in two blocks',
         'multistage/two-stage-miller-ota.json',
-        'bias',
-        'ld2',
+        'bias.ref',
+        'ld2.load',
         3,
       ],
-      ['an output with two placements', 'multistage/fd-two-stage-ota.json', 'bias', 'ld2', 3],
-      ['a resistor at one source', 'mirrors-bias/beta-multiplier-bias.json', 'm1', '', 4],
-      ['a bank of unit transistors', 'mirrors-bias/matched-mirror-bank.json', 'unit', '', 8],
+      ['an output with a second copy', 'multistage/fd-two-stage-ota.json', 'bias.ref', 'ld2_b', 3],
+      ['a resistor at one source', 'mirrors-bias/beta-multiplier-bias.json', 'm1', 'm2', 4],
+      ['a bank of unit transistors', 'mirrors-bias/matched-mirror-bank.json', 'unit.ref', 'out', 8],
     ])('%s', (_, path, a, b, ratio) => {
       const { text, m, each } = drawn(path);
       expect(m(b)).toBe(ratio * m(a));

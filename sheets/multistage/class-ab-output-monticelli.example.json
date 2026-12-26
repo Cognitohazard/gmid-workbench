@@ -1,0 +1,19 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/class-ab-output-monticelli",
+  "values": {
+    "VDD": 1.8,
+    "swing_target": 1,
+    "I_q": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },
+    "gm_id_n": { "value": 8, "range": { "min": 4, "max": 14 } },
+    "gm_id_p": { "value": 8, "range": { "min": 4, "max": 14 } },
+    "L_n": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "L_p": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "V(out)": {
+      "value": 0.9,
+      "note": "quiescent output DC voltage; sets each output device's vds. The pull-up and pull-down drains meet at a high-impedance output that nothing on this sheet holds; the feedback of the amplifier this stage terminates holds it here"
+    }
+  },
+  "metadata": { "sweeps": { "V(out)": { "min": 0.3, "max": 1.5 } } }
+}

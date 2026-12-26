@@ -1,0 +1,21 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "applications/ldo-pass-device-error-amp",
+  "values": {
+    "V_out": 1.6,
+    "V_dropout": 0.2,
+    "I_load_max": 0.005,
+    "A_ea": 1000,
+    "I_q_ea": { "value": 2e-5, "range": { "min": 1e-6, "max": 2e-4 } },
+    "I_q_budget": 5e-5,
+    "loadreg_target": 0.05,
+    "A_loop_min": 1000,
+    "pass.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 }, "note": "longer L raises pass-device ro and DC loop gain" },
+    "pass.gm_id": {
+      "value": 10,
+      "range": { "min": 5, "max": 18 },
+      "note": "pass-device inversion; higher gm/ID raises loop gain but costs dropout headroom"
+    }
+  }
+}

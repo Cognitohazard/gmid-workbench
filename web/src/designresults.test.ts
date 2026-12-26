@@ -26,6 +26,7 @@ import {
   type ResultRow,
 } from './designresults';
 import { htmlPlain } from './labels';
+import { pairOf } from './pairs.fixtures';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -45,7 +46,7 @@ const [device] = groupDevices([tableAt('tt', 27), tableAt('ss', -40)]);
 const NOMINAL: CornerSelection = { ...ALL_CORNERS, conditions: [{ corner: 'tt', temp: 27 }] };
 /** A sheet with its calculation at the selected conditions. */
 function designOf(file: FileSheet, selection: CornerSelection = NOMINAL): Design {
-  const design = countedDesign(file)!;
+  const design = countedDesign(pairOf(file))!;
   const { lines } = design.counted;
   const { keys, base, doc } = selectionRun(device, lines, selection);
   const runs = runConditions(doc, device, keys, () => device, undefined, base);
@@ -80,7 +81,7 @@ describe('the results of two designs', () => {
     expect([kept.verdict, now.verdict]).toEqual(['feasible', 'feasible']);
     expect(resultRows(kept, now, true).map(inLine)).toMatchInlineSnapshot(`
       [
-        "A0 ≥ 15 | pass 24.95 at V_out = 700 mV | pass 19.88 at V_out = 700 mV | −20 %",
+        "A0 ≥ 15 | pass 24.95 at V(out) = 700 mV | pass 19.88 at V(out) = 700 mV | −20 %",
         "supply current | 20 µA | 20 µA | 0 %",
         "gate area | 1.86 µm² | 1.12 µm² | −40 %",
       ]
@@ -97,7 +98,7 @@ describe('the results of two designs', () => {
     const [check] = checks;
     const other = designOf(amplifier({ checks: [{ ...check, rhs: 20 }] }));
     expect(inLine(resultRows(other, now, true)[0])).toMatchInlineSnapshot(
-      `"A0 | fail 19.88 (≥ 20) at V_out = 700 mV | pass 19.88 (≥ 15) at V_out = 700 mV | 0 %"`,
+      `"A0 | fail 19.88 (≥ 20) at V(out) = 700 mV | pass 19.88 (≥ 15) at V(out) = 700 mV | 0 %"`,
     );
   });
 
@@ -107,8 +108,8 @@ describe('the results of two designs', () => {
     const other = designOf(amplifier({ title: 'another stage', checks: [check, more] }));
     expect(resultRows(other, now, false).map(inLine)).toMatchInlineSnapshot(`
       [
-        "A0 ≥ 15 | pass 19.88 at V_out = 700 mV | pass 19.88 at V_out = 700 mV | 0 %",
-        "V(vdd) - V(out) | pass 700 mV (≥ 0.5) at V_out = 1.1 V | not asked",
+        "A0 ≥ 15 | pass 19.88 at V(out) = 700 mV | pass 19.88 at V(out) = 700 mV | 0 %",
+        "V(vdd) - V(out) | pass 700 mV (≥ 0.5) at V(out) = 1.1 V | not asked",
         "voltage range, asked | 0.7 to 1.1 V | 0.7 to 1.1 V",
         "supply current | 20 µA | 20 µA | 0 %",
         "gate area | 1.12 µm² | 1.12 µm² | 0 %",
@@ -151,7 +152,7 @@ describe('the results of two designs', () => {
     expect(open.verdict).toBe('undetermined');
     expect(resultRows(open, now, true).map(inLine)).toMatchInlineSnapshot(`
       [
-        "A0 ≥ 15 | not calculated | pass 19.88 at V_out = 700 mV",
+        "A0 ≥ 15 | not calculated | pass 19.88 at V(out) = 700 mV",
         "supply current | not calculated | 20 µA",
         "gate area | not calculated | 1.12 µm²",
       ]
@@ -162,7 +163,7 @@ describe('the results of two designs', () => {
     const all = designOf(amplifier(), ALL_CORNERS);
     expect(all.runs).toHaveLength(2);
     expect(inLine(resultRows(all, all, true)[0])).toMatchInlineSnapshot(
-      `"A0 ≥ 15 | pass 19.88 at tt, V_out = 700 mV | pass 19.88 at tt, V_out = 700 mV | 0 %"`,
+      `"A0 ≥ 15 | pass 19.88 at tt, V(out) = 700 mV | pass 19.88 at tt, V(out) = 700 mV | 0 %"`,
     );
   });
 
@@ -172,7 +173,7 @@ describe('the results of two designs', () => {
       const damaged = structuredClone(amplifier());
       damage(damaged, next);
       const file = JSON.parse(JSON.stringify(damaged)) as FileSheet;
-      const design = countedDesign(file);
+      const design = countedDesign(pairOf(file));
       if (!design) continue;
       const other = calculatedDesign(design, [], device);
       resultRows(other, now, true);
@@ -194,7 +195,7 @@ describe('two designs on two processes', () => {
   const b = { ...given, nominal: conditionKeyOf(typical.id) };
 
   it('pair the nominal conditions, then those of one name and temperature', () => {
-    const run = selectionRun(a, countedDesign(amplifier())!.counted.lines, ALL_CORNERS);
+    const run = selectionRun(a, countedDesign(pairOf(amplifier()))!.counted.lines, ALL_CORNERS);
     const { selection, isPaired, leftOut } = pairedConditions(run, ALL_CORNERS, a, b);
     const corners = (keys: readonly ConditionKey[]) => keys.map((k) => k.corner).sort();
     expect(corners(selection.conditions as ConditionKey[])).toEqual(['ss', 'typical']);
@@ -206,7 +207,9 @@ describe('two designs on two processes', () => {
   it('calculate a sheet on the process of the devices that it names', () => {
     const deviceOf = (binding: string) => (binding === 'two' ? b : undefined);
     const bound = transistors.map((t) => ({ ...t, device: 'two' }));
-    expect(primaryFor(amplifier({ transistors: bound }), a, deviceOf).device).toBe('nmos_two');
-    expect(primaryFor(amplifier(), a, deviceOf).device).toBe('nmos_demo');
+    expect(primaryFor(pairOf(amplifier({ transistors: bound })), a, deviceOf).device).toBe(
+      'nmos_two',
+    );
+    expect(primaryFor(pairOf(amplifier()), a, deviceOf).device).toBe('nmos_demo');
   });
 });

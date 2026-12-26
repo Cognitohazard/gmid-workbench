@@ -7,6 +7,7 @@
   import {
     deviceWords,
     OWN_DEVICE,
+    sheetFile,
     type PropertyColumn,
     type PropertySensitivities,
   } from '@gmid/mostab-core';
@@ -49,7 +50,7 @@
   });
   /** A row's name as plain text, as the toggle shows it. */
   const rowText = (name: string, group: Group): string =>
-    showNames ? name : (rowNames[group].get(name)?.plain ?? name);
+    showNames ? sheetFile.withDots(name) : (rowNames[group].get(name)?.plain ?? name);
 
   const held = $derived(view.columns.filter((c) => !c.error));
   /** The columns some row moves with, or has no number for; the others, where every row stays
@@ -137,7 +138,7 @@
 
 {#snippet rowHead(name: string, group: Group)}
   <th data-row={name} data-row-group={group}
-    >{#if showNames}<code>{name}</code>{:else}<span class="words"
+    >{#if showNames}<code>{rowText(name, group)}</code>{:else}<span class="words"
         >{@html rowNames[group].get(name)?.html ?? name}</span
       >{/if}</th
   >

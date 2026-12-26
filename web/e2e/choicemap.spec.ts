@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { addSheet, drawMap, loadDemo, loadDemoPair, pickSheet, sheetTab } from './helpers';
+import { requirement, typeValue, valueField } from './circuit';
+import { addSheet, drawMap, loadDemo, loadDemoPair, pickSweep, sheetTab } from './helpers';
 
 // The map of two choices in the Sweep tab: the part where every critical requirement passes, the
 // requirement at each edge of it, and the designs that it names.
@@ -12,8 +13,6 @@ async function panelOf(page: Page): Promise<Locator> {
   await addSheet(page);
   return page.locator('.grid .panel').last();
 }
-const field = (sp: Locator, name: string): Locator =>
-  sp.locator(`.svar[data-param="${name}"] .num`);
 const design = (map: Locator, kind: string): Locator => map.locator(`[data-map-design="${kind}"]`);
 
 /** A place of the plot, from its left and top edge as parts of its size. */
@@ -30,7 +29,7 @@ test('the map names the requirement at each edge, and three designs', async ({ p
 
   // One choice gives the margin chart. A second one gives its place to the map, which waits for you.
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').selectOption('gm_id');
+  await pickSweep(sp, 'gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await sp.locator('.swsel2 select').selectOption('L');
   await expect(sp.locator('.pchart')).toHaveCount(0);
@@ -68,7 +67,7 @@ test('the map names the requirement at each edge, and three designs', async ({ p
 test('a click on a place writes its two values, and undo takes them back', async ({ page }) => {
   const sp = await panelOf(page);
   const map = await drawMap(sp, 'gm_id', 'L');
-  const [gm, len] = [field(sp, 'gm_id'), field(sp, 'L')];
+  const [gm, len] = [valueField(sp, 'gm/ID of M1'), valueField(sp, 'L of M1')];
   const before = [await gm.inputValue(), await len.inputValue()];
   const plot = map.locator('[data-map-plot]');
   const tip = map.locator('[data-map-tip="place"]');
@@ -104,8 +103,7 @@ test('a click on a place writes its two values, and undo takes them back', async
 
   // An edit of another value clears the map, because it belongs to the sheet as it was.
   await sheetTab(sp, 'design');
-  await field(sp, 'CL').fill('3p');
-  await field(sp, 'CL').blur();
+  await typeValue(sp, 'CL', '3p');
   await sheetTab(sp, 'sweep');
   await expect(sp.locator('[data-draw-map]')).toHaveText('Draw map');
   await expect(sp.locator('[data-map-plot]')).toHaveCount(0);
@@ -136,7 +134,7 @@ test('a click is written when the pointer moves on before its place is calculate
   await expect(set).toBeVisible();
   await expect(set).toContainText(`length\u00a0=\u00a0${clicked[1]}`);
   // The two pointer positions can differ by a part of a pixel.
-  const gmId = Number(await field(sp, 'gm_id').inputValue());
+  const gmId = Number(await valueField(sp, 'gm/ID of M1').inputValue());
   expect(Math.abs(gmId - Number(clicked[0]))).toBeLessThan(0.1);
 });
 
@@ -144,16 +142,11 @@ test('a click is written when the pointer moves on before its place is calculate
 async function otaMap(page: Page, across: string, up: string, L_ld?: string) {
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  const type = async (name: string, text: string) => {
-    await field(sp, name).fill(text);
-    await field(sp, name).press('Enter');
-  };
-  await type('vos_target', '30m');
-  if (L_ld) await type('L_ld', L_ld);
-  return { sp, map: await drawMap(sp, across, up), type };
+  await typeValue(sp, 'offset', '30m');
+  if (L_ld) await typeValue(sp, 'L of ldr', L_ld);
+  return { sp, map: await drawMap(sp, across, up) };
 }
 const LENGTHS = ['180\u00a0nm', '500\u00a0nm', '1\u00a0µm', '2\u00a0µm'];
 
@@ -222,7 +215,7 @@ test('a map with one length has a line along each, and names the same designs wi
   page,
 }) => {
   test.slow();
-  const { sp, map } = await otaMap(page, 'gm_id_in', 'L_ld');
+  const { sp, map } = await otaMap(page, 'in.gm_id', 'L_ld');
   const cells = async (kind: string) =>
     (await design(map, kind).locator('td').allInnerTexts()).slice(0, 4);
   await expect(map.locator('[data-map-key]')).toHaveText('at a length in the table');
@@ -231,7 +224,7 @@ test('a map with one length has a line along each, and names the same designs wi
   expect(lines).toBeGreaterThan(1);
   const up = [await cells('smallest'), await cells('roomiest')];
 
-  await drawMap(sp, 'L_ld', 'gm_id_in');
+  await drawMap(sp, 'L_ld', 'in.gm_id');
   await expect(map.locator('[data-map-line]')).toHaveCount(lines);
   const across = [await cells('smallest'), await cells('roomiest')];
   expect(across).toEqual(up.map(([gmId, length, ...rest]) => [length, gmId, ...rest]));
@@ -241,7 +234,7 @@ test('a map without a length has no marks, because every value there is calculat
   page,
 }) => {
   test.slow();
-  const { map } = await otaMap(page, 'gm_id_in', 'I_tail');
+  const { map } = await otaMap(page, 'in.gm_id', 'I_tail');
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
   await expect(map.locator('[data-map-line], [data-map-dot], [data-map-key]')).toHaveCount(0);
 });
@@ -272,7 +265,7 @@ test('an edge names its requirement under the pointer, and its label opens it', 
 
   await label.click();
   await expect(sp.locator('[data-sheet-tab="design"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(sp.locator('[data-check="headroom"]')).toHaveClass(/hl/);
+  await expect(requirement(sp, 'headroom')).toBeInViewport();
 });
 
 test('the arrow keys move the place, Enter writes it and Escape leaves it', async ({ page }) => {
@@ -317,12 +310,10 @@ test('a result colours the clear part, and a scale gives its values', async ({ p
 test('Stop keeps the rows that are finished', async ({ page }) => {
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').selectOption('L_in');
-  await sp.locator('.swsel2 select').selectOption('L_ld');
+  await pickSweep(sp, 'L_in', 'L_ld');
   const button = sp.locator('[data-draw-map]');
   await button.click();
   await expect(button).toHaveText('Stop');
@@ -339,8 +330,7 @@ test('Stop keeps the rows that are finished', async ({ page }) => {
 
 test('where no pair passes, the map says what fails everywhere', async ({ page }) => {
   const sp = await panelOf(page);
-  await field(sp, 'vstar_floor').fill('900m');
-  await page.keyboard.press('Enter');
+  await typeValue(sp, 'headroom', '900m');
   const map = await drawMap(sp, 'gm_id', 'L');
   await expect(map.locator('[data-map-none]')).toHaveText(
     /^none found · .*headroom.* fails everywhere$/,
@@ -354,8 +344,7 @@ test('the map checks the conditions of the sheet, and a phone has room for it', 
 }) => {
   const sp = await panelOf(page);
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').selectOption('gm_id');
-  await sp.locator('.swsel2 select').selectOption('L');
+  await pickSweep(sp, 'gm_id', 'L');
   // The conditions are a link to the control that chooses them. The map has none of its own.
   await expect(sp.locator('[data-map-at]')).toHaveText('at tt · 27\u00a0°C');
   await expect(sp.locator('[data-sweep-range]')).toHaveCount(0);

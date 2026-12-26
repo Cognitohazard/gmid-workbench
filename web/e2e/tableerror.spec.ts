@@ -7,11 +7,11 @@
 
 import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { outcome, requirement, transistorRow, typeValue, valueField } from './circuit';
 import {
   addSheet,
   confirmImport,
   copyResults,
-  pickSheet,
   sheetTab,
   setBias,
   sizingFields,
@@ -35,24 +35,16 @@ async function loadFewSteps(page: Page, corners: readonly string[] = ['tt']) {
 async function open(page: Page, title: string, corners?: readonly string[]) {
   await page.goto('/');
   await loadFewSteps(page, corners);
-  await addSheet(page);
+  await addSheet(page, title);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, title);
   return sp;
 }
 
 /** The errors of every number on the panel are known. */
 async function errorsReady(sp: Locator) {
   await expect(sp.locator('[data-feasibility]')).toBeVisible();
-  await expect(sp.locator('[data-check] [data-table-error]').first()).toBeVisible();
+  await expect(sp.locator('.requirement [data-table-error]').first()).toBeVisible();
   await expect(sp.locator('[data-table-error-state]')).toHaveCount(0);
-}
-
-const field = (sp: Locator, name: string) =>
-  sp.locator(`[data-param="${name}"] input:not([type="range"])`);
-async function setField(sp: Locator, name: string, value: string) {
-  await field(sp, name).fill(value);
-  await field(sp, name).press('Tab');
 }
 
 test('table error: the text of a mark, on each side of 100 % and in dB', async ({ page }) => {
@@ -125,28 +117,26 @@ test('table error: a mark follows its value, and opens its reason under the row'
   const sp = await open(page, 'Common gate');
   await errorsReady(sp);
 
-  // After the value and before the limit, in the check row. The line under the title has no mark,
-  // because the error is smaller than the margin.
-  const row = sp.locator('[data-check="gain-spec"]');
-  await expect(row).toContainText(/dB ±\u00a00\.\d+\u00a0dB \/ 20\u00a0dB/);
+  // The mark follows the value in the row. The line under the title has no mark, because the error is
+  // smaller than the margin.
+  const row = requirement(sp, 'gain');
+  await expect(row.locator('.value')).toContainText(/dB ±\u00a00\.\d+\u00a0dB/);
   await expect(sp.locator('[data-missed]')).toContainText(/kΩ \/ 2\u00a0kΩ −\d+\u00a0%/);
   await expect(sp.locator('[data-verdict-reason]')).not.toContainText('±');
-  // The sheet's own device holds its width, so its gate-source voltage carries the error.
-  await expect(sp.locator('[data-sized]')).toHaveText(
-    /^W [\d.]+\u00a0µm · VGS [\d.]+\u00a0mV ±\u00a0[\d.]+\u00a0% · ID 20\u00a0µA$/,
-  );
+  // The width of the transistor stays, so its gate-source voltage carries the error.
+  await expect(transistorRow(sp, 'in')).toContainText(/mV ±\u00a0[\d.]+\u00a0%/);
   // The limits are typed, so none has an error.
-  await expect(sp.getByRole('button', { name: /^table error of the limit/ })).toHaveCount(0);
+  await expect(row.locator('.limit [data-table-error]')).toHaveCount(0);
 
-  const mark = row.getByRole('button', { name: /^table error of gain, ±/ });
+  const mark = row.getByRole('button', { name: /^table error of .+, ±/ });
   await expect(mark).toHaveAttribute('aria-expanded', 'false');
   await mark.click();
   await expect(mark).toHaveAttribute('aria-expanded', 'true');
   const reason = sp.locator('[data-table-error-reason]');
   await expect(reason).toHaveCount(1);
-  await expect(sp.locator('[data-check="gain-spec"] ~ [data-error-row="gain-spec"]')).toBeVisible();
-  await expect(reason).toContainText('The estimated table error of the gain is 0.');
-  await expect(reason).toContainText('this sheet’s device, whose V');
+  await expect(row.locator('[data-table-error-reason]')).toBeVisible();
+  await expect(reason).toContainText('The estimated table error of gain is 0.');
+  await expect(reason).toContainText('transistor in, whose V');
   await expect(reason).toContainText(/Add a V(DS|SB) step between .+ and .+ to the table\./);
   await expect(reason).toContainText('The estimate keeps every width, leaves out a stored point');
   await expect(reason).toContainText('The real error can be smaller or larger.');
@@ -157,7 +147,7 @@ test('table error: a mark follows its value, and opens its reason under the row'
   await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();
   // The reason of an operating-point value is under its row, before the values that follow.
-  const point = sp.locator('[data-op-point=""]');
+  const point = sp.locator('[data-op-point="in"]');
   await point.locator('summary').click();
   await point.getByRole('button', { name: /^table error of gm, / }).click();
   const [value, why, last] = await Promise.all(
@@ -178,12 +168,12 @@ test('table error: a mark follows its value, and opens its reason under the row'
 test('table error: a changed input takes every mark away at once', async ({ page }) => {
   const sp = await open(page, 'Common gate');
   await errorsReady(sp);
-  await sp.locator('[data-check="gain-spec"] [data-table-error]').click();
+  await requirement(sp, 'gain').locator('[data-table-error]').click();
   await expect(sp.locator('[data-table-error-reason]')).toHaveCount(1);
 
   // Read the panel before any worker can have answered: an answer is a task of its own, and only
   // microtasks run between the change and this look.
-  const after = await field(sp, 'R_load').evaluate(async (el: HTMLInputElement) => {
+  const after = await valueField(sp, 'rload').evaluate(async (el: HTMLInputElement) => {
     const panel = el.closest('.panel')!;
     el.value = '60k';
     el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -201,40 +191,31 @@ test('table error: a changed input takes every mark away at once', async ({ page
   await expect(sp.locator('[data-table-error-reason]')).toHaveCount(0);
 });
 
-test('table error: a slider dragged and brought back gets its marks again', async ({ page }) => {
+test('table error: a value typed and taken back gets its marks again', async ({ page }) => {
   const sp = await open(page, 'Common gate');
   await errorsReady(sp);
-  const slider = sp.locator('[data-param="gm_id"] input[type="range"]');
-  const start = await slider.inputValue();
-  // The thumb is as wide as the track is high, and its centre moves over what is left of the track.
-  const box = (await slider.boundingBox())!;
-  const [min, max] = await slider.evaluate((el: HTMLInputElement) => [+el.min, +el.max]);
-  const x = box.x + box.height / 2 + ((+start - min) / (max - min)) * (box.width - box.height);
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 10, y);
-  await expect(slider).not.toHaveValue(start);
-  // The result follows the drag, and the errors wait for its end.
+  const error = sp.locator('.requirement [data-table-error]').first();
+  const before = await error.innerText();
+  await typeValue(sp, 'gm/ID of in', '12');
+  // The result follows, and the errors after it.
   await expect(sp.locator('[data-table-error-state="calculating"]').first()).toBeVisible();
-  await page.mouse.move(x, y);
-  await page.mouse.up();
+  await sp.getByRole('button', { name: 'Undo' }).click();
   await errorsReady(sp);
+  await expect(error).toHaveText(before);
 });
 
 test('table error: a margin inside its own error reads as a near miss, on each side of 0', async ({
   page,
 }) => {
   const sp = await open(page, 'Common gate');
-  await setField(sp, 'Rin_target', '10k');
-  await setField(sp, 'Av_target', '19.2');
+  await typeValue(sp, 'input resistance', '10k');
+  await typeValue(sp, 'gain', '19.2');
   await errorsReady(sp);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  const row = sp.locator('[data-check="gain-spec"]');
-  await expect(row).toContainText('!');
-  await expect(row).not.toContainText('✓');
+  const row = requirement(sp, 'gain');
+  await expect(outcome(row)).toHaveText('!');
   await expect(row.locator('[data-table-error="within"]')).toHaveCount(1);
-  await expect(sp.locator('[data-within-error="gain-spec"]')).toHaveText(
+  await expect(row.locator('[data-within-error]')).toHaveText(
     /^margin \+[\d.]+\u00a0% is within its table error of [\d.]+\u00a0%$/,
   );
   await row.locator('[data-table-error]').click();
@@ -243,10 +224,10 @@ test('table error: a margin inside its own error reads as a near miss, on each s
   );
 
   // A check that fails by less than its error is neither a miss nor a pass.
-  await setField(sp, 'Av_target', '19.4');
+  await typeValue(sp, 'gain', '19.4');
   await errorsReady(sp);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'borderline');
-  await expect(row).toContainText('◐');
+  await expect(outcome(row)).toHaveText('◐');
   await expect(row.locator('[data-table-error="within"]')).toHaveCount(1);
 });
 
@@ -254,17 +235,20 @@ test('table error: a margin has the same digits in the row, the line under the t
   page,
 }) => {
   const sp = await open(page, 'Common gate', ['tt', 'ss']);
-  await setField(sp, 'gm_id', '14');
-  await setField(sp, 'Rin_target', '10k');
-  await setField(sp, 'Av_target', '21.79');
+  await typeValue(sp, 'gm/ID of in', '14');
+  await typeValue(sp, 'input resistance', '10k');
+  await typeValue(sp, 'gain', '21.79');
   await sp.getByRole('button', { name: /^all conditions/ }).click();
   await errorsReady(sp);
 
   // The row says the margin once, with the corner where it is smallest.
-  const sub = sp.locator('[data-check-sub="gain-spec"]');
-  const text = /worst \+([\d.]+)\u00a0% at (?:tt|ss), within its table error of ([\d.]+)\u00a0%$/;
-  await expect(sub).toHaveText(text);
-  const [, margin, error] = (await sub.innerText()).match(text)!;
+  const sub = requirement(sp, 'gain');
+  const worst = sub.locator('[data-worst]');
+  await expect(worst).toHaveText(/^worst \+[\d.]+\u00a0% at (tt|ss)$/);
+  const [, margin, corner] = (await worst.innerText()).match(/\+([\d.]+)\u00a0% at (tt|ss)/)!;
+  const [, error] = (await sub.locator('[data-within-error]').innerText()).match(
+    /its table error of ([\d.]+)\u00a0%$/,
+  )!;
   expect(+margin).toBeLessThan(+error);
   // In whole percent the margin would read as the larger of the two.
   expect(Math.round(+margin)).toBeGreaterThan(+error);
@@ -274,7 +258,6 @@ test('table error: a margin has the same digits in the row, the line under the t
     new RegExp(`tightest gain \\+${margin}\\u00a0% ±\\u00a0${error}\\u00a0% at (tt|ss)`),
   );
   // The same corner in the corner table.
-  const corner = (await sub.innerText()).match(/ at (tt|ss),/)![1];
   await expect(sp.locator(`[data-corner-row^="${corner}"]`)).toContainText(
     `gain +${margin}\u00a0%, ${within}`,
   );
@@ -290,10 +273,8 @@ test('table error: node voltages and delivered currents say that they have none'
   await delivered.getByText('why', { exact: true }).click();
   await expect(delivered).toContainText('The estimate does not cover these currents.');
 
-  await sheetTab(sp, 'details');
-  const nodes = sp.locator('[data-wires]');
-  await expect(nodes.locator('> summary')).toHaveText('node voltages · table error not calculated');
-  await nodes.locator('> summary').click();
+  const nodes = sp.locator('h3', { hasText: /^Nodes/ });
+  await expect(nodes).toContainText('table error not calculated');
   await nodes.getByText('why', { exact: true }).click();
   await expect(nodes).toContainText('The estimate does not cover node voltages.');
 });
@@ -314,7 +295,7 @@ test('table error: a value of an operating point keeps its column when the marks
   const sp = await open(page, 'Common gate');
   await expect(sp.locator('[data-table-error-state="calculating"]').first()).toBeVisible();
   await sheetTab(sp, 'details');
-  const point = sp.locator('[data-op-point=""]');
+  const point = sp.locator('[data-op-point="in"]');
   await point.locator('summary').click();
   const columns = () =>
     point.locator('.sopv').evaluateAll((vs) => vs.map((v) => (v as HTMLElement).offsetLeft));
@@ -339,7 +320,7 @@ test('table error: a calculation that fails says so, and the result stays', asyn
     'table error not calculated',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-check="gain-spec"]')).toContainText('dB');
+  await expect(requirement(sp, 'gain').locator('.value')).toContainText('dB');
   await expect(sp.locator('[data-table-error]')).toHaveCount(0);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await copyResults(sp);
@@ -351,7 +332,7 @@ test('table error: a calculation that fails says so, and the result stays', asyn
 test('table error: the ends of an operating range carry their own', async ({ page }) => {
   const sp = await open(page, 'Differential pair + tail');
   // An end shows its largest miss. This target makes that the CMRR, which has a table error there.
-  await setField(sp, 'CMRR_target', '60');
+  await typeValue(sp, 'CMRR', '60');
   await errorsReady(sp);
   const chips = sp.locator('[data-range-end]');
   await expect(chips.first()).toBeVisible();

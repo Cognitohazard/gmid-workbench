@@ -56,6 +56,59 @@ export const OTA = {
   checks: [{ id: 'sr', label: 'SR', kind: 'critical', lhs: 'SR', op: '>=', rhs: 'SR_min' }],
 };
 
+/** One transistor with its drain at the voltage `out`, and a current of 10 µA. The tables of the tests end
+ *  at 1.2 V, so a drain at 3 V leaves the design undetermined, with a reason that no field gives. */
+export const stage = (title: string, out: number) => ({
+  ...{ formatVersion: 3, title },
+  params: [{ name: 'V_half', owner: 'spec', value: out / 2, unit: 'V' }],
+  ports: ['in', 'out'],
+  imposed: { in: 'find', out: '2*V_half' },
+  transistors: [
+    {
+      ...{ name: 'M1', type: 'n', L: 5e-7, gm_id: 10, id: 1e-5 },
+      ...{ d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+    },
+  ],
+});
+
+const designOf = (panel: Locator): Locator => panel.locator('[data-file-design]');
+
+/** The field of a value in the Design tab, by the name that it has for a screen reader, for example
+ *  `gm/ID of M1` or `CL`. */
+export const valueField = (panel: Locator, name: string) =>
+  designOf(panel).getByLabel(name, { exact: true });
+
+/** Types a value into its field in the Design tab and leaves the field. */
+export async function typeValue(panel: Locator, name: string, text: string) {
+  const field = valueField(panel, name);
+  await field.fill(text);
+  await field.press('Enter');
+  await field.blur();
+}
+
+/** The row of a part in the Design tab, by the start of its line, for example the transistor `M1`. */
+export const partRow = (panel: Locator, name: string) =>
+  designOf(panel)
+    .locator('.row')
+    .filter({
+      has: panel.page().locator('.name', { hasText: new RegExp(`^${name}$`) }),
+    });
+
+/** The row of a transistor in the Design tab. A node can have the same name. */
+export const transistorRow = (panel: Locator, name: string) =>
+  partRow(panel, name).and(panel.page().locator('[data-row^="transistors."]'));
+
+/** The row of a requirement in the Design tab, by its name. Its first cell says `met` or `not met`. */
+export const requirement = (panel: Locator, name: string) =>
+  designOf(panel)
+    .locator('.requirement')
+    .filter({
+      has: panel.page().locator('.name', { hasText: new RegExp(`^${name}$`) }),
+    });
+
+/** The outcome that the row of a requirement shows. */
+export const outcome = (row: Locator) => row.locator('.g');
+
 export interface Opened {
   panel: Locator;
   design: Locator;
@@ -68,19 +121,14 @@ export interface Opened {
 
 export const inPanel = (page: Page): Opened => {
   const panel = page.locator('.sheet').first();
-  const design = panel.locator('[data-file-design]');
-  const field = (name: string): Locator => design.getByLabel(name, { exact: true });
+  const design = designOf(panel);
   return {
     panel,
     design,
     line: panel.locator('[data-verdict-sentence]'),
     row: (id) => design.locator(`[data-row="${id}"]`),
-    field,
-    async type(name, text) {
-      await field(name).fill(text);
-      await field(name).press('Enter');
-      await field(name).blur();
-    },
+    field: (name) => valueField(panel, name),
+    type: (name, text) => typeValue(panel, name, text),
   };
 };
 

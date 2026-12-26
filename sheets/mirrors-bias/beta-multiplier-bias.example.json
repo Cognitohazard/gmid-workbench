@@ -1,0 +1,14 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "mirrors-bias/beta-multiplier-bias",
+  "values": {
+    "K_bm": { "value": 4, "range": { "min": 2, "max": 16 } },
+    "R_bias": { "value": 5000, "range": { "min": 100, "max": 1e5 } },
+    "VDD": 1.8,
+    "L": { "value": 1e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_bm": { "value": 8, "range": { "min": 4, "max": 14 } },
+    "L_p": { "value": 1e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_p": { "value": 8, "range": { "min": 4, "max": 14 } }
+  }
+}

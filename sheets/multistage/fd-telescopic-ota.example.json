@@ -1,0 +1,32 @@
+{
+  "formatVersion": 3,
+  "title": "example",
+  "sheet": "multistage/fd-telescopic-ota",
+  "values": {
+    "VDD": 1.8,
+    "Av_target": 300,
+    "swing_target": 0.5,
+    "v_margin": 0.3,
+    "I_cmfb": 1e-5,
+    "I_tail": { "value": 4e-5, "range": { "min": 8e-6, "max": 4e-4 } },
+    "gm_id_cascn": { "value": 12, "range": { "min": 4, "max": 14 } },
+    "gm_id_tail": { "value": 12, "range": { "min": 4, "max": 14 } },
+    "L_tail": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "gm_id_cbn": { "value": 17.5, "range": { "min": 6, "max": 24 } },
+    "L_cbn": { "value": 2e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "I_cbn": 5e-6,
+    "gm_id_cbp": { "value": 3.5, "range": { "min": 2.5, "max": 10 } },
+    "L_cbp": { "value": 2e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "I_cbp": 5e-6,
+    "CM_dc": 0.95,
+    "V_out": { "value": 0.95, "range": { "min": 0.6, "max": 1.2 } },
+    "in.L": { "value": 1e-6, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "in.gm_id": { "value": 16, "range": { "min": 6, "max": 18 }, "note": "input-pair inversion (sets gm_in and input noise)" },
+    "cascn.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "cascp.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "cascp.gm_id": { "value": 12, "range": { "min": 4, "max": 14 }, "note": "PMOS cascode inversion" },
+    "load.L": { "value": 5e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
+    "load.gm_id": { "value": 8, "range": { "min": 4, "max": 14 }, "note": "PMOS load inversion" }
+  },
+  "metadata": { "sweeps": { "CM_dc": { "min": 0.7, "max": 1.3 } } }
+}

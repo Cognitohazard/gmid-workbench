@@ -1,29 +1,29 @@
 * 5T OTA from sheets/otas/five-transistor-ota.json at half-micron sizes, sky130 tt 27C: operating point
 *
-* The sheet evaluated at gm_id_in 12, gm_id_ld 8 and L_in = L_ld = 0.5 um, with its shipped
-* defaults for the rest, on the sky130 tt 27 C tables: the bias reference,
+* The sheet evaluated at in.gm_id 12, gm_id_ld 8 and L_in = L_ld = 0.5 um, with its example
+* design for the rest, on the sky130 tt 27 C tables: the bias reference,
 * tail and pair on sky130_fd_pr__nfet_01v8, both mirror-load devices on sky130_fd_pr__pfet_01v8
-* (ld_sign = -1). VDD 1.8 V, CL 2 pF, programmed current 20 uA, CM_dc 1.1 V, V_out_dc 0.9 V,
+* of the same corner. VDD 1.8 V, CL 2 pF, programmed current 20 uA, CM_dc 1.1 V, V_out_dc 0.9 V,
 * every length 0.5 um. What the sheet reports, to compare with what this deck prints:
 *
-*   block               W [um]  id [uA]  vgs [mV]  gm [uS]  gm/id
-*   bias  (XMB)         2.5043  20.000     810.53  200.00   10.00   diode-connected, programmed
-*   tail  (XMT)         2.5043  18.065     810.53  179.29    9.92   bias gate, vds = V_tail
+*   transistor          W [um]  id [uA]  vgs [mV]  gm [uS]  gm/id
+*   bias.ref (XMB)         2.5043  20.000     810.53  200.00   10.00   diode-connected, programmed
+*   tail  (XMT)         2.5043  18.065     810.53  179.29    9.92   bias gate, vds = V(tail)
 *   in    (XM2)         1.7299   8.9603    827.70  107.52   12.00   pair, output side: (1 + mir_err)/2 of the tail
 *   ldr   (XM3)         2.5751   9.1048  -1132.16   72.84    8.00   diode side of the load: the rest
 *   inr   (XM1)         1.7299   9.1048    832.46  107.07   11.76   pair, diode side: in's W, the rest of the tail
 *   ld    (XM4)         2.5751   8.9603  -1132.16   71.79    8.01   output side, ldr's gate
 *
-*   V_tail 267.54 mV   tail__id = I_q 18.065 uA   mir_err -0.008000   I_mir_err -144.53 nA
+*   V(tail) 267.54 mV   tail.id = I_q 18.065 uA   mir_err -0.008000   I_mir_err -144.53 nA
 *   vos_sys 4.7615 mV
-*   in__gds 1.3130 uS   ld__gds 0.6702 uS   inr__gds 1.9948 uS   ldr__gds 0.5833 uS
-*   Ai 0.9519 = ld__gm/(ldr__gm + ldr__gds + inr__gds)   gm_pair 104.72 uS = (inr__gm*Ai + in__gm)/2
-*   Rout 512.39 kohm = 1/(ld__gds + in__gds*(1 + Ai)/2)   Av 53.66 = gm_pair*Rout
+*   in.gds 1.3130 uS   ld.gds 0.6702 uS   inr.gds 1.9948 uS   ldr.gds 0.5833 uS
+*   Ai 0.9519 = ld.gm/(ldr.gm + ldr.gds + inr.gds)   gm_pair 104.72 uS = (inr.gm*Ai + in.gm)/2
+*   Rout 512.39 kohm = 1/(ld.gds + in.gds*(1 + Ai)/2)   Av 53.66 = gm_pair*Rout
 *
 * The sheet draws the OTA at rest, the state this deck puts it in: the output held at V_out_dc, the
 * non-inverting input at CM_dc, and the inverting input below it by the offset that takes. The split of the tail current is solved so the
 * output node's currents balance (in carries what ld returns), and vos_sys is the difference of
-* the two pair transistors' gate-source voltages, inr__vgs - in__vgs. v(os) is what to hold
+* the two pair transistors' gate-source voltages, inr.vgs - in.vgs. v(os) is what to hold
 * against it, (id_in2 - id_in1)/id_tail against mir_err, and the pair and load rows
 * against the rows above.
 *
@@ -89,7 +89,7 @@ let gds_ld = @m.xm4.msky130_fd_pr__pfet_01v8[gds]
 echo
 echo "== bias reference (XMB): vgs is v(nb)"
 print id_bias gm_bias gm_bias/id_bias v(nb)
-echo "== tail (XMT): on the reference's gate, vds is V_tail = v(tail)"
+echo "== tail (XMT): on the reference's gate, vds is V(tail) = v(tail)"
 print id_tail id_tail/id_bias gm_tail gm_tail/id_tail gds_tail v(tail)
 echo "== pair, diode side (XM1, the sheet's inr)"
 print id_in1 gm_in1 gm_in1/id_in1 gds_in1 v(inp)-v(tail) v(n1)-v(tail)

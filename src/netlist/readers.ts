@@ -88,6 +88,8 @@ function entriesOf(tree: SheetTree): Entry[] {
       });
   const visit = (lv: Level): Entry[] => [
     ...given('constraint', lv),
+    // A relation that the sheet requires can give another value than a searched one.
+    ...given('value', lv).filter((e) => e.reads.some((id) => id !== e.gives)),
     ...[...lv.kids.values()].flatMap((kid) => [...given('override', kid), ...visit(kid)]),
     ...given('equation', lv),
     ...(isLine(lv.at) ? [] : lv.at.checks).map((c): Entry => ({

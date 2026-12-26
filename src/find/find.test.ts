@@ -17,12 +17,12 @@ import {
   standardProblems,
   sweepSheet,
   validateSheet,
-  withOverrides,
+  withParams,
 } from '../sheet';
 import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
 import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
-import { linesOfFile, m1Of, oneTransistor } from '../sheet/file/file.fixtures';
+import { linesOfFile, m1Of, oneTransistor, linesOnTables } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { olderForm } from '../sheet/lines.fixtures';
 import type { AnyTable, DeviceTable, TableMeta } from '../types';
@@ -1066,10 +1066,10 @@ describe('several lengths', () => {
     });
 
     it('by an override: it leaves the order of the searches', () => {
-      const set = withOverrides(found, { L_x: 800 * nm });
+      const set = withParams(found, { L_x: 800 * nm });
       expect([set.findOrder, verdict(set)]).toEqual([['L_y'], 'compliant']);
-      expect(verdict(withOverrides(found, { L_x: 600 * nm }))).toBe('non-compliant');
-      const both = withOverrides(found, { L_x: 700 * nm, L_y: 500 * nm });
+      expect(verdict(withParams(found, { L_x: 600 * nm }))).toBe('non-compliant');
+      const both = withParams(found, { L_x: 700 * nm, L_y: 500 * nm });
       expect(['findOrder' in both, verdict(both)]).toEqual([false, 'compliant']);
     });
 
@@ -1131,18 +1131,17 @@ describe('what is stored', () => {
   });
 
   it('is found for the same inputs where a table is read without its values', () => {
-    // The page asks before the values of a table are read. A block has a device of its own.
+    // The page asks before the values of a table are read. A transistor in a block has a device of its own.
     const named = { ...demo(), id: { ...demo().id, device: 'lvt' } };
     const child: FileSheet = oneTransistor({ L: 1e-6, id: '20u', gm_id: GM_ID, vds: VDS });
-    const bound = amp(
+    const blocks = [{ name: 'b', ref: 'child' }];
+    const parent = ampFile(
       gainAt(612 * nm),
       [],
       {},
-      {
-        sheets: [{ name: 'child', sheet: child }],
-        blocks: [{ name: 'b', ref: 'child', device: 'lvt' }],
-      },
+      { sheets: [{ name: 'child', sheet: child }], blocks },
     );
+    const bound = linesOnTables(parent, { 'b.M1': 'lvt' });
     const from = (read: (t: DeviceTable) => AnyTable, of = named): string => {
       const [own, lvt] = [demo(), of].map((t) => groupDevices([read(t)])[0]);
       return foundFor(bound, own, [TT], (binding) => (binding === 'lvt' ? lvt : undefined));

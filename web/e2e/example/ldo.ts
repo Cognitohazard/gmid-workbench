@@ -1,10 +1,10 @@
 // The LDO of the netlist tests with its requirements and equations, and fixed numbers for them. The
 // numbers are only an example for the screen: no calculation gives them.
 import { sheetFile } from '@gmid/mostab-core';
-import { ldoSheet } from '../../../src/sheet/file/fromnetlist.fixtures';
+import { ldoPair } from '../../../src/sheet/file/fromnetlist.fixtures';
 import type { RequirementPoint, RequirementResult, ShownValue } from '../../src/filerows';
 
-type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 
 const LINES = [
   'T0 >= 45 dB',
@@ -27,25 +27,25 @@ const LINES = [
 ];
 
 /** The sheet with everything typed. */
-export function finished(): FileSheet {
+export function finished(): Pair {
   const R1: sheetFile.EntryPath = ['elements', 0, 'value'];
   const R2: sheetFile.EntryPath = ['elements', 1, 'value'];
-  const changes: ((file: FileSheet) => sheetFile.Change)[] = [
-    (file) => sheetFile.typeValue(file, R1, '120k'),
-    (file) => sheetFile.typeValue(file, R2, '180k'),
+  const changes: ((pair: Pair) => sheetFile.Change)[] = [
+    (pair) => sheetFile.typeValue(pair, R1, '120k'),
+    (pair) => sheetFile.typeValue(pair, R2, '180k'),
     ...[0, 2, 4, 8, 10].map(
-      (i) => (file: FileSheet) => sheetFile.typeValue(file, ['transistors', i, 'gm_id'], '12'),
+      (i) => (pair: Pair) => sheetFile.typeValue(pair, ['transistors', i, 'gm_id'], '12'),
     ),
     ...LINES.map(
-      (line) => (file: FileSheet) =>
-        (/[<>]/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation)(file, line),
+      (line) => (pair: Pair) =>
+        (/[<>]/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation)(pair, line),
     ),
   ];
-  return changes.reduce((file, make) => {
-    const change = make(file);
+  return changes.reduce((pair, make) => {
+    const change = make(pair);
     if ('refused' in change) throw new Error(change.refused);
-    return change.file;
-  }, ldoSheet());
+    return change.pair;
+  }, ldoPair());
 }
 
 const html = (number: string): string => number.replace(' ', '\u00a0');

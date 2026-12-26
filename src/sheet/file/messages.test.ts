@@ -219,6 +219,21 @@ describe('a name that stands for nothing', () => {
   ]);
 });
 
+describe('a name with two underscores', () => {
+  expectEach([
+    [
+      'keeps them where the reader refuses it',
+      sheet({ equations: [{ name: 'x__y', expr: '1' }] }),
+      ["x__y can't be a name, because __ is not allowed in one. Write x_y, for example."],
+    ],
+    [
+      'keeps them where the file has another way to read the value',
+      equation('M1__gm'),
+      ['Write M1.gm in place of M1__gm.'],
+    ],
+  ]);
+});
+
 describe('a requirement in a block', () => {
   it('names the transistor of another block as the cause, where its current comes from there', () => {
     const leg = (vds: number) => ({

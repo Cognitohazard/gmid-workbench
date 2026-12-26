@@ -1,68 +1,134 @@
 # Updating a sheet or a script for the current format
 
-This page tells you what to change in a sheet file or a Node script that was written for an earlier format. [docs/sheet-format.md](sheet-format.md) specifies the current format. [Scripting the core](../README.md#scripting-the-core) shows how to run the core from Node.
+This page tells you how to bring a sheet or a Node script from an earlier format to the current one. [The sheet file](sheet-format.md) describes the current format. [Scripting the core](../README.md#scripting-the-core) shows a script that uses it.
 
-## Add the wiring to a sheet without a format version
+## Open an earlier sheet
 
-The tool still reads a sheet that has no `formatVersion`. It refuses each transistor in that sheet until the sheet names the nodes of the transistor. It also refuses each solved param that has no range. When you run the sheet, the result lists each missing item first, before anything that depends on it.
+You do not have to rewrite a sheet by hand. Load the file in the app, or give it to `sheetFile.openSheet` in a script. The tool converts it to a sheet and a design with the numbers. The file on your disk stays as it is. An export writes the current format.
 
-To update the sheet, add `"formatVersion": 2` and write the nodes of each transistor. The `nodes` of a sheet or of a block name them, and `levels` gives each node voltage that you impose. A node that only one terminal names needs a voltage in `levels` or a place in `ports`. [Wiring](sheet-format.md#wiring-nodes-levels) describes these keys. No function of the core drafts the wiring, so a script cannot call `proposeWiring`, `applyWiringProposal` or `formatWiringProposal`.
+The app also converts the sheets that it keeps in the browser. It keeps a copy of each earlier one, and you can delete that copy.
 
-## Required statements in a sheet
+After a conversion, the app lists what changed. In a script, the same list is in `report`:
 
-**Give each solved param a range.** The tool searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A voltage, a device length or a gm/ID can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The tool names each param that has none in one message, and `solve.unknowns` lists them.
+| Field | Content |
+|---|---|
+| `removed` | statements that the circuit makes unnecessary, such as a `vds` that the nodes give |
+| `toSet` | places that need a decision from you, each with a reason in `why` |
+| `renamed` | names that the format does not allow, with their new names. A node `net-1` becomes `net_1`. |
 
-**Write the sheet in format version 2.** Set `"formatVersion": 2`, and give the wiring in `nodes`, `levels`, `elements` and `ports`. Each sized device names its nodes. A sheet that is not a circuit declares `"nodes": "none"`. The tool reads no gate `wiring` key on a block, in any format.
+```js
+const { lines, pair, report, findings } = sheetFile.openSheet(readFileSync('old.json', 'utf8'), library, examples);
+if (!pair) throw new Error(findings.map((f) => f.message).join('; '));
+console.log(report?.toSet);
+writeFileSync('new.json', sheetFile.writeProject(sheetFile.projectOf(pair)));
+```
 
-**Map the ports of each child that has wiring.** A parent that includes such a child maps each port of the child through the block's `ports`. Use an empty map for a child with no ports.
+`library` is a `Map` from a name such as `mirrors-bias/simple-mirror` to a sheet. The tool takes the sheets of the blocks from there and puts a copy into the file. `examples` gives the example design for such a name, or `undefined`. An earlier sheet can leave a number to the library sheet of its block, and the tool then takes it from that design. Without `examples`, such a number is left to set.
 
-**Say what sets the gate of a device in a corner check.** A device can have a gate voltage and a current but no width. In a corner check, the tool keeps its width and current, unless a `hold` balances its current. Validation gives the warning `sheet-ideal-current` when the sheet does not say which, except for a diode connection.
+If a part of an earlier sheet is damaged and the verdict can depend on that part, the tool does not open the sheet. The result then has no `pair` and no `lines`. `findings` says what is lost, and `report` still lists the changes.
 
-**Give the slope of the flicker noise to a noise over a band.** `noise_rms`, and `integratedNoise` of the core, take the slope as their fifth argument. In a sheet, a call of `noise_rms` with four arguments gives no number, and the message says what to add. In a script, a call of `integratedNoise` with four arguments throws an error. Add the `ef` of the device whose corner the call reads, for example `M1__ef`.
+## Decide what the conversion leaves open
 
-**Check the outputs that you read from a library sheet.** The library draws bias references and cascode bias branches as child sheets. It also has no `provides` entries that nothing reads. If your sheet reads an output of a library sheet by reference, check that the name exists.
+Look at these four cases after a conversion:
+
+- **Two or more lengths that the tool finds.** The tool can find one length. The result asks you to type each other one.
+- **An end of the operating range that moved several values together.** The tool does not check such an end, and the report names it. Give each value its own `operatingRange`. The tool then checks every combination of the ends.
+- **A block from the library.** The file holds a copy of its sheet. A later change of the library does not reach that copy.
+- **A current, a ratio or a resistance that the tool finds.** It needs a `range`. The report names each one that has none.
+
+A typed voltage or current that disagreed with the circuit also changes a result. The current format takes the voltages from the nodes and the currents from Kirchhoff's current law. The report gives both statements.
+
+## The keys of a sheet
+
+| Earlier key | Current form |
+|---|---|
+| `polarity`, and the sheet's own transistor in `givens` | an entry in [`transistors`](sheet-format.md#transistors-transistors) with its `type` |
+| `nodes`, and a block with one transistor | the nodes `d`, `g`, `s` and `b` of the transistor |
+| `vds`, `vsb` and `vgs` in `givens` | nothing in a circuit, because the nodes give them |
+| `levels` | [`imposed`](sheet-format.md#voltages-that-a-source-holds-imposed) for a node that a source holds, and [`required`](sheet-format.md#statements-that-must-hold-required) for any other node |
+| `solveFor`, `designConstraint` | `"value": "find"`, with the relation in `required`. A node voltage inside the circuit needs no entry. |
+| `hold` | nothing. The tool finds the voltage from the nodes. |
+| `prefer`, `findOrder` | [`goal`](sheet-format.md#a-length-found-from-the-requirements) with `min` or `max` |
+| `role`, `class` | `owner`, which is `spec` or `choice` |
+| `min` and `max` of a value | `range` for a choice. The ends of a slider stand in `metadata.sweeps`. |
+| `convention` | nothing |
+| `operatingRange` and `operatingAxes` of a sheet | [`operatingRange`](sheet-format.md#the-operating-range) of a value |
+| `analyses` | nothing, because the netlist has the analyses |
+| `doc` in a block | `ref`, with the sheet in [`sheets`](sheet-format.md#blocks-blocks-sheets) |
+| `device`, `devices` and `channel` of a block | [`tables`](sheet-format.md#the-tables-of-a-design) of the design, and the `type` of the transistor |
+| the kinds `physical` and `spec` of a requirement | `critical` |
+| `M1__gm` in an expression | `M1.gm` |
+| a number of the designer in the sheet | an entry in [`values`](sheet-format.md#the-entries-of-values) of the design |
+
+## Functions of a script
+
+Open each sheet with `sheetFile.openSheet`, or with `sheetFile.readSheet` where you hold the sheet and its design. Give the `lines` that they return to every other function:
+
+| Earlier call | Current call |
+|---|---|
+| `sanitizeSheet(data)` | `sheetFile.openSheet(data, library)` |
+| `buildSheetRefIndex`, `resolveSheetRefs`, `flattenSheetDoc` | nothing, because a file holds the sheets of its blocks |
+| `runSheet(sheet, table, resolve, refs, options)` | `runSheet(lines, table, resolve, options)` |
+| `runConditions(sheet, device, keys, deviceOf, refs, base)` | `runConditions(lines, device, keys, deviceOf, base)` |
+| `withOverrides(sheet, { L_in: 1e-6 })` | a design with another number in `values`, read again |
+| `inputRanges(sheet, device, key, deviceOf)` | `worksOver('CM', lines, device, keys, deviceOf)` |
+| `result.values.M1__W` | `sheetFile.numberAt(result, 'M1.W')` |
+
+The argument `refs` and the option `refs` are gone from every function. This loop changes a length and calculates the design again:
+
+```js
+for (const L of [0.5e-6, 1e-6, 2e-6]) {
+  const values = { ...design.values, 'M1.L': L };
+  const { lines } = sheetFile.readSheet(sheet, { ...design, values });
+  console.log(L, runSheet(lines, table, resolve).verdict.verdict);
+}
+```
+
+**Read a number by its name in the file.** `values` of a result has internal names for some numbers, so use `sheetFile.numberAt`. It takes `GBW`, `M1.W`, `V(out)`, `bias.ref.vgs` and `gain:limit`.
+
+**Give a sweep its ends.** `sweepSheet` and `sweepAtCondition` take them in the option `ends`, or from the typed `range` of the value. Without ends, the sweep has no samples, and `none` says why.
+
+**Name what a sweep has to keep.** `sweepSheet` and `choiceMap` keep the equations, the found values and the node voltages. They also keep five values of each transistor, and each quantity that an equation or a requirement reads. For another quantity, such as `M1.cgg`, add an equation that reads it.
 
 ## Results in a script
 
-**A result has one verdict.** Read `verdict.verdict` of a result, where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. A script that tests `feasible` for true now tests `verdict.verdict === 'feasible'`. A sheet with a mistyped name in an equation, or with a voltage classed `assumed`, reads `undetermined`. The screen shows the same word, except for a sheet that validation refuses. The screen shows `not calculated` for that sheet, and `runSheet` still gives a verdict. The other results change as follows:
+**A result has one verdict.** Read `verdict.verdict` where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `borderline`, `non-compliant`, `infeasible` or `undetermined`, and it follows the worst point that is checked. `verdict.decidedBy` lists the points that decide it.
 
-- The verdict follows the worst point that is checked, and `verdict.decidedBy` lists the points that decide it. Read `designPoint` for the design point alone.
-- A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant` for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A fourth word, `no-operating-point`, means that the tool proved that there is none. A point that was not calculated has no `verdict`. This field also replaces the function `pointState`.
-- A block has `verdict` in place of `feasible` and `sizedVerdict`. It is the verdict of the block at that point, in the words of one point. Read `compliant` there for `feasible`, and `no-operating-point` for `infeasible`. `blockOver` gives the verdict of the block over every point, in the words of a design.
-- A run that checks a sized design at another condition has a verdict in the words of one point too. Read `compliant` there for `feasible`.
-- A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. One sample of it has `verdict` and `complete`. Where it has no samples, `none` gives the reason. Its two ends can come from the option `ends`.
-- `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement passes, in place of a verdict for each cell of a grid.
-- `stopLines` gives the text of a sample without a design, with its fix, in place of `stopFix`.
-- `aggregateConditionRuns` gives `verdict` in place of `feasibility`, over every point of every condition. It gives `checkedPoints` in place of `compliance`, and that count includes the design point.
-- A sized netlist (`sizedNetlist`) has `verdict` in place of `feasible`.
-- `verdict.missed` lists the advisory requirements that fail. `verdict.notCalculated` lists the advisory requirements that give no number.
+**Each point has a verdict in its own words.** These are `compliant`, `borderline`, `non-compliant`, `no-operating-point` and `undetermined`. Read `designPoint` for the design point, and `verdict` of a range end or of a point of a condition run. This field replaces `state` and the function `pointState`. A point that was not calculated has no `verdict`.
 
-**A solved node voltage is searched where the wiring allows.** The tool searches the author's range first. Then it searches the range that the wiring gives the node. If it finds no sign change in either range, the verdict of a range end is `undetermined`. This result does not prove that no solution exists.
+**A block has a verdict at one point.** Its `verdict` replaces `feasible` and `sizedVerdict`, in the words of a point. `blockOver` gives the verdict of the block over every point.
 
-**A table column that the namespace does not name reaches the sheet.** The sheet reads it by its own name. If that name is already in use on the sheet, the sheet reads it as `table__<column>`, and the result gives a warning.
+**The other results use the same words:**
 
-**Derived figures follow the current formulas.** The thermal-noise floor includes the body effect. The formulas for cascode output resistance, margins, noise and capacitance agree with simulation. Sizing and operating points do not depend on these formulas, but figures derived from them can differ from an earlier run.
+- A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. `stopLines` gives the text for a sample without a design.
+- `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement holds.
+- `aggregateConditionRuns` has `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`.
+- A sized netlist has `verdict` in place of `feasible`.
 
-**A device of a circuit is calculated at the voltages of its nodes.** Its `vds`, `vsb` and `vgs` are differences of node voltages, and `bias` in its sizing report holds them. The sizes follow the nodes. If a voltage in the givens does not agree with the nodes, the wiring check reports the difference. If the givens state no `vsb`, the nodes give it, and `assumed` does not list `vsb`. Read `bias`, `vgs` and `id` of `sizing` where an earlier script reads `terminals` or the type `DevicePoint`. Give `runCaveats` the result alone.
+**A value that was not found has no number.** A script reads `undefined` for it and for everything that depends on it. A requirement that reads it is `na`. The items of the result say what each one waits for.
 
-**A block with failed inputs is not evaluated.** If an override of a block does not resolve, the block reports no sizing and no checks. The exception is a voltage of a device that its nodes give. A finding that follows from a withheld block carries the path of that block as `cause`. An info line `sheet-follow-on` comes first in the list. A finding that validation and evaluation give in the same words appears once.
+**A transistor outside its table is not sized.** `outside` in its sizing report lists each record as `{ device, quantity, asked, held }`. `outsideIn` collects these records from a result.
 
-**A failed search leaves no number.** Read `withheld` to find each solved param that a failed search did not find. Each such param, and each value that reads it, is missing from `values`. A script that reads one from `values` gets `undefined`. A check that reads one is `na`, and the report of a block does the same for its own search. The tool still searches each param that does not depend on the failure, and it evaluates everything that the failure does not touch.
+**Read the bias of a transistor from its sizing report.** `bias`, `vgs` and `id` of `sizing` replace `terminals` and the type `DevicePoint`.
 
-**A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the verdict of the point is `undetermined`. It is `non-compliant` only when a critical requirement that does not read the device fails. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. In a corner check, the point is also `undetermined` when a device needs a gate voltage outside its table to carry its current.
+**`solvedValuesIn` takes the result alone,** because a result lists each value that the tool found.
 
-**Give `widthCopies` the widths of matched transistors as a list.** It returns the number of copies of each one, so that their copies are as equal in width as possible. The second argument is the finger width of the table. For one transistor, write `widthCopies([W], Wf)[0]` in place of `widthCopies(W, W0)`. A sizing report and a transistor of a sized netlist have this finger width as `Wf`, in place of `W0`.
+## Tables and lookups in a script
 
-**Give `solvedValuesIn` the result alone.** Call `solvedValuesIn(result)` in place of `solvedValuesIn(doc, result)`. A result lists each value that the tool found, so the function needs no sheet. The list also holds each node voltage that the tool searched for.
+**Read a lookup through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`, so write `r.values.gm_id`. Name each swept axis in lower case. A missing axis gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` say so.
 
-**Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
+**A device can have tables of several finger widths.** `tableAt(device, key, width)` and `canProjectAt(device, key, width)` take the finger width in metres, or `undefined` where there is one. `nominal` of a device is a condition, so read its table with `tableAt(device, device.nominal, width)`. A resolver that you write gets the finger width as its second argument. `projectingResolver` takes the device of the sheet as its third argument.
 
-**A transistor is named by its path.** `typedAxisReads(doc)` lists the typed values that a transistor reads from its table. The `path` of an entry holds the names from the top sheet down to the transistor, such as `['bias', 'ref']`. An earlier script reads the index of each block there.
+**A table of a device can be without its values.** The tables in `conditions` of a device have the type `AnyTable`. A TypeScript script reads a column through `valuesOf`, for example `valuesOf(device.conditions[0])`.
 
-**A table of a device can be without its values.** The tables of a device that `groupDevices` gives, in `conditions`, have the type `AnyTable`, because the core also takes a table that says only its identity, header and axes (`headerOf`). A TypeScript script that reads a column of such a table takes it through `valuesOf`, for example `valuesOf(device.conditions[0])`. A JavaScript script that gives whole tables works as before.
+**Give `widthCopies` a list.** It takes the widths of matched transistors and the finger width, and it returns the copies of each one. For one transistor, write `widthCopies([W], Wf)[0]`. The finger width is `Wf` in a sizing report, where an earlier script reads `W0`.
 
-**A device can have tables of several finger widths.** `groupDevices` puts them in one device, so two tables at one condition can both be right. Give `tableAt(device, key, width)` and `canProjectAt(device, key, width)` the finger width in metres as the third argument. Give `undefined` where the tables have one finger width. `nominal` of a device is a condition and not a table, so read its table with `tableAt(device, device.nominal, width)`. A resolver that you write gets the finger width as its second argument. Give `projectingResolver` the device of the sheet as its third argument, so that a transistor can read another finger width of that device than the sheet does. `fingerWidthOf(table)` gives the finger width of a table.
+**Give `noise_rms` and `integratedNoise` five arguments.** The fifth one is the slope of the flicker noise, for example `M1.ef`.
 
-**Functions that say what a value depends on have new names.** Call `typedVoltages(doc)` in place of `dcInputs(doc)`. It lists the voltages classed `assumed` and the voltages with no class, each with every transistor that they feed. Call `exprProvenance(doc, level, expr)` in place of `exprRoots`. Its `cycles` list only the loops that no search closes, so an entry has no `closed`. Read the field `solvedReads` of `devicePropertySensitivities` in place of the function `solvedReads`. Call `namesOf(expr)` in place of `identifiersOf` and `expressionReads`.
+**These functions have other names:**
 
-**Load a sheet file with `sanitizeSheet` from the core.** It brings earlier key names up to date. It names a check that has no id `check-<n>` by default.
+| Earlier name | Current name |
+|---|---|
+| `exprRoots` | `exprProvenance` |
+| `identifiersOf`, `expressionReads` | `namesOf` |
+| the function `solvedReads` | the field `solvedReads` of `devicePropertySensitivities` |
