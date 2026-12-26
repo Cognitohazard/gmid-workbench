@@ -285,7 +285,7 @@ test('table error: a value of an operating point keeps its column when the marks
   // Hold back each job that estimates the errors, until the test lets it go.
   await page.addInitScript(() => {
     const held: (() => void)[] = [];
-    Object.assign(window, { letGo: () => held.splice(0).forEach((f) => f()) });
+    Object.assign(window, { letGo: () => held.splice(0).map((f) => f()).length });
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, m: { job?: { kind: string } }) {
       if (m.job?.kind === 'errors') held.push(() => post.call(this, m));
@@ -301,7 +301,10 @@ test('table error: a value of an operating point keeps its column when the marks
     point.locator('.sopv').evaluateAll((vs) => vs.map((v) => (v as HTMLElement).offsetLeft));
   const before = await columns();
   expect(before.length).toBeGreaterThan(10);
-  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  // The job goes to its worker once the worker can read the file of the table.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { letGo: () => number }).letGo()))
+    .toBeGreaterThan(0);
   await expect(point.locator('[data-table-error]').first()).toBeVisible();
   expect(await columns()).toEqual(before);
 });

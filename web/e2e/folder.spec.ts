@@ -16,9 +16,9 @@ import {
   type DemoOptions,
 } from '../../src/demo/index';
 import {
+  addSheet,
   conditionChips,
   confirmImport,
-  openAddMenu,
   openSettings,
   closeSettings,
   selectCondition,
@@ -222,9 +222,7 @@ test('folder: the browser asks again, and no number shows before it is open', as
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const w = await sized(page);
-  await openAddMenu(page);
-  await page.locator('[data-new="all"]').click();
-  await page.getByRole('menuitem', { name: 'Single NMOS gm/ID sizing' }).click();
+  await addSheet(page);
   const verdict = page.locator('.sheetslot:not([hidden]) [data-feasibility]').first();
   // The demo device misses a target of this sheet.
   await expect(verdict).toHaveText(/non-compliant/, { timeout: 20_000 });
