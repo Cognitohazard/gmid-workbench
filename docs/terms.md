@@ -239,8 +239,8 @@ about the full circuit. See
 
 The headroom of a transistor is its drain-source voltage less its V_DSAT. It is positive in
 saturation. The tool gives it for each transistor that a sheet requires to be in saturation. A
-diode-connected transistor has none, because its drain is its gate. The screen shows it in
-millivolts, and a script reads it with `headroomOf`. See
+diode-connected transistor has none, because its drain is its gate, unless the sheet writes its
+region. The screen shows it in millivolts, and a script reads it with `headroomOf`. See
 [The least headroom](sheet-format.md#the-least-headroom-headroom).
 
 ## Ideal bias

@@ -336,6 +336,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'not-supported': 'not supported',
   'not-determined': 'design not determined',
   'outside-table': 'outside the table',
+  exchanged: 'drain and source swapped',
   'cannot-evaluate': 'cannot be calculated',
   'no-solution': 'no solution (proved)',
   'no-crossing': 'no solution found (not proved)',
@@ -909,7 +910,8 @@ function canTakeLine({ node, volts, least, most }: NodeInRange, name: Line): Lin
 function contradictionText({ typed, value, unit }: NegativeData, ref?: ItemRef): Line {
   const values = typed.map((x) => t`${nm(x.name)} = ${quantityText(x.value, x.unit, 4)}`);
   const part = t`${transistorOf(ref)}`;
-  const needs = t`${unit === 'V' ? 'a V_DS of ' : ''}${quantityText(value, unit)}`;
+  // A designer who thinks of an NMOS transistor reads a V_DS of 0.15 V as a normal one.
+  const needs = t`${unit === 'V' ? `a V_DS of ${value > 0 ? '+' : ''}` : ''}${quantityText(value, unit)}`;
   return values.length > 1
     ? t`${andLines(values)} contradict each other, because ${part} would need ${needs}.`
     : t`${values[0]} is not possible, because ${part} would need ${needs}.`;
@@ -1278,6 +1280,12 @@ const hintOf = (source: ErrorSource | undefined): Line | undefined =>
  *  in a proof is not for the designer to know. */
 function openReasonLines(d: SearchData, r: ProofReason): Line[] {
   if (r.kind === 'table-error') return tableErrorLines(d, r);
+  if (r.kind === 'turned')
+    return [
+      t`The current of ${partName(r.device)} can also flow the other way.`,
+      t`The tool searched only the way that the sheet draws it.`,
+      t`To search the other way, swap the drain and the source of ${nm(r.device)}.`,
+    ];
   if (r.kind !== 'free-node') return [];
   const by = r.source;
   const what =
@@ -1660,13 +1668,6 @@ function fieldLines(
   }
   if (f.problem === 'empty-range') return [t`The range of ${nm(where)} holds no value.`];
   if (entry === 'simplification') return declarationLines(where, f);
-  if (f.problem === 'diode') {
-    const device = deviceAt(where);
-    return [
-      t`${device} is diode-connected, so it declares no region.`,
-      t`Its drain is at its gate voltage.`,
-    ];
-  }
   if (f.problem === 'reserved' && entry === 'param')
     return [
       t`The word ${nm(where)} is a logical operator in an expression, so no value can have it as its name.`,
@@ -1766,7 +1767,6 @@ function fieldLine(
       return t`Block ${n} refers to the sheet ${v}, and the library holds no sheet of that name.`;
     case 'not-typed':
     case 'triode':
-    case 'diode':
     case 'reserved':
     case 'empty-range':
       return undefined;
@@ -2952,6 +2952,9 @@ function needsLines(nodes: readonly VoltageFrom[], ref?: ItemRef): Line[] {
   return all.length ? [t`${capitalized(andLines(all))}.`] : [];
 }
 
+/** The other drawing of a transistor, in which its current can flow. */
+const swapFix = (transistor: Segment): Line => t`Swap the drain and the source of ${transistor}.`;
+
 /** What makes the V_GS smaller that take a voltage too far: a larger value of what the lines of the
  *  transistors state. With a transistor between two stored lengths, a simulation of it can say more than the
  *  tables. */
@@ -3005,6 +3008,11 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return notDeterminedText(c.data, ref);
     case 'outside-table':
       return outsideTableText(c.data, ref);
+    case 'exchanged':
+      return [
+        t`The current of ${partName(ref?.path.join(PATH_SEP) ?? '')} flows from node ${nm(c.data.from)} to node ${nm(c.data.to)}.`,
+        t`The sheet draws it the other way.`,
+      ];
     case 'cannot-evaluate':
       return cannotEvaluateText(c.data, ref);
     case 'no-solution':
@@ -3082,6 +3090,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       if (d.why === 'negative')
         return t`Change one of ${d.typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`;
       const { node, tableError } = d;
+      if (node.exchanged !== undefined) return swapFix(nm(nameIn(node.exchanged, ref)));
       return tableError
         ? hintOf(tableError.source)
         : smallerGates(node.takes, [node.from], node.source, ref);
@@ -3101,6 +3110,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return notDeterminedFix(c.data, ref?.path ?? []);
     case 'outside-table':
       return outsideFix(c.data, ref);
+    case 'exchanged':
+      return swapFix(transistorOf(ref));
     case 'cannot-evaluate':
       return cannotEvaluateFix(c.data, ref);
   }
@@ -3164,7 +3175,6 @@ function notReadFix(d: NotReadData): Line | undefined {
   // The line that says why an expression is refused says what to write.
   if (!d.entry || !f || f.refused) return undefined;
   const n = nm(where);
-  if (f.problem === 'diode') return t`Remove the region.`;
   if (f.problem === 'no-sheet')
     return t`Change the reference of block ${n} to a sheet that the library holds.`;
   if (f.problem === 'empty-range')
@@ -3449,6 +3459,8 @@ export function withheldClause(r: WithheldOn): Line {
       return r.kind === 'sheet' ? t`${n} is not calculated` : t`${n} gives no number`;
     case 'outside-table':
       return t`${n} is outside its table`;
+    case 'exchanged':
+      return t`the drain and the source of ${n} are swapped`;
     case 'no-solution':
       return t`${n} has no solution`;
     case 'no-crossing':
@@ -3463,7 +3475,6 @@ export function withheldClause(r: WithheldOn): Line {
       return t`${n} did not settle`;
     case 'limit':
       return t`the engine reached its calculation limit`;
-      return t`the statement on ${n} is false`;
     case 'outside-range':
       return t`${n} is outside its range`;
     case 'impossible':

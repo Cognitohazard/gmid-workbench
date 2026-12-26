@@ -27,7 +27,14 @@ import { fingerWidthOf } from '../finger';
 import { fingerOn, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './meaning';
-import { BIAS_AXES, OWN_DEVICE, joinProvide, sheetScalars, type SizingReport } from './types';
+import {
+  BIAS_AXES,
+  OWN_DEVICE,
+  joinProvide,
+  sheetScalars,
+  type CurrentPath,
+  type SizingReport,
+} from './types';
 
 /** How far a diode-connected device's drain voltage may sit from its gate voltage, relative to
  *  the gate voltage, before the difference is the table's hull rather than interpolation. */
@@ -143,7 +150,15 @@ function unsweptGiven(table: DeviceTable, axis: string, v: number): AxisGap | un
 /** Why a transistor is not sized: what its report carries beside the message. */
 type Refusal = Pick<
   SizingReport,
-  'needs' | 'outside' | 'unswept' | 'gaps' | 'notPositive' | 'unresolved' | 'given' | 'loop'
+  | 'needs'
+  | 'outside'
+  | 'unswept'
+  | 'gaps'
+  | 'notPositive'
+  | 'unresolved'
+  | 'given'
+  | 'loop'
+  | 'exchanged'
 > & { readonly error: string };
 
 /** A table collapsed to one bias point. */
@@ -402,6 +417,14 @@ export const onLoop = (loop: readonly string[]): Sized =>
   refuse({
     error: 'its operating point or its size depends on itself, and nothing solves the loop',
     loop,
+  });
+
+/** A transistor whose current flows from the node `from` to the node `to`, against its line: not read, and not
+ *  sized. */
+export const asExchanged = (exchanged: CurrentPath): Sized =>
+  refuse({
+    error: `its current flows from node ${exchanged.from} to node ${exchanged.to}, so its drain and source are exchanged`,
+    exchanged,
   });
 
 /** A device read beyond its table: one error naming each read, generated from its record, and the

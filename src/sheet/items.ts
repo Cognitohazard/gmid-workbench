@@ -1245,6 +1245,7 @@ function deviceCause(
 ): Cause {
   if (s?.loop)
     return { kind: 'not-determined', data: { why: 'loop', names: s.loop, message: s.error ?? '' } };
+  if (s?.exchanged) return { kind: 'exchanged', data: s.exchanged };
   // No table to size on, for a reason the caller named: the device and its fix, as a block's.
   if (s?.unresolved)
     return {

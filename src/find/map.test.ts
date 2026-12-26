@@ -447,8 +447,7 @@ describe('what decides a map', () => {
       () => undefined,
       TT,
     );
-    for (const p of runs.flatMap((r) => r.points))
-      expect(['compliant', 'compliant']).toContain(p.verdict?.verdict);
+    for (const p of runs.flatMap((r) => r.points)) expect(p.verdict?.verdict).toBe('compliant');
   });
 
   it('is nothing on a sheet that is not well formed, and in a block that is not found', () => {

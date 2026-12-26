@@ -66,7 +66,7 @@
   );
   const next = $derived(other.design?.verdict);
   /** What says why the design with the other version has its verdict. It is what the sheet leaves open, the
-   *  requirements that it misses, or the first point without an answer. */
+   *  requirements that it misses, or the first point that decides. */
   const open = $derived(other.design && openEntries(other.design.rows));
   const missed = $derived(
     other.design && (next === 'non-compliant' || next === 'borderline')
