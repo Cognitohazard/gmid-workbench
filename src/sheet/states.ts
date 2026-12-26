@@ -445,7 +445,11 @@ export const heldIn = (c: Cause): readonly HeldVoltage[] =>
 
 /** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
  *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
-export const isInRegions = ({ searched, range, direction }: NoSolutionData): boolean => {
+export const isInRegions = ({
+  searched,
+  range,
+  direction,
+}: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
   if (!direction?.shown) return false;
   const [from, to] = range.wiring?.range ?? searched;
   return (

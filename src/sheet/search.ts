@@ -72,6 +72,7 @@ import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import type { ProofDirection, ProofReason } from './proof';
 import type { Settings } from './settings';
 import {
+  isInRegions,
   noSolutionCause,
   type Cause,
   type HeldVoltage,
@@ -491,8 +492,11 @@ function proofOf(
 ): ProofDirection | undefined {
   const proof = proofOfSearch(ctx, u, how, data);
   const known = data.stage === 'physical' && ctx.noneFromSizes.get(u.id)?.direction;
-  if (!known || proof?.shown) return proof;
-  if (!known.shown && proof?.reason.kind === 'table-error') return proof;
+  if (!known) return proof;
+  // Where known sizes give no solution, there is none with a transistor outside its region either.
+  const isWeaker = known.shown && proof?.shown && isInRegions({ ...data, direction: proof });
+  if (proof?.shown && !isWeaker) return proof;
+  if (!known.shown && proof?.shown === false && proof.reason.kind === 'table-error') return proof;
   const currentSource = heldBySource(ctx, u, data.relation.law);
   const bySource = currentSource ? { currentSource } : {};
   if (known.shown) return { ...known, ...bySource };
