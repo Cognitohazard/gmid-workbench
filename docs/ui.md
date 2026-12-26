@@ -125,7 +125,7 @@ state:
   also marks a result that used a lesser form of a definition, and a borderline design or point.
 
 No operating point has no status colour, because it is a proof about the whole design and not one
-requirement that failed. Each state also has its own glyph and word (`.g`, `verdict.ts`), so colour
+requirement that failed. Its badge and the first word of the line under the title are in ink. Each state also has its own glyph and word (`.g`, `verdict.ts`), so colour
 is never the only sign. The chart colours `--s1` to `--s4` and the colormap of the Viewer only tell
 lines apart, and they never mark a state.
 

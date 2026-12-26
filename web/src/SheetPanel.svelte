@@ -1189,11 +1189,11 @@
     if (first?.kind !== 'text' || !first.text) return l;
     return [{ ...first, text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...rest];
   };
-  /** The status colour of a verdict word: the shared glyph classes. */
+  /** The colour of a verdict word, as the badge has it. A proof has none, so its word is in ink. */
   const WORD_CLASS: Record<string, string> = {
     'v-ok': 'ok',
     'v-fail': 'fail',
-    'v-proved': 'fail',
+    'v-proved': 'proved',
     'v-near': 'near',
     'v-open': 'und',
     'v-none': 'no',
@@ -4960,7 +4960,7 @@
     }
   }
 
-  /* ---------- The verdict sentence: first, at 16/23, the verdict word in its status colour */
+  /* ---------- The verdict sentence: first, at 16/23, the verdict word in the colour of the badge */
   .sverdict {
     margin: var(--s-1) 0 var(--s-1);
   }
@@ -5003,6 +5003,9 @@
   }
   .vw.near {
     color: var(--near);
+  }
+  .vw.proved {
+    color: var(--ink);
   }
   .vw.calc {
     color: var(--muted);

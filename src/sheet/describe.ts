@@ -712,11 +712,13 @@ type LineLaw = Extract<Law, { kind: 'line' }>;
 const ownVoltage = ({ kind, part }: VoltageLaw): Line =>
   kind === 'gate' ? t`V_GS of transistor ${nm(part)}` : t`the voltage across ${nm(part)}`;
 
-/** The two sides of a line, with a number in the unit of the other side. */
+/** The two sides of a line. A side that is only a number has the unit of the other side, and it is written as
+ *  the numbers of the sentence around it are. */
 const lineSides = ({ left, right, unit }: LineLaw): Line[] =>
-  [left, right].map((side) => [
-    ex(unit && Number.isFinite(Number(side)) ? quantityText(Number(side), unit) : side),
-  ]);
+  [left, right].map((side) => {
+    if (!side.trim() || !Number.isFinite(Number(side))) return [ex(side)];
+    return t`${unit ? quantityText(Number(side), unit) : side.trim()}`;
+  });
 
 /** What a law says, solved for `unknown` where that is one of its nodes. */
 export function lawLine(law: Exclude<Law, CurrentLaw>, unknown = ''): Line {
