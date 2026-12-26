@@ -43,7 +43,8 @@ import {
 } from './graph';
 import { Calculation, missingBehind, valuesAt, type Pass, type Reading } from './calculate';
 import type { Circuit } from './circuit';
-import { freeNodes, nodesWithoutCurrent } from './balances';
+import { freeNodes, nodesWithoutCurrent, type DirectionOf, type SourceValue } from './balances';
+import type { Direction } from './bounds';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
 import { freeNodesWithSources, vgsBy } from './sources';
@@ -67,6 +68,7 @@ import {
   withSet,
 } from './states';
 import { causeMessage, stepsOf } from './describe';
+import { boundsIn } from './directions';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
 import { problemAt } from './units';
@@ -387,7 +389,8 @@ function proofOfSearch(
   data: SearchData,
 ): ProofDirection | undefined {
   let proof = proofOnTable(ctx, u, how, data);
-  const free = proof?.shown === false && proof.reason.kind === 'free-node' ? proof : undefined;
+  const isFree = proof?.shown === false && ['free-node', 'turned'].includes(proof.reason.kind);
+  const free = isFree ? proof : undefined;
   // The error of the tables can turn the current of a source round, and so leave a node free. Where it also gives
   // the relation a solution, that is the reason, because it says what to simulate.
   if (free) {
@@ -448,6 +451,8 @@ function proofOnTable(
   if (nest && freeNodeOf(ctx, nest, false)) return not({ kind: 'circuit' });
   const open = parts.filter((p) => p.roots !== 0);
   if (open.length) return not(reasonOf(open));
+  const turned = turnedIn(parts);
+  if (turned) return not(turned);
   const [way, ...others] = new Set(parts.map((p) => p.way));
   const outside = parts.flatMap(({ at, outside: device, conducts }) =>
     device === undefined ? [] : [{ device, at, ...(conducts ? { conducts } : {}) }],
@@ -728,13 +733,20 @@ function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
  *  V_GS of a transistor, that one needs too much, and its line states what sets it. */
 function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | undefined {
   const free = freeNodeOf(ctx, u, false);
-  if (free?.source?.kind !== 'I' || freeNodeOf(ctx, u)) return undefined;
+  if (free?.kind !== 'free-node' || free.source?.kind !== 'I' || freeNodeOf(ctx, u))
+    return undefined;
   const { lo, hi } = ctx.searchedEnds.get(u.id) ?? {};
   const [low, high] = [lo, hi].map((end) => Math.abs(end?.g ?? Infinity));
   if ((low <= high ? 'below' : 'above') !== free.side) return undefined;
   const part = law?.kind === 'gate' ? law.part : undefined;
   const takes = part ? vgsBy(part, ctx.run.circuit.tree.levels.get(`${part}${PATH_SEP}`)) : [];
   return { name: free.source.name, ...(takes.length ? { takes } : {}) };
+}
+
+/** That a root can be in a part that is left out only because a transistor conducts against its drawing there. */
+function turnedIn(parts: readonly Part[]): ProofReason | undefined {
+  const device = parts.find((p) => p.turned !== undefined)?.turned;
+  return device === undefined ? undefined : { kind: 'turned', device };
 }
 
 /** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
@@ -773,6 +785,7 @@ function readParts(
     pass: anyPass(ctx),
     of: u.id,
     known: before.known,
+    directionOf: directionOfIn(ctx),
     ...(nest && inner ? { inner: { of: nest.id, within: inner } } : {}),
   };
   const why = freeNodeOf(ctx, u) ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
@@ -787,22 +800,19 @@ function freeNodeOf(
   ctx: SolveContext,
   { p, range: { wires = [], wiring } }: Unknown,
   sourcesHold = true,
-): Extract<ProofReason, { kind: 'free-node' }> | undefined {
+): Extract<ProofReason, { kind: 'free-node' | 'turned' }> | undefined {
   if (!wiring || ctx.run.repeats) return undefined;
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
   const flat = flatCircuit(levels.values());
-  // A source whose current the error of the tables can turn round holds a node on neither side.
-  const currentOf = (e: FlatElement): number | undefined => {
-    const value = stillValue(pass, componentId(e));
-    return value === undefined || isDirectionKnown(ctx, pass, e) ? value : undefined;
-  };
+  const currentOf = sourceCurrentsIn(ctx);
   const [lo, hi] = wiring.range;
   const voltageOf = (w: string): number | undefined =>
     w === GROUND ? 0 : stillValue(pass, nodeId(w));
+  const directionOf = directionOfIn(ctx);
   const freeFrom = sourcesHold
-    ? freeNodesWithSources(flat, currentOf, voltageOf)
-    : freeNodes(flat, currentOf);
+    ? freeNodesWithSources(flat, currentOf, voltageOf, directionOf)
+    : freeNodes(flat, currentOf, directionOf);
   for (const side of ['below', 'above'] as const) {
     const keeps = (w: string): true | undefined => {
       const v = voltageOf(w);
@@ -812,7 +822,8 @@ function freeNodeOf(
     const free = wires.map((w) => freeFrom(w, side, keeps));
     const [at] = free;
     if (!at || free.includes(undefined)) continue;
-    const { wire, source, part } = at;
+    const { wire, source, part, transistor } = at;
+    if (transistor !== undefined) return { kind: 'turned', device: transistor };
     const by = source && {
       name: childPath(source.sheet.inst, source.element.name),
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
@@ -821,6 +832,30 @@ function freeNodeOf(
     return { kind: 'free-node', name: p.name, wire: namesAt(top).node(wire), side, ...what };
   }
   return undefined;
+}
+
+/** The current of each source that no searched value moves. A source whose current the error of the tables can
+ *  turn round holds a node on neither side, so it has none here. */
+function sourceCurrentsIn(ctx: SolveContext): SourceValue {
+  const pass = anyPass(ctx);
+  return (e) => {
+    const value = stillValue(pass, componentId(e));
+    return value === undefined || isDirectionKnown(ctx, pass, e) ? value : undefined;
+  };
+}
+
+/** Which way the current of each transistor flows (boundsIn), also where the tables give the current of a
+ *  source. */
+function directionOfIn(ctx: SolveContext): DirectionOf {
+  const { circuit } = ctx.run;
+  const currentOf = sourceCurrentsIn(ctx);
+  const sources = new Map<string, Direction>();
+  for (const e of flatCircuit(circuit.tree.levels.values()).elements) {
+    if (e.element.kind !== 'I' || typeof e.element.value === 'number') continue;
+    const current = currentOf(e);
+    if (current) sources.set(componentId(e), current > 0 ? 1 : -1);
+  }
+  return boundsIn(circuit, sources).directionOf;
 }
 
 /** Whether the current of a source keeps its direction with the error of the tables. No searched value moves it. */
@@ -875,7 +910,7 @@ function rootOf(ctx: SolveContext, name: string): Range | undefined {
   // One root in a range that the sheet states says nothing about a root outside it.
   if (!rec?.alone || rec.u.range.from !== 'wiring') return undefined;
   const { why, parts, known } = partsIn(ctx, rec.u);
-  if (why || parts.some((p) => p.roots === undefined)) return undefined;
+  if (why || turnedIn(parts) || parts.some((p) => p.roots === undefined)) return undefined;
   const [one, more] = parts.filter((p) => p.roots === 1);
   if (!one || more) return undefined;
   const x = ctx.at[name];
@@ -2304,6 +2339,8 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
   // An imposed param takes its value and is not searched, so a missing range touches nothing there.
   const rangeless = doc.params.flatMap((p) => {
     if (!p.relation || ranged(p) || imposed(p.name)) return [];
+    // It waits on a transistor that fails, and with another one its range can be another too.
+    if (gates.withheld.get(`p:${path}${p.name}`)?.name === OWN_DEVICE) return [];
     const read = ranges.get(`${path}${p.name}`);
     return read && 'range' in read ? [] : [{ p, why: read?.why }];
   });

@@ -271,7 +271,7 @@ test('import screen: cancelling a selection still says what it could not import'
   await expect(page.getByText(/broken\.json/)).toBeVisible();
 });
 
-test('import screen: without a temperature dimension or header, 27 °C is assumed and said', async ({
+test('import screen: without a temperature dimension or header, the stored table says that its temperature is assumed', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -285,10 +285,6 @@ test('import screen: without a temperature dimension or header, 27 °C is assume
   expect(t.condition).toEqual({ corner: 'tt' });
   expect(t.temp).toBeUndefined();
   expect(t.filled).toContain('temp');
-  await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
-  await expect((await deviceDetails(page)).locator('[data-noise]')).toContainText(
-    'at 27\u00a0°C (assumed)',
-  );
 
   expect(errors).toEqual([]);
 });

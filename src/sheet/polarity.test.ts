@@ -6,6 +6,7 @@ import { runSheet } from './index';
 import { lineText, verdictText } from './describe';
 import { partOf, sheet, table } from './library.fixtures';
 import {
+  boundForRun,
   groupDevices,
   pdkOf,
   runCondition,
@@ -128,6 +129,13 @@ describe('a transistor that names no table', () => {
       );
       const primary = devices.find((d) => d.device === 'nch')!;
       const run = runCondition(OTA, primary, { corner: 'tt', temp: 27 }, lookup);
+      const { bound, open } = boundForRun(OTA, primary, lookup);
+      const pChannel = devices.slice(1).map((d) => d.device);
+      expect(bound).toEqual([]);
+      expect(open.map((o) => [o.path, o.candidates])).toEqual([
+        ['ldr', pChannel],
+        ['ld', pChannel],
+      ]);
       const script = runSheet(OTA, nmos, resolver(named));
       expect(run.result?.verdict).toEqual(script.verdict);
       expect(run.result?.items).toEqual(script.items);
@@ -183,6 +191,10 @@ describe('a transistor that names no table', () => {
     const ws = run.result?.warnings ?? [];
     expect(notes(ws)).toEqual(notes(script.warnings));
     expect(run.result?.verdict).toEqual(script.verdict);
+    expect(boundForRun(OTA, byName('nch'), lookup).bound.map((b) => [b.path, b.name])).toEqual([
+      ['ldr', 'pch device'],
+      ['ld', 'pch device'],
+    ]);
   });
 });
 

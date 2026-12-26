@@ -1,12 +1,12 @@
 // What the Sensitivity tab gives of the design on a sheet panel: how far each requirement and each
-// result moves for 1 % of each choice, the feasible range of each choice, and how each result leans
+// result moves with each choice, the feasible range of each choice, and how each result leans
 // on each device property.
 //
-// The changes for 1 % are calculated when the tab opens or when a transistor is clicked in the view
+// The changes are calculated when the tab opens or when a transistor is clicked in the view
 // Voltages, and the device properties when their table opens. The designer asks for the feasible ranges
 // (rangeQueue), for every choice or for one.
 //
-// An edit makes everything here out of date. The changes for 1 % stay on the screen, marked, until the
+// An edit makes everything here out of date. The changes stay on the screen, marked, until the
 // new ones are there. The ranges go at once.
 //
 // Call once during component init (it registers $effect).

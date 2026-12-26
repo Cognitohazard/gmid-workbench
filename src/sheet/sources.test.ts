@@ -2,7 +2,7 @@
 // sheet files on the synthetic device, whose gate needs 0.668 V at a gm/ID of 8 and an L of 0.5 µm.
 
 import { describe, expect, it } from 'vitest';
-import { generateDemoDevice } from '../demo';
+import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import type { DeviceTable } from '../types';
 import { lineText, parentSaysWhy, textOf } from './describe';
 import { evaluateSheet } from './eval';
@@ -608,5 +608,51 @@ describe('a transistor between two typed voltages', () => {
       'V(d) = 0.5 V and V(s) = 0.8 V contradict each other, because M1 would need a V_DS of −0.3 V.',
       'Change one of the two, or swap the drain and the source of M1.',
     ]);
+  });
+
+  describe.each([
+    ['its magnitudes', table, '−0.15 V'],
+    ['its negative voltages', signedMirrorDemo(table), '+0.15 V'],
+  ])('of a p-channel transistor whose table holds %s', (_, on, vds) => {
+    /** The transistor between a supply and a voltage at its drain, with its gate at `gate`. */
+    const res = (drain: number, gate: Partial<FileSheet> = { imposed: { g: 0.3 } }): SheetResult =>
+      calculated(
+        {
+          formatVersion: 3,
+          title: 'a p-channel transistor',
+          ports: ['d', 's'],
+          transistors: [{ ...wired('M1', 'p', 'd g s s'), L: 5e-7, id: 1e-5 }],
+          elements: [],
+          ...gate,
+          imposed: { d: drain, s: 1.2, ...gate.imposed },
+        },
+        on,
+      );
+    const said = (r: SheetResult): string[] =>
+      r.items!.filter((i) => i.path[0] === 'M1' && i.status === 'failed').flatMap(saidOf);
+
+    it('is no contradiction where the current runs from the source to the drain', () => {
+      expect(verdictOf(res(0.6))).toBe('compliant');
+      expect(said(res(0.6))).toEqual([]);
+    });
+
+    it('is no contradiction either while the gate voltage is open', () => {
+      const open = res(0.6, {
+        params: [{ name: 'q', owner: 'choice', unit: 'Ohm' }],
+        elements: [
+          { name: 'R1', kind: 'R', between: ['g', 's'], value: 1e6 },
+          { name: 'R2', kind: 'R', between: ['g', 'gnd'], value: 'q' },
+        ],
+      });
+      expect(verdictOf(open)).toBe('undetermined');
+    });
+
+    it('is one where the current would run from the drain to the source', () => {
+      expect(verdictOf(res(1.35))).toBe('no-operating-point');
+      expect(said(res(1.35))).toEqual([
+        `V(s) = 1.2 V and V(d) = 1.35 V contradict each other, because M1 would need a V_DS of ${vds}.`,
+        'Change one of the two, or swap the drain and the source of M1.',
+      ]);
+    });
   });
 });

@@ -465,7 +465,7 @@ test('table values: a table for this session only leaves no record, and works as
   const settings = await openSettings(page, 'stored');
   await settings.locator('[data-new-tables]').selectOption('session');
   await page.locator('[data-settings-close]').click();
-  await loadDemo(page);
+  await loadDemo(page, 'demo.mostab.csv');
   await expect(page.locator('.grid .panel .cell[role=figure]').first()).toBeVisible();
   await addSheet(page);
   const sp = page.locator('.sheetslot:not([hidden]) .panel');

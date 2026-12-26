@@ -1,28 +1,32 @@
 <script lang="ts">
   // The operating points of one circuit under the line of its verdict: why the sheet shows one of them, and the
   // voltage of each node that tells them apart.
-  import { ordinal, type Line, type PointsText } from '@gmid/mostab-core';
-  import type { Snippet } from 'svelte';
+  import { ordinal, type PointsText } from '@gmid/mostab-core';
+  import ItemLine, { type ItemLinks } from './ItemLine.svelte';
 
   let {
     text,
     isShown,
     where,
-    line,
+    links,
   }: {
     text: PointsText;
     /** Whether the sheet shows one of them. Its values then stand first. */
     isShown: boolean;
     /** The condition of these points, where the sheet is checked at several. */
     where?: string;
-    line: Snippet<[Line]>;
+    /** What the names in the sentences lead to. */
+    links: ItemLinks;
   } = $props();
 </script>
 
 <div class="points" data-operating-points-list>
   <p>
     {#if where}At {where},{/if}
-    {#each text.sentences as sentence, k (k)}{k ? ' ' : ''}{@render line(sentence)}{/each}
+    {#each text.sentences as sentence, k (k)}{k ? ' ' : ''}<ItemLine
+        line={sentence}
+        {links}
+      />{/each}
   </p>
   {#if text.rows.length}
     <table>

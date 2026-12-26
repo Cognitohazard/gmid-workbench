@@ -650,22 +650,6 @@ function paramProblems(doc: LinedSheet): QAWarning[] {
   return out;
 }
 
-/** A region that is asked of a diode-connected transistor. */
-function regionProblems({ region, diode }: TransistorLine): QAWarning[] {
-  if (region === undefined || region === 'none' || !diode) return [];
-  return [
-    {
-      rule: 'sheet-givens',
-      severity: 'error',
-      message:
-        'a region is stated, and the gate is on the drain — the drain is then at the gate ' +
-        'voltage, so there is no region to choose. Remove the region',
-      location: 'givens',
-      about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
-    },
-  ];
-}
-
 /** A param or an equation with the name of a constant. Every expression of the sheet that names it reads
  *  the value of the sheet, and not the constant. */
 const constantNameProblems = (doc: LinedSheet): QAWarning[] =>
@@ -953,11 +937,7 @@ function memberProblems(sheet: LinedSheet, depth: number): QAWarning[] {
     out.push(...memberNameProblems(member, seen));
     // A transistor has no names of its own to set or to give. How many statements size it is a question of
     // the whole circuit, because Kirchhoff's laws can give its current and its drain voltage.
-    if (isLine(member)) {
-      for (const w of regionProblems(member))
-        out.push(prefixBlockWarning(member.name, w, 'transistor'));
-      continue;
-    }
+    if (isLine(member)) continue;
     const error = (message: string, about?: EntryAbout): void =>
       void out.push({
         rule: about?.key !== undefined ? 'sheet-block-param' : 'sheet-block',

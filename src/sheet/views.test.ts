@@ -17,7 +17,7 @@ import type { FileParam, FileSheet } from './file';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { linesWithLibrary, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
-import { withoutRange } from './types';
+import { withoutRange, type NextLength } from './types';
 import { quantityText } from './quantity';
 
 const dev = generateDemoDevice({
@@ -35,7 +35,7 @@ const VD: FileParam = {
 
 /** A common-source stage: one transistor at a stated drain voltage, its gain gm/gds against the
  *  designer's gm/ID and length. */
-const stage = (vd = 0.6): LinedSheet =>
+const stage = (vd = 0.6, m1: object = {}): LinedSheet =>
   linesOfFile({
     formatVersion: 3,
     title: 'common-source stage',
@@ -45,7 +45,9 @@ const stage = (vd = 0.6): LinedSheet =>
       { ...VD, value: vd } as FileParam,
       { name: 'off', owner: 'choice', value: 0, range: { min: -1, max: 1 } },
     ],
-    transistors: [{ name: 'M1', type: 'n', L: 'L', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: 0 }],
+    transistors: [
+      { name: 'M1', type: 'n', L: 'L', gm_id: 'gm_id', id: '20u', vds: 'VD', vsb: 0, ...m1 },
+    ],
     equations: [
       { name: 'gain', expr: 'M1.gm/M1.gds', unit: 'V/V' },
       { name: 'square', expr: 'gm_id^2' },
@@ -88,6 +90,56 @@ describe('the decisions view: how each result moves with each choice', () => {
   it('reads 2 for a square, 1 % for 1 % meaning 1', () => {
     expect(cell('gm_id', 'square').relPerPct).toBeCloseTo(2, 3);
     expect(cell('L', 'square').relPerPct).toBe(0);
+  });
+
+  it('gives a length the change at its next stored length, from one run there', () => {
+    const at = (L: number) => evaluateSheet(withParams(withoutRange(stage()), { L }), dev);
+    const asked = (next: NextLength) =>
+      sheetSensitivities(stage(), dev, undefined, {
+        params: ['L', 'gm_id'],
+        nextLengths: new Map([['L', next]]),
+      });
+    const [length, gmId] = asked(1e-6);
+    const [here, there] = [at(0.5e-6).values.gain, at(1e-6).values.gain];
+    expect(length.next).toBe(1e-6);
+    expect(length.step).toBeCloseTo(0.5e-6, 15);
+    const gain = length.results.find((r) => r.name === 'gain')!;
+    expect(gain.changePct).toBeCloseTo(100 * (there / here - 1), 9);
+    expect(gain.deltaPlus).toBeCloseTo(there - here, 9);
+    // One change gives no slope.
+    expect([gain.relPerPct, gain.dPerUnit, gain.deltaMinus]).toEqual([undefined, NaN, NaN]);
+    const [check] = length.checks;
+    expect(check.changePct).toBeCloseTo(100 * (there / here - 1), 9);
+    expect(check.deltaPlus).toBeCloseTo(there - here, 9);
+    expect([check.relPerPct, check.dMarginPerUnit]).toEqual([undefined, NaN]);
+    // Every other choice keeps its step of 1 %.
+    expect(gmId).toEqual(row('gm_id'));
+
+    // Without a next length there is nothing to calculate, and that is no error.
+    for (const end of ['table', 'range', 'apart'] as const)
+      expect(asked(end)[0]).toEqual({
+        ...{ param: 'L', value: 0.5e-6, step: NaN, checks: [], results: [], next: end },
+      });
+  });
+
+  it('gives the reason of the run where the sheet has no numbers at the next length', () => {
+    const asked = (m1: object) =>
+      sheetSensitivities(stage(0.6, m1), dev, undefined, {
+        params: ['L'],
+        nextLengths: new Map([['L', 1e-6]]),
+      })[0];
+    const none = { next: 1e-6, checks: [], results: [] };
+    // The square root has no value above 0.7 µm, so the transistor has no current.
+    const noCurrent = asked({ id: '20u*sqrt((0.7u - L)/0.2u)' });
+    expect(noCurrent).toMatchObject(none);
+    expect(noCurrent.error).toMatch(
+      /^The evaluation at L = 1\sµm is not complete, so it is not used\. Transistor M1 cannot be sized,/,
+    );
+    // The table ends at a V_DS of 1.2 V.
+    const beyond = asked({ vds: 'VD*L/0.25u' });
+    expect(beyond).toMatchObject(none);
+    expect(beyond.error).toMatch(/^The evaluation at L = 1\sµm reads a device beyond its table,/);
+    expect(beyond.outside).toHaveLength(1);
   });
 
   it('gives the left side of each check its own relative change, and leaves the margin absolute', () => {

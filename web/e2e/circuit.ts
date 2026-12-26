@@ -133,15 +133,25 @@ export const inPanel = (page: Page): Opened => {
 };
 
 const FIXTURES = 'e2e/fixtures';
-/** The tables of an n-channel and a p-channel device. */
-export const N = 'demo-coarse.mostab.csv';
-export const P = 'pmos-demo-coarse.mostab.csv';
+/** The tables of an n-channel and a p-channel device, by the names of their files. */
+export const N = 'demo-coarse';
+export const P = 'pmos-demo-coarse';
 
-export const table = (name: string, change = (text: string): string => text) => ({
-  name,
-  mimeType: 'text/csv',
-  buffer: Buffer.from(change(readFileSync(`${FIXTURES}/${name}`, 'utf8'))),
-});
+/** A table to load: its table file, or its CSV with a change to the text. */
+export const table = (name: string, change?: (text: string) => string) => {
+  if (!change)
+    return {
+      name: `${name}.gmid`,
+      mimeType: 'application/octet-stream',
+      buffer: readFileSync(`${FIXTURES}/${name}.gmid`),
+    };
+  const csv = `${name}.mostab.csv`;
+  return {
+    name: csv,
+    mimeType: 'text/csv',
+    buffer: Buffer.from(change(readFileSync(`${FIXTURES}/${csv}`, 'utf8'))),
+  };
+};
 
 /** A table with a column more, which holds one value. */
 export const withColumn = (column: string, value: number) => (text: string) => {

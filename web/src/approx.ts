@@ -3,6 +3,7 @@
 
 import {
   noiseLabel,
+  type noiseSourcesIn,
   type FallbackNote,
   type NoiseSource,
   type ReaderNote,
@@ -25,3 +26,21 @@ export const markedNoiseLabel = (
   source: NoiseSource,
   fallbacks: readonly FallbackNote[] = [],
 ): string => `${lesserForm(source, fallbacks) ? APPROX : ''}${noiseLabel(source, fallbacks)}`;
+
+/** Where the sized devices' thermal-noise figures come from, in one line — each device's source
+ *  and the figures its table made fall back (markedNoiseLabel): the label alone when every device
+ *  agrees, else each label with the devices that carry it. Empty with nothing sized. */
+export const noiseLine = (sized: ReturnType<typeof noiseSourcesIn>): string => {
+  const devices = sized.map((d) => ({
+    device: d.device,
+    label: markedNoiseLabel(d.source, d.fallbacks),
+  }));
+  const labels = devices.map((d) => d.label).filter((l, i, all) => all.indexOf(l) === i);
+  if (labels.length <= 1) return labels.join('');
+  const carrying = (label: string): string =>
+    devices
+      .filter((d) => d.label === label)
+      .map((d) => d.device)
+      .join(', ');
+  return labels.map((label) => `${label} (${carrying(label)})`).join(' · ');
+};

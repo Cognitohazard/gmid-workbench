@@ -5,7 +5,7 @@ import { confirmImport, loadDemo, loadSheetFile, openAddMenu } from './helpers';
 // The circuit of a sheet as a drawing, in the place of its rows. Each part shows a number and opens its row.
 
 const SCREENS = 'e2e/__screens__';
-const TABLES = ['demo-coarse.mostab.csv', 'pmos-demo-coarse.mostab.csv'];
+const TABLES = ['demo-coarse.gmid', 'pmos-demo-coarse.gmid'];
 
 interface OnCanvas extends Opened {
   part: (name: string) => Locator;

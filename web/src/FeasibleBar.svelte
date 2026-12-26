@@ -1,12 +1,3 @@
-<script module lang="ts">
-  /** What an end of the bar is, where no requirement ends the range before it. */
-  export const END_WORDS = {
-    range: 'end of your range',
-    table: 'end of the table',
-    sweep: 'end of the sweep range',
-  } as const;
-</script>
-
 <script lang="ts">
   // The feasible range of a choice, on a bar over the range where it was looked for. Clear is
   // feasible, grey is not, and hatched was not calculated. For a length that is also the piece from the
@@ -14,6 +5,7 @@
   // end of the bar. Two limits that cross face away from each other, with a gap between them.
   import type { FeasibleRange, SearchedRange } from '@gmid/mostab-core';
   import BarTrack from './BarTrack.svelte';
+  import { END_WORDS } from './choicerange';
   import { plotAxis } from './mapshape';
   let {
     spoken,

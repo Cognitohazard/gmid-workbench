@@ -15,6 +15,7 @@ import type {
   SourceRead,
   VoltageFrom,
   MissingEnd,
+  CurrentPath,
 } from './types';
 import type { ProofDirection, TableErrorReason } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
@@ -632,6 +633,9 @@ export interface NodeBeyond extends NodeInRange {
   /** Where most of the error of the tables comes from, where a transistor behind the voltage is read between
    *  two stored lengths. */
   readonly source?: ErrorSource;
+  /** A transistor whose current has a value as its line draws it, while the circuit can only pass it the other
+   *  way. */
+  readonly exchanged?: string;
 }
 
 /** A requirement that does not hold: its two sides, the margin, and whether it is hard. */
@@ -678,6 +682,7 @@ export type Cause =
   | { readonly kind: 'not-supported'; readonly data: Readonly<Record<string, never>> }
   | { readonly kind: 'not-determined'; readonly data: NotDeterminedData }
   | { readonly kind: 'outside-table'; readonly data: OutsideTableData }
+  | { readonly kind: 'exchanged'; readonly data: CurrentPath }
   | { readonly kind: 'cannot-evaluate'; readonly data: CannotEvaluateData }
   | { readonly kind: 'no-solution'; readonly data: NoSolutionData }
   | { readonly kind: 'no-crossing'; readonly data: NoCrossingData }
@@ -698,6 +703,7 @@ export const CAUSES: readonly CauseName[] = [
   'not-supported',
   'not-determined',
   'outside-table',
+  'exchanged',
   'cannot-evaluate',
   'no-solution',
   'no-crossing',
@@ -725,6 +731,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   // relation does not read it, which validation and the solve both refuse on its item.
   'not-determined': ['sheet', 'value', 'device', 'search'],
   'outside-table': ['device'],
+  // The current of the transistor flows against its line.
+  exchanged: ['device'],
   // A block's sheet that is not evaluated because a value its parent sets gives no number.
   'cannot-evaluate': ['sheet', 'value', 'device', 'requirement', 'search'],
   'no-solution': ['search'],
@@ -1103,14 +1111,17 @@ export function stopOf(v: Verdict | undefined): SampleStop | null {
   return hasNumbers ? null : { failed };
 }
 
+/** Whether a miss or a margin is smaller than the error of the table, so that the table cannot decide it. */
+export const isBelowError = (by: number, error: Pick<TableError, 'error'> | undefined): boolean =>
+  Math.abs(by) < (error?.error ?? 0);
+
 /** Whether a failed item misses by less than the error of the table, so that the table cannot tell whether it
  *  holds: a requirement, a choice outside its range, the voltage of a node beyond its range, or a proof that a
  *  search has no solution. Where a part of the error is not known, a number is compared with the rest, and a
  *  proof is not compared. A designer can check a number with one simulation, and no simulation checks a proof. */
 export function isWithinTableError(c: Cause): boolean {
-  if (c.kind === 'fails') return Math.abs(c.data.margin) < (c.data.tableError?.error ?? 0);
-  if (isFoundOutside(c))
-    return Math.abs(c.data.value - c.data.limit) < (c.data.tableError?.error ?? 0);
+  if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
+  if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);

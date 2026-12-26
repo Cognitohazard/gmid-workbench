@@ -13,6 +13,7 @@ import {
   inBlock,
   inMemory,
   keepAtMost,
+  nextLengths,
   projectingResolver,
   runConditions,
   searchedRanges,
@@ -72,7 +73,7 @@ interface RunJob<K> {
 }
 
 /**
- * One evaluation the panel asks for. Each is exactly one core call:
+ * One evaluation the panel asks for. Each is one core call:
  *  - `run`: the verdict — every asked condition, through `runConditions`. The errors of `errors` can still
  *    change a verdict that says so (`withTableErrors`);
  *  - `find`: the length that the sheet leaves open, at the conditions of its run (`searchLength`);
@@ -82,7 +83,7 @@ interface RunJob<K> {
  *  - `place`: one design of that map at the same conditions, through `runConditions`. Its sheet has the
  *    two values typed;
  *  - `sens`: how each check and each result moves with each choice of the designer, at one condition
- *    (`sheetSensitivities`);
+ *    (`sheetSensitivities`). A length goes to the next one of its tables there (`nextLengths`);
  *  - `searched`: where the feasible range of each choice is looked for, at the conditions of the run
  *    (`searchedRanges`). It takes one evaluation at most;
  *  - `feasible`: the feasible range of one choice at those conditions (`feasibleRange`);
@@ -283,6 +284,7 @@ export function runJob(
       return here
         ? sheetSensitivities(job.doc, here.table, here.resolve, {
             settings,
+            nextLengths: nextLengths(job.doc, primary, job.at, deviceOf),
             ...(job.check !== undefined ? { check: job.check } : {}),
           })
         : null;

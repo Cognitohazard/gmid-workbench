@@ -5,7 +5,13 @@ export * from './result';
 export { type EndSource, type FindRange, type SearchedRange } from './places';
 export * from './inputs';
 export * from './lengths';
-export { feasibleRange, searchedRanges, type FeasibleRange, type RangeEnd } from './range';
+export {
+  feasibleRange,
+  nextLengths,
+  searchedRanges,
+  type FeasibleRange,
+  type RangeEnd,
+} from './range';
 export { worksOver, type WorksOver } from './worksover';
 export {
   choiceMap,

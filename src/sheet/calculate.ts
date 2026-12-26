@@ -24,6 +24,7 @@ import {
 } from './graph';
 import { type SheetTree } from './structure';
 import {
+  asExchanged,
   onLoop,
   operatingPoint,
   placement,
@@ -31,7 +32,7 @@ import {
   type Sized,
   type Stated,
 } from './transistor';
-import { isConstantName, joinProvide } from './types';
+import { isConstantName, joinProvide, type CurrentPath } from './types';
 import { refusalAt } from './units';
 import { nodeId } from './voltages';
 
@@ -400,6 +401,8 @@ export interface Held {
   readonly withheld?: ReadonlySet<string>;
   /** Each withheld transistor that waits on itself, by its level, with the quantities on the loop. */
   readonly loops?: ReadonlyMap<string, readonly string[]>;
+  /** Each withheld transistor whose current flows against its line, by its level (SizingReport.exchanged). */
+  readonly exchanged?: ReadonlyMap<string, CurrentPath>;
   /** Why there is no table of the sheet's own transistor, where the caller said. */
   readonly unresolved?: Sized['report']['unresolved'];
 }
@@ -718,6 +721,7 @@ export class Calculation {
       return c === undefined ? undefined : values[c];
     };
     const { perturb, unresolved, withheld, loops } = this.held;
+    const exchanged = this.held.exchanged?.get(step.level);
     const input = {
       table,
       states: step.states,
@@ -736,9 +740,11 @@ export class Calculation {
         ? undefined
         : loop
           ? onLoop(loop)
-          : withheld?.has(`d:${step.level}W`)
-            ? undefined
-            : sizeTransistor(line, input);
+          : exchanged
+            ? asExchanged(exchanged)
+            : withheld?.has(`d:${step.level}W`)
+              ? undefined
+              : sizeTransistor(line, input);
     // The point needs neither the width nor the current, so it is read also where one of the two is
     // missing or not positive and the transistor has no size.
     const isUnscaled = !size || size.report.given || size.report.notPositive;

@@ -9,7 +9,7 @@ async function ota(page: Page) {
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo.gmid', 'e2e/fixtures/pmos-twin.gmid']);
   await confirmImport(page);
   await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();

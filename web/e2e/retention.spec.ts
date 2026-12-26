@@ -12,6 +12,9 @@ import {
 // for this session only and never written to browser storage. These tests read IndexedDB itself,
 // not only what the page says about it.
 
+/** The demo device as a CSV, of which the browser stores the numbers. */
+const CSV = 'demo.mostab.csv';
+
 /** One table's row in Settings > Stored data; `data-stored` says where it lives. */
 const row = storedRows;
 
@@ -132,7 +135,7 @@ test('retention: the default is a setting, and Stored data switches a table eith
   );
   await closeSettings(page);
 
-  await loadDemo(page);
+  await loadDemo(page, CSV);
   await expect(page.locator('[data-stored-dot]')).toHaveCount(0);
   await openSettings(page, 'stored');
   const keep = row(page, 'nmos_demo').locator('[data-keep-table]');
@@ -153,7 +156,7 @@ test('retention: the default is a setting, and Stored data switches a table eith
 
   // Re-importing a stored table as session only takes the stored copy away too.
   await newTables(page, 'stored');
-  await loadDemo(page);
+  await loadDemo(page, CSV);
   await openSettings(page, 'stored');
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
   await closeSettings(page);
@@ -162,7 +165,7 @@ test('retention: the default is a setting, and Stored data switches a table eith
   // The browser only reports a change when the selection changes, so the same file is
   // re-selected from an empty one.
   await page.locator('.load input[type=file]').setInputFiles([]);
-  await loadDemo(page);
+  await loadDemo(page, CSV);
   await expect(deviceOptions(page)).toHaveCount(1);
   await openSettings(page, 'stored');
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'session');

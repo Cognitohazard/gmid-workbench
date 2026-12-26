@@ -4,7 +4,7 @@
     readonly id: string;
     /** The end of the operating range where it is worst, or none at the design point. */
     readonly rangeEnd: string | undefined;
-    /** Its key in the changes for 1 % (SheetSensitivityCheck.id). */
+    /** Its key in the changes (SheetSensitivityCheck.id). */
     readonly key: string;
   }
 </script>
@@ -15,6 +15,7 @@
   import {
     checkLabelOf,
     choiceKnobs,
+    findableLengths,
     finds,
     limitPlace,
     lineText,
@@ -53,7 +54,7 @@
 
   const { baseKey, keys, result, shownParam, shownSheet, undecided } = $derived(calculation);
 
-  /** The columns of the changes for 1 %: the first check, read at the end of the operating range where it
+  /** The columns of the changes: the first check, read at the end of the operating range where it
    *  is worst, then every other requirement of the sheet at the design point. In a sheet that validation
    *  refuses, two checks can have one id, and they share a column. */
   const changeColumns = $derived.by(() => {
@@ -77,6 +78,8 @@
   const shownChoices = $derived([
     ...new Map(choiceKnobs(doc).map((p) => [p.name, p] as const)).values(),
   ]);
+  const lengths = $derived(findableLengths(doc));
+  const isLength = (name: string): boolean => lengths.has(name);
 </script>
 
 {#if undecided}
@@ -86,6 +89,7 @@
   {...table}
   {doc}
   choices={shownChoices}
+  {isLength}
   {host}
   checks={changeColumns}
   valueOf={(p) => (finds(p) ? (shownParam(p.name)?.value ?? NaN) : p.value)}
@@ -97,7 +101,7 @@
   {#if count}
     <details class="sfold" data-all-results>
       <summary title={CONTROL_HELP.decisionsView}>All {count} results</summary>
-      <DecisionsView rows={host.rows} {doc} outdated={host.outdated} />
+      <DecisionsView rows={host.rows} {doc} {isLength} outdated={host.outdated} />
     </details>
   {/if}
   <details

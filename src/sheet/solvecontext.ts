@@ -259,6 +259,7 @@ export function calculationOf(
   return new Calculation(circuit, {
     withheld: new Set([...gates.withheld.keys(), ...[...unfound].map((id) => `p:${id}`)]),
     loops: gates.loops,
+    exchanged: gates.exchanged,
     ...(imposed ? { imposed } : {}),
     ...(perturb
       ? {
