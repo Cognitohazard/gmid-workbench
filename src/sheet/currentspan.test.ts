@@ -6,7 +6,13 @@ import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import { bytesKept, keepAtMost, makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
-import { currentLimits, type LimitsBy, type Range, type SizedTransistor } from './currentspan';
+import {
+  currentLimits,
+  movesOneWay,
+  type LimitsBy,
+  type Range,
+  type SizedTransistor,
+} from './currentspan';
 import { columnOf } from '../read';
 import { numbersFrom } from './file/file.fixtures';
 import { shifted, shiftsAnywhere } from './tableshift';
@@ -247,5 +253,77 @@ describe('the limits of a current', () => {
     const id = columnOf(n.grid, 'id')!;
     const leaking = withColumns(n, { id: id.map((i) => (i ? i + (3 * last * n.meta.W!) / W : 0)) });
     expect(most(leaking, to(-0.5))).toBe(Infinity);
+  });
+});
+
+describe('the way that a current moves', () => {
+  /** Whether the current of an n-channel transistor on `table` moves one way with its source at 0 V, its drain
+   *  and its gate from `d[0]` and `g[0]` on, and its body down to -`b`. */
+  const isOneWay = (
+    table: DeviceTable,
+    d: readonly [number, number],
+    g: readonly [number, number],
+    b = 0,
+  ): boolean => {
+    const [vd, vg, vb] = [d, g, [-b, 0]].map(([low, high]): Range => ({ low, high }));
+    const pins = { gateOnSource: false, bodyOnSource: false };
+    return movesOneWay({ polarity: 'n', table, L, ...pins }, vd, vg, { low: 0, high: 0 }, vb);
+  };
+  /** The table with the current `to` at the stored points that `where` names. */
+  const changed = (
+    where: (at: Readonly<Record<'vgs' | 'vds' | 'vsb', number>>) => boolean,
+    to: (id: number) => number,
+  ): DeviceTable => {
+    const [id, vgs, vds, vsb] = ['id', 'vgs', 'vds', 'vsb'].map((q) => columnOf(n.grid, q)!);
+    const out = id.map((x, i) => (where({ vgs: vgs[i], vds: vds[i], vsb: vsb[i] }) ? to(x) : x));
+    return withColumns(n, { id: out });
+  };
+
+  it('is one way on the whole table of a transistor, of each channel type', () => {
+    expect(isOneWay(n, [0, 1.8], [0, 1.8], 0.9)).toBe(true);
+    const [low, high] = [-Infinity, Infinity];
+    const all: Range = { low, high };
+    const p = { polarity: 'p', table: signedMirrorDemo(n), L } as const;
+    const pins = { gateOnSource: false, bodyOnSource: false };
+    expect(movesOneWay({ ...p, ...pins }, all, all, all, all)).toBe(true);
+  });
+
+  it('is not shown where one stored point turns it, and only there', () => {
+    // Three times the current at a V_SB of 0.5 V, so it rises into these points.
+    const turned = changed(
+      ({ vsb }) => Math.abs(vsb - 0.5) < 1e-9,
+      (id) => 3 * id,
+    );
+    expect(isOneWay(turned, [0, 1.8], [0, 1.8], 0.9)).toBe(false);
+    expect(isOneWay(turned, [0, 1.8], [0, 1.8], 0.2)).toBe(true);
+  });
+
+  it('is not shown where the current is level with a voltage that can move', () => {
+    const level = changed(
+      ({ vgs }) => vgs > 1,
+      () => 1e-3,
+    );
+    expect(isOneWay(level, [0.5, 0.5], [0.2, 1.8])).toBe(false);
+    expect(isOneWay(level, [0.5, 0.5], [0.2, 0.9])).toBe(true);
+    expect(isOneWay(level, [0.5, 0.6], [0.2, 0.2])).toBe(true);
+  });
+
+  it('takes no current at a V_DS of 0 alone', () => {
+    expect(
+      isOneWay(
+        changed(
+          ({ vds }) => vds === 0,
+          () => 0,
+        ),
+        [0, 1.8],
+        [0, 1.8],
+      ),
+    ).toBe(true);
+    const off = changed(
+      ({ vds, vgs }) => vds < 0.15 || vgs < 0.3,
+      () => 0,
+    );
+    expect(isOneWay(off, [0, 1.8], [0.5, 1.8])).toBe(false);
+    expect(isOneWay(off, [0.5, 0.5], [0, 1.8])).toBe(false);
   });
 });
