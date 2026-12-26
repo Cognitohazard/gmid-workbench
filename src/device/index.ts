@@ -503,7 +503,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   }
 
   const [floor, ceiling] = gmIdRange(q.table, L);
-  const feasible = gm_id <= ceiling;
+  // At the ceiling itself, the rounding of the read can take gm/ID just past it.
+  const feasible = gm_id <= ceiling * (1 + 1e-12);
   const vgs = point.vgs;
   // A device where the table gives one gm/ID at several gate voltages is said to be there, however
   // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.

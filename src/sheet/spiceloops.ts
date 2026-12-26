@@ -6,7 +6,7 @@ import { grouped } from '@gmid/circuit-drawing';
 import { solveAt, withTies } from '../smallsignal/solve';
 import { componentTerms, given, transistorTerms } from '../smallsignal/terms';
 import { whyUnknown } from './flat';
-import type { SizedNetlist } from './spice';
+import type { NetlistElement, SizedNetlist } from './spice';
 import { GROUND } from './types';
 
 /** The gain of a loop, from the departure of the nodes to the gate [V/V]. */
@@ -48,17 +48,23 @@ function movesIn(
         const unknown = `the result has no ${quantity} of ${path || 'the transistor'}`;
         return () => ({ unknown });
       }
+  // A resistor of 0 Ω joins its two nodes, as a source does.
+  const joins = ({ kind, value }: NetlistElement): boolean =>
+    kind === 'V' || (kind === 'R' && value === 0);
   // The body of a transistor only adds to what its source does, so a table without gmb gives the same
   // direction.
   const terms = [
     ...net.devices.flatMap(({ path, on, quantities }) =>
       transistorTerms(path, on, { gmb: 0, ...quantities }),
     ),
-    ...net.elements.flatMap(({ name, kind, between, value }) =>
-      kind === 'R' ? componentTerms(name, kind, between, value ?? NaN) : [],
-    ),
+    ...net.elements.flatMap((element) => {
+      const { name, kind, between, value } = element;
+      return kind === 'R' && !joins(element)
+        ? componentTerms(name, kind, between, value ?? NaN)
+        : [];
+    }),
   ];
-  const ties = net.elements.flatMap(({ kind, between }) => (kind === 'V' ? [between] : []));
+  const ties = net.elements.filter(joins).map(({ between }) => between);
   const solved = solveAt({ terms, uncharged: [], ...withTies(ties, still) }, 0);
   const unsolved = { unknown: 'the small-signal circuit at DC has no solution' };
   if ('kind' in solved) return () => unsolved;

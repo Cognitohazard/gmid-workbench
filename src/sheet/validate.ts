@@ -27,6 +27,7 @@ import { partsOf } from './meaning';
 import { reach } from './graph';
 import { treeOf, type SheetTree } from './structure';
 import { expressionProblem, unitProblems } from './units';
+import { typedNumber, type Placed } from './forms';
 import { composedWiringProblems, nodesProblems, wiringRefusal } from './nodes';
 import {
   valuesSet,
@@ -315,26 +316,31 @@ function imposedRefusals(tree: SheetTree, path: string, expr: string): LevelRefu
 }
 
 /** A place of a tree, with the names of the members down to it. */
-interface PlaceAt<T extends LinedSheet | TransistorLine = LinedSheet | TransistorLine> {
+interface PlaceAt<
+  T extends LinedSheet | TransistorLine = LinedSheet | TransistorLine,
+> extends Placed {
   readonly at: T;
   readonly path: readonly string[];
 }
 
 /** A sheet and each place in its members, each after the one above it. */
-function placesOf(at: LinedSheet | TransistorLine, path: readonly string[] = []): PlaceAt[] {
+function placesOf(place: PlaceAt): PlaceAt[] {
+  const { at, path } = place;
   const members = path.length < MAX_BLOCK_DEPTH ? placeOf(at).members : [];
   return [
-    { at, path },
-    ...members.flatMap((m) => {
-      const below = belowOf(m);
-      return below ? placesOf(below, [...path, m.name]) : [];
+    place,
+    ...members.flatMap((member) => {
+      const below = belowOf(member);
+      return below
+        ? placesOf({ at: below, path: [...path, member.name], member, parent: place })
+        : [];
     }),
   ];
 }
 
 /** The sheets among them. */
 const sheetsOf = (sheet: LinedSheet): PlaceAt<LinedSheet>[] =>
-  placesOf(sheet).filter((x): x is PlaceAt<LinedSheet> => !isLine(x.at));
+  placesOf({ at: sheet, path: [] }).filter((x): x is PlaceAt<LinedSheet> => !isLine(x.at));
 
 /**
  * Whether validation refuses the netlist of the tree under `sheet`: an error of its own wiring or of
@@ -357,6 +363,23 @@ export function netlistRefused(sheet: LinedSheet): boolean {
     refused(wiringRefusal(sheet))
   );
 }
+
+/** Each resistor to which the typed values give a resistance that is not possible. What a parent sets in a
+ *  block decides it too, so it is asked of the whole tree. 0 Ω from them is a wire. */
+const resistanceProblems = (doc: LinedSheet): QAWarning[] =>
+  sheetsOf(doc).flatMap((place) =>
+    (place.at.elements ?? []).flatMap(({ name, kind, value }): QAWarning[] => {
+      const isWritten = kind !== 'R' || typeof value === 'number';
+      if (isWritten || !(typedNumber(value, place)! < 0)) return [];
+      const problem: QAWarning = {
+        rule: 'sheet-nodes',
+        severity: 'error',
+        message: `component "${name}": a resistance must be greater than 0`,
+        location: 'elements',
+      };
+      return [prefixBlockPath(place.path, problem)];
+    }),
+  );
 
 /** Whether each voltage that a sheet of the tree imposes can be imposed. A child's are asked here at the
  *  top, because what a parent sets in a block decides what the expressions of the child rest on. Each
@@ -432,11 +455,13 @@ function sheetProblems(sheet: LinedSheet, depth: number): QAWarning[] {
     ...displayUnitProblems(sheet),
     ...unitProblems(sheet),
     // The netlist of each sheet, and whether a child that states wiring is composed by a sheet that
-    // states its own. What an imposed voltage rests on, and whether every device is wired, are questions
-    // of the whole tree, so they are asked once, at the top.
+    // states its own. What a resistance is, what an imposed voltage rests on, and whether every device is
+    // wired are questions of the whole tree, so they are asked once, at the top.
     ...nodesProblems(sheet),
     ...composedWiringProblems(sheet),
-    ...(depth === 0 ? [...imposedProblems(sheet), ...wiringRefusal(sheet)] : []),
+    ...(depth === 0
+      ? [...resistanceProblems(sheet), ...imposedProblems(sheet), ...wiringRefusal(sheet)]
+      : []),
     // The composition interface, both ways: names read across a block boundary, and names this
     // sheet declares it exposes. Runs for every sheet — a leaf with no children still publishes.
     ...provideCoverage(sheet),

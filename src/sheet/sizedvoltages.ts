@@ -25,7 +25,7 @@ import { shiftsOfSized } from './tableshift';
 import { nodesOn } from './types';
 
 /** The operating points of a sheet with the searched voltages that they give. */
-export interface SizedVoltages extends Pick<OperatingPoints, 'isAll'> {
+export interface SizedVoltages extends Pick<OperatingPoints, 'isAll' | 'isJump'> {
   /** For each operating point, the value of each of these voltages, by its path. */
   readonly points: readonly ReadonlyMap<string, PointVoltage>[];
 }
@@ -47,8 +47,8 @@ export function sizedVoltages(
 ): SizedVoltages | undefined {
   const of = openedFor(circuit, among, limitsBy);
   if (!of) return undefined;
-  const { points, isAll } = of.open.pointsFor([...of.ways.values()].map(({ node }) => node));
-  return { isAll, points: points.map((point) => valuesAt(of.ways, point)) };
+  const found = of.open.pointsFor([...of.ways.values()].map(({ node }) => node));
+  return { ...found, points: found.points.map((point) => valuesAt(of.ways, point)) };
 }
 
 /**
@@ -139,7 +139,16 @@ export function sizedParts(circuit: Circuit, among: readonly string[]): SizedPar
     const nodes = [...own.values()].map(({ node }) => node);
     const { points, isAll } = open.pointsFor(nodes);
     const outside = isAll ? undefined : outsideOf(circuit, among, part, nodes, open);
-    if (outside) none.push({ ...part, outside });
+    if (outside) {
+      // Without the voltage at the end of the table, some of the others can still follow.
+      const alone = [...own].flatMap(([name, way]) => {
+        const point = onlyPoint(open.pointsAlone([way.node]));
+        return point ? [[name, valueOf(way, point)] as const] : [];
+      });
+      const isSome = alone.length < part.names.length;
+      if (isSome) for (const [name, value] of alone) found.set(name, value);
+      none.push({ ...part, names: part.names.filter((name) => !found.has(name)), outside });
+    }
     if (isAll && !points.length) none.push(part);
     if (isAll && points.length === 1)
       for (const [name, value] of valuesAt(own, points[0])) found.set(name, value);
@@ -158,14 +167,46 @@ function outsideOf(
 ): OutsideTable | undefined {
   const inTable = openedFor(circuit, among, 'in-table')?.open.pointsFor(nodes);
   if (!inTable?.isAll || inTable.points.length) return undefined;
-  const at = open.oneLeft(nodes);
-  if (!at) return undefined;
-  const reads = devices.flatMap(({ device, on, polarity, table }): OutsideTable[] => {
+  return open.someLeft(nodes).flatMap((at) => outsideAmong(devices, at))[0];
+}
+
+/** The voltages of some transistors that lie outside their tables, with the nodes of the circuit at `at`. */
+const outsideAmong = (
+  devices: CircuitPart['devices'],
+  at: ReadonlyMap<string, number>,
+): OutsideTable[] =>
+  devices.flatMap(({ device, on, polarity, table }): OutsideTable[] => {
     const [d, g, s, b] = nodesOn(on).map((w) => at.get(w) ?? NaN);
     const read = farthestOutside({ polarity, table }, { d, g, s, b });
     return read ? [{ device, ...read }] : [];
   });
-  return reads[0];
+
+/**
+ * Why a sheet has no numbers at one of the operating points that sizedVoltages gives: the voltage of a transistor that
+ * is outside its table there, and the searched voltages that depend on this transistor. Undefined where there is no
+ * such transistor. One that conducts backward does not count, because the search of one voltage after another can prove
+ * that the sheet has no design then.
+ */
+export function outsideAtPoint(
+  circuit: Circuit,
+  among: readonly string[],
+  point: ReadonlyMap<string, PointVoltage>,
+):
+  | { readonly names: readonly string[]; readonly outside: OutsideTable; readonly range: Range }
+  | undefined {
+  const of = openedFor(circuit, among);
+  const nodes = [...(of?.ways.values() ?? [])].map(({ node }) => node);
+  const found = of?.open
+    .pointsFor(nodes)
+    .points.find((p) => [...valuesAt(of.ways, p)].every(([x, { at }]) => at === point.get(x)?.at));
+  if (!of || !found) return undefined;
+  const at = new Map([...found].map(([w, voltage]) => [w, voltage.at]));
+  const past = [...of.ways].flatMap(([name, { node }]) => {
+    const [outside] = outsideAmong(of.open.partOf(node).devices, at);
+    return outside ? [{ name, outside }] : [];
+  });
+  if (!past.length) return undefined;
+  return { names: past.map(({ name }) => name), outside: past[0].outside, range: of.open.range };
 }
 
 /**
@@ -183,7 +224,7 @@ export function noneWithError(
   const { reads, gaps } = shiftsOfSized(devices);
   const [gap = isKnown ? gapIn(of, devices) : widthOfTable(circuit, names)] = gaps.verdict;
   const allows = isKnown && !gap ? of.open.canHaveOne(nodes) : undefined;
-  if (allows === false) return { shown: true, checks: [] };
+  if (allows === false) return { shown: true };
   // A design can be simulated where no search is left for a size.
   const isSized = among.every((name) => of?.ways.has(name));
   return {
@@ -275,10 +316,25 @@ interface Opened {
 const isSimplified = ({ levels }: Circuit): boolean =>
   [...levels.values()].some((level) => level.bySimplification);
 
+const OPENED = new WeakMap<Circuit, Map<string, Opened | undefined>>();
+
+/** The same circuit is asked for its points first, and then why some of its parts have none. */
 function openedFor(
   circuit: Circuit,
   among: readonly string[],
   limitsBy: LimitsBy = 'table',
+): Opened | undefined {
+  let known = OPENED.get(circuit);
+  if (!known) OPENED.set(circuit, (known = new Map()));
+  const key = [limitsBy, ...among].join(' ');
+  if (!known.has(key)) known.set(key, opened(circuit, among, limitsBy));
+  return known.get(key);
+}
+
+function opened(
+  circuit: Circuit,
+  among: readonly string[],
+  limitsBy: LimitsBy,
 ): Opened | undefined {
   if (isSimplified(circuit)) return undefined;
   const waitsFor = (name: string, left: readonly string[]): boolean =>

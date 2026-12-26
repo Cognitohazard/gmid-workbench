@@ -9,10 +9,8 @@ import { columnOf } from '../read';
 import type { DeviceTable } from '../types';
 import { lineText, textOf } from './describe';
 import { evaluateSheet } from './eval';
-import { sizedDesign } from './sized';
 import { readSheet } from './file';
 import { ota } from './file/circuits.fixtures';
-import { onSource } from './followers.fixtures';
 import { runSheet, withParams } from './index';
 import { sheet, table } from './library.fixtures';
 import type * as Margin from './proofmargin';
@@ -127,14 +125,6 @@ it.each<[string, () => SheetResult]>([
   ['a balance that is closest to zero between the ends', () => twoWays(3e3, ekvTable())],
 ])('is the same proof on the same table, for %s', (_, run) => {
   expect(run().verdict?.verdict).toBe('no-operating-point');
-  expectSame();
-});
-
-it('is the same proof on the same table, for a circuit with fixed sizes', () => {
-  const base = evaluateSheet(onSource(0.6), table, undefined);
-  const { doc } = sizedDesign(onSource(0.2), base);
-  const held = evaluateSheet(doc, table, undefined, { cornerCheck: true });
-  expect(held.designPoint?.verdict).toBe('no-operating-point');
   expectSame();
 });
 

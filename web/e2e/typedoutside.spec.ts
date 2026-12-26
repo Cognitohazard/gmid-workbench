@@ -20,7 +20,7 @@ async function ota(page: Page): Promise<Locator> {
   await loadDemoPair(page);
   await addSheet(page, '5T OTA');
   const panel = page.locator('.sheet').first();
-  await expect(verdict(panel)).toContainText('at tt', { timeout: 20_000 });
+  await expect(verdict(panel)).toContainText('at tt');
   return panel;
 }
 const verdict = (panel: Locator) => panel.locator('[data-verdict-sentence]');

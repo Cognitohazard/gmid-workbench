@@ -7,6 +7,7 @@ import {
   setPickerBound,
   closeSettings,
   addSheet,
+  LONG_WAIT,
 } from './helpers';
 import { requirement, valueField } from './circuit';
 
@@ -27,10 +28,6 @@ const NOT_SEARCHABLE = [
 const SEARCHABLE = ['stages', 'otas', 'multistage']
   .flatMap((d) => readdirSync(`../sheets/${d}`).map((f) => `${d}/${f}`))
   .filter((f) => /^[^.]+\.json$/.test(f) && !NOT_SEARCHABLE.includes(f)).length;
-
-// The first test searches the whole library on the main thread, so it spends many seconds inside
-// one click. The panel must stay responsive while that happens.
-test.describe.configure({ timeout: 180_000 });
 
 /** The title of a sheet, which a field of its panel holds. */
 const titleOf = (panel: Locator) => panel.getByLabel('Title of the sheet');
@@ -139,14 +136,13 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
 
   // Progressive: rows land while the run is still going (the stop button is still up).
-  // The first sheet takes about 1.6 s alone, and more than 5 s beside other tests.
   const rows = pk.locator('tr.row');
-  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+  await expect(rows.first()).toBeVisible();
   await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
 
   // ...and the run finishes on its own, one candidate per searchable sheet.
   await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
-    timeout: 150_000,
+    timeout: LONG_WAIT,
   });
   // Idle again, and still naming the condition the next search would answer about.
   await expect(pk.locator('.go .pbtn')).toHaveText(`Search ${SEARCHABLE} sheets at tt`);
@@ -285,7 +281,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
     await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
     await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
     await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
-      timeout: 120_000,
+      timeout: LONG_WAIT,
     });
   };
   // The evaluations end each search here, and not the clock, so the result is the same on every
@@ -383,7 +379,7 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
 
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
   await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
-    timeout: 120_000,
+    timeout: LONG_WAIT,
   });
   await expect(pk.locator('tr.row')).toHaveCount(SEARCHABLE);
 
@@ -404,7 +400,7 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
   await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
   await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
-    timeout: 120_000,
+    timeout: LONG_WAIT,
   });
   await expect(pk.locator('tr.row')).toHaveCount(SEARCHABLE);
 
@@ -446,7 +442,7 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await setPickerBound(page, 'msBudget', '30');
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
   await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
-    timeout: 120_000,
+    timeout: LONG_WAIT,
   });
   await expect(pk.locator('tr.row')).toHaveCount(SEARCHABLE);
 

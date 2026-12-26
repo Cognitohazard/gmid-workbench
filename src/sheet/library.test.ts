@@ -290,7 +290,8 @@ describe('sheet library: vetting lints', () => {
           'V(ar)': ['casc_nr', 1, 'cbn', 'V_c'],
           'V(br)': ['casc_pr', -1, 'cbp', 'V_b'],
         },
-        [],
+        // The mirror node.
+        ['V(x)'],
       ],
       [
         'otas/folded-cascode-ota.json',
@@ -300,8 +301,8 @@ describe('sheet library: vetting lints', () => {
           'V(cr)': ['ncasc_r', 1, 'cbn', 'ref__vgs'],
           'V(foldr)': ['pcasc_r', -1, 'cbp', 'V_b'],
         },
-        // The PMOS bias line the folding sources share is derived from the reference, and solved.
-        ['V(vbp)'],
+        // The mirror node, and the PMOS bias line that the folding sources share.
+        ['V(x)', 'V(vbp)'],
       ],
     ];
     for (const [file, gates, more] of cases) {

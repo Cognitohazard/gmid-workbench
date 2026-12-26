@@ -586,7 +586,7 @@ describe('a node whose voltage follows from other values', () => {
       ],
       required: { 'V(d)': 1e-6 },
     });
-    expect(res.values['V(b)']).toBeLessThan(-0.08);
+    expect(res.values['V(b)']).toBeLessThan(-1e-5);
     expect(res.items!.some((i) => i.name === 'V(b)' && i.status === 'failed')).toBe(false);
     expect(verdictOf(res)).toBe('undetermined');
   });

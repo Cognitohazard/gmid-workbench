@@ -342,6 +342,53 @@ input[aria-invalid='true'] {
   border-color: var(--fail);
   background: var(--fail-tint);
 }
+/* ---------- A row of controls on a sheet, and what stands for a result that is being calculated. */
+.sctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+}
+.scorners,
+.stools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+.stools {
+  min-height: var(--h-button);
+}
+.sbusy {
+  font-size: var(--head);
+  font-style: italic;
+  color: var(--muted);
+  animation: sbusy 1.2s ease-in-out infinite alternate;
+}
+@keyframes sbusy {
+  from {
+    color: var(--faint);
+  }
+  to {
+    color: var(--muted);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sbusy {
+    animation: none;
+  }
+}
+/* ---------- What a sheet says about a chart or a map: a caption, and a sentence on its own. */
+.scap {
+  font-size: calc(0.76rem * var(--text-scale));
+  color: var(--muted);
+}
+.feas {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: calc(0.78rem * var(--text-scale));
+  color: var(--muted);
+}
 /* ---------- A note that opens on a click: the reason a value is missing, or the detail behind a
    cell. A disclosure (details/summary), so it is reached by keyboard and touch, never only under
    the pointer. .cwhy sits inline in a row or cell until it is opened. */

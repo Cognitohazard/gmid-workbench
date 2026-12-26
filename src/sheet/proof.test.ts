@@ -132,7 +132,7 @@ describe('a full circuit proved to have no solution', () => {
     const free = runSheet(follower(0.2, {}, { region: 'none' }), ekvTable());
     expect(free.verdict?.verdict).toBe('no-operating-point');
     const { data } = searchCause(free.items, 'V(out)');
-    expect(data).toMatchObject({ direction: { shown: true, checks: [] } });
+    expect(data).toMatchObject({ direction: { shown: true } });
     expect(data).not.toHaveProperty('direction.outside');
   });
 

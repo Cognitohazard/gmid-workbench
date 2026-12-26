@@ -172,7 +172,7 @@ test('while a length is searched, the numbers have no verdict, and the search ca
   await expect(row('checks.1').locator('.g')).toBeVisible();
   await under.getByRole('button', { name: 'find again' }).click();
   // Each trial is calculated at six corners.
-  await expect(under).toHaveText('Av sets it', { timeout: 30_000 });
+  await expect(under).toHaveText('Av sets it');
   await expect(line).toContainText('Compliant at 2 of 2 conditions');
 });
 
@@ -414,7 +414,7 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('for gm/ID of M1 from', { timeout: 60_000 });
+  await expect(sweep).toContainText('for gm/ID of M1 from');
 });
 
 /** The OTA with an equation that reads the capacitance of its mirror node, and a requirement on it. */

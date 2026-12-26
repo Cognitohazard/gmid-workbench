@@ -362,7 +362,7 @@ A component is a resistor, a capacitor or an ideal source between two nodes:
 
 The order of the two nodes matters for a source. The current of `I` flows through the source from the first node to the second one. The voltage of `V` is that of the first node above the second one. So `["tail", "gnd"]` is a tail current source that takes current out of `tail`.
 
-A resistance is above zero, and a capacitance is zero or more. An expression reads the value of a component by its name, as in `1/(2*pi*R1*CL)`. If a value in `params` has the same name, the expression reads that one.
+A number that the sheet writes for a resistance is above zero, and a capacitance is zero or more. A design can give a resistance of 0 Ω, and so can an expression over typed values. The tool then reads the resistor as a wire. A resistance below zero is an error. An expression reads the value of a component by its name, as in `1/(2*pi*R1*CL)`. If a value in `params` has the same name, the expression reads that one.
 
 A capacitor has no effect on the DC voltages. [`C(x)`](#the-capacitance-of-a-node-cx) counts it.
 
@@ -828,11 +828,17 @@ Three or more such values are searched in turn, for at most 20 rounds. They star
 
 ### Node voltages that follow from known sizes
 
-At a corner or at the end of an operating range, all sizes are known. The tool then finds the node voltages together. Each one starts with the full range between the supplies. The tool removes each part of a range in which the currents at a node can't balance.
+At a corner or at the end of an operating range, all sizes are known. The tool then finds the node voltages together. Each one starts with the full range between the supplies. The tool removes each part of a range in which the currents at a node can't balance. Where nothing more can be removed, it halves the widest range and goes on with both halves. It starts from no guess, and the order of the voltages does not change the result.
 
-What is left is every operating point within these limits. If nothing is left, also with the table error, the design has no operating point there. If one point is left, the tool takes it. If several are left, [the sheet chooses one](#several-operating-points). If the tool could not try every part of the ranges, it searches as at the design point. It also does this where KCL does not give the voltages, for example where a required `M5.gm` sets the gate voltage of the tail transistor. A voltage source whose value is a formula of a node voltage is another example. A note says so if it leaves out a voltage that another operating point could have.
+What is left is every operating point within these limits. If nothing is left, also with the table error, the design has no operating point there. If one point is left, the tool takes it. If several are left, [the sheet chooses one](#several-operating-points). If a transistor is outside its table at each of them, the verdict is undetermined, and the reason names the transistor.
 
-If a requirement fails at the point that the tool found, or a value misses its typed range there, another operating point can satisfy it. The verdict is then undetermined. The sheet keeps the numbers of the point that it found. A requirement that does not depend on these voltages fails at every point, so it decides the verdict.
+In three cases, the tool can't show that it found every operating point. A note then says that another one is possible.
+
+- The tool stops after 400,000 readings of the limits of a current. It then uses the points that it found.
+- The current of a table jumps over zero, for example because of noise. The currents then balance at no voltage there.
+- KCL does not give the voltages. An example is a tail transistor that gets its gate voltage from a required `M5.gm`. A voltage source whose value is a formula of a node voltage is another example. The tool then searches for the voltages one after another.
+
+If each point that the tool found misses a requirement or a typed range, another operating point can satisfy it. The verdict is then undetermined. This is also the verdict if the circuit can leave the only point that the tool found. The sheet keeps the numbers of that point. A requirement that does not depend on these voltages fails at every point, so it decides the verdict.
 
 ### Several operating points
 

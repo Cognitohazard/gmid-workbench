@@ -1723,6 +1723,11 @@ export interface PointsStanding {
   /** At how many of them the sheet could not be calculated, and nothing is known to fail there. Absent where
    *  there is none. */
   readonly unknown?: number;
+  /** Not every value of each voltage could be tried, so there can be more points. */
+  readonly isUntried?: true;
+  /** The circuit leaves the only one at which everything holds, or the only one that was found, with the reads of
+   *  the tables as they are. */
+  readonly isLeft?: true;
 }
 
 /** Every operating point of a circuit whose known sizes give several. */

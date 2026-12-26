@@ -15,9 +15,6 @@ import {
 // sheet's, the choices of the designer are fields, and a change goes into the sheet.
 
 const SCREENS = 'e2e/__screens__';
-// A feasible range takes some seconds, and more on a machine with other work.
-test.describe.configure({ timeout: 90_000 });
-
 const bar = (page: Page): Locator => page.locator('[data-viewbar]');
 const list = (page: Page): Locator => page.locator('[data-transistor-select]');
 const charts = (page: Page): Locator => page.locator('#pane-viewer .pchart');
@@ -52,7 +49,7 @@ async function type(page: Page, q: string, text: string): Promise<void> {
 }
 /** Waits until the sheet has calculated its last change. */
 const settled = (page: Page): Promise<void> =>
-  expect(sizingFields(page).locator('.row.pending')).toHaveCount(0, { timeout: 30_000 });
+  expect(sizingFields(page).locator('.row.pending')).toHaveCount(0);
 
 test('the name of a transistor opens its curves at the point that the sheet calculated', async ({
   page,
@@ -218,9 +215,7 @@ test('a click on the bar calculates the feasible range of a choice, on the curve
   await reach(page, 'M1.gm_id')
     .getByRole('button', { name: /find the range/ })
     .click();
-  await expect(range(page, 'M1.gm_id')).toHaveText(/^[\d.]+ to [\d.]+/, {
-    timeout: 60_000,
-  });
+  await expect(range(page, 'M1.gm_id')).toHaveText(/^[\d.]+ to [\d.]+/);
   await expect(reach(page, 'M1.gm_id').locator('[data-limit]')).not.toHaveCount(0);
   await expect(key).toHaveText('feasible gm/ID');
   await expect(charts(page).first()).toHaveAttribute('data-span', '');
@@ -228,7 +223,7 @@ test('a click on the bar calculates the feasible range of a choice, on the curve
   await reach(page, 'L_M1')
     .getByRole('button', { name: /find the range/ })
     .click();
-  await expect(key).toHaveText(/feasible gm\/ID\s+feasible L/, { timeout: 60_000 });
+  await expect(key).toHaveText(/feasible gm\/ID\s+feasible L/);
   // The upright mark goes through the point.
   const at = await pointOnCurve(charts(page).first());
   const span = JSON.parse((await charts(page).first().getAttribute('data-span'))!) as number[];

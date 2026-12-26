@@ -20,9 +20,6 @@ const RESULTS = [...EQUATIONS, ...GROUPS.flatMap(([, names]) => names)];
 test('a quantity of a transistor has its name and its unit in the sweep and in the map', async ({
   page,
 }) => {
-  // The first sweep after the server starts waits for it to build the worker, up to 30 s. The waits in
-  // this test allow 60 s.
-  test.slow();
   const { panel, line } = await open(page, whole());
   await expect(line).toContainText('Compliant at tt');
   await sheetTab(panel, 'sweep');
@@ -31,7 +28,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
   // The list has the same names before and after the curves are calculated.
   const plot = panel.locator('[data-plot]');
   await expect(plot.locator('option')).toHaveText(['margins', ...RESULTS]);
-  await expect(panel.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(panel.locator('.pchart canvas')).toBeVisible();
   await expect(plot.locator('option')).toHaveText(['margins', ...RESULTS]);
   await expect(plot.locator(':scope > option')).toHaveText(['margins', ...EQUATIONS]);
   const groups = plot.locator('optgroup');
@@ -53,9 +50,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
   await colour.selectOption({ label: 'gds of M4' });
   // The rows that are finished already have their colours.
   await panel.locator('[data-draw-map]').click();
-  await expect(panel.locator('[data-map-scale]')).toContainText(/S\s+gds of M4/, {
-    timeout: 60_000,
-  });
+  await expect(panel.locator('[data-map-scale]')).toContainText(/S\s+gds of M4/);
   await panel.screenshot({ path: `${SCREENS}/results-map.png` });
 });
 
@@ -64,9 +59,7 @@ test('the Sensitivity tab lists the same results', async ({ page }) => {
   await expect(line).toContainText('Compliant at tt');
   await sheetTab(panel, 'sensitivity');
   const all = panel.locator('[data-all-results]');
-  await expect(all.locator('> summary')).toHaveText(`All ${RESULTS.length} results`, {
-    timeout: 60_000,
-  });
+  await expect(all.locator('> summary')).toHaveText(`All ${RESULTS.length} results`);
   await all.locator('> summary').click();
   await expect(all.locator('[data-result]')).toHaveText(RESULTS);
 
@@ -74,9 +67,9 @@ test('the Sensitivity tab lists the same results', async ({ page }) => {
   const properties = panel.locator('[data-device-properties]');
   await properties.locator('> summary').click();
   const found = ['V(out)', 'V(tail)'];
-  await expect(properties.locator('[data-row-group="results"]')).toHaveText(
-    [...RESULTS.filter((name) => !found.includes(name)), ...found],
-    { timeout: 60_000 },
-  );
+  await expect(properties.locator('[data-row-group="results"]')).toHaveText([
+    ...RESULTS.filter((name) => !found.includes(name)),
+    ...found,
+  ]);
   await panel.screenshot({ path: `${SCREENS}/results-properties.png` });
 });

@@ -592,9 +592,9 @@ function evaluateNode(
   if (opts.imposed || opts.perturb || opts.near || opts.parts)
     return { ...resultOf(first), ...listedIn(first) };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
-  const res = chosenSolution({ first, resultOf, solve }, opts.cornerCheck);
-  const isLeft = leavesPoint(run.circuit, solvedValuesIn(res));
-  return isLeft ? { ...res, leavesPoint: 'not-compared' } : res;
+  const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
+  const res = chosenSolution({ first, resultOf, solve, leaves }, opts.cornerCheck);
+  return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
 }
 
 /** What the result of an evaluation says of the operating point that it stands at. */

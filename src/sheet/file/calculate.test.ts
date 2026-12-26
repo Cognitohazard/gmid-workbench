@@ -426,9 +426,9 @@ describe('an amplifier with a fixed width for each transistor', () => {
   };
 
   it.each([
-    ['otas/current-mirror-ota', [['V(nmir)', 'V(tail)'], ['V(out)']]],
-    ['otas/five-transistor-ota', [['V(out)', 'V(tail)']]],
-  ])('has the voltages of the design, with few searches at a time: %s', (path, sets) => {
+    ['otas/current-mirror-ota', [['V(mirn)', 'V(mirp)', 'V(tail)'], ['V(nmir)'], ['V(out)']]],
+    ['otas/five-transistor-ota', [['V(mir)', 'V(out)', 'V(tail)']]],
+  ])('has the voltages of the design, with every node searched: %s', (path, sets) => {
     const [file, was] = withSizes(path);
     const is = calculated(file).values;
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
@@ -1908,11 +1908,11 @@ it('names the voltage that was not found where a transistor waits for another on
   );
   const { lines } = readSheet({ ...sheet, params });
   const [low] = evaluateSheet(lines!, table, undefined, { settings }).rangeEnds!;
-  // The search for the drain voltage of the input pair fails, so its tail voltage is not calculated either.
+  // The search for a drain voltage of the input pair fails, so its tail voltage is not calculated either.
   for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])
     expect([name, noValueText(low.items!, name)]).toEqual([
       name,
-      'Not calculated, because no value was found for V(fold).',
+      'Not calculated, because no value was found for V(foldr).',
     ]);
 });
 

@@ -40,9 +40,12 @@ export interface Match {
   readonly b: number;
 }
 
-/** How far a ratio of two sizes may be from another one before the two differ. */
-const RATIO_TOL = 1e-6;
-const near = (x: number | undefined, y: number | undefined): boolean =>
+/** How far a ratio of two sizes may be from another one before the two differ. A search for a voltage stops
+ *  within some microvolts. At a gm/ID of 25 per volt, two calculated widths of one size can then differ by a
+ *  few parts in 100,000. */
+const RATIO_TOL = 1e-4;
+/** Whether two ratios of sizes are the same. */
+export const isSameRatio = (x: number | undefined, y: number | undefined): boolean =>
   x !== undefined && y !== undefined && Math.abs(x / y - 1) <= RATIO_TOL;
 
 /**
@@ -68,7 +71,7 @@ export function matchesOf(
     return { polarity: p.kind, nodes: { d, g, s } };
   });
   const all = [...parts.keys()].filter((i) => /^(n|p|npn|pnp)$/.test(parts[i].kind));
-  const equal = (a: number, b: number): boolean => near(ratio(a, b), 1);
+  const equal = (a: number, b: number): boolean => isSameRatio(ratio(a, b), 1);
   const swapped = halvesOf(parts, held, equal)
     .flatMap(({ mates }) => mates.filter(([a]) => isTransistor(parts[a])))
     .map(([a, b]) => (a < b ? [a, b] : [b, a]));
@@ -137,7 +140,9 @@ function mirrorsIn(
     for (const group of grouped(stacked, (i) => transistors[i].nodes.g).values()) {
       const apart: number[][] = [];
       for (const i of group)
-        add(apart, i, (first) => near(ratio(first, i), ratio(under.get(first)!, under.get(i)!)));
+        add(apart, i, (first) =>
+          isSameRatio(ratio(first, i), ratio(under.get(first)!, under.get(i)!)),
+        );
       for (const m of apart) {
         if (m.every((i) => transistors[i].nodes.s === transistors[m[0]].nodes.s)) continue;
         mirrors.push(m);

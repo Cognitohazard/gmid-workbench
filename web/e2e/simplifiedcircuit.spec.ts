@@ -256,7 +256,7 @@ async function unsettled(page: Page) {
   await addSheet(page, title);
   const sp = page.locator('.grid .panel').last();
   const reason = sp.locator('[data-verdict-reason]');
-  await expect(reason.locator('.slead')).toContainText('Undetermined at tt', { timeout: 60_000 });
+  await expect(reason.locator('.slead')).toContainText('Undetermined at tt');
   const why = reason.locator('[data-why]');
   return { sp, reason, why, offer: why.locator('[data-separate]') };
 }
@@ -264,7 +264,6 @@ async function unsettled(page: Page) {
 test('where voltages do not settle, the reason offers to ignore drain effects, and Undo takes it back', async ({
   page,
 }) => {
-  test.setTimeout(120_000);
   const { sp, why, offer } = await unsettled(page);
   await why.locator('summary').click();
   await expect(offer).toHaveText(
@@ -277,19 +276,18 @@ test('where voltages do not settle, the reason offers to ignore drain effects, a
   await expect(section).toBeInViewport();
   await expect(section.getByLabel('Where drain effects are ignored')).toBeVisible();
   // The line is gone, and the rest of the reason stays.
-  await expect(section).toContainText('On the simplified circuit', { timeout: 60_000 });
+  await expect(section).toContainText('On the simplified circuit');
   await expect(offer).toHaveCount(0);
   await expect(why).toContainText('depend on');
 
   await sp.getByRole('button', { name: 'Undo' }).click();
   await expect(section).toHaveText('+ ignore drain effects');
-  await expect(offer).toHaveCount(1, { timeout: 60_000 });
+  await expect(offer).toHaveCount(1);
 });
 
 test('voltages that do not settle say why in the verdict line, and there is no map', async ({
   page,
 }) => {
-  test.setTimeout(120_000);
   const { sp, reason, why } = await unsettled(page);
   await expect(reason.locator('.slead')).toHaveText(
     /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(cr\)\s*$/,

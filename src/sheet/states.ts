@@ -488,8 +488,8 @@ export interface SeveralPointsData extends PointsStanding {
   readonly members: readonly SearchData[];
   /** How many operating points the circuit has, or how many were found. */
   readonly points: number;
-  /** Not every value of these voltages could be tried, and no operating point that was found passes. */
-  readonly untried?: true;
+  /** The voltages for which not every value could be tried (isUntried). */
+  readonly untried?: readonly Pick<SearchData, 'path' | 'unknown'>[];
 }
 
 /** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give

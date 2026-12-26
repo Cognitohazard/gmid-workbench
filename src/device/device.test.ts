@@ -137,6 +137,13 @@ describe('sizeDevice (bind-any-2)', () => {
     );
   });
 
+  it('is feasible at the ceiling itself, where the rounding of a gate voltage of 0 V takes it past it', () => {
+    const table = generateDemoDevice();
+    const L = table.grid.axes[0].values[1];
+    for (let i = 0; i < 30; i++)
+      expect(sizeDevice({ table, L, vgs: (i * Number.EPSILON) / 4, W: 1e-6 }).feasible).toBe(true);
+  });
+
   it('guards an id==0 (infinite-ratio) sample so the gm/ID ceiling stays finite', () => {
     // A slice carrying one id==0 sample: gm/id there is ∞. Before the guard the ceiling
     // scan took max = Infinity, so feasibility (gm_id <= ceiling) was vacuously true.

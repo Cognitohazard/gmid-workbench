@@ -110,23 +110,26 @@ interface Choice {
   readonly resultOf: (solution: Solution) => SheetResult;
   /** Solves the sheet once more from another start. */
   readonly solve: (from: StartIn) => Solution;
+  /** Whether the circuit leaves the operating point of a result by itself. */
+  readonly leaves: (res: SheetResult) => boolean;
 }
 
 /** The result of a sheet at the solution that is its design. A run that holds hardware keeps the value that each of
  *  its searches found (`isHeld`). */
 export function chosenSolution(choice: Choice, isHeld = false): SheetResult {
-  const { first, resultOf } = choice;
+  const { first, resultOf, leaves } = choice;
   if (first.points) return atPoint(choice, first.points);
   const { res, untried } = isHeld
     ? { res: resultOf(first), untried: first.untried }
     : atValue(choice);
-  const missed = untried && missedIn(res);
-  if (!missed?.size) return res;
+  if (!untried) return res;
+  const missed = missedIn(res);
+  if (!missed.size) return leaves(res) ? resultOf(untried.asOneOf(missed)) : res;
   // What misses without the voltages that were not all tried misses at every operating point. Another one can meet
   // the rest.
-  const everywhere = missedIn(resultOf(untried!.without()));
+  const everywhere = missedIn(resultOf(untried.without()));
   const open = new Set([...missed].filter((key) => !everywhere.has(key)));
-  return open.size ? resultOf(untried!.asOneOf(open)) : res;
+  return open.size ? resultOf(untried.asOneOf(open)) : res;
 }
 
 const missedIn = (res: SheetResult): ReadonlySet<string> => standingOf(res.items ?? []).missed;
@@ -157,10 +160,11 @@ interface TriedPoint extends Standing, Pick<ListedPoint, 'voltages'> {
  * The design is the only operating point at which everything holds. A circuit is at one point at a time, and nothing
  * in the sheet says which one where several pass, so none is taken then. A point at which something has no number
  * could pass too. If each point misses something, the sheet shows the one that misses the least. No choice changes
- * that verdict.
+ * that verdict. But where not every range was tried, none is taken then, because one that was not found can pass.
+ * Nor is the only one that passes, if the circuit leaves it.
  */
 function atPoint(
-  { first, resultOf, solve }: Choice,
+  { first, resultOf, solve, leaves }: Choice,
   points: readonly PointVoltages[],
 ): SheetResult {
   if (points.length > MOST_POINTS) return { ...resultOf(first), ...listedIn(first) };
@@ -184,7 +188,11 @@ function atPoint(
     [...open].some((i) => !tried.every((other) => other.open.has(i)));
   const unbroken = tried.filter(({ misses }) => !misses.length);
   const passing = unbroken.filter((t) => !isOpen(t));
-  const taken = unbroken.length > 1 ? undefined : (unbroken[0] ?? leastBroken(tried));
+  // Where each one misses something, one that was not found can still pass.
+  const least = first.isUntried ? undefined : leastBroken(tried);
+  const isLeft =
+    !!first.isUntried && !!passing.length && unbroken.length === 1 && leaves(passing[0].res);
+  const taken = unbroken.length > 1 || isLeft ? undefined : (unbroken[0] ?? least);
   const others = tried.filter((t) => !passing.includes(t));
   const isByRegion = others.length && others.every(({ misses }) => misses[0]?.kind === 'region');
   const unknown = unbroken.length - passing.length;
@@ -193,6 +201,8 @@ function atPoint(
       ? { passing: { fits: passing.length, by: isByRegion ? 'region' : 'requirement' } }
       : {}),
     ...(unknown ? { unknown } : {}),
+    ...(first.isUntried ? { isUntried: true } : {}),
+    ...(isLeft ? { isLeft } : {}),
   };
   return {
     ...(taken?.res ?? resultOf(first.withStanding(standing))),

@@ -5,7 +5,9 @@
 // one gives what is calculated after the result is on the screen. The last answer stays until the next
 // one arrives.
 //
-// The parts of the panel read the results here, and ask for their own jobs through `ask`.
+// The parts of the panel read the results here (Calculation). They start no job: a host that the panel
+// creates asks for each (CalculationHost), because the job of a part would go to the worker before the
+// verdict.
 //
 // Call once during component init (it registers $effect).
 
@@ -13,7 +15,9 @@ import {
   addressOf,
   conditionLabelIn,
   conditionTextIn,
+  finds,
   openLength,
+  paramLabelOf,
   sameCondition,
   selectedRange,
   selectionRun,
@@ -40,6 +44,7 @@ import { rangeQueue, type RangeQueue } from './rangeQueue.svelte';
 import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
 import type { JobKind, JobResults } from './sheetjobs';
 import { solverSettings } from './solver.svelte';
+import { keptSentence, type KeptLength } from './sweepwords';
 
 /** The jobs that a panel asks for itself. The other jobs are asked for, and their failures said, by the
  *  table errors (errorHost). */
@@ -80,23 +85,10 @@ export interface RunInputs {
   readonly tables: string;
 }
 
-export interface CalculationHost {
-  /** The first worker, and the second one, which calculates what comes after the result. */
-  readonly evaluator: SheetEvaluator;
-  readonly background: SheetEvaluator;
-  /** Request `job` from the first worker and pass its answer to `answer`, with the request it answers —
-   *  what each site reads to tell whether the answer still belongs on screen. `about` is what the request
-   *  is about beyond its job (see SheetEvaluator.request). When there is no job (nothing to evaluate),
-   *  withdraw the request and clear the answer. */
-  ask<K extends PanelJob, A = undefined>(
-    kind: K,
-    job: JobOf<K> | undefined,
-    answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
-    about?: A,
-  ): void;
-  /** Says that a job stopped on an error, and that one of its kind gave an answer or is asked for again. */
-  failed(kind: PanelJob, error: string): void;
-  answered(kind: PanelJob): void;
+/** What the panel and its parts read of the calculation. */
+export interface Calculation {
+  /** Whether a job of this kind waits or runs in the first worker. */
+  busy(kind: JobKind): boolean;
   /** The jobs that stopped before they gave an answer, each as the sentences of its line in the error
    *  banner. An entry stays until a job of its kind answers, or is no longer asked for. */
   readonly stoppedLines: readonly string[];
@@ -106,6 +98,18 @@ export interface CalculationHost {
   /** The numbers on screen are not the design's: a length is being found, or the design at the length
    *  just found is being calculated. They are then grey, with no mark of pass or fail and no verdict. */
   readonly waiting: boolean;
+  /** The found length that every sample of a sweep and every design of a map keeps, because the search does
+   *  not run again at each value, and what is said of it. It is read from the sheet that the sweep or the
+   *  map was made from. */
+  keptBy(
+    job:
+      | {
+          readonly doc: Pick<LinedSheet, 'params'>;
+          readonly param: string;
+          readonly param2?: string;
+        }
+      | undefined,
+  ): { length?: KeptLength; note: string };
 
   /** Which sheet the panel holds: a new number each time a sheet is picked into it, while an edit keeps
    *  it. A verdict belongs on screen only while it answers this sheet, so picking another sheet does not
@@ -189,6 +193,30 @@ export interface CalculationHost {
   readonly outsideRanges: RangeQueue<JobResults['worksover']>;
 }
 
+/** Requests `job` from the first worker and passes its answer to `answer`, with the request it answers, from
+ *  which a caller tells whether the answer still belongs on the screen. `about` is what the request is about
+ *  beyond its job (see SheetEvaluator.request). Without a job, it withdraws the request and clears the
+ *  answer. */
+type Ask<J extends PanelJob> = <K extends J, A = undefined>(
+  kind: K,
+  job: JobOf<K> | undefined,
+  answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
+  about?: A,
+) => void;
+
+/** The calculation with its workers, for the hosts that ask for more jobs. */
+export interface CalculationHost extends Calculation {
+  /** The first worker, and the second one, which calculates what comes after the result. */
+  readonly evaluator: SheetEvaluator;
+  readonly background: SheetEvaluator;
+  /** Only for the kinds that no host asks for otherwise: a worker keeps one request of each kind, and a new
+   *  one replaces it. */
+  readonly ask: Ask<'sweep'>;
+  /** Says that a job stopped on an error, and that one of its kind gave an answer or is asked for again. */
+  failed(kind: PanelJob, error: string): void;
+  answered(kind: PanelJob): void;
+}
+
 type CornerRun = ReturnType<typeof selectionRun<LinedSheet>>;
 
 export function calculationHost({
@@ -254,7 +282,18 @@ export function calculationHost({
     search.state === 'finding' || (search.state === 'found' && evaluator.busy('run')),
   );
 
-  const ask: CalculationHost['ask'] = (kind, job, answer, about) => {
+  const keptBy: CalculationHost['keptBy'] = (job) => {
+    const { open } = search;
+    const p = job?.doc.params.find((q) => q.name === open);
+    const value = p && (finds(p) ? p.found?.value : p.value);
+    if (!open || open === job?.param || open === job?.param2 || !Number.isFinite(value))
+      return { note: '' };
+    const length = { name: paramLabelOf(cfg, open), value: value! };
+    const isCurrent = search.state === 'found' && length.value === shownParam(open)?.value;
+    return { length, note: keptSentence(length, isCurrent) };
+  };
+
+  const ask: Ask<'run' | 'sweep'> = (kind, job, answer, about) => {
     if (!job || !primary) {
       evaluator.cancel(kind);
       answered(kind);
@@ -277,6 +316,8 @@ export function calculationHost({
   /** The sheet that every question is asked of: with the lengths that belong to it now, and with its
    *  whole operating range. */
   const sheet = $derived(search.doc);
+  const shownParam = (name: string): SheetVar | undefined =>
+    shownSheet.params.find((p) => p.name === name);
   const rrCut = $derived(selectedRange(shownSheet, bench.corners));
 
   // ── Conditions. The panel answers whether the design complies where it is sized, and whether that
@@ -409,6 +450,7 @@ export function calculationHost({
   return {
     evaluator,
     background,
+    busy: (kind) => evaluator.busy(kind),
     ask,
     failed,
     answered,
@@ -419,6 +461,7 @@ export function calculationHost({
     get waiting() {
       return waiting;
     },
+    keptBy,
     get sheetSlot() {
       return sheetSlot;
     },
@@ -426,7 +469,7 @@ export function calculationHost({
     get shownSheet() {
       return shownSheet;
     },
-    shownParam: (name) => shownSheet.params.find((p) => p.name === name),
+    shownParam,
     get rrCut() {
       return rrCut;
     },

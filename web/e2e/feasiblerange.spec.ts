@@ -6,9 +6,6 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { requirement, typeValue, valueField } from './circuit';
 import { addSheet, loadDemoPair, sheetTab } from './helpers';
 
-// A range takes some seconds, and more on a machine with other work.
-test.describe.configure({ timeout: 90_000 });
-
 const row = (sp: Locator, name: string) => sp.locator(`[data-choices] tr[data-choice="${name}"]`);
 const range = (sp: Locator, name: string) => sp.locator(`[data-choices] [data-range="${name}"]`);
 const find = (sp: Locator) => sp.locator('[data-find-ranges]');
@@ -42,9 +39,7 @@ async function ota(page: Page, values: Typed = []) {
   await typeValue(sp, 'offset', '30m');
   for (const [name, text] of values) await typeValue(sp, name, text);
   await sheetTab(sp, 'sensitivity');
-  await expect(row(sp, 'I_tail').locator('[data-change="gbw-spec"]')).toHaveText('+1.00', {
-    timeout: 30_000,
-  });
+  await expect(row(sp, 'I_tail').locator('[data-change="gbw-spec"]')).toHaveText('+1.00');
   return sp;
 }
 
@@ -97,7 +92,7 @@ test('a feasible range stands between the requirements that set it, and the desi
   // A click on one hatched bar finds the range of that choice only.
   const gmId = row(sp, 'in.gm_id');
   await gmId.locator('[data-feasible-bar] button').click();
-  await expect(range(sp, 'in.gm_id')).toHaveText(/^[\d.]+ to [\d.]+$/, { timeout: 30_000 });
+  await expect(range(sp, 'in.gm_id')).toHaveText(/^[\d.]+ to [\d.]+$/);
   await expect(range(sp, 'I_tail')).toBeEmpty();
   await expect(find(sp)).toHaveText('Find ranges');
   await expect(gmId.locator('[data-limit="low"]')).toHaveText('offset');
@@ -140,7 +135,7 @@ test('the range of a length ends at a length of the table, with a hatched piece 
   const sp = await ota(page, [['gain', '28.3']]);
   const load = row(sp, 'L_ld');
   await load.locator('[data-feasible-bar] button').click();
-  await expect(range(sp, 'L_ld')).toHaveText('500\u00a0nm to 2\u00a0µm', { timeout: 30_000 });
+  await expect(range(sp, 'L_ld')).toHaveText('500\u00a0nm to 2\u00a0µm');
   await expect(load.locator('[data-limit="low"] button')).toHaveAttribute(
     'title',
     /^vos_max \u2264 30\u00a0mV · fails at 180\u00a0nm · /,
@@ -160,7 +155,7 @@ test('where the design fails, the choices that repair it come first, then those 
   await expect(find(sp)).toHaveText('Stop');
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity · running');
   // When every range is known, there is nothing left to find.
-  await expect(find(sp)).toHaveCount(0, { timeout: 60_000 });
+  await expect(find(sp)).toHaveCount(0);
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
 
@@ -209,7 +204,7 @@ test('a changed value clears every range, and Stop keeps those that were found',
   const sp = await ota(page);
   await find(sp).click();
   const found = sp.locator('[data-choices] [data-range]:not(:empty)');
-  await expect(found).not.toHaveCount(0, { timeout: 30_000 });
+  await expect(found).not.toHaveCount(0);
   await find(sp).click();
   await expect(find(sp)).toHaveText('Find ranges');
   const kept = await found.count();
@@ -220,7 +215,7 @@ test('a changed value clears every range, and Stop keeps those that were found',
   await type(row(sp, 'I_tail').locator('.num'), '30u');
   await expect(found).toHaveCount(0);
   await expect(find(sp)).toHaveText('Find ranges');
-  await expect(sp.locator('[data-choices] tbody')).not.toHaveClass(/outdated/, { timeout: 30_000 });
+  await expect(sp.locator('[data-choices] tbody')).not.toHaveClass(/outdated/);
   await sheetTab(sp, 'design');
   await expect(valueField(sp, 'Iref of bias')).toHaveValue('30 µ');
 });
@@ -232,7 +227,7 @@ test('at 400 px each choice has three lines, a list ranks them, and the page doe
   const sp = await ota(page, WIDE);
   const gmId = row(sp, 'in.gm_id');
   await gmId.locator('[data-feasible-bar] button').click();
-  await expect(range(sp, 'in.gm_id')).toHaveText(/ to /, { timeout: 30_000 });
+  await expect(range(sp, 'in.gm_id')).toHaveText(/ to /);
 
   // The name, the value and one change, then the bar, then the range between its two limits.
   const top = async (l: Locator) => (await l.boundingBox())!.y;

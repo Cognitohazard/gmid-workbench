@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { solutionsOf, type CutOptions, type Problem, type Solutions, type Term } from './cut';
 
-const OPTIONS: CutOptions = { narrow: 1e-5, finest: 1e-8, most: 2000 };
+const OPTIONS: CutOptions = { narrow: 1e-5, finest: 1e-8, most: 20_000 };
 
 /** A term that rises with each value it reads. */
 const rising = (reads: readonly number[], f: (...x: number[]) => number): Term => ({
@@ -29,6 +29,8 @@ function solved(
     sums: sums.map((sum) => ({
       terms: sum.map(([times, term]) => ({ term: terms.indexOf(term), times })),
     })),
+    // The last sums set the values.
+    setBy: Array.from({ length: count }, (_, i) => Math.max(-1, sums.length - count + i)),
   };
   return solutionsOf(problem, { ...OPTIONS, ...options });
 }
@@ -108,19 +110,169 @@ describe('the solutions of sums that have to be zero', () => {
   });
 
   it('can be more than those found, where the search stops at its limit', () => {
-    const { isAll, parts } = solved(
-      [-2, 2],
-      1,
-      [
+    const at = (most: number): Solutions =>
+      solved(
+        [-2, 2],
+        1,
         [
-          [1, cube],
-          [-1, x],
+          [
+            [1, cube],
+            [-1, x],
+          ],
         ],
+        { most },
+      );
+    const [all, some] = [at(Infinity), at(20)];
+    expect([all.isAll, some.isAll]).toEqual([true, false]);
+    expect(some.reads).toBeLessThan(all.reads / 2);
+  });
+
+  it('are exact where a sum hardly tells two values apart', () => {
+    const { found, isAll, reads } = solved([0, 3], 2, [
+      [
+        [1, x],
+        [1, y],
+        [-2, fixed(1)],
       ],
-      { most: 2 },
-    );
-    expect(isAll).toBe(false);
-    expect(parts).toBe(2);
+      [
+        [1, x],
+        [1.01, y],
+        [-2.01, fixed(1)],
+      ],
+    ]);
+    expect(isAll).toBe(true);
+    expect(found).toHaveLength(1);
+    for (const value of found[0].values) expect(value).toBeCloseTo(1, 11);
+    // Many narrow ranges are left around the solution, and not one of them is cut further.
+    expect(found[0].around.high[0] - found[0].around.low[0]).toBeGreaterThan(3 * OPTIONS.narrow);
+    expect(reads).toBeLessThan(OPTIONS.most);
+  });
+
+  it('are all found where several lie close together in one place', () => {
+    // The two sums together leave (y - 1)³ = (y - 1) * squared.
+    const at = (squared: number): Solutions => {
+      const near = rising([1], (b) => 1e3 * (b - 1) ** 3);
+      const sum = [[1, x] as const, [1, y] as const, [-2, fixed(1)] as const];
+      const other = [
+        [1, x] as const,
+        [1 - 1e3 * squared, y] as const,
+        [1, near] as const,
+        [1e3 * squared - 2, fixed(1)] as const,
+      ];
+      return solved([0, 2], 2, [sum, other], { most: 100_000 });
+    };
+    const { found, isAll } = at(1e-6);
+    expect(isAll).toBe(true);
+    const ys = found.map(({ values }) => values[1]).sort((a, b) => a - b);
+    expect(ys).toHaveLength(3);
+    [0.999, 1, 1.001].forEach((y, i) => expect(ys[i]).toBeCloseTo(y, 9));
+    // Each one has limits that hold only itself.
+    const [first, ...others] = [...found].sort((a, b) => a.values[1] - b.values[1]);
+    for (const { around } of others) expect(around.low[1]).toBeGreaterThan(first.around.high[1]);
+    expect(at(-1e-6).found).toHaveLength(1);
+  });
+
+  it('are one of two that are too close to tell apart, and there can be others', () => {
+    // The two sums together leave |y - 1| = apart, as at a point of a table where the slope changes.
+    const at = (apart: number): Solutions => {
+      const bend = rising([1], (b) => 2 * Math.max(b - 1, 0));
+      const sum = [[1, x] as const, [1, y] as const, [-2, fixed(1)] as const];
+      const other = [[1, x] as const, [1, bend] as const, [-1 - apart, fixed(1)] as const];
+      return solved([0, 2], 2, [sum, other]);
+    };
+    expect(at(1e-4)).toMatchObject({ found: [{}, {}], isAll: true });
+    expect(at(2e-6)).toMatchObject({ found: [{}], isAll: false });
+  });
+
+  it('are found beside an end past which a term has no number', () => {
+    // As the output of an inverter, which is close to a supply.
+    const inTable = rising([0], (a) => (a < 0 ? -Infinity : a > 2 ? Infinity : a));
+    const other = [
+      [1, y],
+      [-1, x],
+    ] as const;
+    // The middle of a narrow range that is left can lie past the end.
+    for (const [at, low] of [
+      [1e-9, 0],
+      [1, 0],
+      [2 - 1e-9, 0],
+      [1e-6, -1.5e-5],
+    ]) {
+      const { found, isAll } = solved([low, 2], 2, [
+        [
+          [1, inTable],
+          [-at, fixed(1)],
+        ],
+        other,
+      ]);
+      expect(isAll).toBe(true);
+      expect(found).toHaveLength(1);
+      for (const value of found[0].values) expect(value).toBeCloseTo(at, 11);
+    }
+  });
+
+  it('are none where one sum too many is not zero', () => {
+    const at = (rest: number): Solutions =>
+      solved([0, 2], 1, [
+        [
+          [1, x],
+          [-1 - rest, fixed(1)],
+        ],
+        [
+          [1, x],
+          [-1, fixed(1)],
+        ],
+      ]);
+    expect(at(0).found).toHaveLength(1);
+    expect(at(1e-7)).toMatchObject({ found: [], isAll: true });
+  });
+
+  it('are not known where a sum jumps over zero', () => {
+    const jump = rising([0], (a) => a + Math.sign(a));
+    const { found, isAll, isJump } = solved([-2, 2], 1, [
+      [
+        [1, jump],
+        [-0.1, fixed(1)],
+      ],
+    ]);
+    expect(found).toEqual([]);
+    expect({ isAll, isJump }).toEqual({ isAll: false, isJump: true });
+  });
+
+  it('are not known where a sum is zero at every value of a range', () => {
+    // Rounding still leaves a little of it at most of them.
+    const flat = rising([0], (a) => (a < 0 ? a : a > 1 ? a - 1 : 1e-17 * Math.sin(1e7 * a)));
+    const { found, isAll, isJump } = solved([-2, 2], 1, [
+      [
+        [1, flat],
+        [1, fixed(1)],
+        [-1, fixed(1)],
+      ],
+    ]);
+    expect(found).toEqual([]);
+    expect({ isAll, isJump }).toEqual({ isAll: false, isJump: false });
+  });
+
+  it('are not known where wide limits of a term leave a range of them', () => {
+    const between = (width: number): Term => ({
+      reads: [],
+      limits: (_low, _high, out) => {
+        out.low = 0;
+        out.high = width;
+      },
+    });
+    const at = (width: number): Solutions =>
+      solved([-2, 2], 1, [
+        [
+          [1, x],
+          [-1, between(width)],
+        ],
+      ]);
+    expect(at(0.01)).toMatchObject({ found: [], isAll: false, isJump: false });
+    // Such a small range is one place.
+    const { found, isAll } = at(1e-9);
+    expect(isAll).toBe(true);
+    expect(found).toHaveLength(1);
   });
 
   it('keep the limits of every term inside its sum, also of one that has none', () => {

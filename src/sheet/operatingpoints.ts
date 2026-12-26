@@ -14,7 +14,7 @@ import {
   type SizedTransistor,
 } from './currentspan';
 import {
-  firstLeft,
+  partsLeft,
   isSomeLeft,
   solutionsOf,
   type CutOptions,
@@ -25,7 +25,7 @@ import {
   type Term,
 } from './cut';
 import type { FlatDevice, FlatElement } from './flat';
-import { add, atomPoly, constPoly, replaced, scale, type Poly } from './linear';
+import { add, atomPoly, constPoly, rankOf, replaced, scale, type Poly } from './linear';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
@@ -42,16 +42,19 @@ export interface OperatingPoints {
   readonly points: readonly ReadonlyMap<string, PointVoltage>[];
   /** Every range was tried. If not, there can be more points. */
   readonly isAll: boolean;
+  /** At some place the currents of a table jump over their balance. One of them is not zero at V_DS = 0. */
+  readonly isJump?: boolean;
 }
 
-/** The widths at which the ranges of the voltages count as narrow [V], and the most ranges that are tried. The
- *  finest one is far below what a voltage needs, because a node between two current sources moves by the
- *  gain of a stage more than the others. */
-const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 2000 };
+/** The widths at which the ranges of the voltages count as narrow [V], and how often the limits of a current or a
+ *  voltage are read at most. An amplifier of the library takes up to 11,000 reads. A comparator takes up to 150,000
+ *  where its operating points lie close to one another. */
+const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 400_000 };
 
-/** The same where it is only asked whether some point is left. An answer came within 700 ranges in every circuit
- *  that was tried. */
-const LEFT = { narrow: CUT.narrow, most: 1000 };
+/** The same where it is only asked whether some point is left. */
+const LEFT = { narrow: CUT.narrow, most: 100_000 };
+/** The most places that are read (OpenVoltages.someLeft). The first ones can be on the end of a table. */
+const SOME = 8;
 
 /** The most connected parts of a circuit whose currents are added up. Fewer parts cut less, and they never cut
  *  too much. */
@@ -64,19 +67,30 @@ interface Place {
   readonly times: readonly number[];
 }
 
-/** The currents of a part of the circuit, or those of a statement: `times` of each transistor, and a straight
- *  line in the voltages for all the rest. */
-interface CurrentSum {
-  readonly devices: Map<string, number>;
-  readonly line: Poly;
+/** The currents of a part of the circuit, or those of a statement. */
+interface PartCurrents {
+  /** How often the current of each transistor and of each resistor counts, by its key. */
+  readonly devices: Poly;
+  readonly resistors: Poly;
+  /** The rest, as a straight line in the voltages. */
+  readonly rest: Poly;
 }
 
-/** A sum with `k` times another one. A current that is in both and cancels goes. */
-const plus = (a: CurrentSum, b: CurrentSum, k = 1): CurrentSum => ({
+/** The currents of a part with `k` times those of another one. A current that is in both and cancels goes. The
+ *  resistors are counted and not their conductances, because a small resistor inside a part would leave a rest of
+ *  rounding that is large beside the conductances around the part. */
+const plus = (a: PartCurrents, b: PartCurrents, k = 1): PartCurrents => ({
   devices: add(a.devices, b.devices, k),
-  line: add(a.line, b.line, k),
+  resistors: add(a.resistors, b.resistors, k),
+  rest: add(a.rest, b.rest, k),
 });
-const NO_CURRENT: CurrentSum = { devices: new Map(), line: new Map() };
+const NO_CURRENT: PartCurrents = { devices: new Map(), resistors: new Map(), rest: new Map() };
+
+/** The same with a straight line in the voltages for all but the transistors. */
+interface CurrentSum {
+  readonly devices: Poly;
+  readonly line: Poly;
+}
 
 /** A part of a circuit whose voltages depend on one another, with all that they depend on. */
 export interface CircuitPart {
@@ -103,11 +117,14 @@ export interface OpenVoltages {
   readonly partOf: (node: string) => CircuitPart;
   /** Every operating point, as far as the voltages of the nodes `asked` need it. Each has to be given. */
   readonly pointsFor: (asked: readonly string[]) => OperatingPoints;
+  /** The same without each voltage that the asked ones don't depend on. Such a voltage can have no solution. The
+   *  currents of several nodes together can read fewer voltages than those of each node, and then less is needed. */
+  readonly pointsAlone: (asked: readonly string[]) => OperatingPoints;
   /** Whether an operating point can be left with these limits of the currents. Undefined where the limits of a
    *  current are not known, or where not every range could be tried. */
   readonly canHaveOne: (asked: readonly string[]) => boolean | undefined;
-  /** The voltage of each node at one place that can't be removed, or undefined where none was found. */
-  readonly oneLeft: (asked: readonly string[]) => ReadonlyMap<string, number> | undefined;
+  /** The voltage of each node at some of the places that can't be removed. */
+  readonly someLeft: (asked: readonly string[]) => readonly ReadonlyMap<string, number>[];
 }
 
 /** The voltages of a circuit, or undefined where a value of a voltage source or a voltage that the circuit is
@@ -123,27 +140,42 @@ export function openVoltages(
   const { formOf, reach } = volts;
   const valuesIn = (w: string): string[] => [...formOf(w).keys()].filter((x) => x !== '');
 
-  const sums = sumsOf(circuit, volts);
-  const relations = sums.map((sum, i) => ({ id: `${i}`, reads: [...readsOf(sum, volts)] }));
-  const unknowns = [...new Set(relations.flatMap(({ reads }) => reads))];
-  const { matching, under } = decomposeGraph({ unknowns, relations });
-  const isGiven = (x: string): boolean => matching.has(x) && !under.includes(x);
-
-  const sumOf = (x: string): number => Number(matching.get(x));
-  const by = (x: string) => relations[sumOf(x)];
-  /** What the asked voltages wait for, through the sum that sets each one. */
-  const neededFor = (asked: readonly string[]): Set<string> => {
-    const needed = new Set(asked.flatMap(valuesIn));
-    for (const x of needed) if (matching.has(x)) for (const other of by(x).reads) needed.add(other);
-    return needed;
+  const toLine = linesIn(circuit, volts);
+  const ofNodes = sumsOf(circuit, volts, toLine);
+  // The sums of the single nodes come first.
+  const sums = partsOf(ofNodes).map(({ of, sum: part }) => {
+    const sum = toLine(part);
+    return { of, sum, reads: [...readsOf(sum, volts)] };
+  });
+  const sumsWith = (needed: ReadonlySet<string>) =>
+    sums.filter(({ reads }) => reads.every((x) => needed.has(x)));
+  /** Which of some sums sets each value, and what a voltage then waits for. */
+  const setBy = (of: readonly number[]) => {
+    const relations = of.map((i) => ({ id: `${i}`, reads: sums[i].reads }));
+    const unknowns = [...new Set(relations.flatMap(({ reads }) => reads))];
+    const { matching, under } = decomposeGraph({ unknowns, relations });
+    const sumOf = (x: string) => sums[Number(matching.get(x))];
+    const neededFor = (asked: readonly string[]): Set<string> => {
+      const needed = new Set(asked.flatMap(valuesIn));
+      for (const x of needed)
+        if (matching.has(x)) for (const other of sumOf(x).reads) needed.add(other);
+      return needed;
+    };
+    return { matching, under, sumOf, neededFor };
   };
+  /** The relation of each sum, as a row of a matrix. */
+  const relations = sums.map(({ sum }) => add(sum.line, sum.devices));
+  const byNodes = setBy(ofNodes.map((_, i) => i));
+  const isGiven = (x: string): boolean => byNodes.matching.has(x) && !byNodes.under.includes(x);
   /** What has to be zero for the asked voltages, or undefined where the limits of a current are not known. */
-  const problemFor = (asked: readonly string[]) => {
+  const problemFor = (asked: readonly string[], { matching, sumOf, neededFor } = byNodes) => {
     const needed = neededFor(asked);
     // The two halves of a matched circuit give the same sums, so some of them can be left over.
     const { components } = decomposeGraph({
       unknowns: [...needed],
-      relations: [...needed].filter((x) => matching.has(x)).map(by),
+      relations: [...needed]
+        .filter((x) => matching.has(x))
+        .map((id) => ({ id, reads: sumOf(id).reads })),
     });
     // What no sum sets can have any voltage.
     const free = [...needed].filter((x) => !components.some((of) => of.includes(x)));
@@ -152,24 +184,32 @@ export function openVoltages(
     const values = groups.flatMap((of, group) => of.map((x) => ({ ...reach(x), group })));
 
     const terms = new TermList(circuit, volts, names, limitsBy);
-    const known = sums.filter((_, i) => relations[i].reads.every((x) => needed.has(x)));
+    const known = sumsWith(needed);
+    const own = names.map((x) => known.indexOf(sumOf(x)));
     const problem: Problem = {
       values,
-      sums: partsOf(known)
-        .map((sum) => terms.sumOf(sum))
-        .filter(({ terms: of }) => of.length),
+      sums: known.map(({ sum }) => terms.sumOf(sum)),
       terms: terms.all,
+      // As many other sums say the same. Those with the smallest conductances are exact, because the current of a
+      // small resistor is a small difference of two large numbers.
+      setBy: own.includes(-1)
+        ? own
+        : independentOf(
+            known.map(({ of }) => of),
+            (i) => largestOf(known[i].sum.line),
+            followingFrom(own, known),
+          ),
     };
     return terms.isKnown ? { problem, needed, names } : undefined;
   };
   /** The nodes whose voltages follow from these values. */
   const nodesAt = (needed: ReadonlySet<string>): string[] =>
     [...volts.nodes].filter((w) => valuesIn(w).every((x) => needed.has(x)));
-  const pointsFor = (asked: readonly string[]): OperatingPoints => {
-    const of = problemFor(asked);
+  const pointsOf = (asked: readonly string[], by: typeof byNodes): OperatingPoints => {
+    const of = problemFor(asked, by);
     if (!of) return { points: [], isAll: false };
     const { problem, needed, names } = of;
-    const { found, isAll } = solutionsOf(problem, CUT);
+    const { found, isAll, isJump } = solutionsOf(problem, CUT);
     const nodes = nodesAt(needed);
     const placeOf = placeIn(names);
     const voltageAt = (w: string, { values: at, around }: Solution): PointVoltage => {
@@ -179,16 +219,23 @@ export function openVoltages(
     };
     return {
       points: found.map((point) => new Map(nodes.map((w) => [w, voltageAt(w, point)]))),
-      isAll,
+      ...{ isAll, isJump },
     };
+  };
+  /** The points by the values that they need, because a part of a circuit can be the whole of it. */
+  const known = new Map<string, OperatingPoints>();
+  const pointsFor = (asked: readonly string[], by = byNodes): OperatingPoints => {
+    const key = [...by.neededFor(asked)].sort().join(' ');
+    if (!known.has(key)) known.set(key, pointsOf(asked, by));
+    return known.get(key)!;
   };
   return {
     given: new Set([...volts.nodes].filter((w) => valuesIn(w).every(isGiven))),
     range: volts.range,
     isOpen: volts.isOpen,
     partOf: (node) => {
-      const values = neededFor([node]);
-      const of = [...values].map((x) => sums[sumOf(x)]);
+      const values = byNodes.neededFor([node]);
+      const of = [...values].map((x) => byNodes.sumOf(x).sum);
       const nameOf = currentNames(circuit, volts);
       const isIn = (device: FlatDevice): boolean =>
         of.some(({ devices }) => devices.has(nameOf(device)));
@@ -201,17 +248,28 @@ export function openVoltages(
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
-    pointsFor,
+    pointsFor: (asked) => pointsFor(asked),
+    pointsAlone: (asked) => {
+      const by = (i: number): number => sums[i].reads.length;
+      // Rounding could take a sum that follows from others for one that does not, so the parts are compared first.
+      const parts = independentOf(
+        sums.map(({ of }) => of),
+        by,
+      );
+      return pointsFor(asked, setBy(independentOf(relations, by, parts)));
+    },
     canHaveOne: (asked) => {
       const of = problemFor(asked);
       return of && isSomeLeft(of.problem, LEFT);
     },
-    oneLeft: (asked) => {
+    someLeft: (asked) => {
       const of = problemFor(asked);
-      const { part } = of ? firstLeft(of.problem, LEFT) : {};
-      if (!of || !part) return undefined;
-      const [places, middle] = [placeIn(of.names), part.low.map((x, i) => (x + part.high[i]) / 2)];
-      return new Map(nodesAt(of.needed).map((w) => [w, valueAt(places(formOf(w)), middle)]));
+      if (!of) return [];
+      const places = placeIn(of.names);
+      return partsLeft(of.problem, LEFT, SOME).parts.map(({ low, high }) => {
+        const middle = low.map((x, i) => (x + high[i]) / 2);
+        return new Map(nodesAt(of.needed).map((w) => [w, valueAt(places(formOf(w)), middle)]));
+      });
     },
   };
 }
@@ -400,30 +458,29 @@ function currentNames(
  * What is zero at an operating point: the currents into each node where they balance, and each statement that
  * holds a current. The nodes that a voltage source joins count as one, because its current is not known.
  */
-function sumsOf(circuit: SizedCircuit, volts: Voltages): readonly CurrentSum[] {
+function sumsOf(
+  circuit: SizedCircuit,
+  volts: Voltages,
+  toLine: (part: PartCurrents) => CurrentSum,
+): readonly PartCurrents[] {
   const { flat, loose, lines, currentOf, ohmsOrVolts, sizedOn } = circuit;
   const rules = nodeRules(flat, currentOf);
   const nameOf = currentNames(circuit, volts);
   /** The current of a part, or undefined where it does not follow from the voltages. */
-  const currentIn = (c: NodeCurrent): CurrentSum | undefined => {
+  const currentIn = (c: NodeCurrent): PartCurrents | undefined => {
     if ('device' in c) {
       const { table, W, L } = sizedOn(c.device);
-      if (!table || !W || !L || loose?.has(currentTermOf(c))) return undefined;
+      if (!table || !(W! > 0) || !L || loose?.has(currentTermOf(c))) return undefined;
       if (c.device.on.d === c.device.on.s) return NO_CURRENT;
-      return {
-        devices: new Map([[nameOf(c.device), 1]]),
-        line: new Map(),
-      };
+      return { ...NO_CURRENT, devices: atomPoly(nameOf(c.device)) };
     }
-    const { element, from, to } = c.element;
+    const { element } = c.element;
     if (element.kind === 'I') {
       const value = currentOf(c.element);
-      return value === undefined ? undefined : { devices: new Map(), line: constPoly(value) };
+      return value === undefined ? undefined : { ...NO_CURRENT, rest: constPoly(value) };
     }
-    const ohms = element.kind === 'R' ? ohmsOrVolts(c.element) : undefined;
-    if (!ohms) return undefined;
-    const across = add(volts.formOf(from), volts.formOf(to), -1);
-    return { devices: new Map(), line: scale(across, 1 / ohms) };
+    if (element.kind !== 'R' || !(ohmsOrVolts(c.element)! > 0)) return undefined;
+    return { ...NO_CURRENT, resistors: atomPoly(`${flat.elements.indexOf(c.element)}`) };
   };
 
   const joined = unionFind();
@@ -431,7 +488,7 @@ function sumsOf(circuit: SizedCircuit, volts: Voltages): readonly CurrentSum[] {
     'element' in c && c.element.element.kind === 'V';
   for (const { currents } of rules.values())
     for (const c of currents) if (isSource(c)) joined.union(c.element.from, c.element.to);
-  const out = new Map<string, CurrentSum | undefined>();
+  const out = new Map<string, PartCurrents | undefined>();
   for (const [w, { currents, rule }] of rules) {
     const root = joined.find(w);
     const isIn = rule === 'balanced' && !loose?.has(w);
@@ -444,26 +501,27 @@ function sumsOf(circuit: SizedCircuit, volts: Voltages): readonly CurrentSum[] {
     out.set(root, isIn ? sum : undefined);
   }
 
-  const all = new Map<string, CurrentSum | undefined>(
+  const all = new Map<string, PartCurrents | undefined>(
     [...rules.values()].flatMap(({ currents }) =>
       currents.map((c) => [currentTermOf(c), currentIn(c)]),
     ),
   );
-  const stated = lines.flatMap((form): (CurrentSum | undefined)[] => {
+  const stated = lines.flatMap((form): (PartCurrents | undefined)[] => {
     if (![...form.keys()].some((x) => all.has(x))) return [];
-    let sum: CurrentSum | undefined = NO_CURRENT;
+    let sum: PartCurrents | undefined = NO_CURRENT;
     for (const [x, k] of form) {
       const line = x === '' ? constPoly(1) : volts.nodes.has(x) ? volts.formOf(x) : undefined;
-      const own = line ? { devices: new Map(), line } : all.get(x);
+      const own = line ? { ...NO_CURRENT, rest: line } : all.get(x);
       sum = sum && own && plus(sum, own, k);
     }
     return [sum];
   });
   // Each sum once, whatever its sign.
-  const kept = new Map<string, CurrentSum>();
+  const kept = new Map<string, PartCurrents>();
   for (const sum of [...out.values(), ...stated]) {
     if (!sum) continue;
-    const terms = [...sum.devices, ...sum.line].sort(([x], [y]) => (x < y ? -1 : 1));
+    const { devices, line } = toLine(sum);
+    const terms = [...devices, ...line].sort(([x], [y]) => (x < y ? -1 : 1));
     if (!terms.length) continue;
     const by = terms[0][1];
     const what = JSON.stringify(terms.map(([x, k]) => [x, Number((k / by).toPrecision(9))]));
@@ -472,18 +530,44 @@ function sumsOf(circuit: SizedCircuit, volts: Voltages): readonly CurrentSum[] {
   return [...kept.values()];
 }
 
+/** Gives the line of the resistors in a part. */
+function linesIn(
+  { flat, ohmsOrVolts }: SizedCircuit,
+  { formOf }: Voltages,
+): (part: PartCurrents) => CurrentSum {
+  const currentOf = (key: string): Poly => {
+    const e = flat.elements[Number(key)];
+    return scale(add(formOf(e.from), formOf(e.to), -1), 1 / ohmsOrVolts(e)!);
+  };
+  return ({ devices, resistors, rest }) => ({
+    devices,
+    line: [...resistors].reduce((sum, [key, k]) => add(sum, currentOf(key), k), rest),
+  });
+}
+
+/** A part of a circuit, with the sums that it adds up. They are counted and not their conductances, so that
+ *  rounding cannot hide which parts follow from others. */
+interface SumOfParts {
+  readonly of: Poly;
+  readonly sum: PartCurrents;
+}
+
 /** The sums, and the sum over each connected part of the circuit, the smallest ones first. Two sums are
- *  connected where a transistor is in both, or a value. The current between them cancels in their sum, so
- *  that its limits are closer than those of the two. */
-function partsOf(sums: readonly CurrentSum[]): CurrentSum[] {
+ *  connected where a current leaves one of them and enters the other one. It cancels in the sum of the two, so
+ *  that its limits are closer than theirs. */
+function partsOf(sums: readonly PartCurrents[]): SumOfParts[] {
+  const isBetween = (a: Poly, b: Poly): boolean =>
+    [...a].some(([key, k]) => k * (b.get(key) ?? 0) < 0);
   const beside = sums.map((a) =>
     sums.flatMap((b, j) =>
-      a !== b && [...a.devices].some(([key, k]) => k * (b.devices.get(key) ?? 0) < 0) ? [j] : [],
+      a !== b && (isBetween(a.devices, b.devices) || isBetween(a.resistors, b.resistors))
+        ? [j]
+        : [],
     ),
   );
   const seen = new Set<string>();
   let last = sums.map((sum, i) => ({ of: [i], sum }));
-  const out = [...sums];
+  const out = [...last];
   while (last.length && out.length < MOST_PARTS) {
     const next: typeof last = [];
     for (const { of, sum } of last)
@@ -495,10 +579,36 @@ function partsOf(sums: readonly CurrentSum[]): CurrentSum[] {
         seen.add(key);
         next.push({ of: more, sum: plus(sum, sums[j]) });
       }
-    out.push(...next.map(({ sum }) => sum));
+    out.push(...next);
     last = next;
   }
-  return out.slice(0, MOST_PARTS);
+  return out
+    .slice(0, MOST_PARTS)
+    .map(({ of, sum }) => ({ of: new Map(of.map((i) => [`${i}`, 1])), sum }));
+}
+
+/** The largest conductance of a line of resistors. */
+const largestOf = (line: Poly): number =>
+  Math.max(0, ...[...line].map(([x, k]) => (x === '' ? 0 : Math.abs(k))));
+
+/** The rows that all others of `among` follow from, by index. Of two that would both do, it is the one that `by`
+ *  puts first. */
+function independentOf(
+  rows: readonly Poly[],
+  by: (row: number) => number,
+  among: readonly number[] = [...rows.keys()],
+): number[] {
+  const order = [...among].sort((a, b) => by(a) - by(b));
+  return rankOf(order.map((i) => rows[i])).independent.map((k) => order[k]);
+}
+
+/** The sums that follow from those of `own` alone, by index. A statement that both halves of a circuit carry equal
+ *  currents does not, although it holds at the same voltages. */
+function followingFrom(own: readonly number[], sums: readonly { readonly of: Poly }[]): number[] {
+  const rows = [...own.map((i) => sums[i]), ...sums].map(({ of }) => of);
+  return rankOf(rows).sums.flatMap(({ row, of }) =>
+    of.every((i) => i < own.length) ? [row - own.length] : [],
+  );
 }
 
 /** The terms of the sums. */
@@ -509,7 +619,7 @@ class TermList {
   readonly #place: (form: Poly) => Place;
   readonly #limitsBy: LimitsBy;
   #isKnown = true;
-  /** The place of each transistor in the list, by its key. */
+  /** The place of each current of a transistor and of each value in the list, by its key. */
   readonly #at = new Map<string, number>();
 
   constructor(
@@ -530,34 +640,48 @@ class TermList {
   }
 
   sumOf({ devices, line }: CurrentSum): Sum {
-    const terms = [...devices].map(([key, times]) => ({ term: this.#device(key), times }));
-    if (line.size) {
-      const place = this.#place(line);
-      this.all.push({
-        reads: place.at,
-        limits: (low, high, out) => rangeOf(place, low, high, out),
-      });
-      terms.push({ term: this.all.length - 1, times: 1 });
-    }
-    return { terms };
+    // Each value of a line is a term of its own, so that what rounding leaves of their sum counts for no solution
+    // and against none. The voltages at both ends of a resistor without a current are an example.
+    return {
+      terms: [
+        ...[...devices].map(([key, times]) => ({ term: this.#device(key), times })),
+        ...[...line].map(([x, times]) => ({ term: this.#value(x), times })),
+      ],
+    };
+  }
+
+  /** The term of a value alone, or 1 for the constant part of a line. */
+  #value(x: string): number {
+    const place = this.#place(x === '' ? constPoly(1) : atomPoly(x));
+    return this.#termOf(`= ${x}`, () => ({
+      reads: place.at,
+      limits: (low, high, out) => rangeOf(place, low, high, out),
+    }));
+  }
+
+  #termOf(key: string, made: () => Term): number {
+    const found = this.#at.get(key);
+    if (found !== undefined) return found;
+    this.#at.set(key, this.all.push(made()) - 1);
+    return this.all.length - 1;
   }
 
   #device(key: string): number {
-    const found = this.#at.get(key);
-    if (found !== undefined) return found;
+    return this.#termOf(key, () => this.#currentOf(key));
+  }
+
+  #currentOf(key: string): Term {
     const [index, ...nodes] = key.split(' ');
     const limits = this.#limitsOf(Number(index), nodes);
     const places = nodes.map((w) => this.#place(this.#volts.formOf(w)));
     const [d, g, s, b] = places.map((): Range => ({ low: 0, high: 0 }));
-    this.all.push({
+    return {
       reads: [...new Set(places.flatMap(({ at }) => at))],
       limits: (low, high, out) => {
         [d, g, s, b].forEach((range, i) => rangeOf(places[i], low, high, range));
         limits?.(d, g, s, b, out);
       },
-    });
-    this.#at.set(key, this.all.length - 1);
-    return this.all.length - 1;
+    };
   }
 
   #limitsOf(index: number, [d, g, s, b]: readonly string[]): CurrentLimits | undefined {
