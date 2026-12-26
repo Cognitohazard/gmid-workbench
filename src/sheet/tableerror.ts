@@ -145,8 +145,14 @@ function solvedAt(
   point: PointRun,
 ): { readonly stored: SheetResult; readonly solve: (tables: Tables) => SheetResult } {
   const { set } = point;
-  const stored = evaluatePartly(design, set, undefined, solvedValuesIn(point), notFoundIn(point));
-  const [near, notFound] = [solvedValuesIn(stored), notFoundIn(stored)];
+  const known = solvedValuesIn(point);
+  const first = evaluatePartly(design, set, undefined, known, notFoundIn(point));
+  const [near, notFound] = [solvedValuesIn(first), notFoundIn(first)];
+  // A held design can have a value to find that the point doesn't have, such as the voltage of a gate that a
+  // copied transistor sets. The run then searches, which ends at the tolerance. The steps beside the values
+  // that it found go on as far as those on every other table (step.ts).
+  const isKnown = Object.keys(near).every((name) => Object.hasOwn(known, name));
+  const stored = isKnown ? first : evaluatePartly(design, set, undefined, near, notFound);
   return { stored, solve: (tables) => evaluatePartly(design, set, tables, near, notFound) };
 }
 

@@ -13,7 +13,14 @@ import { belowOf, isLine, mapMembers, type LinedSheet } from './lines';
 import type { Settings } from './settings';
 import { atRangeEnd } from './sized';
 import { hasDesign } from './states';
-import { childPath, OWN_DEVICE, withParams, withoutRange, type SheetResult } from './types';
+import {
+  childPath,
+  OWN_DEVICE,
+  sameStructure,
+  withParams,
+  withoutRange,
+  type SheetResult,
+} from './types';
 
 /** Which table a device is given: the one it is bound to, by its block path. */
 export type Tables = (device: string, table: DeviceTable) => DeviceTable;
@@ -57,6 +64,8 @@ export function holdDesign(
       return isLine(b) ? { ...b, device } : { ...b, device, doc: b.doc && own(b.doc, at) };
     });
   const sheet = own(bound, '');
+  // The tables of its devices and the ends of its operating range change nothing about what depends on what.
+  if (sheet !== held.doc) sameStructure(sheet, held.doc);
   return { written: doc, sheet, tables, complete: held.unrecorded.length === 0, settings };
 }
 

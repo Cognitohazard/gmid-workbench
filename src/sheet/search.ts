@@ -112,7 +112,7 @@ import {
   withOwnLength,
   type ProofMargin,
 } from './proofmargin';
-import { slopesAt, stepped } from './step';
+import { slopesAt, stepped, type Slopes } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import {
@@ -2787,12 +2787,12 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
   return last ?? evaluate(ctx);
 }
 
-/** The slope of the relation of each solved param at the values of a design, for all tables that are read a
+/** The slopes of the relations of the solved params at the values of a design, for all tables that are read a
  *  little differently. */
-const SLOPES = new WeakMap<Readonly<Record<string, number>>, readonly number[]>();
+const SLOPES = new WeakMap<Readonly<Record<string, number>>, Slopes>();
 
 /** Finds the solved params beside the values that they have on almost the same tables (SolveOptions.near), in
- *  steps along the slope of the relation of each (step.ts). Undefined where the steps don't reach a solution
+ *  steps along the slopes of their relations (step.ts). Undefined where the steps don't reach a solution
  *  there, and the params are then searched for. */
 function nearby(ctx: SolveContext): Pass | undefined {
   const { options, settings } = ctx.run;
@@ -2819,7 +2819,7 @@ function nearby(ctx: SolveContext): Pass | undefined {
   };
   if (!found?.every(isInside)) return undefined;
   Object.assign(ctx.at, placed(found));
-  Object.assign(ctx.slope, placed(slopes.map(Math.abs)));
+  Object.assign(ctx.slope, placed(slopes.own.map(Math.abs)));
   ctx.seeded.clear();
   return pass;
 }
