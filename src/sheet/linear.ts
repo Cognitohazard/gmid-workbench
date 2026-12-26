@@ -106,16 +106,26 @@ class Total {
     else this.#largest.delete(m);
   }
 
-  /** Adds k·p. */
-  addPoly(p: Poly, k = 1): this {
+  /** Adds k·p. `lost` is how many times larger the largest number that went into `k` is than `k`. */
+  addPoly(p: Poly, k = 1, lost = 1): this {
     const sizes = LARGEST.get(p);
-    for (const [m, c] of p) this.add(m, k * c, Math.abs(k) * (sizes?.get(m) ?? Math.abs(c)));
+    for (const [m, c] of p)
+      this.add(m, k * c, Math.abs(k) * Math.max(sizes?.get(m) ?? 0, lost * Math.abs(c)));
     return this;
   }
 
-  /** The coefficient of `m`, if it has one. */
-  of(m: string): number | undefined {
-    return this.#sum.get(m);
+  /** Takes `pivot` away with a multiple of `row`. Gives the factor of `row`, and how much it lost (addPoly). */
+  eliminate(pivot: string, row: Poly): readonly [k: number, lost: number] | undefined {
+    const c = this.#sum.get(pivot);
+    if (c === undefined) return undefined;
+    // What rounding took from either coefficient is in their quotient, and so in each product with it.
+    const by = row.get(pivot)!;
+    const lost = Math.max(
+      (this.#largest.get(pivot) ?? Math.abs(c)) / Math.abs(c),
+      largestOf(row, pivot, by) / Math.abs(by),
+    );
+    this.addPoly(row, -c / by, lost);
+    return [-c / by, lost];
   }
 
   get poly(): Poly {
@@ -383,11 +393,8 @@ export function rankOf(rows: readonly Poly[]): Rank {
     // The rows of the list that it is a sum of, by index, with their factors.
     const from = new Total();
     for (const b of basis) {
-      const c = left.of(b.pivot);
-      if (c === undefined) continue;
-      const k = -c / b.row.get(b.pivot)!;
-      left.addPoly(b.row, k);
-      from.addPoly(b.from, k);
+      const factor = left.eliminate(b.pivot, b.row);
+      if (factor) from.addPoly(b.from, ...factor);
     }
     const row = left.poly;
     if (row.size === 0) {
@@ -412,9 +419,6 @@ export function rankOf(rows: readonly Poly[]): Rank {
 export function reducedBy(form: Poly, { basis }: Pick<Rank, 'basis'>): Poly {
   const left = new Total(form);
   // A row has no pivot of the rows before it, so each pivot that goes stays out.
-  for (const { pivot, row } of basis) {
-    const c = left.of(pivot);
-    if (c !== undefined) left.addPoly(row, -c / row.get(pivot)!);
-  }
+  for (const { pivot, row } of basis) left.eliminate(pivot, row);
   return left.poly;
 }
