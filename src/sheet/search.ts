@@ -619,9 +619,9 @@ function marginOf(
   const margin = withinTableError(
     read(closest.g as number),
     devices,
-    (shift) => {
+    (shift, onlyMiss) => {
       const ends = { closest: closest.x, other: other.x, regions };
-      const g = missOnShifted(ctx, u, nest, shift, ends);
+      const g = missOnShifted(ctx, u, nest, shift, ends, onlyMiss);
       return typeof g === 'number' ? read(g) : g;
     },
     (of) => withOwnLength(ctx.run.circuit.tree, of),
@@ -642,7 +642,8 @@ function marginOf(
  * the same proof with one table shifted. It is 'unproved' where the shifted table does not prove it, and
  * undefined where the relation has no number there. What the search rests on is found first, because it
  * moves with the table too. The proof makes the relation go one way or keep its sign from there on, so the
- * other end is not looked for: a point on the way to it stands for it.
+ * other end is not looked for: a point on the way to it stands for it. With `onlyMiss`, the proof is not
+ * repeated.
  */
 function missOnShifted(
   { run }: SolveContext,
@@ -650,6 +651,7 @@ function missOnShifted(
   nest: Unknown | undefined,
   shift: TableShift,
   { closest, other, regions }: { closest: number; other: number; regions: readonly string[] },
+  onlyMiss = false,
 ): number | 'unproved' | undefined {
   const circuit = onShiftedTable(run.circuit, shift);
   const gates = onlyBehind(circuit, run.gates, [`p:${id}`], regions);
@@ -668,6 +670,7 @@ function missOnShifted(
   const how: How = { also: [], ...(inner ? { nest: inner } : {}) };
   const s = searcher(ctx, u, how);
   const bound = s.probe(closest < other ? u.lo : u.hi);
+  if (onlyMiss && bound?.g !== undefined) return bound.g;
   let within = s.probe((closest + other) / 2);
   // Where little of the range gives a number, the shift can take the middle out of that part.
   if (within?.g === undefined) within = s.probe(other);
@@ -681,7 +684,7 @@ function missOnShifted(
     const same = end && Math.abs(end.x - closest) <= 2 * s.tol(closest) && s.probe(closest);
     if (same && same.g !== undefined) end = same;
   }
-  if (end?.g === undefined) return undefined;
+  if (end?.g === undefined || onlyMiss) return end?.g;
   if (end.g > 0 !== within.g > 0) return 'unproved';
   const [lo, hi] = closest < other ? [end, within] : [within, end];
   const endsRead = end === bound && [lo, hi].every((e) => !offTable(e.pass, u.path));
