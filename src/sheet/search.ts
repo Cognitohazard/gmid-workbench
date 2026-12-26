@@ -2788,8 +2788,9 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
 }
 
 /** The slopes of the relations of the solved params at the values of a design, for all tables that are read a
- *  little differently. */
-const SLOPES = new WeakMap<Readonly<Record<string, number>>, Slopes>();
+ *  little differently. A run can search for fewer params than another one, because it found no value of the
+ *  others. So the slopes go by the names of the params that they belong to. */
+const SLOPES = new WeakMap<Readonly<Record<string, number>>, Map<string, Slopes>>();
 
 /** Finds the solved params beside the values that they have on almost the same tables (SolveOptions.near), in
  *  steps along the slopes of their relations (step.ts). Undefined where the steps don't reach a solution
@@ -2809,9 +2810,12 @@ function nearby(ctx: SolveContext): Pass | undefined {
     return at.every(Number.isFinite) ? at : undefined;
   };
   const tolerance = (x: number, i: number): number => tolAt(all[i], x, settings.solveTolRel);
-  const slopes = SLOPES.get(near) ?? slopesAt(known, misses, tolerance);
+  let before = SLOPES.get(near);
+  if (!before) SLOPES.set(near, (before = new Map()));
+  const names = all.map((u) => u.id).join();
+  const slopes = before.get(names) ?? slopesAt(known, misses, tolerance);
   if (!slopes) return undefined;
-  SLOPES.set(near, slopes);
+  before.set(names, slopes);
   const found = stepped(known, misses, slopes, tolerance);
   const isInside = (x: number, i: number): boolean => {
     const [lo, hi] = all[i].range.range;
