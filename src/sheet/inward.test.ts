@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
+import type { FileTransistor } from './file';
+import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
 import { runTrial as runSheet } from './trial.fixtures';
 import { sheet, table } from './library.fixtures';
@@ -104,6 +106,18 @@ describe('an end of a search where the relation gives no number', () => {
     expect(r.solve).toEqual({ kind: 'settled' });
     for (let k = 0; k < 10; k++) expect(r.values[`x${k}`]).toBeCloseTo(3, 4);
   });
+
+  it('goes on toward the edge where the relation does not hold yet', () => {
+    // The root is 2e-7 above the edge, which is less than the tolerance of the search.
+    const r = runSheet(one(`x <= 1 ? ${NONE} : 1e6*(x - 1) - 0.2`), table);
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(1e6 * (r.values.x - 1)).toBeCloseTo(0.2, 6);
+  });
+
+  it('is no solution where the relation still misses at the edge', () => {
+    const r = runSheet(one(`x <= 1 ? ${NONE} : 1e6*(x - 1) + 0.3`), table);
+    expect(searchOf(r)).toMatchObject({ status: 'failed', cause: { kind: 'no-crossing' } });
+  });
 });
 
 describe.each([
@@ -122,4 +136,102 @@ describe.each([
     const r = within(800, sheet('otas/folded-cascode-ota.json'), tableOf());
     expect(r.solve).toEqual({ kind: 'settled' });
   });
+});
+
+describe('a solution of a search', () => {
+  it('is no step to a value that changes much faster', () => {
+    const r = runSheet(one('x < 3 ? -1 : 1e7*(x - 2)'), table);
+    expect(searchOf(r)).toMatchObject({
+      ...{ status: 'failed' },
+      cause: { kind: 'no-crossing', data: { ended: { kind: 'step' } } },
+    });
+  });
+
+  it('is no end of a range that a root lies past, where the relation does not hold at that end', () => {
+    // The root is 5e-7 above 10, which is less than the tolerance of the search.
+    const r = runSheet(one('1e6*(x - 10) - 0.5'), table);
+    expect(searchOf(r)).toMatchObject({ status: 'failed' });
+    expect(r.values.x).toBeUndefined();
+  });
+
+  it('holds a steep relation in a set of three values', () => {
+    // Each value is known to 1e-6 after a few sweeps, and the relation of x still misses by 80 then.
+    const r = runSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'three values',
+        params: ['x', 'y', 'z'].map((name) => sought(name, 0, 10)),
+        equations: [
+          { name: 'rx', expr: '1e7*(x - 2 - 0.06*y - 0.06*z)' },
+          { name: 'ry', expr: 'y - 3 - 0.06*x*z' },
+          { name: 'rz', expr: 'z - 1 - 0.06*x*y' },
+        ],
+        required: { rx: 1, ry: 0, rz: 0 },
+      }),
+      table,
+    );
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(r.values.rx).toBeCloseTo(1, 5);
+  });
+
+  it('can have a gate behind resistors, which no current passes', () => {
+    // The currents of R1 and R2 are zero at the solution, so no part of them is a tolerance.
+    const resistor = (name: string, a: string, b: string, value: number | string) => ({
+      ...{ name, kind: 'R' as const, value },
+      between: [a, b] as [string, string],
+    });
+    const at = (name: string, on: string, W: number) => ({
+      ...{ ...wired(name, 'n', on), L: 5e-7, region: 'none' as const, W },
+    });
+    const { verdict, values } = runSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 'a gate behind two resistors', imposed: { vdd: 1.2 } },
+        params: [{ ...sought('Rx', 1e7, 1e9), unit: 'Ohm' }],
+        transistors: [
+          at('M1', 'b c a gnd', 1.25e-6),
+          at('M2', 'b c gnd gnd', 6.99e-6),
+          at('M3', 'b p gnd gnd', 1.8e-6),
+        ] as FileTransistor[],
+        elements: [
+          ...[resistor('R1', 'p', 'b', 4710), resistor('R2', 'p', 'b', 35.6)],
+          ...[resistor('R3', 'b', 'c', 2650), resistor('R4', 'a', 'gnd', 1.68e8)],
+          ...[resistor('R5', 'vdd', 'b', 4770), resistor('R6', 'c', 'gnd', 76500)],
+          resistor('R7', 'a', 'c', 'Rx'),
+        ],
+        required: { 'V(c)': 0.5782371964502826 },
+      }),
+      ekvTable(),
+    );
+    expect(verdict!.verdict).toBe('compliant');
+    expect(values['V(p)']).toBeCloseTo(values['V(b)'], 6);
+  });
+
+  // One transistor of the latch is almost off, so its current comes from a few microvolts across its load. At 1.19 V,
+  // the other one has 1.3 µV from drain to source.
+  it.each([1.1, 1.17, 1.19])(
+    'gives a latch two equal widths, with %s V between its two sides',
+    (volts) => {
+      const load = (name: string, node: string) => ({
+        ...{ name, kind: 'R' as const, value: 5e4 },
+        between: ['vdd', node] as [string, string],
+      });
+      const half = { L: 5e-7, region: 'none' as const };
+      const { verdict, values } = runSheet(
+        linesOfFile({
+          formatVersion: 3,
+          title: 'a latch',
+          imposed: { vdd: 1.2 },
+          transistors: [
+            { ...wired('M1', 'n', 'a b gnd gnd'), ...half },
+            { ...wired('M2', 'n', 'b a gnd gnd'), ...half, W: 'M1.W' },
+          ] as FileTransistor[],
+          elements: [load('R1', 'a'), load('R2', 'b')],
+          required: { 'V(a) - V(b)': volts },
+        }),
+        ekvTable(),
+      );
+      expect(verdict!.verdict).toBe('compliant');
+      expect(values['M2__W'] / values['M1__W']).toBeCloseTo(1, 5);
+    },
+  );
 });

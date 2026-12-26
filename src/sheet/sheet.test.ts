@@ -2924,12 +2924,19 @@ describe('values to find — what the search guarantees', () => {
   });
 
   it('takes a root on either end of the range, whichever reads nearer zero', () => {
-    // min(1e4(1.0000001 - x), 1e-4 + 0.01x) reads 1e-4 at x = 0 and 1e-3 at x = 1, the same sign,
-    // but it is steep at x = 1 and its root lies 1e-7 beyond it: within the tolerance there. The
-    // end reading the smaller value is not the one that holds the root.
-    const res = evaluated(one('min(1e4*(1.0000001 - x), 1e-4 + 0.01*x)', 0, 0, 1), dev);
+    // min(1e4(r - x), 1e-10 + 0.01x) reads 1e-10 at x = 0 and 5e-10 at x = 1, the same sign, but it is
+    // steep at x = 1 and its root r lies 5e-14 beyond it: within the rounding there. The end reading
+    // the smaller value is not the one that holds the root.
+    const res = evaluated(one('min(1e4*(1.00000000000005 - x), 1e-10 + 0.01*x)', 0, 0, 1), dev);
     expect(searchSaid(res)).toEqual([]);
     expect(res.values.x).toBe(1);
+  });
+
+  it('takes no end of the range where the relation misses, however close its root is past it', () => {
+    // The root lies 1e-7 beyond x = 1, where y still reads 1e-3.
+    const res = evaluated(one('min(1e4*(1.0000001 - x), 1e-4 + 0.01*x)', 0, 0, 1), dev);
+    expect(searchSaid(res)).toHaveLength(1);
+    expect(res.values.x).toBeUndefined();
   });
 
   it('accepts a root beside a kink, where one side of the crossing is ten times shallower', () => {
