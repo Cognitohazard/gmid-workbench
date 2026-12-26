@@ -31,6 +31,7 @@ import {
   evaluate,
   failAll,
   isOneValue,
+  agreesAt,
   isWithoutCurrent,
   largestIn,
   namesIn,
@@ -209,10 +210,9 @@ function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
   const tolerances = all.map((u) => {
     if (isWithoutCurrent(pass, u)) return 0;
     // The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead.
-    const least = solveTolRel * largestIn(pass, u);
-    const miss = Math.abs(relationAt(pass, u) ?? Infinity);
-    if (miss <= least || readsSome(ctx, u.id, open)) return least;
-    return isRounding(u) ? 2 * miss : undefined;
+    if (agreesAt(pass, u, solveTolRel) || readsSome(ctx, u.id, open))
+      return solveTolRel * largestIn(pass, u);
+    return isRounding(u) ? 2 * Math.abs(relationAt(pass, u)!) : undefined;
   });
   if (tolerances.includes(undefined)) return false;
   Object.assign(ctx.at, at);

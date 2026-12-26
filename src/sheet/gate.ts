@@ -17,7 +17,7 @@ import {
   type StructureRelation,
 } from './graph';
 import { partsOf, type NoMeanings } from './meaning';
-import { OWN_DEVICE, PATH_SEP, parses } from './types';
+import { OWN_DEVICE, PATH_SEP, parses, type CurrentPath } from './types';
 
 /** The cause a name the structure gate withholds carries (SheetResult.withheld): the sheet's own
  *  item, which fails with the problems. No param, block or device has this name. */
@@ -153,6 +153,8 @@ export interface GateOptions {
    *  it waits on. An example is the current of a part that is not supported, by the path of its sheet and
    *  its name. What reads one of them waits on the same. */
   readonly without?: ReadonlyMap<string, Origin>;
+  /** Each transistor whose current flows against its line, by its level. */
+  readonly exchanged?: ReadonlyMap<string, CurrentPath>;
   /** The first transistor that has no table, so the graph has no relation of it. */
   readonly noTable?: Origin;
 }
@@ -201,6 +203,9 @@ export interface StructureGates {
   /** Each transistor whose line states a quantity that follows from the transistor itself, by its
    *  level, with the quantities on the loop. No search finds one of them, so the transistor fails. */
   readonly loops: ReadonlyMap<string, readonly string[]>;
+  /** Each transistor whose current flows against its line, by its level. It fails, and what its table gives has
+   *  no number. */
+  readonly exchanged: ReadonlyMap<string, CurrentPath>;
   /** The solved params, by path, whose own relation does not read them. A search would read the same
    *  value everywhere, so each is refused on its own item and nothing here counts it. */
   readonly unread: ReadonlySet<string>;
@@ -428,6 +433,19 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
         if (!withheld.has(u)) withheld.set(u, { level: devices[0], name: OWN_DEVICE });
   }
 
+  const exchanged = opts.exchanged ?? new Map<string, CurrentPath>();
+  for (const level of exchanged.keys()) {
+    const isOwn = (u: string): boolean => ofDevice(u) && levelOf(u) === level;
+    const read = r.relations.flatMap((x) => {
+      if (x.determines !== null)
+        return x.kind === 'table' && x.level === level ? [x.determines] : [];
+      // The balance of a search counts each current the way that its line draws it.
+      return x.reads.some(isOwn) ? [`p:${x.about}`] : [];
+    });
+    for (const u of reachedFrom(openIn(read)))
+      if (!withheld.has(u)) withheld.set(u, { level, name: OWN_DEVICE });
+  }
+
   // A name that nothing defines may be the param's own device read through a column, and an
   // expression that does not parse reads nothing the analysis can see: neither shows that a relation
   // does not read its param.
@@ -445,5 +463,5 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       )
       .map((x) => x.about),
   );
-  return { levels, withheld, blockers, loops, unread };
+  return { levels, withheld, blockers, loops, exchanged, unread };
 }

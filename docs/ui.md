@@ -329,7 +329,7 @@ corner. These rules hold:
 Every other text that gives the margin of a saturation check also gives it in millivolts
 (`checkMarginText` in `src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share
 one axis. A corner names what fails there. Where nothing but a width fails, it reads `smallest width of
-cbp, the same at every corner` (`cornerMiss` in `SheetPanel.svelte`).
+cbp, the same at every corner` (`cornerMiss` in `Corners.svelte`).
 
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
@@ -367,7 +367,7 @@ The badge, the first word of the line, the header of the netlist export and the 
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
 corner, so its header says that it fails.
 
-The line gives the verdict as values (`.sverdict` in `SheetPanel.svelte`). It starts with the verdict
+The line gives the verdict as values (`.sverdict` in `VerdictLine.svelte`). It starts with the verdict
 word and the condition where the engine checked the design. Then it gives one or two values, each
 after a dot. Each name in the line opens its row.
 
@@ -1033,11 +1033,13 @@ left out where it reads the same as the first. A number is red where the transis
 point than it needs. A point where the headroom of a transistor is not known is named too, as in
 `not calculated at 0.95 V`. The verdict line under the title takes its headroom from the same function.
 
-**A click on a transistor shows what moves its headroom.** Each choice stands there as its own field,
-with the change under `if it rises 1 %`. The five choices with the largest changes come first, and `more` shows
-the others. A choice that moves nothing is left out. The changes are calculated after the click. After an edit, the
-old ones stay in grey until the new ones are there. They are hatched where nothing can be calculated. A number typed there is
-the same edit as in the row, with the same undo. A link to a field that is not there goes to `Rows`.
+**A click on a transistor shows what moves its headroom.** Each choice stands there as its own field, with the
+change under `if it rises 1 %`. The lengths follow under `if L rises to the next length`, and each one names
+that length, as in `at 1.4 µm +2.31 mV`. In both groups the largest change comes first. Three choices of each
+group show, and `more` shows the others. A choice that moves nothing is left out. The changes are calculated
+after the click. After an edit, the old ones stay in grey until the new ones are there. They are hatched where
+nothing can be calculated. A number typed there is the same edit as in the row, with the same undo. A link to
+a field that is not there goes to `Rows`.
 
 The picture takes the width that it has, up to 9.25 rem for each branch of the signal path. In `Voltages` the
 right column of the tab is wider than in the other two views, so a folded cascode OTA fits at 1280 px. Where not
@@ -1196,9 +1198,9 @@ check fails, the reason has the form of the line under the title, for example
 `slew rate 9.04 V/µs / 50 V/µs −82 %`. For every other corner, it is the first line of `pointReason`
 in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
-`SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
+`Corners.svelte`). A corner where a requirement fails is non-compliant, although other values
 there are unknown. The chips, the count and the corner table all read the verdict of the point
-(`verdictOf` in `SheetPanel.svelte`).
+(`shownAs` in `verdict.ts`).
 
 A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
 of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
@@ -1207,14 +1209,14 @@ that needs a fix stands out.
 
 An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
 says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
-`SheetPanel.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
+`Corners.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
 panel checks several corners, the checks table gives the worst margin of each check across them. A
 requirement that fails at any corner then shows the ✗, and its worst margin is red.
 
 The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
 (`.sscroll`). In a narrow panel, each row puts its detail on a second line. The column heads hide
 there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (`.caxes`). Each
-table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
+table declares its ARIA roles (`ROLE` in `Corners.svelte`), so a screen reader still reads a
 restyled table as a table.
 
 The verdict of a condition has its own cell, so the detail never repeats the verdict word. It is the
@@ -1437,8 +1439,7 @@ the sheet, and the charts are held there. The point then lies on the curve, beca
 the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
 name of the table stands beside the list, with its one condition, and with its finger width where the
 device has several. The device that the header selects stays as it is, because a change of it would change
-the sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
-`SheetPanel.svelte`), so you see what a change does to the requirements.
+the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
 names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
@@ -1817,7 +1818,8 @@ equation has the line below its name, and its value stands under it. A message h
 The Sensitivity tab answers two questions about each [choice](terms.md#choice). How far can it move
 before a requirement fails, and which one? How much does each requirement move with it? One table
 answers both (`ChoiceTable.svelte`), with one row for each choice. A row has the value, the
-[feasible range](terms.md#feasible-range) and one column for each requirement.
+[feasible range](terms.md#feasible-range) and one column for each requirement. The heading `Feasible range`
+says below it that the other choices stay fixed, because each range moves one choice alone.
 
 **The range stands between the names of its two limits.** The name on the left sets the lowest value,
 and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) takes its marks from `BarTrack.svelte`, as every other bar of a range does:
@@ -1855,33 +1857,47 @@ line, and Escape closes them.
 - `not calculated` means that the verdict is undetermined, so no design stands to move. One sentence
   above the table gives the reason.
 
-**The ranges start with a click on `Find ranges`,** because one range takes seconds. The button is
+**The ranges start with a click on `Find how far each can go`,** because one range takes seconds. The button is
 `Stop` while they run. They arrive one after the other, and the tab label then says `running`. A
 click on one hatched bar finds only that range. An edit of any value clears all the ranges, because
 each one depends on all the other choices.
 
-**The columns on the right give the change of each requirement in percent, for 1 % more of the
-choice.** They fill when the tab opens. The value of a choice is a field, so you can act on a row
-where you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones
+**The columns on the right give the change of each requirement in percent.** Their heading is
+`If this value rises 1 %`. They fill when the tab opens. The value of a choice is a field, so you can act on a
+row where you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones
 are there. When a cell has no number, a `why` marker opens the reason in place (`Why.svelte`).
 
-**One requirement orders the rows,** the largest change first. At first it is the one that the line
+**The lengths have rows of their own below the others, under `If L rises to the next length in the table`.**
+A length 1 % above a stored one was never simulated, so a change there would come from the curve between the
+stored lengths. The change at the next stored length is one that you can select. The column `next L` names
+that length, and every table that reads the choice stores it. These changes are much larger than those for
+1 %, so they have one digit after the point and the others have two. The two groups share the columns, and a
+sheet that has choices of one kind only has one group.
+
+Where no length follows, the `next L` column gives the reason in words, and the changes stay empty without a
+`why` marker:
+
+- `longest in the table` means that a table has no longer length.
+- `end of your range` means that the next length lies beyond the range that you typed.
+- `longest shared length` means that the tables of the transistors that share it have no longer length in common.
+
+**One requirement orders the rows of each group,** the largest change first. At first it is the one that the line
 under the title names. That column is read at the end of the operating range where the requirement is
 worst, and every other column at the design point. When you point at the head of a column, it says
 where, for example `gain · the design point`. A click on a head orders the rows by that column. When
-the design fails and all the ranges are known, the choices that have a range come first, because each
-of them can repair the design alone. The choices whose limits cross follow.
+the design fails and all the ranges are known, the choices that have a range come first in their group,
+because each of them can repair the design alone. The choices whose limits cross follow.
 
-In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one
-change, the second has the bar, and the third has the range between its two limits. A list in the head
-selects the requirement of that change. A wider table that does not fit scrolls sideways in its
-own box, so the page never scrolls sideways.
+In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one change,
+the second has the bar, and the third has the range between its two limits. The next length stands before its
+change, as in `at 1.4 µm +17.2`. A list in the head selects the requirement of that change. A wider table that
+does not fit scrolls sideways in its own box, so the page never scrolls sideways.
 
 Two lists below the table are closed until you open them:
 
-- `All 12 results` gives the change of every result of the sheet for 1 % more of each choice
-  (`DecisionsView.svelte`). It evaluates the whole design again for each choice. It names each result
-  by its label, or by its symbol if it has no label.
+- `All 12 results` gives the change of every result of the sheet for 1 % more of each choice, and at the next
+  length for each length (`DecisionsView.svelte`). Its columns have the same two groups. It evaluates the
+  whole design again for each choice. It names each result by its label, or by its symbol if it has no label.
 - `Device properties` moves each small-signal property of each device by 1 % and holds the design
   (`PropertiesView.svelte`). It reads only the formulas. One group of rows holds the results, and the
   other holds the requirements and checks. If two rows read alike, each one names its role in words.
@@ -2019,7 +2035,7 @@ whose value is outside the tables of the new process reads as any other value to
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
 `Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a
 block that this line names goes to the notes, because the line already says what to load
-(`isPrompted` in `SheetPanel.svelte`).
+(`isPrompted` in `resultNotes.svelte.ts`).
 
 A block can declare its channel type and name no device. Where the tables declare a process, the
 bench counts only the devices of the active process. If exactly one loaded device has that type, the
@@ -2549,7 +2565,7 @@ requirements and transistors wait on it, and each of these says what it waits on
 sentence starts from the item that the others follow from.
 
 The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
-in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by the text of the failed item
+in full (`toldFindings` in `resultNotes.svelte.ts`). It matches a finding by the text of the failed item
 and not by its rule, because one rule can carry several findings (`tellsFinding` in
 `src/sheet/items.ts`). When the panel checks several conditions, the
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full

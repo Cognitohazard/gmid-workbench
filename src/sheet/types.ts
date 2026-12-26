@@ -1225,6 +1225,12 @@ export const marginOf = (c: CheckMargin): CheckMargin => ({
   ...(voltsOf(c) !== undefined ? { margin: c.margin } : {}),
 });
 
+/** The nodes that a current flows between, by their names in the sheet that draws the transistor. */
+export interface CurrentPath {
+  readonly from: string;
+  readonly to: string;
+}
+
 /**
  * The headline of the sized operating point for display, or an error when the sizing
  * could not be solved (out-of-range gm/ID, missing characterization width, no device).
@@ -1282,6 +1288,9 @@ export interface SizingReport {
   /** A device that is not sized because a value its givens read follows from the device itself, and no
    *  search closes the loop: the quantities on it, by their paths. */
   loop?: readonly string[];
+  /** A device that is not read, because its current flows against the direction that its line draws: the nodes
+   *  that it flows between. */
+  exchanged?: CurrentPath;
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
@@ -1995,6 +2004,14 @@ export function treeCheckResults(res: {
 }
 
 /**
+ * What follows the present value of a length in the tables: the next length that they store [m]. Without
+ * one, it says what ends there. `table` means that a table of the length has no longer one, and `range` that the
+ * range which the designer accepts ends before the next one. `apart` means that each table has a longer one, and
+ * no such length is in all of them.
+ */
+export type NextLength = number | 'table' | 'range' | 'apart';
+
+/**
  * One check's response to one parameter's perturbation — the missing half of a margin. A margin
  * says how much room a constraint has; this says which knob moves it, and how fast, so
  * a requirement that fails comes with somewhere to turn.
@@ -2018,7 +2035,10 @@ export interface SheetSensitivityCheck {
    *  1 meaning 1 % for 1 %. Not the margin's: a margin near zero has no relative form. Absent where
    *  the left side is zero or not finite at the base, the knob is zero, or no slope was taken. */
   relPerPct?: number;
-  /** Why `relPerPct` is absent, as a sentence. */
+  /** How far the check's left side moves in percent where the parameter goes to its next length
+   *  (SheetSensitivity.next). */
+  changePct?: number;
+  /** Why neither of the two is there, as a sentence. */
   why?: string;
 }
 
@@ -2029,6 +2049,7 @@ export interface SheetSensitivityCheck {
  * right as the sheet is. `relPerPct` is the relative change of the result for a 1 % change of the
  * knob — 1 means 1 % for 1 % — and is absent, with the reason in `why`, where the result is zero or
  * not finite at the base, the knob is zero, the result is withheld, or a probe did not give it.
+ * `changePct` stands in its place where the knob goes to its next length: the whole change in percent.
  */
 export interface SheetSensitivityResult {
   name: string;
@@ -2038,6 +2059,7 @@ export interface SheetSensitivityResult {
   deltaPlus: number;
   deltaMinus: number;
   relPerPct?: number;
+  changePct?: number;
   why?: string;
 }
 
@@ -2059,6 +2081,10 @@ export interface SheetSensitivity {
    *  sheet writes them: its equations, its solved params, then each block's provided values. Empty
    *  where `checks` is. */
   results: SheetSensitivityResult[];
+  /** For a length that the caller gives its next one (SensitivityOptions.nextLengths): that length, with the
+   *  changes from one run there and no slope. Where no length follows, `checks` and `results` are empty and
+   *  there is no `error`. */
+  next?: NextLength;
   error?: string;
   /** What a probe of this knob read beyond a table (see OutsideTable): that probe is not used —
    *  its numbers would come from another bias — and `error` says so. Absent where every probe read

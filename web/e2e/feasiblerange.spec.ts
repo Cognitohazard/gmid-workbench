@@ -1,6 +1,7 @@
 // The Sensitivity tab: one row for each choice, with its feasible range between the names of its two
-// limits, and the change of each requirement for 1 % more. The numbers are the synthetic device's, so
-// these tests read what stands where, and compare a range with the verdict at its two ends.
+// limits, and the change of each requirement for 1 % more, or at the next length of the table for a length.
+// The numbers are the synthetic device's, so these tests read what stands where, and compare a range with
+// the verdict at its two ends.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { requirement, typeValue, valueField } from './circuit';
@@ -64,21 +65,63 @@ test('the choices are ranked by how far they move a requirement, and a click on 
   expect(others).toContain('gain · the design point');
   for (const title of others) expect(title).toMatch(/ · the design point$/);
 
-  // The offset moves most with the gm/ID of the input pair, and that change has its sign. The tail
-  // current alone sets no gain, so it is last by the gain, and its change reads 0.00.
+  // The lengths have rows of their own below the others, and each group is ranked by itself. The offset
+  // moves most with the gm/ID of the input pair, and that change has its sign. The tail alone sets no gain,
+  // so its current and its length are last by the gain, and their changes read zero.
   const size = (text: string) => Math.abs(Number(text.replace('\u2212', '-')));
   for (const id of ['gain-spec', 'offset-spec']) {
     const head = sp.locator(`th[data-column="${id}"] button`);
     await head.click();
     await expect(head).toHaveAttribute('aria-pressed', 'true');
-    const changes = sp.locator(`[data-change="${id}"]`);
-    const sizes = (await changes.allInnerTexts()).map(size);
-    expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
-    await expect(changes.first()).toHaveText(/^[+\u2212]/);
-    if (id === 'gain-spec') await expect(changes.last()).toHaveText('0.00');
+    for (const [group, zero] of [
+      ['step', '0.00'],
+      ['length', '0.0'],
+    ]) {
+      const changes = sp.locator(`[data-group="${group}"] [data-change="${id}"]`);
+      const sizes = (await changes.allInnerTexts()).map(size);
+      expect(sizes.length).toBeGreaterThan(2);
+      expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
+      await expect(changes.first()).toHaveText(/^[+\u2212]/);
+      if (id === 'gain-spec') await expect(changes.last()).toHaveText(zero);
+    }
   }
   expect((await order(sp))[0]).toBe('in.gm_id');
   expect(errors).toEqual([]);
+});
+
+test('a length rises to the next one of the table, and the longest one has no change', async ({
+  page,
+}) => {
+  const sp = await ota(page);
+  const lengths = sp.locator('[data-choices] [data-group="length"]');
+  await expect(lengths.locator('[data-choice]')).toHaveCount(3);
+  await expect(lengths.locator('tr').first()).toContainText(
+    /If L rises to the next length in the table\s+each result changes by, in\s%/,
+  );
+  const next = row(sp, 'L_in').locator('[data-next-length]');
+  const changes = row(sp, 'L_in').locator('[data-change]');
+  // Only a narrow table has the word `at` before the length.
+  const seen = { useInnerText: true };
+  await expect(next).toHaveText('2\u00a0µm', seen);
+  await expect(changes.first()).toHaveText(/^[+\u2212]\d+\.\d$/);
+  await expect(row(sp, 'I_tail').locator('[data-next-length]')).toBeEmpty();
+
+  // A length between two stored ones goes to the next stored one.
+  await type(row(sp, 'L_in').locator('.num'), '600n');
+  await expect(next).toHaveText('1\u00a0µm', seen);
+  await type(row(sp, 'L_in').locator('.num'), '2u');
+  await expect(next).toHaveText('longest in the table');
+  await expect(row(sp, 'L_in').locator('[data-change]:not(:empty)')).toHaveCount(0);
+  await expect(row(sp, 'L_ld').locator('[data-change]').first()).not.toBeEmpty();
+
+  // The list of all results has the same two groups.
+  await sp.locator('[data-all-results] > summary').click();
+  const heads = sp.locator('[data-decisions-view] thead tr');
+  await expect(heads.first().locator('th b')).toHaveText([
+    'If this value rises 1\u00a0%',
+    'If L rises to the next length in the table',
+  ]);
+  await expect(heads.last()).toContainText('longest in the table');
 });
 
 test('a feasible range stands between the requirements that set it, and the design passes at its ends', async ({
@@ -94,7 +137,7 @@ test('a feasible range stands between the requirements that set it, and the desi
   await gmId.locator('[data-feasible-bar] button').click();
   await expect(range(sp, 'in.gm_id')).toHaveText(/^[\d.]+ to [\d.]+$/);
   await expect(range(sp, 'I_tail')).toBeEmpty();
-  await expect(find(sp)).toHaveText('Find ranges');
+  await expect(find(sp)).toHaveText('Find how far each can go');
   await expect(gmId.locator('[data-limit="low"]')).toHaveText('offset');
   await expect(gmId.locator('[data-limit="high"]')).toHaveText('saturation of in');
   // A limit gives the requirement and the place where it fails first.
@@ -217,7 +260,7 @@ test('a changed value clears every range, and Stop keeps those that were found',
   const found = sp.locator('[data-choices] [data-range]:not(:empty)');
   await expect(found).not.toHaveCount(0);
   await find(sp).click();
-  await expect(find(sp)).toHaveText('Find ranges');
+  await expect(find(sp)).toHaveText('Find how far each can go');
   const kept = await found.count();
   expect(kept).toBeLessThan(7);
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity');
@@ -225,8 +268,8 @@ test('a changed value clears every range, and Stop keeps those that were found',
   // The field of the row is the choice itself, so the design follows it.
   await type(row(sp, 'I_tail').locator('.num'), '30u');
   await expect(found).toHaveCount(0);
-  await expect(find(sp)).toHaveText('Find ranges');
-  await expect(sp.locator('[data-choices] tbody')).not.toHaveClass(/outdated/);
+  await expect(find(sp)).toHaveText('Find how far each can go');
+  await expect(sp.locator('[data-choices] tbody.outdated')).toHaveCount(0);
   await sheetTab(sp, 'design');
   await expect(valueField(sp, 'Iref of bias')).toHaveValue('30 µ');
 });
@@ -257,6 +300,9 @@ test('at 400 px each choice has three lines, a list ranks them, and the page doe
 
   await sp.locator('[data-choices] select').selectOption('gain-spec');
   await expect(gmId.locator('[data-change]:visible')).toHaveAttribute('data-change', 'gain-spec');
+  // The next length stands with the change.
+  await expect(row(sp, 'L_in').locator('[data-next-length]')).toHaveText('at\u00a02\u00a0µm');
+  await expect(sp.locator('[data-group="length"] .head')).toContainText('the gain changes by, in');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(wide).toBeLessThanOrEqual(400);
 });

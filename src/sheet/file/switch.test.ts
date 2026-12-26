@@ -9,6 +9,7 @@ import type { DeviceTable } from '../../types';
 import { UNIT_SPACE } from '../../units';
 import { lineText, verdictReason } from '../describe';
 import type { DeviceResolver } from '../circuit';
+import { nodeRules } from '../balances';
 import { evaluateSheet } from '../eval';
 import { flatCircuit } from '../flat';
 import { noValueText } from '../items';
@@ -16,7 +17,7 @@ import type { LinedSheet } from '../lines';
 import { sizedNetlist, spiceText } from '../spice';
 import { treeOf } from '../structure';
 import type { SheetBlockReport, SheetResult } from '../types';
-import { wired } from './circuits.fixtures';
+import { ota, wired } from './circuits.fixtures';
 import { linesOfFile, numbersFrom } from './file.fixtures';
 import { sheetFromNetlist } from './fromnetlist';
 import type { FileSheet, FileTransistor } from './form';
@@ -29,7 +30,7 @@ const sw = (name: string, type: 'n' | 'p', nodes: string, over: object = {}): Fi
   ({ ...wired(name, type, nodes), ...SIZE, region: 'triode', ...over }) as FileTransistor;
 const between = (kind: 'R' | 'C', name: string, a: string, b: string, value: number) => ({
   ...{ name, kind, value },
-  between: [a, b],
+  between: [a, b] as [string, string],
 });
 const hold = (node = 'out', name = 'CH') => between('C', name, node, 'gnd', 1e-12);
 /** A sheet that imposes a voltage on each of some nodes. */
@@ -239,6 +240,23 @@ describe('parts behind a closed switch', () => {
   });
 });
 
+describe('a closed switch at a node that no voltage fits', () => {
+  // The gates of the pair are too low for the current of the tail.
+  const low = ota({ imposed: { vdd: VDD, inp: 0.5, inn: 0.5, vb: 'find' } });
+
+  it.each(['tail vdd held gnd', 'held vdd tail gnd'])('leaves the proof as it is: %s', (nodes) => {
+    const alone = run(low);
+    expect(verdictOf(alone)).toBe('no-operating-point');
+    const res = run({
+      ...low,
+      transistors: [...low.transistors!, sw('S1', 'n', nodes)],
+      elements: [hold('held')],
+    });
+    expect(verdictOf(res)).toBe('no-operating-point');
+    expect(reasonOf(res)).toEqual(reasonOf(alone));
+  });
+});
+
 describe('a switch from a netlist', () => {
   const outside = `track and hold
 Vin in 0 0.6
@@ -287,6 +305,37 @@ describe('a transistor that lacks a load', () => {
   it('says this too where its gate is below its table', () => {
     const res = run(circuit({ g: 0.2, in: 0.6 }, [{ ...alone, s: 'in' } as FileTransistor]));
     expect(reasonOf(res)[0]).toBe('M1 carries no current.');
+  });
+});
+
+describe('a gate behind resistors', () => {
+  /** The nodes that no direct current reaches, beside a transistor with a load. */
+  const idleNodes = (...parts: ReturnType<typeof between | typeof source>[]): string[] => {
+    const file = circuit({ vdd: VDD }, [sw('M1', 'n', 'd g gnd gnd', { region: 'none' })], {
+      elements: [between('R', 'RL', 'vdd', 'd', 1e4), ...parts],
+    });
+    const flat = flatCircuit(treeOf(linesOfFile(file)).levels.values());
+    return [...nodeRules(flat, () => 1)]
+      .flatMap(([w, { rule }]) => (rule === 'idle' ? [w] : []))
+      .sort();
+  };
+  const R = (a: string, b: string) => between('R', `R${a}${b}`, a, b, 1e5);
+  const source = (a: string, b: string) => ({
+    ...{ name: 'I1', kind: 'I', value: 1e-6 },
+    between: [a, b],
+  });
+
+  it('has no current where they join it to the circuit at one node', () => {
+    expect(idleNodes(R('g', 'd'))).toEqual(['g']);
+    expect(idleNodes(R('g', 'd'), R('d', 'g'))).toEqual(['g']);
+    expect(idleNodes(R('g', 'x'), R('x', 'd'))).toEqual(['g', 'x']);
+    // A current runs from the drain to ground past x, and none runs from x to the gate.
+    expect(idleNodes(R('g', 'x'), R('x', 'd'), R('x', 'gnd'))).toEqual(['g']);
+  });
+
+  it('has a current where they join it to two nodes, or where a source is on it', () => {
+    expect(idleNodes(R('g', 'd'), R('g', 'gnd'))).toEqual([]);
+    expect(idleNodes(R('g', 'd'), source('g', 'gnd'))).toEqual([]);
   });
 });
 

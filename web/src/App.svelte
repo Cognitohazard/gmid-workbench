@@ -2301,7 +2301,7 @@
     return sheetPanels(at).flatMap(({ pair }) => {
       const doc = sheetFile.readSheet(pair.sheet, pair.design).lines;
       if (!doc || !active) return [];
-      return outsideValues(boundForRun(doc, active, deviceOf), tableFor).map((o) => ({
+      return outsideValues(boundForRun(doc, active, deviceOf).doc, tableFor).map((o) => ({
         ...o,
         param: paramLabelOf(doc, o.param),
         sheet: doc.title,

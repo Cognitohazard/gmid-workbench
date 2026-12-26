@@ -5,7 +5,13 @@ import { generateDemoDevice, signedMirrorDemo, withColumns, withoutColumns } fro
 import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
-import { describe as textOf, lineText, noPointLine, textOf as reasonOf } from './describe';
+import {
+  describe as textOf,
+  lineText,
+  nearProofLine,
+  noPointLine,
+  textOf as reasonOf,
+} from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
@@ -706,11 +712,11 @@ describe('a circuit without an operating point', () => {
       byPolarity: byName.byPolarity,
     });
     const result = evaluateSheet(linesOf(file), table, pick, options);
-    const { items, verdict, designPoint, values, solve } = result;
+    const { items, verdict, designPoint, values, solve, warnings } = result;
     const failed = items!.flatMap((i) => (i.status === 'failed' ? [i] : []));
     const line = noPointLine(verdict!);
     return {
-      ...{ values, solve, failed },
+      ...{ values, solve, failed, warnings },
       verdict: verdict!.verdict,
       point: designPoint!.verdict,
       names: failed.flatMap(({ cause, path, name }) =>
@@ -718,6 +724,7 @@ describe('a circuit without an operating point', () => {
       ),
       texts: failed.map((item) => plain(textOf(item).lines.join(' '))),
       line: line && plain(lineText(line)),
+      stopped: verdict!,
     };
   };
   /** Transistors in series that carry 1 mA from an ideal source. They are far too small for it, at any voltage. */
@@ -785,7 +792,7 @@ describe('a circuit without an operating point', () => {
   });
 
   it('is borderline, where the error of the tables between two stored lengths allows a solution', () => {
-    const { verdict, texts, line } = run(pair(4e-4, 4.2e-7));
+    const { verdict, texts, line, stopped } = run(pair(4e-4, 4.2e-7));
     expect(verdict).toBe('borderline');
     expect(texts[0]).toBe(
       `KCL has no solution for V(x) and V(out) together. ${TRIED} ` +
@@ -793,6 +800,10 @@ describe('a circuit without an operating point', () => {
         'M0 and M1 have an L of 420 nm, between the stored 180 nm and 500 nm.',
     );
     expect(line).toBe('no operating point found, but the table error allows one');
+    expect(plain(lineText(nearProofLine(stopped)))).toBe(line);
+    expect(plain(lineText(nearProofLine(stopped, 'ss, 125 °C')))).toBe(
+      'no operating point found at ss, 125 °C, but the table error allows one',
+    );
     expect(run(pair(3e-3, 4.2e-7)).verdict).toBe('no-operating-point');
   });
 
@@ -1028,8 +1039,8 @@ describe('a circuit without an operating point', () => {
           { name: 'Rbg', kind: 'R', between: ['b', 'gnd'], value: 'Rb' },
         ],
       };
-      const { verdict, values } = run(file);
-      expect(verdict).toBe('compliant');
+      const { verdict, values } = evaluateSheet(linesOf(file), n, byName);
+      expect(verdict!.verdict).toBe('compliant');
       // R3 and R5 divide V(a), because no current passes the resistors of the gates.
       expect(values['V(c)']).toBeCloseTo((1.53285 * 1.56) / (0.66 + 1.56), 9);
       expect(values['V(g)']).toBe(values['V(c)']);
@@ -1048,12 +1059,14 @@ describe('a circuit without an operating point', () => {
     expect(values['V(b)']).toBeCloseTo(0.9, 6);
     // Within the tolerance of the two voltages, the current of the switch changes by nA. The resistors carry pA,
     // so each node alone is as good as balanced at any voltage of the two.
-    const { warnings } = evaluateSheet(linesOf(file), n, byName, {
-      imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 },
-    });
+    const { warnings, texts } = run(file, { imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 } });
     expect(warnings.map(({ message }) => message)).toContainEqual(
       expect.stringContaining('the currents at nodes b, c together do not balance'),
     );
+    expect(texts).toEqual([
+      'The currents do not balance at nodes b and c together, so these values are not a solution of ' +
+        'the circuit.',
+    ]);
   });
 
   it('keeps each voltage that the sheet calculates without the one past an end of a table', () => {

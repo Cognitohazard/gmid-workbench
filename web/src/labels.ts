@@ -211,23 +211,22 @@ export const baseUnit: ReadonlyMap<string, string> = new Map(
 /** Unit string for a base-quantity key, '' if unknown. */
 export const axisUnit = (name: string): string => baseUnit.get(name) ?? '';
 
-/** Below this magnitude a ratio reads as zero: it would show as 0.00 at the two decimals its
- *  column is read to. A difference of two full evaluations leaves float noise (−6.5e-8, 9.16e-15)
- *  where the true change is nothing, and that noise is not a number the designer should see. */
-const RATIO_ZERO = 0.005;
-/** Whether a ratio reads as zero at the two decimals its column is read to. */
-export const isRatioZero = (v: number): boolean => Math.abs(v) < RATIO_ZERO;
+/** Whether a ratio reads as zero at the decimals its column is read to: it would show as 0.00 at two.
+ *  A difference of two full evaluations leaves float noise (−6.5e-8, 9.16e-15) where the true change is
+ *  nothing, and that noise is not a number the designer should see. */
+export const isRatioZero = (v: number, decimals = 2): boolean =>
+  Math.abs(v) < 0.5 * 10 ** -decimals;
 
-/** A pure number — a relative change per relative change — to two decimals with its sign, the
- *  true minus for a negative one, in plain decimals: an SI prefix on a ratio would read as a unit
- *  (`7.12m` as milli). A value that is zero at two decimals reads 0.00, with no sign. Display
- *  only: a netlist or an export writes the ASCII minus. */
-export const signedRatio = (v: number): string =>
+/** A pure number — a relative change per relative change, or a change in percent — to two decimals with
+ *  its sign, or to `decimals`, the true minus for a negative one, in plain decimals: an SI prefix on a
+ *  ratio would read as a unit (`7.12m` as milli). A value that is zero at these decimals reads 0.00, with no
+ *  sign. Display only: a netlist or an export writes the ASCII minus. */
+export const signedRatio = (v: number, decimals = 2): string =>
   !Number.isFinite(v)
     ? String(v)
-    : isRatioZero(v)
-      ? '0.00'
-      : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
+    : isRatioZero(v, decimals)
+      ? (0).toFixed(decimals)
+      : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(decimals)}`;
 
 /** A namespace unit as a reader writes it (the core's spellUnit). */
 const readUnit = spellUnit;

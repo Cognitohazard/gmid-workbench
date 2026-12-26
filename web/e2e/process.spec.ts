@@ -23,9 +23,7 @@ const FIX = 'e2e/fixtures';
 const A = ['proc-a-nmos', 'proc-a-nmos-ss', 'proc-a-pmos'];
 
 async function load(page: Page, ...names: string[]): Promise<void> {
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles(names.map((n) => `${FIX}/${n}.mostab.csv`));
+  await page.locator('.load input[type=file]').setInputFiles(names.map((n) => `${FIX}/${n}.gmid`));
   await confirmImport(page);
 }
 
@@ -347,7 +345,7 @@ test('transistors whose device is not loaded: the sheet asks for it, and runs ag
   const chooser = page.waitForEvent('filechooser');
   await verdict.locator('[data-load-missing]').click();
   await page.getByRole('menuitem', { name: 'Files' }).click();
-  await (await chooser).setFiles(`${FIX}/proc-c-pmos.mostab.csv`);
+  await (await chooser).setFiles(`${FIX}/proc-c-pmos.gmid`);
   await confirmImport(page);
   await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
   await expect(verdict).not.toContainText('no table');

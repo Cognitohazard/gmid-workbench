@@ -46,6 +46,7 @@
   import { chartHost } from './chartHost.svelte';
   import { valueWithUnit, resultText, takesNoPrefix } from './labels';
   import { CONTROL_HELP } from './help';
+  import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import ResultOptions from './ResultOptions.svelte';
   import {
     gapSentences,
@@ -68,7 +69,7 @@
     noChoices,
     words,
     pointLines,
-    line,
+    links,
     styleVersion,
     mapControls,
     choiceMap,
@@ -86,8 +87,8 @@
     words: SweepWords;
     /** Why a point has no result. */
     pointLines: (r: ConditionRun, pt: CompliancePoint) => readonly Line[];
-    /** A line of a result, with a link to each item that it names. */
-    line: Snippet<[Line]>;
+    /** What the names in a line lead to. */
+    links: ItemLinks;
     styleVersion: number;
     /** The map of two choices, which takes the place of the chart when a second one is picked: its
      *  controls, and the map itself. */
@@ -441,13 +442,15 @@
 
 <!-- Sentences of a sweep in a row, each reason followed by its item's own text one click away. -->
 {#snippet sentences(list: readonly Sentence[])}
-  {#each list as s, k (k)}{@const why = whyLines(s)}{k
-      ? ' '
-      : ''}{s.text}{#if s.clause}{@render line(s.clause)}.{/if}{why.length
-      ? ' '
-      : ''}{#if why.length}<details class="swhy cwhy stopwhy" data-stop-why>
+  {#each list as s, k (k)}{@const why = whyLines(s)}{k ? ' ' : ''}{s.text}{#if s.clause}<ItemLine
+        line={s.clause}
+        {links}
+      />.{/if}{why.length ? ' ' : ''}{#if why.length}<details
+        class="swhy cwhy stopwhy"
+        data-stop-why
+      >
         <summary>why</summary>
-        {#each why as l, i (i)}<p>{@render line(l)}</p>{/each}
+        {#each why as l, i (i)}<p><ItemLine line={l} {links} /></p>{/each}
       </details>{/if}{/each}
 {/snippet}
 
@@ -666,7 +669,7 @@
     <!-- The sweep is a statement about a design, and there is no design here yet. -->
     <p class="feas" data-no-sweep>
       There is no design to sweep at {condText(sweepKey)}.
-      {#each noSweepLines as l, k (k)}{k ? ' ' : ''}{@render line(l)}{/each}
+      {#each noSweepLines as l, k (k)}{k ? ' ' : ''}<ItemLine line={l} {links} />{/each}
     </p>
   {/if}
 {/if}

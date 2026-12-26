@@ -32,12 +32,15 @@ import {
   type SpanReason,
 } from './span';
 import { axisDirection } from './forms';
-import type { Place, TableReason } from './tablecheck';
 
 /** Why a table gives no span for a transistor. */
 export type TableSpanReason =
   | SpanReason
-  | TableReason
+  | TableReach
+  /** The table has no axis or column of this name. */
+  | { readonly kind: 'table-shape'; readonly device: string; readonly axis: string }
+  /** The drain current is not positive at a point that is read. */
+  | { readonly kind: 'table-id-not-positive'; readonly device: string }
   /** The quantity that places the transistor turns back between two points of V_GS, so one value of it
    *  can stand for more than one gate voltage. */
   | {
@@ -45,7 +48,7 @@ export type TableSpanReason =
       readonly device: string;
       readonly quantity: string;
       readonly vgs: Range;
-      readonly at: Place;
+      readonly at: Readonly<Record<string, number>>;
     }
   /** Nothing says how a quantity of the transistor moves. */
   | { readonly kind: 'no-rule'; readonly device: string; readonly quantity: string };
@@ -94,7 +97,14 @@ interface Pick {
   readonly b: number;
 }
 
-export type TableReach = Extract<TableReason, { kind: 'table-reach' }>;
+/** The range `asked` for on `axis` is not inside what the table holds. */
+export interface TableReach {
+  readonly kind: 'table-reach';
+  readonly device: string;
+  readonly axis: string;
+  readonly asked: Range;
+  readonly held: Range;
+}
 
 /** That a transistor needs `axis` over `asked` where its table does not hold all of that. */
 function reachOf(

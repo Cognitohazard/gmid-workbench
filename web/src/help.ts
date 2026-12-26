@@ -117,7 +117,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   findReach:
     'Finds, for each value from outside the circuit, how far it can go with the present sizes while every critical requirement holds. The other values stay as they are.',
   decisionsView:
-    'How each result of the sheet moves with each choice you made. Each cell is the percent change of the result for a 1\u00a0% larger choice, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
+    'How each result of the sheet moves with each choice you made. Each cell is the percent change of the result for a 1\u00a0% larger choice, or for the next length in the table where the choice is a length. It comes from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
   propertiesView:
     'Which property of which transistor each formula leans on, and how hard. Each cell is the percent change of a result when one small-signal property of one device is 1\u00a0% larger and everything else is kept as it is: the sizing, every voltage and current, every solved value. It reads the formulas only. A real change of a property also moves the operating point, and that is not in these numbers. A solved value, and a requirement on voltages or regions, is not shown as a row: no property moves it here, and a 0 would say the hardware does not care. One sizing placed twice moves in both places together.',
   evaluating:

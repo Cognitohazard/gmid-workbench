@@ -168,6 +168,9 @@ export interface FlatDevice {
   readonly idle: boolean;
 }
 
+/** The channel type of a transistor. */
+export const polarityOf = ({ line }: FlatDevice): 'n' | 'p' => (line.polarity === 'p' ? 'p' : 'n');
+
 /** A node whose voltage comes from outside. */
 export interface FlatNode {
   readonly sheet: FlatSheet;

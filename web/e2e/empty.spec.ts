@@ -120,7 +120,7 @@ test('disabled controls: a second condition frees the corner choices, and their 
   expect(ids).toHaveLength(2);
   expect(new Set(ids).size).toBe(2);
 
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-ss.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-ss.gmid');
   await confirmImport(page);
   await expect(sp.locator('[data-corner-why]')).toHaveCount(0);
   await expect(all).not.toHaveAttribute('aria-disabled', 'true');
@@ -217,7 +217,7 @@ test('picker: where two tables claim the nominal condition, the blocked search s
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['demo-coarse', 'demo-tt-alt'].map((f) => `e2e/fixtures/${f}.mostab.csv`));
+    .setInputFiles(['demo-coarse', 'demo-tt-alt'].map((f) => `e2e/fixtures/${f}.gmid`));
   await confirmImport(page);
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');

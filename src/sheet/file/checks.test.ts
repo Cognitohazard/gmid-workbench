@@ -49,15 +49,6 @@ const said = (sheet: LinedSheet): string[] =>
 type File = ReturnType<typeof file>;
 
 describe('the checks of a sheet file', () => {
-  it('refuse a region on a transistor with its gate on its drain', () => {
-    const sheet = file();
-    sheet.ports = [];
-    Object.assign(sheet.transistors[0], { g: 'out', region: 'saturation' });
-    expect(said(linesIn(sheet))).toContain(
-      'M1.givens: transistor "M1": a region is stated, and the gate is on the drain — the drain is then at the gate voltage, so there is no region to choose. Remove the region',
-    );
-  });
-
   it('put a finding about a transistor on the transistor', () => {
     const sheet = file();
     sheet.transistors[0].gm_id = 'I1';

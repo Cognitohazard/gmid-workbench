@@ -24,6 +24,7 @@ import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import {
   addedChecks,
+  CURRENT_ROUNDING,
   evalCheck,
   headroomAt,
   headroomCheck,
@@ -38,8 +39,8 @@ import {
   type CircuitLevel,
   type UnreadMember,
 } from './circuit';
-import { boundsOf, type Bounds } from './bounds';
 import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
+import { boundsIn, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
 import { levelPrefix } from './depends';
 import { isOfPoint } from './relations';
@@ -465,7 +466,7 @@ export class Report {
   private originOfDevice(level: CircuitLevel): Origin | undefined {
     const { path } = level;
     const report = this.pass.sized.get(path)?.report;
-    if (report?.loop) return { level: path, name: OWN_DEVICE };
+    if (report?.loop || report?.exchanged) return { level: path, name: OWN_DEVICE };
     const gate = this.on.gates.withheld.get(`d:${path}W`);
     if (gate) return gate;
     if (!report || report.ok) return undefined;
@@ -1483,21 +1484,24 @@ export class Report {
     return [{ ref, cause: { kind: 'impossible', data } }];
   }
 
-  /** The same for a transistor between two typed voltages that would give it a negative V_DS. A node whose
-   *  voltage follows from other values is compared with its wiring (beyondWiring). */
+  /** The same for a transistor between two typed voltages that would turn its V_DS round. A node whose voltage
+   *  follows from other values is compared with its wiring (beyondWiring). */
   private negativeDrain(path: string, { leftOut }: LinedSheet): MissedValue[] {
     const { tree } = this.pass.of.circuit;
-    const ends = tree.endsOf(`d:${path}vds`);
+    // The table can hold V_DS with either sign, so the line says which node has to be the higher one.
+    const ends = this.bounds.drawnBetween(path);
     const [high, low] = (ends ?? []).map((w) => this.voltageOf(w));
     if (!ends?.every((w) => this.isTyped(w)) || high === undefined || low === undefined) return [];
-    const value = high - low;
-    if (value >= -VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
+    const past = low - high;
+    if (past <= VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
     const margin = this.on.marginBetween?.(this.pass, [ends[0]], [ends[1]]);
     if (!margin || margin.open) return [];
     const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
     const typed = ends.flatMap((w, i) =>
       w === GROUND ? [] : [{ name: `V(${node(w)})`, value: [high, low][i], unit: 'V' }],
     );
+    // The message gives V_DS with the sign that the table and the result have.
+    const value = tree.endsOf(`d:${path}vds`)?.[0] === ends[0] ? -past : past;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
     const data = { why: 'negative', value, unit: 'V', typed } as const;
     return [{ ref, cause: { kind: 'impossible', data } }];
@@ -1523,8 +1527,12 @@ export class Report {
         return volts === undefined ? [] : [[w, volts] as const];
       }),
     );
-    if (!nodesBeyond(flat, currentOf, known).length) return [];
-    const beyond = nodesBeyond(flat, knownCurrentOf, known);
+    const { directionOf } = this.bounds;
+    const exchanged = [...this.bounds.exchanged.keys()].find(
+      (path) => (this.value(`d:${path}id`) ?? 0) > 0,
+    );
+    if (!nodesBeyond(flat, currentOf, known, directionOf).length) return [];
+    const beyond = nodesBeyond(flat, knownCurrentOf, known, directionOf);
     for (const { wire, volts, side, limit, least, most } of beyond) {
       const isHigh = side === 'above';
       const [high, low] = isHigh ? [limit.by, [wire]] : [[wire], limit.by];
@@ -1541,6 +1549,7 @@ export class Report {
         from,
         ...(takes.length && isLower !== isHigh ? { takes } : {}),
         ...(source && !open ? { source } : {}),
+        ...(exchanged === undefined ? {} : { exchanged: exchanged.slice(0, -PATH_SEP.length) }),
       };
       const tableError = open?.error !== undefined && {
         error: open.error,
@@ -1568,15 +1577,10 @@ export class Report {
     return wire === GROUND || levels.some((l) => l.wire === wire);
   }
 
-  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. They are
-   *  the values of this sheet as its file states it, without the searches. The tree can come from another sheet
-   *  with other values (sameStructure). */
-  private get bounds(): Bounds {
-    const { at } = this.pass.of.circuit.top;
-    const rounding = CURRENT_ROUNDING * this.largestCurrent;
-    return (this.ownBounds ??= boundsOf(asStated(at as LinedSheet), rounding));
+  /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. */
+  private get bounds(): SheetBounds {
+    return boundsIn(this.pass.of.circuit);
   }
-  private ownBounds?: Bounds;
 
   /** A level's result with its items, its verdict and the values that the engine
    *  found in it. Each param that the run imposes at a given value is named on it, because its relation
@@ -1874,10 +1878,6 @@ function withImposedMarks(
   });
   return { ...res, items, ...runVerdict(items) };
 }
-
-/** How far off a current can be that a balance of other currents leaves, as a fraction of the largest
- *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
-const CURRENT_ROUNDING = 1e-9;
 
 type OtherValues = Pick<SolveRange, 'others' | 'target'>;
 

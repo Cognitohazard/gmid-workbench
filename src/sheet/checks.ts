@@ -26,6 +26,10 @@ import {
  *  leave −5.6e-17 V. No design depends on so little. */
 export const VOLTAGE_ROUNDING = 1e-9;
 
+/** How far off a current can be that a balance of other currents leaves, as a fraction of the largest
+ *  current. For example, 30, 10 and 20 µA at one node leave −3.4e-21 A for the fourth current. */
+export const CURRENT_ROUNDING = 1e-9;
+
 /** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
 const TINY = 1e-300;
 
@@ -227,8 +231,6 @@ function regionCheck(
   });
   if (region !== 'saturation' && region !== 'triode')
     return na(`region "${String(region)}" is neither saturation nor triode`);
-  if (line.diode === true)
-    return na('a diode connection ties vds to vgs, so it declares no region');
   if (region === 'saturation' && needsLoadAt !== undefined)
     return { ...classify(check, 0, point?.vdsat, nearMiss), status: 'fail', needsLoadAt };
   if (!sizing?.ok) return na('the device was not sized');

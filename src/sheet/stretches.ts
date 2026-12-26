@@ -39,6 +39,8 @@ import {
   type Transistor,
 } from './tablespan';
 import { placedBy } from './transistor';
+import type { DirectionOf } from './balances';
+import { boundsIn } from './directions';
 import { BIAS_AXES, regionRequirement } from './types';
 
 /** Why a relation is not shown to move one way over a stretch. */
@@ -75,6 +77,9 @@ export interface Part {
   /** How much of the part leaves that transistor a V_DS in its own direction. The circuit can have a solution
    *  there, where the transistor does not have to be in its region. */
   readonly conducts?: number;
+  /** A transistor that this leaves out only because it would carry its current against its drawing, by its path.
+   *  Nothing shows which way its current flows, so the circuit can have a solution there. */
+  readonly turned?: string;
   /** For a pair, a transistor that is outside its region at some values of the inner one, which are left out. */
   readonly innerOutside?: string;
   /** A transistor that goes past an end of its table, which shows what is shown here. */
@@ -84,6 +89,12 @@ export interface Part {
   readonly needs?: StretchReason;
 }
 
+/** How a transistor is outside its region, in the order that a proof takes them (SpanPass.outside): `against`
+ *  with a V_DS against the known direction of its current, by its `vdsat`, or `turned` round where that direction
+ *  is not known. */
+const OUTSIDE_BY = ['against', 'vdsat', 'turned'] as const;
+type OutsideBy = (typeof OUTSIDE_BY)[number];
+
 /** What is asked: the relation of a searched value, on a circuit with the values before it known. */
 export interface PartsAsked {
   /** A calculation of the circuit. It gives every quantity that does not move. */
@@ -92,6 +103,8 @@ export interface PartsAsked {
   readonly of: string;
   /** Other searched values that are known within a range, by path. */
   readonly known?: ReadonlyMap<string, Span>;
+  /** Which way the current of each transistor flows. Without it, what the file states gives that. */
+  readonly directionOf?: DirectionOf;
   /** The other value of a pair, by its path, with the range that the circuit allows it. Its own relation
    *  gives it at each value of the searched one. */
   readonly inner?: { readonly of: string; readonly within: Range };
@@ -168,17 +181,18 @@ export class SpanPass {
     return sum(this.read(lhs), minus(this.read(rhs)));
   }
 
-  /** A transistor that is outside its region over the whole stretch. One that is turned round there comes first,
-   *  because it is outside every region. */
-  outside(): { readonly device: string; readonly isTurned: boolean } | undefined {
-    let first: string | undefined;
-    for (const step of this.pass.of.order.steps) {
-      if (step.kind !== 'transistor' || step.part === 'size') continue;
-      const by = this.outsideBy(step);
-      if (by === 'turned') return { device: deviceAt(step.level), isTurned: true };
-      if (by) first ??= deviceAt(step.level);
-    }
-    return first === undefined ? undefined : { device: first, isTurned: false };
+  /** A transistor that is outside its region over the whole stretch, and how (outsideBy). The circuit has no
+   *  solution where one conducts against a direction that is known, so that comes first. One that can also conduct
+   *  the other way comes last. */
+  outside(
+    directionOf = boundsIn(this.pass.of.circuit).directionOf,
+  ): { readonly device: string; readonly by: OutsideBy } | undefined {
+    const found = this.pass.of.order.steps.flatMap((step) => {
+      if (step.kind !== 'transistor' || step.part === 'size') return [];
+      const by = this.outsideBy(step, directionOf);
+      return by ? [{ device: deviceAt(step.level), by }] : [];
+    });
+    return OUTSIDE_BY.map((by) => found.find((o) => o.by === by)).find((o) => o);
   }
 
   /** The first quantity of a transistor, in the order of the calculation, that has been asked for and
@@ -377,10 +391,10 @@ export class SpanPass {
     }
   }
 
-  /** How a transistor is outside the region that its line requires, over the whole stretch: with its drain and
-   *  source turned round, or by its VDSAT. */
-  private outsideBy(step: TransistorStep): 'turned' | 'vdsat' | undefined {
-    const { line, table } = this.pass.of.circuit.levels.get(step.level) ?? {};
+  /** How a transistor is outside the region that its line requires, over the whole stretch. */
+  private outsideBy(step: TransistorStep, directionOf: DirectionOf): OutsideBy | undefined {
+    const { circuit } = this.pass.of;
+    const { line, table } = circuit.levels.get(step.level) ?? {};
     const at = step.states.get('vds');
     if (!line || !table || line.diode || line.capacitor || at === undefined) return undefined;
     const region = regionRequirement(line)?.region;
@@ -402,7 +416,10 @@ export class SpanPass {
     const [lo, hi] = way > 0 ? vds.value : [-vds.value[1], -vds.value[0]];
     const vdsat = spanOrNone(() => this.quantitiesOf(step)('vdsat'))?.value;
     // Turned round, a transistor is outside its region whatever its VDSAT is.
-    if (hi < 0) return isOutsideRegion(region, hi, 0) ? 'turned' : undefined;
+    if (hi < 0) {
+      if (!isOutsideRegion(region, hi, 0)) return undefined;
+      return directionOf(step.level) === 1 ? 'against' : 'turned';
+    }
     if (region === 'triode')
       return vdsat && isOutsideRegion(region, lo, vdsat[1]) ? 'vdsat' : undefined;
     const least = vdsat
@@ -492,7 +509,7 @@ interface Read extends Part {
 
 /** For a pair, the range that holds the one value of the inner one, at every value in a stretch of the outer
  *  one. Without `at`, no value of the inner one solves its relation. */
-interface InnerRoot extends Pick<Part, 'past'> {
+interface InnerRoot extends Pick<Part, 'past' | 'turned'> {
   readonly at?: Range;
   /** A transistor that is outside its region at some values of the inner one, which are left out. */
   readonly outside?: string;
@@ -536,6 +553,7 @@ export function rootParts(asked: PartsAsked, range: Range, use: PartsFor): Part[
       !p.why &&
       before.way === p.way &&
       before.outside === p.outside &&
+      before.turned === p.turned &&
       before.innerOutside === p.innerOutside &&
       before.past?.device === p.past?.device;
     const conducts = (before?.conducts ?? 0) + (p.conducts ?? 0);
@@ -560,18 +578,20 @@ export function rootParts(asked: PartsAsked, range: Range, use: PartsFor): Part[
 
 /** What is shown of the roots over one stretch. `inner` is what a longer one showed (Read.inner). */
 function read(asked: PartsAsked, at: Range, inner?: InnerRoot): Read {
-  const { pass, of } = asked;
+  const { pass, of, directionOf } = asked;
   if (asked.inner) {
-    const out = spansOver(pass, of, at, asked.known).outside();
+    const out = spansOver(pass, of, at, asked.known).outside(directionOf);
     if (out) return { at, roots: 0, ...leftOut(out, at) };
   }
   let known = asked.known;
   let found: InnerRoot | undefined;
   let spans: SpanPass | undefined;
   let why: StretchReason;
-  const ofInner = (): Pick<Part, 'innerOutside'> =>
-    found?.outside === undefined ? {} : { innerOutside: found.outside };
-  const by = (): Pick<Part, 'past' | 'innerOutside'> => {
+  const ofInner = (): Pick<Part, 'turned' | 'innerOutside'> => ({
+    ...(found?.turned === undefined ? {} : { turned: found.turned }),
+    ...(found?.outside === undefined ? {} : { innerOutside: found.outside }),
+  });
+  const by = (): Pick<Part, 'past' | 'turned' | 'innerOutside'> => {
     const end = spans?.past ?? found?.past;
     if (!end) return ofInner();
     return {
@@ -597,19 +617,20 @@ function read(asked: PartsAsked, at: Range, inner?: InnerRoot): Read {
     if (!(e instanceof NoSpan)) throw e;
     why = (e as NoSpan<StretchReason>).reason;
   }
-  const outside = (spans ?? spansOver(pass, of, at, known)).outside();
+  const outside = (spans ?? spansOver(pass, of, at, known)).outside(directionOf);
   return outside === undefined
     ? { at, why, ...(found ? { inner: found } : {}) }
-    : { at, roots: 0, ...leftOut(outside, at), needs: why, ...ofInner() };
+    : { at, roots: 0, needs: why, ...ofInner(), ...leftOut(outside, at) };
 }
 
 /** A stretch that a transistor's region leaves out (Part.outside). */
 const leftOut = (
-  { device, isTurned }: NonNullable<ReturnType<SpanPass['outside']>>,
+  { device, by }: NonNullable<ReturnType<SpanPass['outside']>>,
   [lo, hi]: Range,
-): Pick<Part, 'outside' | 'conducts'> => ({
+): Pick<Part, 'outside' | 'conducts' | 'turned'> => ({
   outside: device,
-  ...(isTurned ? {} : { conducts: hi - lo }),
+  ...(by === 'vdsat' ? { conducts: hi - lo } : {}),
+  ...(by === 'turned' ? { turned: device } : {}),
 });
 
 /** The sign of a relation at `x` (signAt), for a pair with the inner value that its own relation gives. */
@@ -630,7 +651,7 @@ function signOf(asked: PartsAsked, x: number): 1 | -1 | undefined {
 /** The range that holds the one value of `inner` that solves its relation, at every value in the stretch
  *  `at` of the outer one. Throws NoSpan where more than one could, or where that is not shown. */
 function innerRoot(
-  { pass, of, known }: PartsAsked,
+  { pass, of, known, directionOf }: PartsAsked,
   inner: NonNullable<PartsAsked['inner']>,
   at: Range,
   within?: InnerRoot,
@@ -639,18 +660,21 @@ function innerRoot(
     pass,
     of: inner.of,
     known: new Map([...(known ?? []), [of, { value: at, slope: [0, 0] }]]),
+    ...(directionOf ? { directionOf } : {}),
   };
   let one = within?.at;
   let past = within?.past;
   let outside = within?.outside;
+  let turned = within?.turned;
   if (!one) {
     const parts = rootParts(own, inner.within, 'one');
     const open = parts.find((p) => p.roots === undefined);
     if (open) throw new NoSpan(open.why);
     past = parts.find((p) => p.past)?.past;
     outside = parts.find((p) => p.conducts)?.outside;
+    turned = parts.find((p) => p.turned !== undefined)?.turned;
     const [first, more] = parts.filter((p) => p.roots === 1);
-    if (!first) return { past, outside };
+    if (!first) return { past, outside, turned };
     if (more) throw new NoSpan<StretchReason>({ kind: 'both-ways', at: more.at });
     one = first.at;
   }
@@ -669,7 +693,7 @@ function innerRoot(
   }
   const found = rangeOfRoot(own, [lo, hi], one);
   if (!found) throw new NoSpan<StretchReason>({ kind: 'near-zero', at: lo });
-  return { at: found, past, outside };
+  return { at: found, past, outside, turned };
 }
 const ROOT_HALVINGS = 45;
 

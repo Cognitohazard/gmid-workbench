@@ -43,7 +43,8 @@ import {
 } from './graph';
 import { Calculation, missingBehind, valuesAt, type Pass, type Reading } from './calculate';
 import type { Circuit } from './circuit';
-import { freeNodes } from './balances';
+import { freeNodes, type DirectionOf, type SourceValue } from './balances';
+import type { Direction } from './bounds';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
 import { freeNodesWithSources, vgsBy } from './sources';
@@ -67,6 +68,7 @@ import {
   withSet,
 } from './states';
 import { causeMessage, stepsOf } from './describe';
+import { boundsIn } from './directions';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
 import { problemAt } from './units';
@@ -122,8 +124,10 @@ import {
   evaluate,
   failAll,
   isOneValue,
+  agreesAt,
   isWithoutCurrent,
   failuresOf,
+  largestIn,
   namesIn,
   pairNames,
   readsSome,
@@ -388,7 +392,8 @@ function proofOfSearch(
   data: SearchData,
 ): ProofDirection | undefined {
   let proof = proofOnTable(ctx, u, how, data);
-  const free = proof?.shown === false && proof.reason.kind === 'free-node' ? proof : undefined;
+  const isFree = proof?.shown === false && ['free-node', 'turned'].includes(proof.reason.kind);
+  const free = isFree ? proof : undefined;
   // The error of the tables can turn the current of a source round, and so leave a node free. Where it also gives
   // the relation a solution, that is the reason, because it says what to simulate.
   if (free) {
@@ -449,6 +454,8 @@ function proofOnTable(
   if (nest && freeNodeOf(ctx, nest, false)) return not({ kind: 'circuit' });
   const open = parts.filter((p) => p.roots !== 0);
   if (open.length) return not(reasonOf(open));
+  const turned = turnedIn(parts);
+  if (turned) return not(turned);
   const [way, ...others] = new Set(parts.map((p) => p.way));
   const outside = parts.flatMap(({ at, outside: device, conducts }) =>
     device === undefined ? [] : [{ device, at, ...(conducts ? { conducts } : {}) }],
@@ -729,13 +736,20 @@ function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
  *  V_GS of a transistor, that one needs too much, and its line states what sets it. */
 function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | undefined {
   const free = freeNodeOf(ctx, u, false);
-  if (free?.source?.kind !== 'I' || freeNodeOf(ctx, u)) return undefined;
+  if (free?.kind !== 'free-node' || free.source?.kind !== 'I' || freeNodeOf(ctx, u))
+    return undefined;
   const { lo, hi } = ctx.searchedEnds.get(u.id) ?? {};
   const [low, high] = [lo, hi].map((end) => Math.abs(end?.g ?? Infinity));
   if ((low <= high ? 'below' : 'above') !== free.side) return undefined;
   const part = law?.kind === 'gate' ? law.part : undefined;
   const takes = part ? vgsBy(part, ctx.run.circuit.tree.levels.get(`${part}${PATH_SEP}`)) : [];
   return { name: free.source.name, ...(takes.length ? { takes } : {}) };
+}
+
+/** That a root can be in a part that is left out only because a transistor conducts against its drawing there. */
+function turnedIn(parts: readonly Part[]): ProofReason | undefined {
+  const device = parts.find((p) => p.turned !== undefined)?.turned;
+  return device === undefined ? undefined : { kind: 'turned', device };
 }
 
 /** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
@@ -774,6 +788,7 @@ function readParts(
     pass: anyPass(ctx),
     of: u.id,
     known: before.known,
+    directionOf: directionOfIn(ctx),
     ...(nest && inner ? { inner: { of: nest.id, within: inner } } : {}),
   };
   const why = freeNodeOf(ctx, u) ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
@@ -788,22 +803,19 @@ function freeNodeOf(
   ctx: SolveContext,
   { p, range: { wires = [], wiring } }: Unknown,
   sourcesHold = true,
-): Extract<ProofReason, { kind: 'free-node' }> | undefined {
+): Extract<ProofReason, { kind: 'free-node' | 'turned' }> | undefined {
   if (!wiring || ctx.run.repeats) return undefined;
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
   const flat = flatCircuit(levels.values());
-  // A source whose current the error of the tables can turn round holds a node on neither side.
-  const currentOf = (e: FlatElement): number | undefined => {
-    const value = stillValue(pass, componentId(e));
-    return value === undefined || isDirectionKnown(ctx, pass, e) ? value : undefined;
-  };
+  const currentOf = sourceCurrentsIn(ctx);
   const [lo, hi] = wiring.range;
   const voltageOf = (w: string): number | undefined =>
     w === GROUND ? 0 : stillValue(pass, nodeId(w));
+  const directionOf = directionOfIn(ctx);
   const freeFrom = sourcesHold
-    ? freeNodesWithSources(flat, currentOf, voltageOf)
-    : freeNodes(flat, currentOf);
+    ? freeNodesWithSources(flat, currentOf, voltageOf, directionOf)
+    : freeNodes(flat, currentOf, directionOf);
   for (const side of ['below', 'above'] as const) {
     const keeps = (w: string): true | undefined => {
       const v = voltageOf(w);
@@ -813,7 +825,8 @@ function freeNodeOf(
     const free = wires.map((w) => freeFrom(w, side, keeps));
     const [at] = free;
     if (!at || free.includes(undefined)) continue;
-    const { wire, source, part } = at;
+    const { wire, source, part, transistor } = at;
+    if (transistor !== undefined) return { kind: 'turned', device: transistor };
     const by = source && {
       name: childPath(source.sheet.inst, source.element.name),
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
@@ -822,6 +835,30 @@ function freeNodeOf(
     return { kind: 'free-node', name: p.name, wire: namesAt(top).node(wire), side, ...what };
   }
   return undefined;
+}
+
+/** The current of each source that no searched value moves. A source whose current the error of the tables can
+ *  turn round holds a node on neither side, so it has none here. */
+function sourceCurrentsIn(ctx: SolveContext): SourceValue {
+  const pass = anyPass(ctx);
+  return (e) => {
+    const value = stillValue(pass, componentId(e));
+    return value === undefined || isDirectionKnown(ctx, pass, e) ? value : undefined;
+  };
+}
+
+/** Which way the current of each transistor flows (boundsIn), also where the tables give the current of a
+ *  source. */
+function directionOfIn(ctx: SolveContext): DirectionOf {
+  const { circuit } = ctx.run;
+  const currentOf = sourceCurrentsIn(ctx);
+  const sources = new Map<string, Direction>();
+  for (const e of flatCircuit(circuit.tree.levels.values()).elements) {
+    if (e.element.kind !== 'I' || typeof e.element.value === 'number') continue;
+    const current = currentOf(e);
+    if (current) sources.set(componentId(e), current > 0 ? 1 : -1);
+  }
+  return boundsIn(circuit, sources).directionOf;
 }
 
 /** Whether the current of a source keeps its direction with the error of the tables. No searched value moves it. */
@@ -876,7 +913,7 @@ function rootOf(ctx: SolveContext, name: string): Range | undefined {
   // One root in a range that the sheet states says nothing about a root outside it.
   if (!rec?.alone || rec.u.range.from !== 'wiring') return undefined;
   const { why, parts, known } = partsIn(ctx, rec.u);
-  if (why || parts.some((p) => p.roots === undefined)) return undefined;
+  if (why || turnedIn(parts) || parts.some((p) => p.roots === undefined)) return undefined;
   const [one, more] = parts.filter((p) => p.roots === 1);
   if (!one || more) return undefined;
   const x = ctx.at[name];
@@ -1295,11 +1332,13 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  * the first probe to the last and the answer is a function of the range and the relation alone.
  *
  * Every way it can end is one of the three outcomes a solve reports:
- *  - a root reached: the bracket closed to the param's tolerance at its best point (tolAt), and the
+ *  - a root reached: the bracket closed to the param's tolerance at its best point (tolAt) and the
+ *    relation holds there to the same tolerance (Searcher.isMet), or the bracket closed to FINEST. The
  *    relation at the accepted point reads within its tolerance by the slope just outside the
  *    bracket (a jump fails this: beside a step the relation barely moves, so the slope there
  *    leaves no room for the step's height); or an end of the range reads within its tolerance of
- *    zero by the slope there, and is the root;
+ *    zero by the slope there, and is the root. Where the relation does not hold there, the search
+ *    runs again and takes an end only within FINEST of its root;
  *  - no solution found in the range: the relation does not change sign across what was searched
  *    and neither end is within its tolerance of zero (none, or an even number, of roots:
  *    `no-crossing`), jumps across the target (`step`), does not appear to depend on the param at
@@ -1320,8 +1359,14 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  */
 export function search(ctx: SolveContext, u: Unknown, how: How, s = searcher(ctx, u, how)): Found {
   const found = searchWith(ctx, s, how);
-  if (found.ok || !s.stoppedShort() || outOfBudget(found.failure)) return found;
-  return searchWith(ctx, searcher(ctx, u, how, true), how);
+  if (found.ok) {
+    if (found.bracket || s.isMet(found.pass)) return found;
+    // The root can lie past the end of the range, or between a point that was stepped in to and the edge of what
+    // evaluates.
+    return searchWith(ctx, searcher(ctx, u, how, { edge: FINEST }), how);
+  }
+  if (!s.stoppedShort() || outOfBudget(found.failure)) return found;
+  return searchWith(ctx, searcher(ctx, u, how, { toEdge: true }), how);
 }
 
 /** One run of a search (see search), with the halvings inward that `s` takes. */
@@ -1369,7 +1414,8 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const slope = s.slopeAt(end, other.x);
     if (slope === null) return null;
     if (end.g === 0) return landedOn(end, slope ?? 0, [end.x, end.x]);
-    return slope !== undefined && Math.abs(end.g as number) <= bandAt(end, slope, tol(end.x))
+    return slope !== undefined &&
+      Math.abs(end.g as number) <= bandAt(end, slope, s.edge * tol(end.x))
       ? landedOn(end, slope)
       : undefined;
   };
@@ -1429,7 +1475,7 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const fa = a.g as number;
     const fb = b.g as number;
     const fc = c.g as number;
-    const tol1 = 2 * Number.EPSILON * Math.abs(b.x) + 0.5 * tol(b.x);
+    const tol1 = 2 * Number.EPSILON * Math.abs(b.x) + (s.isMet(b.pass) ? 0.5 : FINEST) * tol(b.x);
     const xm = 0.5 * (c.x - b.x);
     if (fb === 0) {
       // An exact root needs no tolerance argument; the slope is still read, for the relation to
@@ -1499,6 +1545,15 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
  *  a kink beside the root from a step (see acceptClosed). */
 const NARROW_STEPS = 4;
 
+/** How close a search comes to its value where the relation does not hold yet, as a part of its tolerance: 1e-13 of
+ *  the value, or of the range where that reaches zero (tolAt). A slope that is read across less than this is mostly
+ *  rounding. */
+const FINEST = 1e-7;
+
+/** How far a relation can be from its target beside a root that it does not hold at, as a multiple of what its slope
+ *  gives across the bracket. A step is many times further. */
+const CLOSED = 10;
+
 /** One search's probing, shared by its stages (see search): the unknown, its tolerance in its own
  *  terms, and the ways a probe is taken and a failure is said. */
 interface Searcher {
@@ -1508,6 +1563,12 @@ interface Searcher {
   parts: readonly number[];
   /** The unknown's tolerance at `x`, in its own units (tolAt). */
   tol(x: number): number;
+  /** Whether the relation holds to this tolerance too. What follows from the relation is only as exact as this. The
+   *  current of a transistor that is almost off, for example, can come from the few microvolts across a resistor. */
+  isMet(pass: Pass): boolean;
+  /** How close a halving inward comes to the edge of what evaluates, and how close an end is to a root that it stands
+   *  for, as a part of the tolerance. */
+  edge: number;
   /** The circuit calculated with the unknown at `x`; undefined when the budget ran out. */
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
@@ -1557,8 +1618,14 @@ function searcher(
   ctx: SolveContext,
   u: Unknown,
   { also, nest, inside }: How,
-  /** Take each halving inward to the edge, past any sign change. */
-  toEdge = false,
+  {
+    toEdge = false,
+    edge = 1,
+  }: {
+    /** Take each halving inward to the edge, past any sign change. */
+    readonly toEdge?: boolean;
+    readonly edge?: number;
+  } = {},
 ): Searcher {
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
   const tol = (x: number): number => tolAt(u, x, solveTolRel);
@@ -1635,6 +1702,8 @@ function searcher(
     u,
     parts: PARTS,
     tol,
+    isMet: (pass) => isMetAt(ctx, u, pass),
+    edge,
     probe,
     probes: () => probes,
     stoppedShort: () => stopped,
@@ -1644,7 +1713,7 @@ function searcher(
       // what evaluates is then placed as finely as a root would be. `inwardSteps` only caps the
       // count. The halvings take turns because a root can lie toward either end of the range.
       const near = from.map((f) => ({ ...f }));
-      const open = (n: Inward): boolean => Math.abs(n.bad.x - n.at.x) > tol(n.at.x);
+      const open = (n: Inward): boolean => Math.abs(n.bad.x - n.at.x) > edge * tol(n.at.x);
       for (let k = 0; k < inwardSteps && near.some(open); k++)
         for (const n of near.filter(open)) {
           const m = probe((n.bad.x + n.at.x) / 2);
@@ -1820,7 +1889,8 @@ function acceptClosed(
   c: Probe,
   narrow: boolean,
 ): Found | { a: Probe; b: Probe; c: Probe } {
-  const tol = s.tol(b.x);
+  // Where the relation does not hold at `b`, the bracket is far narrower than the tolerance.
+  const tol = s.isMet(b.pass) ? s.tol(b.x) : CLOSED * Math.abs(c.x - b.x);
   const fb = b.g as number;
   const fc = c.g as number;
   const across = Math.abs((fc - fb) / (c.x - b.x));
@@ -1945,6 +2015,14 @@ export function tolOf(
 const solvedAt = ({ of, values }: Pass, { id }: Pick<Unknown, 'id'>): number | undefined =>
   values[of.order.cell.get(`p:${id}`) as number];
 
+/** Whether an unknown's relation holds to the tolerance (Searcher.isMet). */
+const isMetAt = ({ settings }: SolveContext, u: Unknown, pass: Pass): boolean =>
+  isWithoutCurrent(pass, u) || agreesAt(pass, u, settings.solveTolRel);
+
+/** Whether a relation has something that its miss can be compared with. An equation that has to be zero shows none. */
+const hasScale = (u: Unknown, pass: Pass): boolean =>
+  largestIn(pass, u) > Math.abs(relationAt(pass, u) ?? 0);
+
 /** Whether an unknown's relation, read from a calculation, is within its tolerance (tolOf) — the
  *  test a settled set and a verified solve both apply. */
 function holdsAt(
@@ -2035,7 +2113,9 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
       }),
     };
   };
-  for (let sweep = 0; sweep < solveSweeps; sweep++) {
+  /** How many sweeps it took until each member was within its tolerance. */
+  let near = 0;
+  for (let sweep = 0; sweep < near + solveSweeps; sweep++) {
     const before = moves;
     moves = set.map(() => 0);
     // On the first sweep a member that finds nothing — no root, or nothing that evaluates — was
@@ -2106,15 +2186,25 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
     largest.push(Math.max(...sharesOf(moves)));
     // `pass` is the last member's accepted probe, calculated with every other member at the value
     // it landed on in this sweep.
-    if (set.every((u) => holdsAt(u, pass as Pass, ctx.slope, solveTolRel)))
+    // A steep relation can miss by much while each member is within its tolerance. The sweeps then go on, as many
+    // again at the most, until it holds too or no member moves by more than rounding.
+    const at = pass as Pass;
+    const isNear = set.every((u) => holdsAt(u, at, ctx.slope, solveTolRel));
+    if (isNear && !near) near = sweep + 1;
+    const isLast = sweep + 1 === near + solveSweeps;
+    if (
+      isNear &&
+      (set.every((u) => isMetAt(ctx, u, at) || (isLast && !hasScale(u, at))) ||
+        set.every((u, i) => moves[i] <= FINEST * tolAt(u, ctx.at[u.id], solveTolRel)))
+    )
       return {
         ok: true,
-        pass: pass as Pass,
+        pass: at,
         sweeps: sweep + 1,
         ...(kept ? { inside: kept } : {}),
       };
   }
-  return unsettled(solveSweeps, moves, { pass: pass as Pass, on: kept ?? ctx });
+  return unsettled(near + solveSweeps, moves, { pass: pass as Pass, on: kept ?? ctx });
 }
 
 /**
@@ -2254,6 +2344,8 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
   // An imposed param takes its value and is not searched, so a missing range touches nothing there.
   const rangeless = doc.params.flatMap((p) => {
     if (!p.relation || ranged(p) || imposed(p.name)) return [];
+    // It waits on a transistor that fails, and with another one its range can be another too.
+    if (gates.withheld.get(`p:${path}${p.name}`)?.name === OWN_DEVICE) return [];
     const read = ranges.get(`${path}${p.name}`);
     return read && 'range' in read ? [] : [{ p, why: read?.why }];
   });

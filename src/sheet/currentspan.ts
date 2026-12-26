@@ -20,7 +20,7 @@ import { Held } from '../grid';
 import { fineLines, type FineLines, type PointAxis, type Shift } from '../read';
 import type { DeviceTable, OutsideTable } from '../types';
 import { errorOf, type CurrentError } from './currenterror';
-import { turnsOf, type Turns } from './currentturns';
+import { BODY, DRAIN, GATE, LEVEL, NO_CURRENT, turnsOf, type Turns } from './currentturns';
 import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
@@ -192,10 +192,9 @@ class CurrentTable {
       this.#error = error = this.#errorInCells();
       this.#held.grow(8 * error.numbers);
     }
-    const cells = (axis: Volts, lo: number, hi: number) =>
-      [cellBelow(axis, lo), Math.max(cellAbove(axis, hi) - 1, cellBelow(axis, lo))] as const;
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
-    return error.over(cells(D, d0, d1), cells(B, b0, b1), [cellBelow(G, g0), cellAbove(G, g1)]);
+    const gates = [cellBelow(G, g0), cellAbove(G, g1)] as const;
+    return error.over(cellsIn(D, d0, d1), cellsIn(B, b0, b1), gates);
   }
 
   /** The V_DS from which on the error of the current is known. */
@@ -419,6 +418,46 @@ class CurrentTable {
     out.high = this.#highIn(...of);
   }
 
+  /** Whether the current rises with V_DS and V_GS and falls with V_SB over a range, and is level nowhere. It
+   *  tells nothing of a voltage that can't move there. */
+  movesOneWay(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): boolean {
+    const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
+    const { unshown } = this.#turning()!;
+    const { values } = D;
+    const [body, gate] = [isSwept(B) && b1 > b0 ? BODY : 0, g1 > g0 ? GATE : 0];
+    const asked = (d1 > d0 ? DRAIN : 0) | body | gate;
+    const [first, end] = isSwept(D) ? [below(values, d0), below(values, d1)] : [0, 0];
+    const last = isSwept(D) && values[end] < d1 ? end + 1 : end;
+    const [[j0, j1], [k0, k1]] = [cellsIn(B, b0, b1), cellsIn(G, g0, g1)];
+    for (let f = first; f <= last; f++) {
+      const marks = f < last ? asked : asked & ~DRAIN;
+      const wrong = isSwept(D) && values[f] === 0 ? marks : marks | NO_CURRENT;
+      for (let j = j0; j <= j1; j++)
+        for (let k = k0; k <= k1; k++)
+          if (!this.#isShownByPoints(f, j, k, unshown(f, j, k) & wrong)) return false;
+    }
+    return true;
+  }
+
+  /** Whether the points of the finer table in one cell show what the limits of its curves leave open there, which
+   *  `marks` names. */
+  #isShownByPoints(f: number, j: number, k: number, marks: number): boolean {
+    if (!marks || marks & NO_CURRENT) return !marks;
+    const [B, G] = [this.#vsb.stored, this.#vgs.stored];
+    const [toB, toG] = [B[Math.min(j + 1, B.length - 1)], G[k + 1]];
+    const read = (i: number, b: number, g: number): number =>
+      this.#lines.value(this.#places(i, b), this.#vgs.inTable(g));
+    const isAbove = (high: number, low: number): boolean => high > low * (1 + LEVEL);
+    for (let b = B[j]; b <= toB; b++)
+      for (let g = G[k]; g <= toG; g++) {
+        const id = read(f, b, g);
+        if (marks & DRAIN && !isAbove(read(f + 1, b, g), id)) return false;
+        if (marks & GATE && g < toG && !isAbove(read(f, b, g + 1), id)) return false;
+        if (marks & BODY && b < toB && !isAbove(id, read(f, b + 1, g))) return false;
+      }
+    return true;
+  }
+
   /** By how much the current at a point can be on the wrong side of that at a lower or a higher V_DS. */
   #offBy(by: NonNullable<Turns['before']>, vds: number, vsb: number, vgs: number): number {
     const [j, k] = [cellBelow(this.#vsb, vsb), cellBelow(this.#vgs, vgs)];
@@ -442,10 +481,10 @@ class CurrentTable {
   }
 }
 
-const isAbove = ({ values }: Volts, x: number): boolean =>
-  values.length > 1 && x > lastOf(values) + EDGE;
-const isBelow = ({ values }: Volts, x: number): boolean =>
-  values.length > 1 && x < values[0] - EDGE;
+const isSwept = ({ values }: Volts): boolean => values.length > 1;
+const isAbove = (axis: Volts, x: number): boolean =>
+  isSwept(axis) && x > lastOf(axis.values) + EDGE;
+const isBelow = (axis: Volts, x: number): boolean => isSwept(axis) && x < axis.values[0] - EDGE;
 const inside = ({ values }: Volts, x: number): number =>
   Math.min(Math.max(x, values[0]), lastOf(values));
 
@@ -465,6 +504,12 @@ function cellBelow({ values, stored }: Volts, x: number): number {
 function cellAbove(axis: Volts, x: number): number {
   const i = cellBelow(axis, x);
   return i > 0 && x <= axis.values[axis.stored[i]] ? i : i + 1;
+}
+
+/** The first and the last cell between stored points that a range has a part of. */
+function cellsIn(axis: Volts, lo: number, hi: number): readonly [number, number] {
+  const first = cellBelow(axis, lo);
+  return [first, Math.max(cellAbove(axis, hi) - 1, first)];
 }
 
 /** Whether a range is wider than a few steps of the table there. */
@@ -567,21 +612,54 @@ export function farthestOutside(
   return farthest?.by > EDGE ? farthest.read : undefined;
 }
 
+/** A table as a transistor of `polarity` reads it, or undefined where it does not say which way its voltages count.
+ *  The voltages of a p-channel transistor are turned round, so that it conducts as an n-channel one does. */
+function readAs(
+  polarity: 'n' | 'p',
+  of: Pick<TableAtLength, 'table' | 'L' | 'isChecked'>,
+): TableAtLength | undefined {
+  const signs = signsOf(polarity, axesOf(of.table));
+  if (typeof signs === 'string') return undefined;
+  const channel = polarity === 'p' ? -1 : 1;
+  const [m, k] = [(signs.m * channel) as 1 | -1, (-signs.k * channel) as 1 | -1];
+  return { ...of, isDiode: false, signs: { m, k } };
+}
+
+/** The range of a voltage with its sign turned round. */
+function turned(from: Range, to: Range): Range {
+  to.low = -from.high;
+  to.high = -from.low;
+  return to;
+}
+
+/** Whether the current of a transistor rises with V_GS and V_DS and falls with V_SB, and is level nowhere, while
+ *  its nodes move within ranges. Only the voltages inside its table count, with the drain on the right side. */
+export function movesOneWay(
+  of: Omit<SizedTransistor, 'W' | 'limitsBy' | 'isDiode' | 'bodyOnDrain'>,
+  d: Range,
+  g: Range,
+  s: Range,
+  b: Range,
+): boolean {
+  const asked = readAs(of.polarity, { table: of.table, L: of.L, isChecked: true });
+  if (!asked) return false;
+  if (of.polarity === 'p')
+    [d, g, s, b] = [d, g, s, b].map((range) => turned(range, { low: 0, high: 0 }));
+  const [b0, b1] = of.bodyOnSource ? [0, 0] : [s.low - b.high, s.high - b.low];
+  const [g0, g1] = of.gateOnSource ? [0, 0] : [g.low - s.high, g.high - s.low];
+  const [d0, d1] = [Math.max(0, d.low - s.high), Math.max(0, d.high - s.low)];
+  return currentTable(asked).movesOneWay(d0, d1, b0, b1, g0, g1);
+}
+
 /** The limits of the current of one transistor, or undefined where its table does not say which way its
  *  voltages count, or how far it can be off. */
 export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
   const { table, L, polarity, limitsBy = 'table' } = of;
   const withError = limitsBy === 'with-error';
   const W0 = table.meta.W;
-  const signs = signsOf(polarity, axesOf(table));
-  if (!W0 || typeof signs === 'string') return undefined;
+  const asked = readAs(polarity, { table, L, isChecked: limitsBy !== 'in-table' });
+  if (!W0 || !asked) return undefined;
   if (withError && (lackingAxis(of) || !shiftsAnywhere(table, L))) return undefined;
-  // The voltages of a p-channel transistor are turned round, so that it conducts as an n-channel one does.
-  const channel = polarity === 'p' ? -1 : 1;
-  const asked = {
-    ...{ table, L, isDiode: false, isChecked: limitsBy !== 'in-table' },
-    signs: { m: (signs.m * channel) as 1 | -1, k: (-signs.k * channel) as 1 | -1 },
-  };
   const whole = currentTable(asked);
   const forward = of.isDiode ? currentTable({ ...asked, isDiode: true }) : whole;
   if (of.isDiode) forward.whole = whole;
@@ -605,11 +683,6 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     return -from.low(sl - dh, sh - dl, b0, b1, g0, g1, withError);
   };
   const [d1, g1, s1, b1] = [0, 1, 2, 3].map((): Range => ({ low: 0, high: 0 }));
-  const turned = (from: Range, to: Range): Range => {
-    to.low = -from.high;
-    to.high = -from.low;
-    return to;
-  };
   /** A switch at the lowest and at the highest body voltage of its table. */
   const bodies = table.grid.axes.find((a) => a.name === 'vsb')?.values ?? [0];
   const switches = [bodies[0], bodies[bodies.length - 1]].flatMap((vsb) =>
@@ -644,7 +717,8 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
   };
   const back: Range = { low: 0, high: 0 };
   return (d, g, s, b, out) => {
-    if (channel === -1) [d, g, s, b] = [turned(d, d1), turned(g, g1), turned(s, s1), turned(b, b1)];
+    if (polarity === 'p')
+      [d, g, s, b] = [turned(d, d1), turned(g, g1), turned(s, s1), turned(b, b1)];
     if (limitsBy === 'in-table') {
       within(d, g, s, b, false, out);
       within(s, g, d, b, true, back);

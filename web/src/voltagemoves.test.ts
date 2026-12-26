@@ -3,7 +3,7 @@
 import type { SheetSensitivity } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withSpaces } from './filevalues.fixtures';
-import { movesOf, moveText } from './voltagemoves';
+import { firstOf, movesOf, moveText } from './voltagemoves';
 
 const row = (param: string, value: number, moves: Record<string, number>): SheetSensitivity =>
   ({
@@ -26,5 +26,33 @@ describe('the choices that move a headroom', () => {
     expect(moves.map((m) => withSpaces(moveText(m.volts)))).toEqual([
       ...['+9.00 mV', '−2.00 mV', '+0.01 mV'],
     ]);
+  });
+
+  it('are followed by the lengths, with their change at the next length of the table', () => {
+    const toNext = (param: string, next: SheetSensitivity['next'], deltaPlus?: number) =>
+      ({
+        ...{ param, value: 1e-6, next },
+        checks:
+          deltaPlus === undefined ? [] : [{ id: 'M5.region', dMarginPerUnit: NaN, deltaPlus }],
+      }) as unknown as SheetSensitivity;
+    const rows = [
+      toNext('L_a', 1.4e-6, 0.002),
+      toNext('L_b', 2e-6, -0.03),
+      toNext('L_c', 'table'),
+      toNext('L_d', 2e-6, 1e-6),
+      row('gm_id', 10, { 'M5.region': -0.02 }),
+    ];
+    expect(movesOf(rows, 'M5')).toEqual([
+      { param: 'gm_id', volts: -0.002 },
+      { param: 'L_b', volts: -0.03, next: 2e-6 },
+      { param: 'L_a', volts: 0.002, next: 1.4e-6 },
+    ]);
+  });
+
+  it('show three of each group at first, so many other choices hide no length', () => {
+    const moves = [5, 4, 3, 2].map((volts) => ({ param: `gm_id_${volts}`, volts }));
+    const lengths = [9, 8, 7, 6].map((volts) => ({ param: `L_${volts}`, volts, next: 1e-6 }));
+    expect(firstOf([...moves, ...lengths])).toEqual([...moves.slice(0, 3), ...lengths.slice(0, 3)]);
+    expect(firstOf(moves.slice(0, 1))).toEqual(moves.slice(0, 1));
   });
 });

@@ -401,10 +401,62 @@ input[aria-invalid='true'] {
 .sheet .gh .x[data-table-error-state] {
   color: var(--muted);
 }
+.sheet .vbadge {
+  font: var(--t-head);
+  font-size: var(--head);
+}
 .sheet .glabel {
   font: var(--t-head);
   font-size: var(--head);
   color: var(--muted);
+}
+/* ---------- A name in a text of a sheet panel that leads to its row. A label is words, set in the text
+   face; a scripting name stays in the code face. */
+.nameref {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  /* Below the descenders, so an underscore in a name (V_tail) stays visible. */
+  text-underline-offset: 0.3em;
+}
+.nameref.lab code {
+  font-family: inherit;
+}
+/* ---------- A condition that was refused, and why. Not a verdict colour: nothing was measured here. */
+.snotev {
+  border: 1px dashed var(--field-edge);
+  border-radius: var(--r-panel);
+  padding: var(--s-1) var(--s-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.snotev p {
+  margin: 0;
+}
+.sissue {
+  color: var(--muted);
+}
+/* ---------- An action in a sentence, such as a link to the setting that the sentence is about. */
+.lact {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-style: normal;
+  color: var(--accent);
+  cursor: pointer;
+}
+.lact:hover {
+  text-decoration: underline;
+}
+/* A margin that is smaller than its table error. */
+.within {
+  color: var(--near);
 }
 /* ---------- What a sheet says about a chart or a map: a caption, and a sentence on its own. */
 .scap {

@@ -207,7 +207,19 @@ export interface FreeNode {
   readonly source?: FlatElement;
   /** The part on it that is not supported. */
   readonly part?: string;
+  /** A transistor of no known direction that would keep it there if its current flowed as it is drawn. */
+  readonly transistor?: string;
 }
+
+/** Which way the current of the transistor at `path` flows: 1 as the sheet draws it, and -1 the other way.
+ *  Undefined where that is not known. */
+export type DirectionOf = (path: string) => 1 | -1 | undefined;
+
+/** The current of a transistor at its drain or at its source. */
+type ChannelEnd = Extract<NodeCurrent, { end: 'd' | 's' }>;
+
+/** The node at the other end of the channel. */
+const otherEnd = ({ device, end }: ChannelEnd): string => device.on[end === 'd' ? 's' : 'd'];
 
 /** Finds the node that a circuit does not keep on one side of other nodes (freeNodes). */
 export type FreeFrom = (
@@ -223,9 +235,10 @@ export type FreeFrom = (
  * where it does, and otherwise the node that it does not keep there.
  *
  * Current passes a transistor from its higher node to its lower one. So a transistor that brings current
- * to a node keeps it below another node, and the same is asked of that node. Where only resistors bring
- * the current, the node lies below the highest node that they join it to. An ideal source that pushes
- * current into it can take it past that. A source with no known value counts for both sides.
+ * to a node keeps it below another node, and the same is asked of that node. `directionOf` says which way the
+ * current of a transistor flows. Where only resistors, switches that are off and transistors of no known
+ * direction can bring the current, the node lies below the highest node that they join it to. An ideal source
+ * that pushes current into it can take it past that. A source with no known value counts for both sides.
  *
  * `holds` gives the node that a current source keeps the node `wire` below, or above, where it needs a
  * voltage across it (sourceNodes). It then counts as a transistor does.
@@ -233,9 +246,12 @@ export type FreeFrom = (
 export function freeNodes(
   flat: FlatCircuit,
   currentOf: SourceValue,
+  directionOf: DirectionOf,
   holds: (source: FlatElement, wire: string) => string | undefined = () => undefined,
 ): FreeFrom {
   const rules = nodeRules(flat, currentOf);
+  const isUnknown = (c: NodeCurrent): c is ChannelEnd =>
+    'device' in c && !eitherWay(c) && !directionOf(c.device.at.path);
   return (wire, side, keeps) => {
     const way = side === 'above' ? 1 : -1;
     const pushes = (c: NodeCurrent): boolean => {
@@ -256,6 +272,12 @@ export function freeNodes(
     const look = (start: string): FreeNode | undefined => {
       /** The nodes that resistors join to it, up to the first ones that something keeps. */
       const joined = new Set([start]);
+      /** The transistors of no known direction on them. */
+      const unknown: ChannelEnd[] = [];
+      const asFree = (node: FreeNode): FreeNode => {
+        const as = unknown.find((c) => c.into === way && !freeFrom(otherEnd(c)));
+        return as ? { wire: node.wire, transistor: as.device.name } : node;
+      };
       let isKept = false;
       for (const w of joined) {
         const own = keeps(w);
@@ -268,9 +290,10 @@ export function freeNodes(
         // A part that is not supported can bring any current, so no transistor keeps its node.
         if (rule === 'part')
           return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
+        unknown.push(...currents.filter(isUnknown));
         const beyond = currents.flatMap((c) => {
           if ('device' in c)
-            return c.into === way && !eitherWay(c) ? [c.device.on[c.end === 'd' ? 's' : 'd']] : [];
+            return c.into * (directionOf(c.device.at.path) ?? 0) === way ? [otherEnd(c)] : [];
           return (pushes(c) && holds(c.element, w)) || [];
         });
         const free = beyond.map(freeFrom);
@@ -279,14 +302,17 @@ export function freeNodes(
           continue;
         }
         const source = currents.find((c) => pushes(c) && 'element' in c && !holds(c.element, w));
-        if (source && 'element' in source) return { wire: w, source: source.element };
-        if (free.length) return free[0];
-        if (rule === 'fed') return { wire: w };
+        if (source && 'element' in source) return asFree({ wire: w, source: source.element });
+        if (free[0]) return asFree(free[0]);
+        // A part is missing at a stuck node, and it can take the node anywhere.
+        if (rule === 'fed' || rule === 'stuck') return asFree({ wire: w });
+        if (rule === 'held') return asFree({ wire: start });
         for (const c of currents)
-          if ('device' in c ? eitherWay(c) : c.element.element.kind === 'R')
-            endsOf(c).forEach((end) => joined.add(end));
+          if (isUnknown(c)) joined.add(otherEnd(c));
+          else if ('device' in c ? eitherWay(c) : c.element.element.kind === 'R')
+            for (const end of endsOf(c)) joined.add(end);
       }
-      return isKept ? undefined : { wire: start };
+      return isKept ? undefined : asFree({ wire: start });
     };
     return freeFrom(wire);
   };

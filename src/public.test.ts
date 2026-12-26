@@ -36,6 +36,7 @@ const CALLS: Record<string, () => unknown> = {
   lengthsBetween: () => core.lengthsBetween(doc, device, [key], none, { result: res }),
   namedBindings: () => core.namedBindings(doc),
   namedResults: () => core.namedResults(doc),
+  nextLengths: () => core.nextLengths(doc, device, key, none),
   pointProbe: () => core.pointProbe(doc, device, [key], none, key).doc,
   preflightCondition: () => core.preflightCondition(doc, device, key, none),
   resultAt: () => core.resultAt(doc, device, { key, rangeEnd: 'CM_dc=lo' }, none),

@@ -919,7 +919,7 @@ export function tablesRead(
 ): AnyTable[] {
   const sheet = withFound(doc);
   const isOfAll = sweep !== undefined && fingerChoices(sheet).has(sweep);
-  const read = tablesAsked(boundForRun(sheet, primaryDevice, deviceOf)).flatMap((asked) => {
+  const read = tablesAsked(boundForRun(sheet, primaryDevice, deviceOf).doc).flatMap((asked) => {
     const device = asked.device === undefined ? primaryDevice : deviceOf(asked.device);
     if (!device) return [];
     const widths = isOfAll ? fingersOf(device) : [asked.finger];
@@ -991,20 +991,22 @@ const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
 
 /** The sheet as the engine evaluates it for `primaryDevice` (bindDeclaredPolarity, which every
  *  evaluation applies): its blocks bound or withheld by declared channel type, so a run
- *  preflights the devices it will size on. */
+ *  preflights the devices it will size on. With it, the transistors that are bound, and those whose
+ *  device the loaded ones leave open. */
 export function boundForRun(
   doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   deviceOf: DeviceLookup,
-): LinedSheet {
-  const byPolarity = deviceOf.byPolarity;
+): ReturnType<typeof bindDeclaredPolarity> {
+  const { byPolarity, nameOf } = deviceOf;
   const first = primaryDevice.conditions[0];
   const sheet = withFingers(doc);
-  if (!byPolarity || !first) return sheet;
+  if (!byPolarity || !first) return { doc: sheet, bound: [], open: [] };
   const process = pdkOf(first);
   return bindDeclaredPolarity(sheet, channelOf(primaryDevice), {
     byPolarity: (p) => byPolarity(p, process),
-  }).doc;
+    ...(nameOf ? { nameOf } : {}),
+  });
 }
 
 function prepareRun(doc: LinedSheet): PreparedRun {
@@ -1281,7 +1283,7 @@ export function pointProbe(
   const sizedAt = base ?? keys[0];
   const asked = [sizedAt, ...keys.filter((k) => !sameCondition(k, sizedAt))];
   const ends = rangePoints(prepared.doc).map((e) => e.name);
-  const bound = boundForRun(prepared.doc, primaryDevice, deviceOf);
+  const bound = boundForRun(prepared.doc, primaryDevice, deviceOf).doc;
   const run = (p: PreparedRun, key: ConditionKey, held?: SizedHardware, end?: EndAsked) =>
     runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, false, end);
 
@@ -1534,7 +1536,7 @@ function runPrepared(
   // The devices preflighted are the ones the engine will size on: with the blocks it binds by
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? prepared.doc;
-  const runDoc = boundForRun(toRun, primaryDevice, deviceOf);
+  const { doc: runDoc } = boundForRun(toRun, primaryDevice, deviceOf);
   const preflight = preflightTables(runDoc, primaryDevice, key, deviceOf);
   const { issues } = preflight;
   // A device with no single table here, a block's or the sheet's own, does not stop the design

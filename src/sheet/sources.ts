@@ -2,7 +2,7 @@
 // current. So it keeps a node on one side of another one, as a transistor does. Pure; zero DOM.
 
 import { isSupply } from '@gmid/circuit-drawing';
-import { freeNodes, type FreeFrom } from './balances';
+import { freeNodes, type DirectionOf, type FreeFrom } from './balances';
 import { VOLTAGE_ROUNDING } from './checks';
 import { sizedAt, transistorsOf, type FlatCircuit, type FlatElement } from './flat';
 import { isLine } from './lines';
@@ -83,8 +83,9 @@ export function freeNodesWithSources(
   flat: FlatCircuit,
   currentOf: (source: FlatElement) => number | undefined,
   voltageOf: (wire: string) => number | undefined,
+  directionOf: DirectionOf,
 ): FreeFrom {
-  return freeNodes(flat, currentOf, (e, w) =>
+  return freeNodes(flat, currentOf, directionOf, (e, w) =>
     sourceNodes(flat, e, currentOf(e), voltageOf)?.find((end) => end !== w),
   );
 }
@@ -111,7 +112,8 @@ export interface BeyondNode {
 /**
  * The nodes with a voltage in `known` that the circuit cannot take, with the furthest one out first. A
  * transistor passes its current from its higher node to its lower one, and a current source needs at least
- * 0 V across it. So each of them keeps a node on one side of the next one, up to a node with a known voltage.
+ * 0 V across it. So each of them keeps a node on one side of the next one, up to a node with a known voltage
+ * (freeNodes).
  * A typed voltage is that of an ideal source, which holds its node anywhere. The nodes of a current source
  * that is itself below 0 V are left out, because the check of that source tells them.
  */
@@ -119,6 +121,7 @@ export function nodesBeyond(
   flat: FlatCircuit,
   currentOf: (source: FlatElement) => number | undefined,
   known: ReadonlyMap<string, number>,
+  directionOf: DirectionOf,
 ): BeyondNode[] {
   const voltageOf = (w: string): number | undefined => known.get(w);
   const skipped = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
@@ -127,7 +130,7 @@ export function nodesBeyond(
     const [high = NaN, low = NaN] = (ends ?? []).map(voltageOf);
     if (high - low < -VOLTAGE_ROUNDING) ends?.forEach((w) => skipped.add(w));
   }
-  const freeFrom = freeNodesWithSources(flat, currentOf, voltageOf);
+  const freeFrom = freeNodesWithSources(flat, currentOf, voltageOf, directionOf);
   /** The nodes at `limit` or beyond it that keep a node below it, or above it. Undefined where the circuit does
    *  not keep the node there. */
   const keptBy = (

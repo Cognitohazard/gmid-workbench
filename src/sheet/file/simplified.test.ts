@@ -439,7 +439,7 @@ describe('voltages that depend on one another, with drain effects ignored', () =
       middle: [],
       grouped: GROUP,
       settled: true,
-      repetitions: 3,
+      repetitions: 4,
     });
     expect(failed(r)).toEqual(failed(plain));
     const [there, without] = [{ ...telescopic, ...IGNORED } as FileSheet, telescopic].map((f) =>

@@ -164,7 +164,10 @@ export function wiringOf(
       .map(([, n]) => n);
   const wires = new Map<string, SolvedWire>();
   for (const q of solved) {
-    const on = [...(at.get(canon(atomPoly(q))) ?? [])].sort(cmp);
+    const own = nodeOfName(q);
+    const on = [...(at.get(canon(atomPoly(q))) ?? [])].sort(
+      (x, y) => Number(y === own) - Number(x === own) || cmp(x, y),
+    );
     if (!on.length) continue;
     const to = (from: 'high' | 'low', wire: 'high' | 'low'): ChannelNeighbour[] =>
       listed(

@@ -3,6 +3,13 @@
 
 import { WITHHELD_NAME, type FeasibleRange, type Limit } from '@gmid/mostab-core';
 
+/** What an end of the range that was searched is, where no requirement ends the feasible range before it. */
+export const END_WORDS = {
+  range: 'end of your range',
+  table: 'end of the table',
+  sweep: 'end of the sweep range',
+} as const;
+
 /** The limits of a range, on the side where each one stands. */
 export function limitsOf(range: FeasibleRange | undefined): { low?: Limit; high?: Limit } {
   const { ends, none } = range ?? {};

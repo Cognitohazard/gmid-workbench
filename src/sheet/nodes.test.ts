@@ -17,7 +17,7 @@ import { ota, sizesOf, wired } from './file/circuits.fixtures';
 import { amplifier, example, linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { FileElement, FileSheet, FileTransistor } from './file';
 import { table as libraryTable } from './library.fixtures';
-import { runSheet, validateSheet } from './index';
+import { runSheet } from './index';
 import type { DeviceTable } from '../types';
 import type { SheetResult } from './types';
 
@@ -226,26 +226,6 @@ describe('a resistor in series with a capacitor carries no DC current', () => {
     expect(
       idle(loaded({ elements: [upper, CL], imposed: { vdd: 1.8, g: 'find', mid: 0.9 } })),
     ).toEqual([]);
-  });
-});
-
-describe('a region beside a diode connection stated by the nodes', () => {
-  it('is refused', () => {
-    const [M1, M2] = amplifier().transistors!;
-    const said = (g: string): string[] =>
-      validateSheet(
-        linesOfFile(
-          amplifier({
-            transistors: [{ ...M1, g, region: 'saturation' }, M2] as FileTransistor[],
-          }),
-        ),
-      )
-        .filter((w) => w.severity === 'error' && w.location === 'M1.givens')
-        .map((w) => w.message);
-    expect(said('in')).toEqual([]);
-    expect(said('out')).toEqual([
-      expect.stringContaining('a region is stated, and the gate is on the drain'),
-    ]);
   });
 });
 

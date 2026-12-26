@@ -90,7 +90,7 @@ export function lengthsBetween(
   deviceOf: DeviceLookup,
   { result }: { readonly result?: Pick<SheetResult, 'sizing' | 'blocks'> } = {},
 ): LengthBetween[] {
-  const sheet = boundForRun(withFound(doc), primaryDevice, deviceOf);
+  const { doc: sheet } = boundForRun(withFound(doc), primaryDevice, deviceOf);
   const tree = treeOf(sheet);
   const on = devicesOf(sheet);
   /** The transistors that have the length written at one place. */

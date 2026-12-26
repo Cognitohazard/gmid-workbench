@@ -64,7 +64,7 @@ At the end, the tool adds up the currents at each node and reads every required 
 
 The voltage of the tail node depends on itself. It sets the V_DS of `tail`, and so the current that the pair has to carry. It also sets the V_GS, V_DS and V_SB of `inr`, and so the current that `inr` can carry. This current must equal the part of the tail current that `inr` gets.
 
-The tool finds the voltage with a bracketed search. It takes a trial value and calculates everything that depends on it. Then it reads how far the two currents are from balance. It narrows an interval in which the balance changes sign, until the voltage is known.
+The tool finds the voltage with a bracketed search. It takes a trial value and calculates everything that depends on it. Then it reads how far the two currents are from balance. It narrows an interval in which the balance changes sign, until the voltage and the balance are both known to 1e-6.
 
 The circuit gives the range of the search. The tail node is between `gnd` and `out`, so the search covers 0 V to 0.9 V. You type no range for it. If you do, the tool searches your range first, and that chooses between several solutions. [The range a node voltage is searched in](sheet-format.md#the-range-a-node-voltage-is-searched-in) gives the rules.
 

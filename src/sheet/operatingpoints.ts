@@ -24,7 +24,7 @@ import {
   type Sum,
   type Term,
 } from './cut';
-import { voltagesJoined, type FlatDevice, type FlatElement } from './flat';
+import { polarityOf, voltagesJoined, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, rankOf, replaced, scale, type Poly } from './linear';
 import { isSwitch } from './lines';
 import { unionFind } from './nodes';
@@ -407,8 +407,6 @@ function rangeOf(
 }
 
 // --- the currents -----------------------------------------------------------------------------------
-
-const polarityOf = ({ line }: FlatDevice): 'n' | 'p' => (line.polarity === 'p' ? 'p' : 'n');
 
 /** The line of a switch that can be off (SizedTransistor.switch). */
 const switchOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch'> =>

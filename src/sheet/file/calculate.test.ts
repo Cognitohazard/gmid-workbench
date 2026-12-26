@@ -1117,11 +1117,13 @@ describe('typed currents that contradict each other', () => {
     ]);
   });
 
-  it('have no operating point where a transistor is drawn with its drain and source swapped', () => {
+  it('read undetermined where a transistor is drawn with its drain and source swapped', () => {
     expect(said(pair(1e-5, 5e-6, swapped()))).toEqual([
-      'no-operating-point',
-      'M1.id = 5 µA and I_tail = 10 µA contradict each other, because M2 would need −5 µA.',
-      fix,
+      'undetermined',
+      'The drain and the source of transistor M2 are swapped.',
+      'The current of transistor M2 flows from node out to node tail.',
+      'The sheet draws it the other way.',
+      'Swap the drain and the source of M2.',
     ]);
     // A transistor whose current may flow both ways has no such limit.
     const bothWays = pair(1e-5, 5e-6, swapped({ [BOTH_WAYS]: true }));

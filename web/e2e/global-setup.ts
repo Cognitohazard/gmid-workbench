@@ -10,7 +10,7 @@ import {
   toMostabCsv,
   withColumns,
 } from '../../src/demo/index';
-import { importMostab, numbersOf, type DeviceTable } from '../../src/index';
+import { importMostab, numbersOf, tableFileOf, type DeviceTable } from '../../src/index';
 import { foldedDemo } from '../../src/lookup/fold.fixtures';
 
 // The app boots empty, so the e2e suite loads the demo device from a file. We regenerate it here
@@ -149,8 +149,6 @@ export default function globalSetup(): void {
   const twice = (t: DeviceTable): DeviceTable => ({ ...t, id: { ...t.id, device: 'nmos_twice' } });
   writeFixture(twice(coarse), 'twice-a.mostab.csv');
   writeFixture(twice(cornerCondition(coarse, 'tt', 27, { gds: 1.5 })), 'twice-b.mostab.csv');
-  // And one table of it at ss, which nothing else claims: a condition to designate nominal.
-  writeFixture(twice(cornerCondition(coarse, 'ss', -40, { gds: 2 })), 'twice-ss.mostab.csv');
   // A device whose NAME begins with the discriminator a `family:` binding uses. Its table uid then
   // begins with that word too, which is exactly the string a binding resolver that tested the
   // prefix first would swallow — so a document naming this table by uid must still resolve.
@@ -253,17 +251,26 @@ function leavingTriode(t: DeviceTable): DeviceTable {
   return { ...t, grid: { ...t.grid, quantities } };
 }
 
-/** Write `t` as a mostab file, declaring the process namespace `pdk` when one is given. */
+/** Write `t` as a CSV and as a table file, declaring the process namespace `pdk` when one is given. A test
+ *  loads the table file, because the app opens it in a small part of the time that a CSV takes. A test
+ *  that is about the CSV or that changes its text loads the CSV. */
 function writeFixture(t: DeviceTable, filename: string, pdk?: string): void {
   const plain = toMostabCsv(t);
-  const csv = pdk ? plain.replace('\n', `\n# pdk: ${pdk}\n`) : plain;
-  const size = t.grid.shape.reduce((a, b) => a * b, 1);
+  const csv = new TextEncoder().encode(pdk ? plain.replace('\n', `\n# pdk: ${pdk}\n`) : plain);
 
   // Fail loud if our serialization ever drifts from what the importer accepts.
-  const res = importMostab(new TextEncoder().encode(csv), { filename });
+  const res = importMostab(csv, { filename });
   if (!res.ok)
     throw new Error(`${filename} fixture failed to import: ` + JSON.stringify(res.errors));
 
+  writeIfChanged(filename, csv);
+  writeIfChanged(
+    filename.replace('.mostab.csv', '.gmid'),
+    Buffer.concat([...tableFileOf(res.dataset.tables[0])]),
+  );
+}
+
+function writeIfChanged(filename: string, content: Uint8Array): void {
   // test:e2e runs from web/, so process.cwd() is the web package root.
   const file = path.join(process.cwd(), `e2e/fixtures/${filename}`);
   // Another run in the same checkout may be loading this file into a page right now, and the
@@ -271,16 +278,16 @@ function writeFixture(t: DeviceTable, filename: string, pdk?: string): void {
   // requested file could not be read"). The tables are generated deterministically, so a file
   // that already holds this content is left untouched; one that differs is replaced in one step,
   // by a rename, so a reader never sees it half written.
-  if (existsSync(file) && readFileSync(file, 'utf8') === csv) {
-    console.log(`[global-setup] e2e/fixtures/${filename} is current (${size} rows)`);
+  if (existsSync(file) && readFileSync(file).equals(content)) {
+    console.log(`[global-setup] e2e/fixtures/${filename} is current`);
     return;
   }
   const tmp = `${file}.${process.pid}.tmp`;
   try {
-    writeFileSync(tmp, csv);
+    writeFileSync(tmp, content);
     renameSync(tmp, file);
   } finally {
     rmSync(tmp, { force: true });
   }
-  console.log(`[global-setup] wrote e2e/fixtures/${filename} (${size} rows)`);
+  console.log(`[global-setup] wrote e2e/fixtures/${filename}`);
 }

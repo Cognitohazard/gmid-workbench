@@ -366,14 +366,6 @@ describe('the tables', () => {
   const mirror = (t: DeviceTable, at: Record<string, readonly [number, number]> = {}): OnePoint =>
     atMostOnePoint(sized(MIRROR, ['vdd', 'b'], [], { sizedOn: () => ({ table: t, L: 1e-6 }), at }));
 
-  it('are read where the circuit can reach, and the answer keeps these voltages', () => {
-    const r = mirror(made(good), { a: [0, 1.2], b: [0.4, 0.4], s: [0, 0.3] });
-    expect(r.shown && r.checks).toMatchObject([
-      { device: 'ref', L: 1e-6, moving: { vgs: [0, 1.2], vds: [0, 1.2] } },
-      { device: 'out', L: 1e-6, moving: { vds: [expect.closeTo(0.1), 0.4], vsb: [0, 0.3] } },
-    ]);
-  });
-
   it('are read at a V_SB of 0 where the body is on the source node', () => {
     // V_SB would make the current rise here, but it can't move.
     const own = flatOf({ m: 'n b a s s', r: 'R s gnd' });
@@ -383,13 +375,15 @@ describe('the tables', () => {
   });
 
   it('are read whole where nothing bounds a voltage', () => {
-    const free = { sizedOn: () => ({ table: made(good), L: 1e-6 }), reach: () => undefined };
-    const r = atMostOnePoint(sized(MIRROR, ['vdd', 'b'], [], free));
-    const whole = { vgs: [0, 1.8], vds: [0, 1.8] };
-    expect(r.shown && r.checks).toMatchObject([
-      { device: 'ref', moving: whole },
-      { device: 'out', moving: { ...whole, vsb: [0, expect.closeTo(0.8)] } },
-    ]);
+    const free = (t: DeviceTable) =>
+      atMostOnePoint(
+        sized(MIRROR, ['vdd', 'b'], [], {
+          sizedOn: () => ({ table: t, L: 1e-6 }),
+          reach: () => undefined,
+        }),
+      );
+    expect(reasonOf(free(made(good)))).toBe('shown');
+    expect(reasonOf(free(made(dips)))).toEqual({ kind: 'table', device: 'ref', L: 1e-6 });
   });
 
   it('can dip where the circuit does not reach', () => {
@@ -397,24 +391,16 @@ describe('the tables', () => {
     expect(reasonOf(mirror(made(dips), low))).toBe('shown');
     // With the output at the supply, V_DS reaches the dip.
     const r = mirror(made(dips), { ...low, b: [1.8, 1.8] });
-    expect(reasonOf(r)).toMatchObject({
-      kind: 'table',
-      L: 1e-6,
-      why: { kind: 'table-mixed', device: 'out', axis: 'vds' },
-    });
+    expect(reasonOf(r)).toEqual({ kind: 'table', device: 'out', L: 1e-6 });
   });
 
   it('are refused where the current stays level or moves the other way', () => {
-    const wrong = (id: Parameters<typeof made>[0]) => reasonOf(mirror(made(id)));
-    expect(wrong((g, d, b) => good(g, 0.6, b) + 0 * d)).toMatchObject({
-      why: { kind: 'wrong-way', axis: 'vds' },
-    });
-    expect(wrong((g, d, b) => good(g, d, 0.8 - b))).toMatchObject({
-      why: { kind: 'wrong-way', axis: 'vsb' },
-    });
-    expect(wrong((g, d, b) => good(1.8 - g, d, b))).toMatchObject({
-      why: { kind: 'wrong-way', axis: 'vgs' },
-    });
+    const refusedAt = (id: Parameters<typeof made>[0]) => reasonOf(mirror(made(id)));
+    const at = (device: string) => ({ kind: 'table', device, L: 1e-6 });
+    expect(refusedAt((g, d, b) => good(g, d && 0.6, b))).toEqual(at('ref'));
+    expect(refusedAt((g, d, b) => good(1.8 - g, d, b))).toEqual(at('ref'));
+    // Only the output transistor has its source above ground.
+    expect(refusedAt((g, d, b) => good(g, d, 0.8 - b))).toEqual(at('out'));
   });
 
   it('give no slope along an axis that they lack', () => {

@@ -34,7 +34,7 @@ const appKeys = (page: Page): Promise<string[]> =>
   page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('gmid.')));
 
 async function loadHalf(page: Page) {
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.gmid');
   await confirmImport(page);
   await expect(deviceOption(page, 'nmos_half')).toHaveCount(1);
 }
@@ -160,9 +160,7 @@ test('a change that the browser does not store is named, until it is stored or d
   await expect(line).toHaveCount(0);
 });
 
-test('settings: deleting the only table leaves an empty bench, and it stays gone after a reload', async ({
-  page,
-}) => {
+test('settings: deleting the only table leaves an empty bench', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
   await storedTables(page, 1);
@@ -174,9 +172,6 @@ test('settings: deleting the only table leaves an empty bench, and it stays gone
   await storedTables(page, 0);
   await closeSettings(page);
   await expect(page.locator('.welcome')).toBeVisible();
-  await page.reload();
-  await expect(page.locator('.welcome')).toBeVisible();
-  await storedTables(page, 0);
 });
 
 test('settings: stored data deletes one table, a sheet, then everything, and none comes back after a reload', async ({

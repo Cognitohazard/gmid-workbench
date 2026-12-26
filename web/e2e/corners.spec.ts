@@ -11,6 +11,7 @@ import {
   deviceDetails,
   deviceOptions,
   loadDemo,
+  reloadDemo,
   openNoise,
   openSettings,
   overlayChoices,
@@ -130,7 +131,7 @@ test('device conditions: two conditions of one device group as one entry, with a
 
   await page.goto('/');
   // One selection, two files: a multi-corner export is several files, and they arrive together.
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
 
   // One logical device: a single entry in the device select holding both conditions, each a chip
   // in the header.
@@ -198,7 +199,7 @@ test('device conditions: overlaying the corners is a chart menu control, absent 
   await expect(overlayChoices(page)).toHaveCount(0);
   await expect(conditionChips(page)).toHaveCount(1);
 
-  await load(page, 'demo-ss.mostab.csv');
+  await load(page, 'demo-ss.gmid');
   await expect(conditionChips(page)).toHaveCount(2);
   await selectCondition(page, 'tt'); // nominal active, ss free to overlay
 
@@ -223,7 +224,7 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
 
   await page.goto('/');
   // Two characterizations of the SAME device at the SAME condition, with different numbers.
-  await load(page, 'demo-coarse.mostab.csv', 'demo-tt-alt.mostab.csv');
+  await load(page, 'demo-coarse.gmid', 'demo-tt-alt.gmid');
   await expect(conditionChips(page)).toHaveCount(2);
 
   // The device says so, at error severity, in the QA list — no silent last-one-wins.
@@ -244,6 +245,9 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
     'More than one table of the device nmos_demo claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
   );
 
+  // A button to load a table is for one that is missing.
+  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+
   // Removing one settles it, and the design evaluates again.
   await openSettings(page, 'stored');
   await storedRows(page).nth(1).locator('[data-delete-table]').click();
@@ -260,8 +264,8 @@ test('a transistor whose device more than one table claims at the sizing conditi
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   // Two tables of nmos_twice at the same condition, and the demo at tt and at ss.
-  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'twice-a.gmid', 'twice-b.gmid');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await selectTable(page, 'nmos_demo', 'tt');
   const sp = await openFile(page, GAIN_AND_LOAD);
   await chooseTable(sp, 'ld', 'nmos_twice');
@@ -280,48 +284,6 @@ test('a transistor whose device more than one table claims at the sizing conditi
   const sized = sp.locator('[data-corner-row="tt"]');
   await expect(sized.locator('.ccl')).toHaveText('? undetermined');
   await expect(sized.locator('.ccd')).not.toContainText('not calculated');
-  expect(errors).toEqual([]);
-});
-
-test('a device whose only condition more than one table claims: the sheet is sized there, and told the fix', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv');
-  const sp = await openFile(page, GAIN);
-  // Never "not calculated", and no designate choice: the badge is the engine's verdict, and the
-  // line names the device and its fix.
-  await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
-  const badge = sp.locator('[data-feasibility]').first();
-  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_twice claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
-  );
-});
-
-test('a sheet sized where more than one table of its own device claims the condition: the engine says so, and its fix', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto('/');
-  // nmos_twice: two tables at tt, one at ss. With ss designated nominal the bench has a nominal,
-  // and the design can still be asked to size at tt.
-  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv', 'twice-ss.mostab.csv');
-  await designateNominal(page, 'ss@-40');
-  const sp = await openFile(page, GAIN);
-  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
-  await sp.locator('[data-corner-condition="tt"] input').check();
-  await sp.locator('[data-corner-condition="ss@-40"] input').uncheck();
-  await sp.locator('[data-corner-base]').selectOption({ label: 'tt' });
-
-  // Sized at tt, the design reads the engine's verdict, with the device and its fix.
-  const badge = sp.locator('[data-feasibility]').first();
-  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'More than one table of the device nmos_twice claims this condition, and transistor M1 is sized on it. Remove all but one of them.',
-  );
-  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -408,7 +370,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await page.goto('/');
   // The demo at two conditions, plus a device characterized at tt only. A transistor on that device
   // has nothing to evaluate at ss.
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid', 'sample.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
   await tablesChecked(page, 3);
   await selectTable(page, 'nmos_demo', 'tt');
@@ -536,7 +498,7 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await selectCondition(page, 'tt');
   await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
@@ -576,7 +538,7 @@ test('sheet panel: a corner with no operating point makes the sheet non-complian
   page,
 }) => {
   await page.goto('/');
-  await load(page, 'demo.mostab.csv');
+  await load(page, 'demo.gmid');
   const sp = await openFile(page, FOLLOWER);
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
   // The highest end that nobody states is the value itself, so it complies too.
@@ -598,13 +560,7 @@ test('sheet panel: the row of a transistor marks no fault for a requirement of t
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
-  await load(
-    page,
-    'demo.mostab.csv',
-    'demo-ss.mostab.csv',
-    'pmos-twin.mostab.csv',
-    'pmos-twin-ss.mostab.csv',
-  );
+  await load(page, 'demo.gmid', 'demo-ss.gmid', 'pmos-twin.gmid', 'pmos-twin-ss.gmid');
   await selectTable(page, 'nmos_demo', 'tt');
   await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
@@ -664,7 +620,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and what the r
     );
 
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await expect(conditionChips(page)).toHaveCount(2);
   await selectCondition(page, 'tt');
   await addSheet(page, 'NMOS cascode (gain-boosted output)');
@@ -699,7 +655,7 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await selectCondition(page, 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -730,7 +686,7 @@ test('sheet panel: nominal mode refuses to substitute a condition nobody designa
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.scond')).toHaveText('at tt'); // the auto designation
@@ -758,7 +714,7 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
 
   await page.goto('/');
   await loadDemo(page);
-  await load(page, 'legacy-family-name.mostab.csv');
+  await load(page, 'legacy-family-name.gmid');
   await expect(deviceOptions(page)).toHaveCount(2);
   await selectTable(page, 'nmos_demo'); // demo sizes the parent
 
@@ -882,7 +838,7 @@ test('picker: the search names its condition and goes stale when the bench moves
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await selectCondition(page, 'tt');
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
@@ -915,7 +871,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(page, 'demo.gmid', 'demo-ss.gmid');
   await selectCondition(page, 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -965,8 +921,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(caption).toContainText('margin at ss · −40 °C for the hardware sized at tt');
 
   // The selection is bench state: it survives a reload.
-  await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await reloadDemo(page, 2);
   await selectCondition(page, 'ss@-40');
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
@@ -1027,8 +982,7 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
   await expect(pop.locator('[data-changed]')).toHaveCount(2);
 
   // Kept across a reload, and still marked.
-  await page.reload();
-  await loadDemo(page);
+  await reloadDemo(page);
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-solver-nondefault]')).toBeVisible();
   await open();
@@ -1093,7 +1047,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
 
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.
-  await load(page, 'demo-ss-coarse.mostab.csv');
+  await load(page, 'demo-ss-coarse.gmid');
   // The shown name carries the mark.
   await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt · 27\u00a0°C (assumed)');
   await expect(conditionChip(page, 'ss@-40')).toBeVisible();
@@ -1183,10 +1137,10 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   await page
     .locator('.load input[type=file]')
     .setInputFiles([
-      'e2e/fixtures/demo.mostab.csv',
-      'e2e/fixtures/demo-ss.mostab.csv',
-      'e2e/fixtures/pmos-twin.mostab.csv',
-      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+      'e2e/fixtures/demo.gmid',
+      'e2e/fixtures/demo-ss.gmid',
+      'e2e/fixtures/pmos-twin.gmid',
+      'e2e/fixtures/pmos-twin-ss.gmid',
     ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');

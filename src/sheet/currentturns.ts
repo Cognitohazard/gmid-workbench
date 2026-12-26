@@ -39,15 +39,22 @@ export interface Turns {
   /** The smallest current in such cells: in those of V_DS from `i` on, those of V_GS from `k` on and the first
    *  `j` cells of V_SB. Infinity without such a cell. */
   readonly least?: (i: number, j: number, k: number) => number;
+  /** What is not shown in a cell, as a sum of the marks below: that the current moves in its direction and is
+   *  level nowhere. V_DS goes from the point `f` to the next one. The others are at the point `f` itself. */
+  readonly unshown: (f: number, j: number, k: number) => number;
   /** How many numbers it keeps. */
   readonly numbers: number;
 }
+
+/** The marks of `unshown`, one for each voltage. A cell without any current has a mark of its own, because the
+ *  current of every transistor is 0 at a V_DS of 0. */
+export const [DRAIN, GATE, BODY, NO_CURRENT] = [1, 2, 4, 8];
 
 /** The logarithm that stands for no current. It is below that of every current. */
 const NONE = -750;
 
 /** Two logarithms closer than this are level: the rounding of a curve point. */
-const LEVEL = 1e-12;
+export const LEVEL = 1e-12;
 
 /** The number of cells along an axis with this many stored points. One point alone counts as a cell. */
 const cellsOf = (stored: number): number => Math.max(stored - 1, 1);
@@ -71,6 +78,7 @@ export function turnsOf(shape: TableShape): Turns {
   const steps = new Float64Array(points * cells).fill(Infinity);
   /** The points along V_DS and the cells at which the way along V_GS or V_SB is not shown. */
   const open = new Set<number>();
+  const unshown = new Uint8Array(points * cells);
   let falls = false;
 
   // The limits of a rise along V_DS in one cell of V_SB, at each stored point of V_GS.
@@ -99,9 +107,10 @@ export function turnsOf(shape: TableShape): Turns {
             const to = at - cells + k;
             if (least < steps[to]) steps[to] = least;
             if (least < 0) falls = true;
+            if (least <= LEVEL) unshown[to] |= DRAIN;
           }
         }
-        addOpenCells(open, at, rows, j, vsb, shares, falling, low, high);
+        readOwnWays(open, unshown, at, rows, j, vsb, shares, falling, low, high);
       }
       last = rows;
     }
@@ -110,7 +119,12 @@ export function turnsOf(shape: TableShape): Turns {
     falls ? alongVds(steps, points, cells, cellsK) : undefined,
     open.size ? whereOpen(open, shape) : undefined,
   ];
-  return { ...along, ...where, numbers: (along?.numbers ?? 0) + (where?.numbers ?? 0) };
+  return {
+    ...along,
+    ...where,
+    unshown: (f, j, k) => unshown[f * cells + j * cellsK + k],
+    numbers: (along?.numbers ?? 0) + (where?.numbers ?? 0) + unshown.length / 8,
+  };
 }
 
 /**
@@ -162,10 +176,11 @@ function riseBetween(low: Float64Array, high: Float64Array, k: number, share: nu
   return (1 + share) * Math.min(low[k], low[k + 1]) - share * most;
 }
 
-/** Adds to `open` the cells of V_GS in the cell `j` of V_SB where the current is not shown to rise with V_GS and
- *  to fall with V_SB. The cells of the row start at `at`. */
-function addOpenCells(
+/** Reads whether the current rises with V_GS and falls with V_SB in the cells of V_GS in the cell `j` of V_SB. The
+ *  cells of the row start at `at`. Those where it can move the other way go to `open`. */
+function readOwnWays(
   open: Set<number>,
+  unshown: Uint8Array,
   at: number,
   { logs, slopes }: Rows,
   j: number,
@@ -190,13 +205,14 @@ function addOpenCells(
   for (let k = 0; k + 1 < y0.length; k++) {
     const a = y0[k + 1] - y0[k];
     const d = y1[k + 1] - y1[k];
-    const least = Math.min(a, a + third * (m0[k + 1] - m0[k]), d - third * (m1[k + 1] - m1[k]), d);
+    const gate = Math.min(a, a + third * (m0[k + 1] - m0[k]), d - third * (m1[k + 1] - m1[k]), d);
     // The limits of all three together say enough in most cells.
-    const isShown =
-      least >= -LEVEL &&
-      (riseBetween(low, high, k, shares[k]) >= -LEVEL ||
-        falls.every((of) => riseBetween(of, of, k, shares[k]) >= -LEVEL));
-    if (!isShown) open.add(at + k);
+    let body = riseBetween(low, high, k, shares[k]);
+    if (body <= LEVEL)
+      body = Math.max(body, Math.min(...falls.map((of) => riseBetween(of, of, k, shares[k]))));
+    if (gate < -LEVEL || body < -LEVEL) open.add(at + k);
+    const isOff = Math.max(y0[k], y0[k + 1], y1[k], y1[k + 1]) === NONE;
+    unshown[at + k] |= isOff ? NO_CURRENT : (gate > LEVEL ? 0 : GATE) | (body > LEVEL ? 0 : BODY);
   }
 }
 
