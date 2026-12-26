@@ -39,7 +39,7 @@ npm run build      # writes web/dist/index.html, with everything inline
 
 Open `web/dist/index.html` in a browser. The file also works on another machine, because it needs no server and no network.
 
-**The app starts with no tables.** Drag mostab CSV files onto the app, or use **Load tables**. Load one file for each device, corner and temperature. There are two ways to make tables:
+**The app starts with no tables.** Drag mostab CSV files or a folder onto the app, or use **Load tables**. You need one file for each device, corner and temperature. There are two ways to make tables:
 
 - Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
 - Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
@@ -53,6 +53,12 @@ A mostab file is a UTF-8 CSV file with a block of `# key: value` metadata lines 
 **The importer checks each table and repairs nothing.** gm and gds are derivatives, so they are very sensitive to the quality of the sweep. The importer checks the grid, the `vgs` step, monotonicity, units and signs, and it shows each problem as a warning. A PMOS table can have signed values. The importer changes the value columns to magnitudes, records the polarity, and keeps the signs of the swept axes.
 
 **A design sheet needs a table that covers the bias that it asks for.** The circuit gives each device its own drain-source voltage. A sheet therefore needs a `vds` sweep, or a table taken at that exact voltage. A source above the body needs a `vsb` sweep. A table with no `vds` column still plots and sizes a single device. [What each use needs](docs/mostab-format.md#what-each-use-needs) gives the full list.
+
+### Table files
+
+A table can also be a `.gmid` file, which holds the same numbers in about an eighth of the size of the CSV. The app opens it at once and later reads only the parts that a sheet or a chart uses. The script below writes one beside each CSV, when Node is installed and you ran `npm run build` before. For the CSV of another simulator, the import screen can save it, and so can [a command](docs/mostab-format.md#table-files).
+
+Keep the `.gmid` files of a process in one folder, and open the folder with **Load tables**. Chrome finds the folder again after a reload, and it can ask you to allow that. Firefox and Safari can't do this, so you choose the files again there.
 
 ### Tables from an open PDK
 
@@ -300,9 +306,11 @@ In a script, a name in the `tables` of a design is any key that your resolver kn
 
 ## Stored data and privacy
 
-The app makes no network request after the page loads, and it collects no telemetry. The tables never leave the browser.
+The app makes no network request after the page loads, and it collects no telemetry. The tables never leave your computer.
 
-**The app keeps the bench in the browser.** It stores loaded tables in IndexedDB, so a reload restores them. It reads the values of a table only when a sheet or a chart uses them, so it starts fast with many tables. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you choose if new tables are kept after a reload or held for this session only. You can also change this for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
+**Chrome itself reports files that a page saves.** When you save a `.gmid` file from the app, Chrome sends its name, its size and a checksum to Google Safe Browsing. It also sends the address of the page, which contains your folder names when you opened the app from a file. The content of the table is not sent. To avoid the report, turn Safe Browsing off, or make the file with [the command](docs/mostab-format.md#table-files). This was tested with Chrome 159, and other browsers were not tested.
+
+**The app reads `.gmid` files where they are.** The browser stores no copy of them, but it can store the place of their folder. Tables from CSV files are stored in IndexedDB, at most 1 GB together, so a reload restores them. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you choose if new tables are kept after a reload or held for this session only. You can also change this for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
 
 ## Development
 
