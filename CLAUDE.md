@@ -118,7 +118,9 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   1. Type a value.
   2. Tie it to a different device, for example the same length as the matched transistor.
   3. Write an equation that sets it.
-  4. Give it a range and tell which end is preferred. The engine removes from the range each value that does not satisfy a requirement on that quantity. It does this for all the devices that share the quantity. Then it picks the value nearest to the preferred end. If no value is left, the engine reports the conflict. It also names the requirements that limit the range from each side.
+  4. Give it a range. The engine removes from the range each value that does not satisfy a requirement on that quantity. It does this for all the devices that share the quantity. If no value is left, the engine reports the conflict. It also names the requirements that limit the range from each side.
+
+  The sheet has one goal that decides between designs that meet every target. By default, this is the smallest supply current times gate area.
 
   Before the engine evaluates a design, it checks that each degree of freedom is set. The design, and the way that the app shows it, are organized around the degrees of freedom.
 
