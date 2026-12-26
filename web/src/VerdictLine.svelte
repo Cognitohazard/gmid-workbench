@@ -6,7 +6,9 @@
 
   import {
     stopOf,
+    IGNORED_HERE,
     SEPARATED_TEXT,
+    simplifiedHint,
     VERDICT_WORDS,
     PATH_SEP,
     millivoltText,
@@ -335,11 +337,13 @@
         </p>
       {/if}
       {#if shownVerdict?.circuit}
-        <!-- What the core says of such a verdict (simplifiedHint), with a link to the setting. -->
+        {@const [before, after] = simplifiedHint(shownVerdict)
+          .map(lineText)
+          .join(' ')
+          .split(IGNORED_HERE)}
         <p class="shint" data-simplified-hint>
-          Drain effects are <button type="button" class="lact" onclick={onSimplified}
-            >ignored here</button
-          >. With them, the tool found no design and no proof.
+          {before}<button type="button" class="lact" onclick={onSimplified}>{IGNORED_HERE}</button
+          >{after}
         </p>
       {/if}
       <!-- Everything past the lead — the search steps, a run that did not complete — is one

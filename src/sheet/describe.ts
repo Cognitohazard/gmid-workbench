@@ -3733,10 +3733,12 @@ function ofSimplified({ name, segments, fix }: FindingText): FindingText {
   return finding(name, first ? [t`${WITH_IGNORED}, ${lowerFirst(first)}`, ...rest] : [], fix);
 }
 
+/** The words of the hint that the app links to the setting. */
+export const IGNORED_HERE = 'ignored here';
 /** What a reader has to know of a verdict that rests on the simplified circuit alone. */
 export const simplifiedHint = (v: Verdict): readonly Line[] =>
   v.circuit
-    ? [t`Drain effects are ignored here.`, t`With them, the tool found no design and no proof.`]
+    ? [t`Drain effects are ${IGNORED_HERE}.`, t`With them, the tool found no design and no proof.`]
     : [];
 
 /** What an item the run imposed at a given value instead of solving reads. */
