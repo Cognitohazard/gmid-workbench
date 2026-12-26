@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import type { DeviceTable } from '../types';
 import { lineText, parentSaysWhy, textOf } from './describe';
-import { evaluateLines } from './eval';
+import { evaluateSheet } from './eval';
 import { sweepSheet } from './index';
 import { readSheet, type FileSheet } from './file';
 import { ota, wired } from './file/circuits.fixtures';
@@ -15,7 +15,7 @@ import type { Item } from './states';
 import type { SheetResult } from './types';
 
 const calculated = (f: object, on: DeviceTable = table): SheetResult =>
-  evaluateLines(readSheet(f as FileSheet).lines!, on, undefined, { rangePoint: 'none' });
+  evaluateSheet(readSheet(f as FileSheet).lines!, on, undefined, { rangePoint: 'none' });
 /** A table with two lengths shows nothing of the error between them. */
 const twoLengths = generateDemoDevice({
   lengths: [5e-7, 1e-6],

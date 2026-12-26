@@ -14,7 +14,7 @@ import {
   verdictReason,
   type Line,
 } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import type { Item } from '../states';
@@ -26,7 +26,7 @@ const devices = Object.assign((name: string) => tables[name], {
 });
 
 const run = (file: FileSheet, settings: Partial<Settings> = {}): SheetResult =>
-  evaluateLines(readSheet(file).lines!, table, devices, {
+  evaluateSheet(readSheet(file).lines!, table, devices, {
     rangePoint: 'none',
     settings: { ...DEFAULT_SETTINGS, ...settings },
   });
@@ -196,6 +196,36 @@ describe('the reason for a value that is not found', () => {
     );
   });
 
+  it('keeps the name of a constant that a line of a block reads', () => {
+    const inBlock = (own: object[]): string => {
+      const amp = {
+        ...sheet({
+          ports: ['in', 'out', 'vdd'],
+          params: [{ name: 'x', owner: 'spec', value: 900 }, ...own],
+          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 2e-5 }],
+          elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-4 }],
+          required: { x: 'M1.gm/M1.id*pi*min(V(out)/UT, 2)' },
+        } as Partial<FileSheet>),
+        imposed: undefined,
+      };
+      return reasonOf(
+        run(
+          sheet({
+            imposed: { vdd: 1.8, o2: 0.9, in: 'find' },
+            blocks: [{ name: 'a', ref: 'amp', ports: { in: 'in', out: 'o2', vdd: 'vdd' } }],
+            sheets: [{ name: 'amp', sheet: amp }],
+          } as Partial<FileSheet>),
+        ),
+      )[0];
+    };
+    expect(inBlock([])).toBe(
+      'The tool found no V(in) that meets a.x = a.M1.gm/a.M1.id*pi*min(V(o2)/UT, 2).',
+    );
+    expect(inBlock([{ name: 'pi', owner: 'spec', value: 3 }])).toBe(
+      'The tool found no V(in) that meets a.x = a.M1.gm/a.M1.id*a.pi*min(V(o2)/UT, 2).',
+    );
+  });
+
   it('is the limit of the calculations', () => {
     const file = ota({
       required: { 'V(out)': 'V(x)' },
@@ -289,7 +319,7 @@ describe('a number that a message quotes', () => {
     const said = [0.5, 0.9].map((gm) => {
       const { lines, findings } = read(gm);
       expect(findings).toEqual([]);
-      return reasonOf(evaluateLines(lines!, table, devices))[0];
+      return reasonOf(evaluateSheet(lines!, table, devices))[0];
     });
     expect(said).toEqual([
       expect.stringContaining(` meets ${name} = 0.5 S.`),

@@ -67,7 +67,7 @@ describe('the library circuits against their own netlists', () => {
   it.each(library)('$file is the circuit that it exports', ({ c }) => {
     const r = compareWith(c, circuitOf(spiceText(c.net)));
     expect(r.state).toBe('compared');
-    expect(r.pairs).toHaveLength(c.net.devices.reduce((n, d) => n + d.placements.length, 0));
+    expect(r.pairs).toHaveLength(c.net.devices.length);
     // The export writes a narrow transistor as one finger, so a mirror can have two finger widths.
     expect(r.sizeDifferences.filter((d) => d.of !== 'fingers')).toEqual([]);
     expect({ ...counts(r), sizes: undefined }).toEqual({ sizes: undefined });

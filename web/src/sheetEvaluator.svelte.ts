@@ -28,8 +28,6 @@ import {
   type ConditionRun,
   type AnyTable,
   type DeviceTable,
-  type SheetRefHit,
-  type SheetRefIndex,
   type TableHeader,
 } from '@gmid/mostab-core';
 import SheetWorker from './sheet.worker.ts?worker&inline';
@@ -74,13 +72,11 @@ const PRIORITY: readonly JobKind[] = [
   'sens',
   'props',
   'sweep',
-  'findwhy',
   'errordevice',
   'feasible',
   'worksover',
   'place',
   'map',
-  'inputrange',
   'errors',
 ];
 
@@ -109,7 +105,6 @@ interface Pending {
   about: unknown;
   bench: Bench;
   primary: CharacterizedDevice;
-  refs: SheetRefIndex;
   runs?: readonly ConditionRun[];
   deliver: (result: unknown, answered: Answered<JobKind>) => void;
   fail: (error: string) => void;
@@ -242,14 +237,7 @@ function shareLimit(change: () => void): void {
   for (const port of calculating) port.postMessage({ limit });
 }
 
-function plainRefs(refs: SheetRefIndex): [string, SheetRefHit][] {
-  return [...refs].map(([k, hit]) => [
-    k,
-    'doc' in hit ? { doc: $state.snapshot(hit.doc) } : { ambiguous: [...hit.ambiguous] },
-  ]);
-}
-
-/** A number per object the page has built (a sheet library, the answer of a run), so a request can
+/** A number per object the page has built (the answer of a run), so a request can
  *  name the one it means without serializing it. */
 const ids = new WeakMap<object, number>();
 let nextId = 0;
@@ -270,7 +258,6 @@ export class SheetEvaluator {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
   #given = new Map<string, Promise<void>>();
   /** The sheet library the current worker holds. */
-  #refsSent: SheetRefIndex | null = null;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping; #busy is what renders
   #queue = new Map<JobKind, Pending>();
   #running: Running | null = null;
@@ -310,7 +297,6 @@ export class SheetEvaluator {
     ctx: {
       bench: Bench;
       primary: CharacterizedDevice;
-      refs: SheetRefIndex;
       runs?: readonly ConditionRun[];
       about?: A;
       /** Hears what the job says while it runs. */
@@ -321,7 +307,7 @@ export class SheetEvaluator {
   ): void {
     if (this.#disposed) return;
     const snap = $state.snapshot(job) as SheetJob;
-    const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${idOf(ctx.refs)}|${ctx.runs ? idOf(ctx.runs) : ''}`;
+    const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${ctx.runs ? idOf(ctx.runs) : ''}`;
     const { about, onProgress, ...bench } = ctx;
     const done = this.#done.get(job.kind);
     if (done?.key === key) {
@@ -425,7 +411,6 @@ export class SheetEvaluator {
     this.#worker = null;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
     this.#given = new Map();
-    this.#refsSent = null;
   }
 
   /** Start the next job if nothing is running, then bring the busy indicator up to date. */
@@ -552,10 +537,6 @@ export class SheetEvaluator {
     } catch (err) {
       return this.#endUnread(job, (err as Error).message);
     }
-    if (this.#refsSent !== job.refs) {
-      request.refs = plainRefs(job.refs);
-      this.#refsSent = job.refs;
-    }
     job.sent = true;
     job.started = performance.now();
     port.postMessage(request);
@@ -584,7 +565,6 @@ export class SheetEvaluator {
     const { devices, bindings, byPolarity } = devicesOf(p.job.doc, {
       primary: p.primary,
       deviceOf: p.bench.deviceOf,
-      refs: p.refs,
     });
     const outlines = [...devices.values()].map((d): DeviceOutline => ({
       // The members the nominal rule set aside are for the bench's own display (the QA list), not for a run.
@@ -599,7 +579,6 @@ export class SheetEvaluator {
     // the sheet, so a job at one condition of a nine-condition device reads one table, not nine.
     const conditions = jobConditions(p.job);
     const evaluated = tablesRead(p.job.doc, p.primary, conditions, p.bench.deviceOf, {
-      refs: p.refs,
       ...(p.job.kind === 'sweep' ? { sweep: p.job.param } : {}),
     });
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message

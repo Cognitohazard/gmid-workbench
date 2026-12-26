@@ -6,18 +6,15 @@ import svelte from 'eslint-plugin-svelte';
 
 /**
  * The files that read the names in an expression, each with its reason. Every other file asks the tree
- * of the sheet (SheetTree in src/sheet/structure.ts) what a name stands for and what depends on what,
+ * of the sheet (SheetNames in src/sheet/meaning.ts) what a name stands for and what depends on what,
  * so one rule answers both. A file that needs such an answer calls the tree and is not added here.
  */
 const READS_NAMES = {
   'src/expr/index.ts': 'finds the names',
-  'src/sheet/structure.ts':
+  'src/sheet/meaning.ts':
     'gives each name its meaning, and makes the graph of what depends on what',
   'src/sheet/calculate.ts': 'evaluates an expression, with the value of each name from the graph',
   'src/sheet/scalar.ts': 'evaluates an expression on values it is given',
-  'src/sheet/proof.ts':
-    'reads which way an expression moves, with the direction of each name from the graph',
-  'src/sheet/lines.ts': 'reads a block of one transistor as a line, which comes before the tree',
   'src/sheet/circuit.ts': 'lists what a block whose sheet is not known would provide',
   'src/sheet/types.ts': 'puts the operating axes in order, which are not in the graph',
   'src/sheet/report.ts': 'says which name leaves an expression without a number',
@@ -37,6 +34,8 @@ const READS_NAMES = {
   'src/netlist/values.ts': 'evaluates a value of a SPICE netlist',
   'src/netlist/describe.ts': 'shows the expression that ties two sizes',
   'src/picker/index.ts': 'finds the requirements whose limit is a typed target',
+  'src/sheet/file/convert/convert.ts': 'reads a sheet of the earlier form, which has no tree',
+  'src/sheet/file/convert/oldlines.ts': 'reads a sheet of the earlier form, which has no tree',
 };
 
 /** The parts of the sheet file. Every other file takes what it needs from the index of the folder, so the
@@ -44,6 +43,13 @@ const READS_NAMES = {
 const VERSION_3 = {
   group: ['**/sheet/file/*', './file/*', '!**/*.fixtures'],
   message: 'Take this from src/sheet/file/index.ts, which is sheetFile outside the core.',
+};
+
+/** The conversion of a sheet of the earlier form. The type of its report is free to use. */
+const CONVERSION = {
+  group: ['./convert', './convert/*'],
+  importNames: ['convertSheet'],
+  message: 'Open a sheet with openSheet, which converts a sheet of the earlier form.',
 };
 
 export default tseslint.config(
@@ -125,7 +131,7 @@ export default tseslint.config(
         ].map((selector) => ({
           selector,
           message:
-            'Ask the tree of the sheet (SheetTree) what an expression reads. READS_NAMES in eslint.config.js lists the files that read the names themselves.',
+            'Ask the names of the sheet (SheetNames) what an expression reads. READS_NAMES in eslint.config.js lists the files that read the names themselves.',
         })),
       ],
     },
@@ -135,6 +141,12 @@ export default tseslint.config(
     // Its test asks every question of the web app about the lines of such a file.
     ignores: ['src/sheet/file/**', 'web/src/sheetjobs.test.ts'],
     rules: { 'no-restricted-imports': ['error', { patterns: [VERSION_3] }] },
+  },
+  {
+    // A sheet of the earlier form is read in one place, which opens it as a sheet file.
+    files: ['src/sheet/file/*.ts'],
+    ignores: ['src/sheet/file/open.ts', '**/*.test.ts', '**/*.fixtures.ts'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [CONVERSION] }] },
   },
   {
     // The unit check warns of decibels beside a ratio, and the functions that change a file read the

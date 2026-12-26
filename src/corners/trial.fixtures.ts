@@ -3,9 +3,9 @@
 import { runCondition, runConditions } from './index';
 
 /** runCondition, with no miss compared with the table error. */
-export const runTrial: typeof runCondition = (doc, device, key, deviceOf, refs, opts) =>
-  runCondition(doc, device, key, deviceOf, refs, { ...opts, trial: true });
+export const runTrial: typeof runCondition = (doc, device, key, deviceOf, opts) =>
+  runCondition(doc, device, key, deviceOf, { ...opts, trial: true });
 
 /** runConditions, with no miss compared with the table error. */
-export const runTrials: typeof runConditions = (doc, device, keys, deviceOf, refs, base, opts) =>
-  runConditions(doc, device, keys, deviceOf, refs, base, { ...opts, trial: true });
+export const runTrials: typeof runConditions = (doc, device, keys, deviceOf, base, opts) =>
+  runConditions(doc, device, keys, deviceOf, base, { ...opts, trial: true });

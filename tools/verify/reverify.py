@@ -11,7 +11,7 @@ Writes ``tools/verify/generated/results.json`` (every figure, sheet against simu
 What is compared, and the band each figure kind passes within (README, "Re-verifying the library
 from its wiring", says why each band is what it is):
 
-* every placement's drain current, 5 %;
+* every transistor's drain current, 5 %;
 * every wire level the sheet derives or solves (not one the deck drives), 10 mV;
 * an input a servo moves, against the level the sheet derives for it, 10 mV, and the systematic
   offset ``vos_sys`` against the input difference the servo settles at, 10 % or 0.5 mV;
@@ -32,7 +32,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gen_decks import inst  # the instance names the decks give each placement
+from gen_decks import inst  # the instance names the decks give each transistor
 
 ROOT = Path(__file__).resolve().parents[2]
 GEN = ROOT / "tools" / "verify" / "generated"
@@ -110,10 +110,9 @@ def sheet_balance(net: dict, w: str, levels: dict[str, float]) -> float | None:
     sums, worked out here for a port, which the check leaves to the sheet outside."""
     total = 0.0
     for dev in net["devices"]:
-        for p in dev["placements"]:
-            for t in ("d", "s"):
-                if p[t] == w:
-                    total += into(dev["polarity"], t) * (dev["point"].get("id") or 0)
+        for t in ("d", "s"):
+            if dev["on"][t] == w:
+                total += into(dev["polarity"], t) * (dev["point"].get("id") or 0)
     for el in net["elements"]:
         a, b = el["between"]
         if w not in (a, b) or el["kind"] == "C":
@@ -129,7 +128,7 @@ def sheet_balance(net: dict, w: str, levels: dict[str, float]) -> float | None:
 
 
 def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], list[dict]]:
-    """The judged rows, and diagnostic ones: each placement's gm, gds and gmb against the
+    """The judged rows, and diagnostic ones: each transistor's gm, gds and gmb against the
     quantities the sheet exposes for it."""
     pl = meta["plan"]
     drive = pl["drive"]
@@ -138,16 +137,14 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
     wiring = net.get("wiring") or {}
     tainted = set(wiring.get("tainted", []))
     floating = {w for g in wiring.get("floating", []) for w in g}
-    # Device currents, per placement.
+    # Device currents.
     for dev in net["devices"]:
-        for i, _ in enumerate(dev["placements"]):
-            nm = inst(dev, i)
-            label = (dev["path"] or "own device") + (f"#{i}" if len(dev["placements"]) > 1 else "")
-            s = sim.get(f"id_{nm}")
-            rows.append(row(f"I({label})", dev["point"].get("id"), abs(s) if s is not None else None, "rel"))
-            for q, key in (("gm", "gm"), ("gds", "gds"), ("gmb", "gmbs")):
-                if f"{key}_{nm}" in sim:
-                    diag.append(row(f"{q}({label})", dev["quantities"].get(q), abs(sim[f"{key}_{nm}"]), "diag"))
+        nm, label = inst(dev), dev["path"]
+        s = sim.get(f"id_{nm}")
+        rows.append(row(f"I({label})", dev["point"].get("id"), abs(s) if s is not None else None, "rel"))
+        for q, key in (("gm", "gm"), ("gds", "gds"), ("gmb", "gmbs")):
+            if f"{key}_{nm}" in sim:
+                diag.append(row(f"{q}({label})", dev["quantities"].get(q), abs(sim[f"{key}_{nm}"]), "diag"))
     # Wire levels the deck does not drive: derived or solved by the sheet.
     for w, info in net["wires"].items():
         if w == "gnd":
@@ -188,7 +185,7 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
         own = sheet_balance(net, w, pl["levels"])
         sheet = -resid[w] if w in resid else (-own if own is not None else None)
         largest = max(
-            [abs(dev["point"].get("id") or 0) for dev in net["devices"] for p in dev["placements"] if w in (p["d"], p["s"])]
+            [abs(dev["point"].get("id") or 0) for dev in net["devices"] if w in (dev["on"]["d"], dev["on"]["s"])]
             + [abs(e.get("value") or 0) for e in net["elements"] if e["kind"] == "I" and w in e["between"]]
             + [abs(sheet or 0), 1e-12]
         )

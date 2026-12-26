@@ -9,16 +9,14 @@ import {
   choiceMap,
   devicePropertySensitivities,
   feasibleRange,
-  foundFor,
   headerAgain,
   inBlock,
   inMemory,
-  inputRanges,
   keepAtMost,
   projectingResolver,
   runConditions,
   searchedRanges,
-  searchLengths,
+  searchLength,
   sameCondition,
   sheetSensitivities,
   sweepAtCondition,
@@ -39,18 +37,13 @@ import {
   type DeviceLookup,
   type DeviceTable,
   type FeasibleRange,
-  type FindProgress,
   type FindResult,
-  type InputRange,
-  type LengthsSearch,
   type LinedSheet,
   type PointTableErrors,
   type ReadBetween,
   type Settings,
-  type SheetDoc,
-  type SheetRefHit,
-  type SheetRefIndex,
   type SheetSensitivity,
+  type SweepEnds,
   type SearchedRange,
   type PropertySensitivities,
   type TableErrorOf,
@@ -72,7 +65,7 @@ import {
 /** A job at every condition of a run. */
 interface RunJob<K> {
   kind: K;
-  doc: SheetDoc | LinedSheet;
+  doc: LinedSheet;
   keys: ConditionKey[];
   base?: ConditionKey;
   settings: Settings;
@@ -82,9 +75,7 @@ interface RunJob<K> {
  * One evaluation the panel asks for. Each is exactly one core call:
  *  - `run`: the verdict — every asked condition, through `runConditions`. The errors of `errors` can still
  *    change a verdict that says so (`withTableErrors`);
- *  - `find`: the lengths that the sheet gives to the search, at the conditions of its run
- *    (`searchLengths`);
- *  - `findwhy`: the same lengths with all their reasons, which cost more evaluations;
+ *  - `find`: the length that the sheet leaves open, at the conditions of its run (`searchLength`);
  *  - `sweep`: the 1-D margin chart at one condition — the design sized there at every sample, or,
  *    given a different `base`, sized at `base` and held there (`sweepAtCondition`);
  *  - `map`: the map of two choices at the conditions of a run (`choiceMap`);
@@ -101,17 +92,14 @@ interface RunJob<K> {
  *    condition, with the design held;
  *  - `errors`: how far the results at one condition can be off because of the spacing of the table
  *    points (`tableErrors`), at the centre of the condition or at the ends of the operating range;
- *  - `errordevice`: the device that causes most of one of those errors (`tableErrorDevice`);
- *  - `inputrange`: the input voltages at which every transistor stays in saturation, at one condition
- *    (`inputRanges`).
- * The last three are about the result of a `run`, which they take from the bench (JobBench.runs).
+ *  - `errordevice`: the device that causes most of one of those errors (`tableErrorDevice`).
+ * The last two are about the result of a `run`, which they take from the bench (JobBench.runs).
  * A condition is always read off the primary device, and every other binding is projected to it.
  * Every job carries the solver settings it runs under, so a changed setting is a different job.
  */
 export type SheetJob =
   | RunJob<'run'>
   | RunJob<'find'>
-  | RunJob<'findwhy'>
   | RunJob<'searched'>
   | (RunJob<'feasible'> & { param: string })
   | (RunJob<'worksover'> & { param: string })
@@ -119,8 +107,10 @@ export type SheetJob =
   | RunJob<'place'>
   | {
       kind: 'sweep';
-      doc: SheetDoc | LinedSheet;
+      doc: LinedSheet;
       param: string;
+      /** The ends that the value moves between. */
+      ends: SweepEnds | undefined;
       at: ConditionKey;
       base?: ConditionKey;
       points: number;
@@ -130,15 +120,15 @@ export type SheetJob =
     }
   | {
       kind: 'sens';
-      doc: SheetDoc | LinedSheet;
+      doc: LinedSheet;
       at: ConditionKey;
       check?: string;
       settings: Settings;
     }
-  | { kind: 'props'; doc: SheetDoc | LinedSheet; at: ConditionKey; settings: Settings }
+  | { kind: 'props'; doc: LinedSheet; at: ConditionKey; settings: Settings }
   | {
       kind: 'errors';
-      doc: SheetDoc | LinedSheet;
+      doc: LinedSheet;
       at: ConditionKey;
       base: ConditionKey;
       points: 'centre' | 'ends';
@@ -146,19 +136,12 @@ export type SheetJob =
     }
   | {
       kind: 'errordevice';
-      doc: SheetDoc | LinedSheet;
+      doc: LinedSheet;
       at: ConditionKey;
       base: ConditionKey;
       /** The errors of the point, with the one asked about. */
       errors: PointTableErrors;
       of: TableErrorOf;
-      settings: Settings;
-    }
-  | {
-      kind: 'inputrange';
-      doc: SheetDoc | LinedSheet;
-      at: ConditionKey;
-      base: ConditionKey;
       settings: Settings;
     };
 
@@ -170,7 +153,6 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
   switch (job.kind) {
     case 'run':
     case 'find':
-    case 'findwhy':
     case 'searched':
     case 'feasible':
     case 'worksover':
@@ -180,7 +162,6 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'sweep':
     case 'errors':
     case 'errordevice':
-    case 'inputrange':
       return job.base ? [job.at, job.base] : [job.at];
     case 'sens':
     case 'props':
@@ -192,7 +173,6 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
 export interface JobResults {
   run: ConditionRun[];
   find: FindResult;
-  findwhy: FindResult;
   searched: Map<string, SearchedRange | undefined>;
   feasible: FeasibleRange;
   worksover: WorksOver;
@@ -203,45 +183,38 @@ export interface JobResults {
   props: PropertySensitivities | null;
   errors: PointTableErrors[];
   errordevice: ReadBetween | undefined;
-  inputrange: InputRange[];
 }
 
 /** What a job says while it runs: a search, each length that it evaluates, and a map, what it holds
  *  after each row. */
 export interface JobSteps {
-  find: FindProgress;
-  findwhy: FindProgress;
+  find: number;
   map: ChoiceMap;
 }
 export type JobStep = JobSteps[keyof JobSteps];
 
-/** Everything a job reads besides itself: the device the panel belongs to, how a sheet's device
- *  binding is matched to a device, and the sheet library references resolve against. */
+/** Everything a job reads besides itself: the device the panel belongs to, and how a sheet's device
+ *  binding is matched to a device. */
 export interface JobBench {
   primary: CharacterizedDevice;
   deviceOf: DeviceLookup;
-  refs: SheetRefIndex;
   /** The answered run that a job is about, where it is about one. */
   runs?: readonly ConditionRun[];
 }
-
-/** The last search that ran here. Its reasons are asked for after the verdict of what it found, and
- *  they reuse every length that it evaluated. */
-let searched: LengthsSearch | undefined;
 
 /** Run one job. Never throws on a well-formed job: the core calls it makes do not. `onStep` hears what
  *  the job says while it runs. */
 export function runJob(
   job: SheetJob,
-  { primary, deviceOf, refs, runs }: JobBench,
+  { primary, deviceOf, runs }: JobBench,
   onStep?: (step: JobStep) => void,
 ): JobResults[JobKind] {
   /** The table that the sheet itself is on at a condition, with what gives each transistor its own.
    *  Undefined where the device of the sheet has no table there. The sheet itself can be on none where
    *  each transistor has a finger width of its own. */
   const at = (key: ConditionKey) => {
-    const own = preflightCondition(job.doc, primary, key, deviceOf, refs);
-    if (own.issues.some((i) => !('block' in i && i.block !== undefined))) return undefined;
+    const own = preflightCondition(job.doc, primary, key, deviceOf);
+    if (own.issues.some((i) => !('transistors' in i && i.transistors))) return undefined;
     return {
       table: valuesOf(own.primary),
       resolve: projectingResolver(deviceOf, key, primary),
@@ -252,41 +225,35 @@ export function runJob(
     case 'run':
       // The design's own run keeps every device's full operating point, for the panel to show. The panel
       // compares its misses with the table errors, which come after it (`errors`).
-      return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, {
+      return runConditions(job.doc, primary, job.keys, deviceOf, job.base, {
         settings,
         operatingPoint: true,
         trial: true,
       });
     case 'find':
-    case 'findwhy': {
-      const asked = [job.doc, primary, job.keys, deviceOf, refs, job.base] as const;
-      if (job.kind === 'find' || searched?.result.for !== foundFor(...asked, { settings }))
-        searched = searchLengths(...asked, { settings, onProgress: onStep });
-      return job.kind === 'find' ? searched.result : searched.reasons();
-    }
+      return searchLength(job.doc, primary, job.keys, deviceOf, job.base, {
+        settings,
+        onProgress: onStep,
+      }).result;
     case 'searched':
-      return searchedRanges(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
+      return searchedRanges(job.doc, primary, job.keys, deviceOf, job.base, {
+        settings,
+      });
     case 'feasible':
-      return feasibleRange(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
+      return feasibleRange(job.param, job.doc, primary, job.keys, deviceOf, job.base, {
         settings,
       });
     case 'worksover':
-      return worksOver(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
+      return worksOver(job.param, job.doc, primary, job.keys, deviceOf, job.base, {
         settings,
       });
     case 'map':
-      return choiceMap(
-        [job.param, job.param2],
-        job.doc,
-        primary,
-        job.keys,
-        deviceOf,
-        refs,
-        job.base,
-        { settings, onRow: onStep },
-      );
+      return choiceMap([job.param, job.param2], job.doc, primary, job.keys, deviceOf, job.base, {
+        settings,
+        onRow: onStep,
+      });
     case 'place':
-      return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, {
+      return runConditions(job.doc, primary, job.keys, deviceOf, job.base, {
         settings,
         trial: true,
       });
@@ -294,18 +261,20 @@ export function runJob(
       const here = at(job.at);
       if (!here) return null;
       if (job.base && !sameCondition(job.base, job.at))
-        return sweepAtCondition(job.doc, job.param, primary, job.at, deviceOf, refs, {
+        return sweepAtCondition(job.doc, job.param, primary, job.at, deviceOf, {
           base: job.base,
           points: job.points,
           settings,
           windows: true,
           range: job.range,
+          ends: job.ends,
         });
       const { table, resolve } = here;
-      const sweep = sweepSheet(job.doc, job.param, table, job.points, resolve, undefined, {
+      const sweep = sweepSheet(job.doc, job.param, table, job.points, resolve, {
         settings,
         windows: true,
         range: job.range,
+        ends: job.ends,
       });
       return { ...sweep, key: job.at, base: job.at, design: 'sized' };
     }
@@ -313,7 +282,6 @@ export function runJob(
       const here = at(job.at);
       return here
         ? sheetSensitivities(job.doc, here.table, here.resolve, {
-            refs,
             settings,
             ...(job.check !== undefined ? { check: job.check } : {}),
           })
@@ -323,31 +291,21 @@ export function runJob(
       const here = at(job.at);
       return here
         ? devicePropertySensitivities(job.doc, here.table, here.resolve, {
-            refs,
             settings,
           })
         : null;
     }
     case 'errors':
-      return tableErrors(job.doc, primary, job.at, deviceOf, refs, job.base, {
+      return tableErrors(job.doc, primary, job.at, deviceOf, job.base, {
         settings,
         runs,
         points: job.points,
       });
     case 'errordevice':
-      return tableErrorDevice(
-        job.doc,
-        primary,
-        job.at,
-        deviceOf,
-        refs,
-        job.base,
-        job.errors,
-        job.of,
-        { settings, runs },
-      );
-    case 'inputrange':
-      return inputRanges(job.doc, primary, job.at, deviceOf, refs, job.base, { settings, runs });
+      return tableErrorDevice(job.doc, primary, job.at, deviceOf, job.base, job.errors, job.of, {
+        settings,
+        runs,
+      });
   }
 }
 
@@ -384,8 +342,6 @@ export interface JobRequest {
    *  without its values. Projection reads that much of every condition of a device:
    *  `tableAt` matches identities, and `canProjectAt` compares axes. */
   headers: [string, TableHeader][];
-  /** The sheet library, when it changed since the worker last received it. */
-  refs?: [string, SheetRefHit][];
   /** The runs that the job is about, at the conditions it evaluates (JobBench.runs). */
   runs?: ConditionRun[];
   /** The primary device and every device a binding in the sheet names. */
@@ -455,7 +411,6 @@ export function jobRunner(
   post: (m: FromWorker, handedOver?: Transferable[]) => void,
 ): (m: ToWorker) => void {
   const tables = new Map<string, DeviceTable>();
-  let refs: SheetRefIndex = new Map();
   /** The table of which a part could not be read. */
   let unread: string | undefined;
   /** A table that is read until a part of any table can't be. */
@@ -472,13 +427,12 @@ export function jobRunner(
   };
   const run = (m: JobRequest): JobReply => {
     const reply = jobReply(m.id, () =>
-      runJob(m.job, benchOf(m, tables, refs), (progress) => {
+      runJob(m.job, benchOf(m, tables), (progress) => {
         if (unread === undefined) post({ id: m.id, progress });
       }),
     );
     if (unread === undefined) return reply;
-    // What was calculated since then can rest on a value that is missing, also what the search keeps.
-    searched = undefined;
+    // What was calculated since then can rest on a value that is missing.
     tables.clear();
     const failed = { id: m.id, ok: false, error: 'a table could not be read', unread } as const;
     unread = undefined;
@@ -504,18 +458,13 @@ export function jobRunner(
       post({ renewed }, [renewed.values.buffer]);
     } else if ('file' in m) readFile(m.file, post);
     else {
-      if (m.refs) refs = new Map(m.refs);
       post(run(m));
     }
   };
 }
 
 /** The bench that a request describes, on the tables that were sent. */
-function benchOf(
-  m: JobRequest,
-  tables: ReadonlyMap<string, DeviceTable>,
-  refs: SheetRefIndex,
-): JobBench {
+function benchOf(m: JobRequest, tables: ReadonlyMap<string, DeviceTable>): JobBench {
   const headers = new Map(m.headers);
   const table = (uid: string): AnyTable => {
     const t = tables.get(uid) ?? headers.get(uid);
@@ -550,5 +499,5 @@ function benchOf(
         : {}),
     },
   );
-  return { primary, deviceOf, refs, runs: m.runs };
+  return { primary, deviceOf, runs: m.runs };
 }

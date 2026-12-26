@@ -1,47 +1,34 @@
-// A block that declares its channel type and names no device is sized on its parent's table. Where
-// that table is of the other type, the block would be sized on a device of the wrong kind. When the
-// caller says which loaded devices have the declared type, and exactly one has it, the block is
-// bound to that device, and the run says so. A binding the designer wrote is never changed.
+// A transistor of a file states its channel type, and it can name no device. Where the table of its
+// sheet is of the other type, it would be sized on a device of the wrong kind. When the caller says
+// which loaded devices have the stated type, and exactly one has it, the transistor is bound to that
+// device, and the run says so. A device that the designer named is never changed.
 
 import type { DeviceTable, QAWarning } from '../types';
-import { MAX_BLOCK_DEPTH, PATH_SEP, sameStructure, type SheetDoc } from './types';
-import {
-  asLines,
-  belowOf,
-  formatOf,
-  isLine,
-  mapMembers,
-  membersOf,
-  transistorOf,
-  type LinedSheet,
-  partWord,
-  type PartWord,
-} from './lines';
+import { MAX_BLOCK_DEPTH, PATH_SEP, sameStructure } from './types';
+import { isLine, mapMembers, type LinedSheet, type TransistorLine } from './lines';
 
 export type ChannelType = 'n' | 'p';
 
-/** What the caller knows of the loaded devices, for binding by channel type: the binding of each
- *  loaded device of a type (of the process the run is about), and a binding's type. */
+/** What the caller knows of the loaded devices, for binding by channel type. */
 export interface ChannelLookup {
+  /** The binding of each loaded device of a type, of the process that the run is about. */
   readonly byPolarity?: (polarity: ChannelType) => readonly string[];
-  readonly polarityOf: (binding: string) => ChannelType | undefined;
   readonly nameOf?: (binding: string) => string;
   /** The process byPolarity answers for: '' where the run's table declares none. */
   readonly process?: string;
 }
 
-/** One block bound by its declared channel type: its path, the binding, and how it is named. */
+/** One transistor bound by its channel type: its path, the binding, and how it is named. */
 export interface PolarityBinding {
   readonly path: string;
-  readonly part: PartWord;
   readonly binding: string;
   readonly name: string;
   readonly polarity: ChannelType;
 }
 
-/** A block that declares its channel type, names no device and would inherit a table of the
- *  other type, where the loaded devices do not settle which device it is: none of its type is
- *  loaded, or several are (their bindings). */
+/** A transistor that names no device and is of the other type than the table of its sheet, where the loaded
+ *  devices do not settle which device it is: none of its type is loaded, or several are (their
+ *  bindings). */
 export interface OpenPolarity {
   readonly path: string;
   readonly polarity: ChannelType;
@@ -49,77 +36,48 @@ export interface OpenPolarity {
 }
 
 /**
- * Bind each block that declares a channel type, names no device, sizes a device of its own, and
- * would inherit a table of the other type, to the one loaded device of its type, where there is
- * exactly one. Blocks are walked at every depth, each reading the type of the table it would inherit.
- * The result has the lines of the sheet, unchanged where nothing is bound.
+ * Bind each transistor that names no device, and would be sized on a table of the other type, to the one
+ * loaded device of its type, where there is exactly one. `own` is the channel type of the table of the
+ * sheet, which each block of it is on too. The result is the sheet, unchanged where nothing is bound.
  */
 export function bindDeclaredPolarity(
-  from: SheetDoc | LinedSheet,
-  parent: ChannelType | undefined,
+  sheet: LinedSheet,
+  own: ChannelType | undefined,
   lookup: ChannelLookup,
 ): { doc: LinedSheet; bound: PolarityBinding[]; open: OpenPolarity[] } {
-  const sheet = asLines(from);
   const bound: PolarityBinding[] = [];
   const open: OpenPolarity[] = [];
-  const walk = (
-    d: LinedSheet,
-    inherited: ChannelType | undefined,
-    prefix: string,
-    depth: number,
-  ): LinedSheet => {
-    if (depth >= MAX_BLOCK_DEPTH) return d;
-    return mapMembers(d, (member) => {
-      const child = belowOf(member);
-      if (!child || typeof member.name !== 'string') return member;
-      if (!isLine(child) && formatOf(child) === 'unknown') return member;
-      const path = prefix + member.name;
-      let device = member.device;
-      const declared = transistorOf(member)?.polarity;
-      if (
-        device === undefined &&
-        declared !== undefined &&
-        inherited !== undefined &&
-        declared !== inherited
-      ) {
-        const candidates = lookup.byPolarity?.(declared);
-        if (candidates && candidates.length !== 1) {
-          open.push({ path, polarity: declared, candidates });
-          // Not sized on the other type's table: withheld, with the devices it could be bound to.
-          // What is inside it is never evaluated, so nothing below it is bound.
-          const names = candidates.map((c) => lookup.nameOf?.(c) ?? c);
-          return {
-            ...member,
-            channel: {
-              polarity: declared,
-              candidates: names,
-              ...(lookup.process ? { process: lookup.process } : {}),
-            },
-          };
-        }
-        if (candidates?.length === 1) {
-          device = candidates[0];
-          bound.push({
-            path,
-            part: partWord(member),
-            binding: device,
-            name: lookup.nameOf?.(device) ?? device,
-            polarity: declared,
-          });
-        }
-      }
-      if (isLine(member) || isLine(child))
-        return device === member.device ? member : { ...member, device };
-      // Only a block with blocks of its own needs its device's type (asked of the resolver once).
-      const below =
-        device === undefined || !membersOf(child).length ? inherited : lookup.polarityOf(device);
-      const inner = walk(child, below, path + PATH_SEP, depth + 1);
-      return device === member.device && inner === child
-        ? member
-        : { ...member, device, doc: inner };
-    });
+  const onType = (line: TransistorLine, path: string): TransistorLine => {
+    const { polarity, device } = line;
+    if (device !== undefined || !polarity || !own || polarity === own) return line;
+    const candidates = lookup.byPolarity?.(polarity);
+    if (!candidates) return line;
+    const nameOf = (binding: string): string => lookup.nameOf?.(binding) ?? binding;
+    if (candidates.length === 1) {
+      const [binding] = candidates;
+      bound.push({ path, binding, name: nameOf(binding), polarity });
+      return { ...line, device: binding };
+    }
+    // It is not sized on the table of the other type: it is withheld, with the devices that it could be on.
+    open.push({ path, polarity, candidates });
+    const { process } = lookup;
+    const channel = {
+      polarity,
+      candidates: candidates.map(nameOf),
+      ...(process ? { process } : {}),
+    };
+    return { ...line, channel };
   };
-  const doc = walk(sheet, parent, '', 0);
+  const walk = (at: LinedSheet, prefix: string, depth: number): LinedSheet =>
+    depth >= MAX_BLOCK_DEPTH
+      ? at
+      : mapMembers(at, (member) => {
+          const path = prefix + member.name;
+          if (isLine(member)) return onType(member, path);
+          const inner = member.doc && walk(member.doc, path + PATH_SEP, depth + 1);
+          return inner === member.doc ? member : { ...member, doc: inner };
+        });
+  const doc = walk(sheet, '', 0);
   if (doc !== sheet) sameStructure(doc, sheet);
   return { doc, bound, open };
 }
@@ -130,13 +88,10 @@ export const processOf = (t: DeviceTable): string => {
   return declared === undefined ? '' : String(declared).trim();
 };
 
-/** What a run says of each block it bound by its channel type. */
+/** What a run says of each transistor that it bound by its channel type. */
 export const polarityBindingNote = (b: PolarityBinding): QAWarning => ({
   rule: 'sheet-polarity-bound',
   severity: 'info',
-  message:
-    b.part === 'transistor'
-      ? `transistor "${b.path}" names no table; it is sized on "${b.name}", the one ${b.polarity}-channel table loaded`
-      : `block "${b.path}" names no device and declares polarity ${b.polarity}; it is sized on "${b.name}", the one ${b.polarity}-channel device loaded`,
+  message: `transistor "${b.path}" names no table; it is sized on "${b.name}", the one ${b.polarity}-channel table loaded`,
   location: b.path,
 });

@@ -3,7 +3,6 @@
 
 import { describe, expect, it } from 'vitest';
 import { devicePropertySensitivities, namedResults, sweepSheet } from '../index';
-import { evaluateLines } from '../eval';
 import { table } from '../library.fixtures';
 import { ota, settings, wired } from './circuits.fixtures';
 import { amplifier } from './file.fixtures';
@@ -49,8 +48,7 @@ const foundLength = (): FileSheet => {
 const linesOf = (file: FileSheet) => readSheet(file).lines!;
 const listOf = (file: FileSheet): string[] => {
   const lines = linesOf(file);
-  const result = evaluateLines(lines, table, undefined, { settings, rangePoint: 'none' });
-  return namedResults(lines, result).map(({ name, unit }) => `${name} [${unit}]`);
+  return namedResults(lines).map(({ name, unit }) => `${name} [${unit}]`);
 };
 const five = (name: string): string[] => [
   `${name}__gm_id [1/V]`,
@@ -83,7 +81,7 @@ describe('the named results of a sheet file', () => {
 
   it('are the curves of a sweep, each with its unit', () => {
     const lines = linesOf(withBias());
-    const { values } = sweepSheet(lines, 'gm_id_in', table, 3, undefined, undefined, { settings });
+    const { values } = sweepSheet(lines, 'gm_id_in', table, 3, undefined, { settings });
     expect(values.map(({ name, unit }) => `${name} [${unit}]`)).toEqual(listOf(withBias()));
     for (const { name, y } of values) expect(y, name).not.toContain(null);
   });

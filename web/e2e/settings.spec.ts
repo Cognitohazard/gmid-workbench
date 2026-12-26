@@ -24,7 +24,6 @@ const SETTINGS: [key: string, value: string, byDefault: string][] = [
   ['solveEvaluations', '5000', '10000'],
   ['inwardSteps', '30', '50'],
   ['kclTolRel', '0.002', '1e-3'],
-  ['closureTol', '0.02', '0.01'],
   ['nearMiss', '0.1', '0.05'],
   ['msBudget', '300', '1500'],
   ['evalBudget', '50', '200'],
@@ -83,7 +82,8 @@ test('settings: every solver setting resets alone, and all reset together', asyn
   expect(await appKeys(page)).not.toContain('gmid.picker');
 
   // A changed value is kept across a reload, and still marked as changed.
-  for (const [key, value] of [SETTINGS[6], SETTINGS[7]]) {
+  const kept = SETTINGS.filter(([key]) => ['nearMiss', 'msBudget'].includes(key));
+  for (const [key, value] of kept) {
     const field = dlg.locator(`[data-setting="${key}"] input`);
     await field.fill(value);
     await field.press('Enter');

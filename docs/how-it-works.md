@@ -129,6 +129,6 @@ Each derived quantity has one definition, in `src/namespace.ts`. Some definition
 
 A transistor usually sits between the stored points of its table, so each number can be off by a small amount. The tool estimates this [table error](terms.md#table-error) from the table alone. The estimate never changes a number. The gain of 58.5 has an error of 7.2 here. Most of it comes from `ldr` and `ld`, because their length of 0.7 µm lies between the stored 0.5 µm and 1 µm.
 
-The error can change a verdict. With an offset limit of 18.6 mV, the calculated 18.7 mV misses by 0.1 mV. The error of the offset is 4.2 mV, so the table cannot tell this miss from a pass. The verdict is then borderline, and the result says what to simulate. A requirement that passes by less than its error still passes, and the app marks it. [Table error](sheet-format.md#table-error) gives the method.
+The error can change a verdict. With an offset limit of 18.6 mV, the calculated 18.7 mV misses by 0.1 mV. The error of the offset is 5.3 mV, so the table cannot tell this miss from a pass. The verdict is then borderline, and the result says what to simulate. A requirement that passes by less than its error still passes, and the app marks it. [Table error](sheet-format.md#table-error) gives the method.
 
 Some tables give one gm/ID at several gate voltages. The tool then takes the gate voltage nearest strong inversion, and the transistor carries a warning. Near the largest gm/ID of a table, gm/ID hardly sets the width. The warning there tells how much the width changes for 1 % more gm/ID.

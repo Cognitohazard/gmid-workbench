@@ -30,26 +30,22 @@ import {
   inNameOrder,
   isLine,
   passedTo,
-  solvedRelation,
   type LineEntry,
   type LinedSheet,
-  type LinedVar,
   type PartEntry,
   type TransistorLine,
 } from './lines';
 import {
   COORDINATES,
-  decomposeGraph,
   partsOf,
-  reach,
-  SheetTree,
+  SheetNames,
   widthInvariant,
   type Level,
-  type LineStructureOptions,
-  type StructureGraph,
-} from './structure';
+  type TableNames,
+} from './meaning';
+import { decomposeGraph, reach, type StructureGraph } from './graph';
 import { expressionSites } from './sites';
-import { GROUND, PATH_SEP, type DeviceNodes } from './types';
+import { nodesOn, type SheetVar, GROUND, type DeviceNodes } from './types';
 import { problemAt, type ExpressionProblem } from './units';
 import { capacitanceId, nodeId } from './voltages';
 
@@ -62,7 +58,7 @@ export interface StatementPlace extends LineEntry {
 export interface Said {
   readonly expr: string;
   readonly binds: Readonly<Record<string, string>>;
-  /** The path of the level that it is read at, and whether after the sizing there (SheetTree.meaning). */
+  /** The path of the level that it is read at, and whether after the sizing there (SheetNames.meaning). */
   readonly at: string;
   readonly post: boolean;
 }
@@ -116,7 +112,7 @@ export const sheetPath = (lv: Level): string =>
 /** Where a value gets a number. The sheet around a block sets the values of the block. */
 export const placeOfValue = (
   { at, path, member, parent }: Level,
-  { name }: LinedVar,
+  { name }: SheetVar,
 ): StatementPlace =>
   parent && member && !isLine(at)
     ? { sheet: parent.path, list: 'blocks', name: member.name, key: name }
@@ -128,15 +124,12 @@ const isPositive = (id: string): boolean => {
   return kind === 'device' && (name === 'vgs' || name === 'vds');
 };
 
-/** What the unknowns of one placement of a transistor start with. */
-const placementId = ({ at }: FlatDevice, i: number): string =>
-  i ? `d:${at.path.slice(0, -PATH_SEP.length)}[${i}]${PATH_SEP}` : `d:${at.path}`;
+/** What the unknowns of a transistor start with. */
+const unknownsOf = ({ at }: FlatDevice): string => `d:${at.path}`;
 
 /** The unknown that stands for a current at a node. */
 const currentId = (c: NodeCurrent): string =>
-  'device' in c
-    ? `${placementId(c.device, c.device.wires.indexOf(c.on))}id`
-    : componentId(c.element);
+  'device' in c ? `${unknownsOf(c.device)}id` : componentId(c.element);
 
 /** The voltage of a node as a form. */
 const voltage = (wire: string): Poly => (wire === GROUND ? new Map() : atomPoly(nodeId(wire)));
@@ -187,7 +180,7 @@ export class Relations {
    *  missing, because the part can give it once the mistake is corrected. */
   readonly byMistake = new Set<string>();
   /** The open choices, each with the level of its sheet. */
-  readonly open: { readonly id: string; readonly p: LinedVar; readonly lv: Level }[] = [];
+  readonly open: { readonly id: string; readonly p: SheetVar; readonly lv: Level }[] = [];
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
    *  and that no statement names. Each one is by the id of the relation that stands in for it. */
   readonly absent = new Map<string, StatementPlace>();
@@ -231,20 +224,17 @@ export class Relations {
   readonly regulated: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
-  readonly tree: SheetTree;
+  readonly tree: SheetNames;
   /** Whether a part of the sheet or of its blocks is left out for a mistake. */
   private readonly hasMistake: boolean;
   private readonly quantities = new Map<Level, Set<string>>();
 
   /** `columns` gives the names that the table of a transistor has. While its table is not known, a name
    *  that nothing else defines can be a column of it. */
-  constructor(
-    written: LinedSheet,
-    columns: NonNullable<LineStructureOptions['columns']> = () => undefined,
-  ) {
+  constructor(written: LinedSheet, columns: NonNullable<TableNames['columns']> = () => undefined) {
     // Where several statements are equally right, the count names the same one for every order of the file.
     const sheet = inNameOrder(written);
-    this.tree = new SheetTree(sheet, { columns });
+    this.tree = new SheetNames(sheet, { columns });
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
     this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
     const loops = Object.keys(sheet.feedback ?? {});
@@ -403,7 +393,7 @@ export class Relations {
   private values(lv: Level): void {
     const { path, member, parent } = lv;
     const { path: from } = statedAt(lv);
-    for (const p of lv.params as readonly LinedVar[]) {
+    for (const p of lv.params) {
       const id = `p:${path}${p.name}`;
       const own: StatementPlace = {
         sheet: sheetPath(lv),
@@ -412,7 +402,7 @@ export class Relations {
         key: 'value',
       };
       const over = member && passedTo(member, p.name);
-      const solved = solvedRelation(p);
+      const solved = p.relation;
       if (solved) {
         const equal = this.equal(solved.lhs, solved.rhs, path);
         this.statements.push({ id: `c:${path}${p.name}`, ...equal, at: own });
@@ -517,7 +507,7 @@ export class Relations {
         !this.byMistake.has(w) &&
         (isSupply(w, transistors) ||
           (portsOf(flat.sheets[0]).includes(w) &&
-            !currents.some((c) => 'device' in c && c.on.d === w))));
+            !currents.some((c) => 'device' in c && c.device.on.d === w))));
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
       const isFed = rule === 'part' ? isGiven(w, currents) : rule !== 'balanced';
@@ -527,7 +517,7 @@ export class Relations {
       if (rule === 'stuck' && !loose.has(w) && !currents.some(isAgainst))
         this.stuck.set(w, {
           about: oneWayAt(`${sheet}${name}`, currents),
-          ...(currents.some((c) => 'device' in c && c.on.g === w) && {
+          ...(currents.some((c) => 'device' in c && c.device.on.g === w) && {
             currents: currents.map(currentId),
           }),
         });
@@ -545,32 +535,33 @@ export class Relations {
     /** The V_GS of the first transistor of each type on a gate node and a source node. */
     const firsts = new Map<string, string>();
     for (const device of flat.devices) {
-      this.placed.set(device.at, device.wires[0]);
-      device.wires.forEach((on, i) => {
-        for (const w of [on.d, on.g, on.s, on.b])
-          if (w !== GROUND && !this.nodes.has(w))
-            enter(w, onPart.has(w) && !loose.has(w) ? 'part' : 'gates');
-        const of = placementId(device, i);
-        const { m, k } = signsOf(device.line.polarity, { axis: 1 });
-        for (const q of VOLTAGES) {
-          const [a, b] = ENDS[q].map((end) => on[end]);
-          const id = `${of}${q}`;
-          const pair = JSON.stringify([m, a, b]);
-          const first = q === 'vgs' ? firsts.get(pair) : undefined;
-          if (first) {
-            const form = add(atomPoly(id), atomPoly(first), -1);
-            this.laws.push({ id: `w:${id}`, reads: [id, first], form });
-            continue;
-          }
-          if (q === 'vgs') firsts.set(pair, id);
-          const across = add(voltage(a), voltage(b), -1);
-          const form = add(atomPoly(id), across, q === 'vsb' ? -k : -m);
-          this.laws.push({ id: `w:${id}`, reads: [id, ...ends(a, b)], form });
+      const { on } = device;
+      this.placed.set(device.at, on);
+      for (const w of nodesOn(on))
+        if (w !== GROUND && !this.nodes.has(w))
+          enter(w, onPart.has(w) && !loose.has(w) ? 'part' : 'gates');
+      const { m, k } = signsOf(device.line.polarity, { axis: 1 });
+      for (const q of VOLTAGES) {
+        const [a, b] = ENDS[q].map((end) => on[end]);
+        const id = `${unknownsOf(device)}${q}`;
+        const pair = JSON.stringify([m, a, b]);
+        const first = q === 'vgs' ? firsts.get(pair) : undefined;
+        if (first) {
+          const form = add(atomPoly(id), atomPoly(first), -1);
+          this.laws.push({ id: `w:${id}`, reads: [id, first], form });
+          continue;
         }
-        // A second placement has the same size, with voltages and a current of its own.
-        if (i) this.current(device.at, device.line, of);
-      });
+        if (q === 'vgs') firsts.set(pair, id);
+        const across = add(voltage(a), voltage(b), -1);
+        const form = add(atomPoly(id), across, q === 'vsb' ? -k : -m);
+        this.laws.push({ id: `w:${id}`, reads: [id, ...ends(a, b)], form });
+      }
     }
+  }
+
+  /** Whether a value to find has a range of its own that a search can run over. */
+  isRanged({ id, p }: { readonly id: string; readonly p: SheetVar }): boolean {
+    return this.points.has(id) ? hasEnd(p) : hasRange(p);
   }
 
   /** Each value and each node voltage that the tool finds, as a relation that gives it. A value needs a
@@ -771,13 +762,13 @@ export class Relations {
         name: line.name,
         key: said.key ?? key,
       };
-      const { written, at: from = lv.path } = said;
-      const is = this.is(this.quantity(lv, key), written, from, false);
+      const { expr, at: from = lv.path } = said;
+      const is = this.is(this.quantity(lv, key), expr, from, false);
       const id = `g:${lv.path}${key}`;
       // The designer states the size at the first placement, so a second one has nothing to clear.
       if (line.placed === undefined) this.statements.push({ id, ...is, at });
       else this.laws.push({ id, ...is });
-      if (isOfPoint(key)) this.isPoint(written, from, false);
+      if (isOfPoint(key)) this.isPoint(expr, from, false);
     }
     if (this.placed.has(lv)) return;
     const id = (q: string): string => `d:${lv.path}${q}`;
@@ -828,9 +819,16 @@ function oneWayAt(wire: string, currents: readonly NodeCurrent[]): NetlistAbout 
   };
 }
 
-/** Whether a value to find has a range to search. A range has both of its ends. */
-export const hasRange = ({
-  range,
-}: {
+/** A value to find, with the range that its author gives. */
+interface Ranged {
   readonly range?: { readonly min?: unknown; readonly max?: unknown };
-}): boolean => range?.min !== undefined && range.max !== undefined;
+}
+
+/** Whether a value to find has a range to search. A range has both of its ends. */
+export const hasRange = ({ range }: Ranged): boolean =>
+  range?.min !== undefined && range.max !== undefined;
+
+/** Whether the range of a value has an end. For an operating point, the circuit or the table gives the other
+ *  one (searchRangeOf). */
+export const hasEnd = ({ range }: Ranged): boolean =>
+  range?.min !== undefined || range?.max !== undefined;

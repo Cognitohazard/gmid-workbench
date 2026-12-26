@@ -12,19 +12,17 @@ import { BINDABLE } from '../device';
 import type { CompiledExpr, Scope } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
 import { nodesIn } from './flat';
-import { inNamesOfSheet, isLine, namesProvided, solvedRelation, type Member } from './lines';
+import { isLine, namesProvided, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
+import { idOf, widthInvariant, type NameMeaning } from './meaning';
 import {
-  idOf,
   tarjan,
-  widthInvariant,
   type CircuitGraph,
   type RelationKind,
   type StructureRelation,
-  type NameMeaning,
-  type SheetTree,
   type Summand,
-} from './structure';
+} from './graph';
+import { type SheetTree } from './structure';
 import {
   onLoop,
   operatingPoint,
@@ -345,7 +343,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
     if (x.kind !== 'constraint') continue;
     const lv = levels.get(x.level);
     const p = lv?.place.params.find((q) => `${x.level}${q.name}` === x.about);
-    const rel = p && solvedRelation(p);
+    const rel = p?.relation;
     if (!rel) continue;
     const id = x.determines;
     const both = id === null ? x : { ...x, binds: { ...x.binds, [p.name]: id } };
@@ -490,7 +488,7 @@ export function missingBehind(pass: Pass, readings: readonly Reading[]): Missing
 /** The columns that the engine has no meaning for, of the table of a transistor of a sheet file, by the names
  *  that the sheet around it reads them by. */
 const columnsProvided = ({ at, member, names }: CircuitLevel): string[] =>
-  member && isLine(at) && inNamesOfSheet(at)
+  member && isLine(at)
     ? [...(names?.columns.values() ?? [])].flatMap((k) => (k ? [joinProvide(member.name, k)] : []))
     : [];
 
@@ -509,7 +507,7 @@ function scopeOf({ tree }: Circuit, level: CircuitLevel): ReadonlyMap<string, Na
       ...(level.names?.gives ?? []),
       ...[...(level.names?.columns.values() ?? [])].flatMap((n) => n ?? []),
       ...level.place.equations.map((e) => e.name),
-      ...(isLine(level.at) || !level.at.fromFile
+      ...(isLine(level.at)
         ? []
         : [...nodesIn(level.at)].flatMap((n) => [nodeVoltageName(n), nodeCapacitanceName(n)])),
     ];
@@ -578,9 +576,9 @@ function unsized(
   { withheld }: Held,
 ): number | undefined {
   const { line, path } = level;
-  if (line && inNamesOfSheet(line) && line.states[name] && withheld?.has(`d:${path}W`))
+  if (line && line.states[name] && withheld?.has(`d:${path}W`))
     return withheld.has(`d:${path}${name}`) ? undefined : stated(name);
-  const from = line?.states[name]?.written.trim();
+  const from = line?.states[name]?.expr.trim();
   return from === name && level.place.params.some((p) => p.name === name)
     ? stated(name)
     : own(level.scalars, name);
@@ -679,9 +677,6 @@ export class Calculation {
   ): number | undefined {
     const id = `${level}${name}`;
     if (this.held.withheld?.has(`p:${id}`)) return undefined;
-    const selector = this.circuit.levels.get(level)?.selectors.find((s) => s.name === name);
-    if (selector?.from === 'conflict') return undefined;
-    if (selector?.from === 'table') return selector.value;
     const imposed = own(this.held.imposed, id);
     if (imposed === undefined && this.order.sides.get(id)?.calculated === false)
       return finite(own(trial, id));
@@ -728,7 +723,7 @@ export class Calculation {
       states: step.states,
       stated,
       bySimplification,
-      isUnwired: this.circuit.tree.isFromFile && this.circuit.tree.refused,
+      isUnwired: this.circuit.tree.refused,
       ...(names ? { columns: names.columns } : {}),
       ...(perturb?.level === step.level
         ? { perturb: { key: perturb.key, factor: perturb.factor } }

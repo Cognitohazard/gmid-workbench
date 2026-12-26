@@ -25,7 +25,7 @@ import { andList, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, whyUnknown, type FlatCircuit, type FlatSheet } from './flat';
 import { devicesOf } from './devices';
 import { valueIn } from './forms';
-import { asLines, formatOf, type LinedSheet } from './lines';
+import { type LinedSheet } from './lines';
 import { unionFind } from './nodes';
 import { SIMULATORS, spiceNumber, type NetlistPart, type Simulator } from './simulators';
 import { LOOP_GAIN, loopsOf } from './spiceloops';
@@ -39,13 +39,13 @@ import {
   type SpiceProcess,
 } from './spiceprocess';
 import {
+  nodesOn,
   GROUND,
   OWN_DEVICE,
   childPath,
   isObject,
   type DeviceNodes,
   type SheetBlockReport,
-  type SheetDoc,
   type SheetElement,
   type SheetResult,
   type WiringValues,
@@ -65,7 +65,7 @@ export interface NetlistDevice {
   device?: string;
   /** Whether the sizing stood: a device that did not size has no width to give a simulator. */
   sized: boolean;
-  /** Width and length [m]: one placement's, so a list of placements is that many copies. */
+  /** Width and length [m]. */
   W?: number;
   L?: number;
   /** The finger width [m] of the table it was sized on. */
@@ -73,7 +73,7 @@ export interface NetlistDevice {
   /** The smallest width [m] that its table lets it be drawn at, where the table gives one. */
   minWidth?: number;
   /** Its four wires per placement, in the top sheet's namespace. */
-  placements: DeviceNodes[];
+  on: DeviceNodes;
   /** The operating point the sizing states for one placement: drain current (a magnitude) and
    *  the gate, drain and body biases in the table's axis convention, as sized. */
   point: { id?: number; vgs?: number; vds?: number; vsb?: number };
@@ -122,7 +122,6 @@ export interface NetlistFigure {
 /** What the check of the wiring reported, in brief, beside the netlist it checked. */
 export interface NetlistWiring {
   state: string;
-  closureError: number;
   floating: string[][];
   tainted: string[];
   /** The current each imposed wire's source supplies, and each unbalanced wire's residual [A]. */
@@ -154,7 +153,7 @@ export interface SizedNetlist {
   /** Every wire a device, element, level or port names, with the level the check reports. */
   wires: Record<string, { level?: number; imposed: boolean }>;
   /** The wires the top sheet says a feedback loop outside it holds, each with the port that loop drives
-   *  (SheetDoc.feedback); only entries naming a port, and a wire that is imposed or that a required
+   *  (LinedSheet.feedback); only entries naming a port, and a wire that is imposed or that a required
    *  voltage reads. */
   feedback: { wire: string; input: string }[];
   /** Every param of the top sheet at its value in this run. */
@@ -176,10 +175,9 @@ const finite = (r: Record<string, number> | undefined): Record<string, number> =
 /** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
  *  no wiring, or its wiring gave the run nothing to write. */
 function whyNoCircuit(doc: LinedSheet): string {
-  if (doc.fromFile && doc.nodes === 'none')
+  if (doc.nodes === 'none')
     return 'No part of the sheet has nodes, so there is no circuit to write. Give each transistor and each component its nodes.';
-  if (formatOf(doc) !== 2)
-    return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
+
   return doc.nodes === 'none'
     ? 'The sheet is declared as not a circuit (nodes: none). Give its nodes to write a netlist.'
     : 'The run gives no wiring for this sheet. Correct the errors of the run, or give the nodes of the sheet.';
@@ -189,12 +187,12 @@ function whyNoCircuit(doc: LinedSheet): string {
  * The sized netlist of `from` — the sheet the run evaluated, with every `ref` resolved (pass
  * what `resolveSheetRefs` returns, bound the way the run was) — read from its result `res`.
  */
-export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): SizedNetlist {
-  const doc = asLines(from);
+export function sizedNetlist(from: LinedSheet, res: SheetResult): SizedNetlist {
+  const doc = from;
   const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
   const params = finite(Object.fromEntries(doc.params.map((p) => [p.name, res.values[p.name]])));
   /** An expression as the sheet writes it. A sheet file writes `M1.gm` for `M1__gm`. */
-  const written = (expr: string): string => (doc.fromFile ? withDots(expr) : expr);
+  const written = (expr: string): string => withDots(expr);
   const figures: NetlistFigure[] = [
     ...doc.params.filter(engineSolved).map((p) => ({
       name: p.name,
@@ -211,7 +209,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
   ];
   const verdict = res.verdict?.verdict ?? 'undetermined';
   const base = { title: doc.title, verdict, params, figures, errors };
-  if (formatOf(doc) !== 2 || doc.nodes === 'none' || !res.nodes)
+  if (doc.nodes === 'none' || !res.nodes)
     return {
       ...base,
       circuit: false,
@@ -239,14 +237,14 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
   enroll({ ...res, provides: {} }, '');
   const tree = treeOf(doc);
   const flat = flatCircuit(tree.levels.values());
-  const on = devicesOf(doc);
+  const bound = devicesOf(doc);
 
-  const devices = flat.devices.flatMap(({ name, at, line, wires }): NetlistDevice[] => {
+  const devices = flat.devices.flatMap(({ name, at, line, on }): NetlistDevice[] => {
     const path = name === OWN_DEVICE ? '' : name;
     const report = reports.get(path);
     if (!report) return [];
     const { sizing } = report;
-    const device = on.get(name)?.device;
+    const device = bound.get(name)?.device;
     const { polarity } = line;
     const ok = sizing?.ok === true;
     return [
@@ -261,7 +259,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
         ...(ok && sizing.minWidth?.smallest !== undefined
           ? { minWidth: sizing.minWidth.smallest }
           : {}),
-        placements: [...wires],
+        on,
         point: ok
           ? {
               id: sizing.id,
@@ -325,7 +323,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
       imposed: held.has(w) || w === GROUND,
     };
   };
-  for (const dev of devices) for (const p of dev.placements) [p.d, p.g, p.s, p.b].forEach(name);
+  for (const { on } of devices) nodesOn(on).forEach(name);
   for (const el of elements) el.between.forEach(name);
   for (const l of levels) name(l.wire);
   const ports = (Array.isArray(doc.ports) ? doc.ports : []).map((w) => {
@@ -357,7 +355,6 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
     wires: Object.fromEntries(Object.entries(wires).sort(([x], [y]) => (x < y ? -1 : 1))),
     wiring: {
       state: res.nodes.state,
-      closureError: res.nodes.closureError,
       floating: res.nodes.floating,
       tainted: res.nodes.tainted,
       balance: res.nodes.balance.map((b) => ({
@@ -422,12 +419,8 @@ export function spiceModelName(name: string): string {
   return /^[0-9]/.test(kept) ? `m_${kept}` : kept;
 }
 
-/** A device's instance name for one placement: `M` and its block path (`self` for the top
- *  sheet's own device), with the placement's index where it has several. */
-export function spiceInstance(d: NetlistDevice, i: number): string {
-  const base = `M${d.path.replace(/\./g, '_') || 'self'}`;
-  return d.placements.length > 1 ? `${base}_${i}` : base;
-}
+/** A device's instance name: `M` and its block path. */
+export const spiceInstance = ({ path }: NetlistDevice): string => `M${path.replace(/\./g, '_')}`;
 
 /** An element's card name: its kind letter and its own name, without the block prefix that makes
  *  it unique in the record (`Iiref` for `bias__iref`). */
@@ -527,12 +520,11 @@ function currentDirections(net: SizedNetlist): Map<string, Set<number>> {
     for (const d of dirs) s.add(d);
     out.set(w, s);
   };
-  for (const d of net.devices)
-    for (const p of d.placements) {
-      const n = d.polarity === 'n';
-      add(p.d, n ? -1 : 1);
-      add(p.s, n ? 1 : -1);
-    }
+  for (const { polarity, on } of net.devices) {
+    const n = polarity === 'n';
+    add(on.d, n ? -1 : 1);
+    add(on.s, n ? 1 : -1);
+  }
   for (const el of net.elements) {
     const [from, to] = el.between;
     if (el.kind === 'I') {
@@ -603,9 +595,7 @@ function matchedDevices(net: SizedNetlist, model: (d: NetlistDevice) => string):
   drawn.forEach((a, i) => {
     for (const [j, b] of drawn.slice(0, i).entries()) {
       if (a.model !== b.model || !isSameFinger(a.Wf, b.Wf) || !sameSize(a.L, b.L)) continue;
-      const gates = new Set(a.d.placements.map((p) => p.g));
-      if (sameSize(a.W, b.W) || b.d.placements.some((p) => gates.has(p.g)))
-        union(String(j), String(i));
+      if (sameSize(a.W, b.W) || a.d.on.g === b.d.on.g) union(String(j), String(i));
     }
   });
   return [...grouped(drawn.keys(), (i) => find(String(i))).values()].map((group) => {
@@ -931,32 +921,30 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
 
   for (const d of net.devices) {
     const form = cardOf(d);
-    const inst = (i: number): string => `${form?.letter === 'X' ? 'X' : ''}${spiceInstance(d, i)}`;
+    const inst = `${form?.letter === 'X' ? 'X' : ''}${spiceInstance(d)}`;
     if (!d.sized || d.W === undefined || d.L === undefined) {
-      note(`${inst(0)} is not sized${d.error ? `: ${d.error}` : ''}`);
+      note(`${inst} is not sized${d.error ? `: ${d.error}` : ''}`);
       continue;
     }
     // Copies of the table's width in parallel, as the table scales; one device of the full width
     // where the table's width is not known, which the note under the header says.
     const m = copiesOf.get(d) ?? 1;
-    d.placements.forEach((p, i) => {
-      const at = [p.d, p.g, p.s, p.b].map(nodeOf) as [string, string, string, string];
-      const card = form
-        ? spiceProcessCard(form, spiceInstance(d, i), at, modelOf(d), d.W! / m, d.L!, m)
-        : [
-            spiceInstance(d, i),
-            ...at,
-            modelOf(d),
-            ...simulator.sizes(spiceMicrons(d.W! / m), spiceMicrons(d.L!), m),
-          ];
-      card[0] = unique(card[0]);
-      body.push(simulator.transistor(card));
-    });
+    const at = nodesOn(d.on).map(nodeOf) as [string, string, string, string];
+    const card = form
+      ? spiceProcessCard(form, spiceInstance(d), at, modelOf(d), d.W / m, d.L, m)
+      : [
+          spiceInstance(d),
+          ...at,
+          modelOf(d),
+          ...simulator.sizes(spiceMicrons(d.W / m), spiceMicrons(d.L), m),
+        ];
+    card[0] = unique(card[0]);
+    body.push(simulator.transistor(card));
     if (opts.operatingPoint) {
       const pt = (['id', 'vgs', 'vds', 'vsb'] as const)
         .filter((k) => d.point[k] !== undefined)
         .map((k) => `${k}=${spiceNumber(d.point[k]!)}`);
-      if (pt.length) note(`${inst(0)} operating point: ${pt.join(' ')}`);
+      if (pt.length) note(`${inst} operating point: ${pt.join(' ')}`);
     }
   }
 

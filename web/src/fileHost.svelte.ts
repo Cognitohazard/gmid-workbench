@@ -26,7 +26,7 @@ type Path = sheetFile.EntryPath;
 const MOST_CHANGES = 200;
 
 export interface FileHostOpts {
-  readonly pair: () => Pair | undefined;
+  readonly pair: () => Pair;
   readonly store: (pair: Pair) => void;
   /** What the tables and the calculation tell of the sheet. */
   readonly known?: () => Known;
@@ -49,9 +49,9 @@ export interface CanvasState {
 
 export interface FileHost {
   readonly canvas: CanvasState;
-  /** The sheet and its design, with the lines and the count. Undefined while no sheet is open. */
-  readonly counted: CountedFile | undefined;
-  readonly rows: FileRows | undefined;
+  /** The sheet and its design, with the lines and the count. */
+  readonly counted: CountedFile;
+  readonly rows: FileRows;
   /** The sheet and the design before the last change, which `undo` gives back. Undefined where there is
    *  none. */
   readonly before: Pair | undefined;
@@ -81,8 +81,8 @@ export interface FileHost {
 }
 
 /** What the designer has in a sheet and its design, as one text. What the tool found is left out. */
-const textOf = (pair: Pair | undefined): string =>
-  JSON.stringify([pair?.sheet, { ...pair?.design, found: undefined }]);
+const textOf = ({ sheet, design }: Pair): string =>
+  JSON.stringify([sheet, { ...design, found: undefined }]);
 
 const RANGES: ReadonlySet<string> = new Set(['range', 'operatingRange']);
 
@@ -94,10 +94,7 @@ function hasRange(pair: Pair, path: Path): boolean {
 
 export function fileHost({ pair: opened, store, known, made }: FileHostOpts): FileHost {
   // The bench keeps its state in proxies, and the functions of the core read a sheet many times.
-  const pair = $derived.by(() => {
-    const now = opened();
-    return now && $state.snapshot(now);
-  }) as Pair | undefined;
+  const pair = $derived($state.snapshot(opened()) as Pair);
 
   let changes = $state.raw<readonly { before: Pair; after: string; path: Path }[]>([]);
   const text = $derived(textOf(pair));
@@ -119,13 +116,13 @@ export function fileHost({ pair: opened, store, known, made }: FileHostOpts): Fi
   const places = new SvelteSet<string>();
   let turns = $state.raw<readonly Turn[]>([]);
 
-  const counted: CountedFile | undefined = $derived(pair && countedOf(pair, last));
-  const rows = $derived(counted && fileRows(counted, { quantities, places, turns }, known?.()));
+  const counted = $derived(countedOf(pair, last));
+  const rows = $derived(fileRows(counted, { quantities, places, turns }, known?.()));
 
   function make(change: sheetFile.Change): string | undefined {
     if ('refused' in change) return change.refused;
     const after = textOf(change.pair);
-    if (!pair || after === text) return undefined;
+    if (after === text) return undefined;
     changes = [...(lastChange ? changes : []), { before: pair, after, path: change.path }].slice(
       -MOST_CHANGES,
     );
@@ -160,7 +157,6 @@ export function fileHost({ pair: opened, store, known, made }: FileHostOpts): Fi
     },
     make,
     type(path, text) {
-      if (!pair) return undefined;
       const change = sheetFile.typeValue(pair, path, text);
       const refused = make(change);
       // A range without its two ends is no range any more.
@@ -170,14 +166,12 @@ export function fileHost({ pair: opened, store, known, made }: FileHostOpts): Fi
       return refused;
     },
     keepFound({ values, ...others }) {
-      if (!pair) return;
       const { found: _, ...design } = pair.design;
       const at = Object.entries(values).map(([name, value]) => [addressOf(name), value]);
       const found = { ...others, values: Object.fromEntries(at) };
       store({ sheet: pair.sheet, design: at.length ? { ...design, found } : design });
     },
     setValues(values) {
-      if (!pair) return () => {};
       const { sheet } = pair;
       const file = sheetFile.filled(pair);
       const at = Object.entries(values).map(([name, value]) => [addressOf(name), value] as const);
@@ -186,17 +180,15 @@ export function fileHost({ pair: opened, store, known, made }: FileHostOpts): Fi
         return [address, path && sheetFile.at(file, path)];
       });
       make(sheetFile.setNumbers(pair, Object.fromEntries(at)));
-      return () => void (pair && make(sheetFile.setNumbers(pair, Object.fromEntries(before))));
+      return () => void make(sheetFile.setNumbers(pair, Object.fromEntries(before)));
     },
     pick(transistor, from, to) {
-      if (!pair) return;
       const path = ['transistors', transistor];
       quantities.set(String(sheetFile.at(pair.sheet, [...path, 'name'])), to);
       make(sheetFile.typeValue(pair, [...path, from], ''));
     },
     open: (path) => void places.add(idOf(path)),
     find(path, instead) {
-      if (!pair) return;
       make(sheetFile.typeValue(pair, path, 'find'));
       if (!instead) return;
       places.add(idOf(instead));

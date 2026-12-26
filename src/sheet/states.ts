@@ -14,11 +14,12 @@ import type {
   NodeInRange,
   SourceRead,
   VoltageFrom,
+  MissingEnd,
 } from './types';
 import type { ProofDirection, TableErrorReason } from './proof';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
-import type { NoMeanings } from './structure';
+import type { NoMeanings } from './meaning';
 import type { ErrorSource, TableError } from './tableshift';
 import type { SyntaxProblem } from '../expr';
 
@@ -68,15 +69,12 @@ export type UnresolvedDevice =
 export const isFingerProblem = (why: UnresolvedDevice): boolean =>
   why === 'finger-open' || why === 'several-fingers' || why === 'finger-not-loaded';
 
-/** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
- *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */
+/** An entry that could not be read, because a field of it is malformed or a transistor has no table.
+ *  `message` is the reading code's own sentence (see describe.ts). */
 export interface NotReadData {
-  readonly why: 'format' | 'reference' | 'field';
   readonly where: string;
   readonly message: string;
-  /** For a format this app does not read: the version the document declares. */
-  readonly declared?: unknown;
-  /** For a block whose device has no table to size on: the binding the block names, the name it is
+  /** For a transistor whose device has no table to size on: the binding it names, the name it is
    *  said by (the resolver's `nameOf`, else the binding), and why there is no table (the
    *  resolver's `whyNot`, else not loaded), which names the fix. */
   readonly device?: {
@@ -86,8 +84,6 @@ export interface NotReadData {
     /** For `unchosen`: the devices of the declared type the block could be bound to, by name. For a
      *  finger width: those that the device has tables for, as a reader sees them. */
     readonly candidates?: readonly string[];
-    /** It is a transistor of a sheet file. In an earlier format a transistor is a block. */
-    readonly isTransistor?: true;
     /** For `finger-not-loaded`: the finger width [m] of the transistor. */
     readonly finger?: number;
   };
@@ -96,7 +92,6 @@ export interface NotReadData {
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */
   readonly entry?:
     | 'param'
-    | 'selector'
     | 'check'
     | 'tolerance'
     | 'device'
@@ -112,7 +107,6 @@ export interface NotReadData {
     readonly key?: string;
     readonly problem: EntryProblem;
     readonly refused?: string;
-    readonly relation?: 'designConstraint' | 'solveFor';
   };
   /** Set where the finding came from validating the document before it was evaluated, rather
    *  than from the evaluation. */
@@ -129,16 +123,11 @@ export type OutsideTableData = OutsideTable & {
   readonly nodes?: readonly string[];
 };
 
-/** A sheet whose decisions do not determine one design: one missing, one made twice, a level it
- *  marks as assumed, or a choice given to the search with no value found for it (`not-found`).
- *  `names` are the params or wires involved. */
+/** A sheet that does not determine one design, or a choice given to the search with no value found for it
+ *  (`not-found`). `names` are the values or nodes involved. */
 export interface NotDeterminedData {
   readonly why:
-    | 'decision-missing'
     | 'range-missing'
-    | 'decision-twice'
-    | 'assumed-level'
-    | 'range-outside'
     | 'beyond-wires'
     | 'netlist'
     | 'loop'
@@ -151,13 +140,9 @@ export interface NotDeterminedData {
    *  found, with its fix. `why` is the first's. `names` are the first's on an equation's item, and
    *  on the sheet's own item the solved params the problems withhold. */
   readonly structure?: readonly StructureProblem[];
-  /** For a search range outside the range its wires permit: each range, and the wires'. */
-  readonly ranges?: readonly {
-    readonly name: string;
-    readonly unit?: string;
-    readonly search: readonly [number, number];
-    readonly wires: readonly [number, number];
-  }[];
+  /** For values whose typed range has only one end, and that need both: each value and the end that
+   *  is missing. */
+  readonly missing?: readonly MissingEnd[];
   /** For a node voltage that its own relation gives beyond the range that the nodes around it permit:
    *  the value, and that range. */
   readonly beyond?: {
@@ -165,17 +150,8 @@ export interface NotDeterminedData {
     readonly unit?: string;
     readonly wires: readonly [number, number];
   };
-  /** For a value that more than one statement sets: each value, and the fields that set it. */
-  readonly statements?: readonly {
-    readonly name: string;
-    readonly fields: readonly RelationField[];
-  }[];
-  /** For a typed voltage that carries no class: the devices whose sizing reads it, by block path
-   *  (`givens` for the sheet's own). */
-  readonly sizes?: readonly string[];
   /** For findings of the netlist check: each finding, in the order raised, with its problem and
-   *  the wires and devices it is about (devices by block path, `givens` for the sheet's own); for
-   *  a selector, the param. */
+   *  the wires and devices it is about (devices by block path, `givens` for the sheet's own). */
   readonly netlist?: readonly NetlistAbout[];
   /** For a range end that holds a value the design run did not record: the values. */
   readonly unrecorded?: readonly string[];
@@ -197,8 +173,7 @@ export interface NotDeterminedData {
  *  are not a legal pair, or an expression gives no finite number. `name` is the quantity, column or
  *  expression; `reason` is the evaluation's own words for it. */
 export interface CannotEvaluateData {
-  readonly why:
-    'no-sweep' | 'no-bias' | 'no-column' | 'illegal-pair' | 'not-finite' | 'not-defined' | 'syntax';
+  readonly why: 'no-sweep' | 'no-bias' | 'no-column' | 'not-finite' | 'not-defined' | 'syntax';
   readonly name: string;
   readonly reason: string;
   /** For a requirement: which side gave no number. */
@@ -207,13 +182,6 @@ export interface CannotEvaluateData {
   readonly sides?: { readonly lhs?: string; readonly rhs?: string };
   /** For a name of a sheet file that reads a node or a part and that does not resolve: why, by the name. */
   readonly noMeaning?: NoMeanings;
-  /** For a hold that gives no number where the design is sized: the param it sets and its
-   *  statement, as the sheet writes it. */
-  readonly hold?: {
-    readonly path: readonly string[];
-    readonly param: string;
-    readonly statement: string;
-  };
   /** For a search whose relation gives no number across its stretch, at one point only, or across
    *  its crossing: the search and where; and, for a member of a set, the set. */
   readonly unevaluable?: {
@@ -274,9 +242,6 @@ export interface CannotEvaluateData {
   };
 }
 
-/** Which field of a param holds the relation a search solves. */
-export type RelationField = 'designConstraint' | 'solveFor' | 'hold';
-
 /** What a value that the tool finds has to meet in a sheet file: a law of the circuit or a line of the
  *  file. A result has the names that the sheet of the value uses, such as `out` and `bias.M1`. */
 export type Law =
@@ -312,11 +277,10 @@ export type Law =
 
 /** The relation a search drives to zero, `lhs - (rhs)`, and the names each side reads directly. */
 export interface RelationData {
-  /** What the relation says of the circuit. Absent for a sheet that writes the relation itself. */
-  readonly law?: Law;
+  /** What the relation says of the circuit. */
+  readonly law: Law;
   readonly lhs: string;
   readonly rhs: string;
-  readonly field: RelationField;
   readonly reads: { readonly lhs: readonly string[]; readonly rhs: readonly string[] };
   /** The unit both sides are in, where the code that writes the record knows it. */
   readonly unit?: string;
@@ -350,7 +314,6 @@ export interface SearchEnd {
 export interface SearchData {
   readonly path: readonly string[];
   readonly unknown: string;
-  readonly fromHold: boolean;
   readonly unit?: string;
   readonly relation: RelationData;
   readonly range: SolveRange;
@@ -403,7 +366,6 @@ export interface NoSolutionRead {
   readonly ended:
     | { readonly kind: 'sign' }
     | { readonly kind: 'step'; readonly at: SearchEnd; readonly band: number }
-    | { readonly kind: 'hold-flat'; readonly moves: number; readonly own: number }
     | { readonly kind: 'flat' };
 }
 
@@ -590,17 +552,6 @@ export interface LimitData {
   readonly ends?: readonly [SearchEnd, SearchEnd];
 }
 
-/** A `hold` that does not hold where the design is sized: it gives no number, or a current balance
- *  that does not read zero. */
-export interface StatementFalseData {
-  readonly path: readonly string[];
-  readonly param: string;
-  readonly statement: string;
-  /** For a current balance that does not read zero: what it reads, and the tolerance. Absent where
-   *  the statement gives no number. */
-  readonly balance?: { readonly reads: number; readonly tolerance: number };
-}
-
 /** A value that the designer typed, named from the top sheet as a line of a sheet file names it, such as
  *  `M1.id` or `amp.I_tail`. */
 export interface TypedValue {
@@ -697,7 +648,6 @@ export type Cause =
   | { readonly kind: 'several-points'; readonly data: SeveralPointsData }
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
-  | { readonly kind: 'statement-false'; readonly data: StatementFalseData }
   | { readonly kind: 'outside-range'; readonly data: OutsideRangeData }
   | { readonly kind: 'fails'; readonly data: FailsData };
 
@@ -717,7 +667,6 @@ export const CAUSES: readonly CauseName[] = [
   'several-points',
   'did-not-settle',
   'limit',
-  'statement-false',
   'outside-range',
   'fails',
 ];
@@ -745,7 +694,6 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'several-points': ['search'],
   'did-not-settle': ['search'],
   limit: ['search'],
-  'statement-false': ['search'],
   // On a transistor, that the typed values give it a negative current.
   'outside-range': ['value', 'search', 'device'],
   fails: ['requirement'],
@@ -772,17 +720,11 @@ export type Attributes =
   | { readonly kind: 'sheet' }
   | { readonly kind: 'value' | 'device'; readonly fallbacks?: readonly Fallback[] }
   | {
-      /** A value to find that the run imposed at a given one instead of finding it: the value, and the
-       *  relation that was not checked there. A sheet file writes no relation. The point evaluated is
+      /** A value to find that the run imposed at a given one instead of finding it. The point evaluated is
        *  not a solution of the sheet. */
       readonly kind: 'imposed';
       readonly value: number;
       readonly unit?: string;
-      readonly relation?: {
-        readonly lhs: string;
-        readonly rhs: string;
-        readonly field: RelationField;
-      };
     }
   | {
       readonly kind: 'search';
@@ -831,8 +773,6 @@ export type WithheldOn =
   | (ItemRef & {
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
-      /** For `device`, as in NotReadData. */
-      readonly isTransistor?: true;
       readonly unfound?: true;
       /** Where a sheet file does not determine the item: what it waits for (SheetResult.waitsFor). */
       readonly blockers?: readonly Blocker[];
@@ -860,8 +800,6 @@ export type WithheldOn =
       readonly frame: 'design';
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
-      /** For `device`, as in NotReadData. */
-      readonly isTransistor?: true;
       readonly unfound?: true;
       readonly blockers?: undefined;
     });
@@ -872,18 +810,15 @@ export const pointerTo = (
 ): ItemRef & {
   readonly cause: CauseName;
   readonly device?: UnresolvedDevice;
-  readonly isTransistor?: true;
   readonly unfound?: true;
 } => {
-  const { problem: device, isTransistor } =
-    (f.cause.kind === 'not-read' ? f.cause.data.device : undefined) ?? {};
+  const device = f.cause.kind === 'not-read' ? f.cause.data.device?.problem : undefined;
   return {
     kind: f.kind,
     path: f.path,
     name: f.name,
     cause: f.cause.kind,
     ...(device ? { device } : {}),
-    ...(isTransistor ? { isTransistor } : {}),
     ...(isUnfound(f.cause) ? { unfound: true as const } : {}),
   };
 };
@@ -891,18 +826,16 @@ export const pointerTo = (
 /** Whether a value of a sheet file was not found: nothing says what it is, or its search failed. */
 const isUnfound = (c: Cause): boolean => {
   if (c.kind === 'not-determined') return c.data.why === 'not-found';
-  const searches =
-    c.kind === 'no-solution' || c.kind === 'no-crossing' || c.kind === 'none-in-range'
-      ? [c.data]
-      : c.kind === 'no-point' ||
-          c.kind === 'several-points' ||
-          c.kind === 'did-not-settle' ||
-          c.kind === 'limit'
-        ? c.data.members
-        : c.kind === 'cannot-evaluate' && c.data.unevaluable
-          ? [c.data.unevaluable.member]
-          : [];
-  return searches.some((s) => s.relation.law !== undefined);
+  return (
+    c.kind === 'no-solution' ||
+    c.kind === 'no-crossing' ||
+    c.kind === 'none-in-range' ||
+    c.kind === 'no-point' ||
+    c.kind === 'several-points' ||
+    c.kind === 'did-not-settle' ||
+    c.kind === 'limit' ||
+    (c.kind === 'cannot-evaluate' && c.data.unevaluable !== undefined)
+  );
 };
 
 // ── Mapping today's search outcomes to causes, in one place ───────────────────────────────────
@@ -1190,12 +1123,8 @@ export const isOutsideRange = (
 export const isFoundOutside = (c: Cause): boolean =>
   c.kind === 'outside-range' && c.data.value !== undefined;
 
-/** Whether a failed item has its number still in place, so that a reader may take it. A design that
- *  rests on a level the sheet marks as assumed was calculated on that value. */
-const keepsNumber = (c: Cause): boolean =>
-  (c.kind === 'not-determined' && c.data.why === 'assumed-level') ||
-  isFoundOutside(c) ||
-  isOneOfSeveral(c);
+/** Whether a failed item has its number still in place, so that a reader may take it. */
+const keepsNumber = (c: Cause): boolean => isFoundOutside(c) || isOneOfSeveral(c);
 
 /** Whether a voltage has its value at the only operating point that was found, where the circuit can have another
  *  one that meets every requirement. */
@@ -1235,7 +1164,7 @@ export const marginReadable = (i: Item): boolean =>
 
 /** Whether every number of a run is there, from its items (incompleteOn). It answers completeness,
  *  not what the design is: a run where a hard requirement fails and a search also fails reads
- *  non-compliant, and is not complete; one on an assumed level is complete, and undetermined. A
+ *  non-compliant, and is not complete. A
  *  reader that takes numbers from a run reads this; one that takes a requirement's margin also reads
  *  the verdict and that requirement's own status. */
 export const isComplete = (res: { items?: readonly Item[] }): boolean =>
@@ -1263,43 +1192,15 @@ export const hasDesign = (items: readonly Item[]): boolean =>
       (i.status === 'failed' && isFoundOutside(i.cause)),
   );
 
-/** How far ahead a failed item comes in a verdict: anything the engine cannot read, then
- *  an axis-sign selector its table contradicts, then the rest, then a part that is not supported, and
- *  a hold that gives no number because an item that failed too gives it none. What else failed may
- *  only follow from the first two (a search a contradicted selector put past its table), and the hold
- *  follows from the item it reads, so a reader starts from the cause and its fix. A part has no fix
- *  on the sheet, so whatever the designer can correct comes before it. */
-const rootRank = (f: { cause: Cause }, failed: readonly ItemRef[]): number => {
-  const c = f.cause;
-  if (c.kind === 'not-read') return 0;
-  if (
-    c.kind === 'not-determined' &&
-    c.data.why === 'netlist' &&
-    (c.data.netlist ?? []).some((n) => n.problem === 'selector')
-  )
-    return 1;
-  return c.kind === 'not-supported' || holdWaitsOn(f, failed) ? 3 : 2;
-};
-
-/** The failed item that gives a hold no number, where `f` is such a hold: a reader is told that
- *  other item, and nothing of the hold. */
-export const holdWaitsOn = (
-  f: { readonly cause: Cause },
-  failed: readonly ItemRef[],
-): ItemRef | undefined => {
-  const c = f.cause;
-  const by = c.kind === 'cannot-evaluate' && c.data.hold ? c.data.by : undefined;
-  return (
-    by &&
-    failed.find(
-      (x) => x.kind === by.kind && x.name === by.name && x.path.join('.') === by.path.join('.'),
-    )
-  );
-};
+/** How far ahead a failed item comes in a verdict: anything the engine cannot read, then the rest, then a
+ *  part that is not supported. A part has no fix on the sheet, so whatever the designer can correct comes
+ *  before it. */
+const rootRank = ({ cause }: { cause: Cause }): number =>
+  cause.kind === 'not-read' ? 0 : cause.kind === 'not-supported' ? 2 : 1;
 
 /** Failed items with the roots first (rootRank), the order kept within each rank. */
 export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[]): F[] =>
-  [0, 1, 2, 3].flatMap((r) => fs.filter((f) => rootRank(f, fs) === r));
+  [0, 1, 2].flatMap((r) => fs.filter((f) => rootRank(f) === r));
 
 /** The cause of a requirement that does not hold. An advisory one is failed all the same, with
  *  `hard: false`, and decides nothing (decidesNothing). */

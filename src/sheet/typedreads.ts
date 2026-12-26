@@ -11,7 +11,7 @@ import { isLine, type LinedSheet, type TypedRead } from './lines';
 import { apartText, quantityText } from './quantity';
 import type { Relations, StatementPlace } from './relations';
 import { NO_WARN, evalFinite } from './scalar';
-import { partsOf } from './structure';
+import { partsOf } from './meaning';
 import {
   PATH_SEP,
   addressOf,

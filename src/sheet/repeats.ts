@@ -12,7 +12,7 @@ import { namespaceUnit } from '../namespace';
 import { valueIn } from './forms';
 import { add, atomPoly, constPoly, factorsOf, rankOf, type Poly } from './linear';
 import type { Relation, Relations, Said } from './relations';
-import { partsOf } from './structure';
+import { partsOf } from './meaning';
 
 /** What holds in every state. */
 interface Facts extends Pick<Relations, 'algebra' | 'open' | 'fixed'> {

@@ -3,7 +3,6 @@
 // decision which number is marked are the core's (src/corners/tableerror.ts).
 
 import {
-  OWN_DEVICE,
   UNIT_SPACE,
   displayConversion,
   formatDisplay,
@@ -79,11 +78,7 @@ const andWords = (xs: readonly string[]): string =>
 /** Devices as a sentence names them: `transistor in`, `transistors in and tail`. */
 function devicesWord(devices: readonly string[], alone = false): string {
   if (alone) return 'this transistor';
-  const named = devices.filter((d) => d !== OWN_DEVICE);
-  return andWords([
-    ...(named.length < devices.length ? ['this sheet’s device'] : []),
-    ...(named.length ? [`transistor${named.length > 1 ? 's' : ''} ${andWords(named)}`] : []),
-  ]);
+  return devices.length ? `transistor${devices.length > 1 ? 's' : ''} ${andWords(devices)}` : '';
 }
 
 /** Where most of an error comes from, and what to add to the table. `device` is the read that

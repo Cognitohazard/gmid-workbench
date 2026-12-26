@@ -15,7 +15,7 @@ import {
 } from '../demo';
 import { PHYS } from '../constants';
 import { importMostab } from '../import';
-import { sizeDevice, integratedNoise, mismatch } from '../device';
+import { sizeDevice } from '../device';
 import { fixTable } from '../series';
 import { makeGrid } from '../grid';
 import { columnOf, diodeGrid } from '../read';
@@ -32,7 +32,6 @@ import {
   limitingCheck,
   tightestRequirement,
   sheetSensitivities,
-  isHardCheck,
   DEFAULT_SETTINGS,
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
@@ -40,10 +39,9 @@ import {
   WINDOW_EDGE_STEPS,
   noiseSourcesIn,
 } from './index';
-import { EXAMPLES } from './examples';
 import { ueffAt, demoCsvWith, importOne, withUeff } from '../import/passthrough.fixtures';
 import type { DeviceTable } from '../types';
-import type { SheetDoc, SheetResult, SheetVar } from './types';
+import type { SheetResult } from './types';
 import type { FileBlock, FileCheck, FileElement, FileParam, FileSheet } from './file';
 import { readSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -55,8 +53,7 @@ import {
   sought,
   linesOnTables,
 } from './file/file.fixtures';
-import { notACircuit } from './library.fixtures';
-import { olderForm } from './lines.fixtures';
+import { wholeFile } from './library.fixtures';
 import { describe as describeItem, lineText, standardProblems } from './describe';
 
 // The demo device characterized over drain voltage. Every sized device states its drain voltage,
@@ -136,36 +133,6 @@ const withValue = (file: FileSheet, name: string, value: number): FileSheet => (
   params: file.params!.map((p) => (p.name === name ? { ...p, value } : p)) as FileSheet['params'],
 });
 
-/** A minimal sheet with givens at a known in-range operating point (gm/ID = 12, L = 0.5 µm,
- *  vds = 0.6 V), declared not a circuit. */
-function boundDoc(overrides: Partial<SheetDoc> = {}): SheetDoc {
-  return notACircuit({
-    title: 't',
-    polarity: 'n',
-    params: [
-      { name: 'GBW_target', value: 10e6 },
-      { name: 'CL', value: 2e-12 },
-      { name: 'L', value: 0.5e-6 },
-      { name: 'gm_id', value: 12 },
-      { name: 'vstar_floor', value: 0.15 },
-    ],
-    givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: '0.6' },
-    equations: [],
-    checks: [],
-    ...overrides,
-  });
-}
-
-/** boundDoc sizing its device with exactly the bias `bias` states — none at all when it is
- *  empty, which leaves the drain voltage out. */
-const given = (bias: Record<string, unknown>, overrides: Partial<SheetDoc> = {}): SheetDoc =>
-  olderForm(
-    boundDoc({
-      givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', ...bias },
-      ...overrides,
-    }),
-  );
-
 /** What the search of a sheet says. */
 const searchSaid = (res: Pick<SheetResult, 'warnings'>): string[] =>
   res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
@@ -216,31 +183,6 @@ describe('evaluateSheet — spec-first givens', () => {
     expect(m1Of(res).sizing?.vgs).toBeCloseTo(ref.vgs, 12);
     // The sized device meets the spec the sheet asked for.
     expect(res.values.speed / ft).toBeCloseTo(1, 9);
-  });
-
-  it('refuses two operating-point quantities in a sheet, in validate AND in eval', () => {
-    // bindProblem is the single home of the rule; both sheet paths must report it, in the
-    // same words, or an author gets contradictory advice from the two.
-    const doc = olderForm(
-      boundDoc({
-        params: [{ name: 'L', value: 0.5e-6 }],
-        givens: { L: 'L', ft: '2e9', gm_id: '12', vds: '0.6' },
-      }),
-    );
-
-    const problems = validateSheet(doc);
-    const invalid = problems.find((p) => p.rule === 'sheet-givens');
-    expect(invalid?.message).toMatch(/both set the operating point/);
-    // Named: exactly the two supplied, not the whole selector list.
-    expect(invalid?.message).toContain('gm_id and ft');
-    expect(invalid?.message).not.toContain('vstar');
-    // The remedy points at the size quantities, never at another selector.
-    expect(invalid?.message).toContain('{gm, id, W}');
-
-    const res = evaluateSheet(doc, dev);
-    expect(res.sizing?.ok).toBe(false);
-    expect(res.sizing?.error).toBe(invalid?.message);
-    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('a check restating a given spec reads as set by its own givens, not as a failure against them', () => {
@@ -625,115 +567,20 @@ describe('evaluateSheet — closing a bias loop', () => {
     for (const i of five) expect(res.values[`e${i}`]).toBeCloseTo(1, 5);
   });
 
-  describe('in an older sheet', () => {
-    const solving = (p: SheetVar): SheetDoc =>
-      olderForm({
-        title: 'loop',
-        polarity: 'n',
-        params: [p],
-        equations: [{ name: 'vstar_actual', expr: '0.2' }],
-        checks: [],
-      });
-
-    it('finds a capacitance-scale root, not just a volt-scale one', () => {
-      // The core is SI throughout, so a solved param is as likely to be ~1e-15 F as ~1 V. The
-      // tolerance scales with the stated range, so it is as tight at either end. The root of
-      // c = 2e-15 - 0.5*c is 4/3 fF.
-      const doc = linesOfFile(
-        searching(
-          [sought('c_est', 0, 1e-14)],
-          { c_est: 'c_actual' },
-          { equations: [{ name: 'c_actual', expr: '2e-15 - 0.5*c_est' }] },
-        ),
-      );
-      const res = evaluateSheet(doc, dev);
-      expect(res.verdict?.verdict).toBe('feasible');
-      expect(Math.abs(res.values.c_est - (4 / 3) * 1e-15)).toBeLessThanOrEqual(
-        SOLVE_TOL_REL * 1e-14,
-      );
-    });
-
-    it('refuses a param that solves for itself', () => {
-      const w = validateSheet(solving({ name: 'x', value: 1, min: 0, max: 2, solveFor: 'x' }));
-      expect(w.some((v) => v.rule === 'sheet-param' && /solves for itself/.test(v.message))).toBe(
-        true,
-      );
-    });
-
-    it('refuses a param that solves for something with no range to search in', () => {
-      // Without min and max there is nothing to search; the stored value would become a guess the
-      // answer depends on, which is exactly what a solve must never have.
-      for (const range of [{}, { min: 0.05 }, { min: 0.6, max: 0.05 }, { min: 0.3, max: 0.3 }]) {
-        const doc = solving({ name: 'vstar_est', value: 0.3, ...range, solveFor: 'vstar_actual' });
-        const message =
-          'vstar_est has no range to search. Give it a range, with its minimum below its maximum.';
-        expect(
-          validateSheet(doc)
-            .filter((w) => w.severity === 'error')
-            .map((w) => w.message),
-        ).toEqual([message]);
-        const res = evaluateSheet(doc, dev);
-        expect(res.verdict?.verdict).toBe('undetermined');
-        expect(searchSaid(res)).toEqual([message]);
-      }
-    });
-
-    it('warns when a parent overrides a param the child solves for', () => {
-      // The child searches its own range whatever is wired in, so the override does nothing.
-      // Silently dropping an explicit wiring is the surprise the unmatched-key error guards against.
-      const contract = {
-        ...solving({ name: 'x', value: 5, min: -10, max: 10, solveFor: 'fx' }),
-        equations: [{ name: 'fx', expr: '0.5*x + 0.5' }],
-        provides: ['fx'],
-      };
-      const res = evaluateSheet(
-        olderForm({
-          title: 'connected',
-          polarity: 'n',
-          params: [],
-          equations: [],
-          checks: [],
-          blocks: [{ name: 'c', doc: contract, params: { x: '42' } }],
-        }),
-        dev,
-      );
-      expect(
-        res.warnings.some((w) =>
-          /override "x" sets a param the child SOLVES — the tool finds it from the child, so the override is ignored/.test(
-            w.message,
-          ),
-        ),
-      ).toBe(true);
-      expect(res.values.c__fx).toBeCloseTo(1, 6); // solved, not 42
-    });
-
-    it('refuses a design constraint that writes the engine-only held flag', () => {
-      const doc = solving({
-        name: 'vstar_est',
-        value: 0.3,
-        min: 0.05,
-        max: 0.6,
-        designConstraint: { lhs: 'vstar_est', rhs: 'vstar_actual', held: true },
-      });
-      const errors = validateSheet(doc).filter((w) => w.severity === 'error');
-      expect(errors.map((w) => `${w.rule} ${w.location}`)).toEqual(['sheet-param vstar_est']);
-      expect(errors[0].message).toMatch(/carries "held", which the engine sets/);
-      // Written as false it is still the engine's flag, and still refused by name.
-      const unrecorded = solving({
-        name: 'vstar_est',
-        value: 0.3,
-        min: 0.05,
-        max: 0.6,
-        designConstraint: { lhs: 'vstar_est', rhs: 'vstar_actual', held: false },
-      });
-      expect(validateSheet(unrecorded).some((w) => /carries "held"/.test(w.message))).toBe(true);
-    });
-
-    it('excludes a solved param from the sweepable set', () => {
-      // It is no longer a free variable, so no sweep may drive it — whatever range it carries.
-      expect(sweepable({ min: 0.1, max: 0.3 })).toBe(true);
-      expect(sweepable({ min: 0.1, max: 0.3, solveFor: 'vstar_actual' })).toBe(false);
-    });
+  it('finds a capacitance-scale root, not just a volt-scale one', () => {
+    // The core is SI throughout, so a solved param is as likely to be ~1e-15 F as ~1 V. The
+    // tolerance scales with the stated range, so it is as tight at either end. The root of
+    // c = 2e-15 - 0.5*c is 4/3 fF.
+    const doc = linesOfFile(
+      searching(
+        [sought('c_est', 0, 1e-14)],
+        { c_est: 'c_actual' },
+        { equations: [{ name: 'c_actual', expr: '2e-15 - 0.5*c_est' }] },
+      ),
+    );
+    const res = evaluateSheet(doc, dev);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(Math.abs(res.values.c_est - (4 / 3) * 1e-15)).toBeLessThanOrEqual(SOLVE_TOL_REL * 1e-14);
   });
 });
 
@@ -823,241 +670,6 @@ describe('a sheet is never feasible by default', () => {
     const res = runSheet({ ...rest, params: [{ ...params[0], value: Number.NaN }] }, dev);
     expect(res.warnings.some((w) => w.rule === 'sheet-param')).toBe(true);
     expect(res.verdict?.verdict).toBe('undetermined');
-  });
-});
-
-describe('validateSheet', () => {
-  it('flags a non-finite param and a wrong givens arity', () => {
-    const doc = olderForm(
-      boundDoc({
-        params: [{ name: 'x', value: Number.NaN }],
-        givens: { L: 'L', gm: '1', gm_id: '1', id: '1', vds: '0.6' }, // three of three
-      }),
-    );
-    const w = validateSheet(doc);
-    expect(w.some((x) => x.rule === 'sheet-param')).toBe(true);
-    expect(w.some((x) => x.rule === 'sheet-givens')).toBe(true);
-  });
-});
-
-describe('validateSheet — every sized device states its drain voltage', () => {
-  const NO_DRAIN =
-    'The device of this sheet cannot be sized. The sheet states no drain-source voltage. The ' +
-    'engine sizes a transistor at one drain-source voltage. Give vds, or mark the device as ' +
-    'diode-connected.';
-  const about = { kind: 'entry', field: 'vds', problem: 'no-drain' };
-  /** A sheet that sizes nothing itself and composes `blocks`. */
-  const composing = (blocks: NonNullable<SheetDoc['blocks']>): SheetDoc =>
-    olderForm({
-      title: 'p',
-      polarity: 'n',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks,
-    });
-  const onGivens = (doc: SheetDoc) => validateSheet(doc).filter((w) => w.rule === 'sheet-givens');
-
-  it('is reported on the givens with no table in hand — as a warning, the sizing being what refuses', () => {
-    expect(validateSheet(given({}))).toEqual([
-      { rule: 'sheet-givens', severity: 'warning', message: NO_DRAIN, location: 'givens', about },
-    ]);
-  });
-
-  it('is met by a vds or by a diode connection, and by nothing else', () => {
-    expect(validateSheet(given({ vds: '0.6' }))).toEqual([]);
-    expect(validateSheet(given({ diode: true }))).toEqual([]);
-    // A body bias says nothing about the drain, and a connection switched off is no connection.
-    expect(validateSheet(given({ vsb: '0' })).map((w) => w.message)).toEqual([NO_DRAIN]);
-    expect(validateSheet(given({ diode: false })).map((w) => w.message)).toEqual([NO_DRAIN]);
-    // A blank drain voltage states nothing.
-    expect(validateSheet(given({ vds: '  ' })).map((w) => w.message)).toEqual([NO_DRAIN]);
-    expect(evaluateSheet(given({ vds: '' }), dev).sizing?.needs).toEqual(['vds']);
-  });
-
-  it('takes only a literal true for a diode connection', () => {
-    // A document read as plain JSON can carry the flag as a string. It is not a connection: the
-    // device is not sized on the diagonal, and validation says the flag is malformed.
-    const quoted = given({ diode: 'false' as unknown as boolean });
-    expect(validateSheet(quoted).map((w) => [w.severity, w.message])).toEqual([
-      ['warning', NO_DRAIN],
-      ['error', 'given diode must be true or false'],
-    ]);
-    const res = evaluateSheet(quoted, dev);
-    expect(res.sizing?.ok).toBe(false);
-    expect(res.sizing?.needs).toEqual(['vds']);
-    // Beside a stated drain voltage the string is ignored by the sizing, not read as a diode.
-    const both = evaluateSheet(given({ vds: '0.6', diode: 'true' as unknown as boolean }), dev);
-    expect(both.sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
-  });
-
-  it('names the block whose givens leave it out, and no other', () => {
-    const doc = composing([
-      { name: 'in', doc: given({ vds: '0.6' }) },
-      { name: 'load', doc: given({}) },
-      { name: 'ref', doc: given({ diode: true }) },
-    ]);
-    expect(onGivens(doc)).toEqual([
-      {
-        rule: 'sheet-givens',
-        severity: 'warning',
-        message: `block "load": ${NO_DRAIN}`,
-        location: 'load.givens',
-        about,
-      },
-    ]);
-  });
-
-  it('names a nested block by its path', () => {
-    const doc = composing([{ name: 'stage', doc: composing([{ name: 'load', doc: given({}) }]) }]);
-    expect(onGivens(doc)).toEqual([
-      {
-        rule: 'sheet-givens',
-        severity: 'warning',
-        message: `block "stage": block "load": ${NO_DRAIN}`,
-        location: 'stage.load.givens',
-        about,
-      },
-    ]);
-  });
-
-  it('reports the sheet’s own givens and a block’s separately', () => {
-    const doc: SheetDoc = { ...given({}), blocks: [{ name: 'load', doc: given({}) }] };
-    expect(onGivens(doc).map((w) => w.location)).toEqual(['givens', 'load.givens']);
-  });
-
-  it('says nothing about a sheet or a block that sizes no device', () => {
-    const bare = composing([]);
-    expect(onGivens(bare)).toEqual([]);
-    expect(onGivens(composing([{ name: 'k', doc: bare }]))).toEqual([]);
-  });
-
-  it('leaves the refusing to the sizing, which fails the run closed on the same words', () => {
-    const res = runSheet(given({}), dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.sizing?.error).toBe(NO_DRAIN);
-    expect(res.sizing?.needs).toEqual(['vds']);
-    // Validation and the sizing say it in the same words at the same place; the run carries it
-    // once, as the sizing's error.
-    expect(validateSheet(given({})).map((w) => [w.severity, w.message])).toEqual([
-      ['warning', NO_DRAIN],
-    ]);
-    expect(res.warnings.map((w) => [w.severity, w.message])).toEqual([
-      [
-        'info',
-        '1 requirement is not calculated, because the device of this sheet cannot be sized.',
-      ],
-      ['error', NO_DRAIN],
-    ]);
-  });
-});
-
-describe('the shipped example', () => {
-  it('runs on the demo device with a mix of pass and fail', () => {
-    const res = runSheet(EXAMPLES[0], devBias);
-    expect(res.sizing?.ok).toBe(true);
-    const statuses = res.checks.map((r) => r.status);
-    expect(statuses).toContain('pass');
-    expect(statuses).toContain('fail'); // headroom fails at the default gm/ID = 12
-  });
-});
-
-describe('the noise & matching example', () => {
-  const ex = EXAMPLES.find((e) => e.title === 'NMOS noise & matching')!;
-
-  it('its author formulas reproduce the core noise/mismatch oracles (no drift from the trusted impls)', () => {
-    const res = runSheet(ex, devBias);
-    expect(res.sizing?.ok).toBe(true);
-    const v = res.values;
-    // Integrated input noise == core integratedNoise on the thermal PSD — which the
-    // sizing already reports at the SIZED width — and the intensive flicker corner fco.
-    // (svth·fco == svfl, so the flicker term matches too.)
-    const expectedVn = integratedNoise(v.svth, v.fco, v.f_lo, v.f_hi, v.ef);
-    expect(v.vn_int / expectedVn).toBeCloseTo(1, 12);
-    // Input offset == core Pelgrom mismatch().sigmaVos at the sized geometry.
-    const m = mismatch(v.W, v.L, v.gm_id, { avth: v.avt, abeta: v.abeta });
-    expect(v.sigma_vos / m.sigmaVos).toBeCloseTo(1, 12);
-  });
-
-  it('vn_int matches an INDEPENDENT numerical integral of the input PSD (not the closed form)', () => {
-    // The cross-check above shares the analytic closed form, so it cannot catch a wrong band
-    // integral. Anchor it with a numerical quadrature of S(f) = svth_w + svfl_w/f over the band
-    // (log-grid trapezoid — the 1/f tail spans decades), a genuinely separate computation path.
-    const v = runSheet(ex, devBias).values;
-    const svth_w = v.svth; // already reported at the sized width
-    const svfl_w = v.svfl;
-    const N = 40000;
-    const r = Math.log(v.f_hi / v.f_lo) / N;
-    let integral = 0;
-    for (let i = 0; i < N; i++) {
-      const fa = v.f_lo * Math.exp(i * r);
-      const fb = v.f_lo * Math.exp((i + 1) * r);
-      integral += 0.5 * (svth_w + svfl_w / fa + (svth_w + svfl_w / fb)) * (fb - fa);
-    }
-    expect(v.vn_int / Math.sqrt(integral)).toBeCloseTo(1, 4);
-  });
-
-  it('sweeping gm/ID opens a bounded feasible window: noise binds the low end, headroom the high end', () => {
-    const sw = sweepSheet(ex, 'gm_id', devBias, 13);
-    const margins = (id: string) =>
-      sw.checks.find((r) => r.id === id)!.marginPct.filter((x): x is number => x != null);
-    const noise = margins('noise-spec');
-    const head = margins('headroom');
-    // noise margin IMPROVES as gm/ID rises (more gm ⇒ less integrated thermal noise) ...
-    expect(noise.at(-1)!).toBeGreaterThan(noise[0]!);
-    // ... while the headroom margin DEGRADES (V* = 2/(gm/ID) shrinks).
-    expect(head.at(-1)!).toBeLessThan(head[0]!);
-    // A bounded window: non-compliant at both ends, feasible in the middle.
-    expect(sw.verdicts[0]).toBe('non-compliant');
-    expect(sw.verdicts.at(-1)).toBe('non-compliant');
-    expect(sw.verdicts).toContain('feasible');
-  });
-});
-
-describe('a param or equation named like a quantity the sizing publishes', () => {
-  // The sizing merges what it publishes into its level's scope after the params are seeded, so a
-  // param of such a name holds the author's number on a table that lacks the quantity and the
-  // device's on one that carries it. `T` is every table's temperature; `gamma` follows `sth`.
-  const named = (params: SheetVar[], equations: SheetDoc['equations'] = []): SheetDoc =>
-    olderForm(
-      boundDoc({
-        params: [...boundDoc().params, ...params],
-        equations: [{ name: 'seen', expr: 'gamma*T' }, ...equations],
-      }),
-    );
-  const said = (doc: SheetDoc): string[] =>
-    validateSheet(doc)
-      .filter((w) => w.rule === 'sheet-collision')
-      .map((w) => `${w.severity} ${w.location}`);
-
-  it('warns, because the sizing overwrites the param where a device is sized', () => {
-    const doc = named([
-      { name: 'T', value: 350 },
-      { name: 'gamma', value: 3 },
-    ]);
-    expect(said(doc)).toEqual(['warning T', 'warning gamma']);
-    expect(validateSheet(doc).find((w) => w.location === 'gamma')?.message).toBe(
-      'param "gamma": the sizing publishes a quantity named gamma, which overwrites this param ' +
-        'where a device is sized; rename it',
-    );
-    // What it guards against: on a table that stores the demo's gamma column the sizing's 1.0
-    // replaces the author's 3, and the table's 300.15 K the author's 350 K.
-    const res = evaluateSheet(doc, dev);
-    expect(res.values.gamma).toBe(1);
-    expect(res.values.T).toBeCloseTo(300.15, 9);
-  });
-
-  it('warns on an equation of such a name too, and not on a param that is the same-named given', () => {
-    expect(said(named([], [{ name: 'ro', expr: '1/gds' }]))).toEqual(['warning ro']);
-    // The transistor states gm_id by the param `gm_id`: the sizing writes back the number it was handed.
-    expect(said(olderForm(boundDoc()))).toEqual([]);
-    // A level that sizes no device publishes nothing over its params; gamma is still a constant's
-    // name, which the param shadows.
-    const bare = { ...named([{ name: 'gamma', value: 3 }]), givens: undefined };
-    expect(said(bare)).toEqual(['warning gamma']);
-    expect(validateSheet(bare).find((w) => w.location === 'gamma')?.message).toMatch(
-      /^param "gamma" has the name of the constant gamma/,
-    );
   });
 });
 
@@ -1195,17 +807,8 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
     it('lands its input-referred thermal density near the simulated floor', () => {
       const nfet = load('nfet_01v8');
       const pfet = load('pfet_01v8');
-      const doc = JSON.parse(
-        readFileSync(
-          fileURLToPath(new URL('../../sheets/otas/five-transistor-ota.json', import.meta.url)),
-          'utf8',
-        ),
-      ) as SheetDoc;
       // The load mirror on the pfet table, which is exported signed (tools/verify/README.md).
-      const load_ = new Set(['ldr', 'ld']);
-      doc.blocks = doc.blocks?.map((b) => (load_.has(b.name) ? { ...b, device: 'pfet' } : b));
-      doc.params = doc.params.map((q) => (q.name === 'ld_sign' ? { ...q, value: -1 } : q));
-      // The bias reference is a library sheet the 5T composes by reference.
+      const doc = linesOnTables(wholeFile('otas/five-transistor-ota'), { ldr: 'pfet', ld: 'pfet' });
       const res = runSheet(doc, nfet, (id) => (id === 'pfet' ? pfet : undefined));
       expect(res.verdict?.verdict).toBe('feasible');
       expect(new Set(noiseSourcesIn(res).map((d) => d.source))).toEqual(new Set(['measured']));
@@ -1213,8 +816,8 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
       expect(v.vn_in).toBeGreaterThan(23.3e-9);
       expect(v.vn_in).toBeLessThan(25.3e-9);
       // Each device type at its own bias point, as an effective γ against kT/gm.
-      const gammaOf = (block: string): number =>
-        (v[`${block}__vnth_m`] ** 2 * v[`${block}__gm`]) / (4 * PHYS.k * PHYS.T);
+      const gammaOf = (path: string): number =>
+        (v[`${path}__vnth_m`] ** 2 * v[`${path}__gm`]) / (4 * PHYS.k * PHYS.T);
       expect(gammaOf('in')).toBeGreaterThan(1.8);
       expect(gammaOf('in')).toBeLessThan(2.1);
       expect(gammaOf('ld')).toBeGreaterThan(0.8);
@@ -1223,69 +826,7 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
   },
 );
 
-describe('sweepSheet — feasibility curve', () => {
-  it('traces a check margin across a parameter range and bounds the feasible window', () => {
-    const doc = structuredClone(EXAMPLES[0]);
-    const sw = sweepSheet(doc, 'gm_id', devBias, 21);
-
-    expect(sw.x.length).toBe(21);
-    expect(sw.x[0]).toBeCloseTo(6, 9); // the example's gm/ID slider spans 6..18
-    expect(sw.x[20]).toBeCloseTo(18, 9);
-    // Parallel, in order: the authored checks, then the region check the engine adds.
-    expect(sw.checks.map((r) => r.id)).toEqual([...doc.checks.map((r) => r.id), 'region']);
-
-    // V* ≈ 2/(gm/ID) falls as gm/ID rises, so the headroom margin shrinks monotonically and
-    // crosses zero — the whole point of the view (the efficiency↔headroom trade made visible).
-    const head = sw.checks.find((r) => r.id === 'headroom')!;
-    const finite = head.marginPct.filter((m): m is number => m != null);
-    expect(finite[0]).toBeGreaterThan(finite.at(-1)!);
-    expect(Math.max(...finite)).toBeGreaterThan(0); // passes at the low-gm/ID end
-    expect(Math.min(...finite)).toBeLessThan(0); // fails at the high-gm/ID end
-
-    // A bounded feasible window exists: some samples close, some do not, and the highest
-    // gm/ID (least headroom) is non-compliant.
-    expect(sw.verdicts).toContain('feasible');
-    expect(sw.verdicts.at(-1)).toBe('non-compliant');
-  });
-
-  it('returns an empty sweep for an unbounded or unknown parameter', () => {
-    const doc = structuredClone(EXAMPLES[0]);
-    expect(sweepSheet(doc, 'CL', dev).x).toEqual([]); // CL has no min/max → not sweepable
-    expect(sweepSheet(doc, 'no_such_param', dev).x).toEqual([]);
-  });
-
-  it('gives no number for a sheet in a format that this app does not read', () => {
-    const doc = { ...structuredClone(EXAMPLES[0]), formatVersion: 99 } as unknown as SheetDoc;
-    const { x, checks, values, verdicts } = sweepSheet(doc, 'gm_id', devBias, 3);
-    expect(x).toHaveLength(3);
-    expect(verdicts).toEqual(Array(3).fill('undetermined'));
-    const numbers = [...checks.map((c) => c.marginPct), ...values.map((v) => v.y)].flat();
-    expect(numbers.filter((v) => v !== null)).toEqual([]);
-  });
-});
-
 describe('composition — blocks and the scalars they provide', () => {
-  const cascode = EXAMPLES.find((e) => e.title.startsWith('NMOS cascode'))!;
-
-  it('evaluates children first, exposes provides as name__key, and reports each child', () => {
-    const res = runSheet(cascode, devBias);
-    expect(res.sizing?.ok).toBe(true);
-    expect(res.blocks).toHaveLength(1);
-    const cs = res.blocks![0];
-    expect(cs.name).toBe('cs');
-    expect(cs.verdict?.verdict).toBe('compliant');
-    // the provided scalars are visible in the parent scope as cs__*
-    expect(res.values['cs__av0']).toBeCloseTo(cs.provides.av0, 12);
-    // the parent's author math composed them: Av == av0 · cs__av0 (the cascode gain)
-    expect(res.values.Av).toBeCloseTo(res.values.av0 * res.values['cs__av0'], 9);
-    // and the parent sized its OWN device from the child's current (the series stack)
-    expect(res.values.id).toBeCloseTo(cs.provides.id, 15);
-  });
-
-  it('a leaf reports no children', () => {
-    expect(runSheet(EXAMPLES[0], devBias).blocks).toBeUndefined();
-  });
-
   it('a child that cannot size leaves the parent undetermined, attributed to the block', () => {
     // No gate voltage of the table gives a gm/ID of 999, so the transistor cannot be sized.
     const bad = oneTransistor({ L: 0.5e-6, id: 20e-6, gm_id: 999, vds: 0.6 });
@@ -1295,17 +836,6 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(res.warnings.some((w) => w.message.includes('transistor c.M1 is 999\u00a0S/A'))).toBe(
       true,
     );
-  });
-
-  it('sweeping the shared choice bounds a feasible window over the whole tree', () => {
-    const sw = sweepSheet(cascode, 'gm_id', devBias, 13);
-    expect(sw.verdicts[0]).toBe('non-compliant'); // gain too low at low gm/ID
-    expect(sw.verdicts.at(-1)).toBe('non-compliant'); // headroom gone at high gm/ID
-    expect(sw.verdicts).toContain('feasible');
-    const gain = sw.checks
-      .find((r) => r.id === 'gain-spec')!
-      .marginPct.filter((x): x is number => x != null);
-    expect(gain.at(-1)!).toBeGreaterThan(gain[0]!); // gain improves with gm/ID
   });
 
   it('a transistor in a block sizes against the device that the design names, or on the table of the sheet', () => {
@@ -1467,144 +997,6 @@ describe('pass-through columns reach the sheet scope', () => {
     // An advisory note, not a failure: the sheet still means what it says.
     expect(res.verdict?.verdict).toBe('feasible');
   });
-
-  describe('of the transistor of an older sheet', () => {
-    const sizedDoc = (overrides: Partial<SheetDoc> = {}): SheetDoc =>
-      olderForm(
-        boundDoc({
-          params: [
-            { name: 'L', value: 0.5e-6 },
-            { name: 'Ib', value: 20e-6 },
-          ],
-          givens: { L: 'L', gm_id: '12', id: 'Ib', vds: '0.6' },
-          ...overrides,
-        }),
-      );
-
-    it('a column never displaces a name the sheet already means something by: it is read as table__<name>', () => {
-      // A column called `k` would otherwise replace Boltzmann's constant for every equation after
-      // the sizing, and one called like a param would silently replace the param — on this table
-      // and no other. Each stays readable under its affixed name, and the sheet is told which.
-      const table = importOne(demoCsvWith({ k: () => 1, ueff: ueffAt, mob: () => 2 }));
-      const res = runSheet(
-        sizedDoc({
-          params: [
-            { name: 'L', value: 0.5e-6 },
-            { name: 'Ib', value: 20e-6 },
-            { name: 'ueff', value: 3e-15 },
-          ],
-          equations: [
-            { name: 'kT', expr: 'k*T' },
-            { name: 'U', expr: 'ueff' },
-            { name: 'K_col', expr: 'table__k' },
-            { name: 'U_col', expr: 'table__ueff' },
-            { name: 'M', expr: 'mob' },
-          ],
-        }),
-        table,
-      );
-      expect(res.sizing?.ok).toBe(true);
-      expect(res.values.kT).toBeCloseTo(PHYS.k * PHYS.T, 30);
-      expect(res.values.U).toBe(3e-15);
-      expect(res.values.K_col).toBe(1);
-      expect(res.values.U_col).toBeCloseTo(
-        ueffAt({ l: 0.5e-6, vds: 0.6, vgs: res.sizing!.vgs }),
-        12,
-      );
-      // A column whose name collides with nothing keeps it, and draws no note.
-      expect(res.values.M).toBe(2);
-      expect(noted(res, 'sheet-undeclared')).toEqual([]);
-      // Validation does not take table__k for a block called `table` that is missing.
-      expect(noted(res, 'sheet-provide-coverage')).toEqual([]);
-      expect(noted(res, 'sheet-passthrough')).toEqual([
-        `the table's "k" column is read as "table__k": "k" is an expression constant, which keeps its meaning`,
-        `the table's "ueff" column is read as "table__ueff": the sheet already defines "ueff", which keeps its meaning`,
-      ]);
-      // The sizing lists each column under the name the sheet reads it by — the panel's
-      // "at w0, not scaled" line shows these.
-      expect([...(res.sizing?.passthrough ?? [])].sort()).toEqual([
-        'mob',
-        'table__k',
-        'table__ueff',
-      ]);
-      // An advisory note, not a failure: the sheet still means what it says.
-      expect(res.verdict?.verdict).toBe('feasible');
-    });
-
-    it("an equation's name is the sheet's too, and a column is left out only where its affixed name is taken as well", () => {
-      // An equation is written after the sizing, so a column of its name would be read by the
-      // expressions before it and replaced for the ones after: it is affixed like a param's.
-      const table = importOne(demoCsvWith({ ueff: ueffAt, kappa: () => 5 }));
-      const res = runSheet(
-        sizedDoc({
-          params: [
-            { name: 'L', value: 0.5e-6 },
-            { name: 'Ib', value: 20e-6 },
-            { name: 'kappa', value: 1 },
-            { name: 'table__kappa', value: 2 },
-          ],
-          equations: [
-            { name: 'ueff', expr: '7' },
-            { name: 'U_col', expr: 'table__ueff' },
-          ],
-        }),
-        table,
-      );
-      expect(res.values.ueff).toBe(7);
-      expect(res.values.U_col).toBeCloseTo(
-        ueffAt({ l: 0.5e-6, vds: 0.6, vgs: res.sizing!.vgs }),
-        12,
-      );
-      expect(res.values.kappa).toBe(1);
-      expect(res.values.table__kappa).toBe(2);
-      expect(noted(res, 'sheet-passthrough')).toEqual([
-        `the table's "ueff" column is read as "table__ueff": the sheet already defines "ueff", which keeps its meaning`,
-        `the table's "kappa" column is not read: the sheet already defines both "kappa" and ` +
-          `"table__kappa" — rename the column in the export to read it`,
-      ]);
-      expect(res.sizing?.passthrough).toEqual(['table__ueff']);
-    });
-
-    it('a child provides its affixed column to its parent, which reads child__table__k', () => {
-      const table = importOne(demoCsvWith({ k: () => 1 }));
-      const parent = olderForm({
-        title: 'parent',
-        polarity: 'n',
-        params: [],
-        equations: [{ name: 'K', expr: 'cs__table__k' }],
-        checks: [],
-        blocks: [{ name: 'cs', doc: sizedDoc({ provides: ['table__k'] }) }],
-      });
-      const res = runSheet(parent, table);
-      expect(res.values.K).toBe(1);
-      expect(res.warnings.filter((w) => /table__k/.test(w.message)).map((w) => w.rule)).toEqual([
-        'sheet-passthrough',
-      ]);
-    });
-
-    it('refuses a block named table, whose provides would read like an affixed column', () => {
-      const parent = olderForm(
-        notACircuit({
-          title: 'p',
-          params: [],
-          equations: [],
-          checks: [],
-          blocks: [{ name: 'table', doc: sizedDoc({ provides: ['gm'] }) }],
-        }),
-      );
-      expect(validateSheet(parent).filter((w) => w.severity === 'error')).toEqual([
-        expect.objectContaining({
-          rule: 'sheet-block',
-          location: 'table',
-          message:
-            'block name "table" is reserved: a table column whose own name the sheet already uses ' +
-            'is read as "table__<column>", and a block of this name would provide names of the same form',
-        }),
-      ]);
-      const renamed = { ...parent, blocks: [{ ...parent.blocks![0], name: 'tbl' }] };
-      expect(validateSheet(renamed).filter((w) => w.severity === 'error')).toEqual([]);
-    });
-  });
 });
 
 describe('validateSheet — hand-tuned assumptions about a device operating point', () => {
@@ -1679,88 +1071,6 @@ describe('validateSheet — hand-tuned assumptions about a device operating poin
     expect(validated(withCheck('abs(M1.vgs - guess)')).some((w) => w.severity === 'error')).toBe(
       false,
     );
-  });
-
-  describe('with the class of a param', () => {
-    // A child whose given vds comes from a parent param, and which provides its own vgs back.
-    const classed = (lhs: string, biasExpr = 'guess'): SheetDoc =>
-      olderForm({
-        title: 'p',
-        polarity: 'n',
-        params: [
-          { name: 'guess', value: 0.7 },
-          { name: 'V_node', value: 0.9 },
-        ],
-        equations: [],
-        checks: [{ id: 'check', kind: 'advisory', lhs, op: '<=', rhs: '0.05' }],
-        blocks: [
-          {
-            name: 'k',
-            doc: {
-              title: 'c',
-              polarity: 'n',
-              params: [
-                { name: 'L', value: 0.5e-6 },
-                { name: 'id', value: 10e-6 },
-                { name: 'gm_id', value: 10 },
-                { name: 'vd', value: 0.7 },
-              ],
-              givens: { L: 'L', id: 'id', gm_id: 'gm_id', vds: 'vd' },
-              equations: [],
-              checks: [],
-              provides: ['vgs', 'vdsat'],
-            },
-            params: { vd: biasExpr },
-          },
-        ],
-      });
-    it('an estimate already classed "assumed" raises no assumption finding', () => {
-      // The author has said in the sheet's own words that this level is typed rather than solved,
-      // and the check tying it back is how that assumption is checked — so there is no advice left
-      // to give. The run lists the param among its assumptions instead; no finding repeats it.
-      // A compound bias (a node written as a difference), so this is not the diode case below.
-      const doc = classed('abs(k__vgs - guess)', 'V_node - guess');
-      doc.params[0] = { ...doc.params[0], class: 'assumed' };
-      expect(validateSheet(doc).filter((x) => x.symbol === 'guess')).toEqual([]);
-      // `guess` reaches k's drain through the override, so it is one of the run's assumptions.
-      expect(runSheet(doc, devBias).assumptions).toEqual(['guess']);
-    });
-
-    it('a diode-connected estimate keeps its advice even when classed "assumed"', () => {
-      // The class says the value is typed; the diode advice says it need not exist at all — the
-      // connection can be declared and the table read on its diagonal. That fix outranks the label.
-      const doc = classed('abs(k__vgs - guess)');
-      doc.params[0] = { ...doc.params[0], class: 'assumed' };
-      const w = assumptionsOf(doc);
-      expect(w).toHaveLength(1);
-      expect(w[0]).toMatch(/diode-connected/);
-    });
-
-    it('the diode advice on an "assumed" estimate does not depend on which check comes first', () => {
-      // The first check sums three names in one abs — a loop of drops, not the diode identity — so on
-      // an assumed param it earns nothing. The second compares exactly the bare drain bias and the
-      // block's own vgs: the diode identity, whose advice the class does not suppress. One warning,
-      // naming the second check.
-      const doc = classed('abs(k__vgs - guess - V_node)');
-      doc.checks.push({
-        id: 'diode-check',
-        kind: 'advisory',
-        lhs: 'abs(k__vgs - guess)',
-        op: '<=',
-        rhs: '0.05',
-      });
-      doc.params[0] = { ...doc.params[0], class: 'assumed' };
-      const w = assumptionsOf(doc);
-      expect(w).toHaveLength(1);
-      expect(w[0]).toMatch(/check "diode-check"/);
-      expect(w[0]).toMatch(/diode-connected/);
-    });
-
-    it('an estimate classed "independent" keeps the assumption advice — the class contradicts it', () => {
-      const doc = classed('abs(k__vgs - guess)', 'V_node - guess');
-      doc.params[0] = { ...doc.params[0], class: 'independent' };
-      expect(assumptionsOf(doc)).toHaveLength(1);
-    });
   });
 });
 
@@ -1854,55 +1164,6 @@ describe('validateSheet — composition', () => {
       true,
     );
   });
-
-  describe('of names that a sheet file refuses, and of a block by reference', () => {
-    it('warns when a parent param/equation name collides with a child-provided scalar', () => {
-      const child: SheetDoc = {
-        title: 'c',
-        polarity: 'n',
-        params: [{ name: 'L', value: 1e-6 }],
-        equations: [],
-        checks: [],
-        provides: ['av0'],
-      };
-      const doc = olderForm({
-        title: 't',
-        polarity: 'n',
-        params: [{ name: 'cs__av0', value: 1 }], // collides with the injected cs__av0
-        equations: [{ name: 'cs__id', expr: '1' }], // child provides only av0, so this does NOT collide
-        checks: [],
-        blocks: [{ name: 'cs', doc: child }],
-      });
-      const w = validateSheet(doc);
-      expect(w.some((x) => x.rule === 'sheet-collision' && /cs__av0/.test(x.message))).toBe(true);
-      expect(w.some((x) => x.rule === 'sheet-collision' && /cs__id/.test(x.message))).toBe(false);
-    });
-
-    it("does not ask for a value that the block provides, such as a constant's name", () => {
-      // The name k is the Boltzmann constant, so the block has no value of its own to give for it.
-      const doc = olderForm({
-        title: 't',
-        polarity: 'n',
-        params: [],
-        equations: [{ name: 'a', expr: 'kid__k' }],
-        checks: [],
-        blocks: [{ name: 'kid', doc: olderForm(boundDoc({ provides: ['gm', 'k'] })) }],
-      });
-      expect(validateSheet(doc).filter((x) => x.rule === 'sheet-provide-coverage')).toEqual([]);
-    });
-
-    it('says nothing about names under a ref-only block, whose provides arrive at resolution', () => {
-      const doc = olderForm({
-        title: 't',
-        polarity: 'n',
-        params: [],
-        equations: [{ name: 'a', expr: 'later__gm + later__whatever' }],
-        checks: [],
-        blocks: [{ name: 'later', ref: 'stages/cs-amp-resistive-load' }],
-      });
-      expect(validateSheet(doc).filter((x) => x.rule === 'sheet-provide-coverage')).toEqual([]);
-    });
-  });
 });
 
 describe('table temperature in the sheet scope', () => {
@@ -1930,24 +1191,6 @@ describe('table temperature in the sheet scope', () => {
 });
 
 describe('fail-closed hardening', () => {
-  it('a non-finite tolPct reads na (never pass) and the validator names it', () => {
-    const doc = olderForm({
-      title: 't',
-      polarity: 'n',
-      params: [
-        { name: 'a', value: 1000 },
-        { name: 'b', value: 1 },
-      ],
-      equations: [],
-      checks: [{ id: 'eq', kind: 'spec', lhs: 'a', op: '==', rhs: 'b', tolPct: NaN }],
-    });
-    const res = evaluateSheet(doc);
-    expect(res.checks[0].status).toBe('na');
-    expect(res.verdict?.verdict).toBe('undetermined');
-    const pre = validateSheet(doc);
-    expect(pre.some((w) => w.rule === 'sheet-tol' && w.severity === 'error')).toBe(true);
-  });
-
   it('snaps a floating-point-noise margin to zero: a spec parked on its boundary reads amber deterministically', () => {
     // 0.1 + 0.2 overshoots 0.3 by ~5.5e-17 in doubles; without the snap this check's
     // verdict is a coin flip on the rounding direction of the two sides.
@@ -2008,19 +1251,6 @@ describe('fail-closed hardening', () => {
     expect(m1Of(res).sizing?.ok).toBe(false);
     expect(res.values.M1__W).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
-  });
-
-  it('sweeping a param whose stored default is non-finite does not poison the sweep', () => {
-    const doc = olderForm({
-      title: 't',
-      polarity: 'n',
-      params: [{ name: 'k', value: NaN, min: 1, max: 2 }],
-      equations: [],
-      checks: [{ id: 'r', kind: 'spec', lhs: 'k', op: '>=', rhs: '0.5' }],
-    });
-    const sw = sweepSheet(doc, 'k', undefined, 3);
-    expect(sw.x).toHaveLength(3);
-    expect(sw.verdicts).toEqual(Array(3).fill('feasible'));
   });
 });
 
@@ -2260,60 +1490,6 @@ describe('a device is sized only on a table that carries what its givens use', (
       const diode = evaluated(stated({ diode: true }), vdsSwept);
       expect(m1Of(diode).sizing?.ok, m1Of(diode).sizing?.error).toBe(true);
       expect(m1Of(diode).sizing?.needs).toBeUndefined();
-    });
-
-    describe('in an older sheet, where the report of the transistor asks for it', () => {
-      const expectRefused = (res: SheetResult, says: RegExp): void => {
-        expect(res.sizing?.ok).toBe(false);
-        expect(res.verdict?.verdict).toBe('undetermined');
-        expect(errorsOf(res)).toEqual([res.sizing?.error]);
-        expect(res.sizing?.error).toMatch(says);
-      };
-      for (const [shape, table] of [
-        ['sweeps vds', vdsSwept],
-        ['was taken at one drain voltage', vdsOnce],
-        ['has no vds column', noVds],
-      ] as const) {
-        it(`is not sized on a table that ${shape}, and the report asks for vds`, () => {
-          const res = evaluateSheet(given({}), table);
-          expectRefused(res, /The sheet states no drain-source voltage/);
-          // What to state, both ways of stating it.
-          expect(res.sizing?.error).toMatch(/Give vds, or mark the device as diode-connected\.$/);
-          expect('W' in res.values).toBe(false);
-          // Asked for, so the fix can be offered in place — and not a refusal of the table, which
-          // is a verdict only a stated drain voltage can earn.
-          expect(res.sizing?.needs).toEqual(['vds']);
-          expect(res.sizing?.unswept).toBeUndefined();
-        });
-      }
-
-      it('says the same on every table, in the words validation uses', () => {
-        const said = [vdsSwept, vdsOnce, noVds].map(
-          (t) => evaluateSheet(given({}), t).sizing?.error,
-        );
-        expect(new Set(said).size).toBe(1);
-        expect(validateSheet(given({})).map((w) => w.message)).toEqual([said[0]]);
-      });
-
-      it('is still unstated beside a body bias, or a diode connection switched off', () => {
-        for (const extra of [{ vsb: '0' }, { diode: false }]) {
-          const res = evaluateSheet(given(extra), vdsSwept);
-          expectRefused(res, /The sheet states no drain-source voltage/);
-          expect(res.sizing?.needs).toEqual(['vds']);
-        }
-      });
-
-      it('keeps an axis that still needs declaring on offer beside a refusal', () => {
-        // These givens leave the drain voltage out, and ask for a body bias the table has no sweep
-        // for. No declaration would make the table answer, so the refusal is the error; the axis to
-        // declare still rides along for the in-place fixer — whatever the table holds on it.
-        for (const table of [vdsSwept, vdsOnce, noVds]) {
-          const res = evaluateSheet(given({ vsb: '0.3' }), table);
-          expectRefused(res, /The sheet asks for a source-body voltage of 0\.3\u00a0V/);
-          expect(res.sizing?.unswept).toEqual(['vsb']);
-          expect(res.sizing?.needs).toEqual(['vds']);
-        }
-      });
     });
   });
 
@@ -2771,124 +1947,6 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(carried.verdict?.verdict).toBe('feasible');
     });
 
-    const olderDevice = (source: string): SheetDoc => ({
-      title: 'device',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'I', value: 20e-6 },
-        { name: 'V_s', value: 0 },
-      ],
-      givens: { L: 'L', id: 'I', gm_id: '12', vds: '0.6', vsb: source },
-      equations: [],
-      checks: [],
-      provides: ['id', 'vstar'],
-    });
-    const olderComposed = (over: Partial<SheetDoc> = {}): SheetDoc =>
-      notACircuit(
-        olderForm({
-          title: 'pair on a tail node',
-          polarity: 'n',
-          params: [{ name: 'V_tail', value: 0.3, unit: 'V', class: 'independent' }],
-          equations: [],
-          checks: [
-            { id: 'pair-headroom', kind: 'physical', lhs: 'pair__vstar', op: '>=', rhs: '0.1' },
-            { id: 'load-headroom', kind: 'physical', lhs: 'load__vstar', op: '>=', rhs: '0.1' },
-          ],
-          blocks: [
-            { name: 'pair', doc: olderDevice('V_s'), params: { V_s: 'V_tail' } },
-            { name: 'load', doc: olderDevice('0') },
-          ],
-          ...over,
-        }),
-      );
-
-    it('says a device was not sized where that is why a constrained node did not evaluate', () => {
-      // The engine searches the tail node in its range. Everywhere in it the pair's source sits
-      // above its body, which this table cannot answer for — so no range would do, and the
-      // solver's message carries the refusal as its reason.
-      const constrainedTail = olderComposed({
-        params: [
-          {
-            name: 'V_tail',
-            value: 0.3,
-            unit: 'V',
-            min: 0.2,
-            max: 0.4,
-            designConstraint: { lhs: 'pair__vstar', rhs: '0.15' },
-          },
-        ],
-      });
-      const solve = (res: SheetResult): string[] =>
-        res.warnings
-          .filter((w) => w.rule === 'sheet-solve' && w.severity === 'error')
-          .map((w) => w.message);
-      const [said, ...rest] = solve(runSheet(constrainedTail, vdsSwept));
-      expect(rest).toEqual([]);
-      expect(said).toMatch(
-        /^The engine searched V_tail from 0\.2\u00a0V to 0\.4\u00a0V\. .* At V_tail = 0\.2\u00a0V, 0\.3\u00a0V and 0\.4\u00a0V, transistor pair cannot be sized\. The table has no column for the source-body voltage/,
-      );
-      // With the device sized, an end that does not evaluate is stepped past: sqrt(V_tail - 0.3)
-      // first evaluates at 0.3, and reads 0.1 at V_tail = 0.31.
-      const stepped = runSheet(
-        olderComposed({
-          params: [
-            {
-              name: 'V_tail',
-              value: 0.3,
-              unit: 'V',
-              min: 0.2,
-              max: 0.4,
-              designConstraint: { lhs: 'sqrt(V_tail - 0.3)', rhs: '0.1' },
-            },
-          ],
-        }),
-        bothSwept,
-      );
-      expect(solve(stepped)).toEqual([]);
-      expect(stepped.values.V_tail).toBeCloseTo(0.31, 5);
-    });
-
-    it('gives no answer where an imposed node would be followed onto a body bias the table lacks', () => {
-      // A device whose source node is held under its gate: sized with the node at the body, and
-      // re-solved at each range end with the gate where the sizing put it. Less current lowers
-      // the gate-source voltage, so the node rises — off the one body bias this table was
-      // taken at. Stepping in from the top of the range finds nothing but the body itself
-      // that evaluates — which shows nothing about the rest of the range, so the solve says it did
-      // not settle, and why: a device was not sized anywhere above it. The end is unanswered
-      // rather than failed.
-      const follower = olderForm(
-        notACircuit({
-          title: 'follower',
-          polarity: 'n',
-          params: [
-            { name: 'L', value: 0.5e-6 },
-            { name: 'I', value: 20e-6, unit: 'A' },
-            { name: 'X', value: 0, unit: 'V', min: 0, max: 0.4, hold: 'X + vgs' },
-          ],
-          givens: { L: 'L', id: 'I', gm_id: '12', vds: '0.6', vsb: 'X' },
-          equations: [],
-          checks: [],
-          operatingRange: [{ name: 'less-current', set: { I: '5e-6' } }],
-        }),
-      );
-      const res = runSheet(follower, vdsSwept);
-      expect(errorsOf(res)).toEqual([]);
-      expect(res.designPoint?.verdict).toBe('compliant');
-      expect(res.verdict?.verdict).toBe('undetermined');
-      const [end] = res.rangeEnds!;
-      expect(end.verdict?.verdict).toBe('undetermined');
-      const solve = end.warnings.filter((w) => w.rule === 'sheet-solve' && w.severity === 'error');
-      expect(solve.map((w) => w.message)).toEqual([
-        expect.stringMatching(
-          /^The hold on X gives a number only at X = 0\u00a0V\. .* Above 0\u00a0V, the device of this sheet cannot be sized\. The table has no column for the source-body voltage/,
-        ),
-      ]);
-      expect(end.error).toBe(solve[0].message);
-      // On a table with the sweep the same end is answered.
-      expect(runSheet(follower, bothSwept).rangeEnds?.[0].verdict?.verdict).toBe('compliant');
-    });
-
     it('gives no answer at a range end with a refused device, whatever else failed there', () => {
       // With the tail node up at the high end, the pair is refused AND the load, held at its width, is asked for a thousand
       // times its current — more than its table reaches. Alone, that second failure is a read
@@ -2984,38 +2042,6 @@ describe('composition semantics (ratified)', () => {
     expect(res.values.c__M1__id).toBeCloseTo(res.values.M1__W * 1e-3, 15);
   });
 
-  it('duplicate block names are skipped fail-closed even via the unvalidated entrypoint', () => {
-    const olderLeaf = (I: string): SheetDoc => ({
-      title: 'leaf',
-      polarity: 'n',
-      params: [
-        { name: 'I_bias', value: 20e-6 },
-        { name: 'L', value: 0.5e-6 },
-        { name: 'gm_id', value: 12 },
-      ],
-      givens: { L: 'L', id: I, gm_id: 'gm_id', vds: '0.6' },
-      equations: [],
-      checks: [],
-      provides: ['id', 'gm', 'W'],
-    });
-    const doc = olderForm({
-      title: 'p',
-      polarity: 'n',
-      params: [],
-      equations: [],
-      checks: [],
-      blocks: [
-        { name: 'a', doc: olderLeaf('I_bias') },
-        { name: 'a', doc: olderLeaf('I_bias / 2') },
-      ],
-    });
-    const res = evaluateSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.blocks?.[1].verdict?.verdict).toBe('undetermined');
-    // the first block's provides are intact, not overwritten by the duplicate
-    expect(res.values.a__id).toBeCloseTo(20e-6, 18);
-  });
-
   it('re-exporting a grandchild provide is warning-free; a stray separator key still warns', () => {
     const top = (...provides: string[]): FileSheet => around('m', around('g', leaf, { provides }));
     const said = (file: FileSheet) => validated(file).filter((w) => w.rule === 'sheet-provide');
@@ -3023,23 +2049,6 @@ describe('composition semantics (ratified)', () => {
     expect(ran(top('g.M1.id'), dev).values.m__g__M1__id).toBeCloseTo(20e-6, 18);
     // a separator key that matches nothing injectable is still flagged
     expect(said(top('x.y'))).not.toEqual([]);
-  });
-
-  it('a composed sweep traces descendant HARD checks with path-prefixed ids', () => {
-    const example = EXAMPLES.find((e) => e.title === 'NMOS cascode (gain-boosted output)')!;
-    const cascode: SheetDoc = {
-      ...example,
-      blocks: example.blocks!.map((b) => ({
-        ...b,
-        doc: { ...b.doc!, givens: { ...b.doc!.givens!, region: 'saturation' as const } },
-      })),
-    };
-    const sw = sweepSheet(cascode, 'gm_id', devBias, 5);
-    const ids = sw.checks.map((r) => r.id);
-    expect(ids).toContain('cs-headroom'); // top-level check, untouched
-    expect(ids).toContain('cs.region'); // the child's own physical check, path-prefixed
-    const child = sw.checks.find((r) => r.id === 'cs.region')!;
-    expect(child.marginPct.filter((m) => m !== null).length).toBeGreaterThan(0);
   });
 });
 
@@ -3109,35 +2118,6 @@ describe('a composed child read back from its tree', () => {
 });
 
 describe('bindingCheck — naming the cause of one verdict', () => {
-  const ex = EXAMPLES.find((e) => e.title === 'NMOS noise & matching')!;
-  // Force the noise spec check to fail hard, and the matching one to fail harder.
-  const at = (o: Record<string, number>): SheetDoc => ({
-    ...ex,
-    params: ex.params.map((p) => (o[p.name] !== undefined ? { ...p, value: o[p.name] } : p)),
-  });
-
-  it('names the worst-margin failing hard check, ignoring advisory checks', () => {
-    const res = runSheet(at({ vn_target: 1e-12, vos_target: 1e-9 }), devBias);
-    expect(res.verdict?.verdict).toBe('non-compliant');
-    const b = bindingCheck(res);
-    const named = res.checks.find((r) => r.id === b?.id);
-    expect(named?.status).toBe('fail');
-    expect(isHardCheck(named!.kind)).toBe(true);
-    // It is the WORST one, not merely a failing one.
-    const worst = Math.min(
-      ...res.checks
-        .filter((r) => isHardCheck(r.kind) && r.status === 'fail')
-        .map((r) => r.marginPct),
-    );
-    expect(b?.marginPct).toBe(worst);
-  });
-
-  it('is undefined when no hard check fails — never a feasibility verdict of its own', () => {
-    expect(bindingCheck(runSheet(ex, devBias))).toBeUndefined();
-    // A tree with no checks at all is the degenerate case, not an error.
-    expect(bindingCheck({ checks: [] })).toBeUndefined();
-  });
-
   it('attributes a block check by its block path, and outranks a milder top-level one', () => {
     const child: FileSheet = {
       formatVersion: 3,
@@ -3278,23 +2258,6 @@ describe('diode-connected givens', () => {
     expect(rec.held[0]).toBeCloseTo(0.1, 12);
     expect(rec.held[1]).toBeCloseTo(1.2, 12);
     expect(below.verdict?.verdict).toBe('undetermined');
-  });
-
-  it('refuses a drain voltage beside the connection, because the connection gives it', () => {
-    const res = ran(diodeDoc({ vds: 0.5 }), devBias);
-    expect(m1Of(res).sizing).toBeUndefined();
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-      'One of gm/ID of M1, the drain-source voltage of M1 and L of M1 is one too many, because the ' +
-        'others already give it. Remove gm/ID of M1, or another one of them.',
-    ]);
-
-    // The givens of an older sheet name the two statements.
-    const errs = validateSheet(given({ diode: true, vds: '0.5' })).filter(
-      (w) => w.severity === 'error',
-    );
-    expect(errs).toHaveLength(1);
-    expect(errs[0].message).toMatch(/both a diode connection and a vds/);
   });
 
   it('refuses the device when the table has no vds sweep to read the diagonal from', () => {
@@ -3610,49 +2573,6 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(4, 5);
     expect(res.values.e).toBeCloseTo(8, 5);
-  });
-
-  describe('in an older sheet', () => {
-    const constrained = (
-      constraint: object,
-      bounds: { min?: number; max?: number } = { min: 0, max: 10 },
-    ): SheetDoc =>
-      olderForm({
-        title: 'p',
-        polarity: 'n',
-        params: [
-          { name: 'x', value: 1, ...bounds, ...constraint },
-          { name: 'T', value: 5 },
-        ],
-        equations: [{ name: 'y', expr: '2*x + 1' }],
-        checks: [],
-      });
-
-    it('fails closed on a HALF-WRITTEN design constraint instead of silently freezing the param', () => {
-      // {lhs} without {rhs} fails the constrained() shape guard: without this check the param would be
-      // neither swept nor solved — stuck at its authored value with the sheet reading feasible.
-      const doc = constrained({ designConstraint: { lhs: 'y' } });
-      expect(
-        validateSheet(doc).some(
-          (w) =>
-            w.severity === 'error' && /design constraint needs both lhs and rhs/.test(w.message),
-        ),
-      ).toBe(true);
-      const res = evaluateSheet(doc, dev);
-      expect(res.verdict?.verdict).toBe('undetermined');
-      expect(
-        res.warnings.some((w) => /design constraint needs both lhs and rhs/.test(w.message)),
-      ).toBe(true);
-    });
-
-    it('validation refuses a missing range and a constrained param that also carries solveFor', () => {
-      const constraint = { designConstraint: { lhs: 'y', rhs: 'T' } };
-      const refused = (doc: SheetDoc, by: RegExp) =>
-        validateSheet(doc).some((w) => w.severity === 'error' && by.test(w.message));
-      expect(refused(constrained(constraint, {}), /has no range to search/)).toBe(true);
-      const both = constrained({ ...constraint, solveFor: 'y' });
-      expect(refused(both, /keep one relation/)).toBe(true);
-    });
   });
 });
 
@@ -4517,103 +3437,6 @@ describe('givens region — the region a device must operate in', () => {
     expect(errors(diode({ region: 'none' }))).toEqual([]);
   });
 
-  describe('of the transistor of an older sheet, whose checks are the checks of the sheet', () => {
-    /** A device at gm/ID `gmId` with its drain at `vds`, stating `region`, or none where it is
-     *  undefined. */
-    const device = (
-      region: unknown,
-      vds: string,
-      gmId = '12',
-      extra: Partial<SheetDoc> = {},
-    ): SheetDoc =>
-      olderForm(
-        boundDoc({
-          params: [
-            { name: 'L', value: 0.5e-6 },
-            { name: 'I', value: 10e-6 },
-            { name: 'V_d', value: Number(vds), class: 'independent', unit: 'V' },
-          ],
-          givens: {
-            L: 'L',
-            id: 'I',
-            gm_id: gmId,
-            vds: 'V_d',
-            ...(region !== undefined ? { region: region as 'saturation' } : {}),
-          },
-          ...extra,
-        }),
-      );
-    /** What a reader is shown for the region check of the block at `path`, or of the sheet itself. */
-    const shown = (res: SheetResult, ...path: string[]) => {
-      const item = res.items?.find(
-        (i) => i.kind === 'requirement' && i.name === 'region' && i.path.join() === path.join(),
-      );
-      const text = describeItem(item!);
-      for (const l of [...text.segments, ...(text.fix ? [text.fix] : [])])
-        expect(standardProblems(l)).toEqual([]);
-      return { lines: text.lines, fix: text.fix && lineText(text.fix) };
-    };
-
-    it('reads a positive drain voltage on a signed PMOS export as a reversed device', () => {
-      const above = generateDemoDevice({ vds: { min: 0.05, max: 1.2, step: 0.05 } });
-      const signed = signedMirrorDemo(above);
-      const pmos = (vds: string) => device('saturation', vds, '12', { polarity: 'p' });
-      expect(runSheet(pmos('-0.5'), signed).checks[0].status).toBe('pass');
-      const reversed = runSheet(pmos('0.5'), signed);
-      expect(reversed.sizing?.outside?.map((r) => r.quantity)).toEqual(['vds']);
-      expect(reversed.verdict?.verdict).toBe('undetermined');
-    });
-
-    it('refuses an authored check named region wherever the engine adds one', () => {
-      const errors = (doc: SheetDoc): string[] =>
-        validateSheet(doc)
-          .filter((w) => w.severity === 'error')
-          .map((w) => w.message);
-      const checks: SheetDoc['checks'] = [
-        { id: 'region', kind: 'advisory', lhs: '1', op: '>=', rhs: '0' },
-      ];
-      for (const which of ['saturation', undefined])
-        expect(errors(device(which, '0.6', '12', { checks }))).toEqual([
-          expect.stringMatching(/^check id "region" is the id of the check/),
-        ]);
-      expect(errors(device('none', '0.6', '12', { checks }))).toEqual([]);
-      const plainDiode = { L: 'L', id: 'I', gm_id: '12', diode: true };
-      expect(errors(device(undefined, '0.6', '12', { checks, givens: plainDiode }))).toEqual([]);
-    });
-
-    /** A requirement that a sheet writes itself, under the name of the engine's check. */
-    const ownRegion: SheetDoc['checks'] = [
-      { id: 'region', kind: 'spec', lhs: 'vgs', op: '>=', rhs: '5' },
-    ];
-
-    it('says why a check of the sheet cannot have the name of the check the engine adds, and the fix', () => {
-      const old = device(undefined, '0.6', '12', { checks: ownRegion });
-      const res = runSheet(old, dev);
-      expect(res.verdict?.verdict).toBe('undetermined');
-      expect(shown(res)).toEqual({
-        lines: [
-          'Check region has the scripting name of a check that the engine adds.',
-          'That check tests the region of the device of this sheet.',
-        ],
-        fix: 'Give check region a different scripting name.',
-      });
-      const parent = olderForm(
-        boundDoc({
-          params: [],
-          givens: undefined,
-          blocks: [{ name: 'm1', doc: { ...old, formatVersion: undefined, nodes: undefined } }],
-        }),
-      );
-      expect(shown(runSheet(parent, dev), 'm1')).toEqual({
-        lines: [
-          'Check m1.region has the scripting name of a check that the engine adds.',
-          'That check tests the region of transistor m1.',
-        ],
-        fix: 'Give check m1.region a different scripting name.',
-      });
-    });
-  });
-
   /** A requirement that a sheet writes itself, under the name of the engine's check. */
   const ownRegion: FileSheet['checks'] = [
     { id: 'region', kind: 'critical', lhs: 'M1.vgs', op: '>=', rhs: 5 },
@@ -4728,7 +3551,7 @@ describe('operating range — the sized design asked at each range end, apart fr
     });
     const res = evaluated(file, dev);
     expect(res.verdict?.verdict).toBe('undetermined');
-    const sw = sweepSheet(linesOfFile(file), 'x_floor', dev, 2, undefined, undefined, {
+    const sw = sweepSheet(linesOfFile(file), 'x_floor', dev, 2, undefined, {
       range: 'checked',
     });
     const hiCurve = sw.checks.find((r) => r.id === 'goal=hi@');
@@ -4792,7 +3615,7 @@ describe('operating range — the sized design asked at each range end, apart fr
 
   it('a swept sample agrees with the same values evaluated alone, at its range ends too', () => {
     const lines = linesOfFile(mk());
-    const sw = sweepSheet(lines, 'x_floor', dev, 3, undefined, undefined, { range: 'checked' }); // samples 0, 0.8, 1.6
+    const sw = sweepSheet(lines, 'x_floor', dev, 3, undefined, { range: 'checked' }); // samples 0, 0.8, 1.6
     // Base x = 2 clears every floor swept. At 1.6 the low end (x = 1) falls below it, so that sample
     // is non-compliant, and its check is named with the end.
     expect(sw.verdicts).toEqual(['feasible', 'feasible', 'non-compliant']);
@@ -4811,132 +3634,8 @@ describe('operating range — the sized design asked at each range end, apart fr
 
   it('a range end with no answer leaves a gap in its curve, never a failure', () => {
     const lines = linesOfFile(mk({ ends: unreached }));
-    const sw = sweepSheet(lines, 'x_floor', dev, 2, undefined, undefined, { range: 'checked' });
+    const sw = sweepSheet(lines, 'x_floor', dev, 2, undefined, { range: 'checked' });
     expect(sw.checks.find((r) => r.id === 'goal=lo@')!.marginPct).toEqual([null, null]);
-  });
-
-  describe('in an older sheet, which lists its range ends by name', () => {
-    const mk = (over: Partial<SheetDoc> = {}): SheetDoc =>
-      olderForm({
-        title: 'e',
-        polarity: 'n',
-        params: [
-          { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'T' } },
-          { name: 'T', value: 5 },
-          { name: 'T_lo', value: 3 },
-          { name: 'T_hi', value: 7 },
-          // max deliberately OFF the lo range end's landing point (x = 1): a sweep sample exactly on
-          // a bound would coin-flip on the constraint's ~1e-5 landing tolerance.
-          { name: 'x_floor', value: 0.5, min: 0, max: 1.6 },
-        ],
-        equations: [{ name: 'y', expr: '2*x + 1' }],
-        checks: [{ id: 'node-floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-        operatingRange: [
-          { name: 'lo', set: { T: 'T_lo' } },
-          { name: 'hi', set: { T: 'T_hi' } },
-        ],
-        ...over,
-      });
-
-    it('never throws on malformed range ends — half-written or mistyped shapes degrade', () => {
-      // evaluate's contract is never-throw; curated JSON bypasses the sanitizer, so a
-      // half-written range end (no set) or a mistyped range ends field must not TypeError.
-      expect(() =>
-        evaluateSheet(mk({ operatingRange: [{ name: 'lo' } as never] }), dev),
-      ).not.toThrow();
-      expect(() => evaluateSheet(mk({ operatingRange: 'garbage' as never }), dev)).not.toThrow();
-      const res = evaluateSheet(mk({ operatingRange: 'garbage' as never }), dev);
-      expect(res.rangeEnds).toBeUndefined(); // degrades to a plain evaluation
-    });
-
-    it('set expressions evaluate against the BASE result, not just params', () => {
-      const doc = mk({
-        operatingRange: [{ name: 'lo', set: { T: 'y - 2' } }], // base y = 5 → range end T = 3
-      });
-      const res = evaluateSheet(doc, dev);
-      expect(res.rangeEnds?.[0].solved.x).toBeCloseTo(1, 4);
-    });
-
-    it('a set expression that does not resolve is no answer at that end, by name', () => {
-      const doc = mk({ operatingRange: [{ name: 'lo', set: { T: 'nonsense_name' } }] });
-      const res = evaluateSheet(doc, dev);
-      expect(res.designPoint?.verdict).toBe('compliant');
-      expect(res.verdict?.verdict).toBe('undetermined');
-      expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined']);
-      expect(res.rangeEnds?.[0].error).toMatch(/did not evaluate to a finite number/);
-    });
-
-    it('a structurally broken sheet is undetermined at every swept sample', () => {
-      // The evaluator tolerates a check id the validator refuses, so the sample itself completes.
-      // The sweep must give the verdict that runSheet gives for the same document.
-      const doc = mk({
-        checks: [{ id: 'node.floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-      });
-      const sw = sweepSheet(doc, 'x_floor', dev, 3);
-      expect(sw.verdicts).toEqual(Array(3).fill('undetermined'));
-    });
-
-    it('block names reserve the check-path separators — a collision would shadow check results', () => {
-      // Check outcomes are keyed `${blockPath}.${checkId}` and `${rangeEnd}@${checkId}` in one map;
-      // a block named across either separator could silently shadow a range-end-qualified id.
-      const child = olderForm({ title: 'c', polarity: 'n', params: [], equations: [], checks: [] });
-      for (const name of ['a@b', 'a.b']) {
-        const doc = olderForm({
-          title: 'p',
-          polarity: 'n',
-          params: [],
-          equations: [],
-          checks: [],
-          blocks: [{ name, doc: child }],
-        });
-        const hit = validateSheet(doc).some(
-          (w) => w.severity === 'error' && /tree-keyed check ids/.test(w.message),
-        );
-        expect(hit, name).toBe(true);
-      }
-    });
-
-    it('validateSheet rejects malformed range ends and reserves the @ separator', () => {
-      const errs = (doc: SheetDoc): string[] =>
-        validateSheet(doc)
-          .filter((w) => w.severity === 'error')
-          .map((w) => w.message);
-      expect(
-        errs(
-          mk({
-            operatingRange: [
-              { name: 'lo', set: { T: 'T_lo' } },
-              { name: 'lo', set: { T: 'T_hi' } },
-            ],
-          }),
-        ).join(),
-      ).toMatch(/duplicate range end name/);
-      expect(errs(mk({ operatingRange: [{ name: 'a@b', set: { T: 'T_lo' } }] })).join()).toMatch(
-        /must not contain/,
-      );
-      expect(errs(mk({ operatingRange: [{ name: 'lo', set: {} }] })).join()).toMatch(
-        /sets nothing/,
-      );
-      expect(errs(mk({ operatingRange: [{ name: 'lo', set: { nope: 'T_lo' } }] })).join()).toMatch(
-        /not a param/,
-      );
-      expect(errs(mk({ operatingRange: [{ name: 'lo', set: { x: 'T_lo' } }] })).join()).toMatch(
-        /the engine solves/,
-      );
-      expect(
-        errs(mk({ operatingRange: [{ name: 'lo', set: { T: 'T_lo +* 2' } }] })).join(),
-      ).toMatch(/does not parse/);
-      expect(
-        errs(
-          mk({ checks: [{ id: 'a@b', kind: 'physical', lhs: 'x', op: '>=', rhs: '0' }] }),
-        ).join(),
-      ).toMatch(/tree-keyed check ids/);
-      expect(
-        errs(
-          mk({ checks: [{ id: 'a.b', kind: 'physical', lhs: 'x', op: '>=', rhs: '0' }] }),
-        ).join(),
-      ).toMatch(/tree-keyed check ids/);
-    });
   });
 });
 
@@ -5385,35 +4084,6 @@ describe('a given gate-source voltage in a sheet', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
   });
 
-  it('refuses a gate voltage paired with another operating-point quantity', () => {
-    const refused = (partner: object): string[] => {
-      const res = ran(mirror(partner), devVds);
-      expect(m1Of(res).sizing).toBeUndefined();
-      expect(res.verdict?.verdict).toBe('undetermined');
-      return res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
-    };
-    // Two selectors over-determine the gate voltage, whichever two they are.
-    expect(refused({ W: undefined, vgs: 'ref.M1.vgs', gm_id: 10 })).toEqual([
-      expect.stringMatching(
-        /One of the gate-source voltage of M1, gm\/ID of M1, .* is one too many, because the others already give it\./,
-      ),
-    ]);
-    // And a gate voltage on top of already-complete width-first givens is a third quantity.
-    expect(refused({ vgs: 'ref.M1.vgs', gm_id: 10 })).toEqual([
-      expect.stringMatching(/ is one too many, because the others already give it\./),
-    ]);
-
-    // The givens of an older sheet name the rule that they break.
-    const says = (givens: SheetDoc['givens']) =>
-      validateSheet(olderForm(boundDoc({ params: [], givens }))).map((w) => w.message);
-    expect(says({ L: '1e-6', vgs: '0.6', gm_id: '10', vds: '0.9' })).toContainEqual(
-      expect.stringMatching(/both set the operating point/),
-    );
-    expect(says({ L: '1e-6', W: '4e-6', vgs: '0.6', gm_id: '10', vds: '0.9' })).toContainEqual(
-      expect.stringMatching(/EXACTLY two/),
-    );
-  });
-
   it('is legal alongside a diode connection: the connection picks the axis, the given vgs the point', () => {
     // A diode connection collapses vds onto the vds = vgs diagonal; naming vgs then picks the
     // point ON that diagonal. Two independent statements, both true — unlike a declared vds,
@@ -5660,26 +4330,6 @@ describe('a block whose inputs failed', () => {
     ]);
     expect(res.withheld).toMatchObject({ a__M1__W: 'a', b__M1__W: 'a' });
   });
-
-  /** A transistor whose current and its factor are solved params with no range: its solve is refused. */
-  const unranged = olderForm({
-    title: 'm',
-    polarity: 'n',
-    params: [
-      { name: 'I', value: 10e-6, designConstraint: { lhs: 'W', rhs: '1e-6' } },
-      { name: 'K', value: 1, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
-    ],
-    givens: { L: '0.5e-6', id: 'I*K', gm_id: '10', vds: '0.6' },
-    equations: [],
-    checks: [],
-  });
-  it('says a refused solve once, naming every param it refuses', () => {
-    const res = runSheet(olderForm(notACircuit(unranged)), dev);
-    const said = res.warnings.filter((w) => /Give .* a range, with its minimum/.test(w.message));
-    expect(said).toHaveLength(1);
-    expect(said[0].message).toMatch(/Give I and K a range,/);
-    expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'K'] });
-  });
 });
 
 describe('solving a length for a width', () => {
@@ -5741,7 +4391,7 @@ describe('where a swept choice passes', () => {
       { id: 'floor', kind: 'critical', lhs: 'y', op: '>=', rhs: 2.3 },
       { id: 'ceiling', kind: 'critical', lhs: 'y', op: '<=', rhs: 7.77 },
     ]);
-    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, undefined, {
+    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, {
       windows: true,
     });
     expect(s.windows).toHaveLength(1);
@@ -5756,7 +4406,7 @@ describe('where a swept choice passes', () => {
 
   it('reports each stretch apart, and leaves an edge at the end of the range unnamed', () => {
     const doc = knob([{ id: 'gap', kind: 'critical', lhs: 'abs(y - 5)', op: '>=', rhs: 1.5 }]);
-    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, undefined, {
+    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, {
       windows: true,
     });
     expect(s.windows?.map((w) => [w.below, w.above])).toEqual([
@@ -5775,7 +4425,7 @@ describe('where a swept choice passes', () => {
       [{ id: 'room', kind: 'critical', lhs: 'r', op: '>=', rhs: 0 }],
       [{ name: 'r', expr: 'sqrt(5 - x)' }],
     );
-    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, undefined, {
+    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, {
       windows: true,
     });
     expect(s.windows).toHaveLength(1);

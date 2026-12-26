@@ -302,7 +302,7 @@ test('a sheet calculates while a file is read', async ({ page }) => {
   await addSheet(page);
   const panel = page.locator('.grid .panel').last();
   await expect(panel.locator('[data-feasibility]')).toHaveAttribute('data-verdict', /./);
-  await expect(panel.locator('[data-busy]')).toHaveCount(0);
+  await expect(panel.locator('[data-feasibility]')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('.load')).toHaveAttribute('aria-busy', 'true');
   // The file has a worker of its own, so neither waits for the other.
   const isShared = await page.evaluate(() => {

@@ -9,20 +9,16 @@ import { sizeDevice } from '../device';
 import { makeGrid, numbersOf } from '../grid';
 import { sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
-import { UNIT_SPACE } from '../units';
-import { fixOf, lineText, standardProblems, textOf } from './describe';
-import { cornerCheckDoc } from './coverage';
-import { evaluateLines } from './eval';
+import { sizedDesign } from './sized';
+import { evaluateSheet } from './eval';
 import { ota, wired } from './file/circuits.fixtures';
 import { readSheet, type FileSheet } from './file';
-import { olderFollower, onSource } from './followers.fixtures';
-import { runSheet, withParams } from './index';
+import { onSource } from './followers.fixtures';
+import { runSheet } from './index';
 import { sheet, withNumbers } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { withinTableError } from './proofmargin';
-import type { Cause } from './states';
 import { shiftsOf, type AxisShifts, type DeviceSpan, type TableShift } from './tableshift';
-import type { SheetResult } from './types';
 
 const VDS = { min: 0, max: 1.5, step: 0.1 };
 const VSB = { min: 0, max: 0.9, step: 0.1 };
@@ -75,71 +71,6 @@ const NEEDED = sizeDevice({
   id: 2e-5,
 }).vgs;
 
-/** The follower in the earlier format and as a file, with its gate at `gate` and a length of `L`. */
-const earlier = (gate: number, L: number, t: DeviceTable): SheetResult =>
-  runSheet(withParams(olderFollower(gate), { L_m: L }), t);
-const asFile = (gate: number, L: number, t: DeviceTable): SheetResult => {
-  const file = {
-    formatVersion: 3,
-    title: 'Follower',
-    params: [],
-    ports: ['vdd', 'in', 'vb'],
-    imposed: { vdd: 0.9, in: gate, vb: 0.7 },
-    transistors: [
-      { ...wired('M1', 'n', 'vdd in out gnd'), L, W: 1e-5 },
-      { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7, id: 2e-5 },
-    ],
-    equations: [],
-    checks: [],
-  } as unknown as FileSheet;
-  return evaluateLines(readSheet(file).lines!, t, undefined, { rangePoint: 'none' });
-};
-const FORMATS = [
-  ['a sheet of the earlier format', earlier],
-  ['a sheet file', asFile],
-] as const;
-
-/** Why the search of the source voltage found nothing. */
-function causeOf(r: SheetResult): Cause {
-  const item = r.items?.find((i) => i.kind === 'search' && i.status === 'failed');
-  if (item?.status !== 'failed') throw new Error('no failed search');
-  return item.cause;
-}
-const openedBy = (c: Cause): unknown =>
-  c.kind === 'no-crossing' && c.data.direction?.shown === false && c.data.direction.reason;
-
-describe.each(FORMATS)('a length between two stored ones, on %s', (_, run) => {
-  it('is infeasible where the gate misses by more than the curves beside it allow', () => {
-    // From 0.18 µm to 0.5 µm the threshold falls by 100 mV. The same slope puts it another 62.5 mV
-    // lower at 0.7 µm.
-    expect(run(NEEDED - 0.075, 7e-7, kinked).verdict?.verdict).toBe('infeasible');
-    const near = run(NEEDED - 0.05, 7e-7, kinked);
-    expect(near.verdict?.verdict).toBe('borderline');
-    expect(openedBy(causeOf(near))).toMatchObject({
-      kind: 'table-error',
-      miss: expect.closeTo(0.05, 3) as number,
-    });
-  });
-
-  it('has a design there, where the table holds that length', () => {
-    const held = thresholds(
-      [...LENGTHS.map((l, i) => [l, i ? 0 : 0.1] as const), [7e-7, -0.06]].sort(
-        (a, b) => a[0] - b[0],
-      ) as [number, number][],
-    );
-    const r = run(NEEDED - 0.05, 7e-7, held);
-    expect(r.items?.filter((i) => i.kind === 'search' && i.status === 'failed')).toEqual([]);
-  });
-
-  it('is infeasible with a small miss where the lengths around it are alike', () => {
-    expect(run(NEEDED - 0.005, 7e-7, flat).verdict?.verdict).toBe('infeasible');
-  });
-
-  it('is infeasible with a small miss at a stored length', () => {
-    expect(run(NEEDED - 0.005, 5e-7, kinked).verdict?.verdict).toBe('infeasible');
-  });
-});
-
 it('a proof stays where the shift takes most of the range of a node away', () => {
   // The mirror needs so much of 0.65 V that the tail node has little room. On the shifted tables it needs up
   // to 100 mV more. The gates at 0.9 V miss by 336 mV.
@@ -147,7 +78,7 @@ it('a proof stays where the shift takes most of the range of a node away', () =>
     t.name === 'M3' || t.name === 'M4' ? { ...t, L: 7e-7 } : t,
   );
   const file = ota({ transistors, imposed: { vdd: 0.65, inp: 0.9, inn: 0.9, vb: 'find' } });
-  const r = evaluateLines(readSheet(file).lines!, kinked, undefined, { rangePoint: 'none' });
+  const r = evaluateSheet(readSheet(file).lines!, kinked, undefined, { rangePoint: 'none' });
   expect(r.verdict?.verdict).toBe('infeasible');
 });
 
@@ -171,7 +102,7 @@ it('a proof with two transistors at two lengths between stored ones adds their e
       elements: [source('i1', 'vdd', 'a', 2e-5), source('i2', 'a', 'b', 1e-5)],
     } as unknown as FileSheet;
     const lines = readSheet(file).lines!;
-    return evaluateLines(lines, uneven, undefined, { rangePoint: 'none' }).verdict?.verdict;
+    return evaluateSheet(lines, uneven, undefined, { rangePoint: 'none' }).verdict?.verdict;
   };
   expect(at(5e-7, 9e-7, 8.1)).toBe('borderline');
   // The errors cancel where both have one length, and a larger miss is still a proof.
@@ -183,9 +114,9 @@ describe('a corner check', () => {
   it('has the same margin', () => {
     // The hardware of a follower that has an operating point, asked with a lower gate.
     const at = (gate: number): LinedSheet => onSource(gate, { L: 7e-7 });
-    const base = evaluateLines(at(0.6), kinked, undefined);
+    const base = evaluateSheet(at(0.6), kinked, undefined);
     const point = (gate: number) =>
-      evaluateLines(cornerCheckDoc(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
+      evaluateSheet(sizedDesign(at(gate), base).doc, kinked, undefined, { cornerCheck: true })
         .designPoint?.verdict;
     expect(point(NEEDED - 0.1)).toBe('no-operating-point');
     expect(point(NEEDED - 0.04)).toBe('borderline');
@@ -212,32 +143,6 @@ it('a proof keeps the region of a transistor that its relation does not read', (
   expect(item?.status === 'failed' && item.cause).toMatchObject({
     kind: 'no-solution',
     data: { direction: { shown: true, outside: [{ device: 'tail' }] } },
-  });
-});
-
-describe('the message of a miss that the table does not decide', () => {
-  it.each([
-    [
-      'a sheet of the earlier format',
-      earlier,
-      'The device of this sheet',
-      'Simulate the device of this sheet at L = 700 nm to find out.',
-    ],
-    ['a sheet file', asFile, 'Transistor M1', 'Simulate M1 at L = 700 nm to find out.'],
-  ])('says by how much it misses, and which length to simulate, on %s', (_, run, name, hint) => {
-    const c = causeOf(run(NEEDED - 0.05, 7e-7, kinked));
-    const { segments, lines } = textOf(c);
-    segments.forEach((s, k) => {
-      if (!lines[k].startsWith('The constraint of'))
-        expect(standardProblems(s), lines[k]).toEqual([]);
-    });
-    expect(lines.slice(-2).map((l) => l.replaceAll(UNIT_SPACE, ' '))).toEqual([
-      'It misses by 50 mV, and the error of the tables there can be as large.',
-      `${name} has an L of 700 nm, between the stored 500 nm and 1 µm.`,
-    ]);
-    // A proof that holds on a length between two stored ones has the same hint.
-    for (const by of [c, causeOf(run(NEEDED - 0.075, 7e-7, kinked))])
-      expect(lineText(fixOf(by)!).replaceAll(UNIT_SPACE, ' ')).toBe(hint);
   });
 });
 

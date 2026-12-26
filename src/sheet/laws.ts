@@ -9,8 +9,10 @@ import { flatCircuit, prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
 import { isLine, type LinedSheet, type Member, type TransistorLine } from './lines';
 import type { Law, RelationData } from './states';
-import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
-import { GROUND, PATH_SEP, PROVIDE_SEP, isMadeName, withDots } from './types';
+import { relationsOf, restsOn } from './graph';
+import { type Level } from './meaning';
+import { type SheetTree } from './structure';
+import { GROUND, PATH_SEP, PROVIDE_SEP, isConstantName, isMadeName, withDots } from './types';
 import { unitOfRelation } from './units';
 import { nodeId, type VoltageStatement } from './voltages';
 
@@ -125,8 +127,10 @@ export function gatesTo(
   let from = wire;
   for (let isOn = true; isOn;) {
     isOn = false;
-    for (const { name, wires } of on) {
-      const { g, s } = wires[0] ?? {};
+    for (const {
+      name,
+      on: { g, s },
+    } of on) {
       if (!left.has(name) || (from !== g && from !== s)) continue;
       from = from === g ? s : g;
       gates.unshift(name);
@@ -177,16 +181,20 @@ function lawAt(run: InRun, path: string, name: string): Law | undefined {
 }
 
 /** A law in the names of the sheet at `path`. A line of a block below it reads `M1.gm`, which is `b1.M1.gm`
- *  for that sheet. */
+ *  for that sheet. A constant such as `pi` has one name in every sheet. */
 function seenFrom({ tree }: InRun, path: string, law: Law | undefined): Law | undefined {
   if (law?.kind !== 'line' || law.path === path || !law.path.startsWith(path)) return law;
   const [from, to] = [tree.levels.get(law.path), tree.levels.get(path)];
   if (!from || !to) return law;
   const { node } = namesAt(to);
   const inSheet = (side: string): string =>
-    withReads(side, (name, of) =>
-      of === 'node' ? node(wireAt(from, name)) : law.path.slice(path.length) + name,
-    );
+    withReads(side, (name, of) => {
+      if (of === 'node') return node(wireAt(from, name));
+      const isOwn = [...from.params, ...from.equations].some((v) => v.name === name);
+      return of === 'value' && isConstantName(name) && !isOwn
+        ? name
+        : law.path.slice(path.length) + name;
+    });
   return { ...law, left: inSheet(law.left), right: inSheet(law.right), path };
 }
 
@@ -210,7 +218,7 @@ function lineBehind(run: InRun, path: string, name: string): Law | undefined {
   if (own?.kind === 'line' && isRequired(run, own) && own.left !== name && own.right !== name)
     return own;
   const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }) => {
-    const current = isLine(at) ? at.states.id?.written : undefined;
+    const current = isLine(at) ? at.states.id?.expr : undefined;
     const stated: [string, string][] = isLine(at)
       ? current === undefined || !member
         ? []

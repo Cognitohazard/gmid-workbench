@@ -3,11 +3,12 @@
 // an expression that reads `C(out)` leaves no part of the circuit out. It holds the wiring, and no table
 // and no value. Pure; zero DOM.
 
-import { blocksWithoutSheet, flatCircuit, placedName, type FlatCircuit } from './flat';
+import { blocksWithoutSheet, flatCircuit, type FlatCircuit } from './flat';
 import { originOfPart, STRUCTURE, type Origin } from './gate';
 import { isLine } from './lines';
 import { expressionSites } from './sites';
-import { partsOf, type Level, type SheetTree } from './structure';
+import type { CircuitGraph } from './graph';
+import { partsOf, type Level, type SheetNames } from './meaning';
 import { OWN_DEVICE, PATH_SEP, TERMINALS, childPath, type Terminal } from './types';
 
 /** A part that adds to the capacitance of a node. Its name is its path from the top of the circuit. */
@@ -31,15 +32,12 @@ export type NodePart =
 /** The parts that add to the capacitance of a node of the flat circuit, in the order of the file. One with
  *  every terminal on the node adds nothing. */
 export function partsOn(flat: FlatCircuit, node: string): NodePart[] {
-  const transistors = flat.devices.flatMap((device) =>
-    device.wires.flatMap((nodes, i): NodePart[] => {
-      const on = TERMINALS.filter((t) => nodes[t] === node);
-      const name = placedName(device, i);
-      return on.length && on.length < TERMINALS.length
-        ? [{ kind: 'transistor', name, at: device.at.path, on }]
-        : [];
-    }),
-  );
+  const transistors = flat.devices.flatMap(({ name, at, on: nodes }): NodePart[] => {
+    const on = TERMINALS.filter((t) => nodes[t] === node);
+    return on.length && on.length < TERMINALS.length
+      ? [{ kind: 'transistor', name, at: at.path, on }]
+      : [];
+  });
   const capacitors = flat.elements.flatMap(({ element, sheet, from, to }): NodePart[] =>
     element.kind === 'C' && (from === node) !== (to === node)
       ? [
@@ -58,10 +56,10 @@ export function partsOn(flat: FlatCircuit, node: string): NodePart[] {
 /** The capacitances of nodes that the expressions of one sheet of a tree read: each name there, with the
  *  node that it means in the flat circuit. */
 export function capacitancesIn(
-  tree: SheetTree,
+  tree: SheetNames,
   { at, path }: Pick<Level, 'at' | 'path'>,
 ): ReadonlyMap<string, string> {
-  if (isLine(at) || !at.fromFile) return NONE;
+  if (isLine(at)) return NONE;
   let known = READ.get(tree);
   if (!known) READ.set(tree, (known = new Map()));
   let nodes = known.get(path);
@@ -77,13 +75,16 @@ export function capacitancesIn(
   return nodes;
 }
 const NONE: ReadonlyMap<string, string> = new Map();
-const READ = new WeakMap<SheetTree, Map<string, ReadonlyMap<string, string>>>();
+const READ = new WeakMap<SheetNames, Map<string, ReadonlyMap<string, string>>>();
 
 /** The capacitances of nodes that the wiring leaves open, by their unknowns, each with what it waits on: a
  *  part on the node that is not supported or that is left out for a mistake, a block there without a sheet,
  *  or a transistor that does not name its four nodes, which can stand on any of them. */
-export function openCapacitances({ graph, levels }: SheetTree): Map<string, Origin> {
-  const nodes = graph.unknowns.filter(({ kind }) => kind === 'capacitance');
+export function openCapacitances(
+  { unknowns }: CircuitGraph,
+  { levels }: SheetNames,
+): Map<string, Origin> {
+  const nodes = unknowns.filter(({ kind }) => kind === 'capacitance');
   if (!nodes.length) return new Map();
   const { unsupported, unwired, halfWired } = flatCircuit(levels.values());
   const loose = [...unwired, ...halfWired].map((name): Origin => {

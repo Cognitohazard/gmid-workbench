@@ -34,15 +34,14 @@ import { namespaceUnit } from '../namespace';
 import { fewNames, spellUnit } from '../units';
 import type { QAWarning } from '../types';
 import { scaleOf, scaleOfUnit, type Scale } from './file/scale';
-import { asLines, isLine, membersOf, openedOf, type LinedSheet } from './lines';
+import { type LinedSheet } from './lines';
 import { expressionSites, type ExpressionSite } from './sites';
-import { treeOf, type NameMeaning, type SheetTree } from './structure';
+import { namesOfSheet, type NameMeaning, type SheetNames } from './meaning';
 import {
   MAX_BLOCK_DEPTH,
   childPath,
   isMadeName,
   splitProvide,
-  type SheetDoc,
   type UnitsNotChecked,
   withDots,
 } from './types';
@@ -131,7 +130,7 @@ function clashWords({ how, left, right, fn }: UnitClash): string {
 type UnitReader = (expr: string, path: string, post?: boolean) => ExpressionUnits;
 
 const READERS = new WeakMap<UnitTree, UnitReader>();
-type UnitTree = Pick<SheetTree, 'meaning'>;
+type UnitTree = Pick<SheetNames, 'meaning'>;
 
 /** The reader of the units of one tree. An equation in which the units do not agree has no unit for
  *  what reads it, so one fault gives one warning. */
@@ -197,7 +196,7 @@ function unitReader(tree: UnitTree): UnitReader {
 
 /** What the units of an expression show that a sheet writes itself. */
 export const unitsOfExpression = (sheet: LinedSheet, expr: string): ExpressionUnits =>
-  unitReader(treeOf(sheet))(expr, '');
+  unitReader(namesOfSheet(sheet))(expr, '');
 
 /** The unit that both sides of a relation of a sheet are in, from the first side whose names all state
  *  theirs. It is `1` for a pure number, such as the ratio of two currents. */
@@ -233,13 +232,13 @@ export interface ExpressionProblem extends SyntaxProblem {
 /** Why an expression that the level at `path` writes is not read: where its parser stops, or why the
  *  engine refuses it. */
 export function problemAt(
-  tree: SheetTree,
+  tree: SheetNames,
   expression: string,
   path: string,
   post?: boolean,
 ): ExpressionProblem | undefined {
   const found = refusalAt(tree, expression, path, post) ?? syntaxAt(expression);
-  if (!found || !tree.isFromFile) return found && { ...found, expression };
+  if (!found) return undefined;
   const { at, to, problem, use } = found;
   const place = (i: number): number => withDots(expression.slice(0, i)).length;
   return {
@@ -254,10 +253,10 @@ export function problemAt(
 
 /** problemAt for an expression that a sheet writes itself. */
 export function expressionProblem(
-  doc: SheetDoc | LinedSheet | undefined,
+  doc: LinedSheet | undefined,
   expression: string,
 ): ExpressionProblem | undefined {
-  if (doc) return problemAt(treeOf(asLines(doc)), expression, '');
+  if (doc) return problemAt(namesOfSheet(doc), expression, '');
   const found = syntaxAt(expression);
   return found && { ...found, expression };
 }
@@ -342,13 +341,13 @@ type PlacedExpressions = Pick<ExpressionSite, 'exprs' | 'what' | 'unit' | 'befor
 /** The units that don't fit in expressions of `sheet`, in the few words that stand under them:
  *  `V plus A`. Undefined where they fit or where that is not known. */
 export function unitWords(sheet: LinedSheet, place: PlacedExpressions): string | undefined {
-  const found = checkUnits(treeOf(sheet), place);
+  const found = checkUnits(namesOfSheet(sheet), place);
   return 'kind' in found ? faultWords(found) : undefined;
 }
 
 /** The units of the expressions that one sheet writes. */
 function unitsOf(sheet: LinedSheet): SheetUnits {
-  const tree = treeOf(sheet);
+  const tree = namesOfSheet(sheet);
   const problems: QAWarning[] = [];
   const notChecked: UnitsNotChecked[] = [];
   for (const site of expressionSites(sheet)) {
@@ -389,10 +388,9 @@ export const unitProblems = (sheet: LinedSheet): readonly QAWarning[] => unitsOf
 export function unitsNotChecked(sheet: LinedSheet, path = '', depth = 0): UnitsNotChecked[] {
   return [
     ...unitsOf(sheet).notChecked.map((u) => ({ ...u, path })),
-    ...(depth < MAX_BLOCK_DEPTH ? membersOf(sheet) : []).flatMap((m) => {
-      const at = openedOf(m);
-      return at && !isLine(at) ? unitsNotChecked(at, childPath(path, m.name), depth + 1) : [];
-    }),
+    ...(depth < MAX_BLOCK_DEPTH ? sheet.blocks : []).flatMap(({ name, doc }) =>
+      doc ? unitsNotChecked(doc, childPath(path, name), depth + 1) : [],
+    ),
   ];
 }
 

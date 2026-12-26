@@ -5,14 +5,14 @@
 // Pure; zero DOM.
 
 import { betweenPoints } from '../read';
-import type { LinedSheet, SheetBlockReport, SheetDoc, SheetRefIndex, SheetResult } from '../sheet';
+import type { LinedSheet, SheetBlockReport, SheetResult } from '../sheet';
 import { chainOf } from '../sheet/depends';
 import { devicesOf } from '../sheet/devices';
 import { fingerOf } from '../sheet/fingers';
-import { openedSheet } from '../sheet/resolve';
 import { lengthSource, type LengthSource } from '../sheet/setters';
-import { treeOf, type Level } from '../sheet/structure';
-import { blockPath } from '../sheet/types';
+import { treeOf } from '../sheet/structure';
+import { type Level } from '../sheet/meaning';
+import { withFound, blockPath } from '../sheet/types';
 import type { AnyTable, ConditionKey } from '../types';
 import { boundForRun, tableAt, type CharacterizedDevice, type DeviceLookup } from './index';
 
@@ -84,19 +84,13 @@ export function storedAround(
  * because its number is there.
  */
 export function lengthsBetween(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
-  {
-    refs,
-    result,
-  }: {
-    readonly refs?: SheetRefIndex;
-    readonly result?: Pick<SheetResult, 'sizing' | 'blocks'>;
-  } = {},
+  { result }: { readonly result?: Pick<SheetResult, 'sizing' | 'blocks'> } = {},
 ): LengthBetween[] {
-  const sheet = boundForRun(openedSheet(doc, refs).doc, primaryDevice, deviceOf);
+  const sheet = boundForRun(withFound(doc), primaryDevice, deviceOf);
   const tree = treeOf(sheet);
   const on = devicesOf(sheet);
   /** The transistors that have the length written at one place. */
@@ -104,7 +98,7 @@ export function lengthsBetween(
   for (const lv of tree.levels.values()) {
     const source = lengthSource(tree, lv);
     // One whose channel type leaves its device open reads no table.
-    if (!source || chainOf(lv).some((m) => m.channel)) continue;
+    if (!source || lv.line?.channel) continue;
     const id = `${source.at.path}${source.param}`;
     byPlace.set(id, { source, readers: [...(byPlace.get(id)?.readers ?? []), lv] });
   }

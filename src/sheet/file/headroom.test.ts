@@ -7,7 +7,7 @@ import { withoutColumns } from '../../demo';
 import type { DeviceTable } from '../../types';
 import { UNIT_SPACE } from '../../units';
 import { describe as describeItem, lineText } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { entryOfItem } from '../items';
 import { checkLabelOf, checkSideText, checkUnitOf } from '../labels';
 import { askedHeadrooms, sweepSheet, withParams } from '../index';
@@ -83,7 +83,7 @@ const linesIn = (file: FileSheet): LinedSheet => {
   return lines!;
 };
 const run = (file: FileSheet, on: DeviceTable = table): SheetResult =>
-  evaluateLines(linesIn(file), on, undefined, { operatingPoint: true });
+  evaluateSheet(linesIn(file), on, undefined, { operatingPoint: true });
 
 const blockAt = (res: { blocks?: readonly SheetBlockReport[] }, path: string): SheetBlockReport =>
   path.split('.').reduce<{
@@ -190,13 +190,10 @@ describe('the least headroom of a sheet file', () => {
   it('reads the transistors at each end of the operating range', () => {
     const file = stack({ headroom: least(0.05) });
     const lines = linesIn(file);
-    const res = evaluateLines(
+    const res = evaluateSheet(
       {
         ...lines,
-        operatingRange: [
-          { name: 'low', set: { V_mid: '0.25' } },
-          { name: 'high', set: { V_mid: '0.68' } },
-        ],
+        operatingAxes: [{ param: 'V_mid', lo: '0.25', hi: '0.68' }],
       },
       table,
     );

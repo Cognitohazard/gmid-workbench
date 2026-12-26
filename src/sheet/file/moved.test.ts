@@ -6,7 +6,7 @@ import { runSheet } from '../index';
 import { table } from '../library.fixtures';
 import { earlierStage } from './earlier.fixtures';
 import { blocksOf, movedValues } from './moved';
-import { wholeOlder } from './older.fixtures';
+import { wholeOlder } from './convert/older.fixtures';
 import { openSheet } from './open';
 import { readSheet } from './read';
 

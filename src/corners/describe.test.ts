@@ -197,7 +197,7 @@ const ranged = ({
 const unreachable = (): LinedSheet => ranged({ T: 0.5, y: 'x^3 + 2*x + 1' });
 
 group('one point', () => {
-  const [sized, held] = runConditions(ranged(), device, [tt, ss], noDevices, undefined, tt);
+  const [sized, held] = runConditions(ranged(), device, [tt, ss], noDevices, tt);
   const text = (run: ConditionRun, index: number) =>
     lines(pointText({ run, index, device, doc: ranged() }));
 
@@ -257,7 +257,7 @@ group('one point', () => {
   });
 
   it('reads a checked condition with no design to hold', () => {
-    const [, declined] = runConditions(unreachable(), device, [tt, ss], noDevices, undefined, tt);
+    const [, declined] = runConditions(unreachable(), device, [tt, ss], noDevices, tt);
     expect(text(declined, 0)).toEqual([
       'The engine did not calculate the sized design at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
     ]);
@@ -319,7 +319,7 @@ group('one point', () => {
 
   it('returns the note of the condition it names, apart from its lines', () => {
     const marked = sole([retag(dev, 'tt', 27), retag(dev, 'ss', 27, { filled: ['temp'] })]);
-    const [, h] = runConditions(ranged(), marked, [tt, key('ss')], noDevices, undefined, tt);
+    const [, h] = runConditions(ranged(), marked, [tt, key('ss')], noDevices, tt);
     const said = pointText({ run: h, index: 0, device: marked });
     expect(lines(said)).toEqual(['The sized design is compliant at ss\u00a0·\u00a027\u00a0°C.']);
     expect(notes(said)).toEqual([
@@ -329,14 +329,7 @@ group('one point', () => {
 
   it('counts a run’s range ends as a fragment', () => {
     expect(endCountText(held)).toBe('non-compliant at 1 of 2 range ends');
-    const [, allOk] = runConditions(
-      ranged({ floor: 0.5 }),
-      device,
-      [tt, ss],
-      noDevices,
-      undefined,
-      tt,
-    );
+    const [, allOk] = runConditions(ranged({ floor: 0.5 }), device, [tt, ss], noDevices, tt);
     expect(endCountText(allOk)).toBe('compliant at both range ends');
   });
 });
@@ -519,7 +512,7 @@ group('why a point has no verdict that passes', () => {
 
   it('gives the text of each item that the verdict rests on, and nothing where it complies', () => {
     const doc = sheet(file);
-    const [base] = runConditions(doc, libraryDevice, [tt], noDevices, undefined, tt);
+    const [base] = runConditions(doc, libraryDevice, [tt], noDevices, tt);
     base.points.forEach((p, k) => {
       const said = reasons(base, doc)[k];
       const failed = p.verdict?.failed ?? [];
@@ -531,7 +524,7 @@ group('why a point has no verdict that passes', () => {
   it('gives each point of a condition that was not run what stopped it', () => {
     const doc = sheet(file);
     const sf = key('sf', 27);
-    const runs = runConditions(doc, libraryDevice, [tt, sf], noDevices, undefined, tt);
+    const runs = runConditions(doc, libraryDevice, [tt, sf], noDevices, tt);
     const all = reasons(runs[1], doc, runs[0]);
     expect(all.length).toBeGreaterThan(1);
     for (const said of all)
@@ -549,7 +542,7 @@ group('why a point has no verdict that passes', () => {
     const said = (change: (f: FileSheet) => FileSheet, index: number): string[] => {
       const { lines: doc } = readSheet(change(wholeFile(file.replace('.json', ''))));
       const keys = [tt, key('ff', -40)];
-      const runs = runConditions(doc!, libraryDevice, keys, noDevices, undefined, tt);
+      const runs = runConditions(doc!, libraryDevice, keys, noDevices, tt);
       return reasons(runs[index], doc!, runs[0])[0];
     };
     const twice = said((f) => ({ ...f, checks: [...f.checks!, f.checks![0]] }), 1);
@@ -584,7 +577,7 @@ group('why a point has no verdict that passes', () => {
 
   it('says that the design point has no design where a condition waits on it', () => {
     const doc = withNumbers(sheet(file), { 'in.gm_id': 60 });
-    const runs = runConditions(doc, libraryDevice, [tt, key('ff', -40)], noDevices, undefined, tt);
+    const runs = runConditions(doc, libraryDevice, [tt, key('ff', -40)], noDevices, tt);
     for (const said of reasons(runs[1], doc, runs[0]))
       expect(said).toEqual(['The design point is undetermined.']);
     // At the condition where the design is sized, a range end waits on the design point.
@@ -602,7 +595,7 @@ group('why a point has no verdict that passes', () => {
         },
       ),
     );
-    const runs = runConditions(doc, device, [tt, ss], noDevices, undefined, tt);
+    const runs = runConditions(doc, device, [tt, ss], noDevices, tt);
     expect(runs.map((r) => r.points[0].verdict?.verdict)).toEqual(['undetermined', 'undetermined']);
     const agg = aggregateConditionRuns(runs);
     expect(agg.verdict?.verdict).toBe('undetermined');
@@ -627,39 +620,40 @@ group('why a condition was not run', () => {
         kind: 'absent-condition',
         device: 'nch_tail',
         missing: 'device',
-        block: 'tailblk',
+        transistors: ['tail'],
       }),
     ).toEqual([
-      'Block tailblk names the device nch_tail, and no table of nch_tail is loaded.',
+      'Transistor tail names the device nch_tail, and no table of nch_tail is loaded.',
       'So the engine did not run this condition.',
       'Load a table of nch_tail at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
-    // A device that a block names, loaded without a table here: the blocks sized on it are named.
-    const blocks = (names: string[]) =>
+    // A device that a transistor names, loaded without a table here: the transistors sized on it are named.
+    const sizedOn = (transistors: string[]) =>
       issue({
         kind: 'absent-condition',
         device: 'nch_tail',
         missing: 'condition',
-        block: names[0],
-        blocks: names,
+        transistors,
       })[1];
-    expect(blocks(['tailblk'])).toBe('Block tailblk is sized on nch_tail.');
-    expect(blocks(['tailblk', 'bias'])).toBe('Blocks tailblk and bias are sized on nch_tail.');
+    expect(sizedOn(['tail'])).toBe('Transistor tail is sized on nch_tail.');
+    expect(sizedOn(['tail', 'bias.ref'])).toBe(
+      'Transistors tail and bias.ref are sized on nch_tail.',
+    );
     // The caller says how a binding is written; the binding as stored is the default above.
     const unbound: ConditionIssue = {
       kind: 'absent-condition',
       device: 'family:tail',
       missing: 'device',
-      block: 'tailblk',
+      transistors: ['tail'],
     };
     const named = (b: string) => (b === 'family:tail' ? 'nch_tail · pdk' : b);
     expect(lines(conditionIssueText(unbound, ss, device, undefined, named))).toEqual([
-      'Block tailblk names the device nch_tail · pdk, and no table of nch_tail · pdk is loaded.',
+      'Transistor tail names the device nch_tail · pdk, and no table of nch_tail · pdk is loaded.',
       'So the engine did not run this condition.',
       'Load a table of nch_tail · pdk at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
     expect(issue(unbound)[0]).toBe(
-      'Block tailblk names the device family:tail, and no table of family:tail is loaded.',
+      'Transistor tail names the device family:tail, and no table of family:tail is loaded.',
     );
     expect(issue({ kind: 'ambiguous-condition', device: 'nmos_demo' })).toEqual([
       'More than one table of the device nmos_demo claims ss\u00a0·\u00a0125\u00a0°C, so the engine did not run this condition.',
@@ -675,15 +669,6 @@ group('why a condition was not run', () => {
     expect(issue({ kind: 'no-design', reason: 'no-base' })).toEqual([
       'No condition is chosen for sizing the design, so the engine did not run ss\u00a0·\u00a0125\u00a0°C.',
       'Choose the condition at which the engine sizes the design.',
-    ]);
-    expect(
-      issue({
-        kind: 'assumed-level',
-        names: [{ kind: 'value', path: [], name: 'V_d' }],
-      }),
-    ).toEqual([
-      'The engine does not check the sized design at ss\u00a0·\u00a0125\u00a0°C, because V_d is marked assumed.',
-      'Write the relation that sets V_d, or mark it independent where nothing on the sheet sets it.',
     ]);
     expect(issue({ kind: 'runtime-evaluation', on: [] })).toEqual([]);
     expect(issue({ kind: 'invalid-sheet-or-ref', on: [] })).toEqual([]);
@@ -705,8 +690,9 @@ group('why a condition was not run', () => {
   it('puts a finding the sheet shows on another item on the item its place names', () => {
     // An override of a name the child does not have: the sheet's own run shows it under the
     // child's input; the condition has no such item, so it goes on the block's own.
-    const doc = sheet('otas/five-transistor-ota.json');
-    doc.blocks![0].params = { ...doc.blocks![0].params, nope: '1' };
+    const ota = sheet('otas/five-transistor-ota.json');
+    const blocks = ota.blocks.map((b) => ({ ...b, params: { ...b.params, nope: '1' } }));
+    const doc = { ...ota, blocks };
     const run = runCondition(doc, libraryDevice, tt, noDevices);
     expect(run.state === 'not-evaluated' && run.issues.map((i) => 'on' in i && i.on)).toEqual([
       [{ kind: 'sheet', path: ['bias'], name: '' }],
@@ -724,7 +710,7 @@ group('why a condition was not run', () => {
 
 group('the aggregate from real runs', () => {
   it('reads the counts of a set of conditions', () => {
-    const runs = runConditions(ranged(), device, [tt, ss], noDevices, undefined, tt);
+    const runs = runConditions(ranged(), device, [tt, ss], noDevices, tt);
     const agg = aggregateConditionRuns(runs);
     expect(read(checkedPointsText(agg.checkedPoints).lines)).toEqual([
       'The sized design is compliant at 4 of 6 points and non-compliant at 2.',
@@ -740,7 +726,7 @@ group('the aggregate from real runs', () => {
       retag(scaleQuantities(table, { id: 0.3 }), 'ff', -40),
     ]);
     const doc = sheet('otas/folded-cascode-ota.json');
-    const [, held] = runConditions(doc, skewed, [tt, key('ff', -40)], noDevices, undefined, tt);
+    const [, held] = runConditions(doc, skewed, [tt, key('ff', -40)], noDevices, tt);
     expect(held.points[0].verdict?.verdict).toBe('undetermined');
     expect(lines(pointText({ run: held, index: 1, device: skewed, doc }))).toEqual([
       'At ff\u00a0·\u00a0−40\u00a0°C, range end CM_dc=lo sets CM_dc to 1\u00a0V.',
@@ -752,7 +738,7 @@ group('the aggregate from real runs', () => {
     const ff = key('ff', -40);
     /** The checked condition's issue, its text, and each range end of the design point. */
     const checkedOver = (doc: LinedSheet) => {
-      const [base, held] = runConditions(doc, libraryDevice, [tt, ff], noDevices, undefined, tt);
+      const [base, held] = runConditions(doc, libraryDevice, [tt, ff], noDevices, tt);
       expect(held.state).toBe('not-evaluated');
       const issues = held.state === 'not-evaluated' ? held.issues : [];
       expect(issues).toHaveLength(1);
@@ -769,7 +755,7 @@ group('the aggregate from real runs', () => {
     it('is said to have none where only the circuit without drain effects is proved', () => {
       const low = withParams(sheet('otas/degenerated-differential-pair.json'), { CM_dc: 0.3 });
       const said = (doc: LinedSheet): string[] => {
-        const runs = runConditions(doc, libraryDevice, [tt, ff], noDevices, undefined, tt);
+        const runs = runConditions(doc, libraryDevice, [tt, ff], noDevices, tt);
         return runs.flatMap((run) =>
           run.points.flatMap((_, index) => {
             if (index === 0 && run.key === tt) return [];
@@ -827,7 +813,7 @@ group('the aggregate from real runs', () => {
       });
       const { issue, text, ends } = checkedOver({
         ...doc,
-        operatingRange: [{ name: 'lo', set: { [namedIn(doc, 'V(out)')]: '0.9' } }],
+        operatingAxes: [{ param: namedIn(doc, 'V(out)'), lo: '0.9', hi: '1.6' }],
       });
       const device = { kind: 'device', path: ['out'], name: 'givens' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
@@ -849,9 +835,7 @@ group('the aggregate from real runs', () => {
       equations: [...f.equations!, { name: 'y', expr: '1/0' }],
     }));
     const keys = [tt, key('ss', 125), key('ff', -40)];
-    const agg = aggregateConditionRuns(
-      runConditions(doc, libraryDevice, keys, noDevices, undefined, tt),
-    );
+    const agg = aggregateConditionRuns(runConditions(doc, libraryDevice, keys, noDevices, tt));
     expect(agg.marginPoints).toEqual({ read: 0, unreadable: 9, notCalculated: 0, total: 9 });
     expect(lines(tightestText(agg, libraryDevice))).toEqual([
       'The engine read no margin at any point.',

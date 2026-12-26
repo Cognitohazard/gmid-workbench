@@ -21,8 +21,8 @@ vi.mock('./circuit', async (importOriginal) => {
     },
   };
 });
-vi.mock('./structure', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./structure')>();
+vi.mock('./graph', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./graph')>();
   return {
     ...real,
     searchPlan: (...a: Parameters<typeof real.searchPlan>) => {

@@ -4,13 +4,13 @@
 // names and no values. Pure; zero DOM.
 
 import { currentInto } from '@gmid/circuit-drawing';
-import { placedName, portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
+import { portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, scale, type Poly } from './linear';
-import { GROUND, childPath, type DeviceNodes } from './types';
+import { nodesOn, GROUND, childPath } from './types';
 
 /** A direct current at a node: the drain or source of a transistor, or one end of a component. */
 export type NodeCurrent = {
-  /** What carries it, as a message names it: `in.d`, `pair[1].s`, `rbias`. */
+  /** What carries it, as a message names it: `in.d`, `bias.ref.s`, `rbias`. */
   readonly terminal: string;
   /** Which way it flows where the current of its part is positive: 1 into the node, -1 out of it. A
    *  positive current of a component flows from its first node to its second. */
@@ -18,10 +18,7 @@ export type NodeCurrent = {
 } & (
   | {
       readonly device: FlatDevice;
-      readonly on: DeviceNodes;
       readonly end: 'd' | 's';
-      /** The placement, as a message names it: `in`, `pair[1]`. */
-      readonly placed: string;
     }
   | { readonly element: FlatElement }
 );
@@ -36,13 +33,10 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
     else out.set(w, [c]);
   };
   for (const device of devices.filter((d) => !d.line.capacitor))
-    device.wires.forEach((on, i) => {
-      const placed = placedName(device, i);
-      for (const end of ['d', 's'] as const) {
-        const into = currentInto(device.line.polarity, end);
-        put(on[end], { terminal: `${placed}.${end}`, into, device, on, end, placed });
-      }
-    });
+    for (const end of ['d', 's'] as const) {
+      const into = currentInto(device.line.polarity, end);
+      put(device.on[end], { terminal: `${device.name}.${end}`, into, device, end });
+    }
   for (const e of elements) {
     if (e.idle || e.element.kind === 'C') continue;
     const terminal = childPath(e.sheet.inst, e.element.name);
@@ -109,9 +103,7 @@ function feedsThroughResistors(
   oneWay: ReadonlyMap<string, readonly string[]>,
 ): Map<string, string> {
   const ports = new Set(portsOf(flat.sheets[0]));
-  const taken = new Set(
-    flat.devices.flatMap(({ wires }) => wires.flatMap(({ d, g, s }) => [d, g, s])),
-  );
+  const taken = new Set(flat.devices.flatMap(({ on: { d, g, s } }) => [d, g, s]));
   const rank = (w: string): number => (ports.has(w) ? 0 : (currents.get(w)?.length ?? 0));
   const out = new Map<string, string>();
   for (const [w, nodes] of oneWay) {
@@ -163,11 +155,8 @@ export function nodeRules(
   const oneWay = oneWayNodes(flat, at, currentOf);
   const driven = drivenPorts(flat);
   const ports = new Set(portsOf(flat.sheets[0]));
-  // An earlier sheet states each supply as the voltage of a node, so a resistor that leads nowhere in it is
-  // a mistake. A sheet file can leave a supply to find, and then the resistors tell which node it is.
-  const feeds = flat.sheets[0].doc.fromFile
-    ? feedsThroughResistors(flat, at, oneWay)
-    : new Map<string, string>();
+  // A sheet can leave a supply to find, and then the resistors tell which node it is.
+  const feeds = feedsThroughResistors(flat, at, oneWay);
   const parts = new Set(flat.unsupported.flatMap(({ currentAt }) => currentAt));
   const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
     if (parts.has(w)) return 'part';
@@ -253,7 +242,7 @@ export function freeNodes(
         if (rule === 'part')
           return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
         const beyond = currents.flatMap((c) => {
-          if ('device' in c) return c.into === way ? [c.on[c.end === 'd' ? 's' : 'd']] : [];
+          if ('device' in c) return c.into === way ? [c.device.on[c.end === 'd' ? 's' : 'd']] : [];
           return (pushes(c) && holds(c.element, w)) || [];
         });
         const free = beyond.map(freeFrom);
@@ -279,13 +268,10 @@ export function freeNodes(
  *  it. */
 export type SlopeName = 'gm' | 'gds' | 'gmb';
 
-/** A slope that the balances read, and the placement of the transistor whose it is. */
+/** A slope that the balances read, and the transistor whose it is. */
 export interface Slope {
   readonly slope: SlopeName;
   readonly device: FlatDevice;
-  readonly on: DeviceNodes;
-  /** The placement, as a message names it: `in`, `pair[1]`. */
-  readonly placed: string;
 }
 
 /** A circuit, with what sets the voltages of its nodes from outside. */
@@ -303,9 +289,9 @@ export interface DrivenCircuit {
   readonly currentOf: SourceValue;
 }
 
-/** The term of a form that stands for a current: `i(in)`, `i(pair[1])`, `i(rbias)`. */
+/** The term of a form that stands for a current: `i(in)`, `i(rbias)`. */
 export const currentTermOf = (c: NodeCurrent): string =>
-  `i(${'device' in c ? c.placed : c.terminal})`;
+  `i(${'device' in c ? c.device.name : c.terminal})`;
 
 /** How the balances of a circuit change with its unknowns. */
 export interface BalanceChanges {
@@ -345,7 +331,8 @@ export function balanceChanges(
     if ('device' in c) {
       // A higher gate, drain or body voltage makes the current of an n-channel transistor larger, and
       // that of a p-channel transistor smaller. A higher source voltage does the reverse.
-      const { device, on, placed } = c;
+      const { device } = c;
+      const { name, on } = device;
       const sign = device.line.polarity === 'p' ? -k : k;
       const has = slopesOf(device);
       for (const [slope, by] of [
@@ -354,8 +341,8 @@ export function balanceChanges(
         ['gmb', on.b],
       ] as const) {
         if (!has.has(slope)) continue;
-        const symbol = `${slope}(${placed})`;
-        slopes.set(symbol, { slope, device, on, placed });
+        const symbol = `${slope}(${name})`;
+        slopes.set(symbol, { slope, device });
         change(row, by, scale(atomPoly(symbol), sign));
         change(row, on.s, scale(atomPoly(symbol), -sign));
       }
@@ -369,9 +356,7 @@ export function balanceChanges(
     } else if (element.kind === 'V') change(row, currentTermOf(c), constPoly(k));
   };
 
-  for (const { wires } of flat.devices)
-    for (const { d, g, s, b } of wires)
-      for (const w of [d, g, s, b]) if (!known(w)) unknowns.add(w);
+  for (const { on } of flat.devices) for (const w of nodesOn(on)) if (!known(w)) unknowns.add(w);
   const currents = new Map<string, NodeCurrent>();
   for (const [w, { currents: list, rule }] of nodeRules(flat, currentOf)) {
     for (const c of list) currents.set(currentTermOf(c), c);

@@ -45,14 +45,14 @@ describe('the currents at each node', () => {
     });
   });
 
-  it('leaves out a resistor in series with a capacitor, and names each placement of a pair', () => {
-    const flat = flatOf({ pair: ['n a in t gnd', 'n b in t gnd'], rz: 'R a z idle', c: 'C z b' });
+  it('leaves out a resistor in series with a capacitor, and names each transistor of a pair', () => {
+    const flat = flatOf({ Ma: 'n a in t gnd', Mb: 'n b in t gnd', rz: 'R a z idle', c: 'C z b' });
     expect([...currentsAt(flat).keys()]).toEqual(['a', 't', 'b']);
     expect(
       currentsAt(flat)
         .get('t')!
         .map((c) => c.terminal),
-    ).toEqual(['pair[0].s', 'pair[1].s']);
+    ).toEqual(['Ma.s', 'Mb.s']);
   });
 });
 
@@ -111,7 +111,8 @@ describe('a node between the known voltages of a circuit', () => {
 
   it('is free where nothing brings current to it, and where something outside can', () => {
     expect(free({ m: 'n vdd g gnd gnd' }, 'g')).toEqual({ below: 'g', above: 'g' });
-    expect(free({ r: 'R port g' }, 'g', { ports: ['port'] })).toEqual({
+    const divided = { r: 'R port g', m: 'n vdd g gnd gnd' };
+    expect(free(divided, 'g', { ports: ['port'] })).toEqual({
       below: 'port',
       above: 'port',
     });
@@ -182,9 +183,9 @@ describe('how the currents of a node are read', () => {
     expect(rules({ a: 'n gnd ia t gnd', i: 'I t gnd' }).t).toBe('balanced');
   });
 
-  it('is stuck in front of a resistor that leads nowhere, and not in front of one to a port', () => {
+  it('is fed at the end of a resistor that nothing else is on, and at a port behind one', () => {
     const open = { a: 'n gnd ia s gnd', r: 'R s x' };
-    expect(rules(open)).toEqual({ gnd: 'held', s: 'stuck', x: 'balanced' });
+    expect(rules(open)).toEqual({ gnd: 'held', s: 'balanced', x: 'fed' });
     expect(rules(open, ['x'])).toEqual({ gnd: 'held', s: 'balanced', x: 'fed' });
   });
 });
@@ -230,7 +231,8 @@ describe('how each balance changes with the node voltages', () => {
 describe('a statement about currents', () => {
   it('changes with the voltages as the balance that it repeats', () => {
     const flat = flatOf({
-      pair: ['n a in t gnd', 'n b in t gnd'],
+      Ma: 'n a in t gnd',
+      Mb: 'n b in t gnd',
       load: 'p a bias vdd vdd',
       rt: 'R t gnd',
       va: 'V a c',
@@ -253,7 +255,7 @@ describe('a statement about currents', () => {
     // The currents that leave each node: the drain of an n-channel transistor takes its current, and
     // the drain of a p-channel one brings it.
     const plain = of([]);
-    const said = of(['a', 't'], '+i(pair[0]) -i(load) +i(va)', '-i(pair[0]) -i(pair[1]) +i(rt)');
+    const said = of(['a', 't'], '+i(Ma) -i(load) +i(va)', '-i(Ma) -i(Mb) +i(rt)');
     expect(said.has('a')).toBe(false);
     expect(said.get('line(0)')).toEqual(plain.get('a'));
     expect(said.get('line(1)')).toEqual(plain.get('t'));

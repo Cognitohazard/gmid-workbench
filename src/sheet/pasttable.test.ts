@@ -8,7 +8,7 @@ import { signedMirrorDemo, withColumns } from '../demo';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
 import { describe as wordsOf, findingLines, lineText, standardProblems } from './describe';
-import { evaluateLines } from './eval';
+import { evaluateSheet } from './eval';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
@@ -28,7 +28,7 @@ const run = (
   n: DeviceTable = table,
   p: DeviceTable = signedMirrorDemo(n),
 ): SheetResult =>
-  evaluateLines(
+  evaluateSheet(
     sheet,
     n,
     Object.assign((name: string) => ({ n, p })[name], {

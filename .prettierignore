@@ -14,6 +14,7 @@ src/sheet/fixtures/library.pin.json
 # Sheet files keep the layout of their writer (src/sheet/file/write.ts), one transistor on a line.
 sheets/
 src/sheet/file/fixtures/
+src/sheet/file/convert/fixtures/
 # Prose is authored by hand; don't reflow it.
 *.md
 # Python tooling is formatted by ruff conventions, not prettier.

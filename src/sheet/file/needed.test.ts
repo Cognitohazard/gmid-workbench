@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../../demo';
 import { countStatements } from '../count';
 import { lineText, verdictReason } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { table, wholeFile } from '../library.fixtures';
 import type { SheetResult } from '../types';
 import { ota } from './circuits.fixtures';
@@ -19,7 +19,7 @@ const run = (file: FileSheet): SheetResult => {
   const lines = linesOfFile(file);
   const { left, tooMany, noRange } = countStatements(lines);
   expect([left, tooMany, noRange]).toEqual([[], [], []]);
-  return evaluateLines(lines, table, byName);
+  return evaluateSheet(lines, table, byName);
 };
 const find = (name: string, unit: string) => ({ name, owner: 'choice', value: 'find', unit });
 const searching = (name: string, unit: string, over: object = {}): FileSheet =>

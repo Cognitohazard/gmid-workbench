@@ -28,11 +28,9 @@ import {
   type CheckMargin,
   type Line,
   type LinedSheet,
-  type SheetDoc,
   type SheetVar,
 } from '../sheet';
 import {
-  findOrderOf,
   type AllowedBy,
   type FeasibleRange,
   type FindRange,
@@ -46,14 +44,12 @@ import {
 
 /** What the words of a result name their items from. */
 export interface FindWords {
-  /** The sheet the lengths were found for. */
-  readonly doc: SheetDoc | LinedSheet;
+  /** The sheet that the length was found for. */
+  readonly doc: LinedSheet;
   /** The checked conditions: a place names its condition where there is more than one. */
   readonly keys: readonly ConditionKey[];
   /** The device whose conditions name the place (conditionWords). */
   readonly device?: CharacterizedDevice;
-  /** The sheet a block includes by reference, for the labels of its checks. */
-  readonly resolve?: (ref: string) => SheetDoc | undefined;
 }
 
 /** A requirement whose margin moves by less than this over the whole range is not one that the
@@ -94,7 +90,7 @@ const fineMargin = (m: CheckMargin): string =>
 
 /** A requirement by the name the sheet gives it. */
 export const limitName = (l: Limit, w: FindWords): Line =>
-  l.id === undefined ? t`no answer` : [nm(checkLabelOf(w.doc, l.id, w.resolve))];
+  l.id === undefined ? t`no answer` : [nm(checkLabelOf(w.doc, l.id))];
 
 /** Where a limit applies, after "at": "ff · 125 °C, CM_dc = 1.25 V". The condition is named only
  *  where several are checked, and the design's own values are named only where nothing else is. */
@@ -216,8 +212,6 @@ export function setByText(l: LengthFound, w: FindWords): Line {
       return t`no length${tried} has an answer`;
     case 'no-length':
       return noLengthText(n);
-    case 'waits':
-      return t`waits for ${nm(paramLabelOf(w.doc, n.on))}`;
   }
 }
 
@@ -254,8 +248,6 @@ export function noLengthClause(l: LengthFound, w: FindWords): Line {
       return t`the design has no answer at any ${name} ${place}`;
     case 'no-length':
       return noLengthReason(n, l.name, w);
-    case 'waits':
-      return t`${name} waits for ${nm(paramLabelOf(w.doc, n.on))}`;
     case undefined:
       return t`no ${name} was found`;
   }
@@ -297,26 +289,6 @@ const nextLength = (l: LengthFound): string =>
 const hardly = (l: Limit, span: MarginSpan, w: FindWords): Line =>
   t`Over all lengths, the margin of ${limitName(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`;
 
-/** What a search that found nothing says of the lengths found after this one, which it had at their
- *  typed values: the values, and the end of a fix that types another. No other value was tried, so
- *  neither says that one gives a length. */
-function later(l: LengthFound, w: FindWords): { was: Line[]; start?: Line } {
-  const order = findOrderOf(w.doc);
-  const names = order.slice(order.indexOf(l.name) + 1);
-  if (!names.length) return { was: [] };
-  const at = names.map(
-    (n, i) =>
-      t`${nm(paramLabelOf(w.doc, n))} ${i ? '' : 'was '}at ${lengthText(l.beside[n] ?? NaN)}`,
-  );
-  const one = names.length === 1;
-  return {
-    was: [t`In this search, ${andLines(at)}, the ${one ? 'length' : 'lengths'} you typed.`],
-    start: one
-      ? t`start ${nm(paramLabelOf(w.doc, names[0]))} at a different length`
-      : t`start one of these at a different length`,
-  };
-}
-
 /** Why a search found nothing, in sentences that end with what to change. */
 function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   const [why, ...rest] = whyNoLength(n, l, w);
@@ -325,12 +297,6 @@ function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
 
 function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   const name = nm(paramLabelOf(w.doc, l.name));
-  const { was, start } = later(l, w);
-  /** The fix, last: what to change, or where to start a length that is found later. */
-  const fix = (change: string, listed = change): Line[] => [
-    ...was,
-    start ? t`${listed}, or ${start}.` : t`${change}.`,
-  ];
   switch (n.why) {
     case 'conflict': {
       const weak = [n.near, n.far].find((a) => a.id !== undefined && hardlyMoves(a.span));
@@ -338,17 +304,14 @@ function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
       return [
         opening(conflictLine(n, l, w)),
         ...(weak
-          ? [hardly(weak, weak.span, w), ...fix('Change another choice to raise that margin')]
+          ? [hardly(weak, weak.span, w), t`Change another choice to raise that margin.`]
           : [
               ...(n.short && n.short.marginPct < 0 && at !== undefined
                 ? [
                     t`At ${lengthText(at)}, the ${limitName(n.near, w)} misses its limit by ${checkMarginText(n.short).slice(1)} ${atPlace(n.near, w)}.`,
                   ]
                 : []),
-              ...fix(
-                'Change one of these two requirements, or another choice',
-                'Change one of these two requirements or another choice',
-              ),
+              t`Change one of these two requirements, or another choice.`,
             ]),
       ];
     }
@@ -358,20 +321,16 @@ function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
           t`${limitName(n.by, w)} fails ${atPlace(n.by, w)} at every length ${searchedPlace(l, w)}.`,
         ),
         ...(hardlyMoves(n.span)
-          ? [hardly(n.by, n.span, w), ...fix('Change another choice to raise that margin')]
+          ? [hardly(n.by, n.span, w), t`Change another choice to raise that margin.`]
           : [
               t`Its best margin is ${checkMarginText(n.best)}, at ${lengthText(n.best.at)}.`,
-              ...fix(
-                'Change this requirement, or another choice',
-                'Change this requirement or another choice',
-              ),
+              t`Change this requirement, or another choice.`,
             ]),
       ];
     case 'no-answer':
       return [
         t`The design has no answer ${atPlace(n.by, w)} at any length ${searchedPlace(l, w)}.`,
         ...(n.by.reason ?? []),
-        ...(start ? [...was, upperFirst(t`${start}, or change another choice.`)] : []),
       ];
     case 'no-length':
       if (n.around) return noLengthInRange(n, l, w);
@@ -381,10 +340,6 @@ function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
             t`${upperFirst(noTableLength(n, w))}.`,
             t`Type ${name}${n.apart ? ', or simulate one table at a length of the other' : ''}.`,
           ];
-    case 'waits':
-      return [
-        t`${name} is found after ${nm(paramLabelOf(w.doc, n.on))}, and no value was found for that.`,
-      ];
   }
 }
 
@@ -442,25 +397,23 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
 /** What a result claims without the length that is worth a simulation. */
 export function claimLines(l: LengthFound, w: FindWords): Line[] {
   if (l.none) return noLengthLines(l.none, l, w);
-  const { value, range, by, reasons, unmoved, beside } = l;
+  const { value, range, by, reasons, unmoved } = l;
   if (value === undefined || !range) return [];
-  const others = Object.entries(beside).map(
-    ([n, v]) => t`${nm(paramLabelOf(w.doc, n))} at ${lengthText(v)}`,
-  );
-  const lead = others.length
-    ? t`With ${andLines(others)}, ${lengthText(value)}`
-    : t`${lengthText(value)}`;
   // An advisory requirement does not limit the length, so it can fail at this one.
   const critical = w.doc.checks.some((c) => c.kind === 'advisory') ? 'critical ' : '';
   const every = `every ${unmoved.length ? 'other ' : ''}${critical}requirement`;
   const lines: Line[] = [];
   if (by)
-    lines.push(t`${lead} passes ${every}.`, ...oneStep(l, range, by, w), ...leftOutLines(range, w));
+    lines.push(
+      t`${lengthText(value)} passes ${every}.`,
+      ...oneStep(l, range, by, w),
+      ...leftOutLines(range, w),
+    );
   else {
     const table = endsAtTable(l);
     const of = isPart(l) ? 'that was tried' : table ? 'of the table' : 'of the range';
     lines.push(
-      t`${lead} is the ${PREFERRED[l.prefer]} length ${of}, and it passes ${every}.`,
+      t`${lengthText(value)} is the ${PREFERRED[l.prefer]} length ${of}, and it passes ${every}.`,
       ...leftOutLines(range, w),
       ...(table
         ? [t`To get a ${other[l.prefer]} length, write a requirement or type a range.`]

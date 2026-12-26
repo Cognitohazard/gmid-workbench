@@ -28,7 +28,6 @@ import {
   type ConditionValue,
   type LinedSheet,
   type QAWarning,
-  type SheetDoc,
   type TableStart,
 } from '@gmid/mostab-core';
 import type { FoundFile } from './places';
@@ -313,19 +312,18 @@ export interface BoundPart {
 
 /** The parts of a sheet, at any depth, whose device binding is one that `isAsked` is true for. */
 export function partsBoundTo(
-  doc: SheetDoc | LinedSheet | undefined,
+  doc: LinedSheet | undefined,
   isAsked: (binding: string) => boolean,
   at = '',
 ): BoundPart[] {
   if (!doc) return [];
-  const lines = 'transistors' in doc ? doc.transistors : [];
   const own = (parts: readonly { name: string; device?: string }[], kind: BoundPart['kind']) =>
     parts
       .filter(({ device }) => device !== undefined && isAsked(device))
       .map(({ name }) => ({ kind, path: at + name }));
   return [
-    ...own(lines, 'transistor'),
-    ...(doc.blocks ?? []).flatMap((b) => [
+    ...own(doc.transistors, 'transistor'),
+    ...doc.blocks.flatMap((b) => [
       ...own([b], 'block'),
       ...partsBoundTo(b.doc, isAsked, `${at}${b.name}.`),
     ]),

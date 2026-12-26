@@ -14,7 +14,6 @@ import {
   withParams,
 } from './index';
 import type { FileParam, FileSheet } from './file';
-import { wholeOlder } from './file/older.fixtures';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { linesWithLibrary, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
@@ -308,21 +307,6 @@ describe('the device-property view on a composed sheet', () => {
     const own = load.results.filter((x) => x.name.startsWith('in__'));
     expect(own.length).toBeGreaterThan(0);
     for (const r of own) expect(r.relPerPct ?? 0).toBe(0);
-  });
-
-  it('counts the places one sizing stands in: both sides of a pair move together', () => {
-    const view = devicePropertySensitivities(
-      wholeOlder('otas/differential-pair-tail'),
-      table,
-      undefined,
-      {},
-    );
-    expect(new Set(view.columns.filter((c) => c.device === 'in').map((c) => c.placements))).toEqual(
-      new Set([2]),
-    );
-    expect(
-      view.columns.filter((c) => c.device === 'tail').every((c) => c.placements === undefined),
-    ).toBe(true);
   });
 
   it('marks a solved value whose own relation reads a small-signal property', () => {

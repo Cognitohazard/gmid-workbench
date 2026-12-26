@@ -109,11 +109,7 @@ export function solveFailureOf(c: Cause): SolveFailure {
         why: 'malformed',
         message,
       };
-    case 'statement-false':
-      return { kind: 'declaration-false', param: c.data.param, message };
     case 'cannot-evaluate':
-      // A hold that gives no number where the design is sized is a false declaration.
-      if (c.data.hold) return { kind: 'declaration-false', param: c.data.hold.param, message };
       // A relation that gives no number across the stretch is a search that did not settle.
       if (c.data.unevaluable)
         return {

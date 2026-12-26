@@ -8,19 +8,18 @@ import {
   sheetFile,
   sizedDevices,
   type LinedSheet,
-  type SheetDoc,
   type SheetResult,
 } from '../sheet';
-import { asLines, transistorsIn } from '../sheet/lines';
+import { transistorsIn } from '../sheet/lines';
 
 export const GOAL = 'gate area';
 
-/** W times L of every transistor of the design that `result` is a run of, each placement counted [m²].
+/** W times L of every transistor of the design that `result` is a run of, together [m²].
  *  Undefined where the design has no transistor, or where one of them has no size. `doc` has its blocks
  *  resolved. A block that is not resolved also leaves no area, because its transistors are not known. */
-export function gateArea(doc: SheetDoc | LinedSheet, result: SheetResult): number | undefined {
-  const areas = new Map(sizedDevices(doc, result).map((d) => [d.device, d.W * d.L * d.placements]));
-  const area = transistorsIn(asLines(doc)).reduce(
+export function gateArea(doc: LinedSheet, result: SheetResult): number | undefined {
+  const areas = new Map(sizedDevices(result).map((d) => [d.device, d.W * d.L]));
+  const area = transistorsIn(doc).reduce(
     (sum, { device, line }) => sum + ((line && areas.get(device || OWN_DEVICE)) ?? NaN),
     0,
   );

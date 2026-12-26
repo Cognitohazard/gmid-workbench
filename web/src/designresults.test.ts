@@ -49,7 +49,7 @@ function designOf(file: FileSheet, selection: CornerSelection = NOMINAL): Design
   const design = countedDesign(pairOf(file))!;
   const { lines } = design.counted;
   const { keys, base, doc } = selectionRun(device, lines, selection);
-  const runs = runConditions(doc, device, keys, () => device, undefined, base);
+  const runs = runConditions(doc, device, keys, () => device, base);
   return calculatedDesign(design, runs, device);
 }
 
@@ -173,8 +173,8 @@ describe('the results of two designs', () => {
       const damaged = structuredClone(amplifier());
       damage(damaged, next);
       const file = JSON.parse(JSON.stringify(damaged)) as FileSheet;
+      if (!sheetFile.readSheet(file as unknown).lines) continue;
       const design = countedDesign(pairOf(file));
-      if (!design) continue;
       const other = calculatedDesign(design, [], device);
       resultRows(other, now, true);
       resultRows(now, other, false);

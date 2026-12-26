@@ -9,7 +9,7 @@ import type { LineLaw } from './laws';
 import { add, constantOf, factorsOf, rankOf, type Poly } from './linear';
 import { ONE, Sums, negative, productOf, times, type Product, type Sloped } from './products';
 import type { EqualStatement } from './plan';
-import type { Level } from './structure';
+import type { Level } from './meaning';
 import { childPath } from './types';
 
 /** The unknown that stands for the current of a component. A positive one flows from its first node to

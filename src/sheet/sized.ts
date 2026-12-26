@@ -29,14 +29,12 @@ import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import { takesBias } from './bias';
 import { countStatements } from './count';
-import type { SizedHardware } from './coverage';
 import { flatCircuit, statedAt } from './flat';
 import {
   isLine,
   mapMembers,
   type KeptNumber,
   type LinedSheet,
-  type LinedVar,
   type SizedFrom,
   type Statement,
   type TransistorLine,
@@ -45,8 +43,10 @@ import { quantityText } from './quantity';
 import { ENDS, Relations, type Said, type StatementPlace } from './relations';
 import { NO_WARN, evalFinite } from './scalar';
 import { typedReads } from './typedreads';
-import { partsOf, type Level } from './structure';
+import { partsOf, type Level } from './meaning';
 import {
+  withParams,
+  type SheetVar,
   ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
@@ -57,10 +57,21 @@ import {
   sameStructure,
   structureOrigin,
   withDots,
+  type RangeEndReport,
   type SheetBlockReport,
   type SizingReport,
 } from './types';
 import { nodeId } from './voltages';
+
+/** A sized design as lines, with what had to be assumed for it. */
+export interface SizedHardware {
+  readonly doc: LinedSheet;
+  /** The transistors that keep the current of the design point, as from an ideal source, because the sheet
+   *  doesn't say where their current comes from. */
+  readonly assumedSource: readonly string[];
+  /** The node voltages that the design point gives no number for, so nothing can hold them. */
+  readonly unrecorded: readonly string[];
+}
 
 /** One sheet of a design point, or one transistor of it. The top sheet and each block have this form. */
 interface DesignPoint {
@@ -374,7 +385,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   };
   for (const { path, line } of placed.keys()) {
     const id = line?.states.id;
-    if (!id || readsResult(tree.reads(id.written, path, false).ids)) plan.assumed.add(path);
+    if (!id || readsResult(tree.reads(id.expr, path, false).ids)) plan.assumed.add(path);
   }
   const rank = (lv: Level): number => (states(lv) ? 0 : isOnSupply(lv) ? 1 : 2);
   const byRank = (a: Level, b: Level): number => rank(a) - rank(b);
@@ -455,7 +466,7 @@ const nameOfNumber = (expr: string): string =>
 /** The numbers of the design point that the lines of one sheet read, each as a value of that sheet. Another
  *  design of the sheet then has other values and the same expressions. */
 class Numbers {
-  readonly values: LinedVar[] = [];
+  readonly values: SheetVar[] = [];
 
   /** The name of a number, which `expr` has at the design point. Equal voltages, currents and components
    *  have one name, because two halves of a circuit are equal where they read the same. A size has its own,
@@ -468,13 +479,12 @@ class Numbers {
     if (known) return known.name;
     const isTaken = this.values.some((p) => p.name === own);
     const name = isTaken ? `${own}$${this.values.length}` : own;
-    this.values.push({ name, value, unit, class: 'independent', isNumber: true });
+    this.values.push({ name, value, unit, isNumber: true });
     return name;
   }
 
   said(expr: string, value: number, unit: string): Statement {
-    const name = this.name(expr, value, unit);
-    return { expr: name, written: name };
+    return { expr: this.name(expr, value, unit) };
   }
 }
 
@@ -558,7 +568,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       keep(path, e.name, value, unit);
       return value === undefined ? e : { ...e, value: numbers.name(expr, value, unit) };
     });
-    const params = s.params.map((p): LinedVar => {
+    const params = s.params.map((p): SheetVar => {
       if (!Number.isFinite(values[p.name])) return p;
       if (!plan.fixed.has(`p:${path}${p.name}`))
         return p.open ? { ...p, inDesign: values[p.name] } : p;
@@ -605,15 +615,51 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   };
 }
 
+/**
+ * A sized design with the ends of its operating range at the numbers that they have at its design point. The
+ * range describes the application, such as the input levels and the loads, and it does not move with the
+ * process. An end that follows another value of the range, such as VDD - 0.45, stays as it is written and
+ * reads that value at each corner of the range.
+ */
+export function withNominalRange(
+  held: SizedHardware,
+  { rangeEnds }: { readonly rangeEnds?: readonly Pick<RangeEndReport, 'corner'>[] },
+): SizedHardware {
+  const axes = held.doc.operatingAxes;
+  if (!rangeEnds || !axes) return held;
+  const fixed = (param: string, end: 'lo' | 'hi', written: string): string => {
+    const seen = rangeEnds.flatMap(({ corner }) =>
+      corner.filter((c) => c.param === param && c.end === end),
+    );
+    const v = seen[0]?.value;
+    return v !== undefined && seen.every((c) => c.value === v) ? String(v) : written;
+  };
+  const operatingAxes = axes.map((a) => ({
+    ...a,
+    lo: fixed(a.param, 'lo', a.lo),
+    hi: fixed(a.param, 'hi', a.hi),
+  }));
+  const doc: LinedSheet = { ...held.doc, operatingAxes };
+  // No line reads the operating range.
+  sameStructure(doc, held.doc);
+  return { ...held, doc };
+}
+
 const AT_ENDS = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 
-/**
- * A sized design at an end of the operating range that gives the values `set`. A required voltage whose own
- * range that is holds there, and the gate that took it moves. Any other sheet stays as it is.
- */
+/** A sized design with the values `set`, as an end of its operating range gives them. A required voltage whose
+ *  own range that is holds there, and the gate that took it moves. */
 export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, number>>): LinedSheet {
   const back = sheet.sized?.atEnds.filter(({ param }) => Object.hasOwn(set, param)) ?? [];
-  if (!back.length) return sheet;
+  return withParams(back.length ? withRequired(sheet, back) : sheet, set);
+}
+
+/** The same sized design where the voltages of `back` are required again, and not the voltages of the gates
+ *  that took them. */
+function withRequired(
+  sheet: LinedSheet,
+  back: NonNullable<LinedSheet['sized']>['atEnds'],
+): LinedSheet {
   const moves = new Set(back.map(({ gate }) => placeKey(gate)));
   const holdsAgain = (of: LinedSheet): LinedSheet => ({
     ...mapSheets(of, (s, path) => {

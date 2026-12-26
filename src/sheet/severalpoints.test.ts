@@ -6,7 +6,7 @@ import { SLOW, TYPICAL, deviceOf, devices } from '../corners/conditions.fixtures
 import { signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { lineText, noPointLine, textOf, type Line } from './describe';
-import { evaluateLines, type EvaluateOptions } from './eval';
+import { evaluateSheet, type EvaluateOptions } from './eval';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
@@ -24,7 +24,7 @@ const byName = Object.assign((name: string) => tables[name], {
 const linesOf = (file: Partial<FileSheet>) =>
   linesOfFile({ formatVersion: 3, title: 'A circuit', ...file });
 const run = (file: Partial<FileSheet>, options?: EvaluateOptions): SheetResult =>
-  evaluateLines(linesOf(file), n, byName, options);
+  evaluateSheet(linesOf(file), n, byName, options);
 
 type Region = 'saturation' | 'none';
 const sized = (name: string, type: 'n' | 'p', nodes: string, W: number, region: Region) => ({
@@ -354,7 +354,7 @@ describe('a circuit with several operating points', () => {
   it('is chosen again at each condition', () => {
     const keys = [TYPICAL, SLOW];
     const runs = runConditions(
-      ...([linesOf(latch('saturation')), devices.n, keys, deviceOf, undefined, TYPICAL] as const),
+      ...([linesOf(latch('saturation')), devices.n, keys, deviceOf, TYPICAL] as const),
     );
     expect(runs.map(({ result }) => result!.designPoint!.verdict)).toEqual([
       'compliant',

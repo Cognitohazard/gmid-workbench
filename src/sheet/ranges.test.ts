@@ -5,25 +5,14 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
-import { runSheet, validateSheet } from './index';
+import { runSheet } from './index';
 import { constrained, follower } from './followers.fixtures';
 import { ldo } from './ldo.fixtures';
 import { linesWithLibrary, loadLibrary, sheet, table } from './library.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
-import { wholeOlder } from './file/older.fixtures';
 import type { FileSheet } from './file';
-import type { SheetDoc, SheetResult, SheetVar } from './types';
-
-/** `doc` with the named param's min and max removed. */
-const unranged = (doc: SheetDoc, name: string): SheetDoc => ({
-  ...doc,
-  params: doc.params.map((p): SheetVar => {
-    if (p.name !== name) return p;
-    const { min: _min, max: _max, ...rest } = p;
-    return rest;
-  }),
-});
+import type { SheetResult } from './types';
 
 /** Every device's width in a result, by block path. */
 const widths = (r: { sizing?: { W: number }; blocks?: readonly unknown[] }, at = ''): string[] => [
@@ -52,8 +41,7 @@ describe('a node voltage that states no range', () => {
     // The design point only. The searches of a range end are at fixed sizes.
     const p = signedMirrorDemo(table);
     const searched = loadLibrary().flatMap(({ file, doc }) => {
-      const main = (doc.polarity ?? 'n') === 'p' ? p : table;
-      const r = runSheet({ ...doc, operatingAxes: [] }, main, (n) => ({ n: table, p })[n]);
+      const r = runSheet({ ...doc, operatingAxes: [] }, table, (n) => ({ n: table, p })[n]);
       const nodes = (r.ranges ?? []).filter(({ param }) => param.startsWith('V('));
       for (const { param, range, from, author } of nodes) {
         const at = `${file} ${param}`;
@@ -195,24 +183,18 @@ describe('a node voltage with a typed range', () => {
     expect(none.verdict?.verdict).toBe('undetermined');
   });
 
-  it('wholly outside its wiring is refused, and the node that it holds has no voltage either', () => {
+  it('wholly outside its wiring gives the value, and says that it is outside the typed range', () => {
     const r = runSheet(biased(2, 2.5, out), swept);
-    expect(r.verdict).toMatchObject({
-      verdict: 'undetermined',
-      failed: [
-        {
-          cause: {
-            kind: 'not-determined',
-            data: {
-              why: 'range-outside',
-              ranges: [{ name: 'V_b', search: [2, 2.5], wires: [0, 1.8] }],
-            },
-          },
-        },
-      ],
-    });
-    for (const name of ['V_b', 'V(in)']) expect(r.values).not.toHaveProperty([name]);
-    expect(errors(r)).toHaveLength(1);
+    expect(r.values.V_b).toBeCloseTo(found, 6);
+    expect(rangeOf(r)).toMatchObject({ range: [0, 1.8], author: [2, 2.5], outside: r.values.V_b });
+    // The same answer as for a typed range that shares a part with the wiring's and does not hold it.
+    const part = runSheet(biased(found + 0.2, 2.5, out), swept);
+    expect(part.values.V_b).toBeCloseTo(found, 6);
+    for (const { verdict } of [r, part])
+      expect(verdict).toMatchObject({
+        verdict: 'undetermined',
+        failed: [{ name: 'V_b', cause: { kind: 'outside-range' } }],
+      });
   });
 
   it('keeps its value where the table ends inside the range of its wiring', () => {
@@ -334,30 +316,5 @@ describe('a length that states no range', () => {
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
       /^The tool found no L_d that meets M1\.W = 500\snm\. .* the lengths that the table holds\. Load a table that holds a wider range of lengths\.$/,
     );
-  });
-});
-
-describe('the scale of an older sheet', () => {
-  it('refuses a current with no range: nothing but its author says where to look', () => {
-    const doc = unranged(wholeOlder('mirrors-bias/widlar-current-source'), 'I_out');
-    const said = validateSheet(doc).filter((w) => w.severity === 'error');
-    expect(said.map((w) => w.message)).toEqual([
-      'I_out has no range to search. Give it a range, with its minimum below its maximum.',
-    ]);
-  });
-
-  it('looks for a voltage that no node limits in the voltages that the tables hold', () => {
-    const fiveT = wholeOlder('otas/five-transistor-ota');
-    const doc: SheetDoc = {
-      ...fiveT,
-      params: [
-        ...fiveT.params,
-        { name: 'V_e', value: 0.4, unit: 'V', designConstraint: { lhs: 'V_e', rhs: '0.5' } },
-      ],
-    };
-    expect(validateSheet(doc).filter((w) => /"V_e"/.test(w.message))).toEqual([]);
-    const r = runSheet(doc, table);
-    expect(errors(r)).toEqual([]);
-    expect(r.values.V_e).toBeCloseTo(0.5, 6);
   });
 });

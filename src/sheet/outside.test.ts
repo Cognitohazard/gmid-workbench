@@ -108,7 +108,7 @@ describe('a read beyond the table at the design point', () => {
 });
 
 describe('a sweep across the edge of the table', () => {
-  const sw = sweepSheet(device(), 'VD', dev, 14, undefined, undefined, { windows: true });
+  const sw = sweepSheet(device(), 'VD', dev, 14, undefined, { windows: true });
 
   it('marks each sample read beyond the table, with its record', () => {
     for (let i = 0; i < sw.x.length; i++) {

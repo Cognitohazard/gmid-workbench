@@ -93,7 +93,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     const to = o.open() || o.needsRows?.() ? question : undefined;
     const check = o.check();
     if (!to) return withdraw('sens');
-    const { bench, primary, refs, job } = to;
+    const { bench, primary, job } = to;
     const about = answerTo(to);
     o.evaluator.request<'sens'>(
       {
@@ -104,7 +104,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
         ...(check === undefined ? {} : { check }),
         settings: job.settings,
       },
-      { bench, primary, refs },
+      { bench, primary },
       (rows) => {
         o.answered('sens');
         changes = about(rows ?? []);
@@ -115,11 +115,11 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
   $effect(() => {
     const to = o.open() || o.needsSearched?.() ? question : undefined;
     if (!to) return withdraw('searched');
-    const { bench, primary, refs, job } = to;
+    const { bench, primary, job } = to;
     const about = answerTo(to);
     o.evaluator.request<'searched'>(
       { ...job, kind: 'searched' },
-      { bench, primary, refs },
+      { bench, primary },
       (map) => {
         o.answered('searched');
         places = about(map);
@@ -130,11 +130,11 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
   $effect(() => {
     const to = o.open() && propertiesOpen ? question : undefined;
     if (!to) return withdraw('props');
-    const { bench, primary, refs, job } = to;
+    const { bench, primary, job } = to;
     const about = answerTo(to);
     o.evaluator.request<'props'>(
       { kind: 'props', doc: job.doc, at: job.base ?? job.keys[0], settings: job.settings },
-      { bench, primary, refs },
+      { bench, primary },
       (value) => {
         o.answered('props');
         view = value ? about(value) : undefined;

@@ -2,12 +2,12 @@
 // sheet. The converter asks it of each sheet that it has converted, and of each one that the library
 // already has in the new format. Pure; zero DOM.
 
-import type { LinedSheet } from '../lines';
-import { GROUND, PROVIDE_SEP, withDots } from '../types';
-import { expressionsOf, type Expression, type FileSheet } from './form';
-import { nodeOfVoltage, reads, withSizes } from './names';
-import { inParent } from './inparent';
-import { linesInParent } from './read';
+import type { LinedSheet } from '../../lines';
+import { GROUND, PROVIDE_SEP, withDots } from '../../types';
+import { expressionsOf, type Expression, type FileSheet } from '../form';
+import { nodeOfVoltage, reads, withSizes } from '../names';
+import { inParent } from '../inparent';
+import { linesInParent } from '../read';
 
 /** Where a value of a block comes in from outside: the voltage of a port, or the current there. */
 interface AtPort {

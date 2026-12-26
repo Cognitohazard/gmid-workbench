@@ -13,8 +13,6 @@ import {
   rangeEndFinished,
   type CheckResult,
   type LinedSheet,
-  type SheetDoc,
-  type SheetRefIndex,
 } from '../sheet';
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
@@ -67,15 +65,14 @@ export interface TableErrorOptions extends HeldOptions {
  * its errors (Compared.notCompared) has some. Pure.
  */
 export function tableErrors(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
   base: ConditionKey = key,
   options: TableErrorOptions = {},
 ): PointTableErrors[] {
-  const { run, sized, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, {
+  const { run, sized, design } = heldAt(doc, primaryDevice, key, deviceOf, base, {
     ...options,
     partly: true,
   });
@@ -110,11 +107,10 @@ function pointOf({ result }: ConditionRun, rangeEnd: string | undefined): PointR
  * `errors` is what tableErrors returned for the point.
  */
 export function tableErrorDevice(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  refs: SheetRefIndex | undefined,
   base: ConditionKey,
   errors: PointTableErrors,
   of: TableErrorOf,
@@ -125,7 +121,7 @@ export function tableErrorDevice(
   const { axis, mostly } = most;
   const reads = errors.reads.filter((r) => r.axis === axis && mostly.devices.includes(r.device));
   if (reads.length === 1) return reads[0];
-  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, {
+  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, base, {
     ...options,
     partly: true,
   });

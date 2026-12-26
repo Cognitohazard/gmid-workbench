@@ -7,7 +7,7 @@ import type { FileSized } from './form';
 import { readSheet } from './read';
 import { signedMirrorDemo } from '../../demo';
 import { describe as wordsOf, lineText } from '../describe';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { typedOutside } from '../axisreads';
 import { table } from '../library.fixtures';
 
@@ -26,7 +26,7 @@ function run(name: string, over: Record<string, unknown>, params: unknown[] = []
       t.name === name ? ({ ...t, ...over } as FileSized) : t,
     ),
   } as typeof file);
-  const res = evaluateLines(lines!, table, devices, { rangePoint: 'none' });
+  const res = evaluateSheet(lines!, table, devices, { rangePoint: 'none' });
   const failed = res.items!.filter((i) => i.status === 'failed');
   return { res, failed, typed: typedOutside(lines!, res) };
 }
