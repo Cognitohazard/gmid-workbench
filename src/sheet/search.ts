@@ -28,6 +28,7 @@ import {
   type RegionMiss,
   type SheetVar,
   type SourceRead,
+  structureOrigin,
 } from './types';
 import { circuitGraph, type SheetTree } from './structure';
 import { partsOf, sheetOf } from './meaning';
@@ -220,7 +221,7 @@ export function separatedBy(doc: LinedSheet, names: readonly string[]): Simplifi
   if (names.length < 2) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
   return SIMPLIFICATION_NAMES.filter((s) => {
-    const sets = circuitGraph(doc, { assume: [s] }).searched.map(own);
+    const sets = circuitGraph(structureOrigin(doc), { assume: [s] }).searched.map(own);
     // One that its relation gives directly is in no set.
     return names.every((n) => !sets.some((set) => set.length > 1 && set.includes(n)));
   });
@@ -312,7 +313,7 @@ export function unknownOf(
   const read = ranges.get(id);
   const { lhs, rhs } = p.relation as Relation;
   const what = `solved param "${p.name}"`;
-  // One that states no range and has none to read never reaches here (constraintIssue refuses it).
+  // One that states no range and has none to read is not searched (`rangeless` in solveLevel).
   const range = searchRangeOf(p, what, read);
   const [first, last] = range.range;
   const [from, to] = range.author ?? range.range;
