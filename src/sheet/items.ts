@@ -802,7 +802,8 @@ function readerOf(
   const behindNode = (n: string): Item | undefined => {
     const parts = res.calculated?.find((c) => c.name === n)?.parts ?? [];
     const here = parts.filter(
-      (p) => !p.terminals && p.value === undefined && p.of === path + p.of.split(PATH_SEP).at(-1),
+      (p) =>
+        !p.terminals && p.value === undefined && p.name === path + p.name.split(PATH_SEP).at(-1),
     );
     return here
       .flatMap((p) => namesOf(p.term))
@@ -828,7 +829,7 @@ function readerOf(
   const lackingOn = (n: string): { name: string; by: ItemRef } | undefined => {
     const of = res.calculated?.find((c) => c.name === n)?.parts.find((p) => p.lacks !== undefined);
     if (of?.lacks === undefined) return undefined;
-    const at = of.of.startsWith(path) ? of.of.slice(path.length) : of.of;
+    const at = of.name.startsWith(path) ? of.name.slice(path.length) : of.name;
     return { name: of.lacks, by: { kind: 'device', path: at.split(PATH_SEP), name: OWN_DEVICE } };
   };
   /** What a block or a transistor below this sheet reports, by the names down to it. */

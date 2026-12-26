@@ -3,7 +3,7 @@
 
 import type { PointAt } from '../corners';
 import type { ConditionKey } from '../types';
-import type { CheckMargin, CornerKey, Line } from '../sheet';
+import type { CheckMargin, CheckResult, CornerKey, Line } from '../sheet';
 
 /** What stops a choice: a requirement at one checked point, or, with no `id`, that the design has no
  *  answer there. */
@@ -16,6 +16,9 @@ export interface Limit {
   /** Why there is no answer, where the limit is that. */
   readonly reason?: readonly Line[];
 }
+
+/** A requirement at one value of a choice: the two numbers that it compares, and its margin. */
+export type RequirementRead = CheckMargin & Pick<CheckResult, 'op' | 'lhsValue' | 'rhsValue'>;
 
 /** The values that one requirement allows around the found one, for a reader who asks why. */
 export interface AllowedBy extends Limit {

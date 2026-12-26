@@ -15,7 +15,7 @@ import { noValueText } from '../items';
 import type { LinedSheet } from '../lines';
 import { rootParts, type Part } from '../stretches';
 import { outsideSpans } from '../stretches.fixtures';
-import { solvedValuesIn, type SheetResult } from '../types';
+import { solvedValuesIn, type CalculatedValue, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
 import { rename, typeEquation } from './change';
 import { apart, wired } from './circuits.fixtures';
@@ -152,12 +152,17 @@ const run = (file: FileSheet, on: DeviceTable = charged): SheetResult => {
   return evaluateSheet(lines!, on);
 };
 const equation = (name: string, expr: string, unit = 'F') => ({ name, expr, unit });
+/** A calculated value that is a sum of capacitances. */
+const sumOf = (c: CalculatedValue) => {
+  if (c.kind !== 'sum') throw new Error(`${c.name} is no sum`);
+  return c;
+};
 /** What the result says about the calculation of one node. */
 const calculatedIn = (res: SheetResult, name: string) =>
-  res.calculated!.find((c) => c.name === name)!;
+  sumOf(res.calculated!.find((c) => c.name === name)!);
 /** Each part of a node with its term. */
 const termsOf = (res: SheetResult, name: string): Record<string, string> =>
-  Object.fromEntries(calculatedIn(res, name).parts.map(({ of, term }) => [of, term]));
+  Object.fromEntries(calculatedIn(res, name).parts.map(({ name: of, term }) => [of, term!]));
 const quantity = (res: SheetResult, name: string): number => res.values[name];
 
 describe('a stage sized for a bandwidth', () => {
@@ -269,10 +274,10 @@ describe('a transistor with several terminals on the node', () => {
     const [m3, m4] = calculatedIn(res, 'C(mir)').parts;
     const cdg = { quantity: 'cdg', missing: ['cdg'], form: 'cgd' };
     expect(m3).toMatchObject({
-      ...{ of: 'M3', terminals: ['d', 'g'], term: 'cgg + cdd - 2*cgd', fallbacks: [cdg] },
+      ...{ name: 'M3', terminals: ['d', 'g'], term: 'cgg + cdd - 2*cgd', fallbacks: [cdg] },
       table: charged.id.device,
     });
-    expect(m4).toMatchObject({ of: 'M4', terminals: ['g'], term: 'cgg' });
+    expect(m4).toMatchObject({ name: 'M4', terminals: ['g'], term: 'cgg' });
     expect(m4.fallbacks).toBeUndefined();
     const parts = m3.value! + m4.value!;
     expect(apart(parts, quantity(res, 'C(mir)'))).toBeLessThan(1e-14);
@@ -309,8 +314,10 @@ describe('a transistor with several terminals on the node', () => {
     // The body has no column, so the sum is that of the gate, which is the other end.
     const supply = calculatedIn(res, 'C(vdd)');
     expect(supply.parts).toHaveLength(1);
-    expect(supply.parts[0]).toMatchObject({ of: 'MD', terminals: ['d', 's', 'b'], term: 'cgg' });
-    expect(supply.value).toBe(calculatedIn(res, 'C(mir)').parts.find((p) => p.of === 'MD')!.value);
+    expect(supply.parts[0]).toMatchObject({ name: 'MD', terminals: ['d', 's', 'b'], term: 'cgg' });
+    expect(supply.value).toBe(
+      calculatedIn(res, 'C(mir)').parts.find((p) => p.name === 'MD')!.value,
+    );
     expect(warned(res).join()).toMatch(/the capacitance of the well is read as 0 because no table/);
   });
 
@@ -364,7 +371,7 @@ describe('a node of a block', () => {
   ])('has what the sheet around the block puts there, in %s', (_, second) => {
     const res = run(cascade(second));
     const [a, b] = res.blocks!;
-    const equationOf = (of: typeof a): string => of.calculated![0].equation;
+    const equationOf = (of: typeof a): string => sumOf(of.calculated![0]).equation;
     expect(equationOf(a)).toBe('a.M1.cdd + b.M1.cgg');
     expect(equationOf(b)).toBe('b.M1.cdd + C2');
     // The sheet around it reads the same node by its own name.
@@ -457,7 +464,7 @@ describe('a node without a number', () => {
         'holds a column for cdd.',
     ]);
     const [m3, m4] = calculatedIn(bare, 'C(mir)').parts;
-    expect(m3).toMatchObject({ of: 'M3', table: table.id.device, lacks: 'cdd' });
+    expect(m3).toMatchObject({ name: 'M3', table: table.id.device, lacks: 'cdd' });
     expect(m3.value).toBeUndefined();
     // A table without that column still gives a node with gates alone.
     expect(m4.value).toBeGreaterThan(0);

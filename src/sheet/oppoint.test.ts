@@ -34,7 +34,9 @@ describe('the operating point of each device', () => {
     const plain = runSheet(fiveT, table);
     const asked = runSheet(fiveT, table, undefined, { operatingPoint: true });
     expect((plain.blocks ?? []).some((b) => b.point !== undefined)).toBe(false);
-    const strip = (r: typeof plain) => JSON.stringify(r, (k, v) => (k === 'point' ? undefined : v));
+    const asks = ['point', 'calculated'];
+    const strip = (r: typeof plain) =>
+      JSON.stringify(r, (k, v) => (asks.includes(k) ? undefined : v));
     expect(strip(asked)).toBe(strip(plain));
   });
 

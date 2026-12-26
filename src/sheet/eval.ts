@@ -15,7 +15,7 @@ import {
 } from './polarity';
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
-import { scalarScope, namesOf, nodeVoltageName } from '../expr';
+import { scalarScope, namesOf } from '../expr';
 import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
 import { andList, fewNames } from '../units';
 import {
@@ -29,7 +29,6 @@ import {
   addressOf,
   axisEndName,
   withAddresses,
-  PROVIDE_SEP,
   imposedIn,
   childPath,
   solvedValuesIn,
@@ -46,6 +45,7 @@ import {
   type CurrentPath,
 } from './types';
 import { openCapacitances } from './capacitance';
+import { nameInFile } from './meaning';
 import { countedIn } from './count';
 import { givenBy, type CircuitGraph } from './graph';
 import { treeOf } from './structure';
@@ -592,10 +592,14 @@ function inTypedRanges(
 export interface EvaluateOptions extends SolveOptions {
   /** The tolerances and caps to evaluate under (see Settings). Absent: DEFAULT_SETTINGS. */
   settings?: Settings;
-  /** Keep each sized block's full operating point on its report (SheetBlockReport.point). Asked
-   *  for by the run a designer reads, the design where it is sized; left off by sweeps, held
-   *  conditions and range ends, which would otherwise hold one point per device per evaluation. */
+  /** Keep each sized block's full operating point on its report (SheetBlockReport.point). Asked for
+   *  by the run a designer reads, the design where it is sized; left off by sweeps, held conditions
+   *  and range ends, which would otherwise hold one point per device per evaluation. */
   operatingPoint?: boolean;
+  /** Keep how each value and each margin was calculated (SheetResult.calculated, CheckResult.calculated).
+   *  Asked for by the run that a designer reads. It is apart from `operatingPoint` because the many runs
+   *  that measure the error of the tables read points, and would take about 50 % longer with it. */
+  calculated?: boolean;
   /** Ask only this point of the operating range, by its name in rangePoints: a probe that reads one check
    *  living on one point need not run the others. Absent: every point is asked. */
   rangePoint?: string;
@@ -708,10 +712,9 @@ function resultOfSolution(
     idealBiases.length || imposedNote.length
       ? { ...solved, warnings: [...solved.warnings, ...idealBiases, ...imposedNote] }
       : solved;
-  const keepPoint = opts.operatingPoint === true;
   // The wiring is read only where there is a sized design to read it on.
   const sized = stands(res) && !outsideIn(res).length;
-  const out = solution.report.withWiring(res, sized, settings, keepPoint);
+  const out = solution.report.withWiring(res, sized, settings, opts);
   // The list that the solve wrote stands where the wiring adds no finding to it.
   const listed = out.warnings === solved.warnings && out.blocks === solved.blocks;
   return top(listed ? out : withItems(doc, out, { tree: circuit.tree, path: '' }));
@@ -891,9 +894,7 @@ function voltagesOf({ relations }: CircuitGraph, ids: readonly string[]): string
   const nodesAt = (id: string): string[] =>
     relations.flatMap(({ determines: node, reads }) => {
       if (!node?.startsWith('n:') || reads.length !== 2 || !reads.includes(`p:${id}`)) return [];
-      const path = node.slice('n:'.length).split(PROVIDE_SEP);
-      const name = nodeVoltageName(path.pop() as string);
-      return [[...path, name].join(PATH_SEP)];
+      return [nameInFile(node)];
     });
   return [...new Set(ids.flatMap((id) => [...nodesAt(id), id]))];
 }
