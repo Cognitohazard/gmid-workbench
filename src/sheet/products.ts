@@ -26,13 +26,16 @@ export const productOf = (terms: readonly string[], k = 1): Product => {
 /** a·b, or a/b with the power -1. */
 export function times(a: Product, b: Product, power: 1 | -1 = 1): Product {
   if (!a.k || !b.k) return NOTHING;
+  const k = power === 1 ? a.k * b.k : a.k / b.k;
+  if (!b.of.size) return { k, of: a.of };
+  if (!a.of.size && power === 1) return { k, of: b.of };
   const of = new Map(a.of);
   for (const [f, n] of b.of) {
     const sum = (of.get(f) ?? 0) + power * n;
     if (sum) of.set(f, sum);
     else of.delete(f);
   }
-  return { k: power === 1 ? a.k * b.k : a.k / b.k, of };
+  return { k, of };
 }
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
@@ -71,6 +74,11 @@ export class Sums {
   of(terms: readonly Product[]): Product {
     const some = terms.filter((t) => t.k);
     if (some.length < 2) return some[0] ?? NOTHING;
+    // Most sums add up plain numbers, which have no factors to compare.
+    if (some.every((t) => !t.of.size)) {
+      const [sum, size] = some.reduce(([s, n], { k }) => [s + k, n + Math.abs(k)], [0, 0]);
+      return Math.abs(sum) > ROUNDING * size ? { k: sum, of: NOTHING.of } : NOTHING;
+    }
     const common = shared(some);
     const alike = new Map<string, { sum: Product; size: number }>();
     for (const t of some.flatMap((x) => this.expanded(times(x, common, -1)))) {
@@ -110,6 +118,8 @@ export class Sums {
   /** The differences that all of some products are multiplied by, which can each be zero. A difference is
    *  a sum with parts of both signs: what it adds up, and what it takes away. */
   differences(terms: readonly Product[]): (readonly [readonly Product[], readonly Product[]])[] {
+    // A plain number shares no factor with anything.
+    if (terms.some((t) => !t.of.size)) return [];
     return [...shared(terms).of].flatMap(([f, n]) => {
       const parts = n > 0 ? (this.parts.get(f) ?? []) : [];
       const [plus, minus] = [parts.filter((t) => t.k > 0), parts.filter((t) => t.k < 0)];

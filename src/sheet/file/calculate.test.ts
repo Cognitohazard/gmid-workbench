@@ -26,7 +26,8 @@ import { noValueText } from '../items';
 import { isImposed, type Item } from '../states';
 import { verdictOf } from '../verdict';
 import { treeOf } from '../structure';
-import type { SheetResult } from '../types';
+import type { LinedSheet } from '../lines';
+import { structureOrigin, type SheetResult } from '../types';
 import {
   apart,
   converted,
@@ -76,6 +77,57 @@ describe('the searches of a circuit', () => {
     (path, doc) => {
       const { graph } = treeOf(readSheet(converted(path, doc)).lines!);
       expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
+    },
+  );
+});
+
+describe('a sheet that differs from another one in typed values', () => {
+  const linesOf = (file: FileSheet): LinedSheet => readSheet(file).lines!;
+  /** A sheet with one value and one expression that it states. */
+  const amplifier = (I: Partial<FileChoice>, area = 'M1.W*M1.L'): FileSheet =>
+    ota({
+      params: [{ name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A', ...I } as FileParam],
+      equations: [{ name: 'area', expr: area }],
+    });
+
+  it('is planned together with it', () => {
+    const first = linesOf(amplifier({}));
+    expect(treeOf(linesOf(amplifier({ value: 3e-5 }))).graph).toBe(treeOf(first).graph);
+  });
+
+  it('is planned by itself where anything else differs', () => {
+    const first = linesOf(amplifier({}));
+    const others = [
+      amplifier({ range: { min: 1e-6, max: 1e-4 } }),
+      amplifier({ value: 'find' }),
+      amplifier({}, '2*M1.W*M1.L'),
+      { ...amplifier({}), imposed: { vdd: 1.8, inp: 1, inn: 1, vb: 'find' as const } },
+    ];
+    for (const file of others) expect(structureOrigin(linesOf(file))).not.toBe(first);
+  });
+
+  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
+    'has the results that it has by itself: %s',
+    (path, doc) => {
+      const file = converted(path, doc);
+      const first = linesOf(file);
+      const edited = linesOf({
+        ...file,
+        params: file.params?.map((p) =>
+          typeof p.value === 'number' ? { ...p, value: 1.02 * p.value } : p,
+        ) as FileParam[],
+      });
+      if (file.params?.some((p) => typeof p.value === 'number'))
+        expect(treeOf(edited).graph).toBe(treeOf(first).graph);
+      // A copy that no read has seen has no other sheet to share with.
+      const alone = structuredClone(edited);
+      const [a, b] = [edited, alone].map((x) =>
+        evaluateLines(x, table, undefined, { settings, rangePoint: 'none' }),
+      );
+      expect(a.values).toEqual(b.values);
+      expect(a.checks).toEqual(b.checks);
+      expect(a.verdict).toEqual(b.verdict);
+      expect(sizesOf(a)).toEqual(sizesOf(b));
     },
   );
 });

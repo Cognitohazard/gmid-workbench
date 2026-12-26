@@ -7,6 +7,7 @@ import { lineText, placeLine, standardProblems } from '../describe';
 import { evaluateLines } from '../eval';
 import { libraryEntries, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
+import { treeOf } from '../structure';
 import { addressOf, nameAt, type SheetResult } from '../types';
 import { apart, converted, ota, settings, sizesOf, wired } from './circuits.fixtures';
 import type { FileDesign, FileSheet, FileSized, FileTransistor } from './form';
@@ -121,6 +122,12 @@ describe('the address of a number', () => {
 });
 
 describe('a sheet with its design', () => {
+  it('has the plan of another design of its sheet that differs in numbers alone', () => {
+    const [first, second] = [5e-7, 6e-7].map((L) => readOta({ 'M1.L': L }).lines!);
+    expect(second.params).not.toEqual(first.params);
+    expect(treeOf(second).graph).toBe(treeOf(first).graph);
+  });
+
   it('gives the numbers of a sheet that has them in it', () => {
     expect(values).toEqual({
       ...{ I_tail: 2e-5, 'V(vdd)': 1.8, 'V(inp)': 0.9, 'V(inn)': 0.9 },

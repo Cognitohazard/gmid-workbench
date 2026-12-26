@@ -7,7 +7,7 @@ import { nodeRules, type NodeCurrent } from './balances';
 import type { FlatCircuit, FlatElement } from './flat';
 import type { LineLaw } from './laws';
 import { add, constantOf, factorsOf, rankOf, type Poly } from './linear';
-import { ONE, Sums, negative, productOf, times, type Product } from './products';
+import { ONE, Sums, negative, productOf, times, type Product, type Sloped } from './products';
 import type { EqualStatement } from './plan';
 import type { Level } from './structure';
 import { childPath } from './types';
@@ -317,9 +317,9 @@ export class FlowSystem {
       if (!point.has(x)) point.set(x, unrelated(point.size + 1));
       return point.get(x)!;
     };
-    for (const [x, row] of held) point.set(x, this.sums.slopesOf(this.valueOf(row), valueOf).value);
+    for (const [x, row] of held) point.set(x, this.slopesOf(row, valueOf).value);
     for (const { id, W, density } of this.lines) point.set(density, valueOf(id) / valueOf(W));
-    const slopes = (row: Row): Poly => this.sums.slopesOf(this.valueOf(row), valueOf).slopes;
+    const slopes = (row: Row): Poly => this.slopesOf(row, valueOf).slopes;
     const { independent } = rankOf([...given, ...rows].map(slopes));
     return new Set(independent.flatMap((i) => rows[i - given.length] ?? []));
   }
@@ -386,22 +386,21 @@ export class FlowSystem {
       // a difference of current densities that all values of the row are multiplied by.
       if (row.size === 1 && [...row.values()][0].of.size) continue;
       if (this.sums.differences([...row.values()]).length) continue;
-      const [own] = [...row.keys()]
-        .flatMap((x) => (x === '' ? [] : [[x, rank(x)] as const]))
+      let own: string | undefined;
+      let first: string | undefined;
+      for (const [x, c] of row) {
+        const at = x === '' ? undefined : rank(x);
+        if (at === undefined || (first !== undefined && first < at)) continue;
         // A difference of current densities is zero where two sides are equal, so nothing is divided by it.
-        .filter(([x, at]) => at !== undefined && !this.sums.differences([row.get(x)!]).length)
-        .sort(([, x], [, y]) => (x! < y! ? -1 : 1));
-      if (!own) continue;
-      const by = row.get(own[0])!;
-      const how = new Map(
-        [...row].flatMap(([x, c]) => {
-          const { k, of } = times(c, by, -1);
-          return x === own[0] ? [] : [[x, { k: -k, of }] as const];
-        }),
-      );
-      for (const [x, was] of found)
-        if (was.has(own[0])) found.set(x, this.put(was, new Map([[own[0], how]])));
-      found.set(own[0], how);
+        if (!this.sums.differences([c]).length) [own, first] = [x, at];
+      }
+      if (own === undefined) continue;
+      const by = row.get(own)!;
+      const how = new Map<string, Product>();
+      for (const [x, c] of row) if (x !== own) how.set(x, negative(times(c, by, -1)));
+      const now = new Map([[own, how]]);
+      for (const [x, was] of found) if (was.has(own)) found.set(x, this.put(was, now));
+      found.set(own, how);
     }
     return found;
   }
@@ -409,19 +408,37 @@ export class FlowSystem {
   /** A row with each value that `found` gives replaced by what gives it. */
   private put(row: Row, found: ReadonlyMap<string, Row>): Row {
     if (![...row.keys()].some((x) => found.has(x))) return row;
-    const out = new Map<string, Product[]>();
-    const add = (x: string, c: Product): void => void out.set(x, [...(out.get(x) ?? []), c]);
+    const parts = new Map<string, Product[]>();
+    const add = (x: string, c: Product): void => {
+      const of = parts.get(x);
+      if (of) of.push(c);
+      else parts.set(x, [c]);
+    };
     for (const [x, c] of row) {
       const by = found.get(x);
       if (by) for (const [y, d] of by) add(y, times(c, d));
       else add(x, c);
     }
-    return new Map(
-      [...out].flatMap(([x, of]) => {
-        const c = this.sums.of(of);
-        return c.k ? [[x, c] as const] : [];
-      }),
-    );
+    const out = new Map<string, Product>();
+    for (const [x, of] of parts) {
+      const c = this.sums.of(of);
+      if (c.k) out.set(x, c);
+    }
+    return out;
+  }
+
+  /** The value of a sum of currents and widths where each term has a number, and its slope along each term. */
+  private slopesOf(row: Row, valueOf: (term: string) => number): Sloped {
+    let value = 0;
+    let slopes: Poly = new Map();
+    for (const [x, c] of row) {
+      const by = this.sums.slopesOf(c, valueOf);
+      const at = x === '' ? 1 : valueOf(x);
+      value += by.value * at;
+      slopes = add(slopes, by.slopes, at);
+      if (x !== '') slopes = add(slopes, new Map([[x, by.value]]));
+    }
+    return { value, slopes };
   }
 
   /** A sum of currents and widths as one product. */
