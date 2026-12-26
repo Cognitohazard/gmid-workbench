@@ -1,6 +1,14 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { inPanel, N, P, slow, table, whole } from './circuit';
-import { loadSheetFile, open, openSettings, storedTables } from './helpers';
+import {
+  designList,
+  loadSheetFile,
+  open,
+  openSettings,
+  pickQuantity,
+  sheetList,
+  storedTables,
+} from './helpers';
 
 // Two designs side by side: `Keep` stores the present design, and `Compare` shows another one beside it.
 
@@ -71,24 +79,25 @@ test('a kept design stands beside the present one, with what differs and both re
   await expect(panel).toBeHidden();
 });
 
-test('the list starts with the design before the last change where none is kept', async ({
+test('the comparison starts with the design before the last change where the designer has one design', async ({
   page,
 }) => {
   const { type } = await open(page, whole());
   const { bar, panel, row, list } = comparison(page);
   await bar('Compare').click();
-  await expect(panel).toContainText('No design is kept');
+  await expect(list).toContainText('example · no difference');
+  await expect(panel).toContainText('no difference');
   await type('gm/ID of M3', '7');
   await expect(list).toContainText('before the last change · gm/ID of M3 8');
   await expect(row('gm/ID of M3')).toContainText(/8\s+7/, SHOWN);
-  await expect(panel.getByRole('button', { name: 'Use the kept design' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'delete', exact: true })).toHaveCount(0);
 });
 
-test('a kept design gives the same results after a reload, and Undo takes back its use', async ({
+test('a kept design gives the same results after a reload, and it is deleted after a question', async ({
   page,
 }) => {
-  const { type, field } = await open(page, whole());
-  const { bar, panel, row } = comparison(page);
+  const { type } = await open(page, whole());
+  const { bar, panel, row, list } = comparison(page);
   await bar('Keep').click();
   await type('gm/ID of M1', '15');
   await bar('Compare').click();
@@ -102,14 +111,17 @@ test('a kept design gives the same results after a reload, and Undo takes back i
   await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
   await expect.poll(() => panel.innerText()).toBe(before);
 
-  await panel.getByRole('button', { name: 'Use the kept design' }).click();
-  await expect(field('gm/ID of M1')).toHaveValue('12');
-  await expect(panel).toContainText('no difference');
-  await bar('Undo').click();
-  await expect(field('gm/ID of M1')).toHaveValue('15');
-
-  await panel.getByRole('button', { name: 'delete', exact: true }).click();
-  await expect(panel).toContainText('No design is kept');
+  // The question starts at `Cancel`, and `Escape` closes the question only.
+  const remove = panel.getByRole('button', { name: 'delete', exact: true });
+  const question = panel.getByRole('group', { name: /^Delete kept \d\d:\d\d\?$/ });
+  await remove.click();
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await question.getByRole('button', { name: 'Delete' }).click();
+  await expect(list).toContainText('example');
   await expect(bar('Keep')).toHaveAttribute('aria-disabled', 'false');
   await expect(bar('Compare')).toBeFocused();
 });
@@ -233,43 +245,47 @@ test('the list opens the comparison with a netlist, and the cursor comes back', 
   await expect(bar('Compare')).toBeFocused();
 });
 
-test('another sheet from the list opens beside a sheet file, which keeps its kept designs', async ({
+test('another sheet from the list opens beside a sheet, which keeps its designs', async ({
   page,
 }) => {
   const { type, field } = await open(page, whole());
   const { sheet, bar } = comparison(page);
   await bar('Keep').click();
   await type('gm/ID of M1', '15');
-  const list = sheet.locator('[data-sheet-select]');
+  const pick = (value: string) => pickQuantity(sheetList(sheet), value);
   const count = sheet.locator('[data-sheets-open]');
   await expect(count).toHaveText('1 open');
 
-  await list.selectOption('0:0');
+  await pick('0:0');
   await expect(count).toHaveText('2 open');
-  await list.selectOption('open:0');
-  await list.selectOption('empty');
+  await pick('open:0');
+  await pick('empty');
   await expect(count).toHaveText('3 open');
   // A sheet that is still empty gives its place to the next one.
-  await list.selectOption('0:0');
+  await pick('0:0');
   await expect(count).toHaveText('3 open');
 
-  await list.selectOption('open:0');
+  await pick('open:0');
   await expect(field('gm/ID of M1')).toHaveValue('15');
   await bar('Compare').click();
   await expect(comparison(page).list).toContainText(/^kept \d\d:\d\d · gm\/ID of M1 12/);
   await expect(bar('Undo')).toHaveAttribute('aria-disabled', 'false');
 });
 
-test('settings list each kept design with its size, and delete it', async ({ page }) => {
+test('settings list each design of a sheet that has several, and delete one', async ({ page }) => {
   await open(page, whole());
-  const { bar } = comparison(page);
-  await bar('Keep').click();
+  const { sheet, bar } = comparison(page);
   const settings = await openSettings(page, 'stored');
-  const kept = settings.locator('[data-stored-kept]');
-  await expect(kept).toHaveCount(1);
-  await expect(kept).toContainText(/^kept \d\d:\d\d.*OTA with a circuit · .*B/s);
-  await kept.getByRole('button', { name: 'Delete' }).click();
-  await expect(kept).toHaveCount(0);
+  const designs = settings.locator('[data-stored-design]');
+  await expect(designs).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(bar('Keep')).toBeVisible();
+  await bar('Keep').click();
+  await openSettings(page, 'stored');
+  await expect(designs).toHaveCount(2);
+  await expect(designs.nth(1)).toContainText(/^kept \d\d:\d\d.*OTA with a circuit · .*B/s);
+  // The open one gives its place to the other.
+  await designs.first().getByRole('button', { name: 'Delete' }).click();
+  await expect(designs).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(designList(sheet)).toContainText(/kept \d\d:\d\d/);
 });

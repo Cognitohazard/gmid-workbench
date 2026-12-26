@@ -493,15 +493,15 @@ test('a transistor that names one table moves with its device, and switches back
     if (!uid) return null;
     type Stored = {
       render: string;
-      pair?: { design: { tables?: Record<string, string> } };
+      designs?: { list: { design: { tables?: Record<string, string> } }[] };
     };
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5') ?? '{}') as {
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v6') ?? '{}') as {
       tabs: { panels: Stored[] }[];
       sheets?: Stored[];
     };
     for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
-      if (p.pair) p.pair.design.tables = { ld: uid };
-    localStorage.setItem('gmid.dash.v5', JSON.stringify(dash));
+      if (p.designs) p.designs.list[0].design.tables = { ld: uid };
+    localStorage.setItem('gmid.dash.v6', JSON.stringify(dash));
     return uid;
   });
   expect(uid).toBeTruthy();

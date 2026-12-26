@@ -15,10 +15,12 @@ import {
   loadDemoPair,
   openAddMenu,
   openSettings,
+  pickQuantity,
   pickSheet,
   pickSweep,
   removeFromLibrary,
   selectTable,
+  sheetList,
   sheetTab,
   splitAcrossLines,
   tablesChecked,
@@ -239,8 +241,10 @@ test('design sheet: the sheets of the library open from the menu of a panel, and
   await expect(sp.locator('.equations math msub').first()).toBeVisible();
 
   // The menu has titles only: a verdict there would read as a recommendation.
-  const options = sp.locator('.shead select.rm option:not([value=""])');
-  await expect(options.first()).not.toHaveText(/^[✓✗]/);
+  const list = sheetList(sp);
+  await list.locator('.qtrigger').click();
+  await expect(list.getByRole('option', { name: '5T OTA' }).first()).toHaveText('5T OTA');
+  await page.keyboard.press('Escape');
   await pickSheet(sp, '5T OTA');
   await expect(titleOf(sp)).toHaveValue('5T OTA');
   await expect(sp.locator('[data-row^="transistors."]')).toHaveCount(5);
@@ -706,17 +710,19 @@ test('design sheet: another sheet of the same title never shows the verdict of t
   });
   await addSheet(page);
   const sp = lastPanel(page);
-  const select = sp.locator('.shead select.rm');
-  const twins = await select
-    .locator('optgroup[label="My library"] option', { hasText: 'Twin' })
-    .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  const list = sheetList(sp);
+  await list.locator('.qtrigger').click();
+  const twins = await list
+    .locator('.qopt:not([data-value^="open:"])', { hasText: 'Twin' })
+    .evaluateAll((os) => os.map((o) => (o as HTMLElement).dataset.value!));
   expect(twins).toHaveLength(2);
-  await select.selectOption(twins[0]);
+  await page.keyboard.press('Escape');
+  await pickQuantity(list, twins[0]);
   await takeExample(sp);
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'feasible');
 
   await holdCalculations(page);
-  await select.selectOption(twins[1]);
+  await pickQuantity(list, twins[1]);
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'none');
   await page.evaluate(() => (window as unknown as { goOn: () => void }).goOn());
   await takeExample(sp);
@@ -813,13 +819,13 @@ test('design sheet: an undetermined verdict has no changes, no ranges and no map
 
 interface StoredPanel {
   xExpr?: unknown;
-  pair?: unknown;
+  designs?: unknown;
 }
 interface StoredLayout {
   tabs: { panels: StoredPanel[] }[];
   sheets?: StoredPanel[];
 }
-const LAYOUT = 'gmid.dash.v5';
+const LAYOUT = 'gmid.dash.v6';
 const storedLayout = (page: Page): Promise<StoredLayout> =>
   page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{"tabs":[]}'), LAYOUT);
 const storeLayout = (page: Page, layout: StoredLayout): Promise<void> =>
@@ -863,7 +869,7 @@ test('design sheet: an open sheet that can not be read again is named and stays 
   page,
 }) => {
   const errors = errorsOf(page);
-  const storedSheets = async () => (await storedLayout(page)).sheets?.map(({ pair }) => pair);
+  const storedSheets = async () => (await storedLayout(page)).sheets?.map(({ designs }) => designs);
   await page.goto('/');
   await loadDemo(page);
   await addSheet(page);
@@ -871,14 +877,18 @@ test('design sheet: an open sheet that can not be read again is named and stays 
   await expect.poll(async () => (await storedSheets())?.length).toBe(1);
   const layout = await storedLayout(page);
   const damaged = { title: 'Damaged', formatVersion: 4 };
-  layout.sheets![0].pair = { sheet: damaged, design: damaged };
+  layout.sheets![0].designs = {
+    versions: [{ version: 'x', sheet: damaged }],
+    list: [{ id: 'one', version: 'x', design: damaged }],
+    open: 'one',
+  };
   await storeLayout(page, layout);
   await page.reload();
   await loadDemo(page);
   const line = page.locator('[data-layout-lost]');
   await expect(line).toContainText('the sheet Damaged');
   await expect(page.locator('.sheet')).toHaveCount(0);
-  await expect.poll(storedSheets).toEqual([layout.sheets![0].pair]);
+  await expect.poll(storedSheets).toEqual([layout.sheets![0].designs]);
   await line.locator('[data-layout-keep]').click();
   await expect.poll(storedSheets).toEqual([]);
   expect(errors).toEqual([]);

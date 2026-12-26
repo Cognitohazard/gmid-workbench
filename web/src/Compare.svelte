@@ -1,5 +1,4 @@
 <script lang="ts" module>
-  import type { KeptDesign } from './dashboard';
   import type { sheetFile } from '@gmid/mostab-core';
 
   /** Another sheet that is open on the bench. */
@@ -12,11 +11,13 @@
 
 <script lang="ts">
   // Two designs side by side: what differs between them, and then the results of both. The other design is
-  // the one before the last change, a kept one or another open sheet. It is calculated here while the
-  // panel is open, with the tables that are loaded now and at the conditions of the present sheet.
+  // the one before the last change, another design of the sheet, or another open sheet. It is calculated here
+  // while the panel is open, with the tables that are loaded now and at the conditions of the present sheet.
+  import { tick } from 'svelte';
   import { VERDICT_WORDS, selectionRun, type ConditionRun } from '@gmid/mostab-core';
-  import { keptNames } from './clock';
-  import { differenceRows, choicesHtml, isEvaluatedDifferently } from './differences';
+  import AskInPlace from './AskInPlace.svelte';
+  import { EXAMPLE, pairOf, shownTitle, type DesignList } from './designs';
+  import { differenceRows, differsHtml, isEvaluatedDifferently } from './differences';
   import Differences from './Differences.svelte';
   import {
     calculatedDesign,
@@ -43,10 +44,9 @@
     runs,
     isCalculating,
     before,
-    kept,
+    designs,
     sheets,
     bench,
-    onUse,
     onDelete,
     onNetlist,
   }: {
@@ -59,12 +59,12 @@
     isCalculating: boolean;
     /** The design before the last change. */
     before?: sheetFile.Pair;
-    kept: readonly KeptDesign[];
+    /** The designs of the sheet. The open one is the present design. */
+    designs: DesignList;
     sheets: readonly OpenSheet[];
     bench: Bench;
-    /** Puts a kept design in the place of the present one. */
-    onUse: (pair: sheetFile.Pair) => void;
-    onDelete: (design: KeptDesign) => void;
+    /** Deletes the design with this id. */
+    onDelete: (id: string) => void;
     /** Opens the comparison with a netlist. Absent where there is no circuit to compare. */
     onNetlist?: () => void;
   } = $props();
@@ -75,16 +75,22 @@
     /** The name of the design, in the list and over its column. */
     readonly name: string;
     readonly pair: sheetFile.Pair;
-    readonly kept?: KeptDesign;
+    /** The id of a design of the designer, which can be deleted. */
+    readonly own?: string;
     /** Whether it is another circuit, with equations of its own. */
     readonly isOther?: boolean;
   }
   const NETLIST = 'netlist';
   const choices = $derived<Choice[]>([
     ...(before ? [{ value: 'before', name: 'before the last change', pair: before }] : []),
-    ...keptNames(kept.map(({ at }) => at))
-      .map((name, i) => ({ value: `kept.${kept[i].at}`, name, pair: kept[i].pair, kept: kept[i] }))
-      .reverse(),
+    ...designs.list
+      .filter(({ id }) => id !== designs.open)
+      .map((d) => ({
+        value: `design.${d.id}`,
+        name: shownTitle(d.design.title),
+        pair: pairOf(designs, d),
+        ...(d.id === EXAMPLE ? {} : { own: d.id }),
+      })),
     ...sheets.map(({ id, title, pair }) => ({
       value: `sheet.${id}`,
       name: title,
@@ -92,20 +98,19 @@
       isOther: true,
     })),
   ]);
-  /** The design kept last, or the one before the last change where none is kept. */
-  const firstChoice = (): string => (choices.find((c) => c.kept) ?? choices[0])?.value ?? '';
-  let chosen = $state(firstChoice());
-  const choice = $derived(
-    choices.find((c) => c.value === chosen) ?? choices.find((c) => c.value === firstChoice()),
-  );
+  /** The design that the designer made last, or the one before the last change where there is none. The example
+   *  comes only after everything else. */
+  const first = (): Choice | undefined =>
+    choices.findLast((c) => c.own) ?? choices.find((c) => c.value !== `design.${EXAMPLE}`);
+  let chosen = $state(first()?.value);
+  const choice = $derived(choices.find((c) => c.value === chosen) ?? first() ?? choices[0]);
   const options = $derived([
     ...choices.map(({ value, name, pair, isOther }, i) => {
-      const detail = isOther ? 'open sheet' : choicesHtml(differenceRows(pair, counted.pair));
       return {
         value,
         label: name,
         nameHtml: escapeHtml(name),
-        detailHtml: detail || 'no difference',
+        detailHtml: isOther ? 'open sheet' : differsHtml(pair, counted.pair),
         isApart: isOther && i > 0 && !choices[i - 1].isOther,
       };
     }),
@@ -118,7 +123,17 @@
         ]
       : []),
   ]);
+  /** The id of the design that the panel asks about before it deletes it. */
+  let asksAbout = $state<string>();
+  let link = $state<HTMLElement>();
+  /** Leaves the design where it is, and gives the cursor back to `delete`. */
+  async function stay(): Promise<void> {
+    asksAbout = undefined;
+    await tick();
+    link?.focus();
+  }
   function pick(value: string): void {
+    asksAbout = undefined;
     if (value === NETLIST) onNetlist?.();
     else chosen = value;
   }
@@ -280,7 +295,7 @@
     />
   </div>
   {#if !choice}
-    <p class="none">No design is kept, and the sheet has no change to compare with.</p>
+    <p class="none">The sheet has no other design, and no change to compare with.</p>
   {:else if shownOne}
     <div class="table" role="table" aria-label="{heads[0]} and {heads[1]}">
       <div class="row heads" role="row">
@@ -321,23 +336,24 @@
         Not compared at {paired.leftOut.join(', ')}, because only one of the two processes has it.
       </p>
     {/if}
-    {#if choice.kept}
-      {@const design = choice.kept}
+    {#if choice.own}
+      {@const { own, name } = choice}
       <div class="acts">
-        {#if differences.length}<button
-            type="button"
-            class="btn"
-            onclick={() => onUse($state.snapshot(design.pair) as sheetFile.Pair)}
-            >Use the kept design</button
-          >{/if}
-        <button
-          type="button"
-          class="link"
-          onclick={() => {
-            onDelete(design);
-            chosen = '';
-          }}>delete</button
-        >
+        {#if asksAbout === own}
+          <AskInPlace
+            text={`Delete ${name}?`}
+            act="Delete"
+            onAct={() => {
+              asksAbout = undefined;
+              onDelete(own);
+            }}
+            onCancel={() => void stay()}
+          />
+        {:else}
+          <button type="button" class="link" bind:this={link} onclick={() => (asksAbout = own)}
+            >delete</button
+          >
+        {/if}
       </div>
     {/if}
   {/if}
@@ -471,9 +487,6 @@
     cursor: pointer;
   }
   .acts {
-    display: flex;
-    align-items: center;
-    gap: var(--s-3);
     margin-top: var(--s-2);
   }
   .link {

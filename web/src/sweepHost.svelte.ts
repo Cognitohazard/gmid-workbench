@@ -97,7 +97,7 @@ export function sweepHost(o: SweepHostOpts): SweepHost {
     return sized?.state === 'evaluated' && sweepRun.result !== undefined;
   });
   let sweptAnswer = $state.raw<{
-    answered: Answered<'sweep'>;
+    answered: Answered<'sweep', number>;
     sweep: ConditionSweep | null;
   } | null>(null);
   $effect(() => {
@@ -117,13 +117,15 @@ export function sweepHost(o: SweepHostOpts): SweepHost {
           }
         : undefined,
       (r) => (sweptAnswer = r && { answered: r.answered, sweep: r.result }),
+      calculation.sheetSlot,
     );
   });
-  // Shown only while it answers the chart now asked for: the same param, at the same condition,
-  // sized in the same place — a sweep of the previous one stays off the chart rather than being
-  // drawn under the new caption.
+  // Shown only while it answers the chart now asked for: the same param of the same design, at the
+  // same condition, sized in the same place — a sweep of the previous one stays off the chart rather
+  // than being drawn under the new caption.
   const swept = $derived.by((): ConditionSweep | null => {
-    const job = sweptAnswer?.answered.job;
+    const { job, about } = sweptAnswer?.answered ?? {};
+    if (about !== calculation.sheetSlot) return null;
     if (!job || !sweepKey || job.param !== active || !sameCondition(job.at, sweepKey)) return null;
     if ((job.base === undefined) !== (sweepBase === undefined)) return null;
     if (job.range !== (sweepRange ? 'checked' : 'not-checked')) return null;

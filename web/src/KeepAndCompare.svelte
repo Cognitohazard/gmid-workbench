@@ -1,27 +1,33 @@
 <script lang="ts">
   // The two buttons that store the present design and that compare it with another one. The comparison
-  // stands under the bar over the rows, and stays there while the designer changes a row beside it.
+  // stands under the bar over the rows, and stays there while the designer changes a row beside it. Its
+  // list also opens the comparison with a netlist.
   import { tick, type ComponentProps } from 'svelte';
-  import type { sheetFile } from '@gmid/mostab-core';
   import Compare from './Compare.svelte';
-  import { keptAs, withKept, type KeptDesign } from './dashboard';
+  import NetlistDialog from './NetlistDialog.svelte';
+  import type { NetlistCompare } from './netlistcompare.svelte';
+  import { isKept, withCopy, without, type DesignList } from './designs';
 
   let {
-    onKept,
-    onNetlist,
-    onUse,
+    onDesigns,
+    netlist,
+    isCircuit,
     ...comparison
-  }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onUse' | 'onNetlist'> & {
-    onKept: (kept: readonly KeptDesign[]) => void;
-    onUse: (pair: sheetFile.Pair) => void;
-    /** Opens the comparison with a netlist, and gives the cursor back to `opener` when it closes. */
-    onNetlist?: (opener: HTMLElement | undefined) => void;
+  }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onNetlist'> & {
+    onDesigns: (designs: DesignList) => void;
+    netlist: NetlistCompare;
+    /** Whether the sheet has a circuit to compare with a netlist. */
+    isCircuit: boolean;
   } = $props();
 
-  const { counted, kept } = $derived(comparison);
-  const isKept = $derived(keptAs(kept, counted.pair) !== undefined);
+  const { designs } = $derived(comparison);
+  const hasCopy = $derived(isKept(designs));
   let isOpen = $state(false);
   let opener = $state<HTMLElement>();
+
+  $effect(() => {
+    if (netlist.stale) netlist.close();
+  });
 
   async function close(): Promise<void> {
     isOpen = false;
@@ -44,14 +50,15 @@
 <button
   type="button"
   class="btn"
-  aria-disabled={isKept}
-  title={isKept
-    ? 'This design is kept. Change the sheet to keep another one.'
-    : 'Store this design, to compare a later one with it'}
-  onclick={() =>
-    onKept(withKept(kept, $state.snapshot(counted.pair) as sheetFile.Pair, Date.now()))}
+  aria-disabled={hasCopy}
+  title={hasCopy
+    ? 'A copy of this design is in the list. Change the design to keep another one.'
+    : 'Store a copy of this design, to compare a later one with it'}
+  onclick={() => {
+    if (!hasCopy) onDesigns(withCopy(designs));
+  }}
   onkeydown={onKeydown}
-  data-keep>{isKept ? 'Kept' : 'Keep'}</button
+  data-keep>{hasCopy ? 'Kept' : 'Keep'}</button
 >
 <button
   type="button"
@@ -68,21 +75,21 @@
   <div class="under" onkeydown={onKeydown}>
     <Compare
       {...comparison}
-      onUse={(pair) => {
-        onUse(pair);
+      onDelete={(id) => {
+        onDesigns(without(designs, id));
         void withCursor();
       }}
-      onDelete={(design) => {
-        onKept(kept.filter((k) => k.at !== design.at));
-        void withCursor();
-      }}
-      onNetlist={onNetlist &&
-        (() => {
-          isOpen = false;
-          onNetlist(opener);
-        })}
+      onNetlist={isCircuit
+        ? () => {
+            isOpen = false;
+            netlist.show(opener);
+          }
+        : undefined}
     />
   </div>
+{/if}
+{#if netlist.isShown}
+  <NetlistDialog compare={netlist} onclose={() => netlist.hide()} />
 {/if}
 
 <style>
