@@ -6,7 +6,7 @@
 // those (read/shift.ts). Between two stored lengths, the tables hold nothing that settles it: this is an
 // estimate, and wide enough for a kink at a stored length. Pure; zero DOM.
 
-import type { DeviceTable } from '../types';
+import type { ShiftBy } from '../read';
 import type { CircuitGraph } from './structure';
 import { partsOf, reach, relationsOf, type SheetTree } from './structure';
 import { blockPath, OWN_DEVICE, PATH_SEP } from './types';
@@ -21,9 +21,9 @@ import {
   shiftsOf,
   sourceOf,
   type AxisRuns,
+  type AxisShifts,
   type DeviceSpan,
   type ErrorSource,
-  type MostShift,
   type ShiftedRun,
   type TableShift,
 } from './tableshift';
@@ -44,6 +44,8 @@ export interface ProofMargin {
  * holds where both of these do:
  *  - it holds on each shifted table;
  *  - the relation misses zero by more than the error of that number.
+ * The errors of the reads at two lengths are not alike, so they do not cancel. A shift along the lengths moves
+ * the transistors of one length at a time, and the changes add.
  * `ownLength` picks the transistor whose length the sheet writes, among several with one length.
  */
 export function withinTableError(
@@ -57,32 +59,52 @@ export function withinTableError(
   const open = { kind: 'table-error', miss: Math.abs(miss), lengths } as const;
   const [gap] = gaps.verdict;
   if (gap) return { open: { ...open, gap } };
-  const sourceBy = (most: MostShift, table: DeviceTable): ErrorSource => {
-    const change = (on?: readonly string[]): number => {
-      const moved = again({ table, shift: most, devices: on });
+  /** The devices of an axis that one shift moves together. */
+  const groupsOf = ({ axis, devices: on }: AxisShifts): readonly (readonly string[])[] => {
+    if (axis !== 'l') return [on];
+    const at = new Map<number | string, string[]>();
+    for (const device of on) {
+      const length = lengths.find((r) => r.device === device)?.at ?? device;
+      at.set(length, [...(at.get(length) ?? []), device]);
+    }
+    return [...at.values()];
+  };
+  const sourceBy = (of: AxisShifts, by: ShiftBy): ErrorSource => {
+    const { table, axis, devices: on } = of;
+    const change = (group: readonly string[]): number => {
+      const moved = again({ table, shift: { axis, by }, devices: group });
       // A relation that the shift takes across zero moves by more than its miss.
-      if (moved === 'unproved') return -2 * miss;
-      return moved === undefined ? NaN : moved - miss;
+      if (moved === 'unproved') return 2 * Math.abs(miss);
+      return moved === undefined ? NaN : Math.abs(moved - miss);
     };
-    return sourceOf(most, reads, change, change, ownLength);
+    const all = (): number => groupsOf(of).reduce((sum, group) => sum + change(group), 0);
+    return sourceOf({ axis, by, devices: on }, reads, all, change, ownLength);
   };
   const runs: AxisRuns<number>[] = [];
-  for (const { table, axis, verdict, devices: on } of axes) {
-    const along: ShiftedRun<number>[] = [];
-    for (const by of verdict) {
-      const moved = again({ table, shift: { axis, by } });
-      if (moved === 'unproved')
-        return { open: { ...open, source: sourceBy({ axis, by, devices: on }, table) } };
-      if (moved === undefined) return { open: { ...open, gap: { why: 'no-result', axis } } };
-      along.push({ by, numbers: moved });
+  for (const of of axes) {
+    const { table, axis, verdict } = of;
+    const groups = groupsOf(of);
+    for (const group of groups) {
+      const along: ShiftedRun<number>[] = [];
+      for (const by of verdict) {
+        const alone = groups.length > 1 ? { devices: group } : {};
+        const moved = again({ table, shift: { axis, by }, ...alone });
+        if (moved === 'unproved') return { open: { ...open, source: sourceBy(of, by) } };
+        if (moved === undefined) return { open: { ...open, gap: { why: 'no-result', axis } } };
+        along.push({ by, numbers: moved });
+      }
+      runs.push({ axis, devices: group, runs: along });
     }
-    runs.push({ axis, devices: on, runs: along });
   }
   const { error, most } = errorOver(runs, (moved) => moved - miss, Math.abs(miss));
   if (!most) return {};
   const isOpen = error >= Math.abs(miss);
   if (!isOpen && !lengths.length) return {};
-  const source = sourceBy(most, devices.find((d) => most.devices.includes(d.device))!.table);
+  const [first] = most.devices;
+  const source = sourceBy(
+    axes.find((a) => a.axis === most.axis && a.devices.includes(first))!,
+    most.by,
+  );
   return isOpen ? { open: { ...open, error, source } } : { source };
 }
 

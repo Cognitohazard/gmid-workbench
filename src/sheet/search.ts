@@ -513,10 +513,18 @@ function proofOfSearch(
   how: How,
   read: { data: SearchData; endsRead: boolean },
 ): ProofDirection | undefined {
-  const proof = proofOnTable(ctx, u, how, read);
+  let proof = proofOnTable(ctx, u, how, read);
+  const free = proof?.shown === false && proof.reason.kind === 'free-node' ? proof : undefined;
+  // The error of the tables can turn the current of a source round, and so leave a node free. Where it also gives
+  // the relation a solution, that is the reason, because it says what to simulate.
+  if (free) {
+    const asRead = { ...ctx, directions: undefined, parts: new Map() };
+    proof = proofOnTable(asRead, u, how, read);
+  }
   // A range that the wiring does not give proves nothing, whatever is shown of it.
-  if (!proof?.shown || ctx.run.repeats || read.data.range.from !== 'wiring') return proof;
+  if (!proof?.shown || ctx.run.repeats || read.data.range.from !== 'wiring') return free ?? proof;
   const { open, source } = marginOf(ctx, u, how.nest, proof, read.data.relation);
+  if (free && (open?.kind !== 'table-error' || open.gap)) return free;
   if (!open) return { ...proof, ...(source ? { source } : {}) };
   const { currentSource } = proof;
   return { shown: false, reason: { ...open, ...(currentSource ? { currentSource } : {}) } };
@@ -681,38 +689,48 @@ function missOnShifted(
   return proofOnTable(ctx, u, how, { data: s.data(), endsRead })?.shown ? end.g : 'unproved';
 }
 
-/**
- * What the error of the tables says of the voltage from the lowest of the nodes `low` to the highest of the
- * nodes `high`, which is below zero in `pass`. Undefined where a value that is searched for is behind it and
- * can have a second root, because another design can then have another voltage. Undefined too where the
- * voltage can be zero within the tolerance of these searches.
- */
+/** What the error of the tables says of the voltage from the lowest of the nodes `low` to the highest of the
+ *  nodes `high`, which is below zero in `pass` (marginOfSign). */
 function marginBetween(
   ctx: SolveContext,
   pass: Pass,
   high: readonly string[],
   low: readonly string[],
 ): ProofMargin | undefined {
+  const ids = [...high, ...low].flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
+  return marginOfSign(ctx, pass, ids, (valueOf) => {
+    const voltageOf = (w: string): number => (w === GROUND ? 0 : valueOf(nodeId(w)));
+    return Math.max(...high.map(voltageOf)) - Math.min(...low.map(voltageOf));
+  });
+}
+
+/**
+ * What the error of the tables says of the sign of the number that `read` makes of the unknowns `ids`. Undefined
+ * where a value that is searched for is behind it and can have a second root, because another design can then have
+ * another number. Undefined too where the number can be zero within the tolerance of these searches.
+ */
+function marginOfSign(
+  ctx: SolveContext,
+  pass: Pass,
+  ids: readonly string[],
+  read: (valueOf: (id: string) => number) => number,
+): ProofMargin | undefined {
   const { run } = ctx;
   const { circuit } = run;
-  const ids = [...high, ...low].flatMap((w) => (w === GROUND ? [] : [nodeId(w)]));
   const searched = searchedBehind(circuit.graph, ids);
   if (searched.some((name) => !rootOf(ctx, name))) return undefined;
-  const between = ({ of, values }: Pass): number => {
-    const voltageOf = (w: string): number =>
-      w === GROUND ? 0 : (values[of.order.cell.get(nodeId(w)) as number] ?? NaN);
-    return Math.max(...high.map(voltageOf)) - Math.min(...low.map(voltageOf));
-  };
-  const volts = between(pass);
+  const numberIn = ({ of, values }: Pass): number =>
+    read((id) => values[of.order.cell.get(id) as number] ?? NaN);
+  const number = numberIn(pass);
   const moves = searched.map((name) => {
     const tol = tolAt(ctx.unknowns.get(name)!, ctx.at[name], run.settings.solveTolRel);
     const beside = [tol, -tol].map((by) => evaluate(ctx, { ...ctx.at, [name]: ctx.at[name] + by }));
-    return Math.max(...beside.map((to) => Math.abs(between(to) - volts)));
+    return Math.max(...beside.map((to) => Math.abs(numberIn(to) - number)));
   });
   // Where a value beside the found one gives no number, this shows nothing either.
-  if (!(moves.reduce((sum, by) => sum + by, 0) < -volts)) return undefined;
+  if (!(moves.reduce((sum, by) => sum + by, 0) < Math.abs(number))) return undefined;
   return withinTableError(
-    volts,
+    number,
     devicesBehind(circuit, ids, pass, pass),
     (shift) => {
       const shifted = onShiftedTable(circuit, shift);
@@ -720,12 +738,22 @@ function marginBetween(
       const { ctx: on, steps } = openSolve({ ...run, circuit: shifted, gates, repeats: run });
       const again = searched.length ? runSteps(on, findFromSizes(on, steps)) : evaluate(on);
       if (searched.some((name) => !rootOf(on, name))) return 'unproved';
-      const moved = between(again);
+      const moved = numberIn(again);
       return Number.isFinite(moved) ? moved : undefined;
     },
     (of) => withOwnLength(circuit.tree, of),
   );
 }
+
+/** What the error of the tables says of the direction of the current of a source (marginOfSign). */
+const marginOfDirection = (
+  ctx: SolveContext,
+  pass: Pass,
+  source: FlatElement,
+): ProofMargin | undefined => {
+  const id = componentId(source);
+  return marginOfSign(ctx, pass, [id], (valueOf) => valueOf(id));
+};
 
 /** The gates of a circuit that calculate only what the unknowns `of` and the transistors at the paths `also`
  *  rest on. A transistor is calculated as a whole, so all that it reads is among it, even where the unknown
@@ -855,7 +883,11 @@ function freeNodeOf(
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
   const flat = flatCircuit(levels.values());
-  const currentOf = (e: FlatElement): number | undefined => stillValue(pass, componentId(e));
+  // A source whose current the error of the tables can turn round holds a node on neither side.
+  const currentOf = (e: FlatElement): number | undefined => {
+    const value = stillValue(pass, componentId(e));
+    return value === undefined || isDirectionKnown(ctx, pass, e) ? value : undefined;
+  };
   const [lo, hi] = wiring.range;
   const voltageOf = (w: string): number | undefined =>
     w === GROUND ? 0 : stillValue(pass, nodeId(w));
@@ -880,6 +912,18 @@ function freeNodeOf(
     return { kind: 'free-node', name: p.name, wire: namesAt(top).node(wire), side, ...what };
   }
   return undefined;
+}
+
+/** Whether the current of a source keeps its direction with the error of the tables. No searched value moves it. */
+function isDirectionKnown(ctx: SolveContext, pass: Pass, source: FlatElement): boolean {
+  if (!ctx.directions) return true;
+  const id = componentId(source);
+  let isKnown = ctx.directions.get(id);
+  if (isKnown === undefined) {
+    const margin = marginOfDirection(ctx, pass, source);
+    ctx.directions.set(id, (isKnown = !!margin && !margin.open));
+  }
+  return isKnown;
 }
 
 /** How far past an end of a range a known voltage counts as at that end: the rounding of a voltage. */
@@ -1307,6 +1351,9 @@ interface SolveContext extends Standing {
   /** Those of them that are searched alone, because Kirchhoff's current law does not give them. Such a search tries
    *  its other solutions itself where a requirement fails (otherParts). */
   retried?: ReadonlySet<string>;
+  /** Whether the current of each source keeps its direction with the error of the tables (isDirectionKnown).
+   *  Without it, each current has the direction that the tables give. */
+  readonly directions?: Map<string, boolean>;
   /** Of each voltage of known sizes that has no solution by itself: the required voltages that it has to agree
    *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
   readonly noneFromSizes: Map<
@@ -2998,6 +3045,7 @@ function openSolve(run: Run): OpenSolve {
     others: new Map(),
     slope: {},
     fromSizes: new Map(),
+    directions: new Map(),
     noneFromSizes: new Map(),
     sweeps: 0,
     searchedEnds: new Map(),
@@ -3448,6 +3496,7 @@ export function solveTree(run: Run): Solution {
     const report = new Report(pass, {
       ...on,
       marginBetween: (...of) => marginBetween(ctx, ...of),
+      marginOfDirection: (...of) => marginOfDirection(ctx, ...of),
     });
     return {
       report,

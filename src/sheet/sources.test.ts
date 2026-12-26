@@ -267,6 +267,61 @@ describe('the voltage across an ideal current source', () => {
     );
   });
 
+  it('is borderline where the error of the table can turn its current round', () => {
+    // The current is the difference of two currents that are read between two stored lengths.
+    const at = (W: number, [L1, L2] = [7e-7, 1.4e-6]): SheetResult =>
+      calculated({
+        formatVersion: 3,
+        title: 'a source with the difference of two currents',
+        ports: ['vdd', 'g', 'x', 'y'],
+        imposed: { vdd: 1.2, g: 0.7, x: 0.9, y: 0.8 },
+        transistors: [
+          { ...wired('M1', 'n', 'vdd g gnd gnd'), L: L1, W: 1e-5 },
+          { ...wired('M2', 'n', 'vdd g gnd gnd'), L: L2, W },
+        ],
+        elements: [source('i1', 'x', 'y', 'M1.id - M2.id')],
+      });
+    const { M1__id: one, M2__id: two } = at(2e-5).values;
+    const equal = (2e-5 * one) / two;
+    expect(verdictOf(at(equal * 0.999))).toBe('feasible');
+    const turned = at(equal * 1.001);
+    expect(verdictOf(turned)).toBe('borderline');
+    expect(said(turned, 'voltage across i1')).toEqual([
+      'The source i1 would need less than 0 V across it.',
+      'Node y is at 0.8 V and node x is at 0.9 V.',
+      'The current of i1 is −306 nA, and the error of the tables there is up to 373 µA.',
+      'So the current can flow in either direction.',
+      'Simulate M1 at L = 700 nm to find out.',
+    ]);
+    // A larger current, and one at stored lengths, has only one direction.
+    expect(verdictOf(at(equal * 20))).toBe('infeasible');
+    expect(verdictOf(at(equal * 1.5, [5e-7, 1e-6]))).toBe('infeasible');
+  });
+
+  it('leaves a node without a solution borderline where the error of the table can turn it round', () => {
+    // A transistor takes the difference of two currents. It can take less than that at any drain voltage.
+    const at = ([L1, L2]: readonly number[]): SheetResult =>
+      calculated({
+        formatVersion: 3,
+        title: 'a transistor that takes the difference of two currents',
+        ports: ['vdd', 'g', 'in'],
+        imposed: { vdd: 1.2, g: 0.7, in: 0.5 },
+        transistors: [
+          { ...wired('M1', 'n', 'vdd g gnd gnd'), L: L1, W: 1e-5 },
+          { ...wired('M2', 'n', 'vdd g gnd gnd'), L: L2, W: 1e-5 },
+          { ...wired('M3', 'n', 'a in gnd gnd'), L: 5e-7, W: 1e-6, region: 'none' },
+        ],
+        elements: [source('i1', 'vdd', 'a', 'M1.id - M2.id')],
+      });
+    const between = at([7e-7, 1.4e-6]);
+    expect(verdictOf(between)).toBe('borderline');
+    expect(said(between, 'V(a)')).toContain(
+      'It misses by a factor of 2.46, and the error of the tables there is up to a factor of 2.61.',
+    );
+    // At stored lengths, the source holds the node below vdd, and no voltage there is a solution.
+    expect(verdictOf(at([5e-7, 1e-6]))).toBe('infeasible');
+  });
+
   it('is non-compliant, and no proof, where the error of the table is not known', () => {
     const res = calculated(diode(0.4, { gm_id: 8, L: 7e-7 }), twoLengths);
     expect(checkOf(res, 'iref')!.status).toBe('fail');

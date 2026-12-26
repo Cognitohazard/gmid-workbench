@@ -85,7 +85,7 @@ import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
 import type { Settings } from './settings';
-import type { Cause, Item, ItemRef, NodeBeyond, WithheldOn } from './states';
+import type { Cause, Item, ItemRef, MarginError, NodeBeyond, WithheldOn } from './states';
 import { assumedLevelRefusal } from './coverage';
 import {
   DEVICE_NAMES,
@@ -219,6 +219,8 @@ export interface Standing {
     high: readonly string[],
     low: readonly string[],
   ) => ProofMargin | undefined;
+  /** The same for the direction of the current of a source (marginOfDirection). */
+  readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
 }
 
 /** That a circuit can have another operating point than the one that was found. */
@@ -805,14 +807,14 @@ export class Report {
       () => ({
         ...(current !== undefined && current < 0 ? { current } : {}),
         ...(range ? { range } : {}),
-        ...this.missOf(path, nodes),
+        ...this.missOf(path, source, nodes),
       }),
     );
   }
 
-  /** Why a current source between `nodes` has `volts` across it, less than 0 V, and whether no design exists
-   *  because of it. */
-  private missOf(path: string, nodes: SourceNodes): SourceMiss {
+  /** Why a current source has less than 0 V across it, between its `nodes` in the direction of its current, and
+   *  whether no design exists because of it. */
+  private missOf(path: string, source: FlatElement, nodes: SourceNodes): SourceMiss {
     const [high, low] = nodes;
     const { top } = this.pass.of.circuit;
     const [upper, lower] = [this.voltageFrom(path, high), this.voltageFrom(path, low)];
@@ -820,14 +822,25 @@ export class Report {
     const found = { nodes: [upper.from, lower.from], ...(takes.length ? { takes } : {}) };
     // At another condition the sizes are fixed, so nothing there says that no design exists.
     const isDesign = !isLine(top.at) && !top.at.sized;
-    const margin = isDesign && this.on.marginBetween?.(this.pass, [high], [low]);
+    const direction = isDesign && this.on.marginOfDirection?.(this.pass, source);
+    const margin = direction && this.on.marginBetween?.(this.pass, [high], [low]);
     if (!margin) return found;
-    const { open, source } = margin;
-    if (!open) return { ...found, proved: source ? { source } : {} };
     // Where nothing shows the error, the number decides, as for each other requirement.
-    const { error, gap, source: by } = open;
-    if (error === undefined || gap) return found;
-    return { ...found, tableError: { error, ...(by ? { source: by } : {}) } };
+    const errorOf = ({ open }: ProofMargin): MarginError | undefined =>
+      open?.error === undefined || open.gap
+        ? undefined
+        : { error: open.error, ...(open.source ? { source: open.source } : {}) };
+    if (direction.open) {
+      const turns = errorOf(direction);
+      if (!turns) return found;
+      // The voltage counts in the direction of the current, so it changes its sign with it.
+      const volts = Math.abs((this.voltageOf(high) ?? NaN) - (this.voltageOf(low) ?? NaN));
+      const current = this.value(componentId(source));
+      return { ...found, current, turns: turns.error, tableError: { ...turns, error: 2 * volts } };
+    }
+    if (!margin.open) return { ...found, proved: margin.source ? { source: margin.source } : {} };
+    const tableError = errorOf(margin);
+    return { ...found, ...(tableError ? { tableError } : {}) };
   }
 
   /** Where the node `wire` gets its voltage, as the sheet at `path` names it, whether it lies below the node
@@ -1547,6 +1560,11 @@ export class Report {
     const { order, circuit } = this.pass.of;
     const flat = flatCircuit(circuit.tree.levels.values());
     const currentOf = (e: FlatElement): number | undefined => this.value(componentId(e));
+    /** Without the current of a source that the error of the tables can turn round. */
+    const knownCurrentOf = (e: FlatElement): number | undefined => {
+      const margin = this.on.marginOfDirection?.(this.pass, e);
+      return margin && !margin.open ? currentOf(e) : undefined;
+    };
     const wires = [...order.cell.keys()].flatMap((id) =>
       id.startsWith('n:') ? [id.slice(2)] : [],
     );
@@ -1556,7 +1574,9 @@ export class Report {
         return volts === undefined ? [] : [[w, volts] as const];
       }),
     );
-    for (const { wire, volts, side, limit, least, most } of nodesBeyond(flat, currentOf, known)) {
+    if (!nodesBeyond(flat, currentOf, known).length) return [];
+    const beyond = nodesBeyond(flat, knownCurrentOf, known);
+    for (const { wire, volts, side, limit, least, most } of beyond) {
       const isHigh = side === 'above';
       const [high, low] = isHigh ? [limit.by, [wire]] : [[wire], limit.by];
       const margin = this.on.marginBetween?.(this.pass, high, low);
