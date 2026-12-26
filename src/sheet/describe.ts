@@ -1366,29 +1366,41 @@ function noPointText(d: NoPointData): Line[] {
 export const untriedLine = (names: readonly Pick<SearchData, 'path' | 'unknown'>[]): Line =>
   t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
 
+/** Whether the circuit is at none of the operating points that were found, or everything holds at none of them, and
+ *  there can be others. */
+export const isOtherNeeded = (d: Omit<SeveralPointsData, 'members'>): boolean =>
+  !!d.isUntried && (!d.passing || !!d.isLeft) && !d.unknown && d.points <= MOST_POINTS;
+
+/** What the only operating point that the circuit can be at has, and that the circuit leaves it. */
+export const leftClause = ({ passing }: Pick<SeveralPointsData, 'passing'>): Line =>
+  t`${passing?.by === 'region' ? 'has every transistor in its stated region' : 'meets every requirement'}, and the circuit can leave it`;
+
 /** How many operating points a circuit has, and why none of them is taken. */
 const severalPointsClause = (d: Omit<SeveralPointsData, 'members'>): Line =>
-  d.untried
+  d.points === 1
     ? t`another operating point is possible`
     : t`${String(d.points)} operating points${notTakenClause(d)}`;
 
 /** Why the voltages of a circuit are not known, where it has several operating points or can have several. */
-const severalPointsText = (d: SeveralPointsData): Line[] =>
-  d.untried
-    ? [
-        t`The tool found one operating point, and it does not meet every requirement.`,
-        untriedLine(d.members),
-      ]
-    : [t`The circuit has ${severalPointsClause(d)}.`];
+const severalPointsText = (d: SeveralPointsData): Line[] => {
+  if (!d.untried) return [t`The circuit has ${severalPointsClause(d)}.`];
+  const found =
+    d.points === 1
+      ? t`one operating point, and ${d.isLeft ? 'the circuit can leave it' : 'it does not meet every requirement'}`
+      : !isOtherNeeded(d)
+        ? severalPointsClause(d)
+        : d.isLeft
+          ? t`${String(d.points)} operating points. Only one of them ${leftClause(d)}`
+          : t`${String(d.points)} operating points, and none of them meets every requirement`;
+  return [t`The tool found ${found}.`, untriedLine(d.untried)];
+};
 
 /** Why none of several operating points is taken, as the end of a sentence. */
-export function notTakenClause({
-  points,
-  passing,
-  unknown,
-}: Omit<SeveralPointsData, 'members'>): Line {
+export function notTakenClause(d: Omit<SeveralPointsData, 'members'>): Line {
+  const { points, passing, unknown } = d;
   if (points > MOST_POINTS) return t`, and the tool compares at most ${String(MOST_POINTS)}`;
   if (unknown) return t`, and ${String(unknown)} could not be calculated`;
+  if (isOtherNeeded(d)) return t`, and another one is possible`;
   if (!passing) return [];
   if (passing.fits === points) return t`, and each meets every requirement`;
   const fits = String(passing.fits);
@@ -1399,11 +1411,8 @@ export function notTakenClause({
 
 /** What chooses one of several operating points that meet every requirement. `on` is a voltage that is not the same at
  *  each of them. Undefined where more than a requirement is missing. */
-export const choosesText = (
-  { points, unknown, untried }: Omit<SeveralPointsData, 'members'>,
-  on: Line,
-): Line | undefined =>
-  unknown || untried || points > MOST_POINTS
+export const choosesText = (d: Omit<SeveralPointsData, 'members'>, on: Line): Line | undefined =>
+  d.unknown || isOtherNeeded(d) || d.points > MOST_POINTS
     ? undefined
     : t`Add a requirement on ${on} to choose one.`;
 
@@ -2210,7 +2219,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
       ];
     case 'unbalanced':
       return [
-        t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
+        t`The currents${parts.length ? t` of ${andLines(parts)}` : ''} do not balance at ${balanceAt(n)}, so these values are not a solution of the circuit.`,
       ];
     case 'other':
       // Its clauses, each as a sentence.
@@ -2224,6 +2233,12 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         : [t`The netlist check reports a problem in the wiring of the sheet.`];
   }
 }
+
+/** The node whose currents do not balance, or the nodes that resistors join and whose currents do not together. */
+const balanceAt = ({ wires = [] }: NetlistAbout): Line =>
+  wires.length > 1
+    ? t`nodes ${andLines(wires.map((w) => [nm(w)]))} together`
+    : t`node ${andLines(wires.map((w) => [nm(w)]))}`;
 
 /** A verdict's clause for nodes whose currents do not balance at the solution. Undefined for any other
  *  cause. */

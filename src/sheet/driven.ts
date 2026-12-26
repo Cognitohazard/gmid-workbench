@@ -1,9 +1,9 @@
-// A sheet with fixed sizes, as the circuit that the check for a single operating point reads
-// (onepoint.ts). The netlist gives the transistors, the components and the nodes. The sheet says which
-// voltages stay, which values its searches find, and what each search must satisfy.
+// A sheet with fixed sizes, as the circuit in which all its voltages are found together (sizedvoltages.ts). The
+// netlist gives the transistors, the components and the nodes. The sheet says which voltages stay, which
+// values its searches find, and what each search must satisfy.
 //
 // Every relation of the sheet is written as a form over what can move: what a search finds and what a
-// table gives. The check then uses only what follows from these forms. Pure; zero DOM.
+// table gives. Only what follows from these forms is used. Pure; zero DOM.
 
 import { currentTermOf, nodeRules, type NodeCurrent } from './balances';
 import { Calculation } from './calculate';
@@ -24,97 +24,20 @@ import {
   scale,
   type Poly,
 } from './linear';
-import { atMostOnePoint, type OnePoint, type SizedCircuit } from './onepoint';
+import type { SizedCircuit } from './onepoint';
 import { givenBy, readersIn, relationsOf, type StructureRelation } from './graph';
 import { partsOf } from './meaning';
 import { nodesOn, GROUND } from './types';
 import { nodeId } from './voltages';
 
-/** What the check is asked about. The searched values are named by their unknowns, `p:V_x`. */
-interface Question {
-  /** The searched values that move. */
-  readonly free: readonly string[];
-  /** The searched values that stay at one value. */
-  readonly stay: readonly string[];
-  /** The searched values whose relations hold. */
-  readonly hold: readonly string[];
-  /** The unknowns that count. What depends on any other searched value, or on any other value of a
-   *  table, is left out. Without it, everything counts and the wiring holds too: each node balances, and
-   *  each table is read at the voltages of the nodes. The check of the wiring compares both at a
-   *  result. At a trial value of a search, they hold only where they follow from the sheet. */
-  readonly about?: ReadonlySet<string>;
-  /** What a table gives without a searched value is a number, for example the width of a bias transistor with a
-   *  typed gm/ID. Without it, all that a table gives moves. */
-  readonly hasNumbers?: boolean;
-}
-
-/** Two values that read each other move together, so nothing is said about one of them alone. */
-const UNSHOWN: OnePoint = { shown: false, reason: { kind: 'open', nodes: [] } };
-
-/** What the relation of a search does across the range of its value. */
-export interface OneWay {
-  /** The searched values that the relation reads. */
-  readonly earlier: readonly string[];
-  /** Whether the relation only rises or only falls with the searched value, with one state of the
-   *  circuit at each trial value. */
-  readonly across: OnePoint;
-}
-
-/**
- * Whether the relation of the search for `x` only rises or only falls, at fixed sizes. Take two trial
- * values where the relation is off by the same amount. The two states of the circuit then satisfy the
- * same statements, so where at most one state does, the two trial values are one. The relation has no
- * jump, so it moves one way.
- *
- * The values that the relation reads from earlier searches must be the only ones of those searches, and
- * each trial value must give one state of the circuit. The same check decides both.
- */
-export function oneWayOf(circuit: Circuit, x: string): OneWay {
-  const relations = relationsOf(circuit.graph);
-  const readBy = (id: string): Set<string> => {
-    const all = new Set(relations.get(id)?.reads);
-    for (const read of all) for (const more of relations.get(read)?.reads ?? []) all.add(more);
-    return all;
-  };
-  const about = readBy(x).add(x);
-  const earlier = searchedIn(circuit).filter((id) => id !== x && about.has(id));
-  const ask = (q: Omit<Question, 'about'>): OnePoint => {
-    const asked = circuitFor(circuit, { ...q, about });
-    const open = q.free.find((id) => !asked.fromNode(id));
-    return open === undefined
-      ? atMostOnePoint(asked)
-      : { shown: false, reason: { kind: 'open', nodes: [partsOf(open).name] } };
-  };
-  if (earlier.some((id) => readBy(id).has(x))) return { earlier, across: UNSHOWN };
-  const alone = [
-    ask({ free: earlier, stay: [], hold: earlier }),
-    ask({ free: [], stay: [x, ...earlier], hold: [] }),
-  ];
-  const across = alone.find((a) => !a.shown) ?? ask({ free: [x], stay: earlier, hold: [x] });
-  return { earlier, across };
-}
-
-/** A sheet as the circuit in which the searched voltages `names` are to be found. What waits for another
- *  searched value is left out. A proof takes no number from a table (`hasNumbers`), because the table can be
- *  off there. A voltage that a table gives is then found with the others, and a width that a table gives is not
- *  known. */
-export const circuitOfVoltages = (
-  circuit: Circuit,
-  names: readonly string[],
-  hasNumbers: boolean,
-): AskedCircuit => {
-  const ids = names.map((name) => `p:${name}`);
-  return circuitFor(circuit, { free: ids, stay: [], hold: ids, hasNumbers });
-};
-
 /** The unknowns that the searches of a circuit find. */
 const searchedIn = ({ graph }: Circuit): string[] =>
   graph.relations.filter((r) => r.determines === null).map(givenBy);
 
-/** The unknowns of a sheet as forms over what moves, for one question. */
+/** The unknowns of a sheet as forms over what moves. */
 type SheetForms = ReturnType<typeof formsFor>;
 
-function formsFor(circuit: Circuit, { free, stay, about, hasNumbers }: Question) {
+function formsFor(circuit: Circuit, free: readonly string[], hasNumbers: boolean) {
   const { graph, levels } = circuit;
   const relations = relationsOf(graph);
   const readers = readersIn(graph);
@@ -130,12 +53,8 @@ function formsFor(circuit: Circuit, { free, stay, about, hasNumbers }: Question)
   const moves = readersOf((id, by) =>
     hasNumbers ? searched.has(id) : !by || by.kind === 'table' || free.includes(id),
   );
-  /** What the question says nothing about. */
-  const outside = readersOf(
-    (id, by) =>
-      (searched.has(id) && !free.includes(id) && !stay.includes(id)) ||
-      (!!about && by?.kind === 'table' && !about.has(id)),
-  );
+  /** What waits for another searched value. */
+  const outside = readersOf((id) => searched.has(id) && !free.includes(id));
   const fixed = new Calculation(circuit, { withheld: searched }).run({});
   /** The number of an unknown that nothing moves. */
   const numberOf = (id: string): number | undefined =>
@@ -215,7 +134,7 @@ interface Flow {
 }
 
 /** The current of each part of a netlist that the sheet gives, by its term (currentTermOf). One that
- *  reads something outside the question is left out. `nodes` has the currents of each node. */
+ *  waits for another searched value is left out. `nodes` has the currents of each node. */
 function flowsOf(
   { levels }: Circuit,
   nodes: readonly (readonly NodeCurrent[])[],
@@ -293,16 +212,24 @@ export interface FromNode {
   readonly plus: number;
 }
 
-/** A sheet with fixed sizes as a circuit, for one question. */
-interface AskedCircuit extends SizedCircuit {
+/** A sheet with fixed sizes as a circuit. */
+interface CircuitOfSheet extends SizedCircuit {
   /** How a searched value follows from the voltage of a node, or undefined where it follows from none. */
   readonly fromNode: (id: string) => FromNode | undefined;
 }
 
-function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
-  const { hold, about } = question;
+/** A sheet as the circuit in which the searched voltages `names` are to be found. What waits for another
+ *  searched value is left out. A proof takes no number from a table (`hasNumbers`), because the table can be
+ *  off there. A voltage that a table gives is then found with the others, and a width that a table gives is not
+ *  known. */
+export function circuitOfVoltages(
+  circuit: Circuit,
+  names: readonly string[],
+  hasNumbers: boolean,
+): CircuitOfSheet {
+  const searched = names.map((name) => `p:${name}`);
   const flat = flatCircuit(circuit.tree.levels.values());
-  const sheet = formsFor(circuit, question);
+  const sheet = formsFor(circuit, searched, hasNumbers);
   const { formOf, said: saidBy, moving, valued, volt, isOutAt, numberOf } = sheet;
   const valueOf = ({ element, sheet: { statedAt } }: FlatElement): Poly => {
     const [expr, at] = [String(element.value), statedAt.path];
@@ -318,17 +245,16 @@ function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
     valueOf,
   );
 
-  // What holds: the relations of the searches and, at a result, the wiring.
-  const facts = hold.map(sheet.relation);
-  if (!about) {
-    for (const { wiring } of flows.values()) facts.push(...wiring);
-    for (const { rule, currents } of all)
-      if (rule === 'balanced')
-        facts.push(sumOf(currents, (term) => flows.get(term)?.form) ?? new Map());
-  }
+  // What holds: the relations of the searches, the voltages that each table is read at, and the balance of each
+  // node.
+  const facts = searched.map(sheet.relation);
+  for (const { wiring } of flows.values()) facts.push(...wiring);
+  for (const { rule, currents } of all)
+    if (rule === 'balanced')
+      facts.push(sumOf(currents, (term) => flows.get(term)?.form) ?? new Map());
   const changes = facts.map(moving);
   const { rank } = rankOf(changes);
-  /** Whether a form has one value in every state that is asked about. */
+  /** Whether a form has one value wherever all of this holds. */
   const stays = (form: Poly): boolean => {
     const row = moving(form);
     return row.size === 0 || rankOf([...changes, row]).rank === rank;
@@ -358,9 +284,9 @@ function circuitFor(circuit: Circuit, question: Question): AskedCircuit {
     if (isBalanced) known.push(sumOf(currents, atomPoly) as Poly);
     else loose.add(w);
     const v = numberOf(nodeId(w));
-    // At a result, a voltage can follow from the currents alone, as in a divider. It has no number before the
-    // search, and the balance of its node gives it.
-    const isFromCurrents = !about && isBalanced && v === undefined;
+    // A voltage can follow from the currents alone, as in a divider. It has no number before the search, and the
+    // balance of its node gives it.
+    const isFromCurrents = isBalanced && v === undefined;
     if (!isFromCurrents && (isOutAt(w) || stays(volt(w)))) {
       known.push(node(w));
       if (isBalanced) lines.push(add(node(w), constPoly(v ?? NaN), -1));

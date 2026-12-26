@@ -10,8 +10,6 @@ import { open } from './helpers';
 
 const badge = ({ panel }: Opened) => panel.locator('[data-feasibility]');
 
-test.beforeEach(({}, testInfo) => testInfo.setTimeout(90_000));
-
 const LIMITS = [
   { limit: '10', verdict: 'feasible', word: '✓ feasible', mark: '✓', line: /^Feasible/ },
   {
@@ -38,7 +36,8 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   await type('L of M1', '300n');
   await expect(badge(sheet)).toHaveText('✓ feasible');
 
-  // Every word that the badge shows, in order.
+  // Each verdict that differs from the one before it, in order. Between two of them, the badge can say that the
+  // next one is on its way, and on a slow machine it says so before the same verdict too.
   await badge(sheet).evaluate((el) => {
     const head = el.closest('.shead')!;
     const seen: string[] = [];
@@ -46,7 +45,8 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
     Object.assign(window, { seen });
     new MutationObserver(() => {
       const word = head.querySelector('[data-feasibility]')?.getAttribute('data-verdict') ?? null;
-      if (word && word !== last) seen.push(word);
+      if (!word || word === last || word === 'updating' || word === 'calculating') return;
+      seen.push(word);
       last = word;
     }).observe(head, { subtree: true, childList: true, attributes: true, characterData: true });
   });
@@ -54,13 +54,11 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
 
   for (const { limit, verdict, word, mark, line: text } of LIMITS) {
     await type('Av', limit);
-    await expect(badge(sheet)).toHaveText(word, { timeout: 20_000 });
+    await expect(badge(sheet)).toHaveText(word);
     await expect(badge(sheet)).toHaveAttribute('data-verdict', verdict);
     await expect(line).toHaveText(text, { useInnerText: true });
     await expect(row('checks.1')).toContainText(mark);
-    // Between two verdicts, the badge can say that the next one is on its way.
-    const final = (await seen()).filter((w) => !['updating', 'calculating'].includes(w));
-    expect(final).toEqual(verdict === 'feasible' ? [] : [verdict]);
+    expect(await seen()).toEqual(verdict === 'feasible' ? [] : [verdict]);
   }
 
   // While the error is calculated, the numbers stand and the verdict waits.
@@ -74,7 +72,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
     },
   );
   await expect(panel).toContainText('calculating table error');
-  await expect(badge(sheet)).toHaveText('◐ borderline', { timeout: 20_000 });
+  await expect(badge(sheet)).toHaveText('◐ borderline');
   await expect(badge(sheet)).toHaveAttribute('aria-busy', 'false');
 });
 
@@ -85,7 +83,7 @@ test('borderline: a value has one error in the line, in its row and in its equat
   const { panel, design, line, row, type } = sheet;
   await type('L of M1', '300n');
   await type('Av', '23.75');
-  await expect(badge(sheet)).toHaveText('◐ borderline', { timeout: 20_000 });
+  await expect(badge(sheet)).toHaveText('◐ borderline');
 
   const errorIn = async (of: Locator): Promise<string> =>
     (await of.innerText()).replace(/\u00a0/g, ' ').match(/± ?([\d.]+)/)?.[1] ?? 'none';

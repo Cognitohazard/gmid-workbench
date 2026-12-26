@@ -17,32 +17,20 @@ import type {
   SearchedRange,
   SheetSensitivity,
 } from '@gmid/mostab-core';
+import type { CalculationHost } from './calculationHost.svelte';
 import type { ErrorQuestion } from './errorHost.svelte';
 import { rangeQueue, type RangeQueue } from './rangeQueue.svelte';
-import type { SheetEvaluator } from './sheetEvaluator.svelte';
-import type { JobKind } from './sheetjobs';
-
-type ChoiceJob = Extract<JobKind, 'sens' | 'searched' | 'feasible' | 'props'>;
 
 export interface ChoiceHostOpts {
-  readonly evaluator: SheetEvaluator;
-  /** The panel's second worker. */
-  readonly background: SheetEvaluator;
-  /** The answered run of the design. Undefined while there is none for the inputs as they are now, or
-   *  none whose verdict is decided. */
-  readonly question: () => ErrorQuestion | undefined;
+  readonly calculation: CalculationHost;
   /** The check to read first, by its key in a sensitivity (SheetSensitivityCheck.id). */
   readonly check: () => string | undefined;
-  /** Which sheet the panel holds: an edit keeps it, and the choice of another sheet changes it. */
-  readonly sheet: () => unknown;
   /** Whether the tab is open. */
   readonly open: () => boolean;
   /** Whether something else on the screen needs `rows`. */
   readonly needsRows?: () => boolean;
   /** Whether something else on the screen needs `searched`. */
   readonly needsSearched?: () => boolean;
-  readonly failed: (kind: ChoiceJob, error: string) => void;
-  readonly answered: (kind: ChoiceJob) => void;
 }
 
 /** The feasible ranges with what else is known of the choices. */
@@ -67,27 +55,34 @@ interface About<T> {
 }
 
 export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
-  const question = $derived(o.question());
+  const { evaluator, background, failed, answered } = o.calculation;
+  const question = $derived(o.calculation.decidedRun);
   let changes = $state.raw<About<readonly SheetSensitivity[]>>();
   let places = $state.raw<About<ReadonlyMap<string, SearchedRange | undefined>>>();
   let view = $state.raw<About<PropertySensitivities>>();
   let propertiesOpen = $state(false);
-  const ranges = rangeQueue({ ...o, kind: 'feasible' });
+  const ranges = rangeQueue({
+    kind: 'feasible',
+    background,
+    question: () => question,
+    failed,
+    answered,
+  });
 
   /** An answer about the design as it is now. */
   const now = <T>(a: About<T> | undefined): T | undefined =>
     a && a.to === question ? a.value : undefined;
   const ofSheet = <T>(a: About<T> | undefined): T | undefined =>
-    a && a.sheet === o.sheet() ? a.value : undefined;
+    a && a.sheet === o.calculation.sheetSlot ? a.value : undefined;
   /** What makes an answer to `to`, for the sheet that the panel holds when it is asked. */
   const answerTo = (to: ErrorQuestion) => {
-    const sheet = o.sheet();
+    const sheet = o.calculation.sheetSlot;
     return <T>(value: T): About<T> => ({ to, sheet, value });
   };
 
   const withdraw = (kind: 'sens' | 'searched' | 'props'): void => {
-    o.evaluator.cancel(kind);
-    o.answered(kind);
+    evaluator.cancel(kind);
+    answered(kind);
   };
   $effect(() => {
     const to = o.open() || o.needsRows?.() ? question : undefined;
@@ -95,7 +90,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     if (!to) return withdraw('sens');
     const { bench, primary, job } = to;
     const about = answerTo(to);
-    o.evaluator.request<'sens'>(
+    evaluator.request<'sens'>(
       {
         kind: 'sens',
         doc: job.doc,
@@ -106,10 +101,10 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
       },
       { bench, primary },
       (rows) => {
-        o.answered('sens');
+        answered('sens');
         changes = about(rows ?? []);
       },
-      (e) => o.failed('sens', e),
+      (e) => failed('sens', e),
     );
   });
   $effect(() => {
@@ -117,14 +112,14 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     if (!to) return withdraw('searched');
     const { bench, primary, job } = to;
     const about = answerTo(to);
-    o.evaluator.request<'searched'>(
+    evaluator.request<'searched'>(
       { ...job, kind: 'searched' },
       { bench, primary },
       (map) => {
-        o.answered('searched');
+        answered('searched');
         places = about(map);
       },
-      (e) => o.failed('searched', e),
+      (e) => failed('searched', e),
     );
   });
   $effect(() => {
@@ -132,14 +127,14 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     if (!to) return withdraw('props');
     const { bench, primary, job } = to;
     const about = answerTo(to);
-    o.evaluator.request<'props'>(
+    evaluator.request<'props'>(
       { kind: 'props', doc: job.doc, at: job.base ?? job.keys[0], settings: job.settings },
       { bench, primary },
       (value) => {
-        o.answered('props');
+        answered('props');
         view = value ? about(value) : undefined;
       },
-      (e) => o.failed('props', e),
+      (e) => failed('props', e),
     );
   });
   return {
