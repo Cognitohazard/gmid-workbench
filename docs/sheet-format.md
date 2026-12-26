@@ -1133,7 +1133,7 @@ result.calculated.find((c) => c.name === 'GBW');
 | `kind` | How the number was calculated |
 |---|---|
 | `expression` | by an `equation` of the sheet or the design. An entry of `required` is solved for the number. |
-| `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL` or `equal-halves`, and `node` names the node of the currents. |
+| `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL`, `equal-halves` or `no-current`, and `node` names the node of the currents. A part that carries no current, such as a closed switch at a capacitor, gives `no-current`. |
 | `size` | by the relation between a current, a width and the current density, such as `M1.id/M1.id_w` |
 | `search` | by a search for the value at which the two `sides` are equal |
 | `table` | as a read of the table at the point in `read.at` |

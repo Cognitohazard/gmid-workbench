@@ -880,9 +880,11 @@ export type CalculatedBy =
   | { readonly kind: 'margin'; readonly equation: string };
 
 /** What says that an equation holds, where the sheet does not: a law of Kirchhoff, with the node of the
- *  currents where they are all at one, or the two halves of the circuit that are equal. */
+ *  currents where they are all at one, the two halves of the circuit that are equal, or a part that carries
+ *  no current. */
 export type CircuitLaw =
-  { readonly law: 'KCL'; readonly node?: string } | { readonly law: 'KVL' | 'equal-halves' };
+  | { readonly law: 'KCL'; readonly node?: string }
+  | { readonly law: 'KVL' | 'equal-halves' | 'no-current' };
 
 /** One side of the relation that a search meets. */
 export interface CalculatedSide {
