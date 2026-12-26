@@ -176,8 +176,9 @@ A change may reach `main` outside a batch only in these cases:
   race, shared state, an environment difference) and fixed at the source. Retries and longer
   timeouts are not fixes.
 - The limit of a wait in a browser test only ends a test that hangs. `web/playwright.config.ts` sets it once,
-  far above the slowest wait on a slow machine, so a test sets no limit of its own for an ordinary wait. A test of
-  speed measures the time and compares it with its requirement.
+  far above the slowest wait on a slow machine, so a test sets no limit of its own for an ordinary wait. A
+  test that reaches this limit has a fault to find, and a higher limit does not fix it. A test of speed measures
+  the time and compares it with its requirement.
 - A test asserts the requirement, not an incidental value of one environment: a row that must fit
   on one line is checked against the height one line can take, not against the height one browser
   happens to render.

@@ -24,6 +24,12 @@ export const conditionChips = (page: Page) =>
   page.locator('[data-header-conditions] [data-condition]');
 
 /**
+ * The limit for the two longest calculations, a search of the whole library and a map. Every other
+ * wait takes the limit of `playwright.config.ts`.
+ */
+export const LONG_WAIT = 120_000;
+
+/**
  * Read the bench at one table: the device from the viewer row's select (matched as a substring
  * of its label), then, when given, the condition from the header's chips (its exact label, e.g.
  * `tt@27`). The two controls the app offers for it, and no other.
@@ -150,7 +156,7 @@ export async function drawMap(panel: Locator, across: string, up: string) {
   await sheetTab(panel, 'sweep');
   await pickSweep(panel, across, up);
   await panel.locator('[data-draw-map]').click();
-  await expect(panel.locator('[data-draw-map]')).toHaveCount(0, { timeout: 120_000 });
+  await expect(panel.locator('[data-draw-map]')).toHaveCount(0, { timeout: LONG_WAIT });
   return panel.locator('[data-choice-map]');
 }
 
