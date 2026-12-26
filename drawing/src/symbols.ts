@@ -2,12 +2,10 @@
 
 import type { DrawnPart } from './circuit';
 import type { Box, Side } from './parts';
+import { roomFor, widthOf } from './text';
 
 /** How far the terminals of a part stand from its middle. */
 export const REACH = 2;
-/** The width of a letter of a name, and of a smaller one: beside the name in a box, or under a name. */
-export const LETTER = 0.75;
-const SMALL = 0.7;
 
 /** Where a part stands: its middle, on the grid. */
 export interface Place {
@@ -58,16 +56,19 @@ export function boxShape(
   const at = (side: Side): number[] =>
     terminals.flatMap((_, i) => (sides[i] === side ? [i] : [])).sort((a, b) => rank(a) - rank(b));
   const long = (is: readonly number[]): number =>
-    Math.max(0, ...is.map((i) => terminals[i].name.length * SMALL));
+    Math.max(0, ...is.map((i) => widthOf(terminals[i].name, 'small')));
   const [left, right, top, bottom] = (['left', 'right', 'top', 'bottom'] as const).map(at);
-  /** How far apart the terminals of an upper or lower side stand. An even number of them has its middle
-   *  between two, so the distance is even too. */
+  /** How far apart the terminals of an upper or lower side stand. Their names have room inside, and the
+   *  names of their nodes outside, where each can stand at a rail. An even number of terminals has its
+   *  middle between two, so the distance is even too. */
   const pitch = (is: readonly number[]): number => {
-    const room = Math.max(2, Math.ceil(long(is)) + 1);
+    const nodes = is.map((i) => widthOf(terminals[i].node, 'node'));
+    const room = Math.max(2, Math.ceil(Math.max(long(is), ...nodes)) + 1);
     return room + (is.length % 2 ? 0 : room % 2);
   };
   const row = (is: readonly number[]): number => (is.length - 1) * pitch(is) + long(is);
-  const middle = Math.max(name.length * LETTER, text.length * SMALL, row(top), row(bottom)) / 2;
+  const own = Math.max(widthOf(name, 'name'), widthOf(text, 'small'));
+  const middle = Math.max(own, row(top), row(bottom)) / 2;
   const beside = Math.max(long(left), long(right));
   const w = Math.max(BOX, Math.ceil(middle + beside + (beside ? 1 : 0.5)));
   const h = Math.max(least, left.length, right.length);
@@ -170,9 +171,12 @@ export function bodyText(p: DrawnPart): string | undefined {
 
 /** How far a value stands from the name before it, on one line. */
 export const SPACE = 0.5;
-/** How long a name is, with room for a value of `room` letters after it. */
-export const longOf = (name: string, room = 0): number =>
-  name.length * LETTER + (room && SPACE + room * SMALL);
+/** How long the name of a node is, with room for a value of some letters after it. */
+export const nodeLong = (node: string, letters = 0): number =>
+  widthOf(node, 'node') + (letters && SPACE + roomFor(letters));
+/** How long the name of a part that lies down is, with its value after it. */
+export const lyingLong = ({ label, name, room }: DrawnPart): number =>
+  widthOf(label ?? name, 'name') + (room ? SPACE + room : 0);
 
 /** A line of text at a part. A value without a text is the room for it. */
 interface TextLine {
@@ -192,11 +196,13 @@ function inTwo(name: string): string[] {
 export function textsOf(p: DrawnPart): TextLine[] {
   const small = bodyText(p);
   return [
-    ...inTwo(p.label ?? p.name).map((text) => ({ as: 'name', text, long: longOf(text) }) as const),
+    ...inTwo(p.label ?? p.name).map(
+      (text) => ({ as: 'name', text, long: widthOf(text, 'name') }) as const,
+    ),
     ...(small === undefined
       ? []
-      : [{ as: 'small', text: small, long: small.length * SMALL } as const]),
-    ...(p.room ? [{ as: 'value', text: p.value, long: p.room * SMALL } as const] : []),
+      : [{ as: 'small', text: small, long: widthOf(small, 'small') } as const]),
+    ...(p.room ? [{ as: 'value', text: p.value, long: p.room } as const] : []),
   ];
 }
 
@@ -206,15 +212,19 @@ export interface Area {
   readonly y1: number;
   readonly y2: number;
 }
+/** Whether two areas share more than an edge. */
+export const meets = (a: Area, b: Area): boolean =>
+  a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+
 /** Where the lines of text of a part stand: away from the gate of a transistor, over a part that lies down, inside
  *  a box, and on the right of any other. There is always room for a second line under the name. */
 export function nameBox({ part, x, y, side, turned, through, shape }: PlacedPart): Area {
   if (shape) {
-    const half = (part.name.length * LETTER) / 2;
+    const half = widthOf(part.name, 'name') / 2;
     return { x1: x - half, x2: x + half, y1: y - 1, y2: y + 1 };
   }
   if (turned) {
-    const half = longOf(part.label ?? part.name, part.room) / 2;
+    const half = lyingLong(part) / 2;
     return { x1: x - half, x2: x + half, y1: y - 2, y2: y - 2 };
   }
   const lines = textsOf(part);

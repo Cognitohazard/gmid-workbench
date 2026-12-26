@@ -11,8 +11,9 @@ import {
   after,
   extentOf,
   isTied,
-  longOf,
+  meets,
   nameBox,
+  nodeLong,
   terminalsOf,
   textsOf,
   type PlacedPart,
@@ -245,7 +246,7 @@ export function touching(d: Drawing): string[] {
       ...d.rails.map((r) => ({ ...r, x: r.x1, at: r.side === 'top' ? 'over' : 'under' })),
     ].map((end) => ({ ...end, room: d.rooms?.[end.node] })),
   ].map(({ node, x, y, at, room }): Area => {
-    const long = longOf(node, room);
+    const long = nodeLong(node, room);
     if (at === 'over') return { name: node, x1: x, x2: x + long, y1: y - 1.5, y2: y - 0.5 };
     if (at === 'under') return { name: node, x1: x, x2: x + long, y1: y + 0.5, y2: y + 1.5 };
     if (at === 'before') return { name: node, x1: x - long, x2: x, y1: y - 1.5, y2: y - 0.5 };
@@ -280,8 +281,6 @@ export function touching(d: Drawing): string[] {
     const [x1, x2] = [Math.min(l.x1, l.x2), Math.max(l.x1, l.x2)];
     return { name: l.node, x1, x2, y1: Math.min(l.y1, l.y2), y2: Math.max(l.y1, l.y2) };
   });
-  const meets = (a: Area, b: Area): boolean =>
-    a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
   const all = [...nodes, ...names];
   const covered = all.flatMap((a, i) => {
     const others = lines.filter((l) => i >= nodes.length || l.name !== a.name);
