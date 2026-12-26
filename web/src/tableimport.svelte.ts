@@ -1,7 +1,7 @@
 // The files of device tables, from the choice of them to their tables. The import screen opens on the start
-// of each file (readSelection). After the screen, the files are read one after another and off the page's
-// thread, so that the bench stays usable, and each table joins the bench as soon as it is read. More files
-// join the end of the list. The import line (ImportLine.svelte) shows where the reading is.
+// of each file (readSelection). After the screen, a few files at once are read off the page's thread, so that
+// the bench stays usable. The tables join the bench in the order of the list, each as soon as it is read. More
+// files join the end of the list. The import line (ImportLine.svelte) shows where the reading is.
 
 import {
   conditionPartText,
@@ -93,6 +93,28 @@ interface WaitingFile {
   readonly batch: Batch;
 }
 
+/** A file that is read now, or that is read and waits until the tables before it have joined the bench. */
+class Reading {
+  /** Which share of the file is read. */
+  share = 0;
+  /** What it gave, or undefined where the designer stopped the reading. */
+  readonly end: Promise<FileEnd | undefined>;
+  stop!: () => void;
+
+  /** `dimensions` are those of the bench now. `onShare` hears each time that more of the file is read. */
+  constructor(
+    from: WaitingFile,
+    readonly dimensions: readonly ConditionDimension[],
+    onShare: () => void,
+  ) {
+    const stopped = new Promise<undefined>((resolve) => (this.stop = () => resolve(undefined)));
+    this.end = readOne(from, dimensions, stopped, (share) => {
+      this.share = share;
+      onShare();
+    });
+  }
+}
+
 /** How a table joins the bench. */
 export interface Joining {
   readonly stored: boolean;
@@ -159,6 +181,12 @@ function changedFile(
 /** How often the time that is left is worked out again, in ms. */
 const TICK = 1000;
 
+/** How many files are read at once. A core stays for the page, and one for a calculation. */
+const AT_ONCE = Math.max(1, (navigator.hardwareConcurrency || 1) - 2);
+/** The most that these files hold together [bytes], unless one alone holds more. Their reading takes about three
+ *  times as much memory. */
+const MOST_AT_ONCE = 2 ** 30;
+
 export class TableImport {
   /** Every file since the line was last closed, those that ended first. */
   #files = $state.raw<readonly WaitingFile[]>([]);
@@ -169,8 +197,11 @@ export class TableImport {
   #unread = $state.raw<readonly UnreadFile[]>([]);
   /** The files that gave another table than their import screen showed. */
   changed = $state.raw<readonly ChangedFile[]>([]);
-  /** Which share of the current file is read. */
-  #share = $state(0);
+  /** The files that are read now, from the current one on. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- what is rendered of it is `#ahead`
+  readonly #readings = new Map<WaitingFile, Reading>();
+  /** How many of their bytes are read. */
+  #ahead = $state(0);
   #isReading = $state(false);
   /** How many files the list had when the designer stopped it, or 0. */
   #stoppedOf = $state(0);
@@ -180,8 +211,6 @@ export class TableImport {
   /** When the reading began, and the bytes of the files that ended since. */
   #began = 0;
   #bytes = 0;
-  /** Ends the reading of the current file without its table. */
-  #endOne: (() => void) | undefined;
 
   constructor(
     readonly bench: {
@@ -213,7 +242,8 @@ export class TableImport {
   get unread(): readonly UnreadFile[] {
     return [...this.#refused, ...this.#unread];
   }
-  /** The place of the current file in the list, from 1 on, and its name. */
+  /** The place of the current file in the list, from 1 on, and its name. It is the first whose table has not
+   *  joined the bench. */
   get at(): number {
     return this.#ended + 1;
   }
@@ -233,8 +263,7 @@ export class TableImport {
     return this.#files.slice(this.#ended).map((f) => f.table);
   }
   #unreadBytes(): number {
-    const [current, ...later] = this.#files.slice(this.#ended);
-    return current ? (1 - this.#share) * current.file.size + bytesIn(later) : 0;
+    return bytesIn(this.#files.slice(this.#ended)) - this.#ahead;
   }
 
   /** Adds the files of a confirmed import screen to the end of the list, each with the identity that its
@@ -258,7 +287,8 @@ export class TableImport {
     }
     this.#files = list;
     this.#stoppedOf = 0;
-    if (!this.#isReading) void this.#read();
+    if (this.#isReading) this.#startMore();
+    else void this.#read();
   }
 
   /** The designer works on the active table, so a table that arrives later doesn't take its place. */
@@ -271,7 +301,9 @@ export class TableImport {
     this.#stoppedOf = this.#files.length;
     this.#files = this.#files.slice(0, this.#ended);
     this.#isReading = false;
-    this.#endOne?.();
+    for (const { stop } of this.#readings.values()) stop();
+    this.#readings.clear();
+    this.#hearShares();
   }
 
   /** Closes the line about a reading that ended. */
@@ -288,21 +320,34 @@ export class TableImport {
     this.#bytes = 0;
     this.#left = undefined;
     while (this.#ended < this.#files.length) {
+      this.#startMore();
       const from = this.#files[this.#ended];
       const { name, size } = from.file;
-      const dimensions = this.bench.dimensions();
-      this.#hearShare(0);
-      const end = await this.#readOne(from, dimensions);
-      if (!end) return; // stopped
-      if ('read' in end) this.#join(end.read, from, dimensions);
+      const { end, dimensions } = this.#readings.get(from)!;
+      const got = await end;
+      if (!got) return; // stopped
+      if ('read' in got) this.#join(got.read, from, dimensions);
       else
-        this.#unread = [...this.#unread, { name, why: end.refused, isTooLarge: !!end.isTooLarge }];
+        this.#unread = [...this.#unread, { name, why: got.refused, isTooLarge: !!got.isTooLarge }];
+      this.#readings.delete(from);
       this.#bytes += size;
-      this.#share = 0;
       this.#ended++;
+      this.#hearShares();
     }
     this.#isReading = false;
     if (!this.unread.length && !this.changed.length) this.close();
+  }
+
+  /** Starts the reading of the current file and of those after it that can be read at the same time. */
+  #startMore(): void {
+    let bytes = 0;
+    for (const from of this.#files.slice(this.#ended, this.#ended + AT_ONCE)) {
+      bytes += from.file.size;
+      if (this.#readings.size && bytes > MOST_AT_ONCE) return;
+      if (this.#readings.has(from)) continue;
+      const dimensions = this.bench.dimensions();
+      this.#readings.set(from, new Reading(from, dimensions, () => this.#hearShares()));
+    }
   }
 
   #join(read: ReadTable, from: WaitingFile, dimensions: readonly ConditionDimension[]): void {
@@ -332,58 +377,62 @@ export class TableImport {
     if (changed) this.changed = [...this.changed, changed];
   }
 
-  #hearShare(share: number): void {
-    this.#share = share;
+  /** Works out how far the reading is, and once in a while the time that is left. */
+  #hearShares(): void {
+    let ahead = 0;
+    for (const [{ file }, { share }] of this.#readings) ahead += share * file.size;
+    this.#ahead = ahead;
     const now = performance.now();
     if (!this.#bytes || now - this.#leftAt < TICK) return;
     this.#leftAt = now;
-    const read = this.#bytes + share * this.#files[this.#ended].file.size;
-    this.#left = ((now - this.#began) / read) * this.#unreadBytes();
+    this.#left = ((now - this.#began) / (this.#bytes + ahead)) * this.#unreadBytes();
   }
+}
 
-  /** Reads one file in a worker of its own, which gives its memory back at the end. Undefined where the
-   *  designer stops the reading. */
-  #readOne(
-    { file, row }: WaitingFile,
-    dimensions: readonly ConditionDimension[],
-  ): Promise<FileEnd | undefined> {
-    const order = (source: FileOrder['source']): { file: FileOrder } => ({
-      file: { source, dimensions, ...row },
-    });
-    let port: Port;
-    return new Promise<FileEnd | undefined>((resolve) => {
-      this.#endOne = () => resolve(undefined);
-      let isRunning = false;
-      const hear = (m: FromWorker): void => {
-        isRunning = true;
-        if ('share' in m) this.#hearShare(m.share);
-        else if ('needsBytes' in m) void sendBytes();
-        else if ('read' in m || 'refused' in m) resolve(m);
-      };
-      const sendBytes = async (): Promise<void> => {
-        try {
-          const bytes = await file.arrayBuffer();
-          port.postMessage(order(bytes), [bytes]);
-        } catch {
-          const isThere = await file
-            .slice(0, 1)
-            .arrayBuffer()
-            .then(
-              () => true,
-              () => false,
-            );
-          resolve(isThere ? { refused: TOO_LARGE, isTooLarge: true } : { refused: MOVED });
-        }
-      };
-      port = startPort(hear, (e) => {
-        if (isRunning) return resolve({ refused: e.message });
-        // A worker that stops before it says anything can't run here, so the page reads the file.
-        port = pagePort(hear);
-        port.postMessage(order(file));
-      });
+/** Reads one file in a worker of its own, which gives its memory back at the end. Undefined where `stopped`
+ *  comes first. */
+function readOne(
+  { file, row }: WaitingFile,
+  dimensions: readonly ConditionDimension[],
+  stopped: Promise<undefined>,
+  hearShare: (share: number) => void,
+): Promise<FileEnd | undefined> {
+  const order = (source: FileOrder['source']): { file: FileOrder } => ({
+    file: { source, dimensions, ...row },
+  });
+  let port: Port;
+  const read = new Promise<FileEnd>((resolve) => {
+    let isRunning = false;
+    const hear = (m: FromWorker): void => {
+      isRunning = true;
+      if ('share' in m) hearShare(m.share);
+      else if ('needsBytes' in m) void sendBytes();
+      else if ('read' in m || 'refused' in m) resolve(m);
+    };
+    const sendBytes = async (): Promise<void> => {
+      try {
+        const bytes = await file.arrayBuffer();
+        port.postMessage(order(bytes), [bytes]);
+      } catch {
+        const isThere = await file
+          .slice(0, 1)
+          .arrayBuffer()
+          .then(
+            () => true,
+            () => false,
+          );
+        resolve(isThere ? { refused: TOO_LARGE, isTooLarge: true } : { refused: MOVED });
+      }
+    };
+    port = startPort(hear, (e) => {
+      if (isRunning) return resolve({ refused: e.message });
+      // A worker that stops before it says anything can't run here, so the page reads the file.
+      port = pagePort(hear);
       port.postMessage(order(file));
-    }).finally(() => port.terminate());
-  }
+    });
+    port.postMessage(order(file));
+  });
+  return Promise.race([read, stopped]).finally(() => port.terminate());
 }
 
 /** Why the page could not read a whole file where a worker can't read its parts. */

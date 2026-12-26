@@ -2346,11 +2346,13 @@ gives no device name. If you clear the device name of a row, Confirm refuses tha
 `a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then marked
 invalid, and the reason stands under the row. The bench applies no row while any row is refused.
 
-After Import, the app reads the files one after another in the background, and you can go on with your work
-(`tableimport.svelte.ts`). Each table joins the bench as soon as it is read. A line above the data-quality
-line says how far the reading is, as in `Reading 3 of 30 files · nch.csv · about 5 min left`
-(`ImportLine.svelte`). The app knows the time after the first file. A thin bar shows the share of all bytes.
-On a phone, the line leaves out the name of the file. A reading of less than 0.4 s shows no line.
+After Import, the app reads the files in the background, and you can go on with your work
+(`tableimport.svelte.ts`). It reads a few files at once, and two cores of the processor stay free for your
+work. The tables join the bench in the order of the files, each as soon as it is read. A line above the
+data-quality line says how far the reading is, as in `Reading 3 of 30 files · nch.csv · about 5 min left`
+(`ImportLine.svelte`). It names the first file whose table is not on the bench yet. The app knows the time
+after the first file. A thin bar shows the share of all bytes. On a phone, the line leaves out the name of
+the file. A reading of less than 0.4 s shows no line.
 
 - Files that you choose during the reading join the end of the list. `Stop` ends the reading, and the tables
   that are read stay. The line then says, for example, `Stopped. 12 of 30 files are loaded.`

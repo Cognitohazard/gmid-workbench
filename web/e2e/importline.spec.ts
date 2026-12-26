@@ -11,8 +11,8 @@ import {
   showView,
 } from './helpers';
 
-// The files of an import are read one after another in the background. Each test holds the reading of a file
-// where it needs the time between two tables.
+// The files of an import are read in the background, a few at once, and their tables join the bench in the order
+// of the files. Each test holds the reading of a file where it needs the time between two tables.
 
 const SCREENS = 'e2e/__screens__';
 const DEMO = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8');
@@ -81,7 +81,7 @@ const release = (page: Page): Promise<void> =>
 test('the line names the file that is read, and Stop keeps the tables that are read', async ({
   page,
 }) => {
-  await answer(page, { 'b.csv': 'held' });
+  await answer(page, { 'b.csv': 'held', 'c.csv': 'held' });
   await page.goto('/');
   await choose(page, {
     'a.csv': demoAs('nmos_a'),
@@ -107,10 +107,34 @@ test('the line names the file that is read, and Stop keeps the tables that are r
   await expect(line(page)).toHaveCount(0);
 
   // The next import reads its files as usual, and its line goes away by itself.
-  await choose(page, { 'c.csv': demoAs('nmos_c') });
+  await choose(page, { 'e.csv': demoAs('nmos_e') });
   await confirmImport(page);
   await expect(deviceOptions(page)).toHaveCount(2);
   await expect(line(page)).toHaveCount(0);
+});
+
+test('a file that is read before the one ahead of it waits for its turn', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4 }),
+  );
+  await answer(page, { 'a.csv': 'held', 'c.csv': 'held' });
+  await page.goto('/');
+  await choose(page, {
+    'a.csv': demoAs('nmos_a'),
+    'b.csv': demoAs('nmos_b'),
+    'c.csv': demoAs('nmos_c'),
+  });
+  await start(page);
+  // The second file is read to its end, and the bar counts it. Two files are read at once here.
+  await expect(line(page)).toContainText('Reading 1 of 3 files · a.csv');
+  await expect(line(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33');
+  await expect(deviceOptions(page)).toHaveCount(0);
+  await release(page);
+  await expect(line(page)).toContainText('Reading 3 of 3 files · c.csv');
+  await expect(page.locator('[data-device]')).toContainText('nmos_a');
+  await release(page);
+  await allRead(page);
+  await expect(deviceOptions(page)).toHaveCount(3);
 });
 
 test('a file that gives no table is named with the reason, and the next file is read', async ({
