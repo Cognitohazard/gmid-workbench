@@ -9,7 +9,7 @@
 // the rise between the two in the middle. No point between the stored ones has to be read. The curve itself
 // stays between the values of these two rows. Pure; zero DOM.
 
-import { slopeAt } from '../read';
+import { curveSlopes } from '../read';
 
 /** The points of a table at one length at which the check reads the logarithm of the current. */
 export interface TableShape {
@@ -55,7 +55,7 @@ const cellsOf = (stored: number): number => Math.max(stored - 1, 1);
 /** The rows of a table at one point of V_DS, one row for each stored point of V_SB. */
 interface Rows {
   /** The logarithm of the current at each stored point of V_GS. */
-  readonly logs: readonly Float64Array[];
+  logs: readonly Float64Array[];
   /** The slope of the curve along V_SB there, for each stored point of V_SB. */
   readonly slopes: readonly Float64Array[];
 }
@@ -77,10 +77,17 @@ export function turnsOf(shape: TableShape): Turns {
   const [low, high] = [new Float64Array(vgs.length), new Float64Array(vgs.length)];
   /** The coefficients of the fall along V_SB, at each stored point of V_GS. */
   const falling = [0, 1, 2].map(() => new Float64Array(vgs.length));
+  // The rows at two points of V_DS in turn.
+  const pair = [0, 1].map((): Rows => ({
+    logs: [],
+    slopes: Array.from(vsb, () => new Float64Array(vgs.length)),
+  }));
   for (let length = 0; length < logs(0, 0).length; length++) {
     let last: Rows | undefined;
     for (let f = 0; f < points; f++) {
-      const rows = rowsAt(shape, f, length);
+      const rows = pair[f % 2];
+      rows.logs = Array.from(vsb, (_, j) => withNone(logs(f, j)[length]));
+      rows.slopes.forEach((slopes, j) => curveSlopes(vsb, rows.logs, j, slopes));
       for (let j = 0; j < cellsJ; j++) {
         const at = f * cells + j * cellsK;
         if (last) {
@@ -94,7 +101,7 @@ export function turnsOf(shape: TableShape): Turns {
             if (least < 0) falls = true;
           }
         }
-        addOpenCells(open, at, rows, j, vsb, shares, falling);
+        addOpenCells(open, at, rows, j, vsb, shares, falling, low, high);
       }
       last = rows;
     }
@@ -104,17 +111,6 @@ export function turnsOf(shape: TableShape): Turns {
     open.size ? whereOpen(open, shape) : undefined,
   ];
   return { ...along, ...where, numbers: (along?.numbers ?? 0) + (where?.numbers ?? 0) };
-}
-
-function rowsAt({ vsb, vgs, logs }: TableShape, f: number, length: number): Rows {
-  const rows = Array.from(vsb, (_, j) => withNone(logs(f, j)[length]));
-  const slopes = rows.map(() => new Float64Array(vgs.length));
-  const along = new Float64Array(vsb.length);
-  for (let k = 0; k < vgs.length; k++) {
-    for (let j = 0; j < along.length; j++) along[j] = rows[j][k];
-    for (let j = 0; j < along.length; j++) slopes[j][k] = slopeAt(vsb, along, j);
-  }
-  return { logs: rows, slopes };
 }
 
 /**
@@ -176,6 +172,8 @@ function addOpenCells(
   vsb: ArrayLike<number>,
   shares: readonly number[],
   falls: readonly Float64Array[],
+  low: Float64Array,
+  high: Float64Array,
 ): void {
   const n = Math.min(j + 1, vsb.length - 1);
   const third = (vsb[n] - vsb[j]) / 3;
@@ -186,18 +184,19 @@ function addOpenCells(
     first[k] = -third * m0[k];
     middle[k] = y0[k] - y1[k] + third * (m0[k] + m1[k]);
     last[k] = -third * m1[k];
+    low[k] = Math.min(first[k], middle[k], last[k]);
+    high[k] = Math.max(first[k], middle[k], last[k]);
   }
   for (let k = 0; k + 1 < y0.length; k++) {
     const a = y0[k + 1] - y0[k];
     const d = y1[k + 1] - y1[k];
     const least = Math.min(a, a + third * (m0[k + 1] - m0[k]), d - third * (m1[k + 1] - m1[k]), d);
-    if (
-      least < -LEVEL ||
-      riseBetween(first, first, k, shares[k]) < -LEVEL ||
-      riseBetween(middle, middle, k, shares[k]) < -LEVEL ||
-      riseBetween(last, last, k, shares[k]) < -LEVEL
-    )
-      open.add(at + k);
+    // The limits of all three together say enough in most cells.
+    const isShown =
+      least >= -LEVEL &&
+      (riseBetween(low, high, k, shares[k]) >= -LEVEL ||
+        falls.every((of) => riseBetween(of, of, k, shares[k]) >= -LEVEL));
+    if (!isShown) open.add(at + k);
   }
 }
 

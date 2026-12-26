@@ -358,6 +358,7 @@ applies decides:
 | No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit) |
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
+| The circuit cannot hold a required voltage at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V` |
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
 | What fails misses by less than the table error. | `◐ borderline` | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out` |
 | Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
@@ -393,8 +394,16 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   corners differ in condition. A width has no corner, because it is the same at every one. A design
   that is sized at one condition and checked at another counts as two conditions.
 - **A corner where the sized design has no operating point** has the corner after the ✗. The proof
-  opens from `why`. A requirement that fails at a different point comes first, because it has a
-  number.
+  opens from `why`. A requirement that fails at a different point comes first, because it has a number.
+- **A corner where the circuit cannot hold a required voltage** gives this voltage with the input that moves, for
+  example `✗ no V(vinn) gives V(out) = 400 mV at ff, 125 °C`. The circuit can have an operating point with a
+  different output voltage there, so the table of the corners says `✗ non-compliant` and not
+  `⊘ no operating point`. If a part of the circuit has no operating point by itself, such as the bias, the corner
+  has none.
+- **A hint after such a corner** says what else can give an operating point, for example
+  `Another supply or V(vinp) may give one.` It names the other input of a differential pair, and in other circuits it
+  says `Another supply or input voltage may give one.` A link to `Find how far each can go` follows where the
+  sheet has a named value that this search can change.
 - **A typed value outside its table** is counted as `to correct`, for example
   `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
@@ -790,9 +799,10 @@ has, and each name leads to its field or its row:
 - A value to find that nothing sets, for example `Undetermined at tt · 1 choice open: gm/ID of M3`.
 - A table that is missing and each part without a law, for example `Undetermined at tt · no table for nch` or
   `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the import.
-- A circuit without an operating point, for example `Undetermined at tt · no operating point found`. Where the
-  circuit has to hold a voltage, the line gives it with the input that moves, for example
-  `Undetermined at ff · no V(vinn) found for V(out) = 400 mV`. `found` tells that this is no proof.
+- A circuit for which no operating point was found, and this is not proved, for example
+  `Undetermined at tt · no operating point found`. Where the circuit has to hold a voltage, the line gives it
+  with the input that moves, for example `Undetermined at ff · no V(vinn) found for V(out) = 400 mV`. `found`
+  tells that this is no proof.
 - A search without a result, for example `Undetermined at tt · no value found for V(tail)`. The reasons
   open from `why`.
 

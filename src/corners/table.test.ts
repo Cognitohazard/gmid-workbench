@@ -162,13 +162,13 @@ describe('a cell of the corner table', () => {
   it('has its verdict and no check where the design gives no answer', () => {
     // An input at 0.2 V would need the tail below ground.
     const runs = runsOf(twoRanges(0.2), [tt]);
-    expect(at(runs, tt, 0)).toMatchObject({ verdict: 'undetermined', fails: 0 });
+    expect(at(runs, tt, 0)).toMatchObject({ verdict: 'no-operating-point', fails: 0 });
     expect(at(runs, tt, 0).check).toBeUndefined();
     const [run] = runs;
-    const verdict = { verdict: 'no-operating-point', failed: [] } as const;
-    const proved = { ...run, points: run.points.map((p) => ({ ...p, verdict })) } as ConditionRun;
-    expect(at([proved], tt, 0)).toMatchObject({ verdict: 'no-operating-point', fails: 0 });
-    expect(at([proved], tt, 0).check).toBeUndefined();
+    const verdict = { verdict: 'undetermined', failed: [], unknown: [] } as const;
+    const open = { ...run, points: run.points.map((p) => ({ ...p, verdict })) } as ConditionRun;
+    expect(at([open], tt, 0)).toMatchObject({ verdict: 'undetermined', fails: 0 });
+    expect(at([open], tt, 0).check).toBeUndefined();
   });
 });
 

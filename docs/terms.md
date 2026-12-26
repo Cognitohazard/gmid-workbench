@@ -320,10 +320,11 @@ imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](she
 ## Infeasible
 
 Infeasible is one of the five verdicts of a sheet. It is defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Three
-causes make a sheet infeasible where the design is sized: `no-solution`, `outside-range` with a
-proof, and `fails` for an ideal current source below 0 V. At a corner, `no-solution` means that these sizes have no operating point there, and the sheet
-is [non-compliant](#non-compliant). See
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Four
+causes make a sheet infeasible where the design is sized: `no-solution`, `no-point` with a proof,
+`outside-range` with a proof, and `fails` for an ideal current source below 0 V. At a corner, `no-solution` and
+a proved `no-point` mean that these sizes have no operating point there, and the sheet is
+[non-compliant](#non-compliant). See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
 ## Input range
@@ -386,7 +387,8 @@ nominal condition with a star. See
 
 Non-compliant is a verdict of a sheet and of one point. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. A point is
-non-compliant where a critical check fails by more than the [table error](#table-error). A sheet is non-compliant where one of its points is, or
+non-compliant where a critical check fails by more than the [table error](#table-error), or where the engine proved
+that the sized design cannot hold a required voltage. A sheet is non-compliant where one of its points is, or
 where the sized design has no operating point at a corner.
 
 ## Operating axes

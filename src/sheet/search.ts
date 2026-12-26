@@ -71,6 +71,8 @@ import type { Settings } from './settings';
 import {
   noSolutionCause,
   type Cause,
+  type HeldVoltage,
+  type NoPointDirection,
   type ItemRef,
   type Law,
   type RelationData,
@@ -113,7 +115,16 @@ import { slopesAt, stepped } from './step';
 import type { TableShift } from './tableshift';
 import type { OnePointReason } from './onepoint';
 import { endMissed, readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
-import { onlyPoint, sizedParts, sizedVoltages, type SizedParts } from './sizedvoltages';
+import {
+  canHaveOther,
+  noneWithError,
+  onlyPoint,
+  outputAtEnds,
+  pointBeyond,
+  sizedParts,
+  sizedVoltages,
+  type SizedParts,
+} from './sizedvoltages';
 import type { PointVoltage } from './operatingpoints';
 
 /** What a caller asks of the solve of a sheet. */
@@ -455,10 +466,27 @@ interface SearchedEnds {
 
 /**
  * Whether a search that found no crossing proves that there is no solution, or the first reason that it
- * does not. The verdict is noSolutionCause's. What the table shows has to hold with the error of the table
- * too.
+ * does not. The verdict is noSolutionCause's. The search says how far it missed a solution. Where it does not
+ * compare this with the error of the table, the whole range of a voltage of known sizes can say more.
  */
 function proofOf(
+  ctx: SolveContext,
+  u: Unknown,
+  how: How,
+  read: { data: SearchData; endsRead: boolean },
+): ProofDirection | undefined {
+  const proof = proofOfSearch(ctx, u, how, read);
+  const known = read.data.stage === 'physical' && ctx.noneFromSizes.get(u.id)?.direction;
+  if (!known || proof?.shown) return proof;
+  if (!known.shown && proof?.reason.kind === 'table-error') return proof;
+  const currentSource = heldBySource(ctx, u, read.data.relation.law);
+  const bySource = currentSource ? { currentSource } : {};
+  if (known.shown) return { ...known, ...bySource };
+  return withMiss(ctx, u, { shown: false, reason: { ...known.reason, ...bySource } });
+}
+
+/** The same from this search alone. What the table shows has to hold with the error of the table too. */
+function proofOfSearch(
   ctx: SolveContext,
   u: Unknown,
   how: How,
@@ -471,6 +499,17 @@ function proofOf(
   if (!open) return { ...proof, ...(source ? { source } : {}) };
   const { currentSource } = proof;
   return { shown: false, reason: { ...open, ...(currentSource ? { currentSource } : {}) } };
+}
+
+/** The error of the tables leaves a voltage of known sizes a solution. This says how far the search missed one. */
+function withMiss(
+  ctx: SolveContext,
+  u: Unknown,
+  { shown, reason }: Extract<NoPointDirection, { shown: false }>,
+): ProofDirection {
+  const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
+  const misses = [lo, hi].flatMap(({ g }) => (g === undefined ? [] : [Math.abs(g)]));
+  return { shown, reason: { ...reason, miss: Math.min(...misses) } };
 }
 
 /**
@@ -563,7 +602,7 @@ function marginOf(
   const { open } = margin;
   const source = open?.kind === 'table-error' ? open.source : margin.source;
   const hint = source &&
-    isSized && { source: { ...source, simulate: source.simulate ?? ('design' as const) } };
+    isSized && { source: source.simulate ? source : { ...source, simulate: 'design' as const } };
   if (open?.kind !== 'table-error') return { ...margin, ...hint };
   const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
   return { open: { ...open, ...miss, ...hint } };
@@ -1222,6 +1261,12 @@ interface SolveContext extends Standing {
   /** The narrow range of each voltage that follows from known sizes (findFromSizes). It holds the only value
    *  that the voltage can have. */
   readonly fromSizes: Map<string, Range>;
+  /** Of each voltage of known sizes that has no solution by itself: the required voltages that it has to agree
+   *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
+  readonly noneFromSizes: Map<
+    string,
+    { readonly held: readonly HeldVoltage[]; readonly direction?: NoPointDirection }
+  >;
   /** The most repetitions a set of the top sheet's own params took to settle (settle); 0 where it
    *  has none. */
   sweeps: number;
@@ -1594,8 +1639,13 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     }
     const data = s.data();
     const proof = proofOf(ctx, u, { also, nest }, { data, endsRead });
+    const { held } = (data.stage === 'physical' && ctx.noneFromSizes.get(u.id)) || {};
     return s.fail(
-      noSolutionCause({ ...data, ends: stretch(), ended: { kind: 'sign' } }, endsRead, proof),
+      noSolutionCause(
+        { ...data, ...(held?.length ? { held } : {}), ends: stretch(), ended: { kind: 'sign' } },
+        endsRead,
+        proof,
+      ),
       hi,
     );
   }
@@ -2866,6 +2916,7 @@ function openSolve(run: Run): OpenSolve {
     others: new Map(),
     slope: {},
     fromSizes: new Map(),
+    noneFromSizes: new Map(),
     sweeps: 0,
     searchedEnds: new Map(),
     parts: new Map(),
@@ -2957,7 +3008,7 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
 
   // No operating point has every node between the sources. An ideal current source can take a node beyond them.
   // The sheet then has numbers, and the check of the source fails.
-  const beyond = onlyPoint(sizedVoltages(circuit, names, true));
+  const { values: beyond, source } = pointBeyond(circuit, names) ?? {};
   const isPermitted = (name: string, { low, high }: PointVoltage): boolean => {
     const wires = ctx.unknowns.get(name)!.permits;
     return !wires || (high >= wires[0] && low <= wires[1]);
@@ -2965,18 +3016,32 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
   if (beyond && [...beyond].every(([name, at]) => isPermitted(name, at)))
     return landTogether(ctx, beyond) ? without((name) => beyond.has(name)) : steps;
 
-  // A part of the circuit can fail alone. The search of one voltage gives more reasons than this one.
+  // A part of the circuit can fail alone.
   const { found, none, range } = sizedParts(circuit, names)!;
-  const several = none.filter((part) => part.names.length > 1);
-  const values = new Map([
-    ...found,
-    ...(beyond
-      ? several.flatMap(({ names }) => names.map((name) => [name, beyond.get(name)!] as const))
-      : []),
-  ]);
-  if (values.size && !landTogether(ctx, values)) return steps;
-  if (!beyond) for (const part of several) failTogether(ctx, part, range, found.size > 0);
-  return without((name) => values.has(name) || ctx.unfound.has(name));
+  if (found.size && !landTogether(ctx, found)) return steps;
+  for (const part of none) {
+    const { names: of } = part;
+    const held = requiredVoltagesIn(ctx, names, part);
+    // A table that is shifted already takes in its error.
+    const direction = ctx.run.isShifted ? undefined : noneWithError(circuit, names, part);
+    const [first, ...others] = of;
+    // The search of one voltage gives more reasons than this one, so it still runs.
+    if (others.length) {
+      const values = of.flatMap((name) => {
+        const { at: value = NaN } = beyond?.get(name) ?? {};
+        return value < range.low || value > range.high ? [{ name, value }] : [];
+      });
+      const past = source && values.length ? { values, source } : undefined;
+      failTogether(ctx, of, { range, held, direction, past, othersFound: found.size > 0 });
+    } else {
+      const isCompared = direction && (direction.shown || !direction.reason.gap);
+      ctx.noneFromSizes.set(first, {
+        held: heldFor([ctx.unknowns.get(first)!.path], held),
+        ...(isCompared ? { direction } : {}),
+      });
+    }
+  }
+  return without((name) => found.has(name) || ctx.unfound.has(name));
 }
 
 type NotSettled = Extract<SolveFailure, { kind: 'not-settled' }>;
@@ -3007,24 +3072,49 @@ function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
  *  some of them fails. */
 function failTogether(
   ctx: SolveContext,
-  { names, nodes }: SizedParts['none'][number],
-  { low, high }: SizedParts['range'],
-  othersFound: boolean,
+  names: readonly string[],
+  {
+    range: { low, high },
+    held,
+    direction,
+    past,
+    othersFound,
+  }: {
+    readonly range: SizedParts['range'];
+    readonly held: ReturnType<typeof requiredVoltagesIn>;
+    readonly direction: NoPointDirection | undefined;
+    /** The voltages that lie past the range at the only operating point, and the source that takes them there. */
+    readonly past?: {
+      readonly values: readonly { readonly name: string; readonly value: number }[];
+      readonly source: FlatElement;
+    };
+    readonly othersFound: boolean;
+  },
 ): void {
   const all = names.map((name) => ctx.unknowns.get(name)!);
   const levels = [...new Set(all.map((u) => u.path))];
-  /** The block that a name is in, for a reader outside of it. */
-  const blockOf = (path: string): string[] =>
-    levels.length === 1 && path === levels[0] ? [] : path.split(PATH_SEP).slice(0, -1);
+  const blockOf = blockFor(levels);
+  const placeOf = (id: string) => {
+    const { path, p } = ctx.unknowns.get(id)!;
+    return { path: blockOf(path), name: p.name };
+  };
   for (const u of all) ctx.unfound.set(u.id, { level: u.path, name: u.p.name });
-  const held = requiredVoltagesAt(ctx, nodes).map((h) => ({ ...h, path: blockOf(h.path) }));
   const members = all.map((u) => ({ ...searchDataOf(ctx, u, []), path: blockOf(u.path) }));
   const { cause, failure } = failOn({
     kind: 'no-point',
     data: {
       members,
+      ...(direction ? { direction } : {}),
       range: [low, high],
-      ...(held.length ? { held } : {}),
+      ...(held.length ? { held: heldFor(levels, held) } : {}),
+      ...(past
+        ? {
+            past: {
+              values: past.values.map(({ name, value }) => ({ ...placeOf(name), value })),
+              source: { path: blockOf(past.source.sheet.at.path), name: past.source.element.name },
+            },
+          }
+        : {}),
       ...(othersFound ? { othersFound } : {}),
     },
   });
@@ -3034,20 +3124,48 @@ function failTogether(
   }
 }
 
-/** The required voltages at some nodes of the circuit, by the path of the sheet that requires each one. */
-function requiredVoltagesAt(ctx: SolveContext, nodes: ReadonlySet<string>) {
+/** The block that a name is in, for a reader of the sheets at `levels`. */
+const blockFor =
+  (levels: readonly string[]) =>
+  (path: string): string[] =>
+    levels.length === 1 && path === levels[0] ? [] : path.split(PATH_SEP).slice(0, -1);
+
+/** Required voltages with the block that each one is in, for a reader of the sheets at `levels`. */
+const heldFor = (
+  levels: readonly string[],
+  held: ReturnType<typeof requiredVoltagesIn>,
+): HeldVoltage[] => held.map((h) => ({ ...h, path: blockFor(levels)(h.path) }));
+
+/** The required voltages that a part without a solution has to agree with, by the path of the sheet that requires
+ *  each one. None where the part has no solution with other voltages there either. */
+function requiredVoltagesIn(
+  ctx: SolveContext,
+  among: readonly string[],
+  part: SizedParts['none'][number],
+) {
+  const { circuit } = ctx.run;
   const pass = evaluate(ctx);
-  return [...ctx.run.circuit.tree.levels.values()].flatMap((level) => {
+  const required = [...circuit.tree.levels.values()].flatMap((level) => {
     const { at, path } = level;
     if (isLine(at)) return [];
     return Object.keys(at.required ?? {}).flatMap((name) => {
       const node = nodeOfName(name);
-      const wire = node === undefined ? '' : wireAt(level, node);
-      const value = pass.values[pass.of.order.cell.get(`n:${wire}`) ?? -1];
-      if (node === undefined || !nodes.has(wire) || value === undefined) return [];
+      const output = node === undefined ? '' : wireAt(level, node);
+      const value = pass.values[pass.of.order.cell.get(`n:${output}`) ?? -1];
+      if (node === undefined || !part.nodes.has(output) || value === undefined) return [];
       const by = at.feedback && Object.hasOwn(at.feedback, node) ? at.feedback[node] : undefined;
-      return [{ path, name, value, ...(by ? { by: nodeVoltageName(by) } : {}) }];
+      return [{ path, name, value, output, by, input: by ? wireAt(level, by) : undefined }];
     });
+  });
+  const outputs = new Set(required.map(({ output }) => output));
+  if (!outputs.size || !canHaveOther(circuit, among, part, outputs)) return [];
+  return required.map(({ path, name, value, output, by, input }) => {
+    const atEnds = input && outputAtEnds(circuit, among, { output, input, value });
+    return {
+      ...{ path, name, value },
+      ...(by ? { by: nodeVoltageName(by) } : {}),
+      ...(atEnds ? { atEnds } : {}),
+    };
   });
 }
 

@@ -21,7 +21,7 @@ import { CONSTANTS } from '../constants';
 import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
-import type { SheetDoc, SheetVar } from './types';
+import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const DEVICES: [string, () => DeviceTable][] = [
   ['the simple device', () => table],
@@ -159,9 +159,13 @@ describe('a full circuit proved to have no solution', () => {
     expect(lines).toContain(
       'In the rest of the range, the difference is never zero, so no solution exists.',
     );
-    // A follower that may be in any region has no such part.
-    const free = follower(0.2, {}, { region: 'none' });
-    expect(runSheet(free, ekvTable()).verdict?.verdict).toBe('undetermined');
+    // A follower that may be in any region has no such part. Its width is known, so the currents alone show
+    // that no V(out) is left.
+    const free = runSheet(follower(0.2, {}, { region: 'none' }), ekvTable());
+    expect(free.verdict?.verdict).toBe('infeasible');
+    const { data } = searchCause(free.items, 'V(out)');
+    expect(data).toMatchObject({ direction: { shown: true, checks: [] } });
+    expect(data).not.toHaveProperty('direction.outside');
   });
 
   it('reads a body bias of zero where the body is on the source', () => {
@@ -262,36 +266,42 @@ describe('a search that proves nothing', () => {
     expect(expectStandard(c)).toHaveLength(3);
   });
 
-  it('proves nothing inside a block, whose inputs its parent may still be finding', () => {
+  it('proves nothing inside a block with an open width, whose inputs its parent may still be finding', () => {
     // The follower of the tests above, with its gate at 0.2 V, as a block.
-    const M1: FileTransistor = {
-      ...wired('M1', 'n', 'vdd in out gnd'),
-      L: 5e-7,
-      W: 1e-5,
-      id: 2e-5,
+    const inBlock = (sizes: object): SheetResult => {
+      const M1 = { ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, id: 2e-5, ...sizes };
+      const M2 = { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7 };
+      const ports = ['vdd', 'in', 'vb'];
+      const transistors = [M1, M2] as FileTransistor[];
+      return runSheet(
+        linesOfFile({
+          formatVersion: 3,
+          title: 'Parent',
+          imposed: { vdd: 0.9, in: 0.2, vb: 0.7 },
+          sheets: [
+            { name: 's', sheet: { formatVersion: 3, title: 'Follower', ports, transistors } },
+          ],
+          blocks: [{ name: 'f', ref: 's', ports: { vdd: 'vdd', in: 'in', vb: 'vb' } }],
+        }),
+        table,
+      );
     };
-    const M2: FileTransistor = { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7 };
-    const ports = ['vdd', 'in', 'vb'];
-    const r = runSheet(
-      linesOfFile({
-        formatVersion: 3,
-        title: 'Parent',
-        imposed: { vdd: 0.9, in: 0.2, vb: 0.7 },
-        sheets: [
-          {
-            name: 's',
-            sheet: { formatVersion: 3, title: 'Follower', ports, transistors: [M1, M2] },
-          },
-        ],
-        blocks: [{ name: 'f', ref: 's', ports: { vdd: 'vdd', in: 'in', vb: 'vb' } }],
-      }),
-      table,
-    );
-    expect(r.verdict?.verdict).toBe('undetermined');
-    const c = (r.items ?? []).find((i) => i.kind === 'search' && i.path[0] === 'f');
-    expect(c?.status === 'failed' && c.cause).toMatchObject({
+    const causeOf = (r: SheetResult): Cause | false | undefined => {
+      const c = (r.items ?? []).find((i) => i.kind === 'search' && i.path[0] === 'f');
+      return c?.status === 'failed' && c.cause;
+    };
+    const open = inBlock({ gm_id: 10 });
+    expect(open.verdict?.verdict).toBe('undetermined');
+    expect(causeOf(open)).toMatchObject({
       kind: 'no-crossing',
       data: { direction: { shown: false, reason: { kind: 'block' } } },
+    });
+    // With known sizes, the currents of the whole circuit show it.
+    const sized = inBlock({ W: 1e-5 });
+    expect(sized.verdict?.verdict).toBe('infeasible');
+    expect(causeOf(sized)).toMatchObject({
+      kind: 'no-solution',
+      data: { direction: { shown: true } },
     });
   });
 
