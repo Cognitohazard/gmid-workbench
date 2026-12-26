@@ -104,6 +104,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   sweepPlot:
     'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it. The curve has a gap where the result has no value. The sentences under the chart give the reason. A result that the reason does not touch keeps its value there.',
   wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring not checked” means the run had no sized design to check.`,
+  designs:
+    'The designs of this sheet. Each one holds its own numbers. A number that you type changes the open design only.',
   sheet:
     'Load a design sheet — a small example or a curated library topology — with variables, author equations, and pass/fail checks with margins, sized on the active device.',
   feasBadge: `The verdict of the sheet follows the worst point that is checked: the design point, each corner of the operating range, and each condition that you check at. The sheet is ${VERDICT_WORDS.feasible} where every critical requirement and every physical limit holds at all of them. It is ${VERDICT_WORDS['non-compliant']} where one fails at any point, or where the sized design has ${VERDICT_WORDS['no-operating-point']} at a corner or can't hold a required voltage there. It is ${VERDICT_WORDS.borderline} where the worst miss is smaller than the error of the table, so the table can't tell. It is ${VERDICT_WORDS.undetermined} where nothing fails and the tool has no answer at some point.`,

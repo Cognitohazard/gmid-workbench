@@ -3,28 +3,25 @@
   // stands under the bar over the rows, and stays there while the designer changes a row beside it. Its
   // list also opens the comparison with a netlist.
   import { tick, type ComponentProps } from 'svelte';
-  import type { sheetFile } from '@gmid/mostab-core';
   import Compare from './Compare.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
   import type { NetlistCompare } from './netlistcompare.svelte';
-  import { keptAs, withKept, type KeptDesign } from './dashboard';
+  import { isKept, withCopy, without, type DesignList } from './designs';
 
   let {
-    onKept,
+    onDesigns,
     netlist,
     isCircuit,
-    onUse,
     ...comparison
-  }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onUse' | 'onNetlist'> & {
-    onKept: (kept: readonly KeptDesign[]) => void;
-    onUse: (pair: sheetFile.Pair) => void;
+  }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onNetlist'> & {
+    onDesigns: (designs: DesignList) => void;
     netlist: NetlistCompare;
     /** Whether the sheet has a circuit to compare with a netlist. */
     isCircuit: boolean;
   } = $props();
 
-  const { counted, kept } = $derived(comparison);
-  const isKept = $derived(keptAs(kept, counted.pair) !== undefined);
+  const { designs } = $derived(comparison);
+  const hasCopy = $derived(isKept(designs));
   let isOpen = $state(false);
   let opener = $state<HTMLElement>();
 
@@ -53,14 +50,15 @@
 <button
   type="button"
   class="btn"
-  aria-disabled={isKept}
-  title={isKept
-    ? 'This design is kept. Change the sheet to keep another one.'
-    : 'Store this design, to compare a later one with it'}
-  onclick={() =>
-    onKept(withKept(kept, $state.snapshot(counted.pair) as sheetFile.Pair, Date.now()))}
+  aria-disabled={hasCopy}
+  title={hasCopy
+    ? 'A copy of this design is in the list. Change the design to keep another one.'
+    : 'Store a copy of this design, to compare a later one with it'}
+  onclick={() => {
+    if (!hasCopy) onDesigns(withCopy(designs));
+  }}
   onkeydown={onKeydown}
-  data-keep>{isKept ? 'Kept' : 'Keep'}</button
+  data-keep>{hasCopy ? 'Kept' : 'Keep'}</button
 >
 <button
   type="button"
@@ -77,12 +75,8 @@
   <div class="under" onkeydown={onKeydown}>
     <Compare
       {...comparison}
-      onUse={(pair) => {
-        onUse(pair);
-        void withCursor();
-      }}
-      onDelete={(design) => {
-        onKept(kept.filter((k) => k.at !== design.at));
+      onDelete={(id) => {
+        onDesigns(without(designs, id));
         void withCursor();
       }}
       onNetlist={isCircuit

@@ -132,7 +132,7 @@
   } from './families';
   import type { Imported } from './netlistimport.svelte';
   import Remarks from './Remarks.svelte';
-  import { EMPTY_SHEET, type CornersBefore, type KeptDesign } from './dashboard';
+  import { EMPTY_SHEET, type CornersBefore } from './dashboard';
   import { escapeHtml, markNames, mathText } from './labels';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import {
@@ -163,7 +163,7 @@
   import ConversionNote from './ConversionNote.svelte';
   import { conversionLine } from './conversion';
   import type { LoadedSheet, SheetReport } from './opensheet';
-  import { exampleOf, sheetMenu } from './sheetlib.svelte';
+  import { exampleOf } from './sheetlib.svelte';
   import { copyText, saveJson } from './export';
   import {
     type CheckMarks,
@@ -188,22 +188,34 @@
   import { ignoredIn, placesToCover } from './simplifications';
   import type { OpenSheet } from './Compare.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
+  import AskInPlace from './AskInPlace.svelte';
+  import DesignPicker from './DesignPicker.svelte';
+  import SheetPicker from './SheetPicker.svelte';
+  import {
+    designsOf,
+    examplePair,
+    openChanged,
+    openDesign,
+    openPair,
+    ownDesigns,
+    withEmpty,
+    withOpen,
+    withPair,
+    withReport,
+    withTitle,
+    type DesignList,
+  } from './designs';
   import { outsideText } from './correct';
 
   let {
-    pair,
+    designs,
     imported,
     sweep = '',
     sweep2 = '',
     cornersBefore = undefined,
     bench,
     styleVersion = 0,
-    onPair,
-    onSheet,
-    report,
-    onReport = () => {},
-    kept = [],
-    onKept,
+    onDesigns,
     onSweep,
     open,
     onSweep2,
@@ -212,8 +224,8 @@
     id = '',
     viewer,
   }: {
-    /** The sheet that the panel shows, with its design. */
-    pair: sheetFile.Pair;
+    /** The sheet that the panel shows, with its designs. */
+    designs: DesignList;
     /** What came with a sheet from a netlist. */
     imported?: Imported;
     sweep?: string;
@@ -224,16 +236,8 @@
     cornersBefore?: CornersBefore;
     bench: Bench;
     styleVersion?: number;
-    /** The sheet and its design after an edit. */
-    onPair: (pair: sheetFile.Pair) => void;
-    /** Another sheet in its place. */
-    onSheet: (sheet: LoadedSheet) => void;
-    /** What the conversion of the sheet from an earlier format changed. */
-    report?: SheetReport;
-    onReport?: (report: SheetReport | undefined) => void;
-    /** The designs that the designer kept of the open sheet. */
-    kept?: readonly KeptDesign[];
-    onKept?: (kept: readonly KeptDesign[]) => void;
+    /** The sheet and its designs after a change, or another sheet in their place. */
+    onDesigns: (designs: DesignList) => void;
     onSweep: (s: string) => void;
     /** The bench's open sheets, by title, the one this is, and how to show another: the header's
      *  one picker lists them after the library. */
@@ -255,19 +259,33 @@
     viewer?: SheetViewer;
   } = $props();
 
+  // The bench keeps its state in proxies, and each rule about the list gives a new one.
+  const list = $derived($state.snapshot(designs) as DesignList);
+  /** The sheet with the open design. */
+  const pair = $derived(openPair(list));
+  /** What the conversion of the open design from an earlier format changed. */
+  const report = $derived(openDesign(list).report);
+  const onReport = (next: SheetReport | undefined): void => onDesigns(withReport(list, next));
+
   const host = fileHost({
     pair: () => pair,
-    store: (changed) => onPair(changed),
+    id: () => list.open,
+    changed: () => openChanged(list),
+    store: (next, changed) => onDesigns(withPair(list, next, { changed })),
+    onOther: () => {
+      calculation.changeSheet();
+      opened.clear();
+      asksToClose = false;
+    },
     known: () => known,
-    made: () => imported,
+    // The import of a netlist made the first design, and its undo takes the whole sheet away.
+    made: () => (list.list.length === 1 ? imported : undefined),
   });
   const rows = $derived(host.rows);
   /** The sheet with each number of the design in its field. */
   const file = $derived(host.counted.file);
   /** The lines of the sheet, as it is written. */
   const cfg = $derived(host.counted.lines);
-
-  const menu = $derived(sheetMenu());
 
   const calculation = calculationHost({
     bench: () => bench,
@@ -2048,27 +2066,24 @@
     if (!Number.isFinite(value)) return;
     host.setValues({ [name]: value });
   }
-  function pickSheet(e: Event): void {
-    const sel = e.currentTarget as HTMLSelectElement;
-    const value = sel.value;
-    sel.value = open ? `open:${open.active}` : '';
-    if (value.startsWith('open:')) {
-      open?.onOpen(Number(value.slice(5)));
-      return;
-    }
-    // A sheet file stays open with its kept designs, because `Undo` can't bring back a sheet that gave
-    // its place to another one. An empty sheet has nothing to lose.
-    const isWorkedOn = !!kept?.length || JSON.stringify(pair) !== JSON.stringify(EMPTY_SHEET);
-    const [gi, si] = value.split(':').map(Number);
-    const picked = value === 'empty' ? { pair: EMPTY_SHEET } : menu[gi]?.sheets[si]?.open?.();
-    if (!picked) return;
-    if (isWorkedOn && open) {
-      open.onNew(picked);
-      return;
-    }
-    calculation.changeSheet();
-    opened.clear();
-    onSheet(picked);
+  /** Shows a sheet that was picked in the list. It takes the place of a sheet that is still empty, because
+   *  that one has nothing to lose. */
+  function pickSheet(sheet: LoadedSheet): void {
+    const isUntouched =
+      list.list.length === 1 && JSON.stringify(pair.sheet) === JSON.stringify(EMPTY_SHEET.sheet);
+    if (isUntouched || !open) onDesigns(designsOf(sheet, exampleOf));
+    else open.onNew(sheet);
+  }
+
+  // ── Closing. A sheet with several designs of the designer asks first, because no `Undo` brings them back.
+  const written = $derived(
+    ownDesigns(list).filter(({ design }) => !sheetFile.isEmpty(design)).length,
+  );
+  let asksToClose = $state(false);
+  async function staysOpen(): Promise<void> {
+    asksToClose = false;
+    await tick();
+    root?.querySelector<HTMLElement>('.sclose')?.focus();
   }
 
   // ── Netlist export: the run on screen written as a netlist, or refused with the engine's reason.
@@ -2241,10 +2256,8 @@
   const exportDesign = (): void =>
     saveJson(pair.sheet.title, sheetFile.writeProject(sheetFile.projectOf(pair)));
 
-  /** The numbers of the example of the sheet, while the design has none. */
-  const example = $derived(
-    sheetFile.isEmpty(pair.design) ? exampleOf(pair.design.sheet) : undefined,
-  );
+  /** The example of the sheet, while the design has no numbers. */
+  const example = $derived(sheetFile.isEmpty(pair.design) ? examplePair(list) : undefined);
   async function useExample(): Promise<void> {
     if (host.make(sheetFile.takeExample(pair, example!)) !== undefined) return;
     // The values that a conversion moved are those of the design with these numbers.
@@ -2854,30 +2867,6 @@
       >{/if}{/each}
 {/snippet}
 
-{#snippet picker()}
-  <!-- The sheet's one picker: a library sheet loads into this one; an open sheet is shown. -->
-  <select class="rm" onchange={pickSheet} title={CONTROL_HELP.sheet} data-sheet-select>
-    <option value="" selected={!open?.titles.length}>sheet…</option>
-    <option value="empty">Empty sheet</option>
-    {#each menu as g, gi}
-      <optgroup label={g.label}>
-        {#each g.sheets as s, si}<option value={`${gi}:${si}`} disabled={!s.open}
-            >{s.title}{s.open ? '' : ': can’t be read'}</option
-          >{/each}
-      </optgroup>
-    {/each}
-    {#if open?.titles.length}
-      <optgroup label="Open sheets">
-        {#each open.titles as t, i (i)}<option value={`open:${i}`} selected={i === open.active}
-            >{t || 'untitled sheet'}</option
-          >{/each}
-      </optgroup>
-    {/if}
-  </select>
-  {#if open?.titles.length}<span class="sopen" data-sheets-open>{open.titles.length} open</span
-    >{/if}
-{/snippet}
-
 <!-- The verdict of each corner. -->
 {#snippet cornerChips(res: SheetResult)}
   {#if res.rangeEnds?.length}
@@ -3057,11 +3046,10 @@
     runs={answeredRun?.runs ?? []}
     isCalculating={!answeredRun && evaluator.busy('run')}
     before={host.before}
-    {kept}
-    onKept={onKept!}
+    designs={list}
+    {onDesigns}
     sheets={open?.sheets ?? []}
     {bench}
-    onUse={(design) => host.make({ pair: design, path: [] })}
     {netlist}
     isCircuit={!!wiring}
   />
@@ -3320,7 +3308,14 @@
    being worked out. -->
     <div class="shead">
       <div class="stitle">
-        {@render picker()}
+        {#if open}
+          <SheetPicker
+            titles={open.titles}
+            active={open.active}
+            onOpen={open.onOpen}
+            onNew={pickSheet}
+          />
+        {/if}
         <input
           class="filetitle"
           type="text"
@@ -3331,6 +3326,12 @@
             if (title) host.make(sheetFile.setKey(pair, ['title'], title));
             else e.currentTarget.value = pair.sheet.title;
           }}
+        />
+        <DesignPicker
+          designs={list}
+          onOpen={(id) => onDesigns(withOpen(list, id))}
+          onNew={() => onDesigns(withEmpty(list))}
+          onRename={(title) => host.make({ pair: withTitle(list, title), path: [] })}
         />
         <!-- The verdict of the sheet over every point that is checked, then the count of the points
          that comply, with the ones that could not be answered and the ones never run counted apart. -->
@@ -3433,8 +3434,23 @@
               >
             </div>
           </details>
-          {#if onRemove}<button class="rm sclose" onclick={onRemove} title="remove panel">×</button
-            >{/if}
+          {#if onRemove && asksToClose}
+            <AskInPlace
+              text={`Close ${pair.sheet.title} with its ${written} designs?`}
+              act="Close"
+              onAct={onRemove}
+              onCancel={() => void staysOpen()}
+            />
+          {:else if onRemove}
+            <button
+              class="rm sclose"
+              onclick={() => {
+                if (written > 1) asksToClose = true;
+                else onRemove();
+              }}
+              title="Close this sheet">×</button
+            >
+          {/if}
         </span>
       </div>
     </div>
@@ -3575,7 +3591,7 @@
       }}
       before={cornerControl}
       after={openItems ? undefined : belowEquations}
-      tools={onKept && keepAndCompare}
+      tools={keepAndCompare}
       searched={searchedNote}
       {hintHtmlOf}
       isWaiting={waiting}
@@ -3745,11 +3761,6 @@
 {/if}
 
 <style>
-  .sopen {
-    font-size: 0.8125rem;
-    color: var(--muted);
-    white-space: nowrap;
-  }
   /* The sheet panel in the shared system: 13 px rows on a 21 px rhythm, values in monospace,
      group heads in sentence case, status colours only beside a glyph and a word. Sizes are
      multiplied by the panel text scale. */
@@ -3774,6 +3785,7 @@
 
   /* ---------- Head: title, the two answers, what the numbers rest on, export */
   .stitle {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -3799,13 +3811,6 @@
   /* The row above clips what stands outside it. */
   .filetitle:focus-visible {
     outline-offset: -2px;
-  }
-  /* The picker is as wide as the sheet it shows, so a long title is never cut. */
-  .stitle select.rm {
-    font: inherit;
-    height: var(--h-field);
-    field-sizing: content;
-    max-width: 100%;
   }
   .sgap {
     flex: 1 1 0;
@@ -3986,6 +3991,10 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: var(--s-1);
+  }
+  /* The question at the close button. */
+  .sexp:has(:global([data-ask])) {
+    gap: var(--s-1) var(--s-3);
   }
   .sexpmenu {
     position: relative;

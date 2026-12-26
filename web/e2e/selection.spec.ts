@@ -242,7 +242,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // sheet panel holding the condition it asked about and whether it held the nominal design.
   const rewrite = (fields: Record<string, unknown>) =>
     page.evaluate((f) => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v5')!);
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v6')!);
       delete dash.corners;
       for (const p of [
         ...(dash.tabs as { panels: Record<string, unknown>[] }[]).flatMap((t) => t.panels),
@@ -255,7 +255,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
       delete dash.activeSheet;
       delete dash.view;
       localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
-      localStorage.removeItem('gmid.dash.v5');
+      localStorage.removeItem('gmid.dash.v6');
     }, fields);
   const ss = { corner: 'ss', temp: -40 };
 
@@ -302,7 +302,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
  *  panel, in order, holding the corner fields given for it. */
 const storeOldFields = (page: Page, perPanel: Record<string, unknown>[]) =>
   page.evaluate((per) => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5')!);
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v6')!);
     delete dash.corners;
     let i = 0;
     for (const p of [
@@ -316,7 +316,7 @@ const storeOldFields = (page: Page, perPanel: Record<string, unknown>[]) =>
     delete dash.activeSheet;
     delete dash.view;
     localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
-    localStorage.removeItem('gmid.dash.v5');
+    localStorage.removeItem('gmid.dash.v6');
   }, perPanel);
 
 const sheetPanels = (page: Page) =>
@@ -613,7 +613,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
 
   // The bench stores what was left out, not what counts.
   const stored = () =>
-    page.evaluate(() => JSON.parse(localStorage.getItem('gmid.dash.v5')!).corners);
+    page.evaluate(() => JSON.parse(localStorage.getItem('gmid.dash.v6')!).corners);
   await expect.poll(stored).toMatchObject({ excludeAxes: [B] });
 
   // A third range is counted from the moment it is typed: 1 + 2 × 2 corners at the base.

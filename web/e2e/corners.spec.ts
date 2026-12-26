@@ -780,15 +780,15 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
     if (!uid) return null;
     interface Panel {
       render: string;
-      pair?: { design: { tables?: Record<string, string> } };
+      designs?: { list: { design: { tables?: Record<string, string> } }[] };
     }
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5') ?? '{}') as {
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v6') ?? '{}') as {
       tabs: { panels: Panel[] }[];
       sheets?: Panel[];
     };
     for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
-      if (p.pair) p.pair.design.tables = { cs: uid };
-    localStorage.setItem('gmid.dash.v5', JSON.stringify(dash));
+      if (p.designs) p.designs.list[0].design.tables = { cs: uid };
+    localStorage.setItem('gmid.dash.v6', JSON.stringify(dash));
     return uid;
   });
   expect(stored).toContain('family:demo');

@@ -162,8 +162,10 @@ for example `ft` or `vstar`. Each one has exactly one definition, in `src/namesp
 ## Design
 
 A design is the set of numbers for one sheet: the targets, the supply, the load, each typed length,
-gm/ID, width and current, and the values that the tool finds. Its file names its sheet. See
-[The design](sheet-format.md#the-design).
+gm/ID, width and current, and the values that the tool finds. Its file names its sheet. One sheet can
+have several designs. A changed equation or tie goes into the open design only, and the others keep the
+sheet that they had. See [The design](sheet-format.md#the-design) and
+[The designs of a sheet](ui.md#the-designs-of-a-sheet).
 
 ## Design point
 
@@ -293,9 +295,9 @@ kind. Its status is `ok`, `failed` or `withheld`. See
 
 ## Kept design
 
-A kept design is a stored copy of a design with its sheet, to compare a later design with it. It
-holds the time too, and no results. The button `Keep` stores one, and the screen names it by its
-time, as in `kept 14:20`. See [Two designs side by side](ui.md#two-designs-side-by-side).
+A kept design is a copy of a design, to compare a later design with it. The button `Keep` adds one to
+the designs of the sheet, and its name is its time, as in `kept 14:20`. See
+[Two designs side by side](ui.md#two-designs-side-by-side).
 
 ## Left to set
 

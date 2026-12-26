@@ -699,6 +699,14 @@ function sheetRows(one: FileSheet, other: FileSheet): DifferenceRow[] {
 /** The most choices that `choicesHtml` names. */
 const MOST_CHOICES = 3;
 
+/** How a design differs from the present one, as a list of designs says it. Every number differs from an
+ *  empty design, so there is nothing to say while the present one is empty. */
+export function differsHtml(pair: Pair, present: Pair): string | undefined {
+  if (sheetFile.isEmpty(present.design)) return undefined;
+  if (sheetFile.isEmpty(pair.design)) return 'empty';
+  return choicesHtml(differenceRows(pair, present)) || 'no difference';
+}
+
 /** The choices of the first sheet that differ, in one line: "gm/ID of MP 10, of M1 15". Without one, it
  *  is what else differs. */
 export function choicesHtml(rows: readonly DifferenceRow[]): string {

@@ -125,8 +125,18 @@
   import { tableGroups, type TableItem } from './tablelist';
   import { downloadCsv, downloadTable, outputOf, saveInto } from './tablesave';
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
-  import { addToMyLibrary, clearMyLibrary, mySheets, shelf } from './sheetlib.svelte';
-  import { EARLIER_FILES, EARLIER_LAYOUTS } from './earliersheets';
+  import { addToMyLibrary, clearMyLibrary, exampleOf, mySheets, shelf } from './sheetlib.svelte';
+  import { EARLIER_FILES, EARLIER_LAYOUTS, ONE_DESIGN_LAYOUT } from './earliersheets';
+  import {
+    designsOf,
+    openPair,
+    ownDesigns,
+    pairOf,
+    shownTitle,
+    withPair,
+    without,
+    type DesignList,
+  } from './designs';
   import { opened, type LoadedSheet } from './opensheet';
   import {
     DEFAULT_CORNERS,
@@ -666,9 +676,9 @@
   // its sheets up to the current keys — and is then left alone for that earlier build.
   // Bumped to .v4 when the sheets left the tabs for a list of their own: a build from before reads
   // a layout in the new shape as one with no sheets and saves it back that way.
-  // Bumped to .v5 when every sheet became a sheet file: a build from before reads such a panel as a
-  // sheet that can't be restored.
-  const DASH_KEY = storedKey('gmid.dash.v5', 'the dashboard layout with its sheets');
+  // Bumped to .v5 when every sheet became a sheet file, and to .v6 when a sheet got a list of designs:
+  // a build from before reads such a panel as a sheet that can't be restored.
+  const DASH_KEY = storedKey('gmid.dash.v6', 'the dashboard layout with its sheets');
   // A saved layout this build could not restore whole: what it lost, and whether the copy that
   // lost it is this build's own slot. While `held`, nothing on the dashboard is saved, so the
   // stored layout stays exactly as it was until the user chooses to keep what was restored
@@ -700,14 +710,18 @@
       if (files && 'corrupt' in files) lost.push('the open sheets with a circuit');
       const layout =
         files && 'value' in files ? withStoredFiles(stored.value, files.value) : stored.value;
-      const dash = sanitizeDashboard(layout, lost, { ...restoreContext(dev), shelf: shelf() });
+      const dash = sanitizeDashboard(layout, lost, {
+        ...restoreContext(dev),
+        shelf: shelf(),
+        exampleOf,
+      });
       if (!dash && !lost.length) lost.push('the stored layout is not a layout this build reads');
       return { dash, lost };
     };
     const now = restore(DASH_KEY);
     if (now?.lost.length) layoutLost = { lost: now.lost, held: true };
     if (now?.dash) return now.dash;
-    for (const key of EARLIER_LAYOUTS) {
+    for (const key of [ONE_DESIGN_LAYOUT, ...EARLIER_LAYOUTS]) {
       const before = restore(key);
       if (!before) continue;
       if (before.lost.length && !now) layoutLost = { lost: before.lost, held: false };
@@ -978,7 +992,7 @@
   }
   /** Opens a sheet in a panel of its own, and shows it. Another sheet never changes, because a change is
    *  stored at once. The panel has empty axes, so a layout that is read again keeps it. */
-  function openSheet({ pair, report }: LoadedSheet): void {
+  function openSheet(sheet: LoadedSheet): void {
     if (!dashboard) return;
     dashboard.sheets.push({
       id: crypto.randomUUID(),
@@ -986,8 +1000,7 @@
       yExpr: '',
       family: '',
       render: 'sheet',
-      pair,
-      ...(report ? { report } : {}),
+      designs: designsOf(sheet, exampleOf),
     });
     endImport();
     dashboard.activeSheet = dashboard.sheets.length - 1;
@@ -1024,14 +1037,14 @@
     if (!dashboard) return;
     const before = dashboard.sheets[dashboard.activeSheet]?.id;
     openSheet({ pair: sheet.pair });
-    const { id } = dashboard.sheets[dashboard.activeSheet];
+    const { id, designs } = dashboard.sheets[dashboard.activeSheet];
     const undo = (): void => {
       removeSheet(id);
       const at = dashboard?.sheets.findIndex((p) => p.id === before) ?? -1;
       if (at >= 0) dashboard!.activeSheet = at;
       addMenu?.focusButton();
     };
-    imported.set(id, { ...sheet, undo });
+    imported.set(id, { ...sheet, pair: openPair(designs!), undo });
     await tick();
     document.querySelector<HTMLElement>('.sheetslot:not([hidden]) .filetitle')?.focus();
   }
@@ -1057,10 +1070,6 @@
     if (cfg.auto) cfg.auto = false;
     // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
-    // Another sheet in the panel is not the one from the netlist.
-    if (patch.pair === EMPTY_SHEET) imported.delete(cfg.id);
-    if (!cfg.kept?.length) delete cfg.kept;
-    if ('report' in patch && !patch.report) delete cfg.report;
   }
   function removePanel(id: string): void {
     if (!activeTab) return;
@@ -1554,10 +1563,16 @@
           );
     }
     for (const panel of dashboard?.sheets ?? []) {
-      const where = `sheet "${sheetTitle(panel)}"`;
-      const { lines } = sheetFile.readSheet(panel.pair?.sheet, panel.pair?.design);
-      for (const p of plan) notes.push(...boundParts(where, lines, p));
-      for (const m of moved) notes.push(...boundDevice(where, lines, m, lookupBefore));
+      const own = panel.designs ? ownDesigns(panel.designs) : [];
+      for (const design of own) {
+        const { title } = design.design;
+        const of = own.length > 1 ? `design "${shownTitle(title)}" of ` : '';
+        const where = `${of}sheet "${sheetTitle(panel)}"`;
+        const pair = pairOf(panel.designs!, design);
+        const { lines } = sheetFile.readSheet(pair.sheet, pair.design);
+        for (const p of plan) notes.push(...boundParts(where, lines, p));
+        for (const m of moved) notes.push(...boundDevice(where, lines, m, lookupBefore));
+      }
     }
     for (const { name, loaded } of mySheets()) {
       const where = `library sheet "${name}"`;
@@ -1755,8 +1770,12 @@
       id: p.id,
       tab: 'Sheets',
       title: sheetTitle(p),
-      bytes: bytesOf(p.pair ?? null),
-      kept: (p.kept ?? []).map(({ at, pair }) => ({ at, bytes: bytesOf(pair) })),
+      bytes: bytesOf(p.designs ?? null),
+      designs: (p.designs ? ownDesigns(p.designs) : []).map(({ id, design }) => ({
+        id,
+        title: shownTitle(design.title),
+        bytes: bytesOf(design),
+      })),
     })),
   );
   function setStoredByKey(keys: readonly string[], stored: boolean): void {
@@ -1829,10 +1848,10 @@
     if (!dashboard || layoutLost?.held) return;
     removeSheet(id);
   }
-  /** Remove a kept design of a sheet, under the same condition. */
-  function deleteKept(id: string, at: number): void {
+  /** Remove a design of a sheet, under the same condition. */
+  function deleteDesign(id: string, design: string): void {
     const cfg = layoutLost?.held ? undefined : dashboard?.sheets.find((p) => p.id === id);
-    if (cfg) changePanel(cfg, { kept: cfg.kept?.filter((k) => k.at !== at) });
+    if (cfg?.designs) changePanel(cfg, { designs: without(cfg.designs, design) });
   }
   /**
    * Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
@@ -2143,13 +2162,16 @@
         .join(', '),
     })),
   );
-  /** Every sheet on the bench. */
+  /** Every sheet on the bench with its open design. */
   const sheetPanels = (): { id: string; pair: sheetFile.Pair }[] =>
-    (dashboard?.sheets ?? []).flatMap(({ id, pair }) => (pair ? [{ id, pair }] : []));
+    (dashboard?.sheets ?? []).flatMap(({ id, designs }) =>
+      designs ? [{ id, pair: openPair(designs) }] : [],
+    );
   let switchPlan = $state.raw<Plan | null>(null);
   /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
    *  first, cancelling it leaves the switch as it is. */
   let switchChanging = false;
+  type Write = { panelId: string; design: string; path: PartPath; before: string; after: string };
   type SwitchRecord = {
     from: Process;
     to: Process;
@@ -2158,7 +2180,8 @@
     /** Some device had several candidates, or some condition a text value to match, so there is
      *  a mapping to change. */
     asked: boolean;
-    writes: { panelId: string; path: PartPath; before: string; after: string }[];
+    /** Each part that got another table, in the design that was open. */
+    writes: Write[];
     /** The bench's corner selection as it was, when the switch narrowed it to the conditions the
      *  new process holds, and the conditions it dropped. */
     corners: { before: CornerSelection; dropped: string[] } | undefined;
@@ -2265,8 +2288,8 @@
     active: CharacterizedDevice | undefined,
     tableFor: Parameters<typeof outsideValues>[1],
   ) {
-    return (dashboard?.sheets ?? []).flatMap(({ pair }) => {
-      const doc = sheetFile.readSheet(pair?.sheet, pair?.design).lines;
+    return sheetPanels().flatMap(({ pair }) => {
+      const doc = sheetFile.readSheet(pair.sheet, pair.design).lines;
       if (!doc || !active) return [];
       return outsideValues(boundForRun(doc, active, deviceOf), tableFor).map((o) => ({
         ...o,
@@ -2360,16 +2383,23 @@
     applySwitch(fresh, chosen, conditions, remember, true);
   }
 
+  /** The id of the open design of a panel. */
+  const openIn = (panelId: string): string =>
+    dashboard?.sheets.find((p) => p.id === panelId)?.designs?.open ?? '';
   /** Moves each part that is still on its device `before` to `after`. */
-  function moveParts(writes: SwitchRecord['writes']): void {
-    const moved = (pair: sheetFile.Pair, mine: SwitchRecord['writes']): sheetFile.Pair =>
+  function moveParts(writes: readonly Write[]): void {
+    const moved = (pair: sheetFile.Pair, mine: readonly Write[]): sheetFile.Pair =>
       mine.reduce((now, { path, before, after }) => {
         const part = devicesNamed(now).find((x) => x.path.join() === path.join());
         return part?.device === before ? withDevice(now, path, after) : now;
       }, pair);
     for (const p of dashboard?.sheets ?? []) {
       const mine = writes.filter((w) => w.panelId === p.id);
-      if (p.pair && mine.length) p.pair = moved($state.snapshot(p.pair) as sheetFile.Pair, mine);
+      if (!p.designs || !mine.length) continue;
+      const designs = $state.snapshot(p.designs) as DesignList;
+      // Every write of one switch is in one design. It can have been deleted since.
+      const of = designs.list.find(({ id }) => id === mine[0].design);
+      if (of) p.designs = withPair(designs, moved(pairOf(designs, of), mine), { of: of.id });
     }
   }
   function applySwitch(
@@ -2384,16 +2414,19 @@
     const key = conditionKeyOf(device.id);
     const match = (k: ConditionKey): ConditionKey | undefined =>
       target && matchCondition(k, target, conditions);
-    const writes: SwitchRecord['writes'] = [];
+    const planned: Write[] = [];
     for (const r of plan.rows)
       for (const s of r.slots)
-        writes.push({
+        planned.push({
           panelId: s.panelId,
+          design: openIn(s.panelId),
           path: s.path,
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
-    moveParts(writes);
+    moveParts(planned);
+    // The example gives a new design, which has the tables of the switch.
+    const writes = planned.map((w) => ({ ...w, design: openIn(w.panelId) }));
     // Each condition the bench chose moves to its match on the device it moves to. One with no
     // match leaves the selection, and a base with none gives way to that device's nominal; the
     // banner names what was dropped, and switch back restores the selection as it was.
@@ -2533,7 +2566,10 @@
       .map((s) => {
         const w = rec.writes.find(
           (x) =>
-            x.panelId === s.panelId && x.after === s.binding && x.path.join() === s.path.join(),
+            x.panelId === s.panelId &&
+            x.design === openIn(s.panelId) &&
+            x.after === s.binding &&
+            x.path.join() === s.path.join(),
         );
         return w ? { ...s, binding: w.before } : s;
       });
@@ -2597,7 +2633,7 @@
   browserLimit={BROWSER_LIMIT}
   lostTables={storeSkipped}
   onDeleteSheet={deleteSheetPanel}
-  onDeleteKept={deleteKept}
+  onDeleteDesign={deleteDesign}
   onDeleteEverything={deleteEverything}
   onClearTables={clearAll}
   picks={rememberedPicks}
@@ -3385,8 +3421,8 @@
                   onOpen: (k) => (dd.activeSheet = k),
                   onNew: openSheet,
                   sheets: dd.sheets.flatMap((p) =>
-                    p.pair && p.id !== cfg.id
-                      ? [{ id: p.id, title: sheetTitle(p), pair: p.pair }]
+                    p.designs && p.id !== cfg.id
+                      ? [{ id: p.id, title: sheetTitle(p), pair: openPair(p.designs) }]
                       : [],
                   ),
                 }}

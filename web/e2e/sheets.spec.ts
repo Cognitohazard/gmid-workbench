@@ -1,17 +1,29 @@
 import { test, expect, type Page } from '@playwright/test';
 import { earlierStage } from '../../src/sheet/file/earlier.fixtures';
-import { closeSettings, loadDemo, openSettings, addSheet } from './helpers';
+import {
+  addSheet,
+  closeSettings,
+  loadDemo,
+  openSettings,
+  pickQuantity,
+  sheetList,
+} from './helpers';
 import { OTA, typeValue, valueField } from './circuit';
 
 // The Sheets view: the one home of the bench's design sheets, shown one at a time.
 
 const sheetsTab = (page: Page) => page.locator('[data-view="sheets"]');
-const openOptions = (page: Page) =>
-  page.locator(
-    '#pane-sheets .sheetslot:not([hidden]) [data-sheet-select] optgroup[label="Open sheets"] option',
-  );
 const shown = (page: Page) => page.locator('#pane-sheets .sheetslot:not([hidden]) .panel');
+const count = (page: Page) => shown(page).locator('[data-sheets-open]');
 const titleOf = (page: Page) => shown(page).getByLabel('Title of the sheet');
+/** The titles of the open sheets, as the list of the shown one has them. */
+async function openTitles(page: Page): Promise<string[]> {
+  const list = sheetList(shown(page));
+  await list.locator('.qtrigger').click();
+  const titles = await list.locator('.qopt[data-value^="open:"]').allTextContents();
+  await page.keyboard.press('Escape');
+  return titles.map((title) => title.trim());
+}
 
 test('a sheet opens in the sheets view; the viewer holds charts only; one sheet is shown at a time', async ({
   page,
@@ -25,19 +37,19 @@ test('a sheet opens in the sheets view; the viewer holds charts only; one sheet 
   await expect(page.locator('#pane-viewer .panel')).toHaveCount(4);
   await expect(page.locator('#pane-viewer .sheet')).toHaveCount(0);
 
-  // A second sheet is shown in place of the first, and the select brings either back.
-  const select = shown(page).locator('[data-sheet-select]');
+  // A second sheet is shown in place of the first, and the list brings either back.
   await addSheet(page);
   await expect(shown(page)).toHaveCount(1);
-  await expect(openOptions(page)).toHaveCount(2);
-  await expect(shown(page).locator('[data-sheets-open]')).toHaveText('2 open');
-  await expect(select).toHaveValue('open:1');
-  await shown(page).locator('[data-sheet-select]').selectOption('open:0');
+  await expect(count(page)).toHaveText('2 open');
+  const list = sheetList(shown(page)).locator('.qpick');
+  await expect(list).toHaveAttribute('data-value', 'open:1');
+  await pickQuantity(sheetList(shown(page)), 'open:0');
+  await expect(list).toHaveAttribute('data-value', 'open:0');
   await expect(shown(page)).toHaveCount(1);
 
   // Removing a sheet leaves the other shown.
-  await shown(page).locator('button.rm[title="remove panel"]').first().click();
-  await expect(openOptions(page)).toHaveCount(1);
+  await shown(page).locator('.sclose').click();
+  await expect(count(page)).toHaveText('1 open');
   await expect(shown(page)).toHaveCount(1);
 
   // The view is kept with the layout: a reload opens on the sheets.
@@ -75,7 +87,7 @@ test('a layout of an earlier version, with sheets in its tabs, opens with its sh
   await loadDemo(page);
 
   // The sheets are in the sheets view, in the order of the tabs, and nothing is in the viewer.
-  await expect(openOptions(page)).toHaveText(['Stage A', 'Stage B', OTA.title]);
+  expect(await openTitles(page)).toEqual(['Stage A', 'Stage B', OTA.title]);
   await expect(page.locator('#pane-viewer .sheet')).toHaveCount(0);
   // The line names the sheet that can't be read.
   await expect(page.locator('[data-layout-lost]')).toContainText('Damaged');
@@ -85,7 +97,7 @@ test('a layout of an earlier version, with sheets in its tabs, opens with its sh
   // The edit is stored in the layout of this version, and the earlier one is as it was.
   await page.reload();
   await loadDemo(page);
-  await expect(openOptions(page)).toHaveText(['Stage A', 'Stage B', OTA.title]);
+  expect(await openTitles(page)).toEqual(['Stage A', 'Stage B', OTA.title]);
   await expect(valueField(shown(page), 'V(net_1)')).toHaveValue('800 m');
   expect(await page.evaluate(() => localStorage.getItem('gmid.dash.v3'))).toBe(layout);
 
@@ -96,5 +108,5 @@ test('a layout of an earlier version, with sheets in its tabs, opens with its sh
   await rows.first().getByRole('button').click();
   await expect(rows).toHaveCount(2);
   await closeSettings(page);
-  await expect(openOptions(page)).toHaveCount(2);
+  await expect(count(page)).toHaveText('2 open');
 });

@@ -107,12 +107,15 @@ export async function confirmImport(page: Page) {
   await expect(page.locator('.load')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
 }
 
-// Load a sheet into a SheetPanel from its grouped picker by title. Match the title as a
-// substring and select by the option's value, so a label tweak cannot break every test.
+/** The list of the sheets in the head of a panel, and the list of the designs of its sheet. */
+export const sheetList = (panel: Locator): Locator => panel.locator('[data-sheet-picker]');
+export const designList = (panel: Locator): Locator => panel.locator('[data-design-picker]');
+
+// Load a sheet into a SheetPanel from its list by title. Match the title as a substring, so a
+// label tweak cannot break every test.
 export async function pickSheet(panel: Locator, title: string) {
-  const sel = panel.locator('.shead select.rm');
-  const value = await sel.locator('option', { hasText: title }).first().getAttribute('value');
-  await sel.selectOption(value);
+  await sheetList(panel).locator('.qtrigger').click();
+  await sheetList(panel).getByRole('option', { name: title }).first().click();
   await expect
     .poll(() => panel.getByLabel('Title of the sheet').inputValue(), { timeout: 20_000 })
     .toContain(title);

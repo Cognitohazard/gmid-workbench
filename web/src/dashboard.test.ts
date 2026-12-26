@@ -4,15 +4,14 @@ import { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../src/demo';
 import {
-  keptAs,
   reseatDashboard,
   sanitizeDashboard,
   sheetTitle,
-  withKept,
   withStoredFiles,
   type Dashboard,
   type Panel,
 } from './dashboard';
+import { openDesign, openPair, ownDesigns, pairOf as pairIn } from './designs';
 import { pairOf } from './pairs.fixtures';
 
 /** A sheet as an earlier version stored it: a bias transistor that a current flows through. */
@@ -57,12 +56,15 @@ describe('the open sheets', () => {
   });
 
   it('are converted once, and each keeps what the conversion changed', () => {
-    const [panel] = sanitizeDashboard(layout([{ sheet: earlier('a') }]))!.sheets;
-    expect(panel.pair?.sheet).toMatchObject({ formatVersion: sheetFile.FILE_VERSION, title: 'a' });
-    expect(panel.pair?.design).toMatchObject({ title: 'a', sheet: 'a' });
+    const d = sanitizeDashboard(layout([{ sheet: earlier('a') }]))!;
+    const [panel] = d.sheets;
+    const { sheet, design } = openPair(panel.designs!);
+    expect(sheet).toMatchObject({ formatVersion: sheetFile.FILE_VERSION, title: 'a' });
+    expect(design).toMatchObject({ title: 'design 1', sheet: 'a' });
     expect(panel).not.toHaveProperty('sheet');
-    expect(panel.report).toEqual({ removed: [], toSet: [], renamed: [] });
-    const [again] = reloaded(sanitizeDashboard(layout([{ sheet: earlier('a') }]))!).sheets;
+    const { report } = openDesign(panel.designs!);
+    expect(report).toEqual({ removed: [], toSet: [], renamed: [] });
+    const [again] = reloaded(d).sheets;
     expect(again).toEqual(panel);
   });
 
@@ -71,7 +73,8 @@ describe('the open sheets', () => {
     const sheets = [{ sheet: { ...earlier('a'), blocks: [block] } }];
     const library = new Map([['user/ref', earlier('ref')]]);
     const [panel] = sanitizeDashboard(layout(sheets), undefined, { shelf: { library } })!.sheets;
-    expect(panel.pair?.sheet.sheets?.map(({ name }) => name)).toEqual(['user/ref']);
+    const { sheet } = openPair(panel.designs!);
+    expect(sheet.sheets?.map(({ name }) => name)).toEqual(['user/ref']);
   });
 
   it('leave out one that can not be read, name it, and show the same sheet as before', () => {
@@ -113,47 +116,18 @@ describe('the sheet files that an earlier version stored beside its layout', () 
     const params = (value: number) => [{ name: 'I_ref', owner: 'choice' as const, value }];
     const [now, before] = [2e-5, 1e-5].map((i) => ({ ...file('b'), params: params(i) }));
     const { panel, ...place } = beside(1, 'b');
-    const kept = [{ at: 7, file: before }];
-    const [, { pair, kept: designs }] = joined([
-      { ...place, panel: { ...panel, file: now, kept } },
-    ]).sheets;
-    expect(pair).toEqual(pairOf(now));
-    expect(pair!.design.values).toEqual({ I_ref: 2e-5 });
-    expect(designs).toEqual([{ at: 7, pair: pairOf(before) }]);
+    const kept = [{ at: new Date(2026, 11, 24, 14, 20).getTime(), file: before }];
+    const [, { designs }] = joined([{ ...place, panel: { ...panel, file: now, kept } }]).sheets;
+    const both = ownDesigns(designs!);
+    expect(both.map(({ design }) => design.title)).toEqual(['design 1', 'kept 2026-12-24 14:20']);
+    expect(both.map(({ design }) => design.values)).toEqual([{ I_ref: 2e-5 }, { I_ref: 1e-5 }]);
+    expect(designs!.open).toBe(both[0].id);
+    for (const one of both) expect(pairIn(designs!, one).sheet).toEqual(pairOf(now).sheet);
   });
 
   it('leave the layout as it is where they are broken or gone', () => {
     for (const files of [undefined, null, 'x', [], [null], [{ at: 1, panel: { file: 5 } }]])
       expect(titles(joined(files))).toEqual(['a', 'c']);
-  });
-});
-
-describe('the kept designs of a sheet', () => {
-  const d = sanitizeDashboard(layout([{ file: file('a') }]))!;
-  const [panel] = d.sheets;
-  const withDesigns = (kept: unknown): Dashboard =>
-    ({ ...d, sheets: [{ ...panel, kept }] }) as Dashboard;
-
-  it('come back with the sheet, and one that is broken is left out', () => {
-    const kept = [
-      { at: 1, pair: pairOf(file('a')) },
-      { at: 2, pair: pairOf(file('b')) },
-    ];
-    expect(reloaded(withDesigns(kept)).sheets[0].kept).toEqual(kept);
-    for (const broken of [null, 5, { ...kept[0], at: 'x' }, { at: 3 }, { at: 3, pair: 5 }])
-      expect(reloaded(withDesigns([kept[0], broken])).sheets[0].kept).toEqual([kept[0]]);
-    for (const broken of [null, 5, {}, []])
-      expect(reloaded(withDesigns(broken)).sheets[0].kept).toBeUndefined();
-  });
-
-  it('have one of each design, and a time of its own for each', () => {
-    const [a, b, c] = ['a', 'b', 'c'].map((title) => pairOf(file(title)));
-    const once = withKept([], a, 5);
-    expect(withKept(once, a, 9)).toBe(once);
-    const twice = withKept(once, b, 5);
-    expect(twice.map(({ at }) => at)).toEqual([5, 6]);
-    expect(keptAs(twice, b)).toBe(twice[1]);
-    expect(keptAs(twice, c)).toBeUndefined();
   });
 });
 

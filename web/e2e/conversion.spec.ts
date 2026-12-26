@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { changedStage, earlierStage } from '../../src/sheet/file/earlier.fixtures';
 import { N, P, table, valueField, whole } from './circuit';
-import { confirmImport, expectInLibrary, open, sheetTab } from './helpers';
+import { confirmImport, expectInLibrary, open, pickQuantity, sheetList, sheetTab } from './helpers';
 
 // What the panel says about a sheet from an earlier format.
 
@@ -100,7 +100,7 @@ test('conversion: what an earlier version stored opens, with the designs that we
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  await sheet.locator('[data-sheet-select]').selectOption('open:0');
+  await pickQuantity(sheetList(sheet), 'open:0');
   await expect(sheet.locator('.shead')).toContainText('stage');
   await expect(sheet.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   await expectInLibrary(page, 'mine');
