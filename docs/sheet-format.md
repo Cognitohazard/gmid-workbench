@@ -3094,10 +3094,15 @@ Two kinds of voltages keep their own search there, because it can still find a v
 first is a voltage that is the only unknown of its part of the circuit. The second is a voltage that the sheet
 calculates without the one past the end of a table.
 
-If the engine cannot try all of them either, it searches for the voltages one after another. The result then has
-the note `sheet-operating-points`, for example "Not every value of V(tail) and V(outp) was tried. Another
-operating point is possible." If the point that it finds misses a critical requirement or a stated region, another
-one could still pass. These voltages then fail with the cause `several-points`, and the verdict is undetermined.
+If the engine cannot try all of them either, it searches for the voltages one after another. It also does this
+where Kirchhoff's current law does not give the voltages. An example is a differential pair whose tail transistor
+gets its gate voltage from a required `M5.gm`. Another example is a voltage source whose value is a formula of a
+node voltage. The result then has the note `sheet-operating-points`, for example "Not every value of V(tail) and
+V(outp) was tried. Another operating point is possible."
+
+The point that the engine finds in this way can miss a critical requirement or a stated region, and another one
+could still pass. Voltages that depend on one another then fail with the cause `several-points`, and the verdict
+is undetermined. A voltage that is searched alone looks for its other solutions first.
 
 An ideal current source can take a node beyond all the sources. So if no operating point has every node between
 the lowest and the highest source, the engine looks again. Each range is then wider at both ends, by the largest

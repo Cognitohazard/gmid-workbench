@@ -100,7 +100,7 @@ import {
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
 import { balanceLaws, lineLaw, quantityLaw } from './laws';
-import { add, atomPoly, factorsOf, mul, rankOf, scale, type Poly } from './linear';
+import { add, atomPoly, factorsOf, mul, picked, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
   chooseWithSearches,
@@ -1336,16 +1336,21 @@ function voltageIn(
   form: Poly,
   ids: Netlist['ids'],
 ): Pick<VoltageStatement, 'a' | 'b' | 'form'> | undefined {
-  const own = [...form].filter(([key]) => ids.get(key)?.startsWith('n:'));
+  const isNode = (key: string): boolean => !!ids.get(key)?.startsWith('n:');
+  const own = [...form].filter(([key]) => isNode(key));
   const isRead = [...form].some(
     ([key]) =>
       factorsOf(key).length > 1 && factorsOf(key).some((f) => ids.get(f)?.startsWith('n:')),
   );
-  const c = own[0]?.[1];
-  if (!own.length || own.length > 2 || isRead || (own.length === 2 && own[1][1] !== -c))
+  // The factors of the two nodes add up to zero, except for the rounding.
+  const isDifference = picked(form, (key) => (isNode(key) ? '' : undefined)).size === 0;
+  if (!own.length || own.length > 2 || isRead || (own.length === 2 && !isDifference))
     return undefined;
   const [a, b = REF] = own.map(([key]) => ids.get(key)!.slice('n:'.length));
-  const rest = scale(new Map([...form].filter(([key]) => !own.some(([k]) => k === key))), -1 / c);
+  const rest = scale(
+    picked(form, (key) => (isNode(key) ? undefined : key)),
+    -1 / own[0][1],
+  );
   return { a, b, form: rest };
 }
 
@@ -1760,7 +1765,7 @@ function sumsOf(b: Builder, { ids, lines, laws, sym }: Netlist): (Share & { sum:
     const says = sym.srcIn(x.expr, own);
     if (![...says.keys()].every((term) => currents.has(ids.get(term) ?? ''))) return [];
     const term = `${prefixAt(own)}${x.about.slice(x.level.length)}`;
-    const sum = new Map([...says].map(([key, c]) => [ids.get(key)!, c]));
+    const sum = picked(says, (key) => ids.get(key));
     return [{ id: `p:${x.about}`, term, sum }];
   });
 }

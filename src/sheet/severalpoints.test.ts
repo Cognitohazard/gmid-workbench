@@ -95,6 +95,130 @@ describe('a circuit with several operating points', () => {
       expect(nodes).toMatchObject({ vdd: 1.2, gnd: 0 });
   });
 
+  // One over some of these resistances is not exact in a computer, so the sum of the currents of a node keeps a
+  // rest of about 1e-16.
+  it.each([6.8e3, 1.1e4, 2.2e4, 4.3e4])('lists each of them with loads of %d ohms', (ohms) => {
+    const transistors = [
+      sized('M1', 'n', 'a b gnd gnd', 1e-5, 'none'),
+      sized('M2', 'n', 'b a gnd gnd', 1e-5, 'none'),
+    ];
+    const loads = [R('R1', 'vdd', 'a', ohms), R('R2', 'vdd', 'b', ohms)];
+    const res = run({ ...latch('none'), transistors, elements: loads });
+    expect(listedAt(res, 'a')).toHaveLength(3);
+    expect(res.designPoint!.verdict).toBe('undetermined');
+  });
+
+  it.each([
+    [4.7e3, 3.3e3],
+    [1e4, 1e3],
+    [6.8e3, 2.2e3],
+    [2.2e4, 3.9e3],
+  ])('lists each of them with loads of %d ohms that share one of %d ohms', (own, shared) => {
+    const transistors = [
+      sized('M1', 'n', 'a b gnd gnd', 2e-5, 'none'),
+      sized('M2', 'n', 'b a gnd gnd', 2e-5, 'none'),
+    ];
+    const loads = [R('R1', 'c', 'a', own), R('R2', 'c', 'b', own)];
+    const divider = [R('R3', 'vdd', 'c', shared), R('R4', 'c', 'gnd', 1e6)];
+    const res = run({ ...latch('none'), transistors, elements: [...loads, ...divider] });
+    expect(listedAt(res, 'a')).toHaveLength(3);
+  });
+
+  // The current of a resistor beside a much larger one can be written with a factor that is only rounding.
+  it.each([
+    [
+      'very large resistances',
+      ['a b', 'b a'].map((nodes, i) => ({ name: `M${i + 1}`, nodes, W: 1.19e-6 })),
+      [
+        ['a', 'vdd', 3.53e9],
+        ['b', 'a', 2.65e4],
+        ['c', 'b', 4.52e3],
+        ['c', 'b', 2.86e4],
+        ['vdd', 'b', 2.09e5],
+        ['c', 'a', 6.3e10],
+      ],
+    ],
+    [
+      'resistances from 122 ohms to 5.19 megohms',
+      [
+        { name: 'M1', nodes: 'a b', W: 3.81e-6 },
+        { name: 'M2', nodes: 'b a', W: 3.81e-6 },
+        { name: 'M3', nodes: 'd c', W: 3.58e-6 },
+      ],
+      [
+        ['a', 'vdd', 1.67e5],
+        ['b', 'a', 1.02e3],
+        ['c', 'b', 1.8e3],
+        ['d', 'c', 5.19e6],
+        ['vdd', 'b', 5.05e5],
+        ['d', 'a', 122],
+        ['c', 'b', 1.67e5],
+      ],
+    ],
+  ] as const)('is never shown to have none, with %s', (_, transistors, resistors) => {
+    const res = run({
+      imposed: { vdd: 1.8 },
+      transistors: transistors.map(({ name, nodes, W }) =>
+        sized(name, 'n', `${nodes} gnd gnd`, W, 'none'),
+      ),
+      elements: resistors.map(([from, to, ohms], i) => R(`R${i + 1}`, from, to, ohms)),
+    });
+    expect(['compliant', 'undetermined']).toContain(res.designPoint!.verdict);
+  });
+
+  describe('beside a divider', () => {
+    const divider = [R('R3', 'vdd', 'x', 1e4), R('R4', 'x', 'gnd', 1e4)];
+    const beside = (...others: FileSheet['elements'] & object): Partial<FileSheet> => {
+      const { elements = [], ...rest } = latch('none');
+      return { ...rest, elements: [...elements, ...divider, ...others] };
+    };
+
+    it('lists each of them', () => {
+      expect(listedAt(run(beside()), 'a')).toHaveLength(3);
+    });
+
+    it('says that there can be others where a formula gives the voltage of a source', () => {
+      const file = beside(
+        { name: 'V1', kind: 'V', between: ['y', 'gnd'], value: 'V(x) - 0.1' },
+        R('R5', 'vdd', 'z', 1e4),
+      );
+      const follows = sized('M3', 'n', 'z y gnd gnd', 1e-5, 'none');
+      const res = run({ ...file, transistors: [...file.transistors!, follows] });
+      expect(res.warnings.map(({ message }) => message)).toContainEqual(
+        expect.stringMatching(
+          /^Not every value of .* was tried\. Another operating point is possible\.$/,
+        ),
+      );
+    });
+  });
+
+  it('says that there can be others where a requirement on gm sets the voltage of a gate', () => {
+    // The gate of the tail transistor has no current, so Kirchhoff's current law does not give its voltage.
+    const pair = (checks: FileSheet['checks']): SheetResult =>
+      run({
+        imposed: { vdd: 1.8, in: 1, bias: 'find' },
+        transistors: [
+          sized('M1', 'n', 'out in tail gnd', 1e-5, 'none'),
+          sized('M2', 'n', 'vdd in tail gnd', 1e-5, 'none'),
+          sized('M3', 'n', 'tail bias gnd gnd', 1e-5, 'none'),
+        ],
+        elements: [R('R1', 'vdd', 'out', 2e4)],
+        required: { 'M3.gm': 2e-4 },
+        checks,
+      });
+    const res = pair([]);
+    expect(res.designPoint!.verdict).toBe('compliant');
+    expect(res.warnings).toContainEqual({
+      rule: 'sheet-operating-points',
+      severity: 'info',
+      message:
+        'Not every value of V(tail) and V(out) was tried. Another operating point is possible.',
+    });
+    // The voltage of another point can meet a requirement that this one misses.
+    const low = pair([required('V(out)', '<=', res.values['V(out)'] - 0.1)]);
+    expect(low.designPoint!.verdict).toBe('undetermined');
+  });
+
   it('shows the only one with every transistor in its stated region', () => {
     const res = run(latch('saturation'));
     expect(res.designPoint!.verdict).toBe('compliant');
