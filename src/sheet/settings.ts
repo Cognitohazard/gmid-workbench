@@ -47,7 +47,8 @@ export interface Settings {
    * It is a CAP stated before the solve starts, never "until it converges", because that is the
    * line the scope rule draws: a set still moving after this many sweeps depends on itself
    * strongly enough that repeating searches until something gives would be iterating a coupled
-   * system to convergence, and the engine reports it instead. SETTINGS_LIMITS keeps it small.
+   * system to convergence, and the engine reports it instead. SETTINGS_LIMITS keeps it small. A set whose
+   * members are all known by then takes as many again at the most, until each relation holds too.
    */
   readonly solveSweeps: number;
   /**

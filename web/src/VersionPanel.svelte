@@ -61,7 +61,9 @@
     bench: () => bench,
   });
   /** The verdict of the present design on the screen. */
-  const verdict = $derived(calculatedDesign({ counted, rows }, runs, bench.primary).verdict);
+  const verdict = $derived(
+    calculatedDesign({ counted, rows }, runs, bench.primary, bench.isClosed).verdict,
+  );
   const next = $derived(other.design?.verdict);
   /** What says why the design with the other version has its verdict. It is what the sheet leaves open, the
    *  requirements that it misses, or the first point that decides. */
