@@ -1234,7 +1234,8 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `no-solution` | no solution (proved) | search | The search covered the whole physical range of a node voltage, and the engine showed that no part of it holds a solution. |
 | `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
 | `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
-| `no-point` | no solution found | search | In a circuit with fixed sizes, no values of several node voltages together satisfy Kirchhoff's current law. `direction.shown` in its data says whether this is proved with the error of the tables. See [Node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes). |
+| `no-point` | no solution found | search | In a circuit with fixed sizes, no values of several node voltages together satisfy Kirchhoff's current law. `direction.shown` in its data says whether this is proved with the error of the tables. `outside` names the transistor that would have to leave its table. See [Node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes). |
+| `several-points` | several operating points | search | A circuit with fixed sizes has several operating points, and the sheet does not say which one is meant. See [Several operating points](#several-operating-points). |
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
@@ -2764,7 +2765,8 @@ searched, where the range came from (`wiring` or `author`, above), what the sear
 relation does not single the parameter out) and whether both ends read the design, or
 `{ kind: "not-settled", unknowns, why }`, where `why` is `budget`, `probes`, `unevaluable`,
 `member` (one member of a set failed where the others stood), `sweeps`, `no-point` (no values of the set
-together satisfy Kirchhoff's current law), `verification` or `malformed` (the declarations cannot be solved as
+together satisfy Kirchhoff's current law), `several-points` (the circuit has several operating points, and
+the sheet permits more than one), `verification` or `malformed` (the declarations cannot be solved as
 written). A `hold` that does not hold where the
 design is sized — it does not evaluate, or a current balance does not read zero — is
 `{ kind: "declaration-false", param }`: no search failed, the declaration is false there. Each
@@ -2787,7 +2789,8 @@ withholds what it reads from the block, as following from the block.
 Which parameters a failure names, by outcome: `no-solution` — the parameter searched;
 `not-settled` with `malformed` — the parameters whose declaration cannot be solved as written, or
 whose author's range lies outside the wiring's; any other `not-settled` — the parameters it names
-(the whole set for `member`, `sweeps` and `no-point`, only those read out of tolerance for `verification`).
+(the whole set for `member`, `sweeps` and `no-point`, those that differ between the operating points for
+`several-points`, only those read out of tolerance for `verification`).
 `declaration-false` names none: no search failed, and every value was found; a `hold` that reads a
 parameter not found records no imposed value.
 
@@ -3071,10 +3074,30 @@ looks for such points in the table first. It takes them into account in the limi
 
 The engine uses an operating point that it finds in this way under three conditions:
 
-- It tried every part of the ranges, and exactly one operating point is left.
+- It tried every part of the ranges. Where several operating points are left,
+  [the sheet chooses one](#several-operating-points).
 - The relation of each of these voltages also holds in the calculation of the sheet. The two sides differ by
-  less than `solveTolRel` times the larger one (see [Solver settings](#solver-settings)).
+  less than `solveTolRel` times the larger one (see [Solver settings](#solver-settings)). The voltages are known to
+  about 4e-14 V. So the two sides can also differ by as much as such a change of the voltages moves them. This is a
+  large part of a current where a transistor has almost no drain-source voltage, for example in an inverter whose
+  output is at a supply.
 - No transistor has a declared simplification.
+
+Past an end of its table, a transistor has only wide limits, so a part of the ranges can stay open. The engine
+then looks at the voltages at which each transistor is inside its table. The sheet has numbers only there. If the
+engine can try all of these voltages, it uses the operating points that they give. If they give none, the
+voltages fail with the cause `no-point`, and the verdict is undetermined. The reason names a transistor that may
+have to leave its table, for example "The gate-source voltage of transistor M2 may have to be above 1.8 V, where
+its table ends."
+
+Two kinds of voltages keep their own search there, because it can still find a value or give a better reason. The
+first is a voltage that is the only unknown of its part of the circuit. The second is a voltage that the sheet
+calculates without the one past the end of a table.
+
+If the engine cannot try all of them either, it searches for the voltages one after another. The result then has
+the note `sheet-operating-points`, for example "Not every value of V(tail) and V(outp) was tried. Another
+operating point is possible." If the point that it finds misses a critical requirement or a stated region, another
+one could still pass. These voltages then fail with the cause `several-points`, and the verdict is undetermined.
 
 An ideal current source can take a node beyond all the sources. So if no operating point has every node between
 the lowest and the highest source, the engine looks again. Each range is then wider at both ends, by the largest
@@ -3106,6 +3129,89 @@ example, no V(inn) gives a V(out) of 400 mV, and V(out) is 453 mV with V(inn) at
 
 In all other cases, the engine searches for the voltages one after another, as the sections before this one
 describe. It does this too for a voltage that waits for a different searched value, for example for a current.
+
+#### Several operating points
+
+A latch, a comparator with a cross-coupled load or a Schmitt trigger can have several operating points with the same
+sizes and the same inputs. Kirchhoff's current law holds at each of them. The engine finds all of them and
+calculates the sheet at each one. The critical requirements and the regions of the transistors then decide. A
+point passes if each of them holds there.
+
+| Points that pass or could pass | Result |
+|-|-|
+| one | The sheet shows this point, with the verdict that it has there. |
+| two or more | The voltages that differ between the points fail with the cause `several-points`, and the verdict is undetermined. A requirement on one of these voltages chooses a point. |
+| none | The sheet shows the point that misses the least. |
+
+A point could pass where the sheet could not be calculated at it. If its voltages show that a transistor is outside
+its stated region there, it fails. No requirement chooses between points while one of them could not be calculated.
+
+These comparisons find the point that misses the least. Each one is used only where the ones before it give no
+difference:
+
+1. The point with the fewest transistors outside their region and the fewest current sources with less than 0 V
+   across them.
+2. The point whose largest miss is the smallest. The miss of a requirement or a range is the difference of its two
+   sides, as a part of the larger one.
+3. The point with the fewest misses.
+4. The point that takes the most current from the sources.
+
+For example, a latch has to hold both outputs above 0.9 V, and its balanced point is at 0.89 V. This point misses both
+requirements by 1 %. Each other point misses only one of them, but by more than 90 %. So the sheet shows the balanced
+point, and the verdict is borderline if 1 % is less than the error of the tables.
+
+This example is a latch at 1.2 V, with two transistors of 1 µm and two resistors of 50 kΩ:
+
+```json
+"transistors": [
+  { "name": "M1", "type": "n", "d": "a", "g": "b", "s": "gnd", "b": "gnd", "L": 5e-7, "W": 1e-6 },
+  { "name": "M2", "type": "n", "d": "b", "g": "a", "s": "gnd", "b": "gnd", "L": 5e-7, "W": 1e-6 }
+]
+```
+
+On the demo device, V(a) can be 27 mV, 576 mV or 1.2 V. Each transistor has to be in saturation where the sheet
+states no region, and this is so only at 576 mV. So the sheet shows this point. With `"region": "none"` on both
+transistors, all three points pass, and the verdict is undetermined. The requirement `V(a) >= 1` then chooses the
+last one.
+
+The points are compared without the error of the tables. The choice is made anew at each condition and at each end
+of the operating range. The sheet is calculated at 32 points at most. With more points, the verdict is undetermined.
+A run on slightly different tables, for example for the error of the tables, takes the point that is nearest to the
+one of the design. If the circuit has another number of points on these tables, that run gives no number.
+
+`operatingPoints` in the result, and in each entry of `rangeEnds`, lists the points. It is absent where the
+circuit has only one.
+
+| Field | Meaning |
+|-|-|
+| `shown` | The place in `points` of the one that the result is calculated at. Absent where the sheet does not choose one. |
+| `passing` | `fits` is the number of points that pass. `by` is `region` where a region fails first at each of the others, and `requirement` otherwise. Absent where none passes. |
+| `unknown` | The number of points that could pass, because the sheet could not be calculated there. Absent where there is none. |
+| `points[].nodes` | The voltage of each node. |
+| `points[].supplyCurrent` | The current that all sources deliver together. |
+| `points[].misses` | What does not hold at the point. |
+
+##### A point that the circuit leaves
+
+At the balanced point of a latch, the smallest disturbance grows, so a real circuit does not stay there. A
+designer still needs the numbers of this point, because its gm sets how fast the latch decides. So the sheet can
+read feasible there, and `leavesPoint` in the result is `true`.
+
+The engine reads this from the conductances at the operating point. Row i of their matrix has the current that
+leaves node i, and column j has the voltage of node j. The nodes that a source holds are left out, and so is each
+voltage that the sheet finds at an input. If the determinant of this matrix is negative, a disturbance grows,
+whatever the capacitances are. This takes only that each node has some capacitance to a node with a fixed voltage. A
+determinant above zero shows nothing, because a ring oscillator has that too. So the engine never says that a
+circuit stays at a point.
+
+A feedback loop outside the sheet can keep a circuit at a point that it would leave without the loop. A sheet with
+[`feedback`](#feedback-outside-the-sheet-feedback) gives neither the gain of the loop nor the way that it moves its
+port. So `leavesPoint` is absent for such a sheet.
+
+`leavesPoint` is `true` only if the determinant is negative with the error of the tables too. The engine finds the
+error of each gm, gmb and gds from the shifted tables, at the node voltages that these tables give. Each
+conductance can then be off by its own error, in any combination. If the sign can change, `leavesPoint` is absent.
+It is `not-compared` in a result that is not compared with the error of the tables, such as one step of a sweep.
 
 #### Solved parameters of a block
 
@@ -3599,8 +3705,8 @@ For a read between two stored points that are `h` apart, at the fraction `t` of 
   `vgs`.
 - One shift moves every quantity of every device on one table at once. So errors that cancel between
   matched transistors cancel in the estimate.
-- On a moved table, the node voltages change a little. The engine first looks for each of them near its known
-  value. Where it finds none there, it searches the full range.
+- On a moved table, the node voltages change a little. The engine first moves all of them together from their
+  known values. Where this reaches no solution, it searches the full range.
 
 The table error of a result along one axis is its largest change over the shifts of that axis. The
 axes then add, and so do the tables, because the errors of an NMOS table and of a PMOS table need not be

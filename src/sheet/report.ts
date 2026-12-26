@@ -25,7 +25,7 @@ import {
 } from './checks';
 import { asStated, providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { boundsOf, type Bounds } from './bounds';
-import { lineText, otherValueLines, structureMessage, textOf } from './describe';
+import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
 import { gatesTo, lawBehind, namesAt } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
@@ -208,6 +208,8 @@ export interface Standing {
   readonly pairs: ReadonlyMap<string, PairNames>;
   /** The other values that a search found for a param (SolveRange.others). */
   readonly others: ReadonlyMap<string, readonly OtherValue[]>;
+  /** The voltages of known sizes for which not every value could be tried. */
+  readonly untried?: readonly string[];
   readonly settings: Settings;
   /** What the error of the tables says of a voltage between two nodes that is `volts`, below zero, in every
    *  design that the sheet allows. Undefined where another design can have another voltage (marginBetween). */
@@ -216,6 +218,19 @@ export interface Standing {
     nodes: SourceNodes,
     volts: number,
   ) => ProofMargin | undefined;
+}
+
+/** That a circuit can have another operating point than the one that was found. */
+function untriedNote(names: readonly string[]): QAWarning {
+  const of = names.map((name) => {
+    const path = name.split(PATH_SEP);
+    return { unknown: path.pop()!, path };
+  });
+  return {
+    rule: 'sheet-operating-points',
+    severity: 'info',
+    message: lineText(untriedLine(of)),
+  };
 }
 
 /** The block of `path` that is not evaluated: the first of the path that the circuit does not have. */
@@ -1394,6 +1409,9 @@ export class Report {
       out = withRanges(out, path, solving, (u) => this.othersOf(path, u));
       out = this.withOtherValues(out, level, solving);
     }
+    const { untried } = this.on;
+    if (!path && untried?.length && untried.every((name) => !this.on.unfound.has(name)))
+      out = { ...out, warnings: [...out.warnings, untriedNote(untried)] };
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
       const message = textOf(cause, ref).body.map(lineText).join(' ');
       return { rule: 'sheet-range', severity: 'warning', message, location: ref.name };

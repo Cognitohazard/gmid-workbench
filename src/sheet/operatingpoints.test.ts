@@ -2,9 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo, withColumns, withoutColumns } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
-import { describe as textOf, lineText, noPointLine } from './describe';
+import { describe as textOf, lineText, noPointLine, textOf as reasonOf } from './describe';
 import { evaluateLines, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
@@ -101,7 +102,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(found).toMatchObject({ isAll: true, points: [] });
   });
 
-  it('are left to the searches where a circuit has several', () => {
+  it('give the one with every transistor in saturation where a circuit has several', () => {
     const file: Partial<FileSheet> = {
       imposed: { vdd: 0.6 },
       transistors: [
@@ -113,7 +114,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     };
     const { points } = pointsOf(file)!;
     expect(points).toHaveLength(3);
-    // The first point has one output at the supply. The searches find the point between the two others.
+    // The first point has one output at the supply. The balanced one lies between the two others.
     expect(points[0].get('V(a)')!.at).toBeGreaterThan(0.59);
     expect(evaluateLines(linesOf(file), n, byName).values['V(a)']).toBeCloseTo(0.3123, 3);
   });
@@ -131,19 +132,62 @@ describe('the operating points of a circuit with typed sizes', () => {
     const byItsName = Object.assign((name: string) => tables[name as 'n' | 'p'], {
       byPolarity: (polarity: 'n' | 'p') => [polarity],
     });
-    const doc = linesOf({
+    const inverter = {
       imposed: { vdd: 1 / 64, in: 1 / 128 },
       transistors: [
-        sized('M1', 'n', 'out in gnd gnd', 1e-6),
-        sized('M2', 'p', 'out in vdd vdd', 1e-6),
+        { ...sized('M1', 'n', 'out in gnd gnd', 1e-6), region: 'none' as const },
+        { ...sized('M2', 'p', 'out in vdd vdd', 1e-6), region: 'none' as const },
       ],
-    });
+    };
+    const doc = linesOf(inverter);
     const asked = { doc, table, resolveDevice: byItsName };
     const circuit = openCircuit({ ...asked, doc: withSearches(asked) });
     const found = sizedVoltages(circuit, ['V(out)']);
     expect(found).toMatchObject({ isAll: false, points: [{}] });
-    // The voltage could be another one, so this one is not used.
+    // The voltage could be another one, so this one is not used, and the result says it.
     expect(onlyPoint(found)).toBeUndefined();
+    const { values, warnings } = evaluateLines(doc, table, byItsName);
+    expect(values['V(out)']).toBeDefined();
+    expect(warnings).toContainEqual({
+      rule: 'sheet-operating-points',
+      severity: 'info',
+      message: 'Not every value of V(out) was tried. Another operating point is possible.',
+    });
+    // A voltage that was not tried can meet a requirement that the found one misses.
+    const required = (lhs: string, rhs: number) => {
+      const checks = [{ id: 'c', kind: 'critical' as const, lhs, op: '>=' as const, rhs }];
+      return evaluateLines(linesOf({ ...inverter, checks }), table, byItsName);
+    };
+    expect(required('V(out)', values['V(out)'] - 1e-3).designPoint!.verdict).toBe('compliant');
+    const open = required('V(out)', 1);
+    expect(open.designPoint!.verdict).toBe('undetermined');
+    expect(open.values['V(out)']).toBeUndefined();
+    expect(lineText(noPointLine(open.designPoint!)!)).toBe('another operating point is possible');
+    const [reason] = open.designPoint!.failed;
+    expect(reasonOf(reason.cause, reason).body.map(lineText)).toEqual([
+      'The tool found one operating point, and it does not meet every requirement.',
+      'Not every value of V(out) was tried. Another operating point is possible.',
+    ]);
+    // It changes nothing that this requirement reads.
+    expect(required('V(in)', 1).designPoint!.verdict).toBe('non-compliant');
+  });
+
+  it('are those inside the tables, where the limits past an end of a table leave others open', () => {
+    // Without the low drain-source voltages, the table says little of a transistor that conducts there.
+    const high = generateEkvDevice({ vds: { min: 0.3, max: 1.8, step: 0.05 } });
+    const tables = { n: high, p: signedMirrorDemo(high) };
+    const pick = Object.assign((name: string) => tables[name as 'n' | 'p'], {
+      byPolarity: (polarity: 'n' | 'p') => [polarity],
+    });
+    const doc = linesOf(latch);
+    const asked = { doc, table: high, resolveDevice: pick };
+    const circuit = openCircuit({ ...asked, doc: withSearches(asked) });
+    const names = circuit.graph.searched.flat();
+    expect(sizedVoltages(circuit, names)!.isAll).toBe(false);
+    expect(sizedVoltages(circuit, names, 'in-table')).toMatchObject({ isAll: true, points: [{}] });
+    const { values, warnings } = evaluateLines(doc, high, pick);
+    expect(values['V(a)']).toBeCloseTo(0.9, 0);
+    expect(warnings.filter(({ rule }) => rule === 'sheet-operating-points')).toEqual([]);
   });
 
   it('compare the voltage across a source with the error of the tables, where it rests on several', () => {
@@ -482,6 +526,56 @@ describe('a circuit without an operating point', () => {
         'The tool went through every value of V(x) and V(tail) from 0 V to 1.8 V.',
       'no operating point with V(out) = 0.2 V',
     ]);
+  });
+
+  it('names the voltage of a transistor that would have to go past an end of its table', () => {
+    const short = generateEkvDevice({ vgs: { min: 0, max: 1, step: 0.01 } });
+    const at = (output: number) => {
+      const { verdict, failed, texts, line } = run(
+        ...([{ ...ota, required: { 'V(out)': output } }, {}, short] as const),
+      );
+      return { verdict, text: texts[0], fix: plain(textOf(failed[0]).fixText ?? ''), line };
+    };
+    expect(at(0.36)).toEqual({
+      verdict: 'undetermined',
+      text:
+        'Where every transistor is inside its table, KCL has no solution with V(out) at 0.36 V. ' +
+        'The gate-source voltage of transistor M2 may have to be above 1 V, where its table ends.',
+      fix: 'Make transistor M2 wider, or load a table of it that goes above 1 V.',
+      line: 'no V(inn) found for V(out) = 0.36 V',
+    });
+    // No current passes M4 with its drain on the supply, so M2 may carry none.
+    expect(at(1.8).text).toContain(
+      'The gate-source voltage of transistor M2 may have to be below 0 V, where its table starts.',
+    );
+    // Below the tail node, no V_GS gives this output.
+    expect(at(0.34).verdict).toBe('infeasible');
+  });
+
+  it('keeps each voltage that the sheet calculates without the one past an end of a table', () => {
+    // An OTA with a cascode on one side, whose gate takes node x above the last source-body voltage.
+    const short = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+    const cascoded = (cascode: number) => {
+      const file: Partial<FileSheet> = {
+        imposed: { vdd: 1.8, inp: 0.8, vc: cascode },
+        required: { 'V(out)': 0.6 },
+        feedback: { out: 'inn' },
+        transistors: [
+          sized('M1', 'n', 'out inp tail gnd', 1e-5),
+          sized('M2', 'n', 'x inn tail gnd', 1e-5),
+          sized('M3', 'n', 'm vc x gnd', 1e-5),
+          sized('M4', 'p', 'm m vdd vdd', 3e-5),
+          sized('M5', 'p', 'out m vdd vdd', 3e-5),
+        ],
+        elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
+      };
+      return run(file, {}, short);
+    };
+    const [inside, past] = [cascoded(1.4), cascoded(1.7)];
+    expect(inside.verdict).toBe('feasible');
+    expect(past.verdict).toBe('undetermined');
+    expect(past.failed.map(({ name }) => name)).toEqual(['V(x)']);
+    expect(past.values['V(tail)']).toBeCloseTo(inside.values['V(tail)'], 6);
   });
 
   it('makes a sized design non-compliant at another point', () => {

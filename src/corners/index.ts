@@ -1140,13 +1140,16 @@ export function runConditions(
 
 /** The runs of a sheet with the misses of their requirements compared with the error of the table
  *  (comparedWithTable), and the verdict that each point then has. `doc` is the sheet with its references
- *  resolved. The same list where no verdict waits for an error. */
+ *  resolved. The same list where nothing waits for an error. */
 export function withTableErrors(
   doc: SheetDoc | LinedSheet,
   runs: ConditionRun[],
   errorsOf: (run: ConditionRun) => ErrorsOfPoint,
 ): ConditionRun[] {
-  if (!runs.some((r) => r.points.some((p) => p.verdict?.notCompared))) return runs;
+  const isOpen = ({ points, result }: ConditionRun): boolean =>
+    points.some((p) => p.verdict?.notCompared) ||
+    [result, ...(result?.rangeEnds ?? [])].some((at) => at?.leavesPoint === 'not-compared');
+  if (!runs.some(isOpen)) return runs;
   const sheet = openedSheet(doc).doc;
   return runs.map((run) => {
     if (!run.result) return run;

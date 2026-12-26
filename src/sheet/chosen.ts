@@ -1,28 +1,37 @@
-// Which solution of a sheet is the design, where a search has several. The relation of a search can cross its
-// target more than once in the range that is searched, and only the finished calculation shows what holds at
-// each of these values. So a sheet that is calculated, and that misses a critical requirement, a range, a region
-// or the 0 V that a current source needs, is calculated once more for each other value. It moves nothing to make a requirement hold,
-// because each of these values meets the relation of its search. Pure; zero DOM.
+// Which solution of a sheet is the design, where it has several. The relation of a search can cross its target
+// more than once in the range that is searched, and a circuit of known sizes can have several operating points.
+// Only the finished calculation shows what holds at each of them. So the sheet is calculated once more from each
+// other start. This moves nothing to make a requirement hold, because each solution meets the relation of every
+// search. Pure; zero DOM.
 //
 // A requirement is read as its numbers say, without the error of the table (borderline.ts). A sweep and a map
 // do not calculate that error, and they have to take the same solution as the sheet.
 
-import type { CrossedPart, Solution } from './search';
-import { nodeVoltageName } from '../expr';
+import { nodeOfName, nodeVoltageName } from '../expr';
+import type { Solution } from './search';
+import {
+  MOST_POINTS,
+  startAt,
+  voltagesOf,
+  type PointVoltages,
+  type StartIn,
+} from './severalpoints';
 import { decidesNothing, type FailsData, type Item, type ItemRef } from './states';
 import {
   childPath,
   OWN_DEVICE,
   PATH_SEP,
+  PROVIDE_SEP,
   REGION_CHECK_ID,
+  type ListedPoint,
+  type Miss,
   type OtherValue,
+  type PointsStanding,
   type SheetResult,
 } from './types';
 
-/** The most other solutions that are calculated. A sheet that has more keeps its first one. */
+/** The most other parts of a range that are calculated. A sheet that has more keeps its first solution. */
 const MOST_OTHERS = 8;
-
-type Miss = NonNullable<OtherValue['breaks']>;
 
 /** What does not hold in a design, and which of its items have no number, each by its place in the sheet. */
 interface Standing {
@@ -83,32 +92,164 @@ function standingOf(items: readonly Item[]): Standing {
   return { misses: found.map(({ miss }) => miss), open };
 }
 
+/** What is asked of a sheet with several solutions. */
+interface Choice {
+  /** The first solution that its searches found. */
+  readonly first: Solution;
+  /** The result of a solution. */
+  readonly resultOf: (solution: Solution) => SheetResult;
+  /** Solves the sheet once more from another start. */
+  readonly solve: (from: StartIn) => Solution;
+}
+
+/** The result of a sheet at the solution that is its design. A run that holds hardware keeps the value that each of
+ *  its searches found (`isHeld`). */
+export function chosenSolution(choice: Choice, isHeld = false): SheetResult {
+  const { first, resultOf } = choice;
+  if (first.points) return atPoint(choice, first.points);
+  const res = isHeld ? resultOf(first) : atValue(choice);
+  // One that was not found can still pass.
+  const isOpen = !!first.withoutUntried && standingOf(res.items ?? []).misses.length > 0;
+  return isOpen ? resultOf(first.withoutUntried!()) : res;
+}
+
+/** The operating points of a run that takes one of them by the voltages that it is given. */
+export const listedIn = ({ points }: Solution): Pick<SheetResult, 'operatingPoints'> =>
+  points ? { operatingPoints: { points: points.map((p) => ({ voltages: voltagesOf(p) })) } } : {};
+
+/** An operating point that a sheet was calculated at. */
+interface TriedPoint extends Standing, Pick<ListedPoint, 'voltages'> {
+  readonly res: SheetResult;
+  /** The relation of each voltage holds there. If not, only the misses that follow from the voltages are known. */
+  readonly isRead: boolean;
+}
+
 /**
- * The result of a sheet at the solution that is its design, given the first one that its searches found.
- * `solve` solves the sheet once more with one search in another part of its range, and `resultOf` reads a
- * result from a solution.
- *
+ * The design is the only operating point at which everything holds. A circuit is at one point at a time, and nothing
+ * in the sheet says which one where several pass, so none is taken then. A point at which something has no number
+ * could pass too. If each point misses something, the sheet shows the one that misses the least. No choice changes
+ * that verdict.
+ */
+function atPoint(
+  { first, resultOf, solve }: Choice,
+  points: readonly PointVoltages[],
+): SheetResult {
+  if (points.length > MOST_POINTS) return { ...resultOf(first), ...listedIn(first) };
+  const tried = points.map((point): TriedPoint => {
+    const solution = solve(startAt(point));
+    const res = resultOf(solution);
+    const { misses, open } = standingOf(res.items ?? []);
+    const regions = (solution.missedRegions ?? []).filter(
+      ({ device }) => !misses.some((m) => m.kind === 'region' && m.device === device),
+    );
+    return {
+      misses: [...regions, ...misses],
+      open,
+      res,
+      voltages: voltagesOf(point),
+      isRead: !solution.missedRegions,
+    };
+  });
+  // What has a number at none of them does not tell them apart.
+  const isOpen = ({ open }: Standing): boolean =>
+    [...open].some((i) => !tried.every((other) => other.open.has(i)));
+  const unbroken = tried.filter(({ misses }) => !misses.length);
+  const passing = unbroken.filter((t) => !isOpen(t));
+  const taken = unbroken.length > 1 ? undefined : (unbroken[0] ?? leastBroken(tried));
+  const others = tried.filter((t) => !passing.includes(t));
+  const isByRegion = others.length && others.every(({ misses }) => misses[0]?.kind === 'region');
+  const unknown = unbroken.length - passing.length;
+  const standing: PointsStanding = {
+    ...(passing.length
+      ? { passing: { fits: passing.length, by: isByRegion ? 'region' : 'requirement' } }
+      : {}),
+    ...(unknown ? { unknown } : {}),
+  };
+  return {
+    ...(taken?.res ?? resultOf(first.withStanding(standing))),
+    operatingPoints: {
+      ...(taken ? { shown: tried.indexOf(taken) } : {}),
+      ...standing,
+      points: tried.map(listedPoint),
+    },
+  };
+}
+
+/** An operating point as the result lists it. */
+function listedPoint({ res, voltages, misses }: TriedPoint): ListedPoint {
+  const supplyCurrent = suppliedIn(res);
+  const levels = Object.entries(res.nodes?.levels ?? {});
+  // Where the sheet can't be calculated at a point, only the voltages that were found together are known.
+  const found = Object.entries(voltages).flatMap(([name, volts]) => {
+    const path = name.split(PATH_SEP);
+    const node = nodeOfName(path.pop()!);
+    return node === undefined ? [] : [[[...path, node].join(PROVIDE_SEP), volts] as const];
+  });
+  return {
+    voltages,
+    nodes: Object.fromEntries(
+      levels.length ? levels.map(([node, { level }]) => [node, level]) : found,
+    ),
+    ...(supplyCurrent === undefined ? {} : { supplyCurrent }),
+    misses,
+  };
+}
+
+/** Two misses or two supply currents that are closer than this, as a part of a whole, are the same. */
+const SAME = 1e-6;
+
+/** How many regions and current sources a design misses. A circuit that misses one of them can't work. */
+const physicalMisses = ({ misses }: Standing): number =>
+  misses.filter(({ kind }) => kind === 'region' || kind === 'source').length;
+
+/** The largest miss of a requirement or a range, as a part of the larger one of its two sides. */
+function largestMiss({ misses }: Standing): number {
+  const parts = misses.map((m) => {
+    if (m.kind === 'region' || m.kind === 'source') return 0;
+    const [a, b] = m.kind === 'range' ? [m.value, m.limit] : [m.data.lhs, m.data.rhs];
+    return a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
+  });
+  return Math.max(0, ...parts);
+}
+
+/** The point that is the nearest to one at which everything holds. The regions and the current sources come first,
+ *  then the largest miss, then the number of misses. Of two that are equal in all of these, it is the one that takes
+ *  more current from the sources. Two mirrored states of a latch are equal in this too, and the first one stands. A
+ *  point without numbers stands behind the others, because its result does not say what it misses. */
+const leastBroken = (points: readonly TriedPoint[]): TriedPoint =>
+  points.reduce((best, t) => {
+    const further = largestMiss(t) - largestMiss(best);
+    const by =
+      Number(best.isRead) - Number(t.isRead) ||
+      physicalMisses(t) - physicalMisses(best) ||
+      (Math.abs(further) > SAME ? further : 0) ||
+      t.misses.length - best.misses.length ||
+      (suppliedIn(best.res) ?? 0) * (1 + SAME) - (suppliedIn(t.res) ?? 0);
+    return by < 0 ? t : best;
+  });
+
+/** What all sources of a sheet deliver together. */
+function suppliedIn({ nodes }: SheetResult): number | undefined {
+  const given = nodes?.balance.flatMap(({ delivered = 0 }) => (delivered > 0 ? [delivered] : []));
+  return given?.length ? given.reduce((sum, i) => sum + i, 0) : undefined;
+}
+
+/**
  * The design is the first solution at which everything holds. If there is none, it is the first one at which
  * each transistor is in its region, each current source has at least 0 V across it and each value is in its
  * range, and else the first of all. One at which something more has no number is not taken. One search is
  * changed at a time. Its other values stand with the one that is taken (SolveRange.others).
  */
-export function chosenSolution(
-  first: Solution,
-  resultOf: (solution: Solution) => SheetResult,
-  solve: (part: CrossedPart) => Solution,
-): SheetResult {
+function atValue({ first, resultOf, solve }: Choice): SheetResult {
   const res = resultOf(first);
   const own: Tried = { solution: first, ...standingOf(res.items ?? []) };
   if (!own.misses.length) return res;
   const parts = first.otherParts();
   if (!parts.length || parts.length > MOST_OTHERS) return res;
-  const others = parts.flatMap((part): Tried[] => {
-    const solution = solve(part);
+  const others = parts.flatMap(([param, part]): Tried[] => {
+    const solution = solve(new Map([[param, part]]));
     const at = standingOf(resultOf(solution).items ?? []);
-    return [...at.open].every((i) => own.open.has(i))
-      ? [{ solution, ...at, param: part.param }]
-      : [];
+    return [...at.open].every((i) => own.open.has(i)) ? [{ solution, ...at, param }] : [];
   });
   if (!others.length) return res;
   const isDesign = (t: Tried): boolean => t.misses.every((m) => m.kind === 'requirement');

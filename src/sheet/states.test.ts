@@ -133,7 +133,7 @@ const notEvaluated: Cause = {
 group('the closed list of causes', () => {
   it('names the kinds of item every cause may occur on, and nothing else', () => {
     expect(Object.keys(OCCURS_ON).sort()).toEqual([...CAUSES].sort());
-    expect(CAUSES).toHaveLength(14);
+    expect(CAUSES).toHaveLength(15);
     for (const c of CAUSES) expect(OCCURS_ON[c].length).toBeGreaterThan(0);
     expect(causeFits('search', proved)).toBe(true);
     expect(causeFits('value', proved)).toBe(false);

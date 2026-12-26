@@ -2,10 +2,13 @@
 // the change. The table error of a design needs this: the design is known, and each table is then read a
 // little differently (tableshift.ts).
 //
-// Each value has one relation. What the relation misses at the known values, over its slope there, says how far
-// its own value has to move. Moving one value changes the relations of the others a little, so what is left is
-// read again. This never searches for a solution: it takes only one that is beside the known one, and gives up
-// otherwise. Pure; zero DOM.
+// Each value has one relation, and moving a value also changes the relations of the others. An example is the
+// tail node and the mirror node of an OTA, whose voltages set the same current. What the relations miss at the
+// known values, with all their slopes there, says how far the values have to move together. The slopes change
+// a little on the way, so what is left is read again. This never searches for a solution: it takes only one
+// that is beside the known one, and gives up otherwise. Pure; zero DOM.
+
+import { Matrix } from '../smallsignal/matrix';
 
 /** What the relation of each value misses, or undefined where one of them has no number. */
 export type Misses = (values: readonly number[]) => readonly number[] | undefined;
@@ -13,39 +16,69 @@ export type Misses = (values: readonly number[]) => readonly number[] | undefine
 /** How far each value may be off its solution. */
 export type Tolerance = (value: number, index: number) => number;
 
-/** The most that a value moves, and the move that its slope is read over, in tolerances. The tolerance is 1e-6
+/** The slopes of all relations at one point. */
+export interface Slopes {
+  /** By how much the relation of each value changes with that value alone. */
+  readonly own: readonly number[];
+  /** The moves of all values together that take what the relations miss to zero along the slopes. */
+  readonly movesFor: (misses: readonly number[]) => readonly number[];
+}
+
+/** The most that a value moves, and the move that a slope is read over, in tolerances. The tolerance is 1e-6
  *  of the size of a value, or of its range where that reaches zero. A value then moves by up to 2 % of that,
- *  for example 36 mV in a range from 0 to 1.8 V, and its slope is read over 0.1 %. */
+ *  for example 36 mV in a range from 0 to 1.8 V, and a slope is read over 0.1 %. */
 const [FAR, SLOPE_OVER] = [20_000, 1000];
 
 /** The largest move of a step is at most this part of the one before, so what is left after a step is at most
- *  as large as the step. The move of FAR is then used up after 15 steps. Two steps are almost always enough.
- *  Two voltages that carry the same current, as the tail and the mirror node of an OTA, can each change the
- *  relation of the other by as much as its own. The steps then shrink too slowly, and the caller searches. */
+ *  as large as the step. The move of FAR is then used up after 15 steps. Where the slopes change so much that
+ *  the steps shrink more slowly, the caller searches. */
 const SHRINKS = 0.5;
 
-/** By how much the relation of each value changes with that value alone, at `values`. Undefined where one of
- *  them has no slope. */
+/** The steps go on to this part of the tolerance, as long as they shrink. A table error is the difference of
+ *  two solutions that lie close together. For example, an error of 10 µV in an offset needs voltages that are
+ *  exact to much less than the tolerance of 1 µV. */
+const FINE = 1e-3;
+
+/** The slopes of the relations at `values`. Undefined where a relation has no number or doesn't change with
+ *  its own value, or where the slopes give no single answer. */
 export function slopesAt(
   values: readonly number[],
   misses: Misses,
   tolerance: Tolerance,
-): readonly number[] | undefined {
+): Slopes | undefined {
   const here = misses(values);
-  const slopes = values.map((value, i) => {
+  if (!here) return undefined;
+  const matrix = new Matrix(values.length);
+  const own: number[] = [];
+  for (const [i, value] of values.entries()) {
     const by = SLOPE_OVER * tolerance(value, i);
-    const moved = here && misses(values.map((x, j) => (j === i ? x + by : x)));
-    return moved ? (moved[i] - here[i]) / by : NaN;
-  });
-  return slopes.every((s) => Number.isFinite(s) && s !== 0) ? slopes : undefined;
+    const moved = misses(values.map((x, j) => (j === i ? x + by : x)));
+    const slopes = moved?.map((miss, row) => (miss - here[row]) / by);
+    if (!slopes?.every(Number.isFinite) || slopes[i] === 0) return undefined;
+    slopes.forEach((slope, row) => matrix.add(row, i, slope, 0));
+    own.push(slopes[i]);
+  }
+  if (matrix.factor() !== undefined) return undefined;
+  const movesFor = (missed: readonly number[]): readonly number[] => {
+    const x = matrix.vector();
+    x.re.set(missed.map((miss) => -miss));
+    matrix.solve(x);
+    return [...x.re];
+  };
+  return { own, movesFor };
 }
 
-/** The values beside `known` at which every relation holds, or undefined where steps along the slopes don't
- *  reach them. The last read is the one at these values. */
+/**
+ * The values beside `known` at which every relation holds, or undefined where steps along the slopes don't
+ * reach them. The last read is the one at these values.
+ *
+ * Two solutions can lie closer together than about 14 mV, in a circuit that is about to lose its operating
+ * point. The steps can then end at the other one, and the table error reads too small.
+ */
 export function stepped(
   known: readonly number[],
   misses: Misses,
-  slopes: readonly number[],
+  { own, movesFor }: Slopes,
   tolerance: Tolerance,
 ): readonly number[] | undefined {
   /** The largest of some moves from `values`, in tolerances. */
@@ -53,21 +86,19 @@ export function stepped(
     Math.max(...moves.map((d, i) => Math.abs(d) / tolerance(values[i], i)));
   let values = known;
   for (let last = Infinity; ;) {
-    const step = misses(values)?.map((miss, i) => -miss / slopes[i]);
-    if (!step) return undefined;
+    const missed = misses(values);
+    if (!missed) return undefined;
+    const step = movesFor(missed);
     const now = size(step, values);
-    if (last < Infinity && now <= 1) return values;
-    if (!(now <= SHRINKS * last)) return undefined;
+    // The check of the result reads each relation by itself (holdsAt), so each has to hold by itself too.
+    const alone = missed.map((miss, i) => miss / own[i]);
+    const left = Math.max(now, size(alone, values));
+    const shrinks = now <= SHRINKS * last;
+    if (last < Infinity && left <= (shrinks ? FINE : 1)) return values;
+    if (!shrinks) return undefined;
     last = now;
     values = values.map((x, i) => x + step[i]);
-    if (
-      !(
-        size(
-          values.map((x, i) => x - known[i]),
-          known,
-        ) <= FAR
-      )
-    )
-      return undefined;
+    const moved = values.map((x, i) => x - known[i]);
+    if (!(size(moved, known) <= FAR)) return undefined;
   }
 }

@@ -25,10 +25,11 @@ import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { sizeDevice } from '../device';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { fixTable } from '../series';
-import { treeCheckResults, type SheetDoc } from '../sheet';
+import { treeCheckResults, withParams, type SheetDoc } from '../sheet';
 import type { FileSheet } from '../sheet/file';
+import { apart, converted, settings } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
-import { loadLibrary, notACircuit, REFS } from '../sheet/library.fixtures';
+import { loadLibrary, notACircuit, REFS, sheet } from '../sheet/library.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
@@ -259,6 +260,17 @@ describe('a case with no estimate', () => {
     expect(gaps).toEqual([{ why: 'no-result', axis: 'vsb' }]);
     // The shift that gives a result says how large the error is at least.
     expect(values.M1__vgs).toEqual({ error: 0, gaps });
+  });
+
+  it('is named where only one of the voltages is found on a shifted table', () => {
+    const lines = linesOfFile(
+      converted('otas/folded-cascode-ota', sheet('otas/folded-cascode-ota.json')),
+    );
+    // On one shifted table, V(vbp) is then found and the other five voltages are not.
+    const short = withParams(lines, { L_cbn: 2e-7 });
+    const [{ gaps, checks }] = tableErrors(short, deviceOn(coarse), TT, none, REFS, TT);
+    expect(gaps).toEqual([expect.objectContaining({ why: 'no-result' })]);
+    expect(Object.keys(checks).length).toBeGreaterThan(0);
   });
 
   it('is named where the sheet has no sized design', () => {
@@ -503,6 +515,21 @@ describe('a transistor sized by itself', () => {
 });
 
 describe('a library sheet', () => {
+  // The error of these is a difference of two solutions that are almost equal.
+  it.each([
+    ['mirrors-bias/cascode-current-mirror', 'I_out'],
+    ['multistage/rail-to-rail-input-stage', 'n_b__gds'],
+    ['multistage/two-stage-miller-ota', 'out_share'],
+  ])('has the errors of a design that is solved exactly: %s, %s', (path, name) => {
+    const lines = linesOfFile(converted(path, sheet(`${path}.json`)));
+    const [now, exact] = [{}, { settings }].map((options) => {
+      const [point] = tableErrors(lines, deviceOn(coarse), TT, none, REFS, TT, options);
+      return point.values[name].error;
+    });
+    expect(exact).toBeGreaterThan(0);
+    expect(apart(now, exact)).toBeLessThan(0.01);
+  });
+
   it('has the numbers of its corner check under its errors, and one entry for each point', () => {
     const { doc } = loadLibrary().find((s) => s.file === 'otas/differential-pair-tail.json')!;
     const dev = deviceOn(coarse, relabelled(coarse, 'ss'));

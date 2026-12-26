@@ -274,6 +274,8 @@
   import { isTypedStill, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
+  import OperatingPoints from './OperatingPoints.svelte';
+  import { pointsShown } from './operatingpoints';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import Why from './Why.svelte';
@@ -656,7 +658,13 @@
   // So is another value that meets the same target as the one that was found, which stands under the row of
   // the choice or of the node where the sheet has such a row.
   const OTHER_VALUE = 'sheet-other-value';
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes', OTHER_VALUE]);
+  const INFO_RULES = new Set([
+    'sheet-range',
+    'sheet-polarity',
+    'sheet-nodes',
+    'sheet-operating-points',
+    OTHER_VALUE,
+  ]);
   const infoNotes = $derived(
     allWarn.filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule)),
   );
@@ -940,6 +948,9 @@
   // The verdict of the sheet over every point that is checked, and how many of them comply. Both are
   // of the last complete run, so the badge, the line under the title and the count change together.
   const agg = $derived(aggregateConditionRuns(runs));
+  /** The operating points that the line under the title speaks of, and whether their list is open. */
+  const points = $derived(pointsShown(waiting ? [] : runs));
+  let isPointsOpen = $state(false);
   /** Whether that run is about several conditions: several are asked about, or one is and the design
    *  is sized at another. */
   const several = $derived(runs.length > 1);
@@ -2236,7 +2247,13 @@
           ? [margin(end.at, end.pt.rangeEnd, lead)]
           : [{ text: `${lead}${pointWord(end.pt)}` }]),
       ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
+      ...pointCounts(r),
     ];
+  };
+  /** How many operating points the circuit has at a condition, where it has several. */
+  const pointCounts = ({ result }: ConditionRun): { text: string }[] => {
+    const n = result?.operatingPoints?.points.length;
+    return n ? [{ text: `${n} operating points` }] : [];
   };
   /** The note a run that held the design carries for each device whose current it held as an
    *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
@@ -2483,6 +2500,11 @@
       missingDevices.length + missingTypes.length + unchosenTypes.length + rows.unsupported.length >
         0,
   );
+  /** The end of a statement about a point of the line: ` at ss, −40 °C` where the sheet is checked at several. */
+  const atPoint = (at: ErrorPoint): string => {
+    const where = lineAt(at);
+    return where === undefined ? '' : ` at ${where}`;
+  };
   /** The verdict that the line under the title gives the reason of, in a sheet file that nothing else stops. */
   const openVerdict = $derived(
     !rows || sheetVerdict !== 'undetermined' || openItems || isStopped
@@ -2511,6 +2533,11 @@
     if (noPointAt && sheetVerdict === 'non-compliant') return { lead: [], rest: noPointAt.lines };
     if (nearProof) return { lead: [], rest: nearProof.lines };
     const [first, ...others] = openPoints;
+    // The list of the operating points says what the reason would.
+    if (
+      openVerdict?.failed.every((f) => f.cause.kind === 'several-points' && !f.cause.data.untried)
+    )
+      return { lead: [], rest: [] };
     const nLead = noPoint || noValueFor.length ? 0 : 1;
     if (first)
       return {
@@ -4543,8 +4570,10 @@
               {...openItems}
               onGo={clickField}
             />{:else if noPoint}{@render word()}
-            <span data-no-point>· {@render line(noPoint)}</span
-            >{:else if noValueFor.length}{@render word()}<OpenItems
+            {#if points.several && !points.several.isShown}{@render pointsClause(
+                points.several,
+              )}{:else}<span data-no-point>· {@render line(noPoint)}</span
+              >{/if}{:else if noValueFor.length}{@render word()}<OpenItems
               items={noValueFor}
               kind="not found"
               onGo={goToField}
@@ -4559,7 +4588,7 @@
               {#if noPointAt.text}{@render line(noPointAt.text)}{:else}{VERDICT_WORDS[
                   'no-operating-point'
                 ]}{/if} at {noPointAt.where}</span
-            >{:else if nearProof}<span class="lv">{@render word()}</span>
+            >{@render pointsTail()}{:else if nearProof}<span class="lv">{@render word()}</span>
             <span class="lv" data-near-proof
               ><span class="g near" aria-hidden="true">{CHIP.borderline}</span>
               {@render line(nearProof.text)}</span
@@ -4571,6 +4600,10 @@
                 >{/each}{:else}.{/if}{/if}
           {@render outdated()}
         </p>
+        {#if points.several && isPointsOpen}
+          {@const { at, isShown, text } = points.several}
+          <OperatingPoints {text} {isShown} where={lineAt(at)} {line} />
+        {/if}
         {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
             {mark}
           />{/each}
@@ -4602,7 +4635,7 @@
            click away, so the verdict stays a few lines and the controls follow it. -->
         <!-- A proof is complete, although the run is not. -->
         {@const partial = v === 'infeasible' ? undefined : partialRun}
-        {#if rest.length || (partial && !unfound && !toCorrect.length)}
+        {#if rest.length}
           <details class="swhy srest" data-why>
             <summary>why</summary>
             {#each rest as l, k (k)}<p>{@render line(l)}</p>
@@ -4871,7 +4904,7 @@
         )}{#if several && at}{` at ${at}`}{/if}</span
       >
     {/if}
-    {#if leastHeadroom?.worst}
+    {#if leastHeadroom?.worst && !points.leftAt}
       {@const { at: point, headroom } = leastHeadroom.worst}
       {@const at = lineAt(point)}
       {@const within = withinAt(point, leastHeadroom.id)}
@@ -4884,6 +4917,28 @@
       >
     {/if}
   {/if}
+  {@render pointsTail()}
+{/snippet}
+<!-- That the circuit leaves the operating point by itself, and the other points that it has. -->
+{#snippet pointsTail()}
+  {#if points.leftAt}<span class="lv" data-leaves-point
+      >the circuit leaves this operating point{points.isSame ? '' : atPoint(points.leftAt)}</span
+    >{/if}
+  {#if points.several?.isShown}{@render pointsClause(points.several)}{/if}
+{/snippet}
+<!-- How many operating points there are, with a voltage of each. The count opens their list. -->
+{#snippet pointsClause({ at, isShown, text }: NonNullable<typeof points.several>)}
+  <span class="lv" data-operating-points
+    >{isShown ? '' : '· '}<button
+      type="button"
+      class="iref lab"
+      aria-expanded={isPointsOpen}
+      onclick={() => (isPointsOpen = !isPointsOpen)}
+      >{text.count}{isShown ? ' more' : ''}{isShown && points.isSame
+        ? ''
+        : ` operating point${text.count === 1 ? '' : 's'}`}</button
+    >{@render line(text.rest)}{isShown ? atPoint(at) : ''}</span
+  >
 {/snippet}
 {#snippet lineError(within: CheckMarks['within'], id: string)}
   {#if within}<span class="within" title={CONTROL_HELP.withinTableError} data-line-within={id}
