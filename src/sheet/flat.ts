@@ -356,12 +356,15 @@ function read(all: readonly Level[]): FlatCircuit {
     for (const element of doc.elements ?? []) {
       const [a, b] = element.between;
       if (!wireOk(a) || !wireOk(b)) continue;
+      const isIdle = element.kind === 'R' && idle.has(element.name);
       elements.push({
         sheet,
-        element,
+        // Ohm's law gives no current for 0 Ω, so the current follows from the nodes, as in a source of 0 V.
+        element:
+          !isIdle && at.wires?.has(element.name) ? { ...element, kind: 'V', value: 0 } : element,
         from: rename(a),
         to: rename(b),
-        idle: element.kind === 'R' && idle.has(element.name),
+        idle: isIdle,
       });
     }
     for (const part of doc.unsupported ?? []) {

@@ -117,6 +117,8 @@ export interface StructureOptions extends TableNames {
   lineAt?: (path: string, line: TransistorLine) => TransistorLine;
   /** Whether the lines are those of a simplified circuit. */
   isSimplified?: boolean;
+  /** The resistors of 0 Ω of each level (Level.wires). */
+  wires?: (path: string) => ReadonlySet<string> | undefined;
 }
 
 const SELECTORS: ReadonlySet<string> = new Set(OP_SELECTORS);
@@ -386,10 +388,7 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
   // its quantities read the gate voltage and the body bias, and the diode relation sets the
   // drain from the gate. Reading the drain too would draw a loop the fold does not have. Under
   // the assumptions, a quantity stops reading the drain voltage or the body bias.
-  const noVds =
-    line.diode === true ||
-    b.assume.has('no-channel-length-modulation') ||
-    b.assume.has('fixed-vds-lookups');
+  const noVds = line.diode === true || ignoresDrains(b);
   const noVsb = b.assume.has('no-body-effect');
   const bias = [d('L'), ...(noVds ? [] : [d('vds')]), ...(noVsb ? [] : [d('vsb')])];
   const byCircuit = wired !== undefined && isOpenLine(line);
@@ -1072,6 +1071,10 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   }
 }
 
+/** Whether no transistor reads its drain voltage under the assumptions of the analysis. */
+const ignoresDrains = ({ assume }: Builder): boolean =>
+  assume.has('no-channel-length-modulation') || assume.has('fixed-vds-lookups');
+
 /**
  * Chooses what gives each node its voltage and each branch its current, and what is searched for. A sheet
  * says nothing about searches, so the choice makes them (chooseWithSearches).
@@ -1113,10 +1116,11 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   };
   // Of the ways to choose, the best one searches for the fewest values together. The first way does where it
   // searches for each value alone.
+  const isSimplified = b.opts.isSimplified === true || ignoresDrains(b);
   let best: { readonly chosen: Chosen; readonly together: number } | undefined;
   for (const way of waysOf(netlist)) {
     if (best && best.together <= 1) break;
-    const chosen = chooseWithSearches(netlist, read, known, way);
+    const chosen = chooseWithSearches(netlist, read, known, way, isSimplified);
     const together = largestGroup(netlist, chosen, relations);
     if (!best || together < best.together) best = { chosen, together };
   }
@@ -1314,6 +1318,7 @@ export class SheetTree extends SheetNames {
     private readonly origin?: SheetTree,
   ) {
     super(doc, opts);
+    for (const [path, level] of this.levels) level.wires = opts.wires?.(path);
   }
 
   get graph(): CircuitGraph {

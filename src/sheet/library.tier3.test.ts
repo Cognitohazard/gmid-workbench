@@ -1780,7 +1780,7 @@ describe('tier-3 goldens: current-mirror OTA', () => {
     // closes on the diode's own gate-source voltage with the diode carrying exactly what the
     // PMOS device above it delivers at that node.
     expect(relErr(h.values['V(nmir)'], block(h, 'nmir').vgs)).toBeLessThan(1e-6);
-    expect(block(h, 'nmir').id).toBe(h.values.mfold__id);
+    expect(relErr(block(h, 'nmir').id, h.values.mfold__id)).toBeLessThan(1e-12);
     expect(block(h, 'mfold').bias?.vds).toBeCloseTo(1.8 - h.values['V(nmir)'], 9);
     // Where the node lands has no closed form (it inverts the model's current law at a fixed
     // width), but it is bracketed from both sides. From below: at the gate voltage it was sized

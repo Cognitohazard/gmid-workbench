@@ -290,8 +290,8 @@ describe('a sheet without a small-signal circuit', () => {
       { kind: 'no-result', part: 'M1' },
     ],
     [
-      'has a resistor of zero ohms',
-      stage({ imposed: { vdd: 1.8, out: 'V_out' }, elements: [RL('0*V_out')] }),
+      'has a calculated resistance of zero ohms',
+      stage({ imposed: { vdd: 1.8, out: 'V_out' }, elements: [RL('0*M1.gm')] }),
       { kind: 'no-value', part: 'RL', quantity: 'R' },
     ],
   ];

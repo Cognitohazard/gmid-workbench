@@ -23,6 +23,7 @@ import {
 } from './flat';
 import { axesOf, signsOf, valueIn } from './forms';
 import { isLine, type LinedSheet } from './lines';
+import { unionFind } from './nodes';
 import { type NodePlan } from './plan';
 import { percentText } from './quantity';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -104,7 +105,7 @@ function oneWayError(
 
 /** The error of a node whose currents do not balance at the solution. */
 const unbalancedError = (
-  w: string,
+  wires: readonly string[],
   message: string,
   currents: readonly NodeCurrent[],
 ): QAWarning => ({
@@ -112,14 +113,15 @@ const unbalancedError = (
   severity: 'error',
   message,
   location: 'nodes',
-  about: { kind: 'netlist', problem: 'unbalanced', wires: [w], devices: devicesOn(currents) },
+  about: { kind: 'netlist', problem: 'unbalanced', wires, devices: devicesOn(currents) },
 });
 
 /** The current balance at every node that a drain or a source sits on: the sums, the warnings for
  *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors,
  *  and the notes for nodes left unbalanced. A node whose current has nowhere to go is an error. So is each
  *  node that no source holds and that does not balance, because the calculation follows from the balance
- *  of the nodes. */
+ *  of the nodes. So are several nodes together that resistors join, because the current of a small resistor
+ *  is known less exactly than theirs. */
 function currentBalance(
   { flat, devices, currentOf, flowing, stepOf }: Checked,
   tolRel: number,
@@ -152,6 +154,10 @@ function currentBalance(
     return out.sort((x, y) => cmp(x.terminal, y.terminal));
   };
   const rules = nodeRules(flat, flowing);
+  const joined = unionFind();
+  const isJoining = (c: NodeCurrent): c is NodeCurrent & { readonly element: FlatElement } =>
+    'element' in c &&
+    [c.element.from, c.element.to].every((end) => rules.get(end)?.rule === 'balanced');
   for (const [w, { currents, rule }] of [...rules].sort(([x], [y]) => cmp(x, y))) {
     if (rule === 'fed' || rule === 'part') continue;
     const branches = into(currents);
@@ -191,6 +197,10 @@ function currentBalance(
     // At a node that only leakage pulls away from a supply, the currents are smaller than such a step.
     const step = currents.reduce((sum, c) => sum + stepOf(c), 0);
     const isOff = Math.abs(residual) > tolRel * largest + step;
+    if (rule === 'balanced')
+      for (const c of currents)
+        if (isJoining(c) && stepOf(c) > tolRel * largest)
+          joined.union(c.element.from, c.element.to);
     if (rule === 'stuck') {
       errors.push(oneWayError(w, currents, branches));
       continue;
@@ -201,7 +211,7 @@ function currentBalance(
     if (!isImposed)
       errors.push(
         unbalancedError(
-          w,
+          [w],
           `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
             `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
             `two devices`,
@@ -218,6 +228,33 @@ function currentBalance(
           `supplies ${amps(-residual)} (${listed}; ${share}) — the source holding ` +
           `the node makes up a current the devices do not agree on`,
       );
+  }
+  const isNamed = new Set(
+    errors.flatMap(({ about }) => (about?.kind === 'netlist' ? about.wires! : [])),
+  );
+  const groups = new Map<string, string[]>();
+  for (const [w, { rule }] of rules)
+    if (rule === 'balanced') groups.set(joined.find(w), [...(groups.get(joined.find(w)) ?? []), w]);
+  for (const [root, group] of groups) {
+    const wires = group.sort(cmp);
+    if (wires.length < 2 || wires.some((w) => isNamed.has(w))) continue;
+    // The current of a resistor between two of them cancels.
+    const currents = wires
+      .flatMap((w) => rules.get(w)!.currents)
+      .filter(
+        (c) =>
+          !(isJoining(c) && [c.element.from, c.element.to].every((w) => joined.find(w) === root)),
+      );
+    const branches = into(currents) ?? [];
+    const residual = branches.reduce((sum, b) => sum + b.current, 0);
+    const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
+    const step = currents.reduce((sum, c) => sum + stepOf(c), 0);
+    if (!(Math.abs(residual) > tolRel * largest + step)) continue;
+    const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
+    const message =
+      `the currents at nodes ${wires.join(', ')} together do not balance: ${listed} sum to ` +
+      `${amps(residual)} flowing into them`;
+    errors.push(unbalancedError(wires, message, currents));
   }
   return { balance, messages, errors, notes };
 }
@@ -245,6 +282,10 @@ function nodesCheck(
   const { levels } = nodes;
   const voltages = Object.values(levels).map(({ level }) => level);
   const least = solveTolRel * (Math.max(0, ...voltages) - Math.min(0, ...voltages));
+  const resistanceOf = ({ element, sheet }: FlatElement): number | undefined =>
+    element.kind === 'R'
+      ? valueIn(String(element.value), scalarScope(valuesAt(pass, sheet.at.path)))
+      : undefined;
   const checked: Checked = {
     flat,
     devices,
@@ -253,18 +294,20 @@ function nodesCheck(
       const s = pass.sized.get(at.path)?.report;
       return s?.ok && Number.isFinite(s.id) ? Math.abs(s.id) : undefined;
     },
-    flowing: (e) =>
-      e.element.kind === 'R' && !lawful.has(componentId(e)) && !(levels[e.from] && levels[e.to])
-        ? undefined
-        : cellOf(componentId(e)),
+    flowing: (e) => {
+      const [from, to] = [levels[e.from], levels[e.to]];
+      if (e.element.kind === 'R' && !lawful.has(componentId(e)) && !(from && to)) return undefined;
+      // KCL gives a current with the error of the largest current at its node, so a small one can be far off.
+      const R = from && to && resistanceOf(e);
+      return R ? (from.level - to.level) / R : cellOf(componentId(e));
+    },
     stepOf: (c) => {
       if ('device' in c) {
         const { gm = 0, gds = 0 } = pass.sized.get(c.device.at.path)?.quantities ?? {};
         return least * (Math.abs(gds) + (c.end === 's' ? Math.abs(gm) : 0));
       }
-      const { element, sheet } = c.element;
-      const R = valueIn(String(element.value), scalarScope(valuesAt(pass, sheet.at.path)));
-      return element.kind === 'R' && R ? least / R : 0;
+      const R = resistanceOf(c.element);
+      return R ? least / R : 0;
     },
   };
   const unresolved = devices.flatMap(({ name, line, at }) => {

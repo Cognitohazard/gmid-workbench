@@ -236,15 +236,15 @@ describe('circuitGraph', () => {
     it('its two node voltages read each other where its sizes are fixed: one loop of two', () => {
       const r = analyse(doc, 'verify');
       expect(r.sets).toEqual([
-        { params: ['p:V(mir)', 'p:V(tail)'], relations: ['c:V(mir)', 'c:V(tail)'] },
+        { params: ['p:V(tail)', 'p:V(mir)'], relations: ['c:V(tail)', 'c:V(mir)'] },
       ]);
       expect(r.depends).toEqual({
-        'c:V(mir)': ['p:V(mir)', 'p:V(tail)'],
-        'c:V(tail)': ['p:V(mir)', 'p:V(tail)'],
+        'c:V(mir)': ['p:V(tail)', 'p:V(mir)'],
+        'c:V(tail)': ['p:V(tail)', 'p:V(mir)'],
       });
       expect(r.pairing).toEqual({
-        'c:V(mir)': 'p:V(mir)+p:V(tail)',
-        'c:V(tail)': 'p:V(mir)+p:V(tail)',
+        'c:V(mir)': 'p:V(tail)+p:V(mir)',
+        'c:V(tail)': 'p:V(tail)+p:V(mir)',
       });
     });
 
@@ -310,10 +310,10 @@ describe('circuitGraph', () => {
     const sizes = (r: CircuitGraph): number[] =>
       r.sets.filter((s) => s.params.length > 1).map((s) => s.params.length);
     for (const [file, fixed] of [
-      ['otas/telescopic-cascode-ota.json', [5]],
-      ['otas/folded-cascode-ota.json', [5]],
-      ['multistage/two-stage-cascode-comp-ota.json', [2]],
-      ['otas/current-mirror-ota.json', [2]],
+      ['otas/telescopic-cascode-ota.json', [6]],
+      ['otas/folded-cascode-ota.json', [6]],
+      ['multistage/two-stage-cascode-comp-ota.json', [4]],
+      ['otas/current-mirror-ota.json', [4]],
     ] as const) {
       const doc = sheet(file);
       expect(sizes(analyse(doc, 'size')), file).toEqual([]);
@@ -337,7 +337,7 @@ describe('under an assumption', () => {
   });
 
   it('without body effect nothing changes: the loop runs through the drain voltages', () => {
-    expect(sets(five, 'verify', ['no-body-effect'])).toEqual([['p:V(mir)', 'p:V(tail)']]);
+    expect(sets(five, 'verify', ['no-body-effect'])).toEqual([['p:V(tail)', 'p:V(mir)']]);
   });
 
   it('at fixed sizes, every loop in the library runs through a drain voltage: without channel-length modulation each is a chain', () => {
@@ -350,9 +350,12 @@ describe('under an assumption', () => {
       }
     // While they are sized, their matched widths give each split of a current.
     expect([...looped]).toEqual([
+      'mirrors-bias/beta-multiplier-bias.json verify',
       'multistage/fd-telescopic-ota.json verify',
       'multistage/two-stage-cascode-comp-ota.json verify',
+      'multistage/two-stage-miller-ota.json verify',
       'otas/current-mirror-ota.json verify',
+      'otas/degenerated-differential-pair.json verify',
       'otas/five-transistor-ota.json verify',
       'otas/folded-cascode-ota.json verify',
       'otas/gain-boosted-cascode-ota.json verify',
@@ -387,7 +390,7 @@ const CENSUS: readonly string[] = [
   'applications/track-and-hold-budget [size] solved 0; loops []; cycles 0; unresolved 0; order',
   'applications/track-and-hold-budget [verify] solved 0; loops []; cycles 0; unresolved 0; order',
   'mirrors-bias/beta-multiplier-bias [size] solved 1; loops []; cycles 0; unresolved 0; order V(src)',
-  'mirrors-bias/beta-multiplier-bias [verify] solved 1; loops []; cycles 0; unresolved 0; order V(src)',
+  'mirrors-bias/beta-multiplier-bias [verify] solved 3; loops [3]; cycles 0; unresolved 0; order V(src)+V(ngate)+V(dm2)',
   'mirrors-bias/cascode-current-mirror [size] solved 1; loops []; cycles 0; unresolved 0; order V(x)',
   'mirrors-bias/cascode-current-mirror [verify] solved 1; loops []; cycles 0; unresolved 0; order V(x)',
   'mirrors-bias/degenerated-current-mirror [size] solved 1; loops []; cycles 0; unresolved 0; order V(sout)',
@@ -427,25 +430,25 @@ const CENSUS: readonly string[] = [
   'multistage/super-source-follower [size] solved 0; loops []; cycles 0; unresolved 0; order',
   'multistage/super-source-follower [verify] solved 1; loops []; cycles 0; unresolved 0; order V(out)',
   'multistage/two-stage-cascode-comp-ota [size] solved 2; loops []; cycles 0; unresolved 0; order V(xo) V(tail)',
-  'multistage/two-stage-cascode-comp-ota [verify] solved 3; loops [2]; cycles 0; unresolved 0; order V(tail)+V(xo) V(xd)',
+  'multistage/two-stage-cascode-comp-ota [verify] solved 4; loops [4]; cycles 0; unresolved 0; order V(xo)+V(tail)+V(xd)+V(mir)',
   'multistage/two-stage-miller-ota [size] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
-  'multistage/two-stage-miller-ota [verify] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
+  'multistage/two-stage-miller-ota [verify] solved 2; loops [2]; cycles 0; unresolved 0; order V(tail)+V(mir)',
   'otas/current-mirror-ota [size] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
-  'otas/current-mirror-ota [verify] solved 2; loops [2]; cycles 0; unresolved 0; order V(nmir)+V(tail)',
+  'otas/current-mirror-ota [verify] solved 4; loops [4]; cycles 0; unresolved 0; order V(nmir)+V(tail)+V(mirp)+V(mirn)',
   'otas/degenerated-differential-pair [size] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
-  'otas/degenerated-differential-pair [verify] solved 1; loops []; cycles 0; unresolved 0; order V(sp)',
+  'otas/degenerated-differential-pair [verify] solved 2; loops [2]; cycles 0; unresolved 0; order V(sp)+V(tail)',
   'otas/differential-pair-tail [size] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
   'otas/differential-pair-tail [verify] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
   'otas/five-transistor-ota [size] solved 1; loops []; cycles 0; unresolved 0; order V(tail)',
-  'otas/five-transistor-ota [verify] solved 2; loops [2]; cycles 0; unresolved 0; order V(mir)+V(tail)',
+  'otas/five-transistor-ota [verify] solved 2; loops [2]; cycles 0; unresolved 0; order V(tail)+V(mir)',
   'otas/folded-cascode-ota [size] solved 5; loops []; cycles 0; unresolved 0; order V(fold) V(c) V(cr) V(foldr) V(tail)',
-  'otas/folded-cascode-ota [verify] solved 6; loops [5]; cycles 0; unresolved 0; order V(vbp) V(c)+V(fold)+V(tail)+V(cr)+V(foldr)',
+  'otas/folded-cascode-ota [verify] solved 7; loops [6]; cycles 0; unresolved 0; order V(vbp) V(x)+V(tail)+V(c)+V(cr)+V(fold)+V(foldr)',
   'otas/gain-boosted-cascode-ota [size] solved 3; loops []; cycles 0; unresolved 0; order V(br) V(ar) V(tail)',
-  'otas/gain-boosted-cascode-ota [verify] solved 4; loops [3]; cycles 0; unresolved 0; order V(tail)+V(ar)+V(br) V(vgn)',
+  'otas/gain-boosted-cascode-ota [verify] solved 4; loops [4]; cycles 0; unresolved 0; order V(tail)+V(ar)+V(x)+V(br)',
   'otas/inverter-based-ota [size] solved 0; loops []; cycles 0; unresolved 0; order',
   'otas/inverter-based-ota [verify] solved 1; loops []; cycles 0; unresolved 0; order V(in)',
   'otas/telescopic-cascode-ota [size] solved 5; loops []; cycles 0; unresolved 0; order V(b) V(br) V(a) V(ar) V(tail)',
-  'otas/telescopic-cascode-ota [verify] solved 5; loops [5]; cycles 0; unresolved 0; order V(a)+V(b)+V(tail)+V(ar)+V(br)',
+  'otas/telescopic-cascode-ota [verify] solved 6; loops [6]; cycles 0; unresolved 0; order V(tail)+V(a)+V(ar)+V(x)+V(b)+V(br)',
   'stages/cascode-cs-amp [size] solved 1; loops []; cycles 0; unresolved 0; order V(x)',
   'stages/cascode-cs-amp [verify] solved 1; loops []; cycles 0; unresolved 0; order V(x)',
   'stages/cmos-inverter-amp [size] solved 0; loops []; cycles 0; unresolved 0; order',
@@ -471,12 +474,14 @@ const CENSUS_UNDER: Readonly<
   Record<'no-channel-length-modulation' | 'no-body-effect', readonly string[]>
 > = {
   'no-channel-length-modulation': [
+    'mirrors-bias/beta-multiplier-bias [verify] solved 1; loops []; cycles 0; unresolved 0; order V(src)',
     'multistage/fd-telescopic-ota [size] solved 3; loops []; cycles 0; unresolved 0; order V(an) V(bn) V(tail)',
     'multistage/fd-telescopic-ota [verify] solved 3; loops []; cycles 0; unresolved 0; order V(an) V(bn) V(tail)',
     'multistage/two-stage-cascode-comp-ota [verify] solved 4; loops []; cycles 0; unresolved 0; order out_share V(xd) V(xo) V(tail)',
     'multistage/two-stage-miller-ota [verify] solved 2; loops []; cycles 0; unresolved 0; order out_share V(tail)',
     'otas/current-mirror-ota [verify] solved 2; loops []; cycles 0; unresolved 0; order out_share V(tail)',
     'otas/degenerated-differential-pair [size] solved 1; loops []; cycles 0; unresolved 0; order V(sp)',
+    'otas/degenerated-differential-pair [verify] solved 1; loops []; cycles 0; unresolved 0; order V(sp)',
     'otas/five-transistor-ota [verify] solved 2; loops []; cycles 0; unresolved 0; order mir_err V(tail)',
     'otas/folded-cascode-ota [size] solved 5; loops []; cycles 0; unresolved 0; order V(fold) V(foldr) V(c) V(cr) V(tail)',
     'otas/folded-cascode-ota [verify] solved 6; loops []; cycles 0; unresolved 0; order out_share V(cr) V(foldr) V(fold) V(c) V(tail)',
