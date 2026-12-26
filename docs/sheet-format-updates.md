@@ -115,6 +115,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **`solvedValuesIn` takes the result alone,** because a result lists each value that the tool found.
 
+**A part of `C(x)` has its name in `name`.** This field of an entry in `calculated` replaces `of`. The list can hold other numbers too, so look for the `kind` `sum`.
+
 ## Tables and lookups in a script
 
 **Read a lookup through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`, so write `r.values.gm_id`. Name each swept axis in lower case. A missing axis gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` say so.

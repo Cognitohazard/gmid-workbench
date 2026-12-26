@@ -3,7 +3,15 @@
 // calculation, no table and no value. The relations of a circuit (relations.ts) and the graph of what
 // depends on what (structure.ts) are made from it. Pure; zero DOM.
 
-import { parse, type ExprNode, namesOf, nodeOfCapacitance, nodeOfName } from '../expr';
+import {
+  parse,
+  type ExprNode,
+  namesOf,
+  nodeCapacitanceName,
+  nodeOfCapacitance,
+  nodeOfName,
+  nodeVoltageName,
+} from '../expr';
 import {
   BASE_KEYS,
   DERIVED_QUANTITIES,
@@ -12,7 +20,15 @@ import {
   TABLE_AFFIX,
 } from '../namespace';
 import { CONSTANTS } from '../constants';
-import { GROUND, MAX_BLOCK_DEPTH, META_PUBLISHED, PATH_SEP, splitProvide } from './types';
+import {
+  GROUND,
+  MAX_BLOCK_DEPTH,
+  META_PUBLISHED,
+  PATH_SEP,
+  PROVIDE_SEP,
+  addressOf,
+  splitProvide,
+} from './types';
 import {
   belowOf,
   isLine,
@@ -301,6 +317,27 @@ export const partsOf = (
   const kind = KINDS[id[0]];
   return { kind, path, name: id.slice(2 + path.length) };
 };
+
+/** The name of an unknown as a sheet file writes it from the sheet at the top: `M1.gm`, `V(out)`, `C(mir)`,
+ *  `bias.V(x)` or `Av`. The current of the component R1, which no file reads, is `I_R1`. */
+export function nameInFile(id: string): string {
+  const { kind, path, name } = partsOf(id);
+  const ofNode = (as: (node: string) => string): string => {
+    const at = name.split(PROVIDE_SEP);
+    const node = at.pop() as string;
+    return [...at, as(node)].join(PATH_SEP);
+  };
+  switch (kind) {
+    case 'node':
+      return ofNode(nodeVoltageName);
+    case 'capacitance':
+      return ofNode(nodeCapacitanceName);
+    case 'component':
+      return `${path}I_${name}`;
+    default:
+      return path + addressOf(name);
+  }
+}
 
 /** The unknown that a name stands for, by the meaning of the name. */
 export const idOf = (m: NameMeaning): string =>

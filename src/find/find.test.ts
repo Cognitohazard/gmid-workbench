@@ -130,10 +130,16 @@ describe('the length it finds', () => {
     // The checks of the design at that length, by the ordinary run.
     const at = (v: number) => {
       const doc = amp(gainAt(612 * nm), [], { value: v });
-      return runConditions(doc, device, [TT], () => undefined)[0].result?.checks[0].status;
+      return runConditions(doc, device, [TT], () => undefined)[0].result!.checks[0];
     };
-    expect(at(700 * nm)).toBe('pass');
-    expect(at(500 * nm)).toBe('fail');
+    expect(at(700 * nm).status).toBe('pass');
+    expect(at(500 * nm).status).toBe('fail');
+    // Both have the numbers of the requirement that decided.
+    expect(l.compared!.map((c) => um(c.length))).toEqual([0.7, 0.5]);
+    for (const { length, read } of l.compared!) {
+      const { op, lhsValue, rhsValue, marginPct } = at(length);
+      expect(read).toEqual({ op, lhsValue, rhsValue, marginPct });
+    }
   });
 
   it('is the shortest one that the smallest width of the table allows', () => {
@@ -501,6 +507,10 @@ describe('a length between two stored ones that is worth a simulation', () => {
     const doc = amp(gainAt(100 * nm), [check('root', 'sqrt(L_x - 0.302u)', '>=', '-1')]);
     expect(um(one(doc).value)).toBe(0.35);
     expect(between(doc)).toBeUndefined();
+    expect(one(doc).compared!.map((c) => [um(c.length), c.read])).toEqual([
+      [0.35, undefined],
+      [0.25, undefined],
+    ]);
   });
 
   it('reads every condition, also one that did not stop the search', () => {

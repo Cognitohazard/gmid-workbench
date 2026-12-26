@@ -18,12 +18,12 @@
 //
 // Pure; zero DOM.
 
-import type { CheckMargin } from '../sheet';
+import { marginOf, type CheckMargin } from '../sheet';
 import { sameMargin } from '../sheet/quantity';
-import type { LengthFound, LengthReasons } from './lengths';
+import type { LengthFound, LengthRead, LengthReasons } from './lengths';
 import type { Steps } from './places';
 import type { Reading, Readings, Values } from './readings';
-import type { AllowedBy, Limit, MarginSpan, NoValue } from './result';
+import type { AllowedBy, Limit, MarginSpan, NoValue, RequirementRead } from './result';
 
 /** What fails at a value: a requirement at the point of that index, or that the point has no answer
  *  (no `id`). */
@@ -121,10 +121,16 @@ export class ChoiceSearch {
     return this.#marginAt(n, b)?.marginPct;
   }
 
-  /** The margin of the requirement of `b` for a reader. */
-  #marginAt(n: number, b: Blocker): CheckMargin | undefined {
+  /** The requirement of `b` at a value. */
+  #requirementAt(n: number, b: Blocker): RequirementRead | undefined {
     const r = this.#read(n, b.point);
     return r.answered && b.id !== undefined ? r.margins.get(b.id) : undefined;
+  }
+
+  /** The margin of the requirement of `b` for a reader. */
+  #marginAt(n: number, b: Blocker): CheckMargin | undefined {
+    const read = this.#requirementAt(n, b);
+    return read && marginOf(read);
   }
 
   #passes = (n: number, b: Blocker): boolean => (this.#margin(n, b) ?? -1) >= 0;
@@ -525,6 +531,16 @@ export class ChoiceSearch {
     return [from, to];
   }
 
+  /** The value `found` and the one that is tried before it on the way there, each with the requirement of
+   *  `by`, which fails at the latter. */
+  compared(found: number, by: Blocker): readonly [LengthRead, LengthRead] {
+    const at = (n: number): LengthRead => {
+      const read = this.#requirementAt(n, by);
+      return { length: this.steps.value(n), ...(read ? { read } : {}) };
+    };
+    return [at(found), at(this.#beyond(found, sideOf(this.prefer))[0])];
+  }
+
   // -- the reasons --
 
   /** What lies on the other side of the value `found`, and what each requirement allows. */
@@ -626,7 +642,7 @@ export class ChoiceSearch {
   #marginsOf(b: Blocker): (CheckMargin & { at: number })[] {
     return [...this.#seen].flatMap(([n, at]) => {
       const m = b.id === undefined ? undefined : at[b.point]?.margins.get(b.id);
-      return m === undefined ? [] : [{ ...m, at: this.steps.value(n) }];
+      return m === undefined ? [] : [{ ...marginOf(m), at: this.steps.value(n) }];
     });
   }
 

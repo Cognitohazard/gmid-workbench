@@ -37,7 +37,7 @@ import {
 } from './flat';
 import { formsOf, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
-import { balanceLaws, lineLaw, quantityLaw } from './laws';
+import { balanceLaws, isOfPart, lineLaw, quantityLaw } from './laws';
 import { add, atomPoly, factorsOf, mul, picked, scale, type Poly } from './linear';
 import {
   chooseWithSearches,
@@ -139,7 +139,8 @@ class Builder {
   readonly unmet: Equality[] = [];
   /** The values that the choice searches for, by the path of the sheet that each belongs to. */
   readonly searches = new Map<string, SheetVar[]>();
-  /** What each value that the choice finds has to meet, by its unknown. */
+  /** What each value that the choice finds has to meet, and what gives each current that the circuit gives,
+   *  by its unknown. */
   readonly laws = new Map<string, Law>();
   /** The voltages that no statement of a simplified circuit reads, by their unknowns. */
   readonly unread: string[] = [];
@@ -1001,6 +1002,11 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
     b.laws.set(id, law ?? lawOf(currents ?? Object.values(binds), over));
   };
   for (const [id, how] of plan.shares) noteLaw(id, how);
+  for (const [id, { at, binds }] of plan.currents) {
+    // Its node follows from the other currents there, so a typed current alone shows none.
+    const others = Object.values(binds).filter(isOfPart);
+    noteLaw(id, { at, binds, currents: others.length ? [id, ...others] : [] });
+  }
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
@@ -1341,7 +1347,8 @@ export class SheetTree extends SheetNames {
     return this.read().unread.map((id) => id.slice('p:'.length));
   }
 
-  /** What a value of a sheet file that the tool finds has to meet, by the unknown of the value. */
+  /** What a value of a sheet file that the tool finds has to meet, or what gives a current that the circuit
+   *  gives, by its unknown. */
   lawOf(id: string): Law | undefined {
     return this.read().laws.get(id);
   }
