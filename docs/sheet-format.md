@@ -802,7 +802,7 @@ To say which voltages you accept, give the node a range in the design:
 
 That range is then searched first, and the range of the circuit after it. A voltage outside your range is still shown, and the design is then non-compliant. If it misses your range by less than the [table error](#table-error), the design is borderline.
 
-If the balance has the same sign at both ends, the tool tries to prove that no value exists. The proof uses the slopes of the tables, and it must also hold with the [table error](#table-error). With a proof, the design has no operating point. Without one, the verdict is undetermined.
+If the balance has the same sign at both ends, the tool tries to prove that no value exists. The proof uses the slopes of the tables, and it must also hold with the [table error](#table-error). With a proof, the design has no operating point. If the proof needs a transistor in its stated region, the design is non-compliant. Without a proof, the verdict is undetermined.
 
 ### Other searches
 

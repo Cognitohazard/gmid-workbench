@@ -136,6 +136,31 @@ describe('a full circuit proved to have no solution', () => {
     expect(data).not.toHaveProperty('direction.outside');
   });
 
+  it('finds the operating point of a cascode whose input transistor is outside saturation', () => {
+    // The gm/ID of M2 is the largest, 5.3 /V, where V(x) is about 0.09 V. Below this gm/ID, two values of V(x) give it.
+    const cascode = (gm_id: number) => {
+      const L = 5e-7;
+      const doc = linesOfFile({
+        formatVersion: 3,
+        title: 'A cascode',
+        imposed: { vdd: 0.9, in: 1.1, vc: 0.9 },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L, W: 5e-6 },
+          { ...wired('M2', 'n', 'out vc x gnd'), L, gm_id },
+        ],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1.6e3 }],
+      });
+      return runSheet(doc, ekvTable());
+    };
+    const { verdict, values } = cascode(5.2);
+    expect(verdict).toMatchObject({
+      verdict: 'non-compliant',
+      failed: [{ path: ['M1'], name: 'region' }],
+    });
+    expect(values['V(x)']).toBeCloseTo(0.0724, 4);
+    expect(cascode(5.4).verdict!.verdict).toBe('no-operating-point');
+  });
+
   it('reads a body bias of zero where the body is on the source', () => {
     const r = runSheet(follower(0.2, {}, { b: 'out' }), table);
     expect(searchCause(r.items, 'V(out)')).toMatchObject({

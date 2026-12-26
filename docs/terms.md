@@ -318,8 +318,8 @@ No operating point is a [verdict](#verdict) of a design. The tool proved that no
 fit the values. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Four causes
 give it: `no-solution` and `no-point` with a proof, `impossible`, and `fails` for an ideal current
-source below 0 V. If the proof needs a voltage that the sheet requires, the design is
-[non-compliant](#non-compliant). See
+source below 0 V. If the proof needs a voltage that the sheet requires, or a transistor in its
+[region](#region), the design is [non-compliant](#non-compliant). See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
 ## Nominal condition
@@ -334,8 +334,9 @@ the nominal condition with a star. See [Header chips](ui.md#header-chips).
 Non-compliant is a [verdict](#verdict) of a design. The circuit does not do what you asked. It is
 defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 A critical check fails or a found value is outside its [typed range](#typed-range), in both cases by
-more than the [table error](#table-error). It is also the verdict where the tool proved that the
-circuit cannot hold a required voltage, or has no operating point at a corner only.
+more than the [table error](#table-error). It is also the verdict where the tool proved one of three
+things. The circuit cannot hold a required voltage, no operating point has every transistor in its
+[region](#region), or the design has no operating point at a corner only.
 
 ## Operating point
 
