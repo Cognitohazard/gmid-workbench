@@ -118,20 +118,22 @@ import type {
   SheetResult,
 } from './types';
 import {
-  type Run,
-  type SolveOptions,
   separatedBy,
   declaresSimplification,
   unknownOf,
-  tolAt,
-  largestIn,
-  relationSides,
   tolOf,
   type Solution,
-  calculationOf,
   solveTree,
   unsizedIn,
 } from './search';
+import {
+  type Run,
+  type SolveOptions,
+  calculationOf,
+  largestIn,
+  relationSides,
+  tolAt,
+} from './solvecontext';
 import type { StartIn } from './severalpoints';
 import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';

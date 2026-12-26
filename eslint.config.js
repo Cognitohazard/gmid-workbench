@@ -20,7 +20,7 @@ const READS_NAMES = {
   'src/sheet/report.ts': 'says which name leaves an expression without a number',
   'src/sheet/items.ts': 'says which name leaves an expression without a number',
   'src/sheet/eval.ts': 'says which name leaves the value of a range end without a number',
-  'src/sheet/search.ts': 'lists the names that a relation shows on the screen',
+  'src/sheet/solvecontext.ts': 'lists the names that a relation shows on the screen',
   'src/sheet/validate.ts':
     'finds a form that an expression is written in, and gives reasons in the order of the names',
   'src/sheet/properties.ts': 'reads the definition of a derived quantity',
@@ -187,8 +187,8 @@ export default tseslint.config(
     },
   },
   {
-    // eval.ts puts a result together from what the searches find, so it reads search.ts.
-    files: ['src/sheet/search.ts'],
+    // eval.ts puts a result together from what the searches find, so it reads their files.
+    files: ['src/sheet/{search,fromsizes,solvecontext}.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [VERSION_3, { group: ['./eval'] }] }],
     },
