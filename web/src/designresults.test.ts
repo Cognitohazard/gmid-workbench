@@ -4,11 +4,14 @@ import {
   ALL_CORNERS,
   conditionKeyOf,
   groupDevices,
+  missedChecks,
   runConditions,
   selectionRun,
   sheetFile,
   type ConditionKey,
   type CornerSelection,
+  type DesignVerdict,
+  type MissedCheck,
 } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withCondition } from '../../src/condition';
@@ -17,6 +20,7 @@ import { amplifier, damage, numbersFrom } from '../../src/sheet/file/file.fixtur
 import {
   calculatedDesign,
   countedDesign,
+  decidesVerdict,
   pairedConditions,
   missedIn,
   primaryFor,
@@ -186,6 +190,18 @@ describe('the results of two designs', () => {
     expect(missed.verdict).toBe('non-compliant');
     expect(missedIn(missed).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
     expect(whyNot(missed, device)).toBeUndefined();
+    // It misses by more than the error of the table, so it decides both verdicts of a miss and no other one.
+    const [miss] = missedChecks(missed.runs);
+    const decides = (of: Partial<MissedCheck>, verdict: DesignVerdict): boolean =>
+      decidesVerdict({ ...miss, ...of }, verdict);
+    expect(decides({}, 'non-compliant')).toBe(true);
+    expect(decides({}, 'undetermined')).toBe(false);
+    expect(decides({ critical: false }, 'non-compliant')).toBe(false);
+    expect(decides({ fails: undefined }, 'non-compliant')).toBe(false);
+    const tableError = { error: 2 * Math.abs(miss.fails!.margin) };
+    const nearMiss = { fails: { ...miss.fails!, tableError } };
+    expect(decides(nearMiss, 'non-compliant')).toBe(false);
+    expect(decides(nearMiss, 'borderline')).toBe(true);
 
     // A miss that is smaller than the error of the table makes the design borderline.
     const runs = missed.runs.map((run) => ({

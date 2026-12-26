@@ -12,11 +12,10 @@
 </script>
 
 <script lang="ts">
-  // The head row of a sheet panel: what the sheet is, its verdict with the count of the corners that comply, and
-  // the one menu that sends the design out of the app. The busy line is here, because it says that the verdict
-  // and the count are being worked out.
-  import { sameCondition, VERDICT_WORDS, sheetFile } from '@gmid/mostab-core';
-  import { tick, untrack, type ComponentProps } from 'svelte';
+  // The head row of a sheet panel: what the sheet is, and the one menu that sends the design out of the app. The
+  // busy line is here, because it says what is being worked out beside the verdicts.
+  import { sheetFile } from '@gmid/mostab-core';
+  import { tick, type ComponentProps } from 'svelte';
   import AskInPlace from './AskInPlace.svelte';
   import type { Calculation } from './calculationHost.svelte';
   import { EMPTY_SHEET } from './dashboard';
@@ -36,24 +35,19 @@
   import { disabledWhy } from './disabled';
   import { copyText, saveJson } from './export';
   import type { FileHost } from './fileHost.svelte';
-  import { CONTROL_HELP, NO_POINT_TITLE, NOT_YET } from './help';
+  import { CONTROL_HELP, NOT_YET } from './help';
   import type { LoadedSheet } from './opensheet';
-  import type { ResultWords } from './resultWords.svelte';
   import { exampleOf } from './sheetlib.svelte';
   import SheetPicker from './SheetPicker.svelte';
-  import { lookOf, wordOf, passes } from './verdict';
-  import VerdictGlyph from './VerdictGlyph.svelte';
-  import type { VerdictWords } from './verdictWords.svelte';
 
   let {
     calculation,
     files,
-    words,
-    verdict,
     designs,
     open,
     presented,
     onDesigns,
+    onPick,
     onGo,
     onUndo,
     resultsText,
@@ -64,8 +58,6 @@
     calculation: Calculation;
     /** The open sheet. */
     files: FileHost;
-    words: ResultWords;
-    verdict: VerdictWords;
     /** The sheet with its designs. */
     designs: DesignList;
     /** The open sheets, where the panel stands beside others. */
@@ -76,6 +68,8 @@
       'designs' | 'onUpdate' | 'onKeep' | 'onGo'
     >;
     onDesigns: (designs: DesignList) => void;
+    /** Another sheet takes the place of this one. */
+    onPick: (designs: DesignList) => void;
     /** Shows a field or a row, with the cursor in it. */
     onGo: (to: string) => void;
     /** Gives the keyboard focus to `Undo`, after a change that removes its own button. */
@@ -90,12 +84,7 @@
     asksToClose: boolean;
   } = $props();
 
-  const { condText } = $derived(calculation);
-  const { waiting, runs, result, firstRun, answeredRun, nominalKey } = $derived(calculation);
-  const { multi, single, holding, agg, isOld, isUnanswered } = $derived(calculation);
-  const { sheetVerdict, badgeVerdict } = $derived(calculation);
-  const { pointName, pointText } = $derived(words);
-  const { isUpdating } = $derived(verdict);
+  const { waiting, result, isOld } = $derived(calculation);
   /** The open design with its sheet. */
   const pair = $derived(openPair(designs));
 
@@ -107,48 +96,12 @@
     if (calculation.busy('props')) return 'reading device properties…';
     return calculation.busy('sens') ? 'computing sensitivities…' : '';
   });
-  /** What stands beside the badge where the design is not sized at the nominal condition, or is
-   *  checked at one condition only and sized at another. */
-  const badgeStamp = $derived.by((): string => {
-    if (!agg.base || waiting) return '';
-    const at = `sized at ${condText(agg.base)}`;
-    if (holding && single) return `${at}, checked at ${condText(single)}`;
-    return !multi && nominalKey && !sameCondition(agg.base, nominalKey) ? at : '';
-  });
-  /** Corners are counted only where there is more than one: several conditions, or a declared
-   *  operating range. */
-  const hasCorners = $derived(agg.checkedPoints.total > 1);
-  /** How many corners comply, and how many have no answer. The rest fail. */
-  const complianceText = $derived.by(() => {
-    const c = agg.checkedPoints;
-    const rest = (['borderline', 'undetermined', 'not-calculated'] as const).flatMap((word) =>
-      c[word] ? [`${c[word]} ${VERDICT_WORDS[word]}`] : [],
-    );
-    // Where no corner was decided, the count says so rather than read as none complying.
-    const head =
-      c.undetermined + c['not-calculated'] < c.total
-        ? `Complies at ${c.compliant} of ${c.total} corners`
-        : `0 of ${c.total} corners decided`;
-    return [head, ...rest].join(' · ');
-  });
-  /** The compliance badge's tooltip: what compliance is, then every point that does not comply,
-   *  has no answer or was not run, each named where it is. */
-  const complianceTitle = $derived(
-    [
-      CONTROL_HELP.compliance,
-      ...runs.flatMap((r) =>
-        r.points
-          .filter((pt) => !passes(pt))
-          .map((pt) => `${pointName(r.key, pt.rangeEnd)}: ${pointText(r, pt)}`),
-      ),
-    ].join('\n\n'),
-  );
   /** Shows a sheet that was picked in the list. It takes the place of a sheet that is still empty, because
    *  that one has nothing to lose. */
   function pickSheet(sheet: LoadedSheet): void {
     const isUntouched =
       designs.list.length === 1 && JSON.stringify(pair.sheet) === JSON.stringify(EMPTY_SHEET.sheet);
-    if (isUntouched || !open) onDesigns(designsOf(sheet, exampleOf));
+    if (isUntouched || !open) onPick(designsOf(sheet, exampleOf));
     else open.onNew(sheet);
   }
 
@@ -185,22 +138,9 @@
     menu.querySelector<HTMLElement>('summary')?.focus();
   }
   let closeButton = $state<HTMLElement>();
-
-  let badge = $state<HTMLElement>();
-  /** The width of the badge with the last verdict, which it keeps while it says that the next one is
-   *  calculated. */
-  let badgeWidth = $state.raw<number>();
-  // It is measured before the word changes.
-  $effect.pre(() => {
-    if (!isOld) badgeWidth = undefined;
-    else if (isUpdating)
-      badgeWidth = untrack(() => badgeWidth ?? badge?.getBoundingClientRect().width);
-  });
 </script>
 
-<!-- The head row: what the sheet is and its two answers, and the one menu that sends the design
-   out of the app. The busy line sits here, because it says that the answers on the row are
-   being worked out. -->
+<!-- The head row: what the sheet is, and the one menu that sends the design out of the app. -->
 <div class="shead">
   <div class="stitle">
     {#if open}
@@ -239,40 +179,6 @@
         {onGo}
       />
     {/key}
-    <!-- The verdict of the sheet over every point that is checked, then the count of the points
-     that comply, with the ones that could not be answered and the ones never run counted apart. -->
-    {#if firstRun}
-      <!-- Before the first run the verdict line below says the sheet is not calculated yet;
-           the badge stays empty rather than say it twice. -->
-      <span class="sbusy" data-feasibility data-verdict="none"></span>
-    {:else}
-      {@const look = lookOf(badgeVerdict)}
-      <!-- A screen reader hears the verdict when it is final, because the region is busy until then: while
-           the table error can change it, and while it is of the inputs before the last change. -->
-      <span
-        class="vbadge {isUpdating ? 'v-old' : look.cls}"
-        style:min-width={isUpdating ? `${badgeWidth}px` : undefined}
-        bind:this={badge}
-        role="status"
-        aria-busy={badgeVerdict === 'calculating' || (!answeredRun && calculation.busy('run'))}
-        title={waiting
-          ? undefined
-          : sheetVerdict === 'no-operating-point'
-            ? NO_POINT_TITLE
-            : CONTROL_HELP.feasBadge}
-        data-feasibility
-        data-verdict={isUpdating ? 'updating' : badgeVerdict}
-        >{#if isUpdating}updating…{:else}<VerdictGlyph verdict={badgeVerdict} />
-          {wordOf(badgeVerdict)}{/if}</span
-      >
-      {#if badgeStamp}<span class="sheldat" title={CONTROL_HELP.cornerBase} data-badge-stamp
-          >{badgeStamp}</span
-        >{/if}
-    {/if}
-    {#if hasCorners && !waiting && !isUnanswered}
-      <!-- A count, in a neutral outline: the rows below carry which corners fail. -->
-      <span class="compb" title={complianceTitle} data-compliance>{complianceText}</span>
-    {/if}
     <span class="sgap"></span>
     {#if busyText}
       <span class="sbusy" role="status" data-busy title={CONTROL_HELP.evaluating}>{busyText}</span>
@@ -405,20 +311,6 @@
       display: inline;
     }
   }
-  /* The count of corners can be longer than a narrow panel is wide, so it wraps. */
-  .compb {
-    font: var(--t-head);
-    font-size: var(--head);
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--h-chip);
-    padding: 0 var(--s-2);
-    border-radius: var(--r-chip);
-    border: 1px solid var(--rule);
-    font-weight: 500;
-    color: var(--muted);
-  }
-
   /* The shared button, at row size. */
   .sexp button {
     font: var(--t-row);

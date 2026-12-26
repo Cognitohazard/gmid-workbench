@@ -385,16 +385,8 @@
   .sverdict {
     margin: var(--s-1) 0 var(--s-1);
   }
-  .slead {
-    margin: 0;
-    font-size: calc(1rem * var(--text-scale));
-    line-height: 1.4375;
-  }
   .example {
     margin-left: var(--s-2);
-  }
-  .vw {
-    font-weight: 650;
   }
   .shint {
     margin: var(--s-1) 0 0;
@@ -416,30 +408,6 @@
   .sl + .sl::before {
     content: ' ';
   }
-  .vw.ok {
-    color: var(--ok);
-  }
-  .vw.fail {
-    color: var(--fail);
-  }
-  .vw.near {
-    color: var(--near);
-  }
-  .vw.proved {
-    color: var(--ink);
-  }
-  .vw.calc {
-    color: var(--muted);
-  }
-  .vw.und,
-  .vw.no {
-    color: var(--und);
-  }
-  /* The verdicts of a result that is older than the values on the screen. They keep their words. */
-  .slead.old,
-  .slead.old :global(*) {
-    color: var(--muted);
-  }
   .srest {
     margin-top: var(--s-1);
     color: var(--muted);
@@ -448,11 +416,6 @@
     margin: 0;
   }
 
-  /* While the numbers wait for a length. */
-  .swaiting {
-    font-style: italic;
-    color: var(--muted);
-  }
   .sreason :global(code) {
     font-family: var(--mono);
     font-size: 0.95em;

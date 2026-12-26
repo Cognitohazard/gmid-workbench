@@ -1027,6 +1027,10 @@ export function withoutSet(c: Cause): Cause {
 export type DesignVerdict =
   'no-operating-point' | 'non-compliant' | 'compliant' | 'borderline' | 'undetermined';
 
+/** The verdict of a topology: whether its circuit can meet the critical requirements with some values in the
+ *  ranges of its choices. Nothing proves yet that it can't, so no topology is infeasible yet. */
+export type TopologyVerdict = 'feasible' | 'borderline' | 'infeasible' | 'undetermined';
+
 /** The word of a point that is one of many trials, such as a sample of a sweep. Its misses are not compared
  *  with the error of the table, so none of them reads borderline there. A proof that misses by less than that
  *  error leaves the point open. */

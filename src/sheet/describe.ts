@@ -84,6 +84,7 @@ import type {
   SearchData,
   SearchEnd,
   SearchStep,
+  TopologyVerdict,
   UnevaluableAt,
   UnevaluablePoint,
   UnresolvedDevice,
@@ -354,12 +355,16 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
 /** The word each verdict reads, in lower case as the item texts are, and `not-calculated` for a range end
  *  or a block that has no verdict, as the engine did not calculate it. Every reader takes a verdict's word
  *  from here. */
-export const VERDICT_WORDS: Readonly<Record<DesignVerdict | 'not-calculated', string>> = {
+export const VERDICT_WORDS: Readonly<
+  Record<DesignVerdict | TopologyVerdict | 'not-calculated', string>
+> = {
   compliant: 'compliant',
   borderline: 'borderline',
   'non-compliant': 'non-compliant',
   'no-operating-point': 'no operating point',
   undetermined: 'undetermined',
+  feasible: 'feasible',
+  infeasible: 'infeasible',
   'not-calculated': 'not calculated',
 };
 

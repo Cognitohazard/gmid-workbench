@@ -125,6 +125,11 @@ export interface SheetVar {
   found?: { value: number; for: string };
 }
 
+/** Whether a value lies in the range that the designer accepts for it. An end that is left out sets no
+ *  limit. */
+export const isInRange = (value: number, { min, max }: NonNullable<SheetVar['range']>): boolean =>
+  !(value < (min ?? -Infinity) || value > (max ?? Infinity));
+
 /** The unit of a relation's or a check's two sides: that of the first side that is a single name
  *  the sheet declares a unit for, a param or an equation. Absent where neither is. */
 export function unitOfSides(
@@ -484,6 +489,11 @@ export const withEnds = <D extends { readonly params: readonly { readonly name: 
       }
     : doc;
 
+/** The choices of a sheet: each value that the designer decides, also one that is left to the tool. A given
+ *  value, such as a supply, a load or a target, is none. */
+export const choicesIn = (doc: Pick<LinedSheet, 'params'>): SheetVar[] =>
+  doc.params.filter((p) => p.role === 'choice');
+
 /** The author's implementation knobs: the params declared 'choice' that the engine does not
  *  solve — the set a designer re-balances, as opposed to 'spec' params, which state the
  *  requirement. The ONE definition, so the sensitivity readout and any search that ranks knobs
@@ -491,7 +501,7 @@ export const withEnds = <D extends { readonly params: readonly { readonly name: 
  *  a knob with no authored range is still a choice, and only a caller that needs a slider
  *  range (a sweep, a scan) adds that filter. */
 export function choiceKnobs(doc: Pick<LinedSheet, 'params'>): SheetVar[] {
-  return doc.params.filter((p) => p.role === 'choice' && !engineSolved(p));
+  return choicesIn(doc).filter((p) => !engineSolved(p));
 }
 
 /** The separator joining a block's name to a provided key. The engine has no member

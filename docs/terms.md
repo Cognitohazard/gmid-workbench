@@ -196,8 +196,8 @@ result names the quantity, the missing column and the form used. Each sized devi
 ## Feasible
 
 Feasible is a verdict of a topology. It means that the circuit can meet its targets with some values.
-The word for a design with its values is [compliant](#compliant). The tool does not give a verdict
-of a topology yet. It is defined in
+The word for a design with its values is [compliant](#compliant). The tool says so when one design was
+compliant, and each choice that may change was in its range. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Feasible range
@@ -243,6 +243,13 @@ diode-connected transistor has none, because its drain is its gate, unless the s
 region. The screen shows it in millivolts, and a script reads it with `headroomOf`. See
 [The least headroom](sheet-format.md#the-least-headroom-headroom).
 
+## Held choice
+
+A held choice keeps its number while the other choices may take each value of their ranges. The question
+about a [topology](#topology) then covers only the values around it. On the screen, its tick under
+`may change` is off, and its row says `stays`. The key in the design is `held`. See
+[Choices that keep their number](sheet-format.md#choices-that-keep-their-number-held).
+
 ## Ideal bias
 
 An ideal bias is a gate voltage that stays at its value of the design point in a corner check, as if
@@ -269,7 +276,8 @@ sheet lists the node in `imposed`, and the design gives the number. See
 
 Infeasible is a verdict of a topology. It means that no values of its choices can meet the targets.
 A design that fails with its values is [non-compliant](#non-compliant) or has
-[no operating point](#no-operating-point). The tool does not give a verdict of a topology yet. It is
+[no operating point](#no-operating-point). The tool never says infeasible yet, because this needs a
+proof over all the values. It is
 defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Item
@@ -591,6 +599,13 @@ A typed range holds the values that you accept for a choice or a node voltage th
 The tool searches it first. A value outside it makes the design [non-compliant](#non-compliant), and
 the result names the end that it misses. The design writes it as `range`, with `min` and `max`. See
 [The range a node voltage is searched in](sheet-format.md#the-range-a-node-voltage-is-searched-in).
+
+## Topology
+
+A topology is the circuit of a sheet without the numbers of a design. The side `This topology` of the
+sheet panel asks if some values in the ranges of the choices meet every critical target. The verdict
+is [feasible](#feasible), [borderline](#borderline), [infeasible](#infeasible) or
+[undetermined](#undetermined).
 
 ## Undetermined
 

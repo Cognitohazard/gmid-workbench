@@ -348,6 +348,12 @@ export function join(
     const held = asValue(values[address]);
     if (held.value === undefined && !held.range && !held.operatingRange) continue;
     const place = placeIn('values', address);
+    if (held.held && typeof held.value !== 'number')
+      report(
+        { ...place, path: [...place.path, 'held'] },
+        `${wordsOf(address)} has no number to hold. ${unused('mark for it')}`,
+        'warning',
+      );
     const asked = { path: place.path, prefix: '', toFind: held.value === FIND };
     const isWhole = address === FINGER && !entryOf(file, 'value', address);
     const value = isWhole || isLimit(address) ? undefined : valueAt(top, address, asked);

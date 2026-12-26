@@ -11,7 +11,6 @@ import {
   nodeVoltageName,
   simulateClause,
   simulateHint,
-  isWithinTableError,
   sourceOfMiss,
   stopOf,
   PREFERRED,
@@ -27,7 +26,7 @@ import {
   type Line,
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
-import { closedIn } from './designresults';
+import { closedIn, decidesVerdict } from './designresults';
 import type { CheckMarks, ErrorPoint } from './errorHost.svelte';
 import type { Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
@@ -94,13 +93,9 @@ export function verdictWords(o: {
   const points = $derived(pointsShown(waiting ? [] : runs));
   /** Whether the line gives the values: what decides the verdict is a check that has a number. Every
    *  other verdict keeps its reason in words, such as a value outside its typed range. */
-  const byValues = $derived.by(() => {
-    if (sheetVerdict === 'compliant') return true;
-    const [miss] = missed;
-    if (!miss?.critical || !miss.fails) return false;
-    const isNearMiss = isWithinTableError({ kind: 'fails', data: miss.fails });
-    return sheetVerdict === 'borderline' || (sheetVerdict === 'non-compliant' && !isNearMiss);
-  });
+  const byValues = $derived(
+    sheetVerdict === 'compliant' || (!!missed.length && decidesVerdict(missed[0], sheetVerdict)),
+  );
   /** Whether a check that is missed has a row on this sheet. The line names the first one, and its
    *  count leads to the others, so no reason repeats them. */
   const saidByLine = (f: ItemRef): boolean => {

@@ -103,7 +103,8 @@ export function heldAt(design: FileDesign, address: string): DesignValue {
 }
 
 /** The design with something else for the number at an address. Without a key, it holds nothing there. A
- *  limit and the finger width of the sheet are a number alone. */
+ *  limit and the finger width of the sheet are a number alone. The mark that keeps a number (`held`) goes
+ *  with the number. */
 export function withHeld(design: FileDesign, address: string, held: DesignValue): FileDesign {
   if (address === FINGER) {
     const { Wf: _, ...others } = design;
@@ -111,7 +112,8 @@ export function withHeld(design: FileDesign, address: string, held: DesignValue)
   }
   if (isLimit(address))
     return withRequirement(design, idOf(address), { limit: held.value as number | undefined });
-  const next = orNone(held);
+  const isNumber = typeof held.value === 'number';
+  const next = orNone(isNumber ? held : { ...held, held: undefined });
   return withIn(design, 'values', address, next && short(next, 'value'));
 }
 

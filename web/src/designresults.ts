@@ -12,6 +12,7 @@ import {
   formatDisplay,
   gateArea,
   isPureNumberUnit,
+  isWithinTableError,
   lineText,
   pointReason,
   rangeEndNames,
@@ -27,6 +28,7 @@ import {
   type CornerSelection,
   type DesignVerdict,
   type DeviceLookup,
+  type MissedCheck,
   type SelectionRun,
   type SheetResult,
   type SizedTransistor,
@@ -143,6 +145,17 @@ export const designVerdict = (
   isClosed: boolean,
 ): (Compared & { readonly verdict: DesignVerdict }) | undefined =>
   open || (isClosed && !over) ? { verdict: 'undetermined' } : over;
+
+/** Whether a check that a design misses decides its verdict. It is critical and has a number, and a non-compliant
+ *  design misses it by more than the error of the table. */
+export function decidesVerdict(
+  { critical, fails }: MissedCheck,
+  verdict: ShownVerdict | undefined,
+): boolean {
+  if (!critical || !fails) return false;
+  if (verdict === 'borderline') return true;
+  return verdict === 'non-compliant' && !isWithinTableError({ kind: 'fails', data: fails });
+}
 
 /** The run where a design is sized, else the first. */
 export const homeRunOf = (runs: readonly ConditionRun[]): ConditionRun | undefined =>

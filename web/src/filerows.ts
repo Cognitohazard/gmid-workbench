@@ -604,7 +604,7 @@ export function fileRows(
     left: toSet,
     notes: notesOf(file, fields, count, outside, places),
     authorNotes: authorNotesOf(file, inRows),
-    typedRanges: typedRangesOf(pair, inRows),
+    typedRanges: typedRangesOf({ pair, lines }, inRows),
     toCorrect: [
       ...toCorrect,
       ...requirements
@@ -1097,14 +1097,22 @@ function corrections(
     messages.set(
       item.to,
       said
-        ? { html: `${said.html} ${message.html}`, fixes: [...said.fixes, ...message.fixes] }
+        ? {
+            html: `${said.html} ${message.html}`,
+            fixes: [...said.fixes, ...message.fixes],
+            isOfRange: said.isOfRange && message.isOfRange,
+          }
         : message,
     );
   };
   const mistakes = findings.filter(({ severity }) => severity === 'error');
-  for (const { path: said, message, inDesign } of [
-    ...mistakes,
-    ...sheetFile.rangeFaults(pair).map((fault) => ({ ...fault, inDesign: false })),
+  for (const { path: said, message, inDesign, isOfRange } of [
+    ...mistakes.map((finding) => ({ ...finding, isOfRange: false })),
+    ...sheetFile.rangeFaults(pair).map((fault) => ({
+      ...fault,
+      inDesign: false,
+      isOfRange: fault.path.at(-2) === 'range',
+    })),
   ]) {
     const path = (inDesign && sheetFile.placeInSheet(pair.sheet, said)) || said;
     const field = fields.at(path);
@@ -1116,6 +1124,7 @@ function corrections(
       {
         html: escapeHtml(message),
         fixes: [],
+        isOfRange,
       },
     );
   }
