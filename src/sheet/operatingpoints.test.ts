@@ -892,7 +892,7 @@ describe('a circuit without an operating point', () => {
     const { verdict, failed, texts, values } = run(file, {}, short);
     expect(verdict).toBe('undetermined');
     expect(values['V(a)']).toBeUndefined();
-    expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(x)']);
+    expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(g)', 'V(x)']);
     expect(texts[0]).toBe(
       'Where every transistor is inside its table, KCL has no solution. ' +
         'The source-body voltage of transistor M0 may have to be above 0.9 V, where its table ends.',
@@ -917,10 +917,25 @@ describe('a circuit without an operating point', () => {
         ['g1', 'a', 1.55e7],
       ),
     };
-    expect(pointsOf(file)!.points.length).toBeGreaterThan(1);
-    const { verdict, warnings } = evaluateSheet(linesOf(file), n, byName);
-    expect(verdict!.verdict).toBe('undetermined');
-    expect(warnings.map(({ message }) => message)).toContainEqual(
+    const messagesOf = (of: Partial<FileSheet>) => {
+      const { verdict, warnings } = evaluateSheet(linesOf(of), n, byName);
+      expect(verdict!.verdict).toBe('undetermined');
+      return warnings.map(({ message }) => message);
+    };
+    expect(messagesOf(file)[0]).toContain('The circuit has 2 operating points');
+    // Beside a gate voltage that a required gm gives, the sheet searches fewer voltages. The two points are the
+    // same at all of them.
+    const beside: Partial<FileSheet> = {
+      ...file,
+      imposed: { ...file.imposed, in: 'find' },
+      required: { 'M3.gm': 2e-5 },
+      transistors: [
+        ...file.transistors!,
+        { ...sized('M3', 'n', 'y in gnd gnd', 2e-6), region: 'none' },
+      ],
+      elements: [...file.elements!, { name: 'Ry', kind: 'R', between: ['y', 'vdd'], value: 1e4 }],
+    };
+    expect(messagesOf(beside)).toContainEqual(
       expect.stringContaining('Another operating point is possible.'),
     );
   });
@@ -948,6 +963,23 @@ describe('a circuit without an operating point', () => {
       expect(values['V(g)']).toBeCloseTo(values['V(a)'], 9);
       // The current of M2 can come only through R4.
       expect((1.8 - values['V(a)']) / 8.4e11 / values['M2__id']).toBeCloseTo(1, 9);
+    });
+
+    it('finds the voltage of a node that only leakage currents reach', () => {
+      const file: Partial<FileSheet> = {
+        imposed: { vdd: 1.8 },
+        transistors: [{ ...sized('M0', 'n', 'a g b gnd', 8.7e-6), region: 'none' }],
+        elements: resistors(
+          ['g', 'b', 490],
+          ['a', 'vdd', 3.6e5],
+          ['a', 'gnd', 8e5],
+          ['b', 'gnd', 4.2e10],
+        ),
+      };
+      const { verdict, values } = run(file);
+      expect(verdict).toBe('feasible');
+      expect(values['V(g)']).toBeCloseTo(values['V(b)'], 9);
+      expect(values['V(b)'] / 4.2e10 / values['M0__id']).toBeCloseTo(1, 9);
     });
 
     it('takes the current of a resistor from its voltage, where a found resistance sets it', () => {
@@ -983,6 +1015,26 @@ describe('a circuit without an operating point', () => {
           'the circuit.',
       ]);
     });
+  });
+
+  it('adds up the currents over the two nodes of a closed switch', () => {
+    // The two resistors divide the supply, and the switch between them has no voltage across it.
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.8 },
+      transistors: [{ ...sized('M0', 'n', 'c vdd b gnd', 1e-5), region: 'none' }],
+      elements: resistors(['c', 'vdd', 2e11], ['b', 'gnd', 2e11]),
+    };
+    const { verdict, values } = run(file);
+    expect(verdict).toBe('feasible');
+    expect(values['V(b)']).toBeCloseTo(0.9, 6);
+    // Within the tolerance of the two voltages, the current of the switch changes by nA. The resistors carry pA,
+    // so each node alone is as good as balanced at any voltage of the two.
+    const { warnings } = evaluateSheet(linesOf(file), n, byName, {
+      imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 },
+    });
+    expect(warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining('the currents at nodes b, c together do not balance'),
+    );
   });
 
   it('keeps each voltage that the sheet calculates without the one past an end of a table', () => {

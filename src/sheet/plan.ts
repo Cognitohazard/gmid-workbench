@@ -311,7 +311,9 @@ export function chooseWithSearches(
     });
     const all = attempt([inOrder(nodes, rankOf).filter((id) => waits.has(id))]);
     // A search that has to meet another statement than Kirchhoff's current law is not for the voltages alone.
-    if (!all.waits.length && all.plan.unmet.every(({ law }) => !law)) return all;
+    // Ohm's law of a resistor to gates alone is that law too, because no current flows there.
+    const isCurrentLaw = ({ law }: Equality): boolean => !law || law.kind === 'drop';
+    if (!all.waits.length && all.plan.unmet.every(isCurrentLaw)) return all;
   }
   while (best.waits.length) {
     // The search after a closed set starts another one, so that the closed set stays as it is.

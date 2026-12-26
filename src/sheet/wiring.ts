@@ -120,8 +120,8 @@ const unbalancedError = (
  *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors,
  *  and the notes for nodes left unbalanced. A node whose current has nowhere to go is an error. So is each
  *  node that no source holds and that does not balance, because the calculation follows from the balance
- *  of the nodes. So are several nodes together that resistors join, because the current of a small resistor
- *  is known less exactly than theirs. */
+ *  of the nodes. So are several nodes together that small resistors or transistors in deep triode join,
+ *  because the current of such a part is known less exactly than theirs. */
 function currentBalance(
   { flat, devices, currentOf, flowing, stepOf }: Checked,
   tolRel: number,
@@ -155,9 +155,10 @@ function currentBalance(
   };
   const rules = nodeRules(flat, flowing);
   const joined = unionFind();
-  const isJoining = (c: NodeCurrent): c is NodeCurrent & { readonly element: FlatElement } =>
-    'element' in c &&
-    [c.element.from, c.element.to].every((end) => rules.get(end)?.rule === 'balanced');
+  const endsOf = (c: NodeCurrent): readonly [string, string] =>
+    'element' in c ? [c.element.from, c.element.to] : [c.device.on.d, c.device.on.s];
+  const isJoining = (c: NodeCurrent): boolean =>
+    endsOf(c).every((end) => rules.get(end)?.rule === 'balanced');
   for (const [w, { currents, rule }] of [...rules].sort(([x], [y]) => cmp(x, y))) {
     if (rule === 'fed' || rule === 'part') continue;
     const branches = into(currents);
@@ -199,8 +200,7 @@ function currentBalance(
     const isOff = Math.abs(residual) > tolRel * largest + step;
     if (rule === 'balanced')
       for (const c of currents)
-        if (isJoining(c) && stepOf(c) > tolRel * largest)
-          joined.union(c.element.from, c.element.to);
+        if (isJoining(c) && stepOf(c) > tolRel * largest) joined.union(...endsOf(c));
     if (rule === 'stuck') {
       errors.push(oneWayError(w, currents, branches));
       continue;
@@ -238,13 +238,10 @@ function currentBalance(
   for (const [root, group] of groups) {
     const wires = group.sort(cmp);
     if (wires.length < 2 || wires.some((w) => isNamed.has(w))) continue;
-    // The current of a resistor between two of them cancels.
+    // The current of a part between two of them cancels.
     const currents = wires
       .flatMap((w) => rules.get(w)!.currents)
-      .filter(
-        (c) =>
-          !(isJoining(c) && [c.element.from, c.element.to].every((w) => joined.find(w) === root)),
-      );
+      .filter((c) => !(isJoining(c) && endsOf(c).every((w) => joined.find(w) === root)));
     const branches = into(currents) ?? [];
     const residual = branches.reduce((sum, b) => sum + b.current, 0);
     const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
