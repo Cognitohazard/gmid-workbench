@@ -514,7 +514,9 @@ function componentsOf(
     ...unknown.map((o): FileUnsupported => ({
       name: nameOf(o),
       kind: 'unsupported',
-      nodes: Object.fromEntries(o.nodes.map((k, i) => [terminalName(o.kind, i), node(k)])),
+      nodes: Object.fromEntries(
+        o.nodes.map((k, i) => [o.ports?.[i] ?? terminalName(o.kind, i), node(k)]),
+      ),
       ...(o.model ? { model: o.model } : {}),
       ...markOf(o),
     })),
@@ -750,7 +752,7 @@ export function sheetFromNetlist(text: string, options: FromNetlistOptions = {})
   const { facts = spiceModelFacts } = options;
   const read = readSpice(text);
   const { circuits, unread } = read;
-  const name = options.circuit ?? read.proposed ?? circuits[0]?.name;
+  const name = options.circuit ?? read.proposed;
   const none = { stated: {}, otherFingers: [] };
   if (name === undefined || !circuits.some((c) => c.name.toLowerCase() === name.toLowerCase()))
     return { circuits, questions: [], notes: [], unread, ...none };

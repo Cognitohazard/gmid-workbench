@@ -128,6 +128,9 @@ describe('the circuits of a file', () => {
     ]);
     expect(top.proposed).toBe('');
     expect(readSpice('only a title').proposed).toBeUndefined();
+    // Without a transistor, it is the first circuit that has parts.
+    const filter = `.subckt esd pad vss\n.ends\n.subckt rc a b\nR1 a b 1k\n.ends`;
+    expect(readSpice(filter)).toMatchObject({ proposed: 'rc', candidates: [] });
   });
 
   it('names every circuit that the file can be about', () => {

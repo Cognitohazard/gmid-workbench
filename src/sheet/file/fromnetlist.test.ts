@@ -799,6 +799,20 @@ ${MODELS}`);
       },
     ]);
   });
+
+  it('has the names of the ports where the file gives them', () => {
+    const { file: named } = sheetFromNetlist(`.subckt esd pad vss
+.ends
+.subckt amp in out vdd vss
+XE in vss esd
+M1 out in vss vss nch W=1u L=1u
+M2 out in vdd vdd pch W=1u L=1u
+.ends
+${MODELS}`);
+    expect(named!.elements).toEqual([
+      { name: 'XE', kind: 'unsupported', model: 'esd', nodes: { pad: 'in', vss: 'vss' } },
+    ]);
+  });
 });
 
 describe('a model that the file and the tool do not know', () => {

@@ -118,7 +118,7 @@ export class NetlistCompare {
     this.#connections = this.sheet ? connectionsOf(this.sheet) : '';
     this.#answers = {};
     this.file = { name, spice };
-    this.choose(spice.proposed ?? spice.circuits[0]?.name ?? '');
+    this.choose(spice.proposed ?? '');
   }
   close(): void {
     this.file = undefined;
