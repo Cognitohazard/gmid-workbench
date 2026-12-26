@@ -4,6 +4,7 @@ import {
   conditionOf,
   inMemory,
   tableIn,
+  validate,
   type ConditionDimension,
 } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
@@ -42,11 +43,11 @@ function tableOf(text: string, more?: Partial<FileOrder>) {
 
 describe('readFile', () => {
   it('gives the table with its values, its findings and its header', () => {
-    const { values, entry } = tableOf(FILE);
-    const { grid } = tableIn(entry.table, inMemory(values));
+    const { values, table } = tableOf(FILE);
+    const { grid } = tableIn(table, inMemory(values));
     expect([...columnOf(grid, 'gm')!]).toEqual([2e-6, 1e-5, 5e-5]);
-    expect(conditionOf(entry.table.id)).toEqual({ corner: 'tt', temp: 27 });
-    expect(entry.warnings.map((w) => w.rule)).toContain('vgs-step');
+    expect(conditionOf(table.id)).toEqual({ corner: 'tt', temp: 27 });
+    expect(validate(table).map((w) => w.rule)).toContain('vgs-step');
   });
 
   it('says which share is done, from 0 up to 1', () => {
@@ -58,16 +59,16 @@ describe('readFile', () => {
 
   it('lets a comment below the data count, and what the designer typed count more', () => {
     const late = `${FILE}# corner: ss\n# temp: 85\n`;
-    expect(conditionOf(tableOf(late).entry.table.id)).toEqual({ corner: 'ss', temp: 85 });
+    expect(conditionOf(tableOf(late).table.id)).toEqual({ corner: 'ss', temp: 85 });
     const set = { cells: { device: 'nch', corner: 'ff', temp: '27' }, declared: ['corner'] };
-    expect(conditionOf(tableOf(late, { set }).entry.table.id)).toEqual({ corner: 'ff', temp: 85 });
+    expect(conditionOf(tableOf(late, { set }).table.id)).toEqual({ corner: 'ff', temp: 85 });
   });
 
   it('checks the table at the condition that the designer set', () => {
     const vdd: ConditionDimension = { name: 'vdd', kind: 'number' };
     const dimensions = [...DEFAULT_DIMENSIONS, vdd];
     const rules = (set: FileOrder['set']): string[] =>
-      tableOf(FILE, { dimensions, set }).entry.warnings.map((w) => w.rule);
+      validate(tableOf(FILE, { dimensions, set }).table).map((w) => w.rule);
     expect(rules({ cells: { vdd: '' }, declared: [] })).toContain('condition-left-out');
     const typed = { cells: { vdd: '1.8' }, declared: ['vdd'] };
     expect(rules(typed)).not.toContain('condition-left-out');
@@ -75,7 +76,7 @@ describe('readFile', () => {
 
   it('takes a dimension out that the import screen took out', () => {
     const dimensions = DEFAULT_DIMENSIONS.filter((d) => d.name !== 'corner');
-    expect(conditionOf(tableOf(FILE, { dimensions }).entry.table.id)).toEqual({ temp: 27 });
+    expect(conditionOf(tableOf(FILE, { dimensions }).table.id)).toEqual({ temp: 27 });
   });
 
   it('says why a file gives no table', () => {

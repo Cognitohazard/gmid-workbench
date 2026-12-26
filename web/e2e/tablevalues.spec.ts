@@ -6,6 +6,7 @@ import {
   tableContentHash,
   type Condition,
   type DeviceTable,
+  type ValueFindings,
 } from '../../src/index';
 import { formerHash } from '../../src/formerhash';
 import {
@@ -158,9 +159,9 @@ const damaged = (page: Page, key: string): Promise<void> =>
     const done = <T>(r: IDBRequest<T>) =>
       new Promise<T>((resolve) => (r.onsuccess = () => resolve(r.result)));
     const record = await done(tables('readonly').get(k));
-    const bytes = new Uint8Array(await record.values.arrayBuffer());
-    for (let i = 0; i < bytes.length; i += 64) bytes[i] ^= 1;
-    await done(tables('readwrite').put({ ...record, values: new Blob([bytes]) }, k));
+    const bytes = new Uint8Array(await record.file.arrayBuffer());
+    for (let i = record.at; i < bytes.length; i += 64) bytes[i] ^= 1;
+    await done(tables('readwrite').put({ ...record, file: new Blob([bytes]) }, k));
     db.close();
   }, key);
 
@@ -502,42 +503,45 @@ test('table values: deleting everything stored leaves no record of either kind',
   await storedBoth(page, 0);
 });
 
-test('table values: the findings of another build stay until the table is checked again', async ({
+test('table values: the findings of earlier checks stay until the table is checked again', async ({
   page,
 }) => {
   await page.goto('/');
   await loadDemo(page);
   await showView(page, 'sheets');
   await storedBoth(page, 1);
-  type Entry = { entry: { warnings: { message: string }[]; checkedBy: string } };
-  /** What the entry of the one stored table says, after `change` where one is given. */
-  const entry = (change?: Partial<Entry['entry']>): Promise<Entry['entry']> =>
+  /** The stored findings in the values of the one table, after they became `other` where these are given. */
+  const findings = (other?: ValueFindings): Promise<ValueFindings> =>
     page.evaluate(
-      (c) =>
-        new Promise<Entry['entry']>((resolve) => {
+      (other) =>
+        new Promise((resolve) => {
           const open = indexedDB.open('gmid');
           open.onsuccess = () => {
             const tx = open.result.transaction('entries', 'readwrite');
             const at = tx.objectStore('entries').openCursor();
-            let said: Entry['entry'];
+            let said: ValueFindings;
             at.onsuccess = () => {
-              const record = at.result?.value as Entry;
-              if (!record) return;
-              said = { ...record.entry, ...c };
-              if (c) at.result!.update({ ...record, entry: said });
+              const facts = at.result?.value.entry.table.facts;
+              if (!facts) return;
+              said = facts.findings;
+              if (!other) return;
+              facts.findings = other;
+              at.result!.update(at.result!.value);
             };
             tx.oncomplete = () => (open.result.close(), resolve(said));
           };
         }),
-      change,
+      other,
     );
-  const now = await entry();
-  expect(now.warnings.length).toBeGreaterThan(0);
-  await entry({ checkedBy: 'another build', warnings: [] });
+  const now = await findings();
+  const [rule] = now.list.map((f) => f.rule);
+  expect(rule).toBeDefined();
+  const earlier = { rule: 'earlier', severity: 'info' as const, message: 'an earlier check' };
+  await findings({ version: 0, list: [earlier] });
 
   const seen = await watch(page);
   await page.reload();
-  await expect.poll(entry).toMatchObject({ checkedBy: now.checkedBy, warnings: now.warnings });
+  await expect.poll(() => findings()).toEqual(now);
   expect((await seen()).reads).toHaveLength(1);
   // The next start has nothing to check.
   await page.reload();

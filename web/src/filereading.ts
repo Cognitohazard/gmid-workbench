@@ -14,10 +14,9 @@ import {
   type Bytes as FileBytes,
   type ConditionDimension,
   type DeviceTable,
-  type QAWarning,
+  type TableHeader,
   type WithConditionResult,
 } from '@gmid/mostab-core';
-import type { TableEntry } from './devstore';
 import { applyRows, type ImportRow } from './importscreen';
 
 /** One file to read. */
@@ -37,25 +36,16 @@ export type Bytes = Uint8Array<ArrayBuffer>;
 /** The values of a table as one block: a file of the browser's store, or its bytes. */
 export type Values = Blob | Bytes;
 
-/** What the entry of a table says of its values. */
-export type CheckedEntry = Pick<TableEntry, 'table' | 'warnings'>;
-
-/** The part of the entry of `table` that needs its values. */
-export const checkedEntry = (table: DeviceTable, warnings: readonly QAWarning[]): CheckedEntry => ({
-  table: headerOf(table),
-  warnings,
-});
-
-/** A table that was read, with its values as one block. */
+/** A table that was read: its values as one block, and everything else of it. */
 export interface ReadTable {
   readonly values: Bytes;
-  readonly entry: CheckedEntry;
+  readonly table: TableHeader;
 }
 
 /** What the page gets of a table that a worker made. */
-export const readTable = (table: DeviceTable, warnings: readonly QAWarning[]): ReadTable => ({
+export const readTable = (table: DeviceTable): ReadTable => ({
   values: bytesOfBlock(sourceOf(table.grid)!.block),
-  entry: checkedEntry(table, warnings),
+  table: headerOf(table),
 });
 
 /** What the reader of a file says: which share of the work is done, and then one of the others. */
@@ -151,6 +141,5 @@ function tableOf(
     { change, onPacked: (packed) => onShare(READING + packed * (1 - READING)) },
   );
   if (!result.ok) return { refused: result.errors.map((e) => e.message).join(' ') };
-  const { tables, warnings } = result.dataset;
-  return { read: readTable(tables[0], warnings) };
+  return { read: readTable(result.dataset.tables[0]) };
 }

@@ -11,7 +11,8 @@ import type { AnyTable, ConditionValue, DeviceTable, TableMeta } from '../types'
 function identityOf({ id, meta }: AnyTable): [name: string, value: ConditionValue][] {
   const said: Record<string, ConditionValue> = { device: id.device };
   for (const [name, value] of Object.entries(conditionOf(id))) said[dimensionName(name)] = value;
-  if (meta.temp !== undefined) said.temp = meta.temp;
+  // A bench without the dimension keeps the temperature as metadata.
+  if (meta.temp !== undefined) said.temp ??= meta.temp;
   return Object.entries(said).filter(([name]) => !meta.filled?.includes(name));
 }
 

@@ -98,6 +98,7 @@ export interface Joining {
   readonly stored: boolean;
   /** Whether the bench goes over to the table. */
   readonly isShown: boolean;
+  readonly fileName: string;
   /** The dimensions of the bench when the file was read. */
   readonly dimensions: readonly ConditionDimension[];
 }
@@ -305,7 +306,7 @@ export class TableImport {
   }
 
   #join(read: ReadTable, from: WaitingFile, dimensions: readonly ConditionDimension[]): void {
-    const { table } = read.entry;
+    const { table } = read;
     const { batch, stored, file } = from;
     const uid = tableUid(table);
     // The same table twice in one import is one table: the first occurrence stands. Two files can hold
@@ -326,7 +327,7 @@ export class TableImport {
     batch.tables.set(uid, { name: file.name, filled });
     const isShown = !batch.isSettled;
     batch.isSettled = true;
-    this.bench.add(read, { stored, isShown, dimensions });
+    this.bench.add(read, { stored, isShown, fileName: file.name, dimensions });
     const changed = changedFile(from, table, dimensions);
     if (changed) this.changed = [...this.changed, changed];
   }

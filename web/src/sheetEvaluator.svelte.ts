@@ -193,17 +193,13 @@ function askOnce<T>(
   }).finally(() => port?.terminate());
 }
 
-/** What the entry of a table says of its values, made again off the page's thread. `t` can have another
- *  identity than the table `at` whose values it has. `name` is the file that its findings name. */
-export const checkTable = (
-  t: AnyTable,
-  at: AnyTable = t,
-  name?: string,
-): Promise<Checked['checked']> =>
+/** What a table says of itself, found again from its values off the page's thread. `t` can have another identity
+ *  than the table `at` whose values it has. */
+export const checkTable = (t: AnyTable, at: AnyTable = t): Promise<Checked['checked']> =>
   askOnce(
     async (port) => {
       const values = await valuesFor(port, at);
-      port.postMessage({ check: [plainHeader(t), values, name] } satisfies ToWorker);
+      port.postMessage({ check: [plainHeader(t), values] } satisfies ToWorker);
     },
     (m) => ('checked' in m ? m.checked : undefined),
   );

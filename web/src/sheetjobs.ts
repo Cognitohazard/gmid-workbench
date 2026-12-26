@@ -10,7 +10,7 @@ import {
   devicePropertySensitivities,
   feasibleRange,
   foundFor,
-  headerOf,
+  headerAgain,
   inBlock,
   inMemory,
   inputRanges,
@@ -27,8 +27,6 @@ import {
   tableErrorDevice,
   tableErrors,
   tableIn,
-  validate,
-  validateFile,
   valuesOf,
   worksOver,
   type AnyTable,
@@ -65,7 +63,6 @@ import {
   partReader,
   readFile,
   readTable,
-  type CheckedEntry,
   type FileOrder,
   type FileReply,
   type ReadTable,
@@ -366,7 +363,7 @@ export type ToWorker =
   | { keep: string[] }
   | { table: [uid: string, table: TableHeader, values: Values] }
   /** `name` is the file of the table, for the findings that name it. */
-  | { check: [table: TableHeader, values: Values, name?: string] }
+  | { check: [table: TableHeader, values: Values] }
   | { renew: DeviceTable }
   | { file: FileOrder }
   | JobRequest;
@@ -431,10 +428,10 @@ export interface WorkerReady {
   readsFiles: boolean;
 }
 
-/** The answer to `check`: what the entry of the table says now, or `unread` where its values are not the ones
- *  that were stored. */
+/** The answer to `check`: what the table says of itself now, or `unread` where its values are not the ones that
+ *  were stored. */
 export interface Checked {
-  checked: CheckedEntry | 'unread';
+  checked: TableHeader | 'unread';
 }
 
 /** The answer to `renew`. */
@@ -450,23 +447,6 @@ function sourceIn(values: Values): BlockSource {
   if (values instanceof Uint8Array) return inMemory(values);
   const readPart = partReader()!;
   return { read: (from, to) => readPart(values, from, to), isInMemory: false };
-}
-
-/** What the entry of a table says, from its values alone. */
-function checkedAgain(table: DeviceTable, name?: string): Checked['checked'] {
-  try {
-    // The import gave the table what a calculation has to know of all its values. A copy of the grid is
-    // without it, so an earlier build's answers don't come back.
-    const bare = { ...table, grid: { ...table.grid } };
-    const { facts } = headerOf(bare);
-    const { formerHash } = headerOf(table).facts;
-    return {
-      table: { ...headerOf(table), facts: { ...facts, formerHash } },
-      warnings: validateFile(bare, name),
-    };
-  } catch {
-    return 'unread';
-  }
 }
 
 /** What answers the messages of the page. It holds the tables it was sent, by id, so a request carries
@@ -511,11 +491,16 @@ export function jobRunner(
       for (const uid of [...tables.keys()]) if (!keep.has(uid)) tables.delete(uid);
     } else if ('table' in m) tables.set(m.table[0], tableWith(...m.table));
     else if ('check' in m) {
-      const [header, values, name] = m.check;
-      post({ checked: checkedAgain(tableIn(header, sourceIn(values)), name) });
+      const [header, values] = m.check;
+      let checked: Checked['checked'] = 'unread';
+      try {
+        checked = headerAgain(tableIn(header, sourceIn(values)));
+      } catch {
+        // A part of the values could not be read, or it is damaged.
+      }
+      post({ checked });
     } else if ('renew' in m) {
-      const table = broughtUpToDate(m.renew);
-      const renewed = readTable(inBlock(table), validate(table));
+      const renewed = readTable(inBlock(broughtUpToDate(m.renew)));
       post({ renewed }, [renewed.values.buffer]);
     } else if ('file' in m) readFile(m.file, post);
     else {

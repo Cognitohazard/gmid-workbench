@@ -3,9 +3,10 @@
 // clone stores Maps and typed arrays natively. Client-only like everything else: the
 // data never leaves the machine. Only a table the user chose to keep across reloads is
 // written here; a session-only table lives in memory and is never passed to putTable.
-// The values of a table are one block of bytes (grid/block.ts in the core), which the browser gives back as a
-// file. So a calculation can read a part of it without the rest. A second, small record holds everything else
-// of the table, so the app starts without reading a value (TableEntry). Both are written and deleted together.
+// A table is stored as its own file (tablefile in the core), which the browser gives back without reading it.
+// So a calculation can read a part of its values without the rest. A second, small record holds what the bench
+// says of the table, so the app starts without opening a file (TableEntry). Both are written and deleted
+// together.
 // Every stored table is listed in Settings > Stored data (marked stored, with its size and
 // import date, a keep box that turns it session-only and deletes the stored copy, and a
 // Delete), "Remove every table" there wipes the store, and the gear carries a dot while
@@ -14,10 +15,10 @@
 // contexts) degrades to in-memory only, and the write and delete calls report whether they
 // took effect so the page can say so instead of showing a table as stored when it is not.
 
-import { isBlockList, type AnyTable, type QAWarning, type TableHeader } from '@gmid/mostab-core';
+import { isBlockList, tableFileHead, type AnyTable, type TableHeader } from '@gmid/mostab-core';
 
 const DB = 'gmid';
-/** The values of the tables. */
+/** The file of each table. */
 const TABLES = 'tables';
 /** What the app keeps of each table without its values (TableEntry), under the same key. */
 const ENTRIES = 'entries';
@@ -31,16 +32,17 @@ export interface TableEntry {
   /** When it was imported (ms since the epoch); absent for a record stored before the date was
    *  recorded. */
   readonly importedAt?: number;
-  /** What the data checks found, and the build of the app whose checks they were. */
-  readonly warnings: readonly QAWarning[];
-  readonly checkedBy: string;
+  /** The name of the file that it was imported from. */
+  readonly fileName?: string;
 }
 
 /** What one record of TABLES holds. The records of earlier builds hold the whole table (earliertables.ts). */
-interface StoredValues {
+interface StoredFile {
   v: 2;
-  /** The block of the table. */
-  values: Blob;
+  /** The table file, as it was when it was stored. A change of the condition changes only the entry. */
+  file: Blob;
+  /** Where its values start. */
+  at: number;
 }
 
 interface StoredEntry {
@@ -136,9 +138,11 @@ export function putTable(
   before = uid,
 ): Promise<boolean> {
   savesRunning++;
+  const head = tableFileHead(entry.table);
+  const record: StoredFile = { v: 2, file: new Blob([head, values]), at: head.length };
   return attempt((tables, entries) =>
     Promise.all([
-      req(tables.put({ v: 2, values: new Blob([values]) } satisfies StoredValues, uid)),
+      req(tables.put(record, uid)),
       putIn(entries, uid, entry),
       ...(before === uid ? [] : [tables, entries].map((s) => req(s.delete(before)))),
     ]),
@@ -221,15 +225,14 @@ export async function loadTable(key: string): Promise<Blob | { earlier: unknown 
   await writes;
   const raw = await txn('readonly', (tables) => req<unknown>(tables.get(key)));
   if (raw === undefined) return undefined;
-  const { v, values } = raw as Partial<StoredValues>;
-  return v === 2 && values instanceof Blob ? values : { earlier: raw };
+  const { v, file, at } = raw as Partial<StoredFile>;
+  return v === 2 && file instanceof Blob ? file.slice(at) : { earlier: raw };
 }
 
 /** Whether a stored entry is sound. IndexedDB contents are untrusted input, so a corrupt or hand-edited record
  *  must be skipped, not handed to interpolation. */
-const saneEntry = ({ table, warnings }: Partial<TableEntry> = {}): boolean =>
+const saneEntry = ({ table }: Partial<TableEntry> = {}): boolean =>
   !!table?.id?.device &&
-  Array.isArray(warnings) &&
   saneHeader(table) &&
   table.grid.quantities instanceof Set &&
   isBlockList(table.parts ?? {}, table.grid.axes, table.grid.quantities.size) &&

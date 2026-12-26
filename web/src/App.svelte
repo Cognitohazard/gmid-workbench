@@ -17,11 +17,13 @@
     noiseSource,
     readsGamma,
     hasCurrentFacts,
+    hasCurrentFindings,
     unreadHeader,
     formatQuantity,
     temperatureText,
     validateDevices,
     validateDeviceConditions,
+    validateFile,
     conditionLabel,
     conditionText,
     pdkOf,
@@ -40,6 +42,7 @@
     type QAWarning,
     type Severity,
     type AnyTable,
+    type TableHeader,
     type DeviceLookup,
     type GridHeader,
     type LinedSheet,
@@ -233,8 +236,8 @@
   // Stored data is the visible registry of what is retained — each table says which of the two it
   // is, with its size and import date — with each table's keep box, its Delete and "Remove
   // every table" as the deletion controls; the gear carries a dot while anything is stored.
-  // QA warnings live WITH their table so the displayed QA always matches the active device and
-  // can never go stale when the active device changes or a device is removed.
+  // The findings of the data checks follow from what each table says of itself (validateFile), so they always
+  // match the active device.
   //
   // The bench holds a table without its values (TableEntry). What needs the values reads them when it
   // needs them (tablevalues.svelte.ts).
@@ -276,7 +279,9 @@
     () => (view === 'viewer' ? viewerTables : []),
     () => viewerTables,
   );
-  const warnings = $derived(active?.warnings ?? []);
+  /** What the data checks say of each table. */
+  const findings = $derived(tables.map((d) => validateFile(d.table, d.fileName)));
+  const warnings = $derived(findings[activeIdx] ?? []);
 
   // The registry sidecar: load order + active index + each device's nominal designation, so a
   // reload restores the bench exactly (IndexedDB getAll returns key order, which is not load
@@ -446,11 +451,8 @@
       // line under the header and in Stored data.
       if (!saneTable(table)) return skip(key, table, 'not a readable table', importedAt);
       try {
-        const { entry, values } = await renewTable(table);
-        const made: TableEntry = {
-          ...entry,
-          ...{ bytes: values.byteLength, checkedBy: CHECKS_BUILD, importedAt },
-        };
+        const { table: now, values } = await renewTable(table);
+        const made: TableEntry = { table: now, bytes: values.byteLength, importedAt };
         if (await putTable(tableUid(made.table), values, made, key)) return made;
         skip(
           key,
@@ -466,7 +468,7 @@
     const corrected = async (key: string, entry: TableEntry): Promise<TableEntry | undefined> => {
       const checked = await checkTable(entry.table).catch(() => 'unread' as const);
       if (checked === 'unread') return skip(key, entry.table, UNREAD, entry.importedAt);
-      const made = { ...entry, ...checked, checkedBy: CHECKS_BUILD };
+      const made = { ...entry, table: checked };
       const uid = tableUid(made.table);
       void (uid === key ? putEntry(uid, made) : moveTable(key, uid, made));
       return made;
@@ -561,10 +563,10 @@
     if (wasEmpty) select(Math.min(Math.max(bootReg?.active ?? 0, 0), restored.length - 1));
     void checkAgain();
   });
-  /** Check each table again whose findings an earlier build of the app made: off the page's thread, and
-   *  one table after another, because each one is read whole. Until then its findings stay. */
+  /** Check each table again whose findings come from other checks than those of this build: off the page's
+   *  thread, and one table after another, because each one is read whole. Until then its findings stay. */
   async function checkAgain(): Promise<void> {
-    for (const { table } of tables.filter((d) => d.checkedBy !== CHECKS_BUILD)) {
+    for (const { table } of tables.filter((d) => !hasCurrentFindings(d.table))) {
       const uid = tableUid(table);
       const checked = await checkTable(table).catch(() => undefined);
       const i = tables.findIndex((d) => tableUid(d.table) === uid);
@@ -574,7 +576,7 @@
         unread.add(uid);
         continue;
       }
-      tables[i] = { ...tables[i], ...checked, checkedBy: CHECKS_BUILD };
+      tables[i] = { ...tables[i], table: checked };
       if (tables[i].stored) void putEntry(uid, entryIn(tables[i]));
     }
   }
@@ -1196,19 +1198,17 @@
 
   /** Adds a table that was read to the bench. */
   function addTable(
-    { values, entry }: ReadTable,
-    { stored, isShown, dimensions: readWith }: Joining,
+    { values, table }: ReadTable,
+    { stored, isShown, fileName, dimensions: readWith }: Joining,
   ) {
-    const uid = tableUid(entry.table);
+    const uid = tableUid(table);
     keepValues(uid, values);
-    const added: Loaded = {
-      ...entry,
-      ...{ bytes: values.byteLength, checkedBy: CHECKS_BUILD, importedAt: Date.now(), stored },
-    };
+    const bytes = values.byteLength;
+    const added: Loaded = { table, bytes, fileName, importedAt: Date.now(), stored };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
     // refreshes it without moving its chip). It takes the retention chosen for this import, like every
     // other table in it.
-    const place = placeOf(entry.table);
+    const place = placeOf(table);
     const hadCopy = !!tables[place]?.stored;
     if (place < 0) tables.push(added);
     else tables[place] = added;
@@ -1230,8 +1230,8 @@
   function openConditions(): void {
     screen = {
       mode: 'stored',
-      rows: tables.map((d) =>
-        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, { warnings: d.warnings }),
+      rows: tables.map((d, i) =>
+        rowOf(deviceKey(d.table, benchTables), d.table, dimensions, { warnings: findings[i] }),
       ),
     };
   }
@@ -1287,19 +1287,20 @@
     identities: readonly Identity[],
   ): Promise<(string | undefined)[]> {
     const refused: (string | undefined)[] = rows.map(() => undefined);
-    const plan: { row: number; from: AnyTable; to: AnyTable; entry: TableEntry }[] = [];
-    // A table under another identity is another table, so its findings and its uid come from its values:
-    // one table after another, and nothing changes before all of them are known.
-    for (const [i, { name, table: from }] of rows.entries()) {
+    const plan: { row: number; from: AnyTable; to: TableHeader }[] = [];
+    // The findings in the values depend on the temperature: such a table is read again, one after another, and
+    // nothing changes before all of them are known.
+    for (const [i, { table: from }] of rows.entries()) {
       const same = ({ id, meta }: Identity): string => JSON.stringify([id, meta]);
       if (same(identities[i]) === same(from)) continue;
-      const importedAt = tables[placeOf(from)]?.importedAt;
       try {
-        const checked = await checkTable({ ...plainHeader(from), ...identities[i] }, from, name);
-        if (checked === 'unread') throw new Error(`${UNREAD} ${tableName(from)}`);
-        const { bytes } = tables[placeOf(from)] ?? { bytes: 0 };
-        const entry = { ...checked, bytes, checkedBy: CHECKS_BUILD, importedAt };
-        plan.push({ row: i, from, to: entry.table, entry });
+        let to: TableHeader = { ...plainHeader(from), ...identities[i] };
+        if (!hasCurrentFindings(to)) {
+          const checked = await checkTable(to, from);
+          if (checked === 'unread') throw new Error(`${UNREAD} ${tableName(from)}`);
+          to = checked;
+        }
+        plan.push({ row: i, from, to });
       } catch (e) {
         refused[i] = (e as Error).message;
       }
@@ -1317,9 +1318,11 @@
 
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
     const moves = new Map<string, Loaded>();
-    for (const { from, entry } of plan) {
-      const { stored } = tables[placeOf(from)] ?? { stored: false };
-      moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, stored) });
+    for (const { from, to } of plan) {
+      const d = tables[placeOf(from)];
+      if (!d) continue;
+      const entry = { ...entryIn(d), table: to };
+      moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, d.stored) });
     }
     // The device each moved table belonged to, read before the bench regroups.
     const lookupBefore = deviceOf;
@@ -1832,7 +1835,9 @@
    *  open list. */
   const qaOthers = $derived(
     tables.flatMap((t, i) =>
-      i !== activeIdx && t.warnings.length ? [{ i, t, name: fullName(qaNames[i]) }] : [],
+      i !== activeIdx && findings[i].length
+        ? [{ i, t, warnings: findings[i], name: fullName(qaNames[i]) }]
+        : [],
     ),
   );
   /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
@@ -1854,7 +1859,7 @@
       // What tells it from the table read now: its finger width, its condition, and its place on the
       // bench where the two claim the same one.
       const own = [qaNames[o.i]?.finger, qaNames[o.i]?.condition].filter(Boolean).join(' · ');
-      return `${own}: ${qaCountText(o.t.warnings)}`;
+      return `${own}: ${qaCountText(o.warnings)}`;
     }
     return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;
   });
@@ -1864,10 +1869,10 @@
    *  as bad or worse. */
   const qaOthersWorse = $derived.by(() => {
     const rank: Record<Severity, number> = { info: 0, warning: 1, error: 2 };
-    const theirs = worstSeverity(qaOthers.flatMap((o) => o.t.warnings));
+    const theirs = worstSeverity(qaOthers.flatMap((o) => o.warnings));
     if (!theirs || theirs === 'info' || (qaWorst && rank[qaWorst] >= rank[theirs])) return '';
     const n = qaOthers.reduce(
-      (k, o) => k + qaLines(o.t.warnings).filter((l) => l.severity === theirs).length,
+      (k, o) => k + qaLines(o.warnings).filter((l) => l.severity === theirs).length,
       0,
     );
     return `${n} ${theirs}${n === 1 ? '' : 's'}`;
@@ -2809,7 +2814,7 @@
       {#if qaOthers.length}
         <button
           type="button"
-          class="qamore {worstSeverity(qaOthers.flatMap((o) => o.t.warnings))}"
+          class="qamore {worstSeverity(qaOthers.flatMap((o) => o.warnings))}"
           aria-expanded={qaOpen}
           aria-controls="qa-list"
           onclick={() => (qaOpen = !qaOpen)}
@@ -2838,9 +2843,9 @@
           >Other tables:
           {#each qaOthers as o (o.i)}<button
               type="button"
-              class="qaother {worstSeverity(o.t.warnings)}"
+              class="qaother {worstSeverity(o.warnings)}"
               onclick={() => select(o.i)}
-              data-qa-other>{o.name}: {qaCountText(o.t.warnings)}</button
+              data-qa-other>{o.name}: {qaCountText(o.warnings)}</button
             >{/each}</span
         >
       {/if}

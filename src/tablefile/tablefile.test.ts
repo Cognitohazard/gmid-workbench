@@ -297,6 +297,9 @@ it('has a header line for each field of a table that comes from no file', () => 
   };
   const table = { ...demo, meta, grid: makeGrid([...demo.grid.axes], demo.grid.quantities) };
   expect(read(toMostabCsv(table)).meta).toEqual(meta);
+  // The condition is who the table is, so it goes before the metadata.
+  const cold = { ...demo, id: { ...demo.id, condition: { corner: 'ss', temp: -40 } } };
+  expect(read(toMostabCsv(cold)).id).toEqual(cold.id);
   expect(csvOf(demo).next().value!.split('\n').slice(0, 7)).toEqual([
     '# device: nmos_demo',
     '# corner: tt',

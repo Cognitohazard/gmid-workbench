@@ -15,6 +15,7 @@ import type {
   ImportError,
   ImportHints,
   ImportResult,
+  TableHeader,
   TableStart,
   QAWarning,
 } from '../types';
@@ -24,7 +25,7 @@ import { blockOf, gridIn } from '../grid';
 import { withGateCapacitance } from '../derive';
 import { formerHash } from '../formerhash';
 import { sumOf } from '../hash';
-import { factsOf } from '../lookup';
+import { factsOf, headerOf } from '../lookup';
 import { canonicalizeTable, findingsIn, validate } from '../qa';
 import { andList } from '../units';
 import type { WithConditionResult } from '../condition';
@@ -145,6 +146,21 @@ export function inBlock(t: DeviceTable, onPacked?: (share: number) => void): Dev
   const facts = { ...factsOf(t), formerHash: formerHash(t), findings: findingsIn(t) };
   const block = blockOf(axes, quantities.values(), (n) => onPacked?.(n / quantities.size));
   return { ...t, grid: gridIn(axes, quantities.keys(), { block, facts }) };
+}
+
+/** What a table says of itself, with everything that takes a read of all its values found again. For a table
+ *  whose answers an earlier build found (hasCurrentFacts), and for one at another temperature
+ *  (hasCurrentFindings). */
+export function headerAgain(t: DeviceTable): TableHeader {
+  // A copy of the grid is without the answers that the table came with.
+  const bare = withGateCapacitance({ ...t, grid: { ...t.grid } });
+  const { meta, facts } = headerOf(bare);
+  const now = headerOf(t);
+  return {
+    ...now,
+    meta,
+    facts: { ...facts, formerHash: now.facts.formerHash, findings: findingsIn(bare) },
+  };
 }
 
 /**
