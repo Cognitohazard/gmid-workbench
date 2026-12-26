@@ -230,12 +230,6 @@ its own. The file writes `Wf` for the whole sheet or design, or on one transisto
 fingers is `nf` there, and you can give it in place of the width `W`. See
 [The finger width](sheet-format.md#the-finger-width).
 
-## Floating node
-
-A floating group is a group of nodes that ground, a source and a port don't reach through the
-circuit. Each such group shows one missing statement. The screen lists its nodes as not determined.
-See [How a node gets its voltage](sheet-format.md#how-a-node-gets-its-voltage).
-
 ## Found length
 
 A found length is a channel length that the tool searches from the requirements of the sheet. It is

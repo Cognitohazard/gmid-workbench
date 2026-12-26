@@ -46,6 +46,47 @@ describe('the order of the columns', () => {
     }
   });
 
+  it('puts each stage of a differential amplifier around an axis of its own', () => {
+    const stage = (i: number, [a, b]: string[]): Record<string, string> => ({
+      [`A${i}`]: `n x${i} ${a} t${i} gnd`,
+      [`B${i}`]: `n y${i} ${b} t${i} gnd`,
+      [`T${i}`]: `n t${i} vb gnd gnd`,
+      [`PA${i}`]: `p x${i} vbp vdd vdd`,
+      [`PB${i}`]: `p y${i} vbp vdd vdd`,
+    });
+    const parts = {
+      ...stage(1, ['a', 'b']),
+      ...stage(2, ['x1', 'y1']),
+      // Four switches lead to the third stage, and two capacitors to the fourth one.
+      S1: 'n p phi x2 gnd',
+      S2: 'n q phi y2 gnd',
+      S3: 'n p phib y2 gnd',
+      S4: 'n q phib x2 gnd',
+      ...stage(3, ['p', 'q']),
+      C1: 'C x3 u',
+      C2: 'C y3 v',
+      R1: 'R u vcm',
+      R2: 'R v vcm',
+      ...stage(4, ['u', 'v']),
+    };
+    const ports = ['vdd', 'vb', 'vbp', 'a', 'b', 'phi', 'phib', 'vcm', 'x4', 'y4'];
+    const p = prepare(circuitToDraw(circuitOf(parts, ports)), true);
+    const nameOf = (c: number): string[] => p.columns[c].map((i) => p.parts[i].name);
+    const groups = p.matched.map((group) =>
+      group.flatMap(({ columns }) => columns.flatMap(nameOf)),
+    );
+    const inputs = groups.map((names) => names.filter((n) => /^[AB]/.test(n)).sort());
+    expect(inputs.filter((names) => names.length > 1).sort()).toEqual([
+      ['A1', 'B1'],
+      ['A2', 'B2'],
+      ['A3', 'B3'],
+      ['A4', 'B4'],
+    ]);
+    const [best] = ordersOf(p).best(1);
+    const order = best.flatMap(nameOf).filter((n) => /^[AB]/.test(n));
+    expect(order.map((n) => n[1]).join('')).toBe('11223344');
+  });
+
   it('gives each order once', () => {
     const { parts, ports } = CIRCUITS['an LDO with its bias'];
     const orders = ordersOf(prepare(circuitToDraw(circuitOf(parts, ports)), true));

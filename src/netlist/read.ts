@@ -3,8 +3,8 @@
 // xschem marks the top circuit. It knows no process and opens no other file.
 
 import { spiceModelFacts } from '../sheet/spiceprocess';
-import { bipolarInName } from './otherpart';
-import { definitionOf, modelOf, partOf } from './parts';
+import { bipolarInName, mosCall } from './otherpart';
+import { definitionOf, modelOf, openedBy, partOf } from './parts';
 import { openedAt, statements, wordsOf, type Word } from './text';
 import type { Definition, PartLine, SpiceCircuitSummary, SpiceFile, Statement } from './types';
 
@@ -48,14 +48,16 @@ function looksLikePart(st: Statement, root: Definition): boolean {
   );
 }
 
-/** Whether a part is one transistor: an `M`, or a call on four nodes of a subcircuit that the file does
- *  not define, where a process names it as a transistor or it has a length and a width. The name of a
- *  bipolar transistor rules it out. `kind` is what is known of its model. */
+/** Whether a part is one transistor: an `M`, or a call on four nodes that opens no subcircuit. A process names
+ *  the model of such a call as a transistor, or the call has a length and a width. Neither the name of the model
+ *  nor the ports in the file may say something else. `kind` is what is known of the model. */
 export function isTransistor(p: PartLine, def: Definition, kind: string | undefined): boolean {
   if (p.letter === 'M') return true;
   if (!/[XN]/.test(p.letter) || p.nodes.length !== 4) return false;
-  if (p.letter === 'X' && definitionOf(p.model!, def)) return false;
+  if (openedBy(p, def)) return false;
   if (kind !== undefined) return kind === 'mos';
+  const stated = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
+  if (stated && !mosCall(p.nodes, stated.ports)) return false;
   return p.given.has('l') && p.given.has('w') && !bipolarInName(p.model!);
 }
 
@@ -76,10 +78,9 @@ function summaries(root: Definition): SpiceCircuitSummary[] {
     let transistors = 0;
     for (const p of d.parts) {
       const called = p.letter === 'X' ? definitionOf(p.model!, d) : undefined;
-      if (called) {
-        sum.calls.add(called);
-        transistors += of(called).transistors;
-      } else if (known(p, d)) transistors++;
+      if (called) sum.calls.add(called);
+      if (known(p, d)) transistors++;
+      else if (called) transistors += of(called).transistors;
     }
     sum.transistors = transistors;
     return sum;
@@ -109,7 +110,11 @@ function candidatesOf(
   const [pick] = [...(uncalled.length ? uncalled : withTransistors)].sort(
     (a, b) => b.transistors - a.transistors,
   );
-  if (!pick) return { candidates: [] };
+  if (!pick) {
+    // A subcircuit can have ports and no content, where it only states the ports of a part.
+    const filled = [root, ...root.inner.values()].find((d) => d.parts.length) ?? circuits[0];
+    return { ...(filled ? { proposed: filled.name } : {}), candidates: [] };
+  }
   // A testbench holds sources and calls, and no transistor of its own.
   const isBench =
     root.parts.some((p) => /[VI]/.test(p.letter)) && !root.parts.some((p) => known(p, root));

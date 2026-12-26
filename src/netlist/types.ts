@@ -75,9 +75,11 @@ export interface CircuitOther extends CircuitPart {
   model?: string;
   /** The type that the `.model` line of its model states, such as `npn`. */
   type?: string;
-  /** Present on a call of a subcircuit of the file that `spiceCircuit` left closed: the names that the
-   *  subcircuit gives its ports. `model` is then the name to open it by. */
+  /** Present on a call of a subcircuit that the file defines: the names that the subcircuit gives its ports. */
   ports?: string[];
+  /** Present where that subcircuit has more than its ports. `spiceCircuit` left the call closed, and `model`
+   *  is the name to open it by. */
+  closed?: true;
 }
 
 /** A line with what the reader has to say about it. */
@@ -182,7 +184,8 @@ export interface SpiceFile {
   /** The top level first, where it has parts, then the subcircuits in file order. */
   circuits: SpiceCircuitSummary[];
   /** The name of the circuit to open first: of those that no other calls, the one with the most
-   *  transistors. Where that one is a testbench around a single subcircuit, that subcircuit. */
+   *  transistors. Where that one is a testbench around a single subcircuit, that subcircuit. Without any
+   *  transistor, it is the first circuit that has parts. */
   proposed?: string;
   /** Every circuit that the file can be about, in file order: those with a transistor that no other
    *  calls. A testbench stands for the subcircuit in it. One around several stands beside them. */

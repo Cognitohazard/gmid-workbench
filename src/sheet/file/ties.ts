@@ -4,14 +4,21 @@
 // A tie is what the file states: a width such as `4*M0.W`, a length that another transistor states, or a
 // second placement. Pure; zero DOM.
 
-import { grouped, isSupply, matchesOf, type PlacedTransistor } from '@gmid/circuit-drawing';
+import { grouped, matchesOf, railsIn, type Match, type Part } from '@gmid/circuit-drawing';
 import { FINGER } from '../lines';
 import { unionFind } from '../nodes';
 import { isOfPoint } from '../relations';
-import { TERMINALS } from '../types';
-import { at, entryOf, listOf, stated, withEntry } from './entries';
+import { at, entryOf, keysOf, listOf, stated, withEntry } from './entries';
 import { factorText, fieldAt, ownName, widthFrom } from './fields';
-import { FIND, QUANTITIES, type FilePlaced, type FileSheet, type FileSized } from './form';
+import {
+  FIND,
+  QUANTITIES,
+  type FileElement,
+  type FileParam,
+  type FilePlaced,
+  type FileSheet,
+  type FileSized,
+} from './form';
 import { heldAt, withTable } from './held';
 import {
   filled,
@@ -107,7 +114,12 @@ export function withLengthsTied(file: FileSheet, index: number): FileSheet {
 
 /** Why some transistors stand together. Those with `tied widths` have widths in a ratio. */
 export type TiedKind =
-  'current mirror' | 'matched pair' | 'current mirrors, matched' | 'same size' | 'tied widths';
+  | 'current mirror'
+  | 'cascodes'
+  | 'matched pair'
+  | 'current mirrors, matched'
+  | 'same size'
+  | 'tied widths';
 
 /** Transistors that stand together, by their index in the list: one that states the sizes, and then each
  *  that takes its width from it. A transistor alone has no `kind`. */
@@ -116,7 +128,8 @@ export interface TiedGroup {
   readonly kind?: TiedKind;
 }
 
-/** The transistors of a sheet in groups with tied widths, in the order of the list. */
+/** The transistors of a sheet in groups with tied widths, in the order of the list. `file` has its numbers in
+ *  the fields. */
 export function tiedGroups(file: FileSheet): TiedGroup[] {
   const all = transistorsOf(file);
   const ties = all.map((_, i) => widthTie(file, i));
@@ -125,47 +138,82 @@ export function tiedGroups(file: FileSheet): TiedGroup[] {
   ties.forEach((tie, i) => tie && union(String(i), String(indexOf.get(tie.of))));
   const groups = grouped(all.keys(), (i) => find(String(i)));
 
+  /** The width of a transistor over that of the first one of its group, as far as the factors are numbers. */
+  const widthOf = (i: number, seen: readonly number[] = []): number => {
+    const tie = ties[i];
+    if (!tie || seen.includes(i)) return 1;
+    return Number(tie.times ?? 1) * widthOf(indexOf.get(tie.of)!, [...seen, i]);
+  };
+  const matches = matchesIn(file, (i, j) =>
+    find(String(i)) === find(String(j)) ? widthOf(j) / widthOf(i) : undefined,
+  );
+  const sources = all.map(({ s }) => s);
   return [...groups.values()].map((group) => {
     // Two transistors that take the width from each other have no first one.
     const first = group.find((i) => !ties[i]) ?? group[0];
     const members = [first, ...group.filter((i) => i !== first)];
-    return members.length > 1 ? { members, kind: kindOf(all, ties, members) } : { members };
+    return members.length > 1
+      ? { members, kind: kindOf(matches, members, sources, ties) }
+      : { members };
   });
 }
 
-function kindOf(
-  all: readonly AnyTransistor[],
-  ties: readonly (WidthTie | undefined)[],
-  members: readonly number[],
-): TiedKind {
-  const placed = (t: AnyTransistor): PlacedTransistor[] =>
-    (t.type === 'n' || t.type === 'p') && TERMINALS.every((k) => typeof t[k] === 'string')
-      ? [{ polarity: t.type, nodes: { d: t.d!, g: t.g!, s: t.s!, b: t.b! } }]
-      : [];
-  const wired = all.flatMap(placed);
-  const tied = members.some((i) => ties[i]?.times !== undefined) ? 'tied widths' : 'same size';
-  if (members.some((i) => !placed(all[i]).length)) return tied;
-
-  /** The width of a member over the width of the first one, as far as the factors are numbers. */
-  const widthOf = (i: number, seen: readonly number[] = []): number => {
-    const tie = ties[i];
-    const next = all.findIndex((t) => t.name === tie?.of);
-    if (!tie || seen.includes(i)) return 1;
-    return Number(tie.times ?? 1) * widthOf(next, [...seen, i]);
-  };
-  const widths = members.map((i) => widthOf(i));
-  const matches = matchesOf(
-    members.flatMap((i) => placed(all[i])),
-    (node) => isSupply(node, wired),
-    (a, b) => widths[b] / widths[a],
+/** The transistors that match in the whole circuit, by their index in the list. `ratio` compares the widths of
+ *  two of them. Two components are equal where their fields give one number or one name, also where both are
+ *  empty. */
+function matchesIn(
+  file: FileSheet,
+  ratio: (i: number, j: number) => number | undefined,
+): readonly Match[] {
+  const isNode = (w: unknown): w is string => typeof w === 'string';
+  const placed = transistorsOf(file).flatMap(({ type, d, g, s, b }, i) =>
+    (type === 'n' || type === 'p') && isNode(d) && isNode(g) && isNode(s) && isNode(b)
+      ? [{ i, part: { name: `${i}`, kind: type, d, g, s, b } }]
+      : [],
   );
-  const mirrors = matches.filter(({ kind }) => kind === 'mirror');
-  if (!mirrors.length) return matches.length ? 'matched pair' : tied;
+  const valueOf = (said: unknown): string => {
+    const path = entryOf(file, 'value', said);
+    const param = path?.[0] === 'params' ? (at(file, path) as FileParam) : undefined;
+    return String(param?.value === FIND ? said : (param?.value ?? said));
+  };
+  const components = (listOf(file, 'elements') as Partial<FileElement>[]).flatMap(
+    ({ name = '', kind, between, value }) =>
+      kind && Array.isArray(between) && between.length === 2 && between.every(isNode)
+        ? [{ part: { name, kind, between }, value: valueOf(value) }]
+        : [],
+  );
+  const parts: Part[] = [...placed, ...components].map(({ part }) => part);
+  const ports: unknown[] = [
+    ...(Array.isArray(file.ports) ? file.ports : []),
+    ...keysOf(file.imposed),
+  ];
+  const matches = matchesOf(parts, railsIn({ parts, ports: ports.filter(isNode) }), (a, b) => {
+    if (a < placed.length) return ratio(placed[a].i, placed[b].i);
+    const [x, y] = [a, b].map((k) => components[k - placed.length]);
+    return x.value === y.value ? 1 : undefined;
+  });
+  return matches.map((m) => ({ ...m, a: placed[m.a].i, b: placed[m.b].i }));
+}
+
+/** Why the transistors of one group stand together. `sources` has the source node of each transistor. */
+function kindOf(
+  matches: readonly Match[],
+  members: readonly number[],
+  sources: readonly unknown[],
+  ties: readonly (WidthTie | undefined)[],
+): TiedKind {
+  const own = matches.filter(({ a, b }) => members.includes(a) && members.includes(b));
+  const mirrors = own.filter(({ kind }) => kind === 'mirror');
   const { find, union } = unionFind();
   for (const { a, b } of mirrors) union(String(a), String(b));
-  return new Set(members.map((_, i) => find(String(i)))).size === 1
-    ? 'current mirror'
-    : 'current mirrors, matched';
+  const isOne = new Set(members.map((i) => find(String(i)))).size === 1;
+  // The cascodes of a mirror stand on its transistors, so each has a source node of its own. The inputs of two
+  // pairs on one mirror stand in the same way.
+  if (mirrors.some(({ a, b }) => sources[a] === sources[b]))
+    return isOne ? 'current mirror' : 'current mirrors, matched';
+  if (isOne) return 'cascodes';
+  if (own.length) return 'matched pair';
+  return members.some((i) => ties[i]?.times !== undefined) ? 'tied widths' : 'same size';
 }
 
 /** The names of the transistors that can still take their widths from a netlist: each one that no other

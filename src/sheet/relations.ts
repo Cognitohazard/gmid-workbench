@@ -402,13 +402,7 @@ export class Relations {
         key: 'value',
       };
       const over = member && passedTo(member, p.name);
-      const solved = p.relation;
-      if (solved) {
-        const equal = this.equal(solved.lhs, solved.rhs, path);
-        this.statements.push({ id: `c:${path}${p.name}`, ...equal, at: own });
-        if (p.expr === undefined) this.open.push({ id, p, lv });
-        else this.algebra.push({ id, ...this.is(id, p.expr, path) });
-      } else if (over !== undefined && parent)
+      if (over !== undefined && parent)
         this.algebra.push({ id, ...this.is(id, over, parent.path, false) });
       else if (p.expr !== undefined) this.algebra.push({ id, ...this.is(id, p.expr, from) });
       else if (p.open && parent && !this.isRead(id, lv)) continue;

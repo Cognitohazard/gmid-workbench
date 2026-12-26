@@ -355,6 +355,46 @@ describe('a call of a bipolar transistor of a process', () => {
   });
 });
 
+describe('a subcircuit with ports and no content', () => {
+  const ESD = '.subckt esd pad vss\n.ends';
+  const INNER = 'XC a b esd\nR1 a b 1k\n.ends';
+  it.each([
+    ['at any depth', `${ESD}\n.subckt inner a b\n${INNER}`],
+    // Another circuit of the file can have the same name.
+    [
+      'where another one contains it',
+      `.subckt esd a b\nR3 b a 1k\n.ends\n.subckt inner a b\n${ESD}\n${INNER}`,
+    ],
+  ])('is drawn as a box %s', (_, before) => {
+    const text = `${before}\n.subckt top out vss\nXB out vss inner\nR2 out vss 1k\n.ends`;
+    const drawn = circuitFromNetlist(text, { circuit: 'top' });
+    expect(drawn.unread).toEqual([]);
+    expect(listed(drawn)).toEqual(
+      ['XB.R1 R out vss', 'XB.XC box esd pad:out vss:vss', 'R2 R out vss'].sort(),
+    );
+    expect(faultsOf(drawCircuit(drawn), drawn)).toEqual([]);
+  });
+
+  it('is the transistor or the resistor that the process names', () => {
+    const plain = circuitFromNetlist(`.subckt sky130_fd_pr__nfet_01v8 d g s b\n.ends
+.subckt sky130_fd_pr__res_high_po_0p35 r0 r1 b\n.ends
+.subckt amp in out vdd vss
+XM1 out in vss vss sky130_fd_pr__nfet_01v8 W=1 L=0.15
+XR1 vdd out vss sky130_fd_pr__res_high_po_0p35 L=2\n.ends`);
+    expect(listed(plain)).toEqual(['XM1 n out in vss vss', 'XR1 R vdd out']);
+    expect(plain.circuits.map((c) => c.transistors)).toEqual([0, 0, 1]);
+  });
+
+  it('is a transistor by the names of its ports, whatever their order is', () => {
+    const plain = circuitFromNetlist(`.subckt nch_mac g d s b\n.ends
+.subckt buf a y vdd vss\n.ends
+.subckt amp in out vdd vss
+X1 in out vss vss nch_mac w=1u l=1u
+X2 in out vdd vss buf w=1u l=1u\n.ends`);
+    expect(listed(plain)).toEqual(['X1 n out in vss vss', 'X2 box buf a:in y:out vdd:vdd vss:vss']);
+  });
+});
+
 describe('equal parts in parallel', () => {
   const drawn = (text: string, sizes = false): [string, string | undefined, string[]][] =>
     circuitFromNetlist(`t\n${text}`, { together: true, sizes }).parts.map((p) => {
@@ -371,6 +411,11 @@ describe('equal parts in parallel', () => {
     expect(reasons(circuitFromNetlist(`t\n${text}`, { together: true }))).toContain(
       `XQ1 stands for ${others.join(', ')} too. They are equal and in parallel.`,
     );
+  });
+
+  it('have the shortest name, whatever the order of the lines is', () => {
+    const lines = [10, 9, 2, 1].map((i) => `Q${i} 0 0 a pnp5`);
+    expect(drawn(lines.join('\n'))).toEqual([['Q1', '×4', ['Q2', 'Q9', 'Q10']]]);
   });
 
   it('count the copies of each line', () => {
