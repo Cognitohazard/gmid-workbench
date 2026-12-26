@@ -41,8 +41,10 @@ import {
   PATH_SEP,
   SIMPLIFICATION_NAMES,
   PROVIDE_SEP,
+  addressOf,
   childPath,
   splitProvide,
+  withAddresses,
   type CheckOp,
   type OtherValue,
   type SimplificationName,
@@ -236,14 +238,14 @@ export interface Segment {
 /** A detail line, as segments. */
 export type Line = readonly Segment[];
 
-/** A name from the sheet, as a segment. */
+/** A name from the sheet, as a segment. A number of a design has its address in place of a name. */
 export const nm = (text: string, ref?: ItemRef): Segment => ({
   kind: 'name',
-  text,
+  text: addressOf(text),
   ...(ref ? { ref } : {}),
 });
 /** An expression from the sheet, as a segment. */
-const ex = (text: string): Segment => ({ kind: 'expr', text: text.trim() });
+const ex = (text: string): Segment => ({ kind: 'expr', text: withAddresses(text.trim()) });
 
 type Part = string | Segment | Line;
 
@@ -2784,8 +2786,17 @@ export function placeWords({ sheet, list, name, key }: StatementPlace): {
   const inside = sheet.split(PATH_SEP).filter(Boolean);
   const words = (what: string, whose: readonly string[]) =>
     whose.length ? { what, of: whose.join('.') } : { what };
-  if (list === 'params') return words(name, inside);
-  if (key !== undefined) return words(key, [...inside, name]);
+  /** The words for a value that can be the number at an address, such as `ref.L`. */
+  const ofAddress = (value: string, whose: readonly string[]) => {
+    const address = addressOf(value);
+    if (address === value) return words(value, whose);
+    const [, part, own = address] = /^(.+)[.:]([^.:]+)$/.exec(address) ?? [];
+    const of = part === undefined ? whose : [...whose, part];
+    // A component has one number, so its name says which one it is.
+    return part !== undefined && own === 'value' ? { what: of.join('.') } : words(own, of);
+  };
+  if (list === 'params') return ofAddress(name, inside);
+  if (key !== undefined) return ofAddress(key, [...inside, name]);
   if (list === 'imposed' && nodeOfName(name) === undefined)
     return words(nodeVoltageName(name), inside);
   // A requirement can also name an expression.

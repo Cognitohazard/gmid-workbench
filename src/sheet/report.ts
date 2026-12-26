@@ -108,6 +108,7 @@ import {
   selectorText,
   signText,
   splitProvide,
+  addressOf,
   type CheckResult,
   type OtherValue,
   type SelectorSource,
@@ -647,7 +648,7 @@ export class Report {
         say({
           rule: 'sheet-find',
           severity: 'error',
-          message: `no value was found for "${p.name}", so what reads it is not calculated`,
+          message: `no value was found for "${addressOf(p.name)}", so what reads it is not calculated`,
           location: p.name,
         });
     for (const w of selectorWarnings(selectors)) say(w);

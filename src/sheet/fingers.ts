@@ -12,7 +12,7 @@ import {
   type TransistorLine,
 } from './lines';
 import { treeOf, type Level, type SheetTree } from './structure';
-import { IDENTIFIER, PATH_SEP, PROVIDE_SEP, sameStructure } from './types';
+import { IDENTIFIER, PATH_SEP, PROVIDE_SEP, sameStructure, splitProvide } from './types';
 import { duplicateNames } from './validate';
 
 /** The finger width [m] of a transistor, or the one that a sheet gives to those without one, in a sheet
@@ -132,8 +132,8 @@ function follow(
   const lv = tree.levels.get(path);
   if (!lv || !IDENTIFIER.test(text)) return no('result');
 
-  const names = text.split(PROVIDE_SEP);
-  if (names.length > 1 && names.pop() === FINGER) {
+  const names = splitProvide(text) ? text.split(PROVIDE_SEP) : [];
+  if (names.pop() === FINGER) {
     // One without a finger width of its own has that of the nearest sheet that states one.
     let of = tree.levels.get(`${path}${names.join(PATH_SEP)}${PATH_SEP}`);
     if (!of) return no('unknown');

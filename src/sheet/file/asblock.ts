@@ -6,7 +6,8 @@ import type { LinedSheet } from '../lines';
 import { GROUND, PROVIDE_SEP, withDots } from '../types';
 import { expressionsOf, type Expression, type FileSheet } from './form';
 import { nodeOfVoltage, reads, withSizes } from './names';
-import { inParent, linesInParent } from './read';
+import { inParent } from './inparent';
+import { linesInParent } from './read';
 
 /** Where a value of a block comes in from outside: the voltage of a port, or the current there. */
 interface AtPort {
@@ -14,6 +15,9 @@ interface AtPort {
   /** What the current is, such as `ref.id`. Absent for a voltage. */
   readonly current?: string;
 }
+
+/** What a value stands for in the sheet, where a number has no name there. */
+type Held = Expression | null | undefined;
 
 export interface BlockSheet {
   /** The name in the new sheet of what an old parent reads as `block__name`. */
@@ -44,7 +48,7 @@ export function asBlock(file: FileSheet, own: string): BlockSheet {
 
 function valuesAtPorts(file: FileSheet): Map<string, AtPort> {
   const { params = [], ports, imposed = {}, required = {}, elements = [], transistors = [] } = file;
-  const outside: (AtPort & { value: Expression })[] = [
+  const outside: (AtPort & { value: Held })[] = [
     ...Object.entries(imposed).map(([port, value]) => ({ port, value })),
     ...Object.entries(required).map(([left, value]) => ({
       port: nodeOfVoltage(left) ?? '',

@@ -78,6 +78,16 @@ export function reads(expr: string, name: string): boolean {
   return isRead;
 }
 
+/** Whether an expression reads anything, and not only numbers. */
+export function readsAny(expr: string): boolean {
+  let isRead = false;
+  withReads(expr, (read) => {
+    isRead = true;
+    return read;
+  });
+  return isRead;
+}
+
 /** The voltage of a node, or of `node` above the node `below`. */
 export const nodeVoltage = (node: string, below?: string): string =>
   nodeVoltageName(node) + (below === undefined ? '' : ` - ${nodeVoltageName(below)}`);

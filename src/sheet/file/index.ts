@@ -35,12 +35,16 @@ export {
   FILE_VERSION,
   QUANTITIES,
   type FileBlock,
+  type DesignRequirement,
+  type DesignValue,
   type FileCheck,
+  type FileDesign,
   type FileElement,
   type FileEquation,
   type FileFound,
   type FileParam,
   type FilePlaced,
+  type FileProject,
   type FileSheet,
   type FileSized,
   type FileTransistor,
@@ -64,7 +68,16 @@ export {
   type OutsideWord,
   type OutsideWords,
 } from './outside';
-export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
+export {
+  pathOf,
+  readProject,
+  readSheet,
+  readText,
+  type FileFinding,
+  type FileRead,
+  type ProjectRead,
+} from './read';
+export { split } from './split';
 export type { EntryPath } from './text';
 export {
   lengthTie,
@@ -84,4 +97,4 @@ export {
   type ReadableName,
 } from './reads';
 export { readEquation, readRequirement, readTyped, type Refused } from './typed';
-export { writeSheet } from './write';
+export { writeDesign, writeProject, writeSheet } from './write';
