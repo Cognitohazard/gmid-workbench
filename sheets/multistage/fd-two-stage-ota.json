@@ -37,13 +37,6 @@
     },
     { "name": "swing_target", "label": "output swing", "owner": "spec", "unit": "V", "note": "required differential peak output swing" },
     {
-      "name": "C1_est",
-      "label": "stage-1 output capacitance",
-      "owner": "spec",
-      "unit": "F",
-      "note": "stage-1 output node cap; refine from the stage-2 cgg plus extraction"
-    },
-    {
       "name": "CM_dc",
       "label": "input CM",
       "owner": "spec",
@@ -258,22 +251,60 @@
     { "name": "Av2", "expr": "gm2*Rout", "unit": "V/V", "note": "stage-2 common-source gain into its own and the load conductances" },
     { "name": "Av", "expr": "Av1*Av2", "unit": "V/V", "note": "two-stage DC gain (product of the stage gains)" },
     {
-      "name": "p1",
-      "expr": "1/(2*pi*(Rout1*(C1_est + Cc*(1 + Av2)) + Rout*(CL + Cc)))",
-      "unit": "Hz",
-      "note": "the dominant pole. Seen from the stage-1 output, $C_c$ counts 1 + Av2 times, because the second stage moves its other end by Av2 times as much the other way. The output node adds its own resistance times the load and $C_c$"
+      "name": "Cf",
+      "expr": "Cc + abs(s2.cgd)",
+      "unit": "F",
+      "note": "the capacitance from the stage-1 output to the amplifier's output: the compensation capacitor and the gate-drain capacitance of the second-stage device"
     },
+    {
+      "name": "C1",
+      "expr": "C(o1n) - abs(s2.cgd)",
+      "unit": "F",
+      "note": "the capacitance of the stage-1 output to AC ground: the gate of the second-stage device and the drains on this node, read from the tables. To count wiring, draw a capacitor on the node"
+    },
+    {
+      "name": "C2",
+      "expr": "C(outp) - Cf",
+      "unit": "F",
+      "note": "the capacitance of the output to AC ground: the load and the drains on this node"
+    },
+    {
+      "name": "a1",
+      "expr": "Rout1*(C1 + Cf) + Rout*(C2 + Cf) + gm2*Rout1*Rout*Cf",
+      "unit": "s",
+      "note": "the sum of the time constants of the two poles. The last part is the Miller effect: the second stage multiplies Cf by its gain"
+    },
+    { "name": "p1", "expr": "1/(2*pi*a1)", "unit": "Hz", "note": "the dominant pole" },
     {
       "name": "GBW",
       "expr": "Av*p1",
       "unit": "Hz",
-      "note": "gain times the dominant pole, which is the DC gain times the 3 dB bandwidth. It approaches gm1/(2*pi*Cc) where the second stage's gain is large. The second pole makes the gain reach 1 at a frequency a little lower than this"
+      "note": "gain times the dominant pole, which is the DC gain times the 3 dB bandwidth. It approaches gm1/(2*pi*Cc) where the second stage's gain is large. The second pole makes the gain reach 1 at a lower frequency, fu"
     },
     {
-      "name": "wc",
-      "expr": "2*pi*GBW",
-      "unit": "rad/s",
-      "note": "2*pi*GBW, the angular frequency where the gain would reach 1 with the dominant pole alone. The phase-margin estimate is read here"
+      "name": "p2",
+      "expr": "a1/(2*pi*Rout1*Rout*(C1*C2 + Cf*(C1 + C2)))",
+      "unit": "Hz",
+      "note": "the second pole. It approaches gm2/(2*pi*(C1 + C2)) where Cc is much larger than C1"
+    },
+    {
+      "name": "p3",
+      "expr": "gm2/(2*pi*(1/(1/C1 + 1/Cc + 1/C2)))",
+      "unit": "Hz",
+      "note": "the pole that Rz makes with C1, Cc and C2 in series"
+    },
+    {
+      "name": "fu",
+      "label": "unity-gain frequency",
+      "expr": "p2*sqrt((sqrt(1 + 4*(GBW/p2)^2) - 1)/2)",
+      "unit": "Hz",
+      "note": "the frequency at which the gain is 1, with the two poles counted"
+    },
+    {
+      "name": "PM",
+      "expr": "90 - (atan(fu/p2) + atan(fu/p3))*180/pi",
+      "unit": "deg",
+      "note": "ESTIMATE: the phase margin at fu. The dominant pole takes 90°, and the second and third poles take the rest, because the Rz = 1/gm2 nulling resistor removes the RHP zero. The simulator owns stability sign-off"
     },
     {
       "name": "z_rhp",
@@ -281,19 +312,7 @@
       "unit": "rad/s",
       "note": "the right-half-plane zero the feedforward path through Cc would place, kept as a reference point for the UNCOMPENSATED stage: the Rz = 1/gm2 nulling resistor below moves it to infinity, which is why the phase-margin equation carries no zero term"
     },
-    {
-      "name": "p2",
-      "expr": "gm2/(CL + C1_est)",
-      "unit": "rad/s",
-      "note": "non-dominant pole ESTIMATE; refine C1_est from the stage-2 cgg plus extraction"
-    },
     { "name": "Rz", "expr": "1/gm2", "unit": "ohm", "note": "nulling resistor Rz = 1/gm2 that moves the RHP zero to infinity." },
-    {
-      "name": "PM",
-      "expr": "90 - atan(wc/p2)*180/pi",
-      "unit": "deg",
-      "note": "ESTIMATE: crossover phase lag from the second pole alone, because the Rz = 1/gm2 nulling resistor removes the RHP zero. The simulator owns stability sign-off"
-    },
     {
       "name": "swing_diff",
       "expr": "2*(VDD - s2.vdsat - ld2.vdsat)",
@@ -311,12 +330,6 @@
       "expr": "2*ld2.id + tail.id + I_cmfb",
       "unit": "A",
       "note": "estimate: quiescent supply current — the two stage-2 branches, each carrying what its load delivers, the current the tail device delivers to the first stage, and the CMFB network's budget. The reference branch that programs the tail and the loads is shared bias infrastructure, typically one reference feeding several stages, and is not counted here. The datasheet line for comparing designs; no check reads it"
-    },
-    {
-      "name": "cgg2",
-      "expr": "s2.cgg",
-      "unit": "F",
-      "note": "stage-2 gate capacitance — the dominant term in the stage-1 output cap C1_est"
     },
     {
       "name": "cgg_in",
@@ -357,10 +370,10 @@
       "id": "gbw-spec",
       "label": "GBW",
       "kind": "critical",
-      "lhs": "GBW",
+      "lhs": "fu",
       "op": ">=",
       "rhs": "GBW_target",
-      "note": "the compensated gain-bandwidth meets the target"
+      "note": "the unity-gain frequency meets the target"
     },
     {
       "id": "pm-spec",

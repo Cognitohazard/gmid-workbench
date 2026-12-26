@@ -11,7 +11,7 @@
     "PM_target": 60,
     "vn_target": 3e-8,
     "V_out_dc": 0.9,
-    "CM_lo": 0.95,
+    "CM_lo": 0.96,
     "CM_hi": 1.35,
     "CM_dc": 1.05,
     "I_tail": { "value": 2e-5, "range": { "min": 2e-6, "max": 2e-4 } },

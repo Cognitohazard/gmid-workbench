@@ -8,7 +8,7 @@
 import type { Axis, DeviceTable } from '../types';
 import { UT, PHYS, DEFAULT_TEMP_C, DEFAULT_CORNER } from '../constants';
 import { makeGrid } from '../grid';
-import { COX, sweepValues } from './index';
+import { COX, drainCapacitances, sweepValues } from './index';
 
 /**
  * The process and temperature condition a table is made at. Every field defaults to the nominal
@@ -40,6 +40,8 @@ export interface EkvOptions extends EkvCondition {
   vsb?: { min: number; max: number; step: number };
   /** Characterization width [m]. Default 0.5 µm. */
   W?: number;
+  /** Also store the capacitances that a drain on a node needs, DRAIN_SHARES. Default: none of them. */
+  drainCapacitances?: boolean;
 }
 
 export const EKV_DEFAULT_LENGTHS: readonly number[] = [0.18e-6, 0.5e-6, 1e-6, 2e-6];
@@ -273,7 +275,13 @@ export function generateEkvDevice(opts: EkvOptions = {}): DeviceTable {
     { name: 'vsb', values: vsbVals },
     { name: 'vgs', values: vgsVals },
   ];
-  const grid = makeGrid(axes, new Map(names.map((k) => [k, cols[k]])));
+  const grid = makeGrid(
+    axes,
+    new Map([
+      ...names.map((k) => [k, cols[k]] as const),
+      ...(opts.drainCapacitances ? drainCapacitances(cols.cgg) : []),
+    ]),
+  );
   return {
     id: { device: 'nmos_ekv', condition: { corner, temp: tempC } },
     grid,

@@ -93,12 +93,14 @@ describe('the library', () => {
       { part: 'CL', terminal: 'end' },
     ]).direct.map((r) => r.name);
     expect(names).toEqual(expect.arrayContaining(['Rout', 'p_out', 'SR', 'vos']));
-    // The gain and the bandwidth read Rout and not the parts, so they are only counted.
+    // The output pole reads the parts through C(out), the capacitance of the node. The gain and the
+    // bandwidth read Rout and not the parts, so they are only counted.
     expect(names).not.toContain('GBW');
   });
   it('names what reads the compensation capacitor', () => {
     const { doc: two } = twoStage();
     const { direct } = equationsAt(two, [{ part: 'Cc', terminal: 'end' }]);
-    expect(direct.map((r) => r.name)).toEqual(['p1', 'SR', 'z_rhp']);
+    // C1 and C2 read it through the capacitances of its two nodes.
+    expect(direct.map((r) => r.name)).toEqual(['C1', 'C2', 'Cf', 'p3', 'SR', 'z_rhp']);
   });
 });

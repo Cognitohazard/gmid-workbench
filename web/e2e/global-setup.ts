@@ -44,12 +44,10 @@ const COARSE = { vds: { min: 0.3, max: 1.2, step: 0.05 }, vsb: { min: 0, max: 0.
 // between two of its steps are off by more than 1 %, and on the grids above few are.
 const FEW_STEPS = { vds: { min: 0, max: 1.2, step: 0.3 }, vsb: { min: 0, max: 0.9, step: 0.45 } };
 
-/** The demo device with a cgd that holds an overlap of 0.3 fF/µm, so QA reads its gate capacitance
- *  as the total. */
-function demoDevice(opts: Parameters<typeof generateDemoDevice>[0]): DeviceTable {
-  const t = generateDemoDevice(opts);
-  return withColumns(t, { cgd: 3e-10 * (t.meta.W as number) });
-}
+/** The demo device with the capacitances of its drain. Its cgd is large enough at the lowest gate voltage
+ *  that QA reads its gate capacitance as the total. */
+const demoDevice = (opts: Parameters<typeof generateDemoDevice>[0]): DeviceTable =>
+  generateDemoDevice({ ...opts, drainCapacitances: true });
 
 export default function globalSetup(): void {
   const demo = demoDevice({ vds: VDS, vsb: VSB });

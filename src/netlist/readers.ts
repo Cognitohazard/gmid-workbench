@@ -61,6 +61,12 @@ const blockOf = (lv: Level): string => lv.path.slice(0, -PATH_SEP.length);
 /** Every expression of a sheet and its blocks that gives a value, and every check, in the order of the
  *  file. */
 function entriesOf(tree: SheetTree): Entry[] {
+  // The capacitance of a node adds up what the parts have there, so what reads it reads those too.
+  const sums = new Map(
+    tree.graph.relations.filter((x) => x.kind === 'capacitance').map((x) => [givenBy(x), x.reads]),
+  );
+  const withParts = (ids: readonly string[]): readonly string[] =>
+    ids.flatMap((id) => [id, ...(sums.get(id) ?? [])]);
   const given = (kind: StructureRelation['kind'], lv: Level): Entry[] =>
     tree.graph.relations
       .filter((x) => x.kind === kind && x.level === lv.path)
@@ -76,7 +82,7 @@ function entriesOf(tree: SheetTree): Entry[] {
             block: blockOf(lv),
           },
           gives,
-          reads: Object.values(x.binds ?? {}),
+          reads: withParts(Object.values(x.binds ?? {})),
         };
       });
   const visit = (lv: Level): Entry[] => [
@@ -87,7 +93,7 @@ function entriesOf(tree: SheetTree): Entry[] {
     ...given('equation', lv),
     ...(isLine(lv.at) ? [] : lv.at.checks).map((c): Entry => ({
       reader: { kind: 'check', name: c.label ?? c.id, block: blockOf(lv) },
-      reads: [c.lhs, c.rhs].flatMap((e) => tree.reads(e, lv.path).ids),
+      reads: withParts([c.lhs, c.rhs].flatMap((e) => tree.reads(e, lv.path).ids)),
     })),
   ];
   return visit(tree.levels.get('') as Level);

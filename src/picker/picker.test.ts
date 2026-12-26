@@ -377,7 +377,7 @@ describe('the search', () => {
   // search ranks the knobs against `offset-spec` and moves three of them: the input pair goes to
   // the top of its gm/ID slider, and the pair and the load get longer. Stage 2 then backs the
   // programmed current off until the bandwidth target binds at the low end of the common-mode range, at
-  // 11.8 µA. The assertion below
+  // 12.1 µA. The assertion below
   // re-evaluates that point standalone rather than trusting the search's own verdict.
   it('repairs the five-transistor OTA at its tight spec, and the endpoint stands alone', () => {
     const c = pick('otas/five-transistor-ota.json', {
@@ -394,7 +394,7 @@ describe('the search', () => {
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 9, supplied: 9 });
     expect(Object.keys(c.knobs)).toEqual(['I_tail', 'L_in', 'L_ld', nameAt('in.gm_id')]);
-    expect(c.knobs.I_tail).toBeCloseTo(1.184375e-5, 12);
+    expect(c.knobs.I_tail).toBeCloseTo(1.2125e-5, 12);
     expect(c.knobs[nameAt('in.gm_id')]).toBe(18);
     expect(c.knobs.L_in).toBeCloseTo(2e-6, 12);
     expect(c.knobs.L_ld).toBeCloseTo(2e-6, 12);
@@ -996,7 +996,7 @@ describe('a critical and an advisory target', () => {
     const doc = markTargets(sheet(OTA), advisory.specApplied, { GBW_target: false });
     const hand = runSheet(withParams(doc, { ...FAST, ...advisory.knobs }), table);
     expect(hand.verdict?.verdict).toBe('feasible');
-    expect(hand.values.GBW).toBe(miss.value);
+    expect(hand.values.fu).toBe(miss.value);
   });
 
   it('are listed the worst first', () => {
@@ -1047,9 +1047,13 @@ describe('a critical and an advisory target', () => {
   it('report an advisory target that gives no number', () => {
     const noCaps = withoutColumns(table, ['cgg', 'cgs', 'cgd', 'cgb', 'cdb', 'cdd', 'css', 'cbb']);
     const c = pick(OTA, { PM_target: 45 }, 1, { PM_target: false }, noCaps);
-    expect(c.notCalculated).toEqual([{ name: 'PM_target', id: 'pm-spec' }]);
+    // The bandwidth reads the capacitances of the drains too.
+    expect(c.notCalculated).toEqual([{ name: 'PM_target', id: 'pm-spec' }, { id: 'gbw-spec' }]);
     // The same without a typed value, where the target is the sheet's own.
-    expect(pick(OTA, {}, 1, undefined, noCaps).notCalculated).toEqual([{ id: 'pm-spec' }]);
+    expect(pick(OTA, {}, 1, undefined, noCaps).notCalculated).toEqual([
+      { id: 'gbw-spec' },
+      { id: 'pm-spec' },
+    ]);
   });
 });
 
@@ -1094,10 +1098,11 @@ describe('the current back-off', () => {
 
   // The same sheet misses the systematic offset that it asks for, because the mirror load and the
   // second stage have different gate-source voltages. The spec has no field for that target, so
-  // the search leaves the two gm/ID alone, names the miss, and lowers the current to the bandwidth.
+  // the search leaves the two gm/ID alone, names the miss, and lowers the current to the bandwidth. The
+  // test asks for 4.5 MHz, because the example meets its own 5 MHz with less than one step to spare.
   it('stops at the bandwidth, and leaves a missed target that the spec does not give', () => {
     const f = 'multistage/two-stage-miller-ota.json';
-    const c = pick(f, ownTargets(f));
+    const c = pick(f, { ...ownTargets(f), GBW_target: 4.5e6 });
     expect(c.verdict).toBe('closed');
     expect(Object.keys(c.knobs)).toEqual(['I1']);
     expect(c.worstMargin?.id).toBe('gbw-spec');
@@ -1105,8 +1110,8 @@ describe('the current back-off', () => {
     const at = runSheet(withParams(sheet(f), c.knobs), table).values;
     expect(c.missed![0].value).toBe(at.vos_sys);
     expect(at.vos_sys).toBeGreaterThan(at.vos_sys_target);
-    expect(at.GBW).toBeGreaterThanOrEqual(5e6);
-    expect(at.GBW).toBeLessThan(5.1e6);
+    expect(at.fu).toBeGreaterThanOrEqual(4.5e6);
+    expect(at.fu).toBeLessThan(4.6e6);
   });
 
   // When the back-off runs all the way to the author's slider floor, the current is a bound on
