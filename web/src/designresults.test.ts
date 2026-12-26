@@ -194,11 +194,20 @@ describe('the results of two designs', () => {
     const open = at('A0*sqrt(-1)');
     expect(open.verdict).toBe('undetermined');
     expect(whyNot(open, device)).toEqual({ text: 'The left side of gain gives no number.' });
-    expect(whyNot(at('A0*sqrt(1 - V(out))'), device)).toEqual({
+    expect(whyNot(at('A0 + sqrt(1 - V(out))'), device)).toEqual({
       at: expect.stringMatching(/^V\(out\)\s=\s1\.1\sV$/),
       text: 'The left side of gain gives no number.',
     });
     expect([missedIn(now), whyNot(now, device)]).toEqual([[], undefined]);
+
+    // A miss within the error of the table at one point is not the reason of a point without an answer.
+    const several = open.runs.flatMap((run) => [
+      ...runs.filter((r) => r.design === 'sized'),
+      { ...run, design: 'checked' as const, key: { corner: 'ss', temp: -40 } },
+    ]);
+    const mixed = calculatedDesign(missed, several, device);
+    expect(mixed.verdict).toBe('undetermined');
+    expect(whyNot(mixed, device)?.text).toBe('The left side of gain gives no number.');
   });
 
   it('can be shown for any damaged file that can be read', () => {
