@@ -351,13 +351,15 @@
     await showRow(() => {
       field = inSheet('data-field', id);
       row = field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id);
-      // On the canvas, only the row that was opened last is on the screen.
-      if (row?.closest('[data-parts]')) {
-        host.canvas.row = row.dataset.row;
+      // The finger width of the sheet has no row, because it stands at the heading of the transistors.
+      const place = row ?? field;
+      if (place?.closest('[data-parts]')) {
+        // On the canvas, only the row that was opened last is on the screen.
+        if (row) host.canvas.row = row.dataset.row;
         // The rows are not on the screen beside the voltages.
         if (host.canvas.view === 'voltages') host.canvas.view = 'rows';
       }
-      return row;
+      return place;
     }, on);
     // Without a field, the cursor goes to the name in the row. It never stays in the Viewer, which is
     // hidden now.

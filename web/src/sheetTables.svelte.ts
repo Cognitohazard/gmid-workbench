@@ -5,6 +5,7 @@
 
 import {
   boundForRun,
+  fingersAsked,
   lengthsBetween,
   namesOnTable,
   typedOutside,
@@ -136,16 +137,16 @@ export function sheetTables(o: {
   /** The table of a transistor of a sheet file at the condition on the screen. One that names no device
    *  reads the active one, if that has its type. */
   const tableOfTransistor = (transistor: string): AnyTable | undefined => {
-    const { transistors, Wf } =
-      'transistors' in polar.doc ? polar.doc : { transistors: [], Wf: undefined };
+    const transistors = 'transistors' in polar.doc ? polar.doc.transistors : [];
     const line = transistors.find(({ name }) => name === transistor);
     const own = openAt(transistor) ? undefined : primary;
     const device = line?.device === undefined ? own : bench.deviceOf(line.device);
-    // A finger width that has a name has its number in the result. Before that, the smallest one stands
-    // for it.
-    const sized = result?.blocks?.find(({ name }) => name === transistor)?.sizing;
-    return device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || sized?.Wf);
+    // Until a finger width is set, the smallest one stands for it.
+    const asked = fingers?.find((a) => a.transistor === transistor);
+    return device && shownAt(device, refKey, asked?.finger || undefined);
   };
+  /** The finger width of each transistor of the sheet as it stands now, beside those that are loaded. */
+  const fingers = $derived(primary && fingersAsked(files.counted.lines, primary, bench.deviceOf));
   const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
   /** Whether a device is written with the sheet's own device, or bound to one of its own. A
    *  device of neither kind was sized on the sheet's table, of the other channel type. */
@@ -184,6 +185,7 @@ export function sheetTables(o: {
     outside: toCorrect,
     held: homeRun?.result && heldNodes(homeRun.result),
     lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
+    fingers,
   });
   /** Those of this sheet's own params, whose fields carry the message. */
   const outsideFields = $derived(

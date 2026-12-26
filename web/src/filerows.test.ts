@@ -422,7 +422,7 @@ describe('an empty field that nothing sets', () => {
     outside.find(({ path }) => path[1] === 'vinn')!.field;
   const listOf = (rows: FileRows, field: FieldView): string[] | undefined => {
     const list = rows.offersAt(field);
-    return list && [list.headingHtml, ...list.offers.map((o) => o.nameHtml)].map(htmlPlain);
+    return list && [list.headingHtml!, ...list.offers.map((o) => o.nameHtml)].map(htmlPlain);
   };
   const rows = rowsOf(open);
 

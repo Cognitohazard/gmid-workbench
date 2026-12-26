@@ -10,6 +10,7 @@
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
@@ -18,6 +19,7 @@
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
+  import FingerField from './FingerField.svelte';
   import { GM_ID } from './dashboard';
   import { bindingWords, listedBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
@@ -120,6 +122,12 @@
 
   /** Whether a field shows the unit of its value. A gm/ID reads as a plain number. */
   const hasUnit = ({ unit }: FieldView): boolean => unit !== '1/V' && unit !== 'S/A';
+
+  /** The marks ! at finger widths whose reason is open, each by the transistor or the group that has it. */
+  const openMarks = new SvelteSet<string>();
+  const toggleMark = (id: string): void =>
+    void (openMarks.has(id) ? openMarks.delete(id) : openMarks.add(id));
+  const markOfGroup = (group: FileRows['groups'][number]): string => `group.${group.rows[0].name}`;
 
   /** What the row of a transistor shows of the design. */
   const SHOWN = ['W', 'id', 'vgs', 'vds'] as const;
@@ -371,7 +379,11 @@
   /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
   const canTakeWidths = $derived(sheetFile.unsizedTransistors(file).some((name) => name in widths));
   /** Does what an entry of the list under an empty field says. */
-  function take(view: FieldView, { instead, source }: FieldOffer): void {
+  function take(view: FieldView, { instead, source, typed }: FieldOffer): void {
+    if (typed !== undefined) {
+      host.type(view.path, typed);
+      return;
+    }
     if (source) {
       const path = ['elements', file.elements?.length ?? 0, 'value'];
       if (make(sheetFile.add(pair, 'elements', source)) === undefined) void focusField(idOf(path));
@@ -438,6 +450,7 @@
       message={wrong}
       id={messageIdOf(id)}
       onMake={(change) => correct(id, change)}
+      {onGo}
     />{/if}{/snippet}
 
 <!-- A field with its unit, and under it in grey what gives a value that is not typed. -->
@@ -519,8 +532,32 @@
       {@html (ofHtml ? `${ofHtml}: ` : '') + mathText(text)}
     </p>{/each}{/snippet}
 
+<!-- The finger width of the sheet, at the heading of the transistors or above the canvas. -->
+{#snippet sheetFinger(view: FieldView)}<span class="sheetfinger" data-sheet-finger
+    >{@html view.labelHtml} {@render field(view)}</span
+  >{/snippet}
+{#snippet underSheetFinger({ id }: FieldView)}{@render below(id)}{@render whenOpen(id)}{/snippet}
+
+<!-- A mark at a finger width that is allowed and that the table does not describe. A click opens the reason
+     under the row. -->
+{#snippet fingerMark(id: string, about: string)}<button
+    type="button"
+    class="terr near"
+    aria-expanded={openMarks.has(id)}
+    aria-label="warning about {about}"
+    data-finger-mark={id}
+    onclick={() => toggleMark(id)}>!</button
+  >{/snippet}
+{#snippet fingerReason(
+  id: string,
+  says: readonly string[],
+)}{#if says.length && openMarks.has(id)}<div class="below terrwhy" data-finger-reason>
+      {#each says as text (text)}<p>{text}</p>{/each}
+    </div>{/if}{/snippet}
+
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
+  {@const fingers = values.fingersFor(row.name)}
   <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     <span class="who"
       ><button
@@ -551,6 +588,19 @@
             >{/if}</span
         >{:else}{@render field(row.length, { hasUnit: false })}{/if}</span
     >
+    {#if rows.finger}
+      <span class="finger" data-finger-of={row.name}>
+        {#if row.finger && (row.finger.field || row.finger.follows !== undefined)}<span
+            class="narrow">finger</span
+          >
+          <FingerField
+            {host}
+            {row}
+            finger={row.finger}
+            messageId={messageIdOf(idOf([...row.path, sheetFile.FINGER]))}
+          />{/if}
+      </span>
+    {/if}
     <span class="setby">
       {#if row.width}
         {@const { of, factor, canScale } = row.width}
@@ -588,12 +638,17 @@
     {#each SHOWN as q (q)}
       <span class="value {q}"
         ><span class="narrow">{@html qLabel(q)}</span>
-        <FileValue
-          what={`${qLabel(q)} of ${row.name}`}
-          value={valueFor(`${row.name}.${q}`)}
-        /></span
+        <FileValue what={`${qLabel(q)} of ${row.name}`} value={valueFor(`${row.name}.${q}`)} />
+        {#if q === 'W' && fingers}<span class="count" data-fingers
+            >{fingers.text}
+            {#if fingers.warning}{@render fingerMark(
+                row.name,
+                `the fingers of ${row.name}`,
+              )}{/if}</span
+          >{/if}</span
       >
     {/each}
+    {#if row.finger?.field}{@render below(row.finger.field.id)}{/if}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
     {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
     {#if row.width?.factor}{@render under(row.width.factor, true)}{/if}
@@ -605,6 +660,7 @@
     )}
     {@render below(id)}
     {@render misses(row.name)}
+    {#if fingers?.warning}{@render fingerReason(row.name, [fingers.warning])}{/if}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
@@ -846,6 +902,9 @@
       {@render tools?.()}
     </div>
     {#if isOnCanvas}
+      {#if rows.finger}<div class="overdrawing">
+          {@render sheetFinger(rows.finger)}{@render underSheetFinger(rows.finger)}
+        </div>{/if}
       <OtherFingers {file} {stated} {deviceOf} />
       <div class="drawing">
         <Canvas
@@ -874,9 +933,10 @@
         />
       </section>
     {/if}
-    <section aria-label="Transistors">
+    <section aria-label="Transistors" class:fingered={rows.finger}>
       <h3>
         <span>Transistors {@render tableError?.('transistors')}</span>
+        {#if rows.finger && !isOnCanvas}{@render sheetFinger(rows.finger)}{/if}
         <span class="links">
           {#if canTakeWidths}<button
               type="button"
@@ -896,18 +956,25 @@
           >
         </span>
       </h3>
+      {#if rows.finger && !isOnCanvas}{@render underSheetFinger(rows.finger)}{/if}
       {#if !isOnCanvas}<OtherFingers {file} {stated} {deviceOf} />{/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
-          <span></span><span>L m</span><span>set by</span>
+          <span></span><span>L m</span>{#if rows.finger}<span>finger m</span>{/if}<span>set by</span
+          >
           {#each SHOWN as q (q)}<span class="value">{@html qLabel(q)}</span>{/each}
         </div>
       {/if}
       {#each rows.groups as group (group.rows[0].index)}
+        {@const apart = values.fingersApart(group)}
         <div class="group">
           {#if group.kind}
             <p class="kind">
               {group.kind}
+              {#if apart.length}{@render fingerMark(
+                  markOfGroup(group),
+                  `the finger widths of this ${group.kind}`,
+                )}{/if}
               <button
                 type="button"
                 class="link"
@@ -915,6 +982,7 @@
                 onclick={() => untie(followers(group))}>untie</button
               >
             </p>
+            {@render fingerReason(markOfGroup(group), apart)}
           {/if}
           {#each group.rows as row (row.index)}{@render transistor(row)}{/each}
         </div>
@@ -1079,6 +1147,7 @@
                 {@render under(view)}
               {/each}
             </span>
+            {@render below(id)}
             {@render misses(row.name)}
             {#if editing === id}
               <div class="below">
@@ -1162,6 +1231,8 @@
 
   h3 {
     display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s-3);
     justify-content: space-between;
     align-items: baseline;
     min-height: 1.25rem;
@@ -1316,6 +1387,37 @@
     --name-width: clamp(4.25rem, var(--longest-name) * 1ch + 2rem, 6.5rem);
     grid-template-columns: var(--name-width) 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
   }
+  .fingered .trow {
+    --field-width: 4.25rem;
+    /* W has the number of fingers under it, so its column is wider than the other ones. */
+    grid-template-columns:
+      var(--name-width) 4.5rem 3.25rem minmax(8.5rem, 1fr)
+      5.5rem repeat(3, 4.25rem);
+  }
+  .finger {
+    --field-width: 3.25rem;
+  }
+  /* The number of fingers explains the width over it. A long one reaches to the left of it. */
+  .count {
+    display: flex;
+    justify-content: flex-end;
+    column-gap: 0.25em;
+    font: var(--t-note);
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .sheetfinger {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    font: var(--t-row);
+    font-size: calc(0.8125rem * var(--text-scale));
+    --field-width: 4.25rem;
+  }
+  .overdrawing {
+    margin-bottom: var(--s-2);
+  }
   .orow {
     --field-width: 3.75rem;
     grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
@@ -1367,6 +1469,9 @@
   }
   .trow .underfield {
     grid-column: 3 / -1;
+  }
+  .fingered .trow .underfield {
+    grid-column: 4 / -1;
   }
   /* A wrap never parts a name from its field. */
   .param {
@@ -1462,7 +1567,23 @@
       --field-width: 4.25rem;
       grid-template-columns: var(--name-width) minmax(0, 1fr) minmax(0, 1.4fr);
     }
-    .trow .underfield {
+    .fingered .trow {
+      --field-width: 4.25rem;
+      grid-template-columns: var(--name-width) minmax(0, 1.4fr) minmax(0, 1fr);
+    }
+    /* The finger width stands beside L, and what sets the transistor has a line of its own. */
+    .fingered .setby {
+      grid-column: 2 / -1;
+    }
+    .count {
+      display: inline;
+    }
+    h3 .sheetfinger {
+      flex-basis: 100%;
+      order: 1;
+    }
+    .trow .underfield,
+    .fingered .trow .underfield {
       grid-column: 2 / -1;
     }
     /* The numbers come after everything that belongs to a field. */

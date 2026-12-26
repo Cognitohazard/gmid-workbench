@@ -11,13 +11,14 @@ import {
   shownUnit,
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
+import type { Item } from './filerows';
 
 const { at, entryOf, fieldAt, ownName, pathOf, statedAt, unitsIn } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
 type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
-type Place = sheetFile.StatementPlace;
+type Place = sheetFile.LineEntry;
 type Change = sheetFile.Change;
 type Units = ReturnType<typeof unitsIn>;
 
@@ -63,6 +64,8 @@ export interface Message {
   readonly fixes: readonly { readonly html: string; readonly change: () => Change }[];
   /** Whether all of it is about the range of a value, and not about the value. */
   readonly isOfRange?: boolean;
+  /** The field where it is corrected, for a message that stands at another place. */
+  readonly lead?: Item;
 }
 
 /** A number as `show` writes it. Without a unit, a number that is long as a plain one has its prefix, as

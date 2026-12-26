@@ -25,10 +25,14 @@ import { pairOf } from './pairs.fixtures';
 
 type FileSheet = sheetFile.FileSheet;
 
-export const table = generateDemoDevice({
-  vds: { min: 0, max: 1.5, step: 0.05 },
-  vsb: { min: 0, max: 0.9, step: 0.05 },
-});
+/** The demo table made with one finger of `W` [m]. */
+export const tableOf = (W: number): DeviceTable =>
+  generateDemoDevice({
+    W,
+    vds: { min: 0, max: 1.5, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.05 },
+  });
+export const table = tableOf(1e-5);
 const tt: ConditionKey = { corner: 'tt', temp: 27 };
 
 export const wired = (name: string, type: 'n' | 'p', nodes: string) => {
@@ -77,9 +81,9 @@ export function opened(
   const counted = countedOf(paired(sheet));
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, ...known }) };
 }
-/** A sheet after the calculation on a table: its rows, and what stands in them. */
-export function shown(file: FileSheet | sheetFile.Pair, on: DeviceTable = table) {
-  const [device] = groupDevices([on]);
+/** A sheet after the calculation on the tables of a device: its rows, and what stands in them. */
+export function shown(file: FileSheet | sheetFile.Pair, ...tables: readonly DeviceTable[]) {
+  const [device] = groupDevices(tables.length ? tables : [table]);
   const { lines } = opened(file).counted;
   const options = { operatingPoint: true };
   const runs = runConditions(lines, device, [tt], () => device, undefined, options);
