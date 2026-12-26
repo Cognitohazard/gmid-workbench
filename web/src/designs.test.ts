@@ -87,6 +87,19 @@ describe('a sheet of the library', () => {
     expect(titles(designsOf({ pair: named }, none))).toEqual(['ADC buffer']);
     expect(titles(designsOf({ pair: EXAMPLE_PAIR }, none))).toEqual(['design 1']);
   });
+
+  it('has an example only where that differs from the design it opens with', () => {
+    const titlesOf = (pair: Pair): string[] => titles(designsOf({ pair }, exampleOf));
+    const { design } = EXAMPLE_PAIR;
+    const named = { ...design, title: 'ADC buffer' };
+    expect(titlesOf({ sheet: sheet('OTA'), design: named })).toEqual(['ADC buffer']);
+    const other = { ...named, values: { I_ref: 2e-5 } };
+    expect(titlesOf({ sheet: sheet('OTA'), design: other })).toEqual(['ADC buffer', 'example']);
+    const equations = [{ name: 'I', expr: 'I_ref', unit: 'A' }];
+    expect(titlesOf({ sheet: sheet('OTA', { equations }), design: named })).toEqual([
+      ...['ADC buffer', 'example'],
+    ]);
+  });
 });
 
 describe('a new design', () => {

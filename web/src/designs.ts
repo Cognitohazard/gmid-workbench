@@ -207,8 +207,8 @@ function added(
 /** The list with the design `id` open. */
 export const withOpen = (designs: DesignList, id: string): DesignList => ({ ...designs, open: id });
 
-/** The list of a sheet that opens with one design, and with the example of the library. A design without a
- *  title of its own gets one. */
+/** The list of a sheet that opens with one design, and with the example of the library where that has other
+ *  numbers. A design without a title of its own gets one. */
 export function designsOf(
   { pair: { sheet, design }, report }: LoadedSheet,
   exampleOf: ExampleOf,
@@ -218,9 +218,14 @@ export function designsOf(
   const id = uid();
   const one = added(NONE, { sheet, design: { ...design, title } }, id, report && { report });
   const example = exampleOf(design.sheet);
-  const both = example
-    ? added(one, { ...example, design: { ...example.design, title: EXAMPLE } }, EXAMPLE)
-    : one;
+  const isSame =
+    example &&
+    contentOf(example.design) === contentOf(design) &&
+    sheetFile.versionOf(example.sheet) === sheetFile.versionOf(sheet);
+  const both =
+    example && !isSame
+      ? added(one, { ...example, design: { ...example.design, title: EXAMPLE } }, EXAMPLE)
+      : one;
   return withOpen(both, id);
 }
 

@@ -1,16 +1,19 @@
 // The calculation of a design that is not the open one, for a panel that shows the two beside each other. It
-// runs while the panel is open, with the tables that are loaded now.
+// runs while the panel is open, with the tables that are loaded now. After it, each requirement that the design
+// misses is compared with the error of the table, so the design has the verdict that it gets when you open it.
 //
 // Call once during component init.
 
 import {
   selectionRun,
+  withTableErrors,
   type CharacterizedDevice,
   type ConditionRun,
   type CornerSelection,
   type sheetFile,
 } from '@gmid/mostab-core';
 import { calculatedDesign, countedDesign, type Design } from './designresults';
+import { errorHost, type ErrorQuestion } from './errorHost.svelte';
 import type { Bench } from './families';
 import { SheetEvaluator } from './sheetEvaluator.svelte';
 import { solverSettings } from './solver.svelte';
@@ -49,7 +52,11 @@ export function otherDesign({ pair, primary, corners, bench }: OtherDesignOpts):
     settings: solverSettings(),
     tables: bench().revision,
   });
-  let answer = $state.raw<{ readonly to: unknown; readonly runs: readonly ConditionRun[] }>();
+  let answer = $state.raw<{
+    readonly to: unknown;
+    readonly runs: ConditionRun[];
+    readonly question?: ErrorQuestion;
+  }>();
   $effect(() => {
     const to = asking;
     if (!to.asked?.keys.length || !to.primary) {
@@ -57,16 +64,36 @@ export function otherDesign({ pair, primary, corners, bench }: OtherDesignOpts):
       return;
     }
     const { doc, keys, base } = to.asked;
+    const on = { bench: bench(), primary: to.primary };
     evaluator.request(
       { kind: 'run', doc, keys: [...keys], ...(base ? { base } : {}), settings: to.settings },
-      { bench: bench(), primary: to.primary, about: to },
-      (runs, from) => (answer = { to: from.about, runs }),
+      { ...on, about: to },
+      (runs, { about, job }) => (answer = { to: about, runs, question: { ...on, job, runs } }),
       () => (answer = { to, runs: [] }),
     );
   });
   /** The runs of the design. Undefined while they are calculated. */
   const runs = $derived(!asked?.keys.length ? [] : answer?.to === asking ? answer.runs : undefined);
-  const design = $derived(counted && calculatedDesign(counted, runs ?? [], primary()));
+  const errors = errorHost({
+    evaluator,
+    question: () => (runs ? answer?.question : undefined),
+    first: () => asked?.base,
+    paused: () => false,
+    pointName: () => '',
+    missesOnly: true,
+  });
+  const compared = $derived(
+    asked && runs?.length
+      ? withTableErrors(
+          asked.doc,
+          runs,
+          ({ key }) =>
+            (_, end) =>
+              errors.forVerdict(runs, { key, ...(end ? { rangeEnd: end } : {}) }),
+        )
+      : [],
+  );
+  const design = $derived(counted && calculatedDesign(counted, compared, primary(), errors));
 
   return {
     get design() {

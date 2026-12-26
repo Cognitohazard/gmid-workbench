@@ -176,6 +176,20 @@ describe('the results of two designs', () => {
     expect(missedIn(missed).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
     expect(whyNot(missed, device)).toBeUndefined();
 
+    // A miss that is smaller than the error of the table makes the design borderline.
+    const runs = missed.runs.map((run) => ({
+      ...run,
+      points: run.points.map((p) => ({
+        ...p,
+        verdict: { ...p.verdict!, verdict: 'borderline' as const, notCompared: undefined },
+      })),
+    }));
+    const near = calculatedDesign(missed, runs, device, {
+      check: () => ({ within: { margin: '−1 %', error: '2 %' } }),
+    });
+    expect(near.verdict).toBe('borderline');
+    expect(missedIn(near).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
+
     const at = (lhs: string): Design => designOf(amplifier({ checks: [{ ...first, lhs }] }));
     const open = at('A0*sqrt(-1)');
     expect(open.verdict).toBe('undetermined');

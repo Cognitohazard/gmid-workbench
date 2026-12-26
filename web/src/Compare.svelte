@@ -19,6 +19,7 @@
   import { EXAMPLE, pairOf, shownTitle, type DesignList } from './designs';
   import { differenceRows, differsHtml, isEvaluatedDifferently } from './differences';
   import Differences from './Differences.svelte';
+  import type { ErrorHost } from './errorHost.svelte';
   import {
     calculatedDesign,
     pairedConditions,
@@ -40,6 +41,7 @@
     counted,
     rows,
     runs,
+    errors,
     isCalculating,
     before,
     designs,
@@ -53,6 +55,8 @@
     rows: FileRows;
     /** The runs of the present design as it is now. Empty while there are none. */
     runs: readonly ConditionRun[];
+    /** The errors of the table in the present design. */
+    errors: Pick<ErrorHost, 'check'>;
     /** Whether the present design is being calculated. */
     isCalculating: boolean;
     /** The design before the last change. */
@@ -170,6 +174,7 @@
       { counted, rows },
       paired ? runs.filter((r) => paired.isPaired(r.key)) : runs,
       present,
+      errors,
     ),
   );
   /** Whether each of the two is being calculated. The two columns then stand at different conditions, or
@@ -208,9 +213,9 @@
 
 {#snippet verdict({ verdict: word }: Design, isWaiting: boolean)}
   <span class="cell" role="cell">
-    {#if isWaiting}<span class="none" role="status">calculating</span>
-    {:else if word}<strong class={LOOK[word].cls} data-word>{VERDICT_WORDS[word]}</strong>
-    {:else}<span class="none">{VERDICT_WORDS['not-calculated']}</span>{/if}
+    {#if isWaiting || word === 'calculating'}<span class="none" role="status">calculating</span>
+    {:else if word === 'not-calculated'}<span class="none">{VERDICT_WORDS[word]}</span>
+    {:else}<strong class={LOOK[word].cls} data-word>{VERDICT_WORDS[word]}</strong>{/if}
   </span>
 {/snippet}
 

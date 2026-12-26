@@ -33,7 +33,7 @@
     heads: readonly [string, string];
     /** What stands below each head. */
     notes?: readonly [string, string];
-    /** The present design: its sheet, its rows, and its last calculation. */
+    /** The present design: its sheet, its rows, and the runs that its verdict comes from. */
     counted: CountedFile;
     rows: FileRows;
     runs: readonly ConditionRun[];
@@ -60,12 +60,17 @@
     corners: () => bench.corners,
     bench: () => bench,
   });
+  /** The verdict of the present design on the screen. */
   const verdict = $derived(calculatedDesign({ counted, rows }, runs, bench.primary).verdict);
   const next = $derived(other.design?.verdict);
   /** What says why the design with the other version has its verdict. It is what the sheet leaves open, the
    *  requirements that it misses, or the first point without an answer. */
   const open = $derived(other.design && openEntries(other.design.rows));
-  const missed = $derived(other.design && next === 'non-compliant' ? missedIn(other.design) : []);
+  const missed = $derived(
+    other.design && (next === 'non-compliant' || next === 'borderline')
+      ? missedIn(other.design)
+      : [],
+  );
   const why = $derived(
     other.design && !open && !missed.length ? whyNot(other.design, bench.primary) : undefined,
   );
@@ -87,9 +92,9 @@
   {#if moved.takenOutHtml}
     <p data-taken-out>{taker} takes out {@html moved.takenOutHtml}.</p>
   {/if}
-  {#if isCalculating || other.isCalculating}
+  {#if isCalculating || other.isCalculating || verdict === 'calculating' || next === 'calculating'}
     <p class="none" role="status">calculating {subject}</p>
-  {:else if next && verdict && next !== verdict}
+  {:else if next && next !== 'not-calculated' && verdict !== 'not-calculated' && next !== verdict}
     <p data-verdict-change>
       <span class="g {wordClass(next)}" aria-hidden="true">{LOOK[next].glyph}</span>
       With {version}, {subject} is {VERDICT_WORDS[next]}{#if open}: {countText(

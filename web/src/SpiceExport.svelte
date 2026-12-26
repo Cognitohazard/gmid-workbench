@@ -18,7 +18,7 @@
   } from '@gmid/mostab-core';
   import { lookOf, wordOf, type ShownVerdict } from './verdict';
   import { disabledWhy } from './disabled';
-  import { copyText, download } from './export';
+  import { copyText, download, fileNameOf } from './export';
   import {
     asGivenText,
     draftOf,
@@ -190,14 +190,7 @@
   const look = $derived(lookOf(verdict));
   /** Whether the panel gives a reason to quote. */
   const quoted = $derived(!!refusal && refusal.atFields.length + refusal.reasons.length > 0);
-  const file = $derived(
-    `${
-      title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') || 'sheet'
-    }.${form.extension}`,
-  );
+  const file = $derived(`${fileNameOf(title)}.${form.extension}`);
   /** Wires the netlist holds or leaves to the outside that the sheet gives no level: the text says
    *  so in a comment, and a simulator needs a source there. */
   const unleveled = $derived(

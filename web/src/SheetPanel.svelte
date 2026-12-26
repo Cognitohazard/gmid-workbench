@@ -200,6 +200,7 @@
     openDesign,
     openPair,
     ownDesigns,
+    shownTitle,
     withEmpty,
     withOpen,
     withOwnVersion,
@@ -2072,7 +2073,7 @@
   const presentDesign = $derived({
     counted: host.counted,
     rows: host.rows,
-    runs: answeredRun?.runs ?? [],
+    runs: answeredRun ? runs : [],
     isCalculating: !answeredRun && evaluator.busy('run'),
     bench,
   });
@@ -2254,9 +2255,14 @@
   /** The sheet without numbers, for another design of the same circuit. */
   const exportSheet = (): void =>
     saveJson(`${pair.sheet.title} sheet`, sheetFile.writeSheet(pair.sheet));
-  /** The design in one file with its sheet, so it opens where the sheet is not in a library. */
-  const exportDesign = (): void =>
-    saveJson(pair.sheet.title, sheetFile.writeProject(sheetFile.projectOf(pair)));
+  /** The design in one file with its sheet, so it opens where the sheet is not in a library. The name of the
+   *  file has the one of the design, unless it is the only design of the designer. */
+  function exportDesign(): void {
+    const { title } = pair.sheet;
+    const isOnly = ownDesigns(list).every(({ id }) => id === list.open);
+    const name = isOnly ? title : `${title} ${shownTitle(pair.design.title)}`;
+    saveJson(name, sheetFile.writeProject(sheetFile.projectOf(pair)));
+  }
 
   /** The example of the sheet, while the design has no numbers. */
   const example = $derived(sheetFile.isEmpty(pair.design) ? examplePair(list) : undefined);
@@ -3048,6 +3054,7 @@
 {#snippet keepAndCompare()}
   <KeepAndCompare
     {...presentDesign}
+    {errors}
     before={host.before}
     designs={list}
     {onDesigns}

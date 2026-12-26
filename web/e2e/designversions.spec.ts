@@ -54,7 +54,6 @@ test('a design with an earlier version of the sheet takes the newer one, and und
   await expect(mark).toHaveCount(0);
   await trigger.click();
   await expect(line('kept')).toContainText(/ · older version$/);
-  await expect(line('example')).not.toContainText('older version');
   await line('kept').click();
 
   await expect(mark).toHaveText('newer version');
@@ -126,6 +125,39 @@ test('a design keeps its own version of the sheet until the sheet changes again'
   await expect(panel.locator('[data-verdict-change]')).toHaveText(
     /\?\s+With the newer version, kept \d\d:\d\d is undetermined: Av gives no number\.$/,
   );
+});
+
+test('a design has one verdict on the screen, with the newer version and beside another design', async ({
+  page,
+}) => {
+  const { type } = await open(page, whole());
+  const { mark, panel, button, pick } = versions(page);
+  const verdict = shown(page).locator('[data-feasibility]');
+  // The length lies between two stored ones, so the gain of 23.69 dB has a table error of a few percent.
+  await type('L of M1', '300n');
+  await type('Av', '23.6');
+  await button('Keep').click();
+  // The gain is 23.56 dB now.
+  await typeEquation(page, 'Av', 'Av = 0.985*M1.gm*Rout');
+  await expect(verdict).toHaveText('◐ borderline');
+
+  await pick('kept');
+  await expect(verdict).toHaveText('✓ feasible');
+  await mark.click();
+  const change = panel.locator('[data-verdict-change]');
+  await expect(change).toHaveText(
+    /^\s*◐\s+With the newer version, kept \d\d:\d\d is borderline: Av\s*$/,
+  );
+  await panel.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(verdict).toHaveText('◐ borderline');
+
+  await button('Compare').click();
+  const compare = shown(page).locator('[data-compare-panel]');
+  await compare.locator('.qtrigger').click();
+  await compare.getByRole('option', { name: 'before the last change' }).click();
+  await expect(compare.locator('[data-verdicts]')).toHaveText(/feasible\s*borderline/);
+  const gain = compare.locator('[data-result]', { hasText: 'Av' });
+  await expect(gain.locator('.g')).toHaveText(['!', '◐']);
 });
 
 test('the panel with the two versions is as wide as the head of the sheet on a phone', async ({
