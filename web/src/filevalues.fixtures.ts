@@ -12,9 +12,10 @@ import {
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
-import { fileRows, noValueWords, type CountedFile, type ShownValue } from './filerows';
+import { countedOf, fileRows, noValueWords, type ShownValue } from './filerows';
 import { fileValues } from './filevalues';
 import { htmlPlain } from './labels';
+import { pairOf } from './pairs.fixtures';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -60,15 +61,15 @@ export const ota = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileS
   }) as FileSheet;
 
 const columns = namesOnTable(table);
-/** A file as it is opened, before the calculation. */
-export function opened(file: FileSheet, outside?: readonly TypedOutside[]) {
-  const { lines, findings } = sheetFile.readSheet(file);
-  const count = sheetFile.countStatements(lines!);
-  const counted: CountedFile = { file, lines: lines!, findings, count };
+const paired = (sheet: FileSheet | sheetFile.Pair): sheetFile.Pair =>
+  'design' in sheet ? sheet : pairOf(sheet);
+/** A sheet as it is opened, before the calculation. One with numbers in it gets a design that holds them. */
+export function opened(sheet: FileSheet | sheetFile.Pair, outside?: readonly TypedOutside[]) {
+  const counted = countedOf(paired(sheet))!;
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, outside }) };
 }
-/** A file after the calculation on a table: its rows, and what stands in them. */
-export function shown(file: FileSheet, on: DeviceTable = table) {
+/** A sheet after the calculation on a table: its rows, and what stands in them. */
+export function shown(file: FileSheet | sheetFile.Pair, on: DeviceTable = table) {
   const [device] = groupDevices([on]);
   const { lines } = opened(file).counted;
   const options = { operatingPoint: true };

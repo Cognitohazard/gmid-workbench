@@ -3,7 +3,13 @@
   // them, and its noise and matching. The numbers come from sizing.svelte.ts. A transistor of a sheet has
   // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
   // what sets it.
-  import { feasibleText, formatQuantity, lengthText, paramLabelOf } from '@gmid/mostab-core';
+  import {
+    addressOf,
+    feasibleText,
+    formatQuantity,
+    lengthText,
+    paramLabelOf,
+  } from '@gmid/mostab-core';
   import { tick } from 'svelte';
   import { limitsOf, spokenRange } from './choicerange';
   import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
@@ -299,7 +305,7 @@
   {@const hasNone = choices.searched?.has(name) === false}
   {@const text = range ? feasibleText(range, p) : hasNone ? 'no range given' : ''}
   {@const { low, high } = limitsOf(range)}
-  <div class="reach" data-reach={name}>
+  <div class="reach" data-reach={addressOf(name)}>
     <FeasibleBar
       spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
       {value}
@@ -315,7 +321,7 @@
       <span
         >{#if low}<LimitName words={limitOf(low)} side="low" />{/if}</span
       >
-      <span class="between" data-range={name}
+      <span class="between" data-range={addressOf(name)}
         >{#if choices.isAsked(name)}finding…
           <button type="button" class="stop" onclick={choices.stop}>stop</button
           >{:else}{text}{/if}</span

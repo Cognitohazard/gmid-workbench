@@ -1,16 +1,13 @@
 <script lang="ts">
-  // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
+  // The Design tab of a sheet file. The requirements and the equations stand on the left, with the values
+  // that only equations read. On the right
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
   import {
-    andList,
-    fingersOf,
     GROUND,
     nodeVoltageName,
     quantityLabel,
     sheetFile,
     type DeviceLookup,
-    type Limit,
-    type WorksOver as FoundRange,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
   import { placesOf } from './canvas';
@@ -22,37 +19,35 @@
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
   import { GM_ID } from './dashboard';
-  import { describeBinding, listedBinding, type DeviceOption } from './families';
+  import { bindingWords, listedBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import { idOf, type FieldView } from './filefields';
+  import { idOf, nodeRowId, type FieldView } from './filefields';
   import {
     ELEMENT_WORDS,
     inWords,
+    MARKS,
     markOf,
     nodeName,
-    nodeRowId,
     setByOptions,
+    type BlockRow,
     type FieldOffer,
     type FileRows,
     type OutsideRow,
     type TransistorRow,
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
-  import { escapeHtml, htmlPlain, qLabel } from './labels';
+  import { escapeHtml, htmlPlain, mathText, qLabel } from './labels';
   import { isNarrow } from './narrow';
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
+  import { notesText } from './rownotes';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
-  import { disabledWhy } from './disabled';
-  import { CONTROL_HELP } from './help';
-  import type { LimitWords } from './LimitName.svelte';
-  import type { RangeQueue } from './rangeQueue.svelte';
+  import OtherFingers from './OtherFingers.svelte';
+  import Reach from './Reach.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
   import Voltages, { type Effects } from './Voltages.svelte';
-  import WorksOver from './WorksOver.svelte';
-  import { worksOverRow } from './worksoverrow';
 
   let {
     host,
@@ -99,13 +94,7 @@
     simplified?: Pick<ComponentProps<typeof SimplifiedCircuit>, 'report' | 'noReport' | 'decides'>;
     effects: Effects;
     /** How far each value from outside the circuit can go. */
-    reach?: {
-      readonly ranges: RangeQueue<FoundRange>;
-      /** A requirement that ends a range, in words. */
-      readonly limitOf: (l: Limit) => LimitWords;
-      /** Why no range can be calculated now. */
-      readonly notReady: string;
-    };
+    reach?: ComponentProps<typeof Reach>['reach'];
     /** What stands under the field of a value that the search finds, by the name of the value. */
     searched?: Snippet<[string]>;
     /** What the designer has to know of a value that was found, by its name: a length that is worth a
@@ -122,10 +111,17 @@
   type Path = sheetFile.EntryPath;
   type ErrorMarkOf = ComponentProps<typeof ErrorMark>['mark'];
 
+  /** Whether a field shows the unit of its value. A gm/ID reads as a plain number. */
+  const hasUnit = ({ unit }: FieldView): boolean => unit !== '1/V' && unit !== 'S/A';
+
   /** What the row of a transistor shows of the design. */
   const SHOWN = ['W', 'id', 'vgs', 'vds'] as const;
 
-  const file = $derived(host.counted!.file);
+  const uid = $props.id();
+  /** The id on the page of the message at a field. */
+  const messageIdOf = (field: string): string => `${uid}-${field}`;
+
+  const { file, pair } = $derived(host.counted!);
   const nodes = $derived(
     [...sheetFile.nodesOf(file)]
       .map(nodeName)
@@ -159,8 +155,9 @@
   /** Types an end of the operating range. Without both ends the range closes. */
   function typeEnd(path: Path, text: string): string | undefined {
     const refused = host.type(path, text);
-    if (refused === undefined && sheetFile.at(host.counted!.file, path.slice(0, 3)) === undefined)
-      void focusOpener(idOf(path.slice(0, 3)));
+    const id = idOf(path.slice(0, -1));
+    const isOpen = rows.outside.some((r) => r.range && idOf(r.rangePath!) === id);
+    if (refused === undefined && !isOpen) void focusOpener(id);
     return refused;
   }
 
@@ -222,6 +219,11 @@
     if (id !== undefined) void focusOpener(id);
   }
   const make = (change: sheetFile.Change): string | undefined => host.make(change);
+  /** Makes the correction of a message. Its button goes with the message, so the cursor goes to the
+   *  field. */
+  function correct(id: string, change: sheetFile.Change): void {
+    if (make(change) === undefined && element('data-field', id)) void focusField(id);
+  }
 
   // ── The forms of the parts
   /** The node that a typed name stands for. */
@@ -239,18 +241,18 @@
 
   /** The devices that a transistor can have. Without one, the calculation takes the active device or the
    *  one device of its type. */
-  function deviceField(type: unknown, stored: string): PartField {
+  function deviceField(type: unknown, stored: string, of?: string): PartField {
     const binding = listedBinding(stored, deviceOf);
     const loaded = devices.filter((d) => d.type === undefined || d.type === type);
-    const isLoaded = !binding || loaded.some((d) => d.binding === binding);
+    const isListed = !binding || loaded.some((d) => d.binding === binding);
     return {
-      key: 'device',
-      label: 'table',
+      key: of ?? 'device',
+      label: of === undefined ? 'table' : `table of ${of}`,
       value: binding,
       options: [
         ['', 'automatic'],
         ...loaded.map((d) => [d.binding, d.label] as const),
-        ...(isLoaded ? [] : [[binding, `${describeBinding(binding)} (not loaded)`] as const]),
+        ...(isListed ? [] : [[binding, bindingWords(binding, deviceOf)] as const]),
       ],
     };
   }
@@ -266,6 +268,8 @@
     // A second placement has the device of the first one.
     ...('placed' in t ? [] : [deviceField(t.type, typeof t.device === 'string' ? t.device : '')]),
   ];
+  const blockFields = ({ tables }: BlockRow): PartField[] =>
+    tables.map(({ way, type, device }) => deviceField(type, device, way));
   const endsOf = (path: Path): readonly string[] =>
     (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];
   const endFields = ([a, b]: readonly string[]): PartField[] => [
@@ -286,40 +290,48 @@
   }
 
   function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
-    if (key === 'name') return make(sheetFile.rename(file, 'part', row.name, text));
-    if (key === 'device')
-      return make(sheetFile.setKey(file, [...row.path, key], text || undefined));
-    if (key !== 'type') return make(sheetFile.setKey(file, [...row.path, key], nodeOf(text)));
+    if (key === 'name') return make(sheetFile.rename(pair, 'part', row.name, text));
+    if (key === 'device') return make(sheetFile.setTable(pair, [row.name], text));
+    if (key !== 'type') return make(sheetFile.setKey(pair, [...row.path, key], nodeOf(text)));
     // A device of the other type can't stay.
-    const without = sheetFile.withEntry(file, [...row.path, 'device'], undefined);
-    return make(sheetFile.setKey(without, [...row.path, key], text));
+    const without = sheetFile.setTable(pair, [row.name], '');
+    return make(
+      'pair' in without ? sheetFile.setKey(without.pair, [...row.path, key], text) : without,
+    );
   }
 
   function setElement(path: Path, name: string, key: string, text: string): string | undefined {
-    if (key === 'name') return make(sheetFile.rename(file, 'part', name, text));
-    return make(sheetFile.setKey(file, [...path, 'between', Number(key)], nodeOf(text)));
+    if (key === 'name') return make(sheetFile.rename(pair, 'part', name, text));
+    return make(sheetFile.setKey(pair, [...path, 'between', Number(key)], nodeOf(text)));
   }
 
   function setOutside(row: OutsideRow, key: string, text: string): string | undefined {
     if (key !== 'word') return setElement(row.path.slice(0, 2), row.part!, key, text);
-    return make(sheetFile.setKey(file, row.wordPath!, text || undefined));
+    return make(sheetFile.typeWord(pair, row.path, text));
   }
 
-  const addTransistor = ({ name, type, d, g, s, b, device }: Readonly<Record<string, string>>) =>
-    make(
-      sheetFile.add(file, 'transistors', {
-        name,
-        type: type === 'p' ? 'p' : 'n',
-        d: nodeOf(d),
-        g: nodeOf(g),
-        s: nodeOf(s),
-        b: nodeOf(b),
-        ...(device ? { device } : {}),
-      }),
-    );
+  function addTransistor({
+    name,
+    type,
+    d,
+    g,
+    s,
+    b,
+    device,
+  }: Readonly<Record<string, string>>): string | undefined {
+    const added = sheetFile.add(pair, 'transistors', {
+      name,
+      type: type === 'p' ? 'p' : 'n',
+      d: nodeOf(d),
+      g: nodeOf(g),
+      s: nodeOf(s),
+      b: nodeOf(b),
+    });
+    return make('pair' in added && device ? sheetFile.setTable(added.pair, [name], device) : added);
+  }
   const addComponent = ({ name, kind, 0: from, 1: to, place }: Readonly<Record<string, string>>) =>
     make(
-      sheetFile.add(file, 'elements', {
+      sheetFile.add(pair, 'elements', {
         name,
         kind: kind as sheetFile.FileElement['kind'],
         between: [nodeOf(from), nodeOf(to)],
@@ -330,13 +342,13 @@
   function removePart(path: Path): void {
     close();
     host.canvas.row = undefined;
-    make(sheetFile.remove(file, path));
+    make(sheetFile.remove(pair, path));
   }
 
   const renameNode =
     (from: string) =>
     (_key: string, to: string): string | undefined => {
-      const refused = make(sheetFile.rename(file, 'node', from, nodeOf(to)));
+      const refused = make(sheetFile.rename(pair, 'node', from, nodeOf(to)));
       if (refused !== undefined) return refused;
       if (isPicked(nodeRowId(from))) host.canvas.row = nodeRowId(to);
       editing = nodeRowId(to);
@@ -351,20 +363,11 @@
   );
   /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
   const canTakeWidths = $derived(sheetFile.unsizedTransistors(file).some((name) => name in widths));
-  /** The models that the loaded tables describe with other fingers than the netlist. */
-  const others = $derived(
-    sheetFile.otherFingers(file, stated ?? {}, (t) => {
-      const on = 'device' in t && typeof t.device === 'string' ? deviceOf(t.device) : undefined;
-      const loaded = on ? fingersOf(on) : [];
-      return loaded.length ? loaded : undefined;
-    }),
-  );
-
   /** Does what an entry of the list under an empty field says. */
   function take(view: FieldView, { instead, source }: FieldOffer): void {
     if (source) {
       const path = ['elements', file.elements?.length ?? 0, 'value'];
-      if (make(sheetFile.add(file, 'elements', source)) === undefined) void focusField(idOf(path));
+      if (make(sheetFile.add(pair, 'elements', source)) === undefined) void focusField(idOf(path));
       return;
     }
     host.find(view.path, instead);
@@ -382,7 +385,7 @@
 
   /** Gives transistors sizes of their own, and goes to the first field that they get. */
   function untie(indices: readonly number[]): void {
-    make(sheetFile.untie(file, indices));
+    make(sheetFile.untie(pair, indices));
     void focusField(idOf(['transistors', indices[0], 'L']));
   }
 
@@ -405,18 +408,18 @@
 
   /** Gives each input of a pair a value of its own, and goes to the field of the second one. */
   function untieInputs([first, second]: readonly string[]): void {
-    make(sheetFile.untieInputs(file, first));
+    make(sheetFile.untieInputs(pair, first));
     void focusField(idOf(['imposed', second]));
   }
 
   /** Gives an input the value of the other one of its pair, and goes to the field that is left. */
   function tieInputs(node: string, other: string): void {
-    make(sheetFile.tieInputs(file, node));
+    make(sheetFile.tieInputs(pair, node));
     void focusField(idOf(['imposed', other]));
   }
 
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
-    setByOptions(file, row, quantity).map((o) => ({
+    setByOptions(pair, row, quantity).map((o) => ({
       value: o.quantity,
       label: o.quantity,
       meaning: inList(quantityLabel(o.quantity.toLowerCase())),
@@ -426,7 +429,8 @@
 
 {#snippet message(id: string)}{@const wrong = rows.messages.get(id)}{#if wrong}<FileMessage
       message={wrong}
-      onMake={(change) => void make(change)}
+      id={messageIdOf(id)}
+      onMake={(change) => correct(id, change)}
     />{/if}{/snippet}
 
 <!-- A field with its unit, and under it in grey what gives a value that is not typed. -->
@@ -449,6 +453,7 @@
         hint={options.hint}
         size={options.size}
         isWrong={rows.messages.has(view.id)}
+        messageId={messageIdOf(view.id)}
         onType={options.onType ?? ((text) => host.type(view.path, text))}
         offersNow={() => rows.offersAt(view)}
         onPick={(offer) => take(view, offer)}
@@ -480,6 +485,32 @@
     onpointerdown={keepCursor}
     onclick={() => insertName(inLine) || toggleForm(id)}>{@html nameHtml}</button
   >{/snippet}
+
+<!-- What a row shows only where it is open: the ranges of its typed values, and the notes of the author. -->
+{#snippet whenOpen(
+  id: string,
+)}{#each rows.typedRanges.filter(({ row }) => row === id) as { param, ofHtml, min, max } (param)}<div
+      class="below between"
+      data-typed-range={param}
+    >
+      <span
+        >{#if ofHtml}{@html ofHtml}{/if} from</span
+      >
+      {@render field(min, { hasUnit: false })} to {@render field(max, {
+        hasUnit: hasUnit(max),
+      })}
+    </div>
+    {@render below(min.id)}{@render below(max.id)}{/each}{@render authorNotes(id)}{/snippet}
+
+<!-- What the author of the sheet wrote about a row. -->
+{#snippet authorNotes(
+  id: string,
+)}{#each rows.authorNotes.get(id) ?? [] as { ofHtml, text }, i (i)}<p
+      class="below author"
+      data-author-note
+    >
+      {@html (ofHtml ? `${ofHtml}: ` : '') + mathText(text)}
+    </p>{/each}{/snippet}
 
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
@@ -519,7 +550,7 @@
         <span class="tie">
           {#if factor}W is {@render field(factor, {
               size: 'short',
-              onType: (text) => make(sheetFile.typeFactor(file, row.index, text)),
+              onType: (text) => make(sheetFile.typeFactor(pair, row.index, text)),
             })} × {of}{:else if canScale}<button
               type="button"
               class="open"
@@ -566,6 +597,7 @@
       ),
     )}
     {@render below(id)}
+    {@render misses(row.name)}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
@@ -578,6 +610,7 @@
           onClose={close}
         />
       </div>
+      {@render whenOpen(id)}
     {/if}
   </div>
 {/snippet}
@@ -591,12 +624,24 @@
       </div>{/if}{#if rows.unitNotes.has(id)}<p class="below near" data-unit-note>
         {rows.unitNotes.get(id)}
       </p>{/if}{@const note = rows.lengthNotes.get(id)}{#if note}<div class="below">
-        <FileMessage message={note} isNote onMake={(change) => void make(change)} />
+        <FileMessage message={note} isNote onMake={(change) => correct(id, change)} />
       </div>{/if}{/if}{/snippet}
 
 {#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
       <ErrorReason {mark} />
     </div>{/if}{/snippet}
+
+<!-- A transistor out of its region, or narrower than its table allows. One that passes says nothing. -->
+{#snippet misses(part: string)}{#each values.missesOf(part) as miss (miss.what)}
+    {@const [look, glyph, words] = MARKS[miss.status]}
+    <p class="below miss" data-miss={miss.what}>
+      <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
+      {miss.what}
+      {#if miss.valueHtml}{@html miss.valueHtml}{/if}
+      <span class:neg={look === 'fail'} class:near={look === 'near'}>{@html miss.marginHtml}</span
+      >{@html miss.whereHtml ? ` at ${miss.whereHtml}` : ''}{#if miss.error}, within its table error
+        of {miss.error}{/if}
+    </p>{/each}{/snippet}
 
 <!-- What the designer has to know of a value that was found, under its row. -->
 {#snippet foundHint(param: string, isUnderField = false)}{@const hintHtml =
@@ -622,41 +667,12 @@
   {@render reason(values.foundFor(view)?.mark)}
 {/snippet}
 
-<!-- How far the value of a row can go. The button that starts the search stands in the first row that has no
-     answer yet. -->
-{#snippet reached({ param, word }: OutsideRow)}
-  {@const p = host.counted!.lines.params.find(({ name }) => name === param)}
-  {@const range = param === undefined ? undefined : reach?.ranges.range(param)}
-  {#if reach && param !== undefined && (range || param === unreached[0])}
-    <span class="reach" data-works-over={param} tabindex="-1">
-      <span class="narrow">works over, with these sizes</span>
-      {#if range && p}<WorksOver
-          label={word}
-          row={worksOverRow(range, p)}
-          limitOf={reach.limitOf}
-        />
-      {:else}
-        {@const { ranges, notReady } = reach}
-        <button
-          type="button"
-          class="btn"
-          title={CONTROL_HELP.findReach}
-          data-find-reach
-          use:disabledWhy={{ reason: ranges.ready ? null : notReady, inline: true }}
-          onclick={() => (ranges.finding ? ranges.stop() : ranges.find(unreached))}
-          >{ranges.finding ? 'Stop' : 'Find how far each can go'}</button
-        >
-      {/if}
-    </span>
-  {/if}
-{/snippet}
-
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
   {@const rowId = idOf(row.path.slice(0, 2))}
   <div class="row orow" data-row={rowId} data-is-picked={isPicked(rowId) || undefined}>
     <span class="what">
-      {#if row.wordPath || row.part}
+      {#if row.canRename || row.part}
         {@render nameButton(
           id,
           `${escapeHtml(row.word)}${row.nameHtml ? ` ${row.nameHtml}` : ''}`,
@@ -693,7 +709,13 @@
           onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
         >{/if}
     </span>
-    {@render reached(row)}
+    {#if reach && row.param !== undefined}<Reach
+        param={row.param}
+        word={row.word}
+        {reach}
+        {unreached}
+        lines={host.counted!.lines}
+      />{/if}
     {@render under(row.field, true)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
@@ -701,7 +723,7 @@
         <PartForm
           label={row.word}
           fields={[
-            ...(row.wordPath ? [{ key: 'word', label: 'what it is', value: row.word }] : []),
+            ...(row.canRename ? [{ key: 'word', label: 'what it is', value: row.word }] : []),
             ...(row.part ? [{ key: 'name', label: 'name', value: row.part }] : []),
             ...(row.part ? endFields(endsOf(row.path)) : []),
           ]}
@@ -711,24 +733,9 @@
           onClose={close}
         />
       </div>
+      {@render whenOpen(rowId)}
     {/if}
   </div>
-{/snippet}
-
-<!-- The sheet is then sized on tables of another transistor than the netlist has. -->
-{#snippet fingers()}
-  {#if others.length}
-    <details class="fingers" data-other-fingers>
-      <summary
-        ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
-          others.map((o) => o.model),
-        )}</summary
-      >
-      {#each others as o (o.model)}
-        <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
-      {/each}
-    </details>
-  {/if}
 {/snippet}
 
 <div
@@ -743,11 +750,12 @@
     <section class="requirements" aria-label="Requirements">
       <h3><span>Requirements {@render tableError?.('requirements')}</span></h3>
       <Requirements
-        {file}
+        counted={host.counted!}
         {rows}
         {field}
         {under}
         {below}
+        {authorNotes}
         numberFor={values.numberFor}
         resultFor={values.resultFor}
         onChange={make}
@@ -757,16 +765,37 @@
     <section class="equations" aria-label="Equations">
       <h3><span>Equations {@render tableError?.('equations')}</span></h3>
       <Equations
-        {file}
+        counted={host.counted!}
         {rows}
-        {field}
-        {under}
         {below}
+        {authorNotes}
         {valueFor}
         numberFor={values.numberFor}
         listOf={values.listOf}
         onChange={make}
       />
+      {#if rows.values.length}
+        <h4>Other values</h4>
+        {#each rows.values as view (view.id)}
+          {@const path = view.path.slice(0, 2)}
+          {@const id = idOf(path)}
+          {@const name = String(sheetFile.at(file, [...path, 'name']))}
+          <div class="row vrow" data-row={id}>
+            {@render nameButton(
+              id,
+              view.labelHtml,
+              notesText(rows.authorNotes.get(id)) ?? `${name} in the file`,
+              name,
+            )}
+            {@render field(view)}
+            {@render under(view)}
+            {#if editing === id}
+              <p class="below author"><code>{name}</code></p>
+              {@render whenOpen(id)}
+            {/if}
+          </div>
+        {/each}
+      {/if}
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
     <div class="simplified">
@@ -802,7 +831,7 @@
       {@render tools?.()}
     </div>
     {#if isOnCanvas}
-      {@render fingers()}
+      <OtherFingers {file} {stated} {deviceOf} />
       <div class="drawing">
         <Canvas
           bind:show={host.canvas.show}
@@ -839,7 +868,7 @@
               class="link"
               title="Give each transistor that no other one sizes its width in the netlist"
               onclick={() => {
-                make(sheetFile.takeWidths(file, widths));
+                make(sheetFile.takeWidths(pair, widths));
                 void focusOpener('widths');
               }}
               data-take-widths>take W from the netlist</button
@@ -852,7 +881,7 @@
           >
         </span>
       </h3>
-      {#if !isOnCanvas}{@render fingers()}{/if}
+      {#if !isOnCanvas}<OtherFingers {file} {stated} {deviceOf} />{/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>
@@ -938,6 +967,7 @@
                   onClose={close}
                 />
               </div>
+              {@render whenOpen(id)}
             {/if}
           </div>
         {/each}
@@ -975,6 +1005,7 @@
                   onClose={close}
                 />
               </div>
+              {@render whenOpen(id)}
             {/if}
           </div>
         {/each}
@@ -1010,16 +1041,37 @@
           {@const id = idOf(row.path)}
           <div class="row brow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             <span class="what"
-              ><span class="name plain">{row.name}</span>
+              >{@render nameButton(
+                id,
+                escapeHtml(row.name),
+                'Give its transistors their tables',
+                `${row.name}.`,
+              )}
               <span class="ends">{[row.sheet, row.ports].filter(Boolean).join(', ')}</span></span
             >
             <span class="params">
               {#each row.fields as view (view.id)}
-                <span class="param">{@html qLabel(String(view.path[3]))} {@render field(view)}</span
+                <span class="param"
+                  >{@html qLabel(String(view.path[3]))}
+                  {@render field(view, { hasUnit: hasUnit(view) })}</span
                 >
                 {@render under(view)}
               {/each}
             </span>
+            {@render misses(row.name)}
+            {#if editing === id}
+              <div class="below">
+                <PartForm
+                  label={row.name}
+                  fields={blockFields(row)}
+                  nodes={[]}
+                  onSet={(way, text) =>
+                    make(sheetFile.setTable(pair, [`${row.name}.${way}`], text))}
+                  onClose={close}
+                />
+              </div>
+              {@render whenOpen(id)}
+            {/if}
           </div>
         {/each}
       </section>
@@ -1166,8 +1218,13 @@
   button.name:hover {
     color: var(--accent);
   }
-  .orow .name {
+  :is(.orow, .vrow) .name {
     font-weight: 400;
+  }
+  h4 {
+    margin: var(--s-3) 0 0;
+    font: var(--t-head);
+    color: var(--muted);
   }
 
   /* ---------- The rows */
@@ -1240,6 +1297,9 @@
     --field-width: 3.75rem;
     grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
   }
+  .vrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
   .nrow {
     grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
   }
@@ -1260,18 +1320,37 @@
     margin: 0 0 var(--s-1);
     color: var(--near);
   }
+  .miss {
+    margin: 0 0 var(--s-1);
+  }
+  .miss .neg {
+    color: var(--fail);
+  }
   .hint {
     margin: 0 0 var(--s-1);
+    color: var(--muted);
+  }
+  .author {
+    margin: var(--s-1) 0 0;
+    font: var(--t-note);
+    white-space: pre-line;
     color: var(--muted);
   }
   .orow .underfield {
     grid-column: 2 / -1;
   }
-  .reach {
+  .head .reach {
     text-align: center;
   }
   .trow .underfield {
     grid-column: 3 / -1;
+  }
+  /* A wrap never parts a name from its field. */
+  .param {
+    white-space: nowrap;
+  }
+  .param .note {
+    white-space: normal;
   }
   .fieldcell {
     display: inline-flex;
@@ -1284,23 +1363,6 @@
   }
   .note .link {
     font: inherit;
-  }
-  .fingers {
-    margin: var(--s-1) 0;
-    overflow-wrap: anywhere;
-  }
-  /* A second line starts where the text starts, as the reason under it does. */
-  .fingers summary {
-    padding-left: 1.2em;
-    text-indent: -1.2em;
-    cursor: pointer;
-  }
-  .fingers .g {
-    text-indent: 0;
-  }
-  .fingers p {
-    margin: 0 0 0 1.2em;
-    color: var(--muted);
   }
   .between {
     display: flex;
@@ -1394,16 +1456,9 @@
       grid-template-columns: minmax(0, 1fr) auto;
     }
     .orow .range,
-    .orow .reach,
+    .orow > :global([data-works-over]),
     .orow .underfield {
       grid-column: 1 / -1;
-    }
-    .reach {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--s-1) var(--s-2);
     }
   }
 </style>

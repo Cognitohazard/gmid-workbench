@@ -430,7 +430,7 @@ test('a session saved in the Sizer opens in the Viewer with its transistor and i
   await storedTables(page, 1);
   // What an earlier build stored: the open view, the typed text and the lengths of each chart.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4')!) as {
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5')!) as {
       view?: string;
       tabs: { auto?: boolean; lengths?: number[]; panels: { slots?: (number | null)[] }[] }[];
     };
@@ -439,6 +439,7 @@ test('a session saved in the Sizer opens in the Viewer with its transistor and i
     delete dash.tabs[0].lengths;
     dash.tabs[0].panels[0].slots = [null, 1e-6, null, null];
     localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
+    localStorage.removeItem('gmid.dash.v5');
     localStorage.setItem(
       'gmid.sizer',
       JSON.stringify({ gm_id: '15', id: '100 µ', flo: '1', fhi: '1 G', L: 5e-7, si: true }),

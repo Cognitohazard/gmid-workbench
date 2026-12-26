@@ -16,6 +16,7 @@
     view,
     found,
     isWrong = false,
+    messageId,
     size = 'full',
     hint,
     onType,
@@ -29,6 +30,8 @@
     found?: FoundValue;
     /** Whether a message stands at the field. */
     isWrong?: boolean;
+    /** The id of that message on the page. */
+    messageId?: string;
     /** The field of a factor is short. */
     size?: 'full' | 'short';
     /** What an empty field that is not left to set means, in grey inside it. */
@@ -125,6 +128,8 @@
     class="num {size} {view.state}"
     class:left={view.isLeft}
     class:wrong={isWrong}
+    aria-invalid={isWrong || undefined}
+    aria-describedby={isWrong ? messageId : undefined}
     type="text"
     role={list ? 'combobox' : undefined}
     aria-expanded={list ? true : undefined}

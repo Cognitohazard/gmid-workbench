@@ -1,9 +1,9 @@
-// What differs between two sheet files, as rows for the screen. The core lists the entries that differ
+// What differs between two designs, as rows for the screen. The core lists the entries that differ
 // (`differencesOf`), and here each of them reads as the Design tab shows it: a typed number stands under
 // the name of its field, such as "gm/ID of M1", and a tie says "as M1".
 //
 // It is data, as the rows of the Design tab are (`filerows.ts`), so a test reads it without a browser.
-// Every entry that differs has a row. So there is no row only where the two sheets have one version.
+// Every entry that differs has a row. So there is no row only where the two have the same sheet and numbers.
 
 import { formatDisplay, sheetFile } from '@gmid/mostab-core';
 import { differenceText } from './eng';
@@ -12,9 +12,11 @@ import { numberText } from './filefields';
 import { SIGNS, nodeName, requirementHtml, voltageHtml, type Item } from './filerows';
 import { escapeHtml, qLabel } from './labels';
 
-const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, unitsIn } = sheetFile;
+const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, placeInSheet, unitsIn } =
+  sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
 type Difference = sheetFile.Difference;
 type Part = Difference['part'];
@@ -205,10 +207,8 @@ function formAt(file: FileSheet, path: Path): Form | undefined {
 }
 
 /** The values between which the tool looks for one, or over which the design must work. */
-function rangeForm(file: FileSheet, path: Path): Form | undefined {
-  const range = at(file, path);
+function rangeForm(range: unknown, units: Units): Form | undefined {
   if (range === undefined) return undefined;
-  const units = unitsIn(at(file, path.slice(0, 2)));
   const [min, max] = ['min', 'max'].map((end) => {
     const said = at(range, [end]);
     if (said === undefined) return undefined;
@@ -422,7 +422,8 @@ class Rows {
             },
             (file) => {
               const path = entryIn(file, place);
-              return path && rangeForm(file, [...path, key]);
+              const entry = path && at(file, path);
+              return entry === undefined ? undefined : rangeForm(at(entry, [key]), unitsIn(entry));
             },
           )
         : [],
@@ -553,7 +554,7 @@ class Rows {
       {
         kind: 'block',
         nameHtml: [used.join(', '), of].filter(Boolean).join(', '),
-        inside: one && other && inside.length ? differenceRows(one, other) : [],
+        inside: one && other && inside.length ? sheetRows(one, other) : [],
       },
     ];
   }
@@ -577,6 +578,42 @@ class Rows {
     )
       return this.field({ part, name, key: [] });
     return [];
+  }
+
+  /** The rows of what a design holds beside the numbers in the fields: the ranges of the numbers without a
+   *  name, and what it says of a requirement in a block. */
+  held(one: Pair, other: Pair): DifferenceRow[] {
+    const both = [one, other];
+    const entries = (key: 'values' | 'requirements'): string[] => [
+      ...new Set(both.flatMap(({ design }) => Object.keys(design[key] ?? {}))),
+    ];
+    const heldBy = <T>(what: ({ design }: Pair) => T): ((file: FileSheet) => T) => {
+      const [a, b] = both.map(what);
+      return (file) => (file === this.one ? a : b);
+    };
+    const ranges = entries('values').flatMap((address) => {
+      const path = both.map(({ sheet }) => placeInSheet(sheet, ['values', address])).find(Boolean);
+      // The value of a name has its range beside it in the sheet.
+      if (!path || path[0] === 'params') return [];
+      const [part, i, ...key] = path as [Part, string | number, ...Path];
+      const name = listed(part) ? address.split('.')[0] : String(i);
+      const [kind, words] = this.named({ part, name, key });
+      const quantityHtml = ['range', words.quantityHtml].filter(Boolean).join(' of ');
+      return (['range', 'operatingRange'] as const).flatMap((which) => {
+        const held = heldBy(({ design }) => sheetFile.heldAt(design, address)[which]);
+        return this.row(kind, { ...words, quantityHtml }, (file) =>
+          rangeForm(held(file), unitsIn(fieldAt(file, path))),
+        );
+      });
+    });
+    const requirements = entries('requirements').flatMap((id) => {
+      if (both.some(({ sheet }) => entryOf(sheet, 'requirement', id))) return [];
+      const held = heldBy(({ design }) => design.requirements?.[id]);
+      return this.row('requirement', { nameHtml: escapeHtml(id) }, (file) =>
+        held(file) === undefined ? undefined : plain(held(file)),
+      );
+    });
+    return [...ranges, ...requirements];
   }
 
   /** The rows of a difference as the file has it, for what no field shows. */
@@ -634,8 +671,15 @@ function joined(rows: readonly DifferenceRow[]): DifferenceRow[] {
   return [...found.values()].map(({ row, names }) => ({ ...row, nameHtml: [...names].join(', ') }));
 }
 
-/** What differs between two sheets, in rows by their kind. Empty where the two have one version. */
-export function differenceRows(one: FileSheet, other: FileSheet): DifferenceRow[] {
+/** What differs between two sheets with their designs, in rows by their kind. Empty where nothing does. */
+export function differenceRows(one: Pair, other: Pair): DifferenceRow[] {
+  const files = [one, other].map(sheetFile.filled);
+  const rows = [...sheetRows(files[0], files[1]), ...new Rows(files[0], files[1]).held(one, other)];
+  return joined(rows).sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+}
+
+/** What differs between two sheets. Empty where the two have one version. */
+function sheetRows(one: FileSheet, other: FileSheet): DifferenceRow[] {
   const differences = sheetFile.differencesOf(one, other);
   const rows = new Rows(one, other);
   // A block that only one sheet has says already that only this one has its sheet.

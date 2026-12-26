@@ -1,16 +1,25 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { confirmImport, addSheet, selectCondition, conditionChips, sheetTab } from './helpers';
+import { addressOf } from '../../src/sheet/types';
+import { typeValue, valueField } from './circuit';
+import {
+  addSheet,
+  conditionChips,
+  confirmImport,
+  loadSheetFile,
+  pickSweep,
+  selectCondition,
+  sheetTab,
+} from './helpers';
 
-// The bench's corner selection and the operating-range editor: what the designer types is what is
-// stored, the chips name each corner from the report, the sweep and the map ask the range only
-// when switched to, and a bench stored with the old per-panel corner fields loads into the one
-// selection.
+// The conditions and the ends of the ranges that the sheets are checked at. The chips name each corner,
+// a sweep asks at the ends only when it is switched on, a map always does, and a bench stored with a
+// selection for each panel loads into the one selection.
 
 const SCREENS = 'e2e/__screens__';
 const FIX = 'e2e/fixtures';
 
-async function load(page: Page, ...names: string[]): Promise<void> {
+async function loadTables(page: Page, ...names: string[]): Promise<void> {
   await page.locator('.load input[type=file]').setInputFiles(names.map((n) => `${FIX}/${n}`));
   await confirmImport(page);
 }
@@ -22,114 +31,106 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
-/** A sheet panel at tt with two operating axes typed into the editor, each from 0.8× to 1.2× its
- *  design value, written as the designer would type them. Returns the panel and the two names. */
+const outside = (name: string, value: number, unit: string) => ({
+  ...{ name, owner: 'spec', value, unit },
+});
+const load = (name: string) => ({
+  ...{ name, kind: 'C', between: ['out', 'gnd'], value: name, testbench: true },
+});
+/** One transistor with three values from outside the circuit: its output voltage and two loads. */
+const STAGE = {
+  formatVersion: 3,
+  title: 'Stage with two loads',
+  params: [
+    outside('V_out', 0.6, 'V'),
+    outside('CL', 2e-12, 'F'),
+    outside('C2', 1e-13, 'F'),
+    outside('GBW_target', 1e7, 'Hz'),
+    { name: 'gm_id', owner: 'choice', value: 12, unit: '1/V', range: { min: 6, max: 18 } },
+    { name: 'L', owner: 'choice', value: 5e-7, unit: 'm', range: { min: 1.8e-7, max: 2e-6 } },
+  ],
+  ports: ['in', 'out'],
+  imposed: { in: 'find', out: 'V_out' },
+  transistors: [
+    {
+      ...{ name: 'M1', type: 'n', L: 'L', gm_id: 'gm_id', id: 2e-5 },
+      ...{ d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+    },
+  ],
+  elements: [load('CL'), load('C2')],
+  equations: [{ name: 'GBW', expr: 'M1.gm/(2*pi*(CL + C2))', unit: 'Hz' }],
+  checks: [{ id: 'gbw', kind: 'critical', lhs: 'GBW', op: '>=', rhs: 'GBW_target' }],
+};
+const [A, B] = ['CL', 'V(out)'];
+
+/** The stage at tt with a range from 0.8 to 1.2 times its value for its output voltage and for its
+ *  first load. */
 async function sheetWithAxes(page: Page) {
   await selectCondition(page, 'tt');
-  await addSheet(page);
+  await loadSheetFile(page, STAGE);
   const sp = page.locator('.grid .panel').last();
-  const editor = sp.locator('[data-range-editor]');
-  await expect(editor.locator('[data-range-count]')).toHaveAttribute('data-range-count', '0');
-  await editor.locator('summary').click();
-  await editor.locator('[data-axis-add]').click();
-  await editor.locator('[data-axis-add]').click();
-  const rows = editor.locator('[data-range-axis]');
-  await expect(rows).toHaveCount(2);
-  const names: string[] = [];
-  for (let i = 0; i < 2; i++) {
-    const row = rows.nth(i);
-    names.push((await row.getAttribute('data-range-axis'))!);
-    const at = Number(await row.locator('[data-axis-lo]').inputValue());
-    await row.locator('[data-axis-lo]').fill(`${+(at * 0.8).toPrecision(3)}`);
-    await row.locator('[data-axis-lo]').press('Tab');
-    await row.locator('[data-axis-hi]').fill(`${+(at * 1.2).toPrecision(3)}`);
-    await row.locator('[data-axis-hi]').press('Tab');
-  }
-  return { sp, editor, names };
+  // The first result moves the rows, so the buttons are used after it.
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible', { timeout: 20_000 });
+  await typeRange(sp, 'imposed.out', 'V(out)', '480m', '720m');
+  await typeRange(sp, 'elements.0', 'load capacitor CL', '1.6p', '2.4p');
+  return sp;
 }
 
-test('range editor: two typed axes give four corners, named on their chips, kept as typed across a reload', async ({
+/** Opens the range of a value from outside the circuit, and types its two ends. */
+async function typeRange(sp: Locator, id: string, name: string, lowest: string, highest: string) {
+  await sp.locator(`[data-row="${id}"]`).getByRole('button', { name: '+ range' }).click();
+  await typeValue(sp, `Lowest ${name}`, lowest);
+  await typeValue(sp, `Highest ${name}`, highest);
+}
+
+test('two ranges give four corners, named on their chips, and stay across a reload', async ({
   page,
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  const { sp, editor, names } = await sheetWithAxes(page);
-  const [a, b] = names;
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  const sp = await sheetWithAxes(page);
 
-  // The count is the core's: two independent axes.
-  await expect(editor.locator('[data-range-count]')).toHaveAttribute('data-range-count', '4');
-
-  // Each corner's chip names the value of each axis at that corner, read from the report, and no
-  // two chips read the same.
+  // Each corner's chip names the value of each input at that corner, and no two read the same.
   const chips = sp.locator('.sedge[data-corner]');
   await expect(chips).toHaveCount(4, { timeout: 30_000 });
-  await expect(chips.first()).toHaveAttribute('data-corner', `${a}=lo,${b}=lo`);
-  await expect(chips.first()).toContainText(`${a} = `);
-  await expect(chips.first()).toContainText(`, ${b} = `);
+  await expect(chips.first()).toHaveAttribute('data-corner', `${A}=lo,${B}=lo`);
+  await expect(chips.first()).toContainText(`${A} = `);
+  await expect(chips.first()).toContainText(`, ${B} = `);
   const texts = await chips.allTextContents();
   expect(new Set(texts).size).toBe(4);
-  await expect(chips.last()).toHaveAttribute('data-corner', `${a}=hi,${b}=hi`);
+  await expect(chips.last()).toHaveAttribute('data-corner', `${A}=hi,${B}=hi`);
 
-  // The selection counts the axes: leaving one out halves the corners at each condition.
+  // The selection counts the ranges: leaving one out halves the corners at each condition.
   const corners = sp.locator('[data-corners]');
   await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
-  await corners.locator(`[data-corner-axis="${b}"] input`).uncheck();
+  await corners.locator(`[data-corner-axis="${B}"] input`).uncheck();
   await expect(corners.locator('[data-corner-count]')).toHaveText('3 corners');
   await expect(corners.locator('[data-corner-left-out]')).toHaveText(
-    `${b} stays at its design value`,
+    `${B} stays at its design value`,
   );
   await expect(chips).toHaveCount(2, { timeout: 30_000 });
   await corners.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(corners.locator('[data-corner-count]')).toHaveText('6 corners');
-  await sp.screenshot({ path: `${SCREENS}/range-editor.png` });
 
-  // A value is kept as the text typed, and the sheet and the selection survive a reload.
-  const lo = editor.locator(`[data-range-axis="${a}"] [data-axis-lo]`);
-  await lo.fill('0.8e0*1');
-  await lo.press('Tab');
+  // The ends and the selection survive a reload.
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   const sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator(`[data-range-axis="${a}"] [data-axis-lo]`)).toHaveValue('0.8e0*1');
-  await expect(sp2.locator(`[data-corner-axis="${b}"] input`)).not.toBeChecked();
+  await expect(valueField(sp2, 'Lowest V(out)')).toHaveValue('480 m');
+  await expect(sp2.locator(`[data-corner-axis="${B}"] input`)).not.toBeChecked();
   await expect(sp2.locator('[data-corner-count]')).toHaveText('6 corners');
 
-  // The editor opens on a sheet with axes, then stays as the designer leaves it: closed, a change
-  // elsewhere on the panel does not reopen it.
-  const editor2 = sp2.locator('[data-range-editor]');
-  await expect(editor2).toHaveAttribute('open', '');
-  await editor2.locator('summary').click();
-  await sp2.locator(`[data-corner-axis="${b}"] input`).check();
-  await expect(sp2.locator('[data-corner-count]')).toHaveText('10 corners');
-  await expect(editor2).not.toHaveAttribute('open', '');
-  await editor2.locator('summary').click();
-
-  // Dropping both axes leaves no range: the document carries none.
-  const drops = sp2.locator('[data-axis-drop]');
-  await drops.first().click();
-  await drops.first().click();
-  await expect(sp2.locator('[data-range-count]')).toHaveAttribute('data-range-count', '0');
+  // Without its two ends, an input has no range.
+  for (const name of ['V(out)', 'load capacitor CL'])
+    for (const end of ['Lowest', 'Highest']) {
+      const field = valueField(sp2, `${end} ${name}`);
+      await field.fill('');
+      await field.press('Enter');
+    }
+  await expect(sp2.locator('[data-corner-axis]')).toHaveCount(0);
   await expect(sp2.locator('.sedge[data-corner]')).toHaveCount(0);
-  expect(errors).toEqual([]);
-});
-
-test('range editor: two axes that read each other are refused, and say so', async ({ page }) => {
-  const errors = watchErrors(page);
-  await page.goto('/');
-  await load(page, 'demo.mostab.csv');
-  const { editor, names } = await sheetWithAxes(page);
-  const [a, b] = names;
-  // Each end of one axis written in terms of the other.
-  const row = (n: string) => editor.locator(`[data-range-axis="${n}"]`);
-  for (const [n, other] of [
-    [a, b],
-    [b, a],
-  ]) {
-    await row(n).locator('[data-axis-lo]').fill(`${other}*0.9`);
-    await row(n).locator('[data-axis-lo]').press('Tab');
-  }
-  await expect(editor.locator('[data-axis-order="refused"]')).toContainText('read each other');
+  await expect(sp2.locator('[data-corner-count]')).toHaveText('2 corners');
   expect(errors).toEqual([]);
 });
 
@@ -138,12 +139,12 @@ test('a sweep asks at the ends of the operating range only when switched on, and
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await load(page, 'demo.mostab.csv');
-  const { sp } = await sheetWithAxes(page);
+  await loadTables(page, 'demo.mostab.csv');
+  const sp = await sheetWithAxes(page);
 
   // The sweep: off by default, and the chart says the range is not checked.
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('gm_id');
+  await pickSweep(sp, 'gm_id');
   const sw = sp.locator('[data-sweep-range]');
   await expect(sw).not.toBeChecked();
   await expect(sp.locator('[data-range-not-checked]')).toBeVisible({ timeout: 30_000 });
@@ -153,7 +154,7 @@ test('a sweep asks at the ends of the operating range only when switched on, and
   await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0, { timeout: 30_000 });
   // The legend carries the range ends once the sweep lands.
   await expect(sp.locator('.skey')).toContainText(
-    /worst margin at GBW_target\u00a0=\u00a0[^,]+, CL\u00a0=\u00a0/,
+    /worst margin at CL\u00a0=\u00a0[^,]+, V\(out\)\u00a0=\u00a0/,
     {
       timeout: 60_000,
     },
@@ -204,9 +205,8 @@ test('the run the app sends is the selection: its conditions, its base, and the 
     }) as Promise<Run>;
 
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  const { sp, names } = await sheetWithAxes(page);
-  const [a, b] = names;
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  const sp = await sheetWithAxes(page);
   const corners = sp.locator('[data-corners]');
   await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
 
@@ -218,8 +218,9 @@ test('the run the app sends is the selection: its conditions, its base, and the 
 
   // Every condition, one axis: the run asks both, sized at the nominal, with that axis only.
   await corners.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await corners.locator(`[data-corner-axis="${a}"] input`).uncheck();
-  await expect.poll(async () => (await last()).doc.operatingAxes?.map((x) => x.param)).toEqual([b]);
+  await corners.locator(`[data-corner-axis="${A}"] input`).uncheck();
+  const axes = async () => (await last()).doc.operatingAxes?.map((x) => addressOf(x.param));
+  await expect.poll(axes).toEqual([B]);
   run = await last();
   expect(run.keys.map((k) => k.corner).sort()).toEqual(['ss', 'tt']);
   expect(run.base?.corner).toBe('tt');
@@ -231,7 +232,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await selectCondition(page, 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -241,7 +242,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // sheet panel holding the condition it asked about and whether it held the nominal design.
   const rewrite = (fields: Record<string, unknown>) =>
     page.evaluate((f) => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4')!);
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v5')!);
       delete dash.corners;
       for (const p of [
         ...(dash.tabs as { panels: Record<string, unknown>[] }[]).flatMap((t) => t.panels),
@@ -254,14 +255,14 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
       delete dash.activeSheet;
       delete dash.view;
       localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
-      localStorage.removeItem('gmid.dash.v4');
+      localStorage.removeItem('gmid.dash.v5');
     }, fields);
   const ss = { corner: 'ss', temp: -40 };
 
   // One chosen condition, not held: the design was sized there.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss] });
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   let sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
@@ -269,14 +270,14 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // The same, held: the nominal design held at ss.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss], sheetCornerHold: true });
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
 
   // Every condition.
   await rewrite({ sheetCornerMode: 'all', sheetCornerKeys: undefined, sheetCornerHold: undefined });
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -287,7 +288,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   // Following the clicked table, which nothing stored: the nominal alone.
   await rewrite({ sheetCornerMode: 'active' });
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
     'data-corner-conditions',
@@ -301,7 +302,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
  *  panel, in order, holding the corner fields given for it. */
 const storeOldFields = (page: Page, perPanel: Record<string, unknown>[]) =>
   page.evaluate((per) => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4')!);
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v5')!);
     delete dash.corners;
     let i = 0;
     for (const p of [
@@ -315,16 +316,16 @@ const storeOldFields = (page: Page, perPanel: Record<string, unknown>[]) =>
     delete dash.activeSheet;
     delete dash.view;
     localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
-    localStorage.removeItem('gmid.dash.v4');
+    localStorage.removeItem('gmid.dash.v5');
   }, perPanel);
 
 const sheetPanels = (page: Page) =>
-  page.locator('.grid .panel').filter({ has: page.locator('[data-range-editor]') });
+  page.locator('.grid .panel').filter({ has: page.locator('[data-file-design]') });
 
 /** Two tables loaded (tt and ss) and `n` sheet panels added at tt. */
 async function benchWithSheets(page: Page, n: number) {
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await selectCondition(page, 'tt');
   for (let i = 0; i < n; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(n);
@@ -333,7 +334,7 @@ async function benchWithSheets(page: Page, n: number) {
 
 const reloadBench = async (page: Page) => {
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
 };
 
 test('a stored bench whose panels chose differently runs every condition any of them ran, and says so', async ({
@@ -589,9 +590,6 @@ test('choosing conditions on a bench with no nominal starts from a checked condi
   await conditionChips(page).first().click();
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  const editor = sp.locator('[data-range-editor]');
-  await editor.locator('summary').click();
-  await editor.locator('[data-axis-add]').click();
   const corners = sp.locator('[data-corners]');
   await corners.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(corners.locator('[data-corner-conditions]')).toHaveAttribute(
@@ -607,34 +605,30 @@ test('an axis added after another was left out counts, and the stored exclusion 
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  const { sp, editor, names } = await sheetWithAxes(page);
-  const [a, b] = names;
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  const sp = await sheetWithAxes(page);
   const corners = sp.locator('[data-corners]');
-  await corners.locator(`[data-corner-axis="${b}"] input`).uncheck();
+  await corners.locator(`[data-corner-axis="${B}"] input`).uncheck();
   await expect(corners.locator('[data-corner-count]')).toHaveText('3 corners');
 
   // The bench stores what was left out, not what counts.
   const stored = () =>
-    page.evaluate(() => JSON.parse(localStorage.getItem('gmid.dash.v4')!).corners);
-  await expect.poll(stored).toMatchObject({ excludeAxes: [b], excludeEnds: [] });
+    page.evaluate(() => JSON.parse(localStorage.getItem('gmid.dash.v5')!).corners);
+  await expect.poll(stored).toMatchObject({ excludeAxes: [B], excludeEnds: [] });
 
-  // A third axis is counted from the moment it is declared: 1 + 2 × 2 corners at the base.
-  await editor.locator('[data-axis-add]').click();
-  const rows = editor.locator('[data-range-axis]');
-  await expect(rows).toHaveCount(3);
-  const c = (await rows.nth(2).getAttribute('data-range-axis'))!;
-  await expect(corners.locator(`[data-corner-axis="${c}"] input`)).toBeChecked();
-  await expect(corners.locator(`[data-corner-axis="${a}"] input`)).toBeChecked();
+  // A third range is counted from the moment it is typed: 1 + 2 × 2 corners at the base.
+  await typeRange(sp, 'elements.1', 'load capacitor C2', '50f', '200f');
+  await expect(corners.locator('[data-corner-axis="C2"] input')).toBeChecked();
+  await expect(corners.locator(`[data-corner-axis="${A}"] input`)).toBeChecked();
   await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
 
   // Reloaded, the stored exclusion reads the same.
   await page.reload();
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await loadTables(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   const sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator(`[data-corner-axis="${b}"] input`)).not.toBeChecked();
-  await expect(sp2.locator(`[data-corner-axis="${c}"] input`)).toBeChecked();
+  await expect(sp2.locator(`[data-corner-axis="${B}"] input`)).not.toBeChecked();
+  await expect(sp2.locator('[data-corner-axis="C2"] input')).toBeChecked();
   await expect(sp2.locator('[data-corner-count]')).toHaveText('5 corners');
-  await expect(sp2.locator('[data-corner-left-out]')).toHaveText(`${b} stays at its design value`);
+  await expect(sp2.locator('[data-corner-left-out]')).toHaveText(`${B} stays at its design value`);
   expect(errors).toEqual([]);
 });

@@ -1,10 +1,12 @@
-import { sheetFile } from '@gmid/mostab-core';
+import { addressOf, sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { example } from '../../src/sheet/file/file.fixtures';
-import { ldoSheet, otaNetlist } from '../../src/sheet/file/fromnetlist.fixtures';
+import { ldoPair, otaNetlist } from '../../src/sheet/file/fromnetlist.fixtures';
+import { designOf, fileOf, LIBRARY } from '../../src/sheet/library.fixtures';
 import { htmlPlain } from './labels';
 import { idOf, type FieldView } from './filefields';
 import {
+  countedOf,
   fileRows,
   itemLine,
   setByOptions,
@@ -13,23 +15,24 @@ import {
   type Item,
   type Opened,
 } from './filerows';
+import { made, pairOf } from './pairs.fixtures';
 
 type FileSheet = sheetFile.FileSheet;
+type Pair = sheetFile.Pair;
 
-/** The rows of a file. `last` is the place that was changed last. */
-function rowsOf(file: FileSheet, opened?: Opened, last?: sheetFile.StatementPlace): FileRows {
-  const { lines, findings } = sheetFile.readSheet(file);
-  const count = sheetFile.countStatements(lines!, { last });
-  return fileRows({ file, lines: lines!, findings, count }, opened);
-}
+/** A sheet with its design. One with numbers in it gets a design that holds them. */
+const paired = (sheet: FileSheet | Pair): Pair => ('design' in sheet ? sheet : pairOf(sheet));
 
-/** The file after some texts are typed, each at its path. */
-const typed = (file: FileSheet, ...texts: [sheetFile.EntryPath, string][]): FileSheet =>
-  texts.reduce((now, [path, text]) => {
-    const change = sheetFile.typeValue(now, path, text);
-    if ('refused' in change) throw new Error(change.refused);
-    return change.file;
-  }, file);
+/** The rows of a sheet. `last` is the place that was changed last. */
+const rowsOf = (
+  sheet: FileSheet | Pair,
+  opened?: Opened,
+  last?: sheetFile.StatementPlace,
+): FileRows => fileRows(countedOf(paired(sheet), last)!, opened);
+
+/** The sheet after some texts are typed, each at its path. */
+const typed = (sheet: FileSheet | Pair, ...texts: [sheetFile.EntryPath, string][]): Pair =>
+  texts.reduce((now, [path, text]) => made(sheetFile.typeValue(now, path, text)), paired(sheet));
 
 const inField = ({ text, unit }: FieldView): string => (text ? `${text} ${unit}`.trim() : 'empty');
 const inWords = ({ quantityHtml, nameHtml }: Item): string =>
@@ -48,7 +51,7 @@ const transistors = ({ groups }: FileRows): string[] =>
     ),
   ]);
 
-const ldo = ldoSheet();
+const ldo = ldoPair();
 const GM_ID = [0, 2, 4, 8, 10].map((i): [sheetFile.EntryPath, string] => [
   ['transistors', i, 'gm_id'],
   '12',
@@ -59,12 +62,10 @@ const R2 = ['elements', 1, 'value'];
 const complete = typed(ldo, ...GM_ID, [R1, '120k'], [R2, '180k']);
 
 /** The complete LDO after some lines are typed. A line with `>=` or `<=` is a requirement. */
-const lined = (...texts: string[]): FileSheet =>
+const lined = (...texts: string[]): Pair =>
   texts.reduce((now, line) => {
     const type = /[<>]=/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation;
-    const change = type(now, line);
-    if ('refused' in change) throw new Error(change.refused);
-    return change.file;
+    return made(type(now, line));
   }, complete);
 
 describe('an LDO from its netlist', () => {
@@ -151,8 +152,8 @@ describe('an LDO from its netlist', () => {
   });
 
   it('names what is left to set in the order of the rows', () => {
-    const { file } = sheetFile.rename(ldo, 'part', 'M1', 'Z1') as { file: FileSheet };
-    expect(rowsOf(file).left.map(inWords).slice(0, 3)).toEqual([
+    const renamed = made(sheetFile.rename(ldo, 'part', 'M1', 'Z1'));
+    expect(rowsOf(renamed).left.map(inWords).slice(0, 3)).toEqual([
       ...['gm/ID of M0', 'gm/ID of Z1', 'gm/ID of M3'],
     ]);
   });
@@ -165,7 +166,7 @@ describe('an LDO from its netlist', () => {
   });
 
   it('opens the fields of a range and of a node voltage', () => {
-    const places = new Set(['params.5.operatingRange', 'required.V(VOUT)']);
+    const places = new Set(['elements.3.value.operatingRange', 'required.V(VOUT)']);
     const { outside, nodes } = rowsOf(ldo, { places });
     const { min, max } = outside[3].range!;
     expect([min.state, max.state, min.unit]).toEqual(['empty', 'empty', 'A']);
@@ -175,8 +176,8 @@ describe('an LDO from its netlist', () => {
   });
 
   it('shows the name of an outside part only where an equation reads it', () => {
-    const pole = sheetFile.typeEquation(complete, 'p = 1/(2*pi*R1*C1)') as { file: FileSheet };
-    expect(rowsOf(pole.file).outside.map((r) => r.nameHtml)).toEqual([
+    const pole = made(sheetFile.typeEquation(complete, 'p = 1/(2*pi*R1*C1)'));
+    expect(rowsOf(pole).outside.map((r) => r.nameHtml)).toEqual([
       ...[undefined, undefined, undefined, undefined],
       ...['C1', undefined],
     ]);
@@ -197,7 +198,7 @@ describe('a statement that is one too many', () => {
   it('goes with its button', () => {
     const [{ html, change }] = rows.messages.get(rows.toCorrect[0].to)!.fixes;
     expect(html).toBe('clear');
-    expect(change()).toMatchObject({ file: complete });
+    expect(change()).toMatchObject({ pair: complete });
   });
 
   it('names the node whose balance gives a current', () => {
@@ -226,13 +227,14 @@ it('gives the reason for each quantity that the sheet has already', () => {
 });
 
 describe('a five-transistor OTA with its bias block', () => {
-  const file = example('five-transistor-ota');
-  const rows = rowsOf(file);
+  const ota = pairOf(example('five-transistor-ota'));
+  const rows = rowsOf(ota);
 
   it('shows the values of the block, the requirements and the equations', () => {
+    // The length of the bias transistor is that of `tail`, so its field stands there.
     expect(
       rows.blocks.map(({ name, ports, fields }) => [name, ports, fields.map(inField)]),
-    ).toEqual([['bias', 'vdd to vdd, vb to vbn', ['20 µ A', '500 n m', '10 S/A']]]);
+    ).toEqual([['bias', 'vdd to vdd, vb to vbn', ['20 µ A', '10 S/A']]]);
     expect(
       rows.requirements.map((r) => [r.nameHtml, r.op, inField(r.field), r.kind?.isCritical]),
     ).toEqual([
@@ -260,7 +262,7 @@ describe('a five-transistor OTA with its bias block', () => {
   });
 
   it('lists a value that only equations read', () => {
-    const { file: more } = sheetFile.typeEquation(file, 'n = 3') as { file: FileSheet };
+    const more = made(sheetFile.typeEquation(ota, 'n = 3'));
     expect(rowsOf(more).values.map((v) => [v.labelHtml, v.text])).toEqual([['n', '3']]);
   });
 });
@@ -308,7 +310,7 @@ describe('the lines of the requirements and the equations', () => {
 
   it('leaves the equation of a field in that field', () => {
     const file = typed(lined('Rout = MP.ro'), [R1, '2*Rout'], [['transistors', 2, 'L'], '2*L_x']);
-    expect(file.equations!.map((e) => e.name)).toContain('R1');
+    expect(sheetFile.at(file.sheet, R1)).toBe('2*Rout');
     expect(equations(rowsOf(file))).toEqual(['L_x =', 'Rout = MP.ro']);
   });
 
@@ -351,10 +353,9 @@ describe('an expression in a field', () => {
     expect(toCorrect.map((item) => [inWords(item), item.to])).toEqual([['V(VIN)', 'imposed.VIN']]);
     const { html, fixes } = messages.get('imposed.VIN')!;
     expect([html, fixes[0].html]).toEqual(['VOUT is not defined.', 'use V(VOUT)']);
-    const change = fixes[0].change();
-    if ('refused' in change) throw new Error(change.refused);
-    expect(change.file.imposed!.VIN).toBe('2*V(VOUT)');
-    expect(rowsOf(change.file).toCorrect).toEqual([]);
+    const corrected = made(fixes[0].change());
+    expect(corrected.sheet.imposed!.VIN).toBe('2*V(VOUT)');
+    expect(rowsOf(corrected).toCorrect).toEqual([]);
   });
 
   it('counts by the quantity of its transistor', () => {
@@ -364,20 +365,16 @@ describe('an expression in a field', () => {
   });
 
   it('has its message at the ratio of a width too', () => {
-    const M5 = ldo.transistors!.findIndex((t) => t.name === 'M5');
-    const withRatio = (text: string): FileRows => {
-      const change = sheetFile.typeFactor(lined('Rout = MP.ro'), M5, text);
-      if ('refused' in change) throw new Error(change.refused);
-      return rowsOf(change.file);
-    };
+    const M5 = ldo.sheet.transistors!.findIndex((t) => t.name === 'M5');
+    const withRatio = (text: string): FileRows =>
+      rowsOf(made(sheetFile.typeFactor(lined('Rout = MP.ro'), M5, text)));
     const rows = withRatio('rout');
     const id = idOf(['transistors', M5, 'W']);
     expect(transistors(rows)).toContain('M5, as M3, W is rout x M3');
     expect(rows.toCorrect.map((item) => [inWords(item), item.to])).toEqual([['W of M5', id]]);
     const [{ html, change }] = rows.messages.get(id)!.fixes;
     expect(html).toBe('use Rout');
-    const made = change();
-    expect('file' in made && transistors(rowsOf(made.file))).toContain('M5, as M3, W is Rout x M3');
+    expect(transistors(rowsOf(made(change())))).toContain('M5, as M3, W is Rout x M3');
     // A new name has its empty line.
     expect(withRatio('k9').equations.map((r) => r.line.trim())).toContain('k9 =');
   });
@@ -466,8 +463,11 @@ describe('an empty field that nothing sets', () => {
   it('says that no result needs a supply that nothing reads', () => {
     const { outside, notes } = rowsOf({
       ...ldo,
-      ports: [...ldo.ports!, 'VSUB'],
-      imposed: { ...ldo.imposed, VSUB: '' },
+      sheet: {
+        ...ldo.sheet,
+        ports: [...ldo.sheet.ports!, 'VSUB'],
+        imposed: { ...ldo.sheet.imposed, VSUB: null },
+      },
     });
     expect(outside.map((r) => notes.get(r.field.id)?.says)).toContain('no result needs it');
   });
@@ -498,8 +498,12 @@ describe('an empty field that nothing sets', () => {
 });
 
 describe('what stands outside the circuit', () => {
-  const IBIAS = ['elements', ldo.elements!.findIndex(({ name }) => name === 'Ibias'), 'value'];
-  const rowOf = (file: FileSheet, path: sheetFile.EntryPath) => {
+  const IBIAS = [
+    'elements',
+    ldo.sheet.elements!.findIndex(({ name }) => name === 'Ibias'),
+    'value',
+  ];
+  const rowOf = (file: Pair, path: sheetFile.EntryPath) => {
     const { outside, left, offersAt } = rowsOf(file);
     const row = outside.find((r) => r.field.id === idOf(path))!;
     const list = offersAt(row.field);
@@ -530,8 +534,11 @@ describe('what stands outside the circuit', () => {
   });
 
   it('offers a current at a bias port that has no source', () => {
-    const elements = ldo.elements!.filter(({ name }) => name !== 'Ibias');
-    const { list } = rowOf({ ...complete, elements }, ['imposed', 'IB']);
+    const elements = ldo.sheet.elements!.filter(({ name }) => name !== 'Ibias');
+    const { list } = rowOf({ ...complete, sheet: { ...complete.sheet, elements } }, [
+      'imposed',
+      'IB',
+    ]);
     expect(list!.slice(1)).toEqual(['a current into IB', 'find']);
   });
 
@@ -539,7 +546,7 @@ describe('what stands outside the circuit', () => {
     for (const path of [
       ['imposed', 'VIN'],
       ['imposed', 'VREF'],
-      ...ldo.elements!.flatMap(({ name }, i) =>
+      ...ldo.sheet.elements!.flatMap(({ name }, i) =>
         ['Iload', 'C1'].includes(name) ? [['elements', i, 'value']] : [],
       ),
     ]) {
@@ -550,25 +557,23 @@ describe('what stands outside the circuit', () => {
 });
 
 describe('the two inputs of a pair', () => {
-  const ota = (vinn?: string): FileSheet =>
-    sheetFile.sheetFromNetlist(otaNetlist('1.1', vinn)).file!;
-  const inputs = (file: FileSheet) =>
+  const ota = (vinn?: string): Pair => sheetFile.sheetFromNetlist(otaNetlist('1.1', vinn)).pair!;
+  const inputs = (file: Pair) =>
     rowsOf(file)
       .outside.filter(({ word }) => word === 'input')
-      .map(({ between, field, param }) => [between, inField(field), param]);
+      .map(({ between, field, param }) => [between, inField(field), addressOf(param!)]);
 
   it('have one row with one value, and two rows after they are untied', () => {
-    expect(inputs(ota())).toEqual([['vinp and vinn to GND', '1.1 V', 'V2']]);
-    const change = sheetFile.untieInputs(ota(), 'vinp');
-    expect(inputs((change as { file: FileSheet }).file)).toEqual([
-      ['vinp to GND', '1.1 V', 'V2'],
-      ['vinn to GND', '1.1 V', 'V_vinn'],
+    expect(inputs(ota())).toEqual([['vinp and vinn to GND', '1.1 V', 'V(vinp)']]);
+    expect(inputs(made(sheetFile.untieInputs(ota(), 'vinp')))).toEqual([
+      ['vinp to GND', '1.1 V', 'V(vinp)'],
+      ['vinn to GND', '1.1 V', 'V(vinn)'],
     ]);
     expect(inputs(ota('1.2'))).toHaveLength(2);
   });
 
   it('can take one value from the row of the second one', () => {
-    const ties = (file: FileSheet) =>
+    const ties = (file: Pair) =>
       rowsOf(file).outside.flatMap(({ path, tieTo }) => (tieTo ? [[path[1], tieTo]] : []));
     expect(ties(ota('1.2'))).toEqual([['vinn', 'vinp']]);
     expect(ties(ota())).toEqual([]);
@@ -592,10 +597,12 @@ describe('the two inputs of a pair', () => {
   });
 
   it('show the name of their value where something else reads it', () => {
-    const file = typed(ota());
-    const read = { ...file, equations: [{ name: 'half', expr: 'V2/2' }] } as FileSheet;
+    const path = ['imposed', 'vinp'];
+    const named = made(sheetFile.typeWord(ota(), path, 'input'));
+    const name = String(sheetFile.at(named.sheet, path));
+    const read = made(sheetFile.typeEquation(named, `half = ${name}/2`));
     const { nameHtml } = rowsOf(read).outside.find(({ word }) => word === 'input')!;
-    expect(htmlPlain(nameHtml!)).toBe('V2');
+    expect(htmlPlain(nameHtml!)).toBe(name.replace('_', ''));
   });
 });
 
@@ -623,35 +630,34 @@ describe('a value to find that needs a range', () => {
 });
 
 describe('a mirror ratio to find', () => {
-  const change = sheetFile.typeFactor(complete, 1, 'find') as { file: FileSheet };
+  const toFind = made(sheetFile.typeFactor(complete, 1, 'find'));
   const factorOf = (rows: FileRows): FieldView => rows.groups[0].rows[1].width!.factor!;
 
   it('has a field with the word, and a range that is left to set', () => {
-    const rows = rowsOf(change.file);
+    const rows = rowsOf(toFind);
     const { state, text, labelHtml, range } = factorOf(rows);
     expect([state, text, labelHtml]).toEqual(['find', 'find', 'width ratio of M9 to M0']);
     expect(rows.left).toEqual([
       { nameHtml: 'range of width ratio of M9 to M0', to: range!.min.id },
     ]);
-    const ranged = rowsOf(typed(change.file, [range!.min.path, '1'], [range!.max.path, '8']));
+    const ranged = rowsOf(typed(toFind, [range!.min.path, '1'], [range!.max.path, '8']));
     expect([ranged.left, factorOf(ranged).range!.max.text]).toEqual([[], '8']);
   });
 
   it('stays the ratio of a mirror when it is typed as a division', () => {
-    const { file } = sheetFile.typeFactor(complete, 1, '3/2') as { file: FileSheet };
-    const [kind, , m9] = transistors(rowsOf(file));
+    const divided = made(sheetFile.typeFactor(complete, 1, '3/2'));
+    const [kind, , m9] = transistors(rowsOf(divided));
     expect([kind, m9]).toEqual(['current mirror:', 'M9, as M0, W is 3/2 x M0']);
   });
 
   it('shows its number, and not its name', () => {
-    const { file } = sheetFile.typeFactor(change.file, 1, '3') as { file: FileSheet };
-    expect(factorOf(rowsOf(file))).toMatchObject({ state: 'typed', text: '3', range: undefined });
+    const three = made(sheetFile.typeFactor(toFind, 1, '3'));
+    expect(factorOf(rowsOf(three))).toMatchObject({ state: 'typed', text: '3', range: undefined });
   });
 });
 
 it('has a message at a range that can not be right', () => {
-  const VDD = complete.params!.findIndex(({ name }) => name === complete.imposed!.VIN);
-  const end = (key: string): sheetFile.EntryPath => ['params', VDD, 'operatingRange', key];
+  const end = (key: string): sheetFile.EntryPath => ['imposed', 'VIN', 'operatingRange', key];
   const rows = rowsOf(typed(complete, [end('min'), '2.2'], [end('max'), '1']));
   expect(rows.toCorrect).toEqual([{ nameHtml: 'Lowest V(VIN)', to: idOf(end('min')) }]);
   expect(rows.messages.get(idOf(end('min')))!.html).toBe('The lowest value is above the highest.');
@@ -666,8 +672,7 @@ it('can find a value in place of a statement that is one too many', () => {
   );
   const { fixes } = messages.get(toCorrect[0].to)!;
   expect(fixes.map(({ html }) => html)).toEqual(['clear', 'find R1']);
-  const { file } = fixes[1].change() as { file: FileSheet };
-  expect(rowsOf(file)).toMatchObject({ left: [], toCorrect: [] });
+  expect(rowsOf(made(fixes[1].change()))).toMatchObject({ left: [], toCorrect: [] });
 });
 
 it('says each quantity once in the line, and counts what it leaves out', () => {
@@ -680,16 +685,157 @@ it('says each quantity once in the line, and counts what it leaves out', () => {
   expect(itemLine(eight, true).more).toBe(0);
 });
 
+it('has the transistors in a block, each with its table', () => {
+  const ota = example('two-stage-ota');
+  const { sheet, design } = pairOf({
+    ...{ formatVersion: 3, title: 'two OTAs' },
+    blocks: [
+      { name: 'X1', ref: 'ota', ports: {} },
+      { name: 'X2', placed: 'X1', ports: {} },
+    ],
+    sheets: [{ name: 'ota', sheet: ota }],
+  });
+  const tables = { 'X1.first.ldr': 'pch', 'X1.ld2': 'nch' };
+  const { blocks } = rowsOf({ sheet, design: { ...design, tables } });
+  expect(blocks.map((b) => b.tables.map((t) => `${t.way} ${t.type} ${t.device}`)))
+    .toMatchInlineSnapshot(`
+      [
+        [
+          "ld2 n nch",
+          "s2 p ",
+          "first.tail n ",
+          "first.in n ",
+          "first.inr n ",
+          "first.ldr p pch",
+          "first.ld p ",
+        ],
+        [],
+      ]
+    `);
+  expect(rowsOf(ota).blocks[1].tables[0]).toEqual({ way: 'tail', type: 'n', device: '' });
+});
+
+describe('the range of a typed value', () => {
+  const ends = (pair: Pair) =>
+    rowsOf(pair).typedRanges.map(
+      ({ row, param, ofHtml, min, max }) =>
+        `${row} ${param}: ${ofHtml ? htmlPlain(ofHtml) : ''} ${[min, max].map((f) => f.text || '-').join(' to ')}`,
+    );
+  const LENGTH = 'M1.L';
+  const ranged = (over: sheetFile.DesignValue): Pair => ({
+    ...complete,
+    design: sheetFile.withHeld(complete.design, LENGTH, {
+      ...sheetFile.heldAt(complete.design, LENGTH),
+      ...over,
+    }),
+  });
+  /** The name that the calculation has for the length. */
+  const param = sheetFile.statedAt(complete, ['transistors', 2, 'L']).name;
+
+  it('stands once at the row with the field of the value, for a choice alone', () => {
+    const lines = ends(ranged({ range: { min: 2e-7 } }));
+    expect(lines).toContain(`transistors.2 ${param}: L 200 n to -`);
+    const params = lines.map((line) => line.split(' ')[1].slice(0, -1));
+    expect(new Set(params).size).toBe(params.length);
+    const { outside } = rowsOf(complete);
+    expect(params.filter((name) => outside.some((row) => row.param === name))).toEqual([]);
+  });
+
+  it('stands in the row itself while the tool looks for the value', () => {
+    const pair = ranged({ value: 'find', range: { min: 2e-7, max: 1e-6 } });
+    expect(ends(pair).join()).not.toContain(` ${param}:`);
+    expect(rowsOf(pair).fieldFor(param)?.range?.max.text).toBe('1 µ');
+  });
+});
+
+describe('what the author of a sheet wrote', () => {
+  const noted = (file: FileSheet | Pair) =>
+    Object.fromEntries(
+      [...rowsOf(file).authorNotes].map(([id, notes]) => [
+        id,
+        notes.map(({ ofHtml, text }) => (ofHtml ? `${htmlPlain(ofHtml)}: ${text}` : text)),
+      ]),
+    );
+
+  it('stands at the row of a part, with the notes of the values in its fields', () => {
+    const sheet = structuredClone(complete.sheet);
+    sheet.transistors![2].note = 'the pair';
+    sheet.elements![0].note = 'the upper half';
+    // The note of a number is in the design, as the number is.
+    const design = Object.entries({
+      'M1.L': 'longer lowers the offset',
+      'M1.gm_id': 'low noise',
+      'V(VIN)': 'a battery',
+    }).reduce(
+      (to, [address, note]) =>
+        sheetFile.withHeld(to, address, { ...sheetFile.heldAt(to, address), note }),
+      complete.design,
+    );
+    // The partner of the pair takes the length from it, and has no field for it.
+    expect(noted({ sheet, design })).toEqual({
+      'transistors.2': ['the pair', 'L: longer lowers the offset', 'gm/ID: low noise'],
+      'elements.0': ['the upper half'],
+      'imposed.VIN': ['a battery'],
+    });
+  });
+
+  it('stands at a requirement with the note of its limit, and at a value under the equations', () => {
+    const limit = { name: 'Av_min', owner: 'spec' as const, value: 100, note: 'for 1 %' };
+    const n = { name: 'n_sigma', owner: 'choice' as const, value: 3, note: 'the yield' };
+    const now: FileSheet = {
+      ...{ formatVersion: 3, title: 'gain' },
+      transistors: complete.sheet.transistors,
+      params: [limit, n],
+      equations: [{ name: 'Av', expr: 'n_sigma*M1.gm/M1.gds', note: 'open loop' }],
+      checks: [
+        { id: 'g', kind: 'critical', lhs: 'Av', op: '>=', rhs: 'Av_min', note: 'at DC' },
+        { id: 'h', kind: 'critical', lhs: 'Av/2', op: '>=', rhs: 'Av_min' },
+      ],
+    };
+    expect(noted(now)).toEqual({
+      'checks.0': ['at DC', 'for 1 %'],
+      'equations.0': ['open loop'],
+      'params.1': ['the yield'],
+    });
+  });
+
+  it('is nowhere else, so each note of the library stands at one row', () => {
+    for (const path of LIBRARY.keys()) {
+      const [doc, design] = [fileOf(`${path}.json`), designOf(path)];
+      const lists = [doc.params, doc.transistors, doc.elements, doc.blocks, doc.equations];
+      const written = [
+        ...[...lists, doc.checks].flatMap((list) =>
+          (list ?? []).flatMap((entry) => [
+            ...(entry.note ? [entry.note] : []),
+            ...('justification' in entry ? [entry.justification] : []),
+          ]),
+        ),
+        ...Object.keys(design.values ?? {}).flatMap(
+          (address) => sheetFile.heldAt(design, address).note ?? [],
+        ),
+      ];
+      const shown = [...rowsOf({ sheet: doc, design }).authorNotes.values()]
+        .flat()
+        .map(({ text }) => text);
+      expect(shown.sort(), path).toEqual(written.sort());
+    }
+  });
+});
+
 it('names each part that is not supported, with its row where the sheet has one', () => {
   const part = (name: string) => ({
     ...{ name, kind: 'unsupported' as const, nodes: { a: 'out', b: 'gnd' } },
   });
-  const copy = { ...complete, title: 'inner', elements: [...complete.elements!, part('Q1')] };
+  const { sheet, design } = complete;
+  const copy = { ...sheet, title: 'inner', elements: [...sheet.elements!, part('Q1')] };
   const { unsupported } = rowsOf({
-    ...complete,
-    elements: [...complete.elements!, part('XA')],
-    blocks: [{ name: 'X1', ref: 'inner', ports: {} }],
-    sheets: [{ name: 'inner', sheet: copy }],
+    sheet: {
+      ...sheet,
+      elements: [...sheet.elements!, part('XA')],
+      blocks: [{ name: 'X1', ref: 'inner', ports: {} }],
+      sheets: [{ name: 'inner', sheet: copy }],
+    },
+    design,
   });
   expect(unsupported.map((item) => [inWords(item), item.to])).toMatchInlineSnapshot(`
     [

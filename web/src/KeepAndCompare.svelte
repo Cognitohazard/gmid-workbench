@@ -13,13 +13,13 @@
     ...comparison
   }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onUse' | 'onNetlist'> & {
     onKept: (kept: readonly KeptDesign[]) => void;
-    onUse: (file: sheetFile.FileSheet) => void;
+    onUse: (pair: sheetFile.Pair) => void;
     /** Opens the comparison with a netlist, and gives the cursor back to `opener` when it closes. */
     onNetlist?: (opener: HTMLElement | undefined) => void;
   } = $props();
 
   const { counted, kept } = $derived(comparison);
-  const isKept = $derived(keptAs(kept, counted.file) !== undefined);
+  const isKept = $derived(keptAs(kept, counted.pair) !== undefined);
   let isOpen = $state(false);
   let opener = $state<HTMLElement>();
 
@@ -49,7 +49,7 @@
     ? 'This design is kept. Change the sheet to keep another one.'
     : 'Store this design, to compare a later one with it'}
   onclick={() =>
-    onKept(withKept(kept, $state.snapshot(counted.file) as sheetFile.FileSheet, Date.now()))}
+    onKept(withKept(kept, $state.snapshot(counted.pair) as sheetFile.Pair, Date.now()))}
   onkeydown={onKeydown}
   data-keep>{isKept ? 'Kept' : 'Keep'}</button
 >
@@ -68,8 +68,8 @@
   <div class="under" onkeydown={onKeydown}>
     <Compare
       {...comparison}
-      onUse={(file) => {
-        onUse(file);
+      onUse={(pair) => {
+        onUse(pair);
         void withCursor();
       }}
       onDelete={(design) => {

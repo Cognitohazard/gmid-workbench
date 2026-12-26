@@ -61,7 +61,6 @@
     deviceNameOf,
     LENGTH_AXIS,
     MAX_SLOTS,
-    UNRESTORED_SHEET,
     tableUid,
     type Panel,
     type Scale,
@@ -1289,25 +1288,21 @@
   {/if}
 
   {#if cfg.render === 'sheet'}
-    {#if cfg.file || cfg.sheet || cfg.sheetLost}
-      <!-- A sheet restored with a loss shows what it lost; one that could not be restored at all
-           (no `sheet`) opens refused with the reason, its stored copy kept until a pick replaces it. -->
+    {#if cfg.pair}
       <SheetPanel
-        cfg={cfg.sheet ?? UNRESTORED_SHEET}
-        file={cfg.file}
+        pair={cfg.pair}
         {imported}
         id={cfg.id}
         {viewer}
-        restoreLost={cfg.sheetLost}
-        unrestored={!cfg.sheet && !cfg.file}
-        restoreStored={cfg.sheetStored}
         cornersBefore={cfg.cornersBefore}
         sweep={cfg.sheetSweep ?? ''}
         sweep2={cfg.sheetSweep2 ?? ''}
         {bench}
         {styleVersion}
-        onChange={(s) => onChange({ sheet: s })}
-        onFile={(file) => onChange({ file })}
+        onPair={(pair) => onChange({ pair })}
+        onSheet={({ pair, report }) => onChange({ pair, report })}
+        report={cfg.report}
+        onReport={(report) => onChange({ report })}
         kept={cfg.kept}
         onKept={(kept) => onChange({ kept: [...kept] })}
         onSweep={(s) => onChange({ sheetSweep: s })}

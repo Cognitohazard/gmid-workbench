@@ -3,13 +3,14 @@
 // these tests read what stands where, and compare a range with the verdict at its two ends.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { addSheet, loadDemoPair, pickSheet, sheetTab } from './helpers';
+import { requirement, typeValue, valueField } from './circuit';
+import { addSheet, loadDemoPair, sheetTab } from './helpers';
 
 // A range takes some seconds, and more on a machine with other work.
 test.describe.configure({ timeout: 90_000 });
 
 const row = (sp: Locator, name: string) => sp.locator(`[data-choices] tr[data-choice="${name}"]`);
-const range = (sp: Locator, name: string) => sp.locator(`[data-range="${name}"]`);
+const range = (sp: Locator, name: string) => sp.locator(`[data-choices] [data-range="${name}"]`);
 const find = (sp: Locator) => sp.locator('[data-find-ranges]');
 /** The names of the choices, in the order of their rows. */
 const order = (sp: Locator) =>
@@ -22,15 +23,24 @@ async function type(field: Locator, text: string) {
   await field.press('Enter');
 }
 
+type Typed = (readonly [name: string, text: string])[];
+
+/** The range of the gm/ID of the input pair, up to a gm/ID that the design can't have. The two ends of a
+ *  range have their fields while the tool looks for the value. */
+const WIDE: Typed = [
+  ['gm/ID of in', 'find'],
+  ['Highest gm/ID of in', '30'],
+  ['gm/ID of in', '16'],
+];
+
 /** The Sensitivity tab of the 5T OTA with these values, with the change of each requirement. */
-async function ota(page: Page, values: Record<string, string> = {}) {
+async function ota(page: Page, values: Typed = []) {
   await page.goto('/');
   await loadDemoPair(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
-  for (const [name, text] of Object.entries({ vos_target: '30m', ...values }))
-    await type(sp.locator(`.svar[data-param="${name}"] .num`), text);
+  await typeValue(sp, 'offset', '30m');
+  for (const [name, text] of values) await typeValue(sp, name, text);
   await sheetTab(sp, 'sensitivity');
   await expect(row(sp, 'I_tail').locator('[data-change="gbw-spec"]')).toHaveText('+1.00', {
     timeout: 30_000,
@@ -47,7 +57,7 @@ test('the choices are ranked by how far they move a requirement, and a click on 
 
   // The changes are there when the tab opens. No range is calculated before it is asked for.
   await expect(sp.locator('[data-choices] tr[data-choice]')).toHaveCount(7);
-  await expect(sp.locator('[data-range]')).toHaveText(['', '', '', '', '', '', '']);
+  await expect(sp.locator('[data-choices] [data-range]')).toHaveText(['', '', '', '', '', '', '']);
   await expect(sp.locator('[data-feasible-bar="open"]')).toHaveCount(7);
 
   // The first column is read at the end of the operating range where its requirement is worst, and the
@@ -72,7 +82,7 @@ test('the choices are ranked by how far they move a requirement, and a click on 
     await expect(changes.first()).toHaveText(/^[+\u2212]/);
     if (id === 'gain-spec') await expect(changes.last()).toHaveText('0.00');
   }
-  expect((await order(sp))[0]).toBe('gm_id_in');
+  expect((await order(sp))[0]).toBe('in.gm_id');
   expect(errors).toEqual([]);
 });
 
@@ -81,12 +91,13 @@ test('a feasible range stands between the requirements that set it, and the desi
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const sp = await ota(page);
+  // The typed range of the choice goes beyond the largest gm/ID that the design can have.
+  const sp = await ota(page, WIDE);
 
   // A click on one hatched bar finds the range of that choice only.
-  const gmId = row(sp, 'gm_id_in');
+  const gmId = row(sp, 'in.gm_id');
   await gmId.locator('[data-feasible-bar] button').click();
-  await expect(range(sp, 'gm_id_in')).toHaveText(/^[\d.]+ to [\d.]+$/, { timeout: 30_000 });
+  await expect(range(sp, 'in.gm_id')).toHaveText(/^[\d.]+ to [\d.]+$/, { timeout: 30_000 });
   await expect(range(sp, 'I_tail')).toBeEmpty();
   await expect(find(sp)).toHaveText('Find ranges');
   await expect(gmId.locator('[data-limit="low"]')).toHaveText('offset');
@@ -94,18 +105,18 @@ test('a feasible range stands between the requirements that set it, and the desi
   // A limit gives the requirement and the place where it fails first.
   await expect(gmId.locator('[data-limit="low"] button')).toHaveAttribute(
     'title',
-    /^vos_max \u2264 vos_target · CM_dc\s=\s1\.35\sV$/,
+    /^vos_max \u2264 30\u00a0mV · CM_dc\s=\s1\.35\sV$/,
   );
 
   // A click on a limit opens the requirement in the Design tab, and the range is still there after.
   await gmId.locator('[data-limit="low"] button').click();
   await expect(sp.locator('[data-sheet-tab="design"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(sp.locator('[data-check-sub="offset-spec"]')).toBeInViewport();
+  await expect(requirement(sp, 'offset')).toBeInViewport();
   await sheetTab(sp, 'sensitivity');
 
   // Just beyond each end, a requirement misses at a corner of the operating range, by less than the error
   // of the table. At the end, the design passes.
-  const [low, high] = (await range(sp, 'gm_id_in').innerText()).split(' to ').map(Number);
+  const [low, high] = (await range(sp, 'in.gm_id').innerText()).split(' to ').map(Number);
   const field = gmId.locator('.num');
   const corners = sp.locator('[data-compliance]');
   const verdict = sp.locator('[data-feasibility]');
@@ -126,13 +137,13 @@ test('a feasible range stands between the requirements that set it, and the desi
 test('the range of a length ends at a length of the table, with a hatched piece up to the next one', async ({
   page,
 }) => {
-  const sp = await ota(page, { Av_target: '28.3' });
+  const sp = await ota(page, [['gain', '28.3']]);
   const load = row(sp, 'L_ld');
   await load.locator('[data-feasible-bar] button').click();
   await expect(range(sp, 'L_ld')).toHaveText('500\u00a0nm to 2\u00a0µm', { timeout: 30_000 });
   await expect(load.locator('[data-limit="low"] button')).toHaveAttribute(
     'title',
-    /^vos_max \u2264 vos_target · fails at 180\u00a0nm · /,
+    /^vos_max \u2264 30\u00a0mV · fails at 180\u00a0nm · /,
   );
   const spans = load.locator('[data-feasible-bar] [data-span]');
   await expect(spans).toHaveCount(2);
@@ -144,7 +155,7 @@ test('where the design fails, the choices that repair it come first, then those 
   page,
 }) => {
   // More bandwidth than the gm/ID of the input pair can give before that pair leaves saturation.
-  const sp = await ota(page, { GBW_target: '23M' });
+  const sp = await ota(page, [...WIDE, ['GBW', '23M']]);
   await find(sp).click();
   await expect(find(sp)).toHaveText('Stop');
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity · running');
@@ -153,29 +164,43 @@ test('where the design fails, the choices that repair it come first, then those 
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
 
-  expect((await order(sp)).slice(0, 2)).toEqual(['I_tail', 'gm_id_in']);
-  // Only more tail current repairs it. No requirement sets the upper end, so no name stands there.
+  expect((await order(sp)).slice(0, 2)).toEqual(['I_tail', 'in.gm_id']);
+  // Only more tail current repairs it. No requirement sets the upper end, so the end of its range does.
   await expect(range(sp, 'I_tail')).toHaveText(/^[\d.]+ to 200\u00a0µA$/);
   await expect(row(sp, 'I_tail').locator('[data-limit="low"]')).toHaveText('GBW');
-  await expect(row(sp, 'I_tail').locator('[data-limit="high"]')).toHaveCount(0);
+  const end = row(sp, 'I_tail').locator('[data-limit="high"]');
+  await expect(end).toHaveText('end of your range');
   await expect(row(sp, 'I_tail').locator('[data-feasible-bar] .end.hi')).toHaveAttribute(
     'title',
-    'end of the sweep range',
+    'end of your range',
   );
 
   // Two limits that cross show both. Neither text says that no value exists.
-  await expect(range(sp, 'gm_id_in')).toHaveText(
+  await expect(range(sp, 'in.gm_id')).toHaveText(
     /^none found\s·\s\u2264\s[\d.]+,\s\u2265\s[\d.]+$/,
   );
-  const [most, least] = (await range(sp, 'gm_id_in').innerText()).match(/[\d.]+/g)!.map(Number);
+  const [most, least] = (await range(sp, 'in.gm_id').innerText()).match(/[\d.]+/g)!.map(Number);
   expect(most).toBeLessThan(least);
-  await expect(row(sp, 'gm_id_in').locator('[data-limit="low"]')).toHaveText('saturation of in');
-  await expect(row(sp, 'gm_id_in').locator('[data-limit="high"]')).toHaveText('GBW');
+  await expect(row(sp, 'in.gm_id').locator('[data-limit="low"]')).toHaveText('saturation of in');
+  await expect(row(sp, 'in.gm_id').locator('[data-limit="high"]')).toHaveText('GBW');
 
   // No length of the tail repairs it, and one requirement fails at every one that was tried.
   await expect(range(sp, 'L_tail')).toHaveText('none found');
   await expect(range(sp, 'L_tail')).toHaveAttribute('title', 'fails at every value tried');
   await expect(row(sp, 'L_tail').locator('[data-limit]')).toHaveText(['GBW']);
+
+  // The end of the range is a click away. The row of the block that has the current opens for it.
+  await end.locator('button').click();
+  const highest = valueField(sp, 'Highest Iref of bias');
+  await expect(highest).toBeFocused();
+  await expect(highest).toHaveValue('200 µ');
+  await highest.fill('');
+  await highest.press('Enter');
+  await expect(valueField(sp, 'Lowest Iref of bias')).toHaveValue('2 µ');
+  await sheetTab(sp, 'sensitivity');
+  // No table limits a current, so it needs both ends.
+  await expect(range(sp, 'I_tail')).toHaveText('no range given');
+  await expect(end).toHaveCount(0);
 });
 
 test('a changed value clears every range, and Stop keeps those that were found', async ({
@@ -183,7 +208,7 @@ test('a changed value clears every range, and Stop keeps those that were found',
 }) => {
   const sp = await ota(page);
   await find(sp).click();
-  const found = sp.locator('[data-range]:not(:empty)');
+  const found = sp.locator('[data-choices] [data-range]:not(:empty)');
   await expect(found).not.toHaveCount(0, { timeout: 30_000 });
   await find(sp).click();
   await expect(find(sp)).toHaveText('Find ranges');
@@ -194,19 +219,20 @@ test('a changed value clears every range, and Stop keeps those that were found',
   // The field of the row is the choice itself, so the design follows it.
   await type(row(sp, 'I_tail').locator('.num'), '30u');
   await expect(found).toHaveCount(0);
-  await expect(sp.locator('.svar[data-param="I_tail"] .num')).toHaveValue('30 µ');
   await expect(find(sp)).toHaveText('Find ranges');
   await expect(sp.locator('[data-choices] tbody')).not.toHaveClass(/outdated/, { timeout: 30_000 });
+  await sheetTab(sp, 'design');
+  await expect(valueField(sp, 'Iref of bias')).toHaveValue('30 µ');
 });
 
 test('at 400 px each choice has three lines, a list ranks them, and the page does not scroll sideways', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 900 });
-  const sp = await ota(page);
-  const gmId = row(sp, 'gm_id_in');
+  const sp = await ota(page, WIDE);
+  const gmId = row(sp, 'in.gm_id');
   await gmId.locator('[data-feasible-bar] button').click();
-  await expect(range(sp, 'gm_id_in')).toHaveText(/ to /, { timeout: 30_000 });
+  await expect(range(sp, 'in.gm_id')).toHaveText(/ to /, { timeout: 30_000 });
 
   // The name, the value and one change, then the bar, then the range between its two limits.
   const top = async (l: Locator) => (await l.boundingBox())!.y;
@@ -215,7 +241,7 @@ test('at 400 px each choice has three lines, a list ranks them, and the page doe
     [gmId.locator('[data-feasible-bar]')],
     [
       gmId.locator('[data-limit="low"]'),
-      range(sp, 'gm_id_in'),
+      range(sp, 'in.gm_id'),
       gmId.locator('[data-limit="high"]'),
     ],
   ];

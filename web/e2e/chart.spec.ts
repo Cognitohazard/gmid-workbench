@@ -320,7 +320,7 @@ test('dense family: four picked curves at first, every curve on a color scale fr
 
   // A stored layout that thinned the family to a few curves opens on picked curves.
   await page.evaluate(() => {
-    const key = 'gmid.dash.v4';
+    const key = 'gmid.dash.v5';
     const dash = JSON.parse(localStorage.getItem(key)!);
     dash.tabs[0].panels[2].legend = { mode: 'sample', count: 5, include: [] };
     localStorage.setItem(key, JSON.stringify(dash));
@@ -565,7 +565,7 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   await expect(page.locator('.grid .panel').first().locator('table')).toBeVisible();
 
   // A corrupt saved layout falls back to the canonical preset rather than crashing.
-  await page.evaluate(() => localStorage.setItem('gmid.dash.v4', '{not valid json'));
+  await page.evaluate(() => localStorage.setItem('gmid.dash.v5', '{not valid json'));
   await page.reload();
   await loadDemoNoVsb(page);
   await expect(page.locator('.grid .panel')).toHaveCount(4);

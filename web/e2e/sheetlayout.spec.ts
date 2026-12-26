@@ -1,8 +1,9 @@
-import { test, expect, type Page } from '@playwright/test';
-import { addSheet, confirmImport, copyResults, pickSheet, sheetSide, sheetTab } from './helpers';
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { requirement } from './circuit';
+import { addSheet, confirmImport, copyResults, pickSweep, sheetTab } from './helpers';
 
 // The layout of the sheet panel: the verdict above four tabs, two columns in the Design tab from
-// a panel width of 64 rem, one column at a time below it, and one sheet in its own scroll box.
+// a panel width of 64 rem, one column below it, and one sheet in its own scroll box.
 
 async function ota(page: Page) {
   await page.goto('/');
@@ -10,9 +11,8 @@ async function ota(page: Page) {
     .locator('.load input[type=file]')
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
-  await addSheet(page);
+  await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   return sp;
 }
@@ -39,7 +39,7 @@ test('sheet layout: the verdict stays above four tabs, each label says what its 
 
   // A sweep names its parameter on the tab, and a search for the feasible ranges says so on its own.
   await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').first().selectOption('CM_dc');
+  await pickSweep(sp, 'CM_dc');
   await expect(tabs.nth(1)).toHaveText(/^Sweep · \S/);
   await sheetTab(sp, 'sensitivity');
   await sp.locator('[data-find-ranges]').click();
@@ -57,42 +57,30 @@ test('sheet layout: the verdict stays above four tabs, each label says what its 
   expect(errors).toEqual([]);
 });
 
-test('sheet layout: from 64 rem the result column stands beside the design and stays in view', async ({
+test('sheet layout: from 64 rem the circuit stands beside the requirements, under a head that stays', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const sp = await ota(page);
-  const design = sp.locator('[data-column="design"]');
-  const result = sp.locator('[data-column="result"]');
-  await expect(design).toBeVisible();
-  await expect(result).toBeVisible();
-  await expect(sp.locator('[data-side-switch]')).toBeHidden();
-  // The design column opens with the targets, then the circuit's environment, the choices and what
-  // a search finds; the result column with the checks under the condition controls.
-  const groups = await design
-    .locator('[data-param-group]')
-    .evaluateAll((els) => els.map((e) => e.getAttribute('data-param-group')));
-  expect(groups).toEqual(['Targets', 'Spec', 'Choices', 'Found']);
-  await expect(result.locator('.srules')).toBeVisible();
+  const box = async (locator: Locator) => (await locator.boundingBox())!;
+  const requirements = sp.locator('.requirements');
+  const circuit = sp.locator('[data-parts]');
+  const [left, right] = [await box(requirements), await box(circuit)];
+  expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+  expect(Math.abs((await box(sp.locator('.left'))).y - right.y)).toBeLessThan(2);
+  expect((await box(sp.locator('section.equations'))).x).toBe(left.x);
 
-  // The page never scrolls: the sheet scrolls in its own box, and the result column stays put.
+  // The page never scrolls: the sheet scrolls in its own box, and the head row, the verdict and the
+  // tabs stay at its top.
   const sheet = sp.locator('.sheet');
   expect(await sheet.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
-  // Scrolled, the head row, the verdict and the tabs stay at the top of the sheet's box, and the
-  // result column sticks under the tabs and stays there.
-  const tabsBox = async () => (await sp.locator('.stabs').boundingBox())!;
-  const before = await tabsBox();
-  const head = (await sp.locator('.shead').boundingBox())!.y;
+  const tabs = await box(sp.locator('.stabs'));
+  const head = await box(sp.locator('.shead'));
   await sheet.evaluate((e) => (e.scrollTop = 400));
-  await expect.poll(async () => sheet.evaluate((e) => e.scrollTop)).toBeGreaterThan(300);
-  expect(Math.abs((await sp.locator('.shead').boundingBox())!.y - head)).toBeLessThan(2);
+  await expect.poll(() => sheet.evaluate((e) => e.scrollTop)).toBeGreaterThan(300);
+  expect(Math.abs((await box(sp.locator('.shead'))).y - head.y)).toBeLessThan(2);
+  expect(Math.abs((await box(sp.locator('.stabs'))).y - tabs.y)).toBeLessThan(2);
   await expect(sp.locator('[data-verdict-sentence]')).toBeInViewport();
-  expect(Math.abs((await tabsBox()).y - before.y)).toBeLessThan(2);
-  const stuck = (await result.boundingBox())!.y;
-  expect(stuck).toBeGreaterThanOrEqual(before.y + before.height - 1);
-  expect(stuck - (before.y + before.height)).toBeLessThan(24);
-  await sheet.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  expect(Math.abs((await result.boundingBox())!.y - stuck)).toBeLessThan(2);
   // Nothing scrolled under the top block shows through it.
   const covered = await sp.evaluate((panel) => {
     const tabs = panel.querySelector('.stabs')!.getBoundingClientRect();
@@ -100,13 +88,7 @@ test('sheet layout: from 64 rem the result column stands beside the design and s
     return !!hit?.closest('.stop');
   });
   expect(covered).toBe(true);
-  await expect(result.locator('.srules')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(800);
-  // A result taller than the box scrolls in its own column.
-  const own = await result.evaluate((e) => getComputedStyle(e).overflowY);
-  expect(own).toBe('auto');
-  const sheetBox = (await sheet.boundingBox())!;
-  expect((await result.boundingBox())!.height).toBeLessThanOrEqual(sheetBox.height + 1);
 
   // Copy results and the netlist export share one Export menu.
   const menu = sp.locator('[data-export-menu]');
@@ -118,20 +100,18 @@ test('sheet layout: from 64 rem the result column stands beside the design and s
   await expect(menu).not.toHaveAttribute('open');
 });
 
-test('sheet layout: below 64 rem a switch shows the design or the result, and Export is More', async ({
+test('sheet layout: below 64 rem the groups stand in one column, and Export is More', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 800 });
   const sp = await ota(page);
-  const design = sp.locator('[data-column="design"]');
-  const result = sp.locator('[data-column="result"]');
-  await expect(sp.locator('[data-side-switch]')).toBeVisible();
-  await expect(design).toBeVisible();
-  await expect(result).toBeHidden();
-  await sheetSide(sp, 'result');
-  await expect(design).toBeHidden();
-  await expect(result.locator('.srules')).toBeVisible();
-  // The verdict stays above the switch, and the page does not scroll sideways.
+  // The corners stand first, then the requirements, the circuit and the equations.
+  const tops = await Promise.all(
+    ['.before', '.requirements', '[data-parts] .tools', 'section.equations'].map(
+      async (part) => (await sp.locator(part).first().boundingBox())!.y,
+    ),
+  );
+  expect(tops).toEqual([...tops].sort((a, b) => a - b));
   await expect(sp.locator('[data-verdict-sentence]')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
 
@@ -144,15 +124,12 @@ test('sheet layout: below 64 rem a switch shows the design or the result, and Ex
   await expect(sp.locator('.scopied')).toBeVisible();
 });
 
-test('sheet layout: a link to a check opens the tab and the column that hold it', async ({
-  page,
-}) => {
+test('sheet layout: a link to a requirement opens the tab that holds it', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 800 });
   const sp = await ota(page);
   await sheetTab(sp, 'details');
-  // The verdict names the failing check; its link goes to the check's row in the result column.
-  await sp.locator('[data-verdict-sentence] .iref').first().click();
+  // The verdict names the requirement that fails, and its link goes to the row.
+  await sp.locator('[data-verdict-sentence] [data-ref="requirement::offset-spec"]').first().click();
   await expect(sp.locator('[data-sheet-tab="design"]')).toHaveAttribute('aria-selected', 'true');
-  await expect(sp.locator('[data-column="result"]')).toBeVisible();
-  await expect(sp.locator('.srules tr[data-check="offset-spec"]')).toBeInViewport();
+  await expect(requirement(sp, 'offset')).toBeInViewport();
 });
